@@ -22,6 +22,7 @@ const EXACT = new Set([
   "/workspace",
   "/code",
   "/code/review",
+  "/nodes",
   "/metrics",
   "/meetings",
   "/routines",
@@ -50,8 +51,12 @@ const EXACT = new Set([
 /** One dynamic segment under a real page, such as /tasks/:id. */
 const ONE_SEGMENT = ["/tasks/", "/pages/", "/files/", "/projects/", "/plots/", "/diagrams/", "/connect/", "/marketplace/", "/shared/", "/p/"];
 
+/** Any path under a page that hands it on: the Nodes tab shows Ensemble Node's page of that path. */
+const ANY_DEPTH = ["/nodes/"];
+
 export function isAppRoute(pathname: string): boolean {
   if (EXACT.has(pathname)) return true;
+  if (ANY_DEPTH.some((prefix) => pathname.startsWith(prefix) && pathname.length > prefix.length)) return true;
   for (const prefix of ONE_SEGMENT) {
     if (!pathname.startsWith(prefix)) continue;
     const rest = pathname.slice(prefix.length);
@@ -62,3 +67,4 @@ export function isAppRoute(pathname: string): boolean {
 
 export const APP_EXACT_ROUTES: readonly string[] = [...EXACT];
 export const APP_DYNAMIC_PREFIXES: readonly string[] = ONE_SEGMENT;
+export const APP_CATCH_ALL_PREFIXES: readonly string[] = ANY_DEPTH;

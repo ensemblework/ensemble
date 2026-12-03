@@ -8,7 +8,8 @@ export const PLACE_HEADER = "x-ensemble-place";
 export const PLACE_ACCOUNT_HEADER = "x-ensemble-place-account";
 export const PLACE_SURFACE_HEADER = "x-ensemble-place-surface";
 export const PLACE_LEASE_MS = 60_000;
-export const PLACE_LIMIT = 3;
+/** Open places per pool: Ensemble's web and desktop windows share three; Ensemble Node is live in one window at a time. */
+export const PLACE_LIMITS = { ensemble: 3, node: 1 } as const;
 export const PlaceInput = z.object({
   id: z.string().uuid(),
   seq: z.number().int().min(1).max(2_147_483_647),
@@ -18,7 +19,8 @@ export const PlaceInput = z.object({
 type Db = PrismaClient | Prisma.TransactionClient;
 type PlaceSurface = z.infer<typeof PlaceInput>["surface"];
 
-const poolOf = (surface: string) => surface === "node" ? "node" : "ensemble";
+const poolOf = (surface: string): keyof typeof PLACE_LIMITS => surface === "node" ? "node" : "ensemble";
+export const placeLimit = (surface: string): number => PLACE_LIMITS[poolOf(surface)];
 const poolSurfaces = (surface: PlaceSurface) => surface === "node" ? ["node"] : ["hub", "desktop"];
 const requestSurface = (request: FastifyRequest): PlaceSurface => request.headers[PLACE_SURFACE_HEADER] === undefined
   ? request.url.split("?")[0] === "/api/node/events" ? "node" : "hub"
@@ -79,7 +81,7 @@ export async function heartbeatPlace(db: PrismaClient, request: FastifyRequest, 
       return { allowed: false, code: "PLACE_REPLACED", places };
     }
     const others = (await activePlaces(tx, userId, input.surface, now)).filter((place) => place.windowId !== input.id);
-    if (others.length >= PLACE_LIMIT) return { allowed: false, code: "PLACE_LIMIT", places: others };
+    if (others.length >= placeLimit(input.surface)) return { allowed: false, code: "PLACE_LIMIT", places: others };
     const label = placeLabel(String(request.headers["user-agent"] ?? ""));
     const data = { sessionId, surface: input.surface, label, lastSeen: now, seq: input.seq, released: false, revoked: false };
     await tx.activePlace.upsert({ where: { userId_windowId: key }, create: { ...key, ...data }, update: data });

@@ -72,6 +72,7 @@ import { nodeNeedsInEnsemble, sessionCard, sessionOrigins, type SessionOrigin } 
 import { answerFromChat } from "./chat-answers.js";
 import { FileQuote, registerFileWorkspace, validateFileQuotes } from "./file-workspace.js";
 import { registerTraceRoutes } from "./trace-routes.js";
+import { nodeShelf } from "./shelf.js";
 
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 
@@ -1372,6 +1373,12 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
     // A member's request reaches here as their own account (a personal route, sharing/policy.ts): the open space is not theirs.
     const own = ownsOpenSpace(request) && accountId === request.userId;
     return { approvals: own ? await approvalCards(prisma, accountId, { hub: true }) : [], nodeUrl: nodeWebOrigin() };
+  });
+
+  // The Hub's Nodes shelf item: the top three faces, what waits for the owner, how many nodes work (node/shelf.ts).
+  app.get("/api/node/shelf", async (request) => {
+    const accountId = nodeAccount(request);
+    return nodeShelf(prisma, accountId, pendingApprovals(prisma, accountId));
   });
 
   app.get("/api/node/activity", async (request) => {

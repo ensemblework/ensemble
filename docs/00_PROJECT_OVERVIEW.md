@@ -44,7 +44,7 @@ The scheduler runs product jobs (reminders, retention, device leases) and the pe
 
 ### Ensemble Node
 
-**Storage and execution.** A separate website (`ensemblework/ensemble-node`, `node.ensemblework.com`; testing `node-test.ensemblework.com`) for persistent AI teammates in direct chats, crews of the person's own nodes, and rooms with other people and their nodes.
+**Storage and execution.** A separate website (`ensemblework/ensemble-node`, `node.ensemblework.com`; testing `node-test.ensemblework.com`) for persistent AI teammates in direct chats, crews of the person's own nodes, and rooms with other people and their nodes, also shown inside Ensemble on the web as its Nodes tab.
 
 Its backend is hub-api's `node` module: same account, workspace tools, included models and credits. A node acts for its owner in every space they can open, their own and those shared with them, with their current role in each, and lists their work across them.
 
@@ -96,7 +96,8 @@ Client/plugin distribution assets are in `ensemblework/ensemble-integrations`; v
 
 | Surface | What works | Limits | Guide |
 | --- | --- | --- | --- |
-| Web navigation | Resizable shelf, paired Pages and board shortcuts, pinnable All tools and a profile-gated Agents shortcut | Pins stay in this browser; the packaged desktop shell keeps its own layout | [Hub](02_MODULE_INTERACTION_HUB_UI.md#customize-the-web-shelf) |
+| Web navigation | Resizable shelf, paired Pages and board shortcuts, pinnable All tools, a profile-gated Agents shortcut and the Nodes tab | Pins stay in this browser; the packaged desktop shell keeps its own layout | [Hub](02_MODULE_INTERACTION_HUB_UI.md#customize-the-web-shelf) |
+| Nodes tab | Ensemble Node inside the Hub, below Agents: its chats in a frame kept alive across tabs, deep links (`/nodes/r/<room>`), Node's links to files, pages and boards opening in the Hub, the Hub's light or dark mode, node turns and runs named in the top bar | Hosted web only: not in the desktop app nor in a space shared with you; Node is live in one window at a time, here or on its own site | [02](02_MODULE_INTERACTION_HUB_UI.md#the-nodes-tab) |
 | Landing site | Product pages, downloads and hosted policies with a support contact | Public, no sign-in | [ensemblework.com](https://ensemblework.com) |
 | Today | Profession desk with a day-at-a-glance header, briefing, focus and triage, reminders; pins in a horizontally scrollable row above every native desk; add, move, resize and remove tiles from each tile's menu (including Focus now, Your week, Agents at work, Diagrams) | Profile desk and alternate widget layout are separate systems | [02 §3.1](02_MODULE_INTERACTION_HUB_UI.md#31-today-morning-briefing) |
 | Board | Collapsible Ensemble Kanban with live agent-start status updates; custom page boards with named columns and board-scoped overview tiles, using the Ensemble board's cards, drag motion, hover delete and side peek; overview tiles on every board support drag, resize and removal | 1–20 columns per custom board; at most four overview tiles per board | [02 §3.2](02_MODULE_INTERACTION_HUB_UI.md#32-board-kanban) |
@@ -124,7 +125,7 @@ Client/plugin distribution assets are in `ensemblework/ensemble-integrations`; v
 
 | Area | What works | Boundary |
 | --- | --- | --- |
-| Accounts | Signup, password and social login, email verification, recovery, profile, export, deletion; independent three-place limits for Ensemble and Ensemble Node, each with a fourth-window chooser | Ensemble's web and hosted desktop windows share one pool; Node windows have their own. CLI/editor keys are uncapped. Hosted model, app and agent features need a verified email ([02 §16](02_MODULE_INTERACTION_HUB_UI.md#16-accounts-and-public-signup)) |
+| Accounts | Signup, password and social login, email verification, recovery, profile, export, deletion; independent place limits: three for Ensemble, with a fourth-window chooser, and one for Ensemble Node, with Use here | Ensemble's web and hosted desktop windows share one pool; Node, on its own site or in the Nodes tab, has its own. CLI/editor keys are uncapped. Hosted model, app and agent features need a verified email ([02 §16](02_MODULE_INTERACTION_HUB_UI.md#16-accounts-and-public-signup)) |
 | Support email | Optional Resend inbound forwarding to a deployment inbox, separate from account email | Shared Resend quota for incoming and outgoing mail | [02](02_MODULE_INTERACTION_HUB_UI.md#inbound-support-email) |
 | Google data | Public access/use/storage/sharing/deletion and Limited Use disclosure; notice in Google connector details | Separate Workspace grants; selected providers/settings must honor Limited Use ([07](07_MODULE_GOVERNANCE_AUDIT_METRICS.md)) |
 | Spaces | Separate owned spaces, switching, settings copy/sync, export, deletion | Each space is its own content scope ([28](28_ENSEMBLE_SPACES.md)) |
@@ -237,7 +238,7 @@ The repository’s current license is [FSL-1.1-MIT](../LICENSE.md).
 
 | Records | Role |
 | --- | --- |
-| `User`, `Session`, `ActivePlace`, `AuthIdentity`, `EmailToken`, `AuthFlow` | Account and profile, hashed sessions, account window leases (three Ensemble and three Node places independently, 60-second expiry), login identities, recovery and verification |
+| `User`, `Session`, `ActivePlace`, `AuthIdentity`, `EmailToken`, `AuthFlow` | Account and profile, hashed sessions, account window leases (three Ensemble places and one Node place independently, 60-second expiry), login identities, recovery and verification |
 | `InboundEmailReceipt` | Resend IDs for deduplicating successful support forwards, no addresses or mail content |
 | Extra `User` rows with `ownerId` | Spaces. Request `userId` is the open space; `accountId` is the signed-in person |
 | `SpaceMember`, `Share`, `Contact`, `SpaceTransfer`, `PublicLink` | Membership, item shares, contacts, ownership transfer, public links |

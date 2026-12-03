@@ -49,6 +49,7 @@ import {
   isPaused,
   updateActivity,
   withActivity,
+  type Activity,
 } from "../lib/activity.js";
 import { settleWriteBatch } from "./batch.js";
 import { reflectProposals } from "./reply.js";
@@ -221,6 +222,8 @@ export interface AssistantTurnArgs {
   where?: string;
   /** Metrics and credit purpose for the model calls. Default "Hub chat". */
   purpose?: string;
+  /** How the turn shows in the top bar's activity panel, in place of "Assistant is thinking" and the message (an Ensemble Node turn names its node and links its chat). */
+  activity?: Pick<Activity, "label" | "detail" | "href" | "node">;
   /**
    * Checks the model's final text before the turn ends (Ensemble Node's deliverables, node/deliverables.ts):
    * a string is what is still missing, given to the model as a user message, and the turn goes on. At most
@@ -519,6 +522,7 @@ async function assistantTurn(args: AssistantTurnArgs): Promise<AssistantTurnResu
     kind: "assistant",
     label: "Assistant is thinking",
     detail: truncateText(args.message, 120),
+    ...args.activity,
     model: args.model,
     conversationId: args.conversationId,
   });
@@ -803,7 +807,7 @@ async function drive(
       used += 1;
       const requested = unwrapUseTool({ id: `call_${randomUUID()}`, name, arguments: JSON.stringify(input ?? {}) });
       args.emit({ type: "status", text: statusFor([requested]) });
-      await updateActivity(app.redis, userId, activityId, { label: "Assistant is working", detail: requested.name });
+      await updateActivity(app.redis, userId, activityId, { label: args.activity?.label ?? "Assistant is working", detail: requested.name });
       const outcome = await runOne({ ...ctx, pendingProjectNames: [...pendingProjectNames] }, args, requested, byName, known);
       const proposed = proposedProjectName(outcome.call);
       if (proposed) pendingProjectNames.push(proposed);
@@ -1284,7 +1288,7 @@ async function drive(
         break;
       }
       await updateActivity(app.redis, userId, activityId, {
-        label: "Assistant is working",
+        label: args.activity?.label ?? "Assistant is working",
         detail: group.map((requested) => requested.name).join(", "),
       });
       if (group.length > 1) tally.parallel += group.length;

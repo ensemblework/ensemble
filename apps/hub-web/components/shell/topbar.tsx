@@ -35,6 +35,7 @@ const SECTION_TITLES: Record<string, string> = {
   skills: "Skills",
   workspace: "Runs",
   code: "Agents",
+  nodes: "Nodes",
   diagrams: "Diagrams",
   plots: "Plots",
   files: "Files",

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
 import { NextRequest } from "next/server";
-import { APP_DYNAMIC_PREFIXES, APP_EXACT_ROUTES, isAppRoute } from "./app-routes";
+import { APP_CATCH_ALL_PREFIXES, APP_DYNAMIC_PREFIXES, APP_EXACT_ROUTES, isAppRoute } from "./app-routes";
 import { middleware } from "../middleware";
 
 const APP = join(import.meta.dirname, "../app");
@@ -41,6 +41,11 @@ test("the middleware route list matches the pages on disk", () => {
     }
   }
   for (const route of APP_EXACT_ROUTES) assert.equal(seen.has(route), true, route);
+  for (const prefix of APP_CATCH_ALL_PREFIXES) {
+    assert.ok(pageFiles(APP).some((file) => relative(APP, file).replace(/\\/g, "/").includes(`${prefix.slice(1)}[...`)), prefix);
+    assert.equal(isAppRoute(`${prefix}r/abc`), true);
+    assert.equal(isAppRoute(prefix), false);
+  }
   assert.equal(isAppRoute("/missing"), false);
   assert.equal(isAppRoute("/no-such-page"), false);
   assert.equal(isAppRoute("/code/nope"), false);

@@ -395,6 +395,16 @@ export type NodeAssignee = { kind: "node" | "crew"; id: string; name: string; ha
 export type NodeLook = { shape?: string; color?: string; eyes?: string };
 /** A node's work on a task under way (hub-api node/task-assignment.ts `taskNodeWork`). */
 export type NodeTaskWork = { node: { id: string; name: string; slug: string }; doing: "thinking" | "plan" | "session" };
+/** The Hub's Nodes shelf item (hub-api node/shelf.ts): the account's top three nodes, Node's website, what waits and who works. */
+export type NodeShelf = {
+  nodeUrl: string | null;
+  nodes: Array<{ id: string; name: string; avatar?: NodeLook | null; paused: boolean }>;
+  total: number;
+  needsYou: number;
+  working: number;
+};
+/** The node behind a row of the top bar's activity, and the chat it opens in the Nodes tab. */
+export type ActivityNode = { id: string; name: string; avatar?: NodeLook | null; paused?: boolean };
 export type NodeAssignable = {
   nodes: Array<{ id: string; slug: string; name: string; role: string; avatar?: NodeLook | null; paused?: boolean }>;
   crews: Array<{ roomId: string; title: string; lead: { id: string; slug: string; name: string } | null; members: number }>;
@@ -944,6 +954,9 @@ export type AgentJob = {
   kind: "research" | "code";
   status: "queued" | "claimed" | "running" | "stopping" | "waiting_approval" | "blocked" | "succeeded" | "failed" | "cancelled" | "interrupted";
   position: number | null;
+  /** A run one of my nodes started (the top bar's agent state only): the node, and its chat in the Nodes tab. */
+  node?: ActivityNode;
+  href?: string;
   /** A queued job only: why it has not started (the pause, a task it waits for, every slot in use). */
   waitingFor?: string | null;
   /** The same, in a few words for the queue card ("After: <task>"). */
@@ -1073,7 +1086,7 @@ export type SandboxCaps = {
   setup?: { needed: boolean; how: string };
 };
 
-export type AgentCall = { id: string; kind: string; label: string; detail?: string; model?: string; startedAt: string };
+export type AgentCall = { id: string; kind: string; label: string; detail?: string; model?: string; startedAt: string; href?: string; node?: ActivityNode };
 export type AgentState = { paused: boolean; calls: AgentCall[]; running: AgentJob[]; waiting: AgentJob[]; queued: AgentJob[] };
 
 export type RemoteMac = {
@@ -1999,6 +2012,8 @@ export const api = bindClient({
   waitingTasks: () => get<{ tasks: TaskRecord[] }>("/api/tasks?needsMe=true"),
   /** My Ensemble Node nodes and crews a task can be given to (hosted Ensemble only). */
   nodeAssignable: () => get<NodeAssignable>("/api/node/assignable"),
+  /** The Nodes shelf item: top three faces, Node's website, what waits and who works (hosted Ensemble only). */
+  nodeShelf: () => get<NodeShelf>("/api/node/shelf"),
   /** What a node does for this task that a change of owner would stop; null when it has not started. */
   nodeTaskWork: (taskId: string) => get<{ work: NodeTaskWork | null }>(`/api/node/tasks/${encodeURIComponent(taskId)}/work`),
   /** Ensemble Node's approval cards: the same Needs me as on Node (hosted Ensemble only). */

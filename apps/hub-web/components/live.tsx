@@ -48,13 +48,14 @@ export const INVALIDATES: Record<string, string[][]> = {
   workspace: [["workspace"], ["runs"], ["agent-state"], ["task-jobs"], ["job"], ["reviews"], ["notifications"], ["code-thread"], ["code-threads"], ["run"]],
   device: [["devices"], ["workspace"]],
   agent: [["agent-state"], ["workspace"]],
-  "activity.changed": [["agent-state"]],
+  // A node's turn started or ended: the Nodes shelf item's faces and counts too (components/nodes/node-shelf.ts).
+  "activity.changed": [["agent-state"], ["node-shelf"]],
   deliverable: [["deliverables"], ["graph"], ["labels"]],
   // A meeting's AI read, project or prep brief changed (connectors/meetings/ai.ts, cowork/prep.ts).
   meetings: [["meeting-note"], ["meetings-imported"], ["meeting-sessions"], ["meeting-session"], ["meeting-cues"], ["meeting-calendar"], ["graph"]],
   // A request answered or closed anywhere also leaves the bell's Needs me (hub-api notifications/needs.ts).
   // Runs' Needs you lane lists the same requests (hub-api GET /api/workspace).
-  approval: [["approvals"], ["node-approvals"], ["shell"], ["notifications"], ["workspace"], ["runs"], ["run"]],
+  approval: [["approvals"], ["node-approvals"], ["node-shelf"], ["shell"], ["notifications"], ["workspace"], ["runs"], ["run"]],
   decision: [["decisions"], ["shell"], ["notifications"], ["code-thread"], ["workspace"]],
   "sharing.changed": [["spaces"], ["sharing"], ["shared-with-me"], ["space-members"], ["item-shares"], ["notifications"]],
   notification: [["notifications"]],

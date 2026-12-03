@@ -32,6 +32,7 @@ import dynamic from "next/dynamic";
 import "@/components/calendar/agenda.css";
 import "@/components/desk/desk.css";
 import "@/components/shell/workspace-shelf.css";
+import "@/components/nodes/nodes.css";
 import "@/components/onboarding/tour.css";
 import "@/components/assistant/assistant-work.css";
 import "@/components/history/version-history.css";
@@ -46,9 +47,43 @@ import { switchSpace } from "@/lib/spaces";
 import { ShellLabelsProvider } from "@/lib/shell-labels";
 import { InteractionTracker, useTrackOpen } from "@/lib/telemetry";
 import { ActivePlaceGate } from "@/components/active-place-gate";
+import { useNodesTab } from "@/components/nodes/node-shelf";
+import { NodesBoundary } from "@/components/nodes/nodes-states";
+import { isNodesPath } from "@/lib/node-bridge";
 import { peekPanel, warmPeek } from "@/lib/warm";
 
 const OnboardingTour = dynamic(() => import("@/components/onboarding/guided-tour").then((module) => module.OnboardingTour), { ssr: false });
+const NodeFrameHost = dynamic(() => import("@/components/nodes/node-frame-host"), { ssr: false });
+
+/**
+ * The Nodes tab's frame (components/nodes/node-frame-host.tsx): mounted the first time a `/nodes` page opens,
+ * then kept, hidden, on every other tab; gone with the account or space it opened in. While a `/nodes` page
+ * shows, the sidebar folds to its rail, as on the Agents tab (`data-code-panel`, lib/sidebar-rail.ts).
+ */
+function NodesSlot() {
+  const pathname = usePathname();
+  const onNodes = isNodesPath(pathname);
+  const { offered, account } = useNodesTab();
+  const [opened, setOpened] = useState<string | null>(null);
+  useEffect(() => {
+    if (onNodes && offered && account) setOpened(account);
+  }, [onNodes, offered, account]);
+  useEffect(() => {
+    if (!onNodes || desktopExport()) return;
+    const root = document.documentElement;
+    delete root.dataset.sidebarHover;
+    root.dataset.codePanel = "open";
+    return () => {
+      delete root.dataset.codePanel;
+    };
+  }, [onNodes]);
+  if (!offered || !opened || opened !== account) return null;
+  return (
+    <NodesBoundary key={opened} active={onNodes}>
+      <NodeFrameHost active={onNodes} />
+    </NodesBoundary>
+  );
+}
 
 function MobileNavigation({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -189,6 +224,7 @@ function Frame({ children }: { children: React.ReactNode }) {
           <VerificationBanner />
           <main id="main-content" tabIndex={-1} data-theme-canvas className="relative min-h-0 min-w-0 flex-1 overflow-y-auto focus:outline-none">
             <FeatureGate>{children}</FeatureGate>
+            <NodesSlot />
           </main>
           <AssistantDock />
         </div>
@@ -251,7 +287,7 @@ function Frame({ children }: { children: React.ReactNode }) {
 }
 
 /** The owner's own surfaces: never shown in a space someone shared with you. */
-const OWNER_ONLY_PAGES = ["/today", "/metrics", "/connect", "/marketplace", "/trash", "/start", "/welcome"];
+const OWNER_ONLY_PAGES = ["/today", "/metrics", "/connect", "/marketplace", "/trash", "/start", "/welcome", "/nodes"];
 
 /** Renders immediately. A 401 on the shell query sends the browser to /login. */
 function AuthGate({ children }: { children: React.ReactNode }) {

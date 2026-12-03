@@ -60,3 +60,51 @@ test("one Stop everything control: it stops work and holds new runs, then the pi
     globalThis.fetch = original;
   }
 });
+
+test("a node's turn and its run show the node's face and name, and open its chat in the Nodes tab", async () => {
+  const now = new Date().toISOString();
+  const atlas = { id: "n1", name: "Atlas", avatar: { shape: "hex", color: "#E07A5F", eyes: "dot" } };
+  const state = {
+    paused: false,
+    calls: [
+      { id: "assistant:c1", kind: "assistant", label: "Atlas is working", detail: "Find flights to Lisbon", model: "m", startedAt: now, href: "/nodes/r/room1", node: atlas },
+      { id: "assistant:c2", kind: "assistant", label: "Assistant is thinking", detail: "Plan my day", model: "m", startedAt: now },
+    ],
+    running: [{ id: "j1", taskId: "t1", title: "Compare the vendors", priority: "p2", kind: "research", status: "running", position: null, model: "m", progress: "Reading", startedAt: now, node: { ...atlas, paused: false }, href: "/nodes/r/room1" }],
+    waiting: [],
+    queued: [],
+  };
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/api/agent/state")) return json(state);
+    if (url.includes("/api/shell")) return json({ user: { id: "u1" }, modules: "runs,workspace", space: null });
+    return json({});
+  }) as typeof fetch;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { gcTime: 0 } } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><ActivityControls /></QueryClientProvider>));
+    for (let i = 0; i < 20 && !/Working/.test(host.textContent ?? ""); i++) await wait();
+    await act(async () => host.querySelector<HTMLButtonElement>(".activity-pill")!.click());
+    const panel = host.querySelector("[data-activity-panel]")!;
+    const sections = [...panel.querySelectorAll("section")].map((section) => ({ title: section.querySelector("h3")?.firstChild?.textContent, rows: [...section.querySelectorAll(".activity-row-title")].map((row) => row.textContent) }));
+    assert.deepEqual(sections, [
+      { title: "Nodes", rows: ["Atlas is working"] },
+      { title: "Model calls", rows: ["Assistant: Assistant is thinking"] },
+      { title: "Agent tasks", rows: ["Compare the vendors"] },
+    ]);
+    const links = [...panel.querySelectorAll<HTMLAnchorElement>("a.activity-row-main")];
+    assert.deepEqual(links.map((link) => [link.getAttribute("href"), link.querySelector(".activity-row-title")?.textContent]), [["/nodes/r/room1", "Atlas is working"], ["/nodes/r/room1", "Compare the vendors"]]);
+    assert.ok(links.every((link) => link.querySelector(".activity-row-icon .node-face")), "each node row shows its face, not an icon");
+    assert.match(links[1]!.textContent ?? "", /Atlas · Reading/);
+    assert.equal(panel.querySelector<HTMLButtonElement>('button[aria-label="Stop Atlas"]') !== null, true);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    client.clear();
+    globalThis.fetch = original;
+  }
+});
