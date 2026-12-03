@@ -22,7 +22,7 @@ import { expandHome, harmlessPath, inTemp, knownWorkspace, shellPath, within } f
 import { runTrustedGit } from "./git-gate.js";
 import { OCCUPIED } from "./queue-policy.js";
 import { gitWrites } from "./git-read.js";
-import { parseShell } from "./shell-parse.js";
+import { atEachPlace, parseShell } from "./shell-parse.js";
 import { askPerson, DANGEROUS_GIT_CONFIG, grantFolder, grantFolderToRun, outsideArgs, realOutside, segmentReadsOnly, type Held, type JobContext } from "./tools.js";
 import { addWorktree } from "./worktrees.js";
 
@@ -375,13 +375,13 @@ async function settle(ctx: JobContext, want: Want, holder: FolderHolder, options
 }
 
 /**
- * Paths a shell command writes outside `root`: what each writing program names, the folder it runs in, redirects,
+ * Paths a shell command writes outside `root`: what each writing program names, each folder it may run in, redirects,
  * and the git config files it writes. A segment is a read only as the judges see one (workspace/tools.ts
  * `segmentReadsOnly`, git-read.ts): what xargs feeds, a variable set in front or a word the shell expands makes it a change.
  */
 export async function writtenOutside(root: string, command: string, cwd = root): Promise<string[]> {
   const paths = new Set<string>();
-  for (const segment of parseShell(command, cwd)) {
+  for (const segment of atEachPlace(parseShell(command, cwd))) {
     const writes = segment.argv.length > 0 && !(await segmentReadsOnly(segment));
     if (writes) {
       for (const path of outsideArgs(root, segment.argv, segment.cwd)) paths.add(resolve(segment.cwd, expandHome(path)));

@@ -96,7 +96,9 @@ export function commandKind(command: string, root: string): string | null {
   if (!segments.length) return null;
   const kinds: string[] = [];
   for (const segment of segments) {
-    const kind = segmentKind(segment.argv, segment.cwd);
+    // A program that may run in more than one folder (`cd x; python3 a.py`) has a kind only when it is the same in each.
+    const each = new Set((segment.cwds ?? [segment.cwd]).map((cwd) => segmentKind(segment.argv, cwd)));
+    const kind = each.size === 1 ? [...each][0]! : null;
     if (kind === null) return null;
     if (kind) kinds.push(kind);
   }

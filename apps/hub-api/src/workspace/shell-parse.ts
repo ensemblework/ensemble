@@ -1,20 +1,29 @@
 /**
  * A coding agent's shell command read the way a shell reads it, closely enough to judge it: the
- * programs it runs, the folder each one runs in (`cd dir && …`), and the files it redirects to.
+ * programs it runs, the folders each one may run in (`cd dir && …`), and the files it redirects to.
  * Quotes are honoured before anything is split, so `node -e 'a; b'` is one program and the code
- * inside it is not read as paths. Heredoc bodies, comments and fd duplications (`2>&1`) are skipped;
- * `$(…)`, `${ …; }` and backtick commands are read as commands of their own, also inside double
- * quotes and arithmetic. Where the shell could read the text otherwise than this, nothing is skipped
- * and every segment is marked `unsure`; where the paths it names cannot be told from its words, every
- * segment is marked `opaque` too.
+ * inside it is not read as paths. Comments and fd duplications (`2>&1`) are skipped, and so are
+ * here-document bodies, but for the substitutions in an unquoted one; `$(…)`, `${ …; }` and backtick
+ * commands are read as commands of their own, also inside double quotes, arithmetic and those bodies.
+ * Where the shell could read the text otherwise than this, nothing is skipped and every segment is
+ * marked `unsure`; where the paths it names cannot be told from its words, every segment is marked
+ * `opaque` too. The reading takes time that grows with the command's length, within a budget.
  */
 import { homedir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 export type ShellSegment = {
+  /** The words the program is given, brace lists expanded (`~/{a,b}` is two words), other expansions as written. */
   argv: string[];
-  /** The folder the program runs in, after any `cd` earlier in the command. */
+  /** The folder the program runs in, after any `cd` earlier in the command, taking each as done. */
   cwd: string;
+  /**
+   * Every folder the program may run in, `cwd` first, when that is not the only one: a `cd` that may fail or not run
+   * (`cd x; …`, `make && cd x; …`) leaves the command where it was, and one the parse does not follow (in a subshell, a
+   * pipeline, the background, a body or a group, after `||` or `!`, in `eval`, `bash -c` or `${ …; }`) may leave any
+   * segment in any folder the command names. The judges check each relative path from each of them (`atEachPlace`).
+   */
+  cwds?: string[];
   redirects: Array<{ path: string; write: boolean }>;
   /** `VAR=value` or `env` before the program (or alone): it changes what the program loads or runs (`LD_PRELOAD`, `PAGER`). */
   assigned?: boolean;
@@ -30,26 +39,32 @@ export type ShellSegment = {
    */
   globs?: Array<{ index: number; pattern: string }>;
   /**
-   * The shell may read the command otherwise than this parse: it has a here-document, a carriage return outside
-   * quotes, a `~-`, or text this cannot follow as the shell does (arithmetic holding quotes or `;`, a quote, a
-   * substitution or a here-document that never ends). Set on every segment of such a command, so no gate takes any
-   * part of it as only reading (workspace/tools.ts `segmentReadsOnly`, engines/judge.ts `quietCommand`, command-kind.ts).
-   * A command that sets a variable that changes what later commands run or where they go (`STEERING`: `PATH`, `IFS`,
-   * `LD_PRELOAD`…), in any form (`PATH=.`, `export`, `read`, `printf -v`, `${X:=…}`, arithmetic), is unsure too.
+   * The shell may read the command otherwise than this parse, or run what its words do not show: it has a here-document,
+   * a carriage return outside quotes, a brace list, a redirect to a file named by an expansion or a glob (`< "$f"`), a
+   * quoted keyword where a command starts, a `)` or `}` that closes nothing, a case inside a substitution, a function, a
+   * `cd` whose folder the parse does not follow (`ShellSegment.cwds`), or text this cannot follow as the shell does
+   * (arithmetic holding quotes or `;`, a quote, a substitution, a group or a here-document that never ends). Set on every
+   * segment of such a command, so no gate takes any part of it as only reading (workspace/tools.ts `segmentReadsOnly`,
+   * engines/judge.ts `quietCommand`, command-kind.ts). A command that sets a variable that changes what later commands
+   * run or where they go (`STEERING`: `PATH`, `IFS`, `LD_PRELOAD`, `PAGER`, `NODE_OPTIONS`…) in a form this parse sees
+   * (`PATH=.`, `export`, `read`, `printf -v`, `${X:=…}`, arithmetic, `{PATH}>file`) is unsure too.
    */
   unsure?: boolean;
   /**
    * Where the command's paths lead cannot be told from its words: a `cd -`, `popd`, `~-` or `~+1` with no folder of
    * the command's own to go back to, a `cd` or `~` after the command sets CDPATH, HOME, PWD or OLDPWD, or a command too
-   * long or too intricate to read in full (`MAX_COMMAND`, the reading's work and nesting limits). Set on every segment
-   * of such a command, with `unsure`; the judges refuse it in every mode (engines/judge.ts), since the hard floor cannot
-   * hold the paths it names.
+   * long or too intricate to read in full (`MAX_COMMAND`, the reading's work and nesting limits, brace lists of more than
+   * `MAX_BRACE_WORDS` words, more than `MAX_PLACES` folders, `MAX_SEGMENTS` programs or `MAX_CHECKS` path checks). Set on
+   * every segment of such a command, with `unsure`; the judges refuse it in every mode (engines/judge.ts), since the hard
+   * floor cannot hold the paths it names.
    */
   opaque?: boolean;
 };
 
-/** A glob pattern's own text for `text` the shell took literally (quoted or escaped): its glob characters escaped. */
-const literalGlob = (text: string): string => text.replace(/[\\*?[\]]/g, "\\$&");
+/** A glob pattern's own text for `text` the shell took literally (quoted or escaped): its glob and brace characters escaped. */
+const literalGlob = (text: string): string => text.replace(/[\\*?[\]{},]/g, "\\$&");
+/** The word a pattern stands for: its escapes taken away. */
+const patternText = (pattern: string): string => pattern.replace(/\\([\s\S])/g, "$1");
 
 const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -108,15 +123,104 @@ export function firstGlobComponent(pattern: string): string {
   return pattern;
 }
 
-/** Whether a pattern from `parseShell` has an unescaped `*` or `?`, or an unescaped `[` with a `]` after it. */
+/** Whether a pattern from `parseShell` has an unescaped `*` or `?`, or an unescaped `[` with an unescaped `]` after the character that follows it. */
 export function hasGlob(pattern: string): boolean {
+  // The first `[` leaves the most room for a `]`: one pass, however many there are.
+  let open = -1;
   for (let at = 0; at < pattern.length; at += 1) {
     const char = pattern[at]!;
     if (char === "\\") at += 1;
     else if (char === "*" || char === "?") return true;
-    else if (char === "[" && /(^|[^\\])\]/.test(pattern.slice(at + 2))) return true;
+    else if (char === "[" && open < 0) open = at;
+    else if (char === "]" && open >= 0 && at >= open + 2) return true;
   }
   return false;
+}
+
+/** The most words one word's brace lists expand to, and the characters of all of them, before the command is not read in full. */
+const MAX_BRACE_WORDS = 1024;
+const MAX_BRACE_CHARS = 256 * 1024;
+/** A sequence's own text (`1..10`, `a..e`, `0..20..5`). */
+const SEQUENCE = /^(?:([+-]?\d{1,9})\.\.([+-]?\d{1,9})|([A-Za-z])\.\.([A-Za-z]))(?:\.\.([+-]?\d{1,9}))?$/;
+
+/** The words of a brace sequence (`{1..3}`, `{01..10}`, `{a..e..2}`), or null when there are too many. */
+function sequenceWords(match: RegExpExecArray): string[] | null {
+  const step = Math.abs(Number(match[5] ?? 1)) || 1;
+  const letters = match[3] !== undefined;
+  const from = letters ? match[3]!.charCodeAt(0) : Number(match[1]);
+  const to = letters ? match[4]!.charCodeAt(0) : Number(match[2]);
+  if (Math.floor(Math.abs(to - from) / step) + 1 > MAX_BRACE_WORDS) return null;
+  // `{01..10}` pads every number to the wider end's width.
+  const width = !letters && /^[+-]?0\d/.test(match[1]!) || /^[+-]?0\d/.test(match[2] ?? "") ? Math.max(match[1]!.length, match[2]!.length) : 0;
+  const words: string[] = [];
+  for (let at = from; from <= to ? at <= to : at >= to; at += from <= to ? step : -step) {
+    if (letters) words.push(String.fromCharCode(at));
+    else words.push(at < 0 ? `-${String(-at).padStart(width - 1, "0")}` : String(at).padStart(width, "0"));
+  }
+  return words;
+}
+
+/**
+ * The leftmost brace list of `text` the shell expands, `\\` escaping the character after it: a `{…}` with a `,` of its
+ * own (`{a,b}`, nested lists inside) or a sequence (`{1..3}`), not one opened by `${`. Where it starts and ends, and the
+ * texts it stands for (still holding their own lists); null when there is none. One pass, however the braces nest.
+ */
+function braceList(text: string): { start: number; end: number; parts: string[] } | null {
+  const open: Array<{ at: number; commas: number[]; dollar: boolean }> = [];
+  let best: { start: number; end: number; parts: string[] } | null = null;
+  for (let at = 0; at < text.length; at += 1) {
+    const char = text[at]!;
+    if (char === "\\") at += 1;
+    else if (char === "{") open.push({ at, commas: [], dollar: text[at - 1] === "$" });
+    else if (char === "," && open.length) open.at(-1)!.commas.push(at);
+    else if (char === "}" && open.length) {
+      const list = open.pop()!;
+      if (list.dollar || (best && best.start < list.at)) continue;
+      const body = text.slice(list.at + 1, at);
+      if (list.commas.length) {
+        const cuts = [list.at, ...list.commas, at];
+        best = { start: list.at, end: at, parts: cuts.slice(1).map((cut, index) => text.slice(cuts[index]! + 1, cut)) };
+        continue;
+      }
+      const sequence = body.length <= 40 ? SEQUENCE.exec(body) : null;
+      if (!sequence) continue;
+      const parts = sequenceWords(sequence);
+      // Too many words: a list of more than the most there may be.
+      best = { start: list.at, end: at, parts: parts ?? Array.from({ length: MAX_BRACE_WORDS + 1 }, () => "") };
+    }
+  }
+  return best;
+}
+
+/**
+ * A word's brace lists expanded as the shell expands them, before anything else (`a{b,c}d` is `abd acd`, `{1..3}` is
+ * `1 2 3`, lists nest): the words, as patterns like `ShellSegment.globs` (`\\` escapes what was quoted, which no list
+ * splits). Null past `MAX_BRACE_WORDS` words or `MAX_BRACE_CHARS` characters.
+ */
+export function braceExpand(pattern: string): string[] | null {
+  const left = { lists: 64, chars: MAX_BRACE_CHARS };
+  const expand = (text: string): string[] | null => {
+    const list = braceList(text);
+    if (!list) return [text];
+    if ((left.lists -= 1) < 0) return null;
+    const tails = expand(text.slice(list.end + 1));
+    if (!tails) return null;
+    const prefix = text.slice(0, list.start);
+    const words: string[] = [];
+    for (const part of list.parts) {
+      const heads = expand(part);
+      if (!heads) return null;
+      for (const head of heads) {
+        for (const tail of tails) {
+          const word = prefix + head + tail;
+          if (words.length >= MAX_BRACE_WORDS || (left.chars -= word.length) < 0) return null;
+          words.push(word);
+        }
+      }
+    }
+    return words;
+  };
+  return expand(pattern);
 }
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
@@ -161,8 +265,9 @@ function accountHome(name: string, home: string): string {
  * check sees the more protected path.
  */
 export function expandWord(word: string, home = homedir(), cwd?: string): string {
-  let expanded = word.replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, () => home);
-  if (cwd !== undefined) expanded = expanded.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, () => cwd);
+  // `${HOME:0}`, `${HOME%/}` and the like are taken as the folder too: a check sees the more protected path.
+  let expanded = word.replace(/\$\{HOME(?:[:#%/^,@][^}]*)?\}|\$HOME(?![A-Za-z0-9_])/g, () => home);
+  if (cwd !== undefined) expanded = expanded.replace(/\$\{PWD(?:[:#%/^,@][^}]*)?\}|\$PWD(?![A-Za-z0-9_])/g, () => cwd);
   const assignment = ASSIGNMENT.exec(expanded);
   if (!assignment) return leadingTilde(expanded, home, cwd);
   const value = expanded.slice(assignment[0].length);
@@ -190,7 +295,7 @@ export function fedArguments(front: string[]): boolean {
 }
 
 /** The program and its arguments without leading keywords (`then`, `!`), `VAR=value` assignments and wrappers like `env` or `nohup`. */
-export function programArgv(words: string[]): string[] {
+export function programArgv(words: string[], splits = 8): string[] {
   let start = 0;
   for (;;) {
     while (start < words.length && (ASSIGNMENT.test(words[start]!) || KEYWORDS.has(words[start]!))) start += 1;
@@ -203,11 +308,12 @@ export function programArgv(words: string[]): string[] {
     // env -u X cmd, env -S 'cmd args', timeout -s KILL 30 cmd, nice -n 5 cmd, stdbuf -oL cmd, xargs -n 1 cmd
     while (start < words.length) {
       const option = words[start]!;
-      if (name === "env" && (option === "-S" || option.startsWith("--split-string"))) {
+      // Each split string is read again, a few deep: past that the words are taken as they stand (the segment is `fed`).
+      if (name === "env" && splits > 0 && (option === "-S" || option.startsWith("--split-string"))) {
         const value = option.includes("=") ? option.slice(option.indexOf("=") + 1) : (words[start + 1] ?? "");
-        return programArgv([...value.split(/\s+/).filter(Boolean), ...words.slice(start + (option.includes("=") ? 1 : 2))]);
+        return programArgv([...value.split(/\s+/).filter(Boolean), ...words.slice(start + (option.includes("=") ? 1 : 2))], splits - 1);
       }
-      if (name === "env" && /^-S./.test(option)) return programArgv([...option.slice(2).split(/\s+/).filter(Boolean), ...words.slice(start + 1)]);
+      if (name === "env" && splits > 0 && /^-S./.test(option)) return programArgv([...option.slice(2).split(/\s+/).filter(Boolean), ...words.slice(start + 1)], splits - 1);
       if (takesValue.has(option)) start += 2;
       else if (option.startsWith("-") || (name === "env" && ASSIGNMENT.test(option)) || /^\d+(\.\d+)?[smhd]?$/.test(option)) start += 1;
       else break;
@@ -261,7 +367,8 @@ function ansiQuoted(command: string, from: number): { text: string; end: number 
  * Variables that change what later commands run or where they go: a command that sets one is unsure
  * (`ShellSegment.unsure`), so none of it is taken as only reading and no answer's kind covers it.
  */
-const STEERING = /^(PATH|CDPATH|BASH_ENV|ENV|IFS|HOME|PWD|OLDPWD|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|GLOBIGNORE|LD_\w*|DYLD_\w*|GIT_\w*)$/;
+const STEERING =
+  /^(PATH|CDPATH|BASH_ENV|ENV|IFS|HOME|PWD|OLDPWD|TMPDIR|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|GLOBIGNORE|BASH_XTRACEFD|TEXTDOMAINDIR|EDITOR|VISUAL|PAGER|MANPAGER|LESSOPEN|LESSCLOSE|PYTHONPATH|PYTHONSTARTUP|NODE_OPTIONS|RUBYOPT|PERL5OPT|PERL5LIB|RIPGREP_CONFIG_PATH|LD_\w*|DYLD_\w*|GIT_\w*)$/;
 /** Of those, the ones this parse reads itself: CDPATH for `cd name`, HOME for `~` and a bare `cd`, PWD for `~+` and `$PWD`, OLDPWD for `cd -`. */
 const FOLDER_VARIABLES = new Set(["CDPATH", "HOME", "PWD", "OLDPWD"]);
 /** Builtins that set the variables they name (`export PATH=…`, `declare -x IFS`). */
@@ -270,14 +377,67 @@ const DECLARES = new Set(["export", "declare", "typeset", "local", "readonly"]);
 const SETTER_VALUES: Record<string, string> = { read: "adinNptu", mapfile: "dnOsuCc", readarray: "dnOsuCc", printf: "v", getopts: "" };
 /** Keywords a subshell's `(` may follow (`if (…)`, `! (…)`). */
 const BEFORE_SUBSHELL = new Set([...KEYWORDS, "time"]);
-/** A variable set in arithmetic: `x=1`, `x+=1`, `a[i]<<=2`, `--x`, `x++`. */
-const ARITHMETIC_SETS = /([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|(?:\+\+|--)\s*([A-Za-z_]\w*)|([A-Za-z_]\w*)\s*(?:\+\+|--)/g;
+/** Words the shell takes as its own only unquoted and where a command starts: quoted there, the shell reads the command otherwise than this parse. */
+const RESERVED = new Set([...BEFORE_SUBSHELL, "fi", "done", "case", "esac", "in", "for", "select", "function", "coproc", "{", "}", "[[", "]]"]);
+/** Keywords that open a compound command whose body runs when, or as often as, its condition says. */
+const COMPOUNDS = new Set(["if", "while", "until", "for", "select"]);
 
-/** The variables arithmetic sets (`x=1`, `x+=2`, `x++`); `*` where the name is a variable's value or a substitution's output (`$x=1`). */
+/**
+ * The variables arithmetic sets (`x=1`, `x+=2`, `a[i]<<=2`, `x++`, `--x`); `*` where the name is a variable's value or a
+ * substitution's output (`$x=1`, `${x}++`). One pass over the text, each name looked at once.
+ */
 function arithmeticNames(text: string): string[] {
   const names: string[] = [];
-  for (const match of text.matchAll(ARITHMETIC_SETS)) names.push(text[match.index - 1] === "$" ? "*" : (match[1] ?? match[2] ?? match[3])!);
-  if (/[})]\s*(?:(?:[-+*/%&|^]|<<|>>)?=(?!=)|\+\+|--)|(?:\+\+|--)\s*\$/.test(text)) names.push("*");
+  const length = text.length;
+  const blank = (at: number) => {
+    while (at < length && /\s/.test(text[at]!)) at += 1;
+    return at;
+  };
+  /** An assignment (`=`, `+=`, `<<=`… but not `==`) or `++`/`--` at `at`. */
+  const sets = (at: number) => {
+    const [char, next] = [text[at], text[at + 1]];
+    if (char === "=") return next !== "=";
+    if ((char === "+" || char === "-") && next === char) return true;
+    if (char !== undefined && "+-*/%&|^".includes(char) && next === "=") return true;
+    return (char === "<" || char === ">") && next === char && text[at + 2] === "=";
+  };
+  /** A `++` or `--` came last, with only blanks after it. */
+  let stepped = false;
+  for (let at = 0; at < length; ) {
+    const char = text[at]!;
+    if (/[A-Za-z_$]/.test(char) && (char !== "$" || /[A-Za-z_]/.test(text[at + 1] ?? ""))) {
+      let end = at + 1;
+      while (end < length && /\w/.test(text[end]!)) end += 1;
+      const name = char === "$" ? "*" : text.slice(at, end);
+      let after = blank(end);
+      // A subscript (`a[i]=1`): its own names are read as the pass goes on. One with brackets inside it (`a[b[0]]`) is
+      // not followed to its end, so each name is looked at once: the name counts as set.
+      let nested = false;
+      if (text[after] === "[") {
+        let close = after + 1;
+        while (close < length && text[close] !== "]" && text[close] !== "[") close += 1;
+        if (text[close] === "]") after = blank(close + 1);
+        else nested = text[close] === "[";
+      }
+      if (stepped || nested || sets(after)) names.push(name);
+      stepped = false;
+      at = end;
+      continue;
+    }
+    if (/\d/.test(char)) {
+      while (at < length && /\w/.test(text[at]!)) at += 1;
+      stepped = false;
+      continue;
+    }
+    if ((char === "+" || char === "-") && text[at + 1] === char) {
+      stepped = true;
+      at += 2;
+      continue;
+    }
+    if ((char === "}" || char === ")") && sets(blank(at + 1))) names.push("*");
+    if (!/\s/.test(char)) stepped = false;
+    at += 1;
+  }
   return names;
 }
 
@@ -341,19 +501,44 @@ type Reading = {
   opaque: boolean;
   /** Work left (characters looked at, across every nested reading) before the reading stops and the command is opaque. */
   budget: number;
+  /** Readings left (the command's own and each one inside it) before the reading stops: each costs time of its own. */
+  readings: number;
   /** Substitutions and quotes open around the text being read. */
   depth: number;
   /** For each text read, where a `$((` or `((` turned out not to be arithmetic: read as commands from then on, never tried again. */
   notArithmetic: Map<string, Set<number>>;
   /** Of `FOLDER_VARIABLES`, those the command has set so far; `*` once it sets a variable whose name only shows when it runs. */
   changed: Set<string>;
+  /** Every folder the command may run something in: where it starts, and each folder a `cd`, `pushd` or `popd` in any of its readings may lead to. */
+  places: string[];
+  /**
+   * A `cd`, `pushd` or `popd` whose effect on what follows the parse does not follow: in a subshell, a pipeline, the
+   * background, a group or function, a loop's or condition's body or a case, after `||` or `!`, behind a wrapper, or in
+   * a reading inside the command (`eval`, `bash -c`, `$(…)`, `${ …; }`). Every segment may then run in any of `places`.
+   */
+  lostFolder: boolean;
+  /** The values visible assignments give each variable (`X=a`, `export X=~/b`, `for X in a b`), as the shell holds them. */
+  values: Map<string, string[]>;
+  /** Variables whose value may be one the words do not show: set by `read`, `$(…)`, arithmetic and the like, or used before a sure assignment (`*`: any). */
+  unseen: Set<string>;
+  /** Variables a sure assignment has set so far: given there, at the top of the command as given, by a command that always runs. */
+  sure: Set<string>;
 };
 
 /** Longer commands are not read: Linux takes no single argument longer (MAX_ARG_STRLEN), and the judges refuse them (`opaque`). */
 export const MAX_COMMAND = 128 * 1024;
-/** The most work one reading does (about 50 steps a character, at most a million) and how deep its substitutions and quotes nest, before it stops. */
+/** The most work one reading does (about 50 steps a character, at most a million), how deep its substitutions and quotes nest, and how many readings it holds, before it stops. */
 const MAX_WORK = 1_000_000;
 const MAX_DEPTH = 100;
+const MAX_READINGS = 10_000;
+/**
+ * The most folders a command may move between, programs it may run, and path checks the judges make for it (each word
+ * and redirect once for each folder it may run in, and once more for each `/` in it: each check looks at the disk), past
+ * which the command is too intricate to judge (`opaque`).
+ */
+const MAX_PLACES = 32;
+const MAX_SEGMENTS = 500;
+const MAX_CHECKS = 10_000;
 
 /** The reading stops where it is: the rest of the command is not read, and the judges refuse it (`ShellSegment.opaque`). */
 function stopReading(reading: Reading): void {
@@ -369,34 +554,136 @@ function spent(reading: Reading, steps = 1): boolean {
   return true;
 }
 
-export function parseShell(command: string, root: string, home = homedir()): ShellSegment[] {
-  if (command.length > MAX_COMMAND) return [{ argv: [], cwd: root, redirects: [], unsure: true, opaque: true }];
-  const reading: Reading = { home, unsure: false, opaque: false, budget: Math.min(MAX_WORK, 50 * command.length + 10_000), depth: 0, notArithmetic: new Map(), changed: new Set() };
-  const { segments } = readCommands(command, 0, root, reading, null);
-  if (reading.opaque) return (segments.length ? segments : [{ argv: [], cwd: root, redirects: [] }]).map((segment) => ({ ...segment, unsure: true, opaque: true }));
-  return reading.unsure ? segments.map((segment) => ({ ...segment, unsure: true })) : segments;
+/** `first`, then each of `more` not in it yet. */
+const union = (first: readonly string[], ...more: Array<readonly string[]>): string[] => [...new Set([...first, ...more.flat()])];
+
+/** How many `/` a text has, counted up to `most`. */
+function slashes(text: string, most: number): number {
+  let count = 0;
+  for (let at = text.indexOf("/"); at >= 0 && count <= most; at = text.indexOf("/", at + 1)) count += 1;
+  return count;
+}
+
+/** How many words the judges make of `text` with the command's own values put in (`knownValues`), counted up to `most`. */
+function versions(text: string, known: ReadonlyMap<string, readonly string[]>, most: number): number {
+  let count = 1;
+  if (!known.size || !text.includes("$")) return count;
+  for (const use of text.matchAll(/\$\{?([A-Za-z_]\w*)/g)) if ((count *= known.get(use[1]!)?.length ?? 1) > most) return most + 1;
+  return count;
 }
 
 /**
- * Reads `command` from `start` as commands run in `root`: their segments, then those of the commands found inside
- * them. With `until`, the text is the body of a command substitution (`$(…)`, `${ …; }`, `<(…)`) and the reading stops at
- * the `)` or `}` that ends it: `end` is that index, or the text's length when it never comes.
+ * The path checks the judges make for these segments (`MAX_CHECKS`): each word and redirect, in each version the
+ * command's own values make of it, is followed through the disk from each folder its program may run in, one look for
+ * each part of that folder and of the word. Counted up to just past the limit.
  */
-function readCommands(command: string, start: number, root: string, reading: Reading, until: ")" | "}" | null): { segments: ShellSegment[]; end: number } {
+function pathChecks(segments: readonly ShellSegment[], known: ReadonlyMap<string, readonly string[]>): number {
+  let checks = 0;
+  for (const segment of segments) {
+    const texts = [...segment.argv, ...segment.redirects.map((redirect) => redirect.path)];
+    let words = 0;
+    let parts = 0;
+    for (const text of texts) {
+      const each = versions(text, known, MAX_CHECKS);
+      words += each * (1 + slashes(text, MAX_CHECKS));
+      parts += each;
+    }
+    for (const cwd of segment.cwds ?? [segment.cwd]) checks += words + parts * slashes(cwd, MAX_CHECKS);
+    if (checks > MAX_CHECKS) break;
+  }
+  return checks;
+}
+
+/**
+ * An expansion whose value the words do not show: a variable (but `$HOME` and `$PWD`, expanded before, and those only ever
+ * a number: `$$`, `$?`, `$#`, `$!`, `$RANDOM`…), `${…}`, a command's output (`$(…)`, a backtick command). Arithmetic
+ * (`$((…))`, `$[…]`) is a number.
+ */
+export const UNSEEN = /`|\$(?!\(\(|\[|[$?#!]|(?:RANDOM|SECONDS|LINENO|PPID|UID|EUID|BASHPID|EPOCHSECONDS)(?!\w)|\{(?:RANDOM|SECONDS|LINENO|PPID|UID|EUID|BASHPID|EPOCHSECONDS)\})[\w{(@*-]/;
+/** The values a parse saw its command give its variables, by the segments it returned (`knownValues`). */
+const KNOWN = new WeakMap<readonly ShellSegment[], ReadonlyMap<string, readonly string[]>>();
+const MAX_VALUES = 16;
+
+/**
+ * The values the command gives a variable where the words show them all (`X=src/a; cat $X`, `for f in *.ts; do wc -l "$f"`):
+ * only variables a sure assignment sets before any use, which nothing sets to a value the words do not show.
+ */
+export function knownValues(segments: readonly ShellSegment[]): ReadonlyMap<string, readonly string[]> {
+  return KNOWN.get(segments) ?? new Map();
+}
+
+/** Each segment once for every folder it may run in (`ShellSegment.cwds`), with `cwd` that folder: what the path checks judge. */
+export function atEachPlace(segments: readonly ShellSegment[]): ShellSegment[] {
+  return segments.flatMap((segment) => (segment.cwds ?? [segment.cwd]).map((cwd) => (cwd === segment.cwd ? segment : { ...segment, cwd })));
+}
+
+export function parseShell(command: string, root: string, home = homedir()): ShellSegment[] {
+  if (command.length > MAX_COMMAND) return [{ argv: [], cwd: root, redirects: [], unsure: true, opaque: true }];
+  const reading: Reading = {
+    home,
+    unsure: false,
+    opaque: false,
+    budget: Math.min(MAX_WORK, 50 * command.length + 10_000),
+    readings: MAX_READINGS,
+    depth: 0,
+    notArithmetic: new Map(),
+    changed: new Set(),
+    places: [root],
+    lostFolder: false,
+    values: new Map(),
+    unseen: new Set(),
+    sure: new Set(),
+  };
+  let { segments } = readCommands(command, 0, [root], reading, null);
+  // Where the parse lost a `cd`, every segment may run in every folder the command may be in.
+  if (reading.lostFolder) segments = segments.map((segment) => ({ ...segment, cwds: union([segment.cwd], segment.cwds ?? [], reading.places) }));
+  const known = new Map(reading.unseen.has("*") ? [] : [...reading.values].filter(([name]) => !reading.unseen.has(name)));
+  if (segments.length > MAX_SEGMENTS || pathChecks(segments, known) > MAX_CHECKS) stopReading(reading);
+  if (reading.opaque) return (segments.length ? segments : [{ argv: [], cwd: root, redirects: [] }]).map((segment) => ({ ...segment, unsure: true, opaque: true }));
+  const result = reading.unsure ? segments.map((segment) => ({ ...segment, unsure: true })) : segments;
+  KNOWN.set(result, known);
+  return result;
+}
+
+/** What ends a command: an operator, a subshell's or group's bracket, a case's `in`, `)` or `;;`; a new line is `;`. */
+type Ending = "start" | ";" | "&&" | "||" | "|" | "&" | "(" | ")" | "{" | "}" | "in";
+/** Endings after which a new list of commands starts. */
+const LIST_ENDS: ReadonlySet<Ending> = new Set<Ending>([";", "&", ")", "}", "in"]);
+/** `{NAME}>file`, `{NAME}<&0`: the shell opens a new descriptor and sets NAME to its number. */
+const NAMED_DESCRIPTOR = /^\{([A-Za-z_]\w*)(?:\[[^\]]*\])?\}$/;
+
+/**
+ * Reads `command` from `start` as commands run in the first of `at` (and possibly in the others): their segments, then
+ * those of the commands found inside them. With `until`, the text is the body of a command substitution (`$(…)`,
+ * `${ …; }`, `<(…)`) and the reading stops at the `)` or `}` that ends it: `end` is that index, or the text's length when
+ * it never comes.
+ */
+function readCommands(command: string, start: number, at: readonly string[], reading: Reading, until: ")" | "}" | null): { segments: ShellSegment[]; end: number } {
   // Each reading costs some work of its own, whatever its length.
-  if (reading.depth >= MAX_DEPTH || spent(reading, 20)) {
+  if (reading.depth >= MAX_DEPTH || (reading.readings -= 1) < 0 || spent(reading, 20)) {
     stopReading(reading);
     return { segments: [], end: command.length };
   }
   reading.depth += 1;
+  /** The command as given, not one read inside it: only there is a `cd` followed into the commands after it. */
+  const outermost = reading.depth === 1;
   const { home } = reading;
   const segments: ShellSegment[] = [];
   /** The segments of the commands found inside this text (substitutions, `bash -c` scripts), in the order found. */
   const inner: ShellSegment[] = [];
-  let cwd = root;
+  let cwd = at[0]!;
+  /** Every folder the next command may run in: `cwd` first, then those a `cd` that failed or did not run leaves it in. */
+  let here = union(at);
   /** The folder before the last `cd` (`cd -`) and the folders `pushd` left (`popd`), as far as this text shows them. */
   let oldpwd: string | null = null;
-  const stack: string[] = [];
+  let stack: string[] = [];
+  /** After a `cd` with `&&` behind it: the folders the command was in before it. The rest of that `&&` chain runs only where the `cd` went; what comes after the chain may run in either. */
+  let chain: string[] | null = null;
+  /** The list being read has a `cd`: sent to the background (`&`), it runs in a subshell, and the folder after it is not known. */
+  let listMoves = false;
+  /** What ended the command before this one, and what ends this one (`flush` reads both). */
+  let before: Ending = "start";
+  let ending: Ending = ";";
   let words: string[] = [];
   let redirects: ShellSegment["redirects"] = [];
   let word = "";
@@ -404,73 +691,111 @@ function readCommands(command: string, start: number, root: string, reading: Rea
   let pattern = "";
   let patterns: Array<string | null> = [];
   let inWord = false;
-  /** Part of the word was quoted or escaped: it is no descriptor number, and as a here-document's delimiter the body is taken as written. */
+  /** Part of the word was quoted or escaped: it is no descriptor number or keyword, and as a here-document's delimiter the body is taken as written. */
   let quoted = false;
   let redirect: { write: boolean; dup?: boolean } | "skip" | "heredoc" | null = null;
   const heredocs: Array<{ end: string; tabs: boolean; quoted: boolean }> = [];
   let heredocTabs = false;
-  /** Subshells and groups opened here and not closed yet: their `)` or `}` does not end the substitution being read. */
-  let parens = 0;
+  /** Subshells opened here and not closed yet, with where the command was at their `(`: their `)` goes back there, and does not end the substitution being read. */
+  const subshells: Array<{ cwd: string; here: string[]; oldpwd: string | null; stack: string[]; chain: string[] | null; listMoves: boolean }> = [];
+  /** Groups (`{ …; }`) and compound commands (`if`, `while`, `until`, `for`, `select`) opened here and not closed yet. */
   let braces = 0;
+  let compound = 0;
   /** `case … in` statements open here, whether a pattern (which a `)` ends) comes next, and a `case x` waiting for its `in` on the next line. */
   let cases = 0;
   let casePattern = false;
   let caseWord = false;
+  /** Where in `words` an unquoted `case` started the command, or -1. */
+  let caseAt = -1;
   let notArithmetic = reading.notArithmetic.get(command);
   if (!notArithmetic) reading.notArithmetic.set(command, (notArithmetic = new Set()));
 
-  const readText = (text: string, at: string) => inner.push(...readCommands(text, 0, at, reading, null).segments);
+  const readText = (text: string, places: readonly string[]) => inner.push(...readCommands(text, 0, places, reading, null).segments);
   /** The paths the command names can no longer be told from its words. */
   const lost = () => {
     reading.opaque = true;
     reading.unsure = true;
   };
-  /** A variable the command sets: one of `STEERING` makes it unsure; one this parse reads itself is no longer known. */
-  const noteSet = (name: string) => {
+  const loseFolder = () => {
+    reading.lostFolder = true;
+    reading.unsure = true;
+  };
+  /** Folders a `cd` may lead to, kept for every segment once the parse loses the folder (`Reading.places`). */
+  const reach = (targets: readonly string[]) => {
+    for (const target of targets) {
+      if (reading.places.includes(target)) continue;
+      if (reading.places.length >= MAX_PLACES || spent(reading, target.length)) return stopReading(reading);
+      reading.places.push(target);
+    }
+  };
+  /**
+   * A variable the command sets: one of `STEERING` makes it unsure; one this parse reads itself is no longer known. With
+   * the value it is given where the words show it (`Reading.values`), else one they do not show.
+   */
+  const noteSet = (name: string, value?: string) => {
     if (name === "*" || STEERING.test(name)) reading.unsure = true;
     if (name === "*" || FOLDER_VARIABLES.has(name)) reading.changed.add(name);
+    const values = reading.values.get(name) ?? [];
+    if (value === undefined || UNSEEN.test(value) || values.length >= MAX_VALUES) reading.unseen.add(name);
+    else reading.values.set(name, [...values, value]);
+  };
+  /** Variables a word uses (`$X`, `${X}`): one no sure assignment has set yet may hold a value from outside the command. */
+  const noteUses = (text: string) => {
+    if (!text.includes("$")) return;
+    for (const use of text.matchAll(/\$\{?([A-Za-z_]\w*)/g)) if (!reading.sure.has(use[1]!)) reading.unseen.add(use[1]!);
   };
   const changed = (name: string) => reading.changed.has(name) || reading.changed.has("*");
+  /** Where a command starts: no word yet, or only keywords that come before one (`then`, `!`, `time`). */
+  const commandStarts = () => words.every((each) => BEFORE_SUBSHELL.has(each));
   /**
-   * `cd`, `pushd` and `popd` as the shell takes them: the folder the next commands run in. Where the words cannot tell
-   * it (`cd -` or `popd` with no earlier folder here, `pushd +1`, `cd name` once the command set CDPATH, a bare `cd` once
-   * it set HOME), the command is opaque.
+   * `cd`, `pushd` and `popd` as the shell takes them: the folders the next commands may run in, from each folder the
+   * command may be in now (`here`), `cwd` the first. Where the words cannot tell it (`cd -` or `popd` with no earlier
+   * folder here, `pushd +1`, `cd name` once the command set CDPATH, a bare `cd` once it set HOME), the command is
+   * opaque and null comes back.
    */
-  const moveTo = (program: string, args: string[]) => {
-    let at = 0;
-    while (at < args.length && args[at]!.startsWith("-") && args[at] !== "-") {
-      at += 1;
-      if (args[at - 1] === "--") break;
+  const moveTo = (program: string, args: string[]): string[] | null => {
+    let index = 0;
+    while (index < args.length && args[index]!.startsWith("-") && args[index] !== "-") {
+      index += 1;
+      if (args[index - 1] === "--") break;
     }
-    const options = args.slice(0, at).filter((arg) => arg !== "--");
-    const target = args[at];
-    const go = (to: string) => {
-      oldpwd = cwd;
-      cwd = to;
-    };
+    const options = args.slice(0, index).filter((arg) => arg !== "--");
+    const target = args[index];
     // `cd name` looks in CDPATH's folders first; a path from `/`, `.` or `..` does not.
-    const named = (word: string) => (changed("CDPATH") && !/^(\/|\.\.?(\/|$))/.test(expandWord(word, home, cwd)) ? null : resolve(cwd, expandWord(word, home, cwd)));
-    if (program === "popd") {
-      if (args.length || !stack.length) return lost();
-      return go(stack.pop()!);
-    }
-    if (program === "pushd") {
+    const named = (from: string) => {
+      const expanded = expandWord(target!, home, from);
+      return changed("CDPATH") && !/^(\/|\.\.?(\/|$))/.test(expanded) ? null : resolve(from, expanded);
+    };
+    const fromEach = () => {
+      const to = here.map(named);
+      return to.includes(null) ? null : (to as string[]);
+    };
+    // Back to a folder the command was in: the one the words say when only one folder is possible now, else any it has been in.
+    const back = (to: string) => [to, ...(here.length > 1 ? reading.places : [])];
+    let targets: string[] | null;
+    if (program === "popd") targets = args.length || !stack.length ? null : back(stack.pop()!);
+    else if (program === "pushd") {
       // Alone it swaps the two folders on top of the stack; `-n`, `+1` and `-1` change the stack in ways not followed here.
-      if (options.length || (target !== undefined && /^[+-]\d/.test(target)) || (target === undefined && !stack.length)) return lost();
-      if (target === undefined) {
+      if (options.length || (target !== undefined && /^[+-]\d/.test(target)) || (target === undefined && !stack.length)) targets = null;
+      else if (target === undefined) {
         const top = stack.pop()!;
         stack.push(cwd);
-        return go(top);
+        targets = back(top);
+      } else {
+        targets = fromEach();
+        if (targets) stack.push(cwd);
       }
-      const to = named(target);
-      if (to === null) return lost();
-      stack.push(cwd);
-      return go(to);
+    } else if (target === undefined) targets = changed("HOME") ? null : [home];
+    else if (target === "-") targets = oldpwd === null || changed("OLDPWD") ? null : back(oldpwd);
+    else targets = fromEach();
+    if (!targets) {
+      lost();
+      return null;
     }
-    if (target === undefined) return changed("HOME") ? lost() : go(home);
-    if (target === "-") return oldpwd === null || changed("OLDPWD") ? lost() : go(oldpwd);
-    const to = named(target);
-    return to === null ? lost() : go(to);
+    targets = union(targets);
+    oldpwd = cwd;
+    cwd = targets[0]!;
+    return targets;
   };
 
   const flush = () => {
@@ -478,56 +803,127 @@ function readCommands(command: string, start: number, root: string, reading: Rea
     const argv = programArgv(words);
     const front = words.slice(0, words.length - argv.length);
     const offset = words.length - argv.length;
-    const globs = patterns.flatMap((glob, at) => (glob !== null && at >= offset ? [{ index: at - offset, pattern: glob }] : []));
+    const globs = patterns.flatMap((glob, index) => (glob !== null && index >= offset ? [{ index: index - offset, pattern: glob }] : []));
     const assigned = front.some((word) => ASSIGNMENT.test(word) || word.split(/[\\/]/).pop() === "env");
     // `env -S '…'` splits and expands its string (programArgv reads the words it gives), `xargs` adds what it reads.
     const fed = fedArguments(front) || envSplits(words);
     if (argv.length || redirects.length || assigned) {
-      segments.push({ argv, cwd, redirects, ...(assigned ? { assigned: true } : {}), ...(fed ? { fed: true } : {}), ...(globs.length ? { globs } : {}) });
-      // What it sets counts before what runs with it (`CDPATH=/ cd etc`, `HOME=/x bash -c 'cat ~/y'`).
-      for (const name of setNames(front, argv)) noteSet(name);
+      segments.push({ argv, cwd, ...(here.length > 1 ? { cwds: [...here] } : {}), redirects, ...(assigned ? { assigned: true } : {}), ...(fed ? { fed: true } : {}), ...(globs.length ? { globs } : {}) });
+      // What it sets counts before what runs with it (`CDPATH=/ cd etc`, `HOME=/x bash -c 'cat ~/y'`), with the values the
+      // words show (`X=a`, `export X=~/b`); a bare `export X` changes no value.
+      const program = argv[0]?.split(/[\\/]/).pop() ?? "";
+      const declares = !argv.length || DECLARES.has(program);
+      const given = new Map<string, string>();
+      for (const word of declares ? [...front, ...argv.slice(1)] : front) {
+        const assignment = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(word);
+        if (assignment) given.set(assignment[1]!, expandWord(assignment[2]!, home, cwd));
+      }
+      const bare = DECLARES.has(program) ? new Set(argv.slice(1).filter((arg) => /^[A-Za-z_]\w*$/.test(arg))) : new Set<string>();
+      for (const name of setNames(front, argv)) if (!bare.has(name) || given.has(name)) noteSet(name, given.get(name));
+      // `for f in a b`: f takes each word. Sure where the command starts at its top, as a `cd` is (below).
+      const top = outermost && !subshells.length && !braces && !cases && before !== "||" && before !== "|" && before !== "&&" && ending !== "|" && ending !== "&";
+      if ((program === "for" || program === "select") && /^[A-Za-z_]\w*$/.test(argv[1] ?? "")) {
+        const loop = argv[1]!;
+        if (argv[2] === "in") for (const value of argv.slice(3)) noteSet(loop, expandWord(value, home, cwd));
+        else noteSet(loop);
+        if (top && compound === 1) reading.sure.add(loop);
+      } else if (top && !compound && declares) {
+        for (const name of given.keys()) reading.sure.add(name);
+      }
       const name = argv[0]?.split(/[\\/]/).pop();
       // `bash -c '…'` (or -lc, sh, zsh): the script is shell too, read as commands of its own.
       if (name && SHELLS.has(name)) {
         const flag = argv.findIndex((arg, index) => index > 0 && /^-[a-z]*c[a-z]*$/.test(arg));
-        if (flag > 0 && argv[flag + 1]) readText(argv[flag + 1]!, cwd);
+        if (flag > 0 && argv[flag + 1]) readText(argv[flag + 1]!, here);
       }
       // `eval` runs its words, joined by spaces, as commands.
-      if (name === "eval" && argv.length > 1) readText(argv.slice(1).join(" "), cwd);
-      if (name === "cd" || name === "pushd" || name === "popd") moveTo(name, argv.slice(1));
+      if (name === "eval" && argv.length > 1) readText(argv.slice(1).join(" "), here);
+      if (name === "cd" || name === "pushd" || name === "popd") {
+        const targets = moveTo(name, argv.slice(1));
+        if (targets) {
+          reach(targets);
+          listMoves = true;
+          // Followed into what comes next only in the command as given, run by this shell where the command starts: not in a
+          // subshell, pipeline, the background, a group, a body or a case, not after `||` or `|`, nothing but variables in front.
+          const followed =
+            outermost && !subshells.length && !braces && !compound && !cases && before !== "||" && before !== "|" && ending !== "|" && ending !== "&" && front.every((word) => ASSIGNMENT.test(word));
+          if (!followed) loseFolder();
+          if (followed && ending === "&&") {
+            chain = union(chain ?? [], here);
+            here = targets;
+          } else here = union(targets, here);
+        }
+      }
     }
-    if (words.length) caseWord = words.length === 2 && words[0] === "case";
+    if (words.length) caseWord = caseAt >= 0 && words.length === caseAt + 2;
+    caseAt = -1;
     words = [];
     patterns = [];
     redirects = [];
   };
   const pushWord = () => {
     if (!inWord) return;
+    // Brace lists expand first, into words of their own (`~/{.ssh/id_rsa,x}`); a here-document's delimiter is taken as written.
+    let texts = [word];
+    let globs = [pattern];
+    if (redirect !== "heredoc" && pattern.includes("{")) {
+      const expanded = braceExpand(pattern);
+      if (expanded === null) lost();
+      else if (expanded.length !== 1 || expanded[0] !== pattern) {
+        // What runs is judged on the words it is given; the words as written are not those.
+        reading.unsure = true;
+        globs = expanded;
+        texts = expanded.map(patternText);
+        spent(reading, texts.reduce((sum, text) => sum + text.length, 0));
+      }
+    }
+    if (redirect !== "heredoc") noteUses(word);
     // `~-` (OLDPWD) and `~+1`, `~-1`, `~1` (the directory stack) name folders the words cannot tell; so do `~`, `$HOME`,
     // `~+` and `$PWD` once the command has set HOME or PWD.
-    if (/(^|[=:])~([+-]?\d|-([\\/:]|$))/.test(word)) lost();
-    else if (changed("HOME") && /(^|[=:])~([\\/:]|$)|\$\{?HOME\b/.test(word)) lost();
-    else if (changed("PWD") && /(^|[=:])~\+([\\/:]|$)|\$\{?PWD\b/.test(word)) lost();
+    for (const text of texts) {
+      if (/(^|[=:])~([+-]?\d|-([\\/:]|$))/.test(text)) lost();
+      else if (changed("HOME") && /(^|[=:])~([\\/:]|$)|\$\{?HOME\b/.test(text)) lost();
+      else if (changed("PWD") && /(^|[=:])~\+([\\/:]|$)|\$\{?PWD\b/.test(text)) lost();
+    }
     if (redirect === "heredoc") heredocs.push({ end: word, tabs: heredocTabs, quoted });
-    else if (redirect && redirect !== "skip") {
-      // After `>&` or `<&`, a number or `-` copies or closes a descriptor (`2>&1`, `>&-`); any other word is a file: `>&out.txt` writes it.
-      if (!redirect.dup || !/^(\d+-?|-)$/.test(word)) redirects.push({ path: expandWord(word, home, cwd), write: redirect.write });
-    } else if (!redirect) {
-      if (!words.length && word === "esac" && cases) {
-        cases -= 1;
-        casePattern = false;
+    else if (redirect) {
+      // A target the shell expands (a variable, a substitution, a glob) names a file the words do not show for sure.
+      if (/[$`]/.test(word) || globs.some(hasGlob)) reading.unsure = true;
+      if (redirect !== "skip") {
+        for (const text of texts) {
+          // After `>&` or `<&`, a number or `-` copies or closes a descriptor (`2>&1`, `>&-`); any other word is a file: `>&out.txt` writes it.
+          if (!redirect.dup || !/^(\d+-?|-)$/.test(text)) redirects.push({ path: expandWord(text, home, cwd), write: redirect.write });
+        }
       }
-      words.push(word);
-      patterns.push(hasGlob(pattern) ? pattern : null);
+    } else {
+      // The shell's own words, unquoted where a command starts: groups and bodies open and close. Quoted there, the shell
+      // runs a program of that name, which this parse would not read as it does.
+      if (texts.length === 1 && commandStarts()) {
+        if (quoted && RESERVED.has(word)) reading.unsure = true;
+        else if (word === "esac" && cases) {
+          cases -= 1;
+          casePattern = false;
+        } else if (COMPOUNDS.has(word)) compound += 1;
+        else if ((word === "fi" || word === "done") && compound) compound -= 1;
+        else if (word === "case") caseAt = words.length;
+        // A function's body runs when it is called.
+        else if (word === "function") reading.unsure = true;
+      }
+      texts.forEach((text, index) => {
+        words.push(text);
+        patterns.push(hasGlob(globs[index]!) ? globs[index]! : null);
+      });
       // `case x in` (its `in` may start the next line): a pattern comes next, which its `)` ends.
-      if ((words.length === 3 && words[0] === "case" && word === "in") || (caseWord && words.length === 1 && word === "in")) {
+      if (!quoted && word === "in" && ((caseAt >= 0 && words.length === caseAt + 3) || (caseWord && words.length === 1))) {
         if (words.length === 1) words = [];
         cases += 1;
+        // In a substitution the shell may end the case's `)` and the substitution's otherwise.
+        if (until) reading.unsure = true;
         word = "";
         pattern = "";
         inWord = false;
         quoted = false;
-        flush();
+        endWith("in");
         casePattern = true;
         return;
       }
@@ -538,15 +934,44 @@ function readCommands(command: string, start: number, root: string, reading: Rea
     inWord = false;
     quoted = false;
   };
-  const endSegment = () => {
+  /** Ends the command being read with `op`: an `&&` chain a `cd` began ends at `||` or with the list. */
+  const endWith = (op: Ending) => {
+    ending = op;
     pushWord();
     flush();
+    if (chain && (op === "||" || LIST_ENDS.has(op))) {
+      here = union(here, chain);
+      chain = null;
+    }
+    if (op === "&" && listMoves) loseFolder();
+    if (LIST_ENDS.has(op)) listMoves = false;
+    before = op;
   };
   const finish = (end: number) => {
-    // A here-document whose body never came: the shell reads what follows otherwise.
-    if (heredocs.length) reading.unsure = true;
+    // A here-document whose body never came, or a subshell, group or compound command never closed: the shell reads what follows otherwise.
+    if (heredocs.length || subshells.length || braces || compound || cases) reading.unsure = true;
     reading.depth -= 1;
     return { segments: [...segments, ...inner], end };
+  };
+  /**
+   * The substitutions in an unquoted delimiter's here-document body, from `from` to `to`: they run, as in double quotes,
+   * so their commands are read into `inner`. One that runs past the body makes the command unsure.
+   */
+  const bodySubstitutions = (from: number, to: number) => {
+    for (let index = from; index < to; index += 1) {
+      if (spent(reading)) return;
+      const char = command[index]!;
+      if (char === "\\") index += 1;
+      else if (char === "$" || char === "`") {
+        const end = expansion(index, here, true);
+        if (end < 0) continue;
+        if (end >= to) {
+          reading.unsure = true;
+          return;
+        }
+        index = end;
+      }
+    }
   };
   /**
    * Past the bodies of the here-documents the line just ended started, from `from`: the index before what follows them.
@@ -557,18 +982,33 @@ function readCommands(command: string, start: number, root: string, reading: Rea
   const skipHeredocs = (from: number): number => {
     let index = from;
     for (const doc of heredocs) {
+      const body = index;
       let found = false;
       while (index < command.length && !found) {
+        const line = index;
+        const pieces: string[] = [];
+        /** Backslashes ending the line read so far: an odd number joins the next line to it. */
+        let trailing = 0;
         let end = command.indexOf("\n", index);
-        let line = command.slice(index, end < 0 ? command.length : end);
-        while (!doc.quoted && end >= 0 && /(^|[^\\])(\\\\)*\\$/.test(line)) {
-          const next = command.indexOf("\n", end + 1);
-          line = line.slice(0, -1) + command.slice(end + 1, next < 0 ? command.length : next);
-          end = next;
+        for (;;) {
+          const piece = command.slice(index, end < 0 ? command.length : end);
+          if (spent(reading, piece.length + 1)) return from - 1;
+          let run = 0;
+          while (run < piece.length && piece[piece.length - 1 - run] === "\\") run += 1;
+          trailing = run === piece.length ? trailing + run : run;
+          if (doc.quoted || end < 0 || trailing % 2 === 0) {
+            pieces.push(piece);
+            break;
+          }
+          pieces.push(piece.slice(0, -1));
+          trailing -= 1;
+          index = end + 1;
+          end = command.indexOf("\n", index);
         }
-        if (spent(reading, line.length + 1)) return from - 1;
         index = end < 0 ? command.length : end + 1;
-        found = (doc.tabs ? line.replace(/^\t+/, "") : line) === doc.end;
+        const text = pieces.join("");
+        found = (doc.tabs ? text.replace(/^\t+/, "") : text) === doc.end;
+        if (found && !doc.quoted) bodySubstitutions(body, line);
       }
       if (!found) {
         heredocs.length = 0;
@@ -583,7 +1023,7 @@ function readCommands(command: string, start: number, root: string, reading: Rea
    * Double-quoted text from `from` (just after its `"`): the text the shell makes of it, and the index of its closing `"`
    * (the text's length when it never comes). Substitutions in it still run: their commands are read into `inner`.
    */
-  const doubleQuoted = (from: number, at: string): { text: string; end: number } => {
+  const doubleQuoted = (from: number, places: readonly string[]): { text: string; end: number } => {
     let text = "";
     let index = from;
     while (index < command.length && command[index] !== '"') {
@@ -595,7 +1035,7 @@ function readCommands(command: string, start: number, root: string, reading: Rea
         continue;
       }
       if (char === "$" || char === "`") {
-        const end = expansion(index, at, true);
+        const end = expansion(index, places, true);
         if (end >= 0) {
           text += char === "`" ? "`…`" : command.slice(index, end + 1);
           index = end + 1;
@@ -615,7 +1055,7 @@ function readCommands(command: string, start: number, root: string, reading: Rea
    * shell end it elsewhere: the caller that takes it as arithmetic then reads it as commands too (`tookArithmetic`).
    */
   let odd = false;
-  const arithmetic = (from: number, close: ")" | "]", at: string): number => {
+  const arithmetic = (from: number, close: ")" | "]", places: readonly string[]): number => {
     const open = close === ")" ? "(" : "[";
     let depth = 0;
     let strange = false;
@@ -636,11 +1076,11 @@ function readCommands(command: string, start: number, root: string, reading: Rea
       }
       if (char === '"') {
         strange = true;
-        index = doubleQuoted(index + 1, at).end;
+        index = doubleQuoted(index + 1, places).end;
         continue;
       }
       if (char === "$" || char === "`") {
-        const end = expansion(index, at, false);
+        const end = expansion(index, places, false);
         if (end >= 0) {
           index = end;
           continue;
@@ -664,15 +1104,16 @@ function readCommands(command: string, start: number, root: string, reading: Rea
    * Arithmetic taken as such, from `from` to `to`: the variables it sets, and when it was `odd` (the value `arithmetic`
    * left), the command is unsure and the text is read as commands too, so nothing in it is skipped.
    */
-  const tookArithmetic = (from: number, to: number, strange: boolean, at: string) => {
+  const tookArithmetic = (from: number, to: number, strange: boolean, places: readonly string[]) => {
+    if (spent(reading, to - from)) return;
     for (const name of arithmeticNames(command.slice(from, to))) noteSet(name);
     if (!strange) return;
     reading.unsure = true;
-    readText(command.slice(from, to), at);
+    readText(command.slice(from, to), places);
   };
   /** `<(…)` or `>(…)` at `index`: its commands are read into `inner`. The index of its `)`. */
-  const processSubstitution = (index: number, at: string): number => {
-    const body = readCommands(command, index + 2, at, reading, ")");
+  const processSubstitution = (index: number, places: readonly string[]): number => {
+    const body = readCommands(command, index + 2, places, reading, ")");
     inner.push(...body.segments);
     return body.end;
   };
@@ -681,7 +1122,7 @@ function readCommands(command: string, start: number, root: string, reading: Rea
    * double quotes a `<(…)` or `>(…)` read as commands. -1 when it never ends. In double quotes a quote or a backslash in
    * it makes the command unsure, since bash reads those there by its version and settings (`extquote`).
    */
-  const braceEnd = (from: number, at: string, inQuotes: boolean): number => {
+  const braceEnd = (from: number, places: readonly string[], inQuotes: boolean): number => {
     for (let index = from; index < command.length; index += 1) {
       if (spent(reading)) return -1;
       const char = command[index]!;
@@ -691,14 +1132,14 @@ function readCommands(command: string, start: number, root: string, reading: Rea
         const end = command.indexOf("'", index + 1);
         if (end < 0) return -1;
         index = end;
-      } else if (char === '"') index = doubleQuoted(index + 1, at).end;
+      } else if (char === '"') index = doubleQuoted(index + 1, places).end;
       else if (char === "$" && command[index + 1] === "'") {
         if (inQuotes) reading.unsure = true;
         index = ansiQuoted(command, index + 2).end;
       } else if (char === "$" || char === "`") {
-        const end = expansion(index, at, inQuotes);
+        const end = expansion(index, places, inQuotes);
         if (end >= 0) index = end;
-      } else if (!inQuotes && (char === "<" || char === ">") && command[index + 1] === "(") index = processSubstitution(index, at);
+      } else if (!inQuotes && (char === "<" || char === ">") && command[index + 1] === "(") index = processSubstitution(index, places);
       else if (char === "}") return index;
     }
     return -1;
@@ -708,19 +1149,19 @@ function readCommands(command: string, start: number, root: string, reading: Rea
    * the shell ends it: the index of its last character, with the commands it runs read into `inner`. -1 when `index`
    * starts none (`$name`, a lone `$`).
    */
-  const expansion = (index: number, at: string, inQuotes: boolean): number => {
+  const expansion = (index: number, places: readonly string[], inQuotes: boolean): number => {
     if (reading.depth >= MAX_DEPTH) {
       stopReading(reading);
       return -1;
     }
     reading.depth += 1;
     try {
-      return expand(index, at, inQuotes);
+      return expand(index, places, inQuotes);
     } finally {
       reading.depth -= 1;
     }
   };
-  const expand = (index: number, at: string, inQuotes: boolean): number => {
+  const expand = (index: number, places: readonly string[], inQuotes: boolean): number => {
     if (command[index] === "`") {
       let end = index + 1;
       while (end < command.length && command[end] !== "`") end += command[end] === "\\" ? 2 : 1;
@@ -729,7 +1170,8 @@ function readCommands(command: string, start: number, root: string, reading: Rea
         end = command.length;
       }
       if (spent(reading, end - index)) return end;
-      readText(command.slice(index + 1, end).replace(/\\([$`\\])/g, "$1"), at);
+      const body = command.slice(index + 1, end).replace(/\\([$`\\])/g, "$1");
+      if (body.trim()) readText(body, places);
       return end;
     }
     if (command[index] !== "$") return -1;
@@ -739,36 +1181,36 @@ function readCommands(command: string, start: number, root: string, reading: Rea
       // Once it is not, it is read as commands from then on: never tried again, as each try reads all the text inside.
       if (command[index + 2] === "(" && !notArithmetic.has(index)) {
         const saved = { inner: inner.length, unsure: reading.unsure };
-        const end = arithmetic(index + 3, ")", at);
+        const end = arithmetic(index + 3, ")", places);
         if (end >= 0 && command[end + 1] === ")") {
-          tookArithmetic(index + 3, end, odd, at);
+          tookArithmetic(index + 3, end, odd, places);
           return end + 1;
         }
         notArithmetic.add(index);
         inner.length = saved.inner;
         reading.unsure = saved.unsure;
       }
-      const body = readCommands(command, index + 2, at, reading, ")");
+      const body = readCommands(command, index + 2, places, reading, ")");
       inner.push(...body.segments);
       return body.end;
     }
     if (next === "[") {
-      const end = arithmetic(index + 2, "]", at);
+      const end = arithmetic(index + 2, "]", places);
       if (end < 0) reading.unsure = true;
-      else tookArithmetic(index + 2, end, odd, at);
+      else tookArithmetic(index + 2, end, odd, places);
       return end;
     }
     if (next === "{") {
-      // `${ …; }` and `${| …; }` run commands (bash 5.3).
+      // `${ …; }` and `${| …; }` run commands (bash 5.3), in this shell.
       if (/^[ \t\n|]/.test(command[index + 2] ?? "")) {
-        const body = readCommands(command, index + (command[index + 2] === "|" ? 3 : 2), at, reading, "}");
+        const body = readCommands(command, index + (command[index + 2] === "|" ? 3 : 2), places, reading, "}");
         inner.push(...body.segments);
         return body.end;
       }
       // `${X:=…}` and `${X=…}` set X.
       const set = /^(!?)([A-Za-z_]\w*)(?:\[[^\]]*\])?:?=/.exec(command.slice(index + 2, index + 300));
       if (set) noteSet(set[1] ? "*" : set[2]!);
-      const end = braceEnd(index + 2, at, inQuotes);
+      const end = braceEnd(index + 2, places, inQuotes);
       if (end < 0) reading.unsure = true;
       return end;
     }
@@ -803,7 +1245,7 @@ function readCommands(command: string, start: number, root: string, reading: Rea
     }
     // `$"…"` is a double-quoted string the shell may translate.
     if (char === '"' || (char === "$" && command[index + 1] === '"')) {
-      const { text, end } = doubleQuoted(index + (char === "$" ? 2 : 1), cwd);
+      const { text, end } = doubleQuoted(index + (char === "$" ? 2 : 1), here);
       word += text;
       pattern += literalGlob(text);
       inWord = true;
@@ -822,7 +1264,7 @@ function readCommands(command: string, start: number, root: string, reading: Rea
       continue;
     }
     if (char === "$" || char === "`") {
-      const end = expansion(index, cwd, false);
+      const end = expansion(index, here, false);
       if (end >= 0) {
         const text = char === "`" ? "`…`" : command.slice(index, end + 1);
         word += text;
@@ -838,7 +1280,7 @@ function readCommands(command: string, start: number, root: string, reading: Rea
       continue;
     }
     if (char === "\n") {
-      endSegment();
+      endWith(";");
       if (heredocs.length) index = skipHeredocs(index + 1);
       continue;
     }
@@ -850,7 +1292,7 @@ function readCommands(command: string, start: number, root: string, reading: Rea
     if (char === "\r") reading.unsure = true;
     // `<(…)` and `>(…)` run their commands and stand for a file name in the word (`diff <(sort a) <(sort b)`, `2>(x)` too).
     if ((char === "<" || char === ">") && command[index + 1] === "(") {
-      const end = processSubstitution(index, cwd);
+      const end = processSubstitution(index, here);
       word += `${char}(…)`;
       pattern += `${char}(…)`;
       inWord = true;
@@ -858,8 +1300,14 @@ function readCommands(command: string, start: number, root: string, reading: Rea
       continue;
     }
     if (char === ">" || char === "<") {
-      // A word of digits right before it is a file descriptor: `2>`.
+      const descriptor = inWord && !quoted && !redirect ? NAMED_DESCRIPTOR.exec(word) : null;
+      // A word of digits right before it is a file descriptor: `2>`. `{NAME}` before it sets NAME to a new descriptor's number.
       if (inWord && !quoted && /^\d+$/.test(word)) {
+        word = "";
+        pattern = "";
+        inWord = false;
+      } else if (descriptor) {
+        noteSet(descriptor[1]!);
         word = "";
         pattern = "";
         inWord = false;
@@ -906,9 +1354,9 @@ function readCommands(command: string, start: number, root: string, reading: Rea
       // `((…))` is arithmetic, where `<<` shifts and starts no here-document; `((a) )` is two subshells.
       if (command[index + 1] === "(" && !inWord && !notArithmetic.has(index)) {
         const saved = { inner: inner.length, unsure: reading.unsure };
-        const end = arithmetic(index + 2, ")", cwd);
+        const end = arithmetic(index + 2, ")", here);
         if (end >= 0 && command[end + 1] === ")") {
-          tookArithmetic(index + 2, end, odd, cwd);
+          tookArithmetic(index + 2, end, odd, here);
           pushWord();
           words.push("((");
           patterns.push(null);
@@ -921,52 +1369,68 @@ function readCommands(command: string, start: number, root: string, reading: Rea
       }
       // After a word it opens an array (`a=(x y)`), an extended glob (`@(a|b)`) or a function (`f() …`): not read here as the shell reads it.
       if (inWord || words.some((each) => !BEFORE_SUBSHELL.has(each))) reading.unsure = true;
-      parens += 1;
-      endSegment();
+      endWith("(");
+      subshells.push({ cwd, here, oldpwd, stack: [...stack], chain, listMoves });
+      chain = null;
+      listMoves = false;
+      before = "start";
       continue;
     }
     if (char === ")") {
       // The word before it first: an `esac` there ends the case.
       pushWord();
       if (casePattern) {
-        endSegment();
+        endWith(")");
         casePattern = false;
         continue;
       }
-      if (until === ")" && !parens) {
-        endSegment();
+      if (until === ")" && !subshells.length) {
+        endWith(")");
         return finish(index);
       }
-      if (parens) parens -= 1;
-      endSegment();
+      endWith(")");
+      // A subshell's `)`: its `cd`s are over. One that closes nothing: the shell reads the command otherwise.
+      const left = subshells.pop();
+      if (left) ({ cwd, here, oldpwd, stack, chain, listMoves } = left);
+      else reading.unsure = true;
       continue;
     }
     if (char === ";" || char === "|" || char === "&") {
-      endSegment();
+      const next = command[index + 1];
       // `;;`, `;&` and `;;&` end a case's item: a pattern comes next.
-      if (char === ";" && cases && (command[index + 1] === ";" || command[index + 1] === "&")) {
+      if (char === ";" && cases && (next === ";" || next === "&")) {
+        endWith(";");
         casePattern = true;
-        index += command[index + 1] === ";" && command[index + 2] === "&" ? 2 : 1;
+        index += next === ";" && command[index + 2] === "&" ? 2 : 1;
         continue;
       }
-      if (command[index + 1] === char) index += 1;
-      else if (char === "|" && command[index + 1] === "&") index += 1;
+      if (char === ";") endWith(";");
+      else if (char === "|") endWith(next === "|" ? "||" : "|");
+      else endWith(next === "&" ? "&&" : "&");
+      if (next === char || (char === "|" && next === "&")) index += 1;
       continue;
     }
     if (char === "}" && until === "}" && !inWord && !words.length && !braces) {
-      endSegment();
+      endWith("}");
       return finish(index);
     }
-    if ((char === "{" || char === "}") && !inWord && (index + 1 >= command.length || /[ \t\n]/.test(command[index + 1]!))) {
-      if (!words.length) braces = Math.max(0, braces + (char === "{" ? 1 : -1));
-      endSegment();
-      continue;
+    // `{` and `}` are the shell's own words only unquoted, alone and where a command starts (after `function name` too);
+    // anywhere else they are part of a word (`find { cat -fprint x` is one find).
+    if ((char === "{" || char === "}") && !inWord && !redirect && (commandStarts() || (char === "{" && words[0] === "function"))) {
+      const next = command[index + 1];
+      if (next === undefined || /[ \t\n]/.test(next) || (char === "}" && /[;&|)<>]/.test(next))) {
+        if (char === "{") braces += 1;
+        else if (braces) braces -= 1;
+        else reading.unsure = true;
+        endWith(char);
+        continue;
+      }
     }
     word += char;
     pattern += char;
     inWord = true;
   }
-  endSegment();
+  endWith(";");
   // A substitution that never ends: the rest of the text was read as its commands.
   if (until) reading.unsure = true;
   return finish(command.length);
