@@ -24,7 +24,7 @@ import { flagPlanted, type PlantedHit } from "./planted.js";
 import { blockedReason, checkGit, checkProgram, expandHome, gitCommand, gitHardening, globRefusal, GuardError, harmlessPath, holdsProtected, inTemp, isRemoteProgram, jailPath, knownWorkspace, outsideRefusal, parseCommand, relativeTo, shellPath, within, workspaceFolders } from "./guard.js";
 import { gitParts, gitReadsOnly } from "./git-read.js";
 import { discoverRepository, gitDirNamed, repositorySafe } from "./git-config.js";
-import { expandWord, firstGlobComponent, globRegex, hasGlob, programArgv, type ShellSegment } from "./shell-parse.js";
+import { expandWord, firstGlobComponent, globRegex, hasGlob, programArgv, UNSEEN, type ShellSegment } from "./shell-parse.js";
 import { commandKind, urlKind } from "./command-kind.js";
 import type { RunChanges } from "./outside-changes.js";
 import { ghSandboxRefusal, runTrustedGh, runTrustedGit } from "./git-gate.js";
@@ -346,7 +346,8 @@ function refuseGitInternals(root: string, full: string): void {
   if (parts.includes(".git")) throw new GuardError("Files inside .git are off limits. Use git commands instead.");
 }
 
-function gate(ctx: JobContext, action: GateAction, inside: boolean, outsideWrite = true, zone?: OutsideZone) {
+/** What the run's mode does with an action: allow it, block it, or ask the person (trust.ts `commandGate`). */
+export function gate(ctx: JobContext, action: GateAction, inside: boolean, outsideWrite = true, zone?: OutsideZone) {
   return commandGate({
     trusted: ctx.trusted,
     silentWorkspace: ctx.silentWorkspace,
@@ -469,16 +470,21 @@ function ownEvidence(ctx: Pick<JobContext, "job">, real: string): boolean {
   }
 }
 
+/** The hard floor as `outsidePath` holds a path outside the folder to it, asking nobody: why it is refused, else null. */
+export async function outsideFloor(ctx: Pick<JobContext, "job">, real: string, write: boolean): Promise<string | null> {
+  // The run's own evidence folder, in Ensemble's data: its screenshots and recordings, to look at, never to change.
+  if (harmlessPath(real) || (!write && ownEvidence(ctx, real))) return null;
+  return floorRefusal(real, write);
+}
+
 export async function outsidePath(
   ctx: JobContext,
   real: string,
   write: boolean,
   options: { command?: string; withdrawn?: AbortSignal } = {},
 ): Promise<{ held: Held | null; asked: boolean }> {
-  if (harmlessPath(real)) return { held: null, asked: false };
-  // The run's own evidence folder, in Ensemble's data: its screenshots and recordings, to look at, never to change.
-  if (!write && ownEvidence(ctx, real)) return { held: null, asked: false };
-  const floor = await floorRefusal(real, write);
+  if (harmlessPath(real) || (!write && ownEvidence(ctx, real))) return { held: null, asked: false };
+  const floor = await outsideFloor(ctx, real, write);
   if (floor) return { held: refusal(floor, "Refused: off limits"), asked: false };
   const hold = (asked = false) => (write ? holdFolder(ctx, real, options).then((verdict) => ({ held: verdict.held, asked: asked || verdict.asked })) : Promise.resolve({ held: null, asked }));
   // A folder this run works on in its own copy (another run was changing it): the call is pointed there, nobody asked.
@@ -897,7 +903,7 @@ function codeIndex(program: string, argv: readonly string[]): number {
  * otherwise (shell-parse.ts `unsure`: a here-document, a carriage return) is a read.
  */
 export async function segmentReadsOnly(segment: Pick<ShellSegment, "argv" | "cwd" | "assigned" | "fed" | "globs" | "unsure">): Promise<boolean> {
-  if (segment.unsure || segment.assigned || segment.fed || !segment.argv.length || segment.argv.some((word) => EXPANDS.test(word)) || !readsOnly(segment.argv)) return false;
+  if (segment.unsure || segment.assigned || segment.fed || !segment.argv.length || segment.argv.some(expands) || !readsOnly(segment.argv)) return false;
   if (!segment.globs?.length) return true;
   const code = codeIndex(baseName(segment.argv[0]!), segment.argv);
   if (segment.globs.some((glob) => glob.index > 0 && glob.index <= code)) return false;
@@ -923,8 +929,18 @@ const NOT_QUIET_OPTIONS: Record<string, RegExp> = {
   file: /^(-C|--compile)$/,
   git: /^(--output|-O|--open-files-in-pager|--ext-diff|--textconv)/,
 };
-/** A word the shell would turn into other words: a variable, a command's output, a process substitution's file (`<(…)`), braces. */
-const EXPANDS = /\$|`|[<>]\(…\)|\{[^}]*(,|\.\.)[^}]*\}/;
+/**
+ * A word the shell would turn into other words: a variable, a command's output, a process substitution's file (`<(…)`),
+ * braces around a `,` or `..` (a brace list the parse kept as written, being quoted there). One pass over the word.
+ */
+function expands(word: string): boolean {
+  if (/\$|`|[<>]\(…\)/.test(word)) return true;
+  const open = word.indexOf("{");
+  const close = word.lastIndexOf("}");
+  if (open < 0 || close < open) return false;
+  const inside = word.slice(open + 1, close);
+  return inside.includes(",") || inside.includes("..");
+}
 const GLOB = /[*?[]/;
 /** Git config that makes a read start a program (a pager, diff or filter driver, fsmonitor) or pulls in another file. */
 export const DANGEROUS_GIT_CONFIG = /\b(filter\.|textconv|external|fsmonitor|hookspath|sshcommand|askpass|pager|editor|gpg\.program|credential\.helper)|=\s*!/i;
@@ -938,7 +954,7 @@ export function quietRead(argv: string[]): boolean {
   if (!argv.length || !readsOnly(argv)) return false;
   const program = baseName(argv[0]!);
   if (NEVER_QUIET.has(program)) return false;
-  if (argv.slice(1).some((arg) => EXPANDS.test(arg))) return false;
+  if (argv.slice(1).some(expands)) return false;
   const refused = NOT_QUIET_OPTIONS[program];
   if (refused && argv.slice(1).some((arg) => refused.test(arg))) return false;
   // `uniq in out` and `xxd in out` write `out`; `hostname name` renames the computer.
@@ -1011,6 +1027,127 @@ export async function floorRefusal(full: string, write: boolean, root?: string):
   }
   return null;
 }
+
+/**
+ * Programs that open the files their operands name, to read or change them: with the interpreters and `source`, whose
+ * first operand is the script they read, the words where a path the command's words do not show is one the hard floor
+ * cannot judge (`unseenPath`).
+ */
+const FILE_PROGRAMS = new Set([
+  "cat", "head", "tail", "less", "more", "bat", "wc", "grep", "egrep", "fgrep", "rg", "ag", "ack", "sed", "awk", "gawk", "mawk", "jq", "yq", "sort", "uniq",
+  "nl", "column", "tac", "rev", "fold", "paste", "join", "comm", "diff", "cmp", "file", "stat", "du", "ls", "tree", "find", "realpath", "readlink", "xxd", "od",
+  "hexdump", "strings", "md5", "md5sum", "sha1sum", "sha256sum", "sha512sum", "shasum", "cksum", "base64", "cp", "mv", "rm", "ln", "tee", "touch", "chmod",
+  "chown", "chgrp", "mkdir", "rmdir", "install", "truncate", "shred", "tar", "zip", "unzip", "gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "zcat",
+  "patch", "split", "iconv", "scp", "rsync", "open", "xdg-open", "vi", "vim", "nvim", "nano", "emacs", "code",
+]);
+const GREP_VALUES = new Set(["-m", "-A", "-B", "-C", "-e", "--max-count", "--regexp"]);
+/** Their options whose value is a number, a field, a pattern or a name, never a file (jq's `--arg` takes a name and a value). */
+const NOT_FILE_VALUES: Record<string, ReadonlySet<string>> = {
+  head: new Set(["-n", "-c"]),
+  tail: new Set(["-n", "-c"]),
+  sort: new Set(["-k", "-t", "-S"]),
+  grep: GREP_VALUES,
+  egrep: GREP_VALUES,
+  fgrep: GREP_VALUES,
+  rg: new Set([...GREP_VALUES, "-g", "--glob", "-t", "--type", "-T"]),
+  uniq: new Set(["-f", "-s", "-w"]),
+  xxd: VALUE_WORDS.xxd!,
+  split: new Set(["-l", "-b", "-n", "-a"]),
+  du: new Set(["-d"]),
+  tree: new Set(["-L", "-I", "-P"]),
+  awk: new Set(["-v", "-F"]),
+  gawk: new Set(["-v", "-F"]),
+  mawk: new Set(["-v", "-F"]),
+  sed: new Set(["-e", "-l"]),
+  jq: new Set(["--arg", "--argjson"]),
+  ls: new Set(["-I", "--hide", "--ignore"]),
+};
+
+/**
+ * The files a program opens by name: an interpreter's or `source`'s script, `dd`'s `if=` and `of=`, and the operands of
+ * `FILE_PROGRAMS` (not a pattern or script that comes first, `chmod`'s mode, a `find` expression, or a value
+ * `NOT_FILE_VALUES` names), with the values of options that name a file (`-o…`, `--output=…`).
+ */
+export function fileOperands(argv: readonly string[]): string[] {
+  const program = baseName(argv[0] ?? "");
+  const args = argv.slice(1);
+  if (INTERPRETERS.has(program) || program === "source" || program === ".") {
+    if (args.some((arg) => CODE_FLAGS.has(arg) || arg === "-m")) return [];
+    const script = args.find((arg) => !arg.startsWith("-"));
+    return script === undefined ? [] : [script];
+  }
+  if (program === "dd") return args.flatMap((arg) => /^(?:if|of)=([\s\S]+)$/.exec(arg)?.[1] ?? []);
+  if (!FILE_PROGRAMS.has(program)) return [];
+  if (program === "find") {
+    const start = args.findIndex((arg) => !/^-[HLPDO]/.test(arg));
+    const end = args.findIndex((arg, index) => index >= start && /^[-(!)]/.test(arg));
+    return start < 0 ? [] : args.slice(start, end < 0 ? args.length : end);
+  }
+  const values = NOT_FILE_VALUES[program] ?? new Set<string>();
+  let first = (PATTERN_FIRST.has(program) && !args.some((arg) => /^(-[a-zA-Z]*[ef]|--(regexp|file|expression|from-file))/.test(arg))) || ["chmod", "chown", "chgrp"].includes(program);
+  const files: string[] = [];
+  let ended = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]!;
+    if (!ended && arg === "--") ended = true;
+    else if (!ended && arg.startsWith("-") && arg !== "-") {
+      if (values.has(arg)) index += arg === "--arg" || arg === "--argjson" ? 2 : 1;
+      // A file glued to its option: `-o$out`, `--output=$out`, `--file=…`.
+      const glued = /^-[oftC](.+)$/.exec(arg)?.[1] ?? /^--[\w-]*(?:file|output|dir|path|target|log|config|from|to)[\w-]*=(.+)$/i.exec(arg)?.[1];
+      if (glued) files.push(glued);
+    } else if (first) first = false;
+    else files.push(arg);
+  }
+  return files;
+}
+
+/**
+ * A word with the values the command gives its variables put in (shell-parse.ts `knownValues`), each way, and each also
+ * split at blanks as an unquoted expansion is; at most 64, else the word as written.
+ */
+export function withValues(word: string, known: ReadonlyMap<string, readonly string[]>): string[] {
+  if (!known.size || !word.includes("$")) return [word];
+  let versions = [""];
+  let last = 0;
+  for (const use of word.matchAll(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g)) {
+    const values = known.get(use[1] ?? use[2]!);
+    if (!values) continue;
+    const before = word.slice(last, use.index);
+    versions = versions.flatMap((version) => values.map((value) => version + before + value));
+    if (versions.length > 64) return [word];
+    last = use.index + use[0].length;
+  }
+  if (!last) return [word];
+  const whole = versions.map((version) => version + word.slice(last));
+  return [...new Set([...whole, ...whole.flatMap((version) => version.split(/\s+/).filter(Boolean))])];
+}
+
+/** A segment with the values the command gives its variables put in its arguments and redirects (`withValues`), for the hard floor. */
+export function valuedSegment<T extends Pick<ShellSegment, "argv" | "redirects">>(segment: T, known: ReadonlyMap<string, readonly string[]>): T {
+  if (!known.size) return segment;
+  const argv = segment.argv.length ? [segment.argv[0]!, ...segment.argv.slice(1).flatMap((word) => withValues(word, known))] : [];
+  return { ...segment, argv, redirects: segment.redirects.flatMap((redirect) => withValues(redirect.path, known).map((path) => ({ ...redirect, path }))) };
+}
+
+/**
+ * A path the hard floor cannot judge: a file the segment's program opens (`fileOperands`) or a redirect's file that,
+ * with the command's own values put in, still holds a value the words do not show (shell-parse.ts `UNSEEN`: a variable
+ * from outside the command, `$(…)`, a backtick command), or a relative one in a folder such a word named (`cd "$d"`).
+ * The word, or null.
+ */
+export function unseenPath(segment: Pick<ShellSegment, "argv" | "cwd" | "redirects">, known: ReadonlyMap<string, readonly string[]>): string | null {
+  const unseenFolder = UNSEEN.test(segment.cwd);
+  for (const word of [...fileOperands(segment.argv), ...segment.redirects.map((redirect) => redirect.path)]) {
+    for (const version of withValues(word, known).map((each) => expandWord(each, undefined, segment.cwd))) {
+      if (UNSEEN.test(version) || (unseenFolder && !version.startsWith("/"))) return word;
+    }
+  }
+  return null;
+}
+
+/** Why a command with a path the hard floor cannot judge (`unseenPath`) is refused where nobody is asked about it. */
+export const unseenMessage = (word: string) =>
+  `${word}: this path depends on a variable or a command's output Ensemble cannot see, so the hard floor cannot judge it where nobody is asked. Run it in a step where the path is written out.`;
 
 /** Whether every name a glob matches in its folder stays in `root`. Globs in a folder name are not followed. */
 async function globInside(realRoot: string, cwd: string, word: string): Promise<boolean> {
