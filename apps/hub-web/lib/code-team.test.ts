@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CodeThread, TeamChild } from "./api";
-import { bareTitle, worktreeLine, childLine, childStateOf, findingCounts, findingPlace, nestTeams, rankFindings, reportState, stripSummary, teamRound, teamToolLine, teamWorking } from "./code-team";
+import { bareTitle, worktreeLine, childLine, childStateOf, findingCounts, findingPlace, nestTeams, rankFindings, reportState, stripRows, stripSummary, teamFold, teamOpen, teamPoll, teamRound, teamToolLine, teamWorking } from "./code-team";
 
 const at = (minute: number) => `2026-12-03T10:${String(minute).padStart(2, "0")}:00.000Z`;
 const PLACE = { deviceId: "d1", deviceName: "Studio", folder: "/work/app", workdir: "/work/app" };
@@ -23,6 +23,39 @@ test("a lead's roles' threads go under it, oldest first; one whose lead is not l
   assert.deepEqual(children.get("lead")?.map((row) => row.id), ["b", "t"]);
   assert.equal(bareTitle("Builder", builder.title), "Retry wrapper");
   assert.equal(bareTitle("Builder", "Something else"), "Something else");
+});
+
+test("a team shows under its lead while a role is selected or unfinished; a fold holds until a role newly needs you", () => {
+  const lead = thread("lead", "Add retries");
+  const run = (id: string, status: NonNullable<CodeThread["last"]>["status"]) => ({ id, status, engine: "codex", model: "gpt-6.1-terra" });
+  const done = thread("b", "Builder · Retry wrapper", { parentId: "lead", last: run("j1", "succeeded") });
+  const asks = thread("t", "Tester · Tests", { parentId: "lead", last: run("j2", "waiting_approval") });
+  assert.equal(teamOpen(lead, [done], null, undefined), false);
+  assert.equal(teamOpen(lead, [done], "lead", undefined), true);
+  assert.equal(teamOpen(lead, [done, asks], null, undefined), true);
+  assert.equal(teamOpen(lead, [done], "b", { open: false, asks: [] }), true);
+  // Folded while the tester asked: it stays folded for that question.
+  const fold = teamFold([done, asks], false);
+  assert.deepEqual(fold, { open: false, asks: ["t:j2"] });
+  assert.equal(teamOpen(lead, [done, asks], null, fold), false);
+  // A new question (the same role's next run, or another role) opens it again.
+  assert.equal(teamOpen(lead, [done, { ...asks, last: run("j3", "waiting_approval") }], null, fold), true);
+  assert.equal(teamOpen(lead, [{ ...done, last: run("j4", "waiting_approval") }, asks], null, fold), true);
+  // A fold stored before (a plain false) gives way to any role that needs you.
+  assert.equal(teamOpen(lead, [done, asks], null, false), true);
+  assert.equal(teamOpen(lead, [done], "lead", false), false);
+  assert.equal(teamOpen(lead, [done], null, teamFold([done], true)), true);
+});
+
+test("the strip lists roles at work first and folds finished ones; the thread is read often only while a role runs", () => {
+  const rows = [child({ id: "a", state: "done" }), child({ id: "b", state: "failed" }), child({ id: "c", state: "running" }), child({ id: "d", state: "done" }), child({ id: "e", state: "needs_you" }), child({ id: "f", state: "queued" })];
+  const { first, done } = stripRows(rows);
+  assert.deepEqual(first.map((row) => row.id), ["c", "e", "f", "b"]);
+  assert.deepEqual(done.map((row) => row.id), ["a", "d"]);
+  assert.equal(teamPoll(rows), 3000);
+  assert.equal(teamPoll([child({ state: "needs_you" }), child({ state: "queued" }), child({ state: "done" })]), 15_000);
+  assert.equal(teamPoll([child({ state: "done" })]), false);
+  assert.equal(teamPoll(undefined), false);
 });
 
 test("a child's state in the sessions comes from its latest run as the lead's team reads it", () => {

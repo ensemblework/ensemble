@@ -160,6 +160,43 @@ test("the sessions nest a lead's roles' threads under it, with their role and st
   }
 });
 
+test("a selected role's thread keeps its folded group open, and its team's fold still works", async () => {
+  const fake = server();
+  const view = await mount();
+  try {
+    await view.click(view.session("Retry wrapper"));
+    const group = view.session("Retry wrapper")!.closest<HTMLElement>(".code-project-group")!;
+    await view.click(group.querySelector(".code-project-fold"));
+    assert.ok(view.session("Retry wrapper"), "the group stays open for its selected role's thread");
+    assert.equal(view.session("Retry wrapper")?.getAttribute("aria-current"), "true");
+    // Hiding the team while one of its roles is selected selects the lead, so the fold holds.
+    await view.click(view.host.querySelector('button[aria-label="Hide its team"]'));
+    assert.equal(view.host.querySelector('[data-testid="agent-session-team"]'), null);
+    assert.equal(view.session("Add retries to the API client")?.getAttribute("aria-current"), "true");
+    assert.equal(view.host.querySelector('button[aria-label="Show its team"]')?.getAttribute("aria-expanded"), "false");
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
+
+test("a team you folded opens again when one of its roles newly needs you", async () => {
+  window.localStorage.setItem("ensemble.code.teams", JSON.stringify({ [LEAD]: { open: false, asks: [] } }));
+  const asking = THREADS.map((thread) => (thread.id === TESTER ? { ...thread, last: last("jt2", "waiting_approval", "copilot-cli", "mai-code-2") } : thread));
+  const fake = server({ "/api/agent/threads": { threads: asking } });
+  const view = await mount();
+  try {
+    const team = view.host.querySelector('[data-testid="agent-session-team"]');
+    assert.ok(team, "the fold gives way to a role that needs you");
+    assert.equal(team!.querySelector<HTMLElement>('[data-state="needs_you"]') !== null, true);
+    await view.click(view.host.querySelector('button[aria-label="Hide its team"]'));
+    assert.equal(view.host.querySelector('[data-testid="agent-session-team"]'), null, "folded again for the same question");
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});
+
 test("a lead's thread: its team strip over the box, a turn the team woke, its hand-offs as plain lines and Team in the panel", async () => {
   const fake = server();
   const view = await mount();

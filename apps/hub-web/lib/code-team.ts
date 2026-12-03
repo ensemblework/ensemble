@@ -13,6 +13,15 @@ export const childUnfinished = (state: TeamChildState): boolean => state === "qu
 export const teamWorking = (children: readonly Pick<TeamChild, "state">[] | null | undefined): boolean => Boolean(children?.some((child) => childUnfinished(child.state)));
 
 /**
+ * How often (ms) a lead's thread is read while its team works and the lead does not: every 3 s while a role runs, for
+ * its latest step; every 15 s while the team only waits (queued, or asking you), as server events bring the changes.
+ */
+export function teamPoll(children: readonly Pick<TeamChild, "state">[] | null | undefined): number | false {
+  if (!children || !teamWorking(children)) return false;
+  return children.some((child) => child.state === "running") ? 3000 : 15_000;
+}
+
+/**
  * A child's state from its row in the sessions list (its latest run), as hub-api's `childState` reads it; a
  * question the agent asked is known only to the lead's own thread (`TeamChild.state`).
  */
@@ -50,6 +59,33 @@ export function nestTeams(threads: readonly CodeThread[]): { top: CodeThread[]; 
   return { top, children };
 }
 
+/** A team the person folded or opened in the sessions list; a fold keeps who needed them then (`asks`). */
+export type TeamFold = boolean | { open: boolean; asks: string[] };
+
+/** One question a role asks the person: its thread and the run that asks, so the same role asking again is new. */
+const askOf = (row: Pick<CodeThread, "id" | "last">): string => `${row.id}:${row.last?.id ?? ""}`;
+
+/**
+ * Whether a lead's team shows under it (SPEC §7.4): always while one of its roles is selected; else as the person
+ * left it, except that a fold gives way to a role that needs them since; else open while a role is unfinished or the
+ * lead is selected.
+ */
+export function teamOpen(lead: Pick<CodeThread, "id">, team: readonly Pick<CodeThread, "id" | "last">[], selected: string | null | undefined, fold: TeamFold | undefined): boolean {
+  if (team.some((row) => row.id === selected)) return true;
+  if (fold !== undefined) {
+    const open = typeof fold === "boolean" ? fold : fold.open;
+    if (open) return true;
+    const asked = new Set(typeof fold === "boolean" ? [] : fold.asks);
+    return team.some((row) => childStateOf(row) === "needs_you" && !asked.has(askOf(row)));
+  }
+  return lead.id === selected || team.some((row) => childUnfinished(childStateOf(row)));
+}
+
+/** The fold the person's click on a lead's chevron stores: shut, with the questions it hides now, or open. */
+export function teamFold(team: readonly Pick<CodeThread, "id" | "last">[], open: boolean): TeamFold {
+  return open ? { open: true, asks: [] } : { open: false, asks: team.filter((row) => childStateOf(row) === "needs_you").map(askOf) };
+}
+
 /**
  * The team's round: the one its roles work on now (each wake of the lead ends one), or, with none at work, the last
  * one; out of the wakes the team gets since the person's last message before it pauses.
@@ -71,6 +107,17 @@ export function stripSummary(children: readonly Pick<TeamChild, "state">[], roun
 }
 
 const RANK: Record<TeamSeverity, number> = { critical: 0, important: 1, minor: 2 };
+
+/**
+ * The strip's rows: roles at work, waiting for you or queued first, then failed and stopped ones, each in the lead's
+ * order; finished ones last, folded into one "N done" row when there are two or more.
+ */
+export function stripRows<T extends Pick<TeamChild, "state">>(children: readonly T[]): { first: T[]; done: T[] } {
+  return {
+    first: [...children.filter((child) => childUnfinished(child.state)), ...children.filter((child) => child.state === "failed" || child.state === "stopped")],
+    done: children.filter((child) => child.state === "done"),
+  };
+}
 
 /** Findings ranked Critical, Important, Minor, each kept in its order within its rank. */
 export function rankFindings(findings: readonly TeamFinding[]): TeamFinding[] {
