@@ -89,8 +89,11 @@ function segmentKind(argv: string[], cwd: string): string | null {
  * command the shell may read otherwise than its parse: shell-parse.ts `unsure`).
  */
 export function commandKind(command: string, root: string): string | null {
-  const segments = parseShell(command, root).filter((segment) => segment.argv.length);
-  if (!segments.length || segments.some((segment) => segment.assigned || segment.unsure)) return null;
+  const parsed = parseShell(command, root);
+  // A `VAR=value` alone (`PATH=.; ls`) changes what the rest runs as much as one in front of a program.
+  if (parsed.some((segment) => segment.assigned || segment.unsure)) return null;
+  const segments = parsed.filter((segment) => segment.argv.length);
+  if (!segments.length) return null;
   const kinds: string[] = [];
   for (const segment of segments) {
     const kind = segmentKind(segment.argv, segment.cwd);
