@@ -128,6 +128,14 @@ export const DANGEROUS_RULES: readonly DangerousRule[] = [
     examples: [":(){ :|:& };:", "bomb(){ bomb|bomb& }; bomb"],
   },
   {
+    id: "too-intricate",
+    title: "A command too long or intricate to check",
+    why: "Reading all of it would take the check longer than any command needs, so what it runs cannot be told.",
+    remedy: "Split it into shorter commands, or put the script in a file and run that.",
+    // A variable's value put in four thousand times; code naming a program five thousand times on one line.
+    examples: [`x=${"a".repeat(4000)}; echo ${"$x ".repeat(4000)}`, `python3 -c '${"chmod ".repeat(5000)}'`],
+  },
+  {
     id: "permissions-system",
     title: "Changing the owner or permissions of the whole disk, the home folder or a system folder",
     why: "Recursive permission changes there break the system and sign-in, and are hard to undo.",
@@ -248,8 +256,71 @@ const hit = (id: string): DangerousHit => {
   return { id: rule.id, title: rule.title, why: rule.why, ...(rule.remedy ? { remedy: rule.remedy } : {}) };
 };
 
+/**
+ * Work left for the check under way, in characters read across all of it (each line and code it reads again: a
+ * variable's value, text piped into a shell, a `bash -c` script). The check runs inside the runtime's one thread, so a
+ * line built to make it read the same text over and over is refused as too intricate rather than read for minutes.
+ */
+let workLeft = Infinity;
+class TooIntricate extends Error {}
+function spend(characters: number): void {
+  if ((workLeft -= characters) < 0) throw new TooIntricate();
+}
+/** Runs a check of a line of `length` characters within its budget (about 20 readings of it); a check inside one shares it. */
+function budgeted(length: number, check: () => DangerousHit | null): DangerousHit | null {
+  if (workLeft !== Infinity) return check();
+  workLeft = 20 * length + 100_000;
+  try {
+    return check();
+  } catch (error) {
+    if (error instanceof TooIntricate) return hit("too-intricate");
+    throw error;
+  } finally {
+    workLeft = Infinity;
+  }
+}
+
+/**
+ * A fork bomb: a function whose body (up to the first `}` after its `{`) calls it twice through a pipe, in the background
+ * (`bomb(){ bomb|bomb& }`). Definitions, `}` and calls are each found in one pass over the line.
+ */
+function forkBomb(text: string): boolean {
+  if (/:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/.test(text)) return true;
+  const bodies = new Map<string, number[]>();
+  for (const match of text.matchAll(/(?:^|[\s;&|])([A-Za-z_:][\w:]*)\s*\(\s*\)\s*\{/g)) {
+    const starts = bodies.get(match[1]!) ?? [];
+    starts.push(match.index + match[0].length);
+    bodies.set(match[1]!, starts);
+  }
+  if (!bodies.size) return false;
+  const closes: number[] = [];
+  for (let at = text.indexOf("}"); at !== -1; at = text.indexOf("}", at + 1)) closes.push(at);
+  /** How many of the sorted `values` are below `limit`. */
+  const below = (values: readonly number[], limit: number): number => {
+    let low = 0;
+    let high = values.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (values[middle]! < limit) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  };
+  for (const call of text.matchAll(/(?<![\w:])([A-Za-z_:][\w:]*)\s*\|\s*\1\s*&/g)) {
+    const starts = bodies.get(call[1]!);
+    if (!starts) continue;
+    // In a body: one of its `{` comes before the call with no `}` between.
+    const closed = below(closes, call.index);
+    const close = closed > 0 ? closes[closed - 1]! : -1;
+    const next = starts[below(starts, close + 1)];
+    if (next !== undefined && next <= call.index) return true;
+  }
+  return false;
+}
+
 /** Splits a line into simple commands, with quotes kept together; `$(…)`, backticks and `<(…)` become their own lines. */
 export function simpleCommands(line: string, depth = 0): Simple[] {
+  spend(line.length);
   const out: Simple[] = [];
   const nested: string[] = [];
   let words: string[] = [];
@@ -392,11 +463,26 @@ const WRAPPER_VALUE_OPTIONS: Record<string, Set<string>> = {
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "mksh"]);
 
 const base = (program: string) => program.replace(/^.*[\\/]/, "").toLowerCase();
+const COMMAND_FLAG = (item: string) => item === "-c" || item === "--command";
+/** A word after `sudo` that is not one of its options or `root`: then it is no bare `sudo -i`. */
+const NOT_SHELL_OPTION = (item: string) => !(item.startsWith("-") || /^(root|-)$/.test(item));
+const SPLIT_STRING = (item: string) => item === "-S" || item === "--split-string" || /^(-S|--split-string=)./.test(item);
 
 /** Drops wrappers and assignments; `bash -c "…"`, `su -c "…"` and `eval "…"` are read again. */
 function unwrap(words: string[], raw: string, depth: number): Simple[] {
   let index = 0;
   const out: Simple[] = [];
+  /** The first word at or after `from` that `test` takes, or -1; each word is looked at once per test, however many wrappers ask. */
+  const firsts = new Map<(item: string) => boolean, number[]>();
+  const firstFrom = (from: number, test: (item: string) => boolean): number => {
+    let next = firsts.get(test);
+    if (!next) {
+      next = new Array<number>(words.length + 1).fill(-1);
+      for (let at = words.length - 1; at >= 0; at -= 1) next[at] = test(words[at]!) ? at : next[at + 1]!;
+      firsts.set(test, next);
+    }
+    return from < words.length ? next[from]! : -1;
+  };
   // xargs adds words from its input, which are not known here: they read as "$x".
   let fed = false;
   while (index < words.length) {
@@ -410,20 +496,20 @@ function unwrap(words: string[], raw: string, depth: number): Simple[] {
     if (name === "xargs") fed = true;
     // `su -c "cmd"` and `flock file -c "cmd"`: the command is the value.
     if ((name === "su" || name === "runuser" || name === "flock") && depth < 4) {
-      const at = words.findIndex((item, position) => position > index && (item === "-c" || item === "--command"));
+      const at = firstFrom(index + 1, COMMAND_FLAG);
       if (at !== -1 && words[at + 1] !== undefined) {
         out.push(...simpleCommands(words[at + 1]!, depth + 1));
         return out;
       }
     }
     // A bare `sudo -i`, `sudo -s`, `sudo su`, `su -`: an open shell as the administrator.
-    if ((name === "sudo" || name === "doas" || name === "su" || name === "pkexec") && words.slice(index + 1).every((item) => item.startsWith("-") || /^(root|-)$/.test(item))) {
+    if ((name === "sudo" || name === "doas" || name === "su" || name === "pkexec") && firstFrom(index + 1, NOT_SHELL_OPTION) === -1) {
       out.push({ program: name, args: words.slice(index + 1), raw });
       return out;
     }
     // `env -S 'cmd args'`: the string is a command line of its own.
     if (name === "env" && depth < 4) {
-      const at = words.findIndex((item, position) => position > index && (item === "-S" || item === "--split-string" || /^(-S|--split-string=)./.test(item)));
+      const at = firstFrom(index + 1, SPLIT_STRING);
       if (at !== -1) {
         const value = /^-S./.test(words[at]!) ? words[at]!.slice(2) : words[at]!.startsWith("--split-string=") ? words[at]!.slice(15) : words[at + 1];
         if (value !== undefined) {
@@ -816,8 +902,11 @@ function pipesDownloadToShell(line: string): boolean {
   const downloads = /\b(curl|wget|fetch|iwr|invoke-webrequest|irm|invoke-restmethod)\b/i;
   if (!downloads.test(line)) return false;
   const segments = line.split(/\|(?!\|)/);
+  // A download anywhere before the pipe (a word never spans a `|`, so each part is tested once).
+  let downloaded = false;
   for (let i = 1; i < segments.length; i += 1) {
-    if (downloads.test(segments.slice(0, i).join("|")) && /^\s*(sudo\s+(-\S+\s+)*)?(env\s+\S+=\S*\s+)*(\/\S*\/)?(sh|bash|zsh|dash|ksh|fish|python3?|perl|ruby|node|iex|invoke-expression)\b/i.test(segments[i]!)) return true;
+    downloaded ||= downloads.test(segments[i - 1]!);
+    if (downloaded && /^\s*(sudo\s+(-\S+\s+)*)?(env\s+\S+=\S*\s+)*(\/\S*\/)?(sh|bash|zsh|dash|ksh|fish|python3?|perl|ruby|node|iex|invoke-expression)\b/i.test(segments[i]!)) return true;
   }
   return /\b(sh|bash|zsh|source|\.)\s+<\(\s*(curl|wget)\b/i.test(line);
 }
@@ -826,10 +915,15 @@ function pipesDownloadToShell(line: string): boolean {
  * The first dangerous thing in a command line, or null. `root`: the command runs as the administrator
  * (the sudo tool), where a few more things are refused (an open shell, a downloaded script, keys).
  */
-export function dangerousCommand(line: string, options: { root?: boolean } = {}, depth = 0): DangerousHit | null {
+export function dangerousCommand(line: string, options: { root?: boolean } = {}): DangerousHit | null {
+  return budgeted(line.length, () => dangerousAt(line, options, 0));
+}
+
+/** `dangerousCommand` for a line read `depth` levels inside another (a variable's value, text piped into a shell). */
+function dangerousAt(line: string, options: { root?: boolean }, depth: number): DangerousHit | null {
+  spend(line.length);
   const text = line.replace(/\r\n?/g, "\n");
-  // A fork bomb: a function that calls itself twice through a pipe, in the background.
-  if (/(?:^|[\s;&|])([A-Za-z_:][\w:]*)\s*\(\s*\)\s*\{[^}]*?\1\s*\|\s*\1\s*&/.test(text) || /:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/.test(text)) return hit("fork-bomb");
+  if (forkBomb(text)) return hit("fork-bomb");
   const root = options.root === true || /(^|[\s;&|(`])(sudo|doas|pkexec)\s/.test(text);
   if (root && pipesDownloadToShell(text)) return hit("pipe-to-root-shell");
   if (decodedRun(text)) return hit("decoded-run");
@@ -837,9 +931,14 @@ export function dangerousCommand(line: string, options: { root?: boolean } = {},
   if (depth < 3) {
     const assigned = assignments(text);
     if (assigned.size) {
-      const expanded = text.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (whole, name: string) => assigned.get(name) ?? whole);
+      // Each value counts as work as it is put in, so a value used many times cannot grow the line past the budget.
+      const expanded = text.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (whole, name: string) => {
+        const value = assigned.get(name) ?? whole;
+        spend(value.length);
+        return value;
+      });
       if (expanded !== text) {
-        const found = dangerousCommand(expanded, options, depth + 1);
+        const found = dangerousAt(expanded, options, depth + 1);
         if (found) return found;
       }
     }
@@ -852,7 +951,7 @@ export function dangerousCommand(line: string, options: { root?: boolean } = {},
   // Text another program runs: piped into a shell or interpreter, an interpreter's -c/-e code, an encoded PowerShell command.
   if (depth < 3) {
     for (const inner of textThatRuns(text, commands)) {
-      const found = inner.shell ? dangerousCommand(inner.text, options, depth + 1) : scanCode(inner.text, options, depth + 1);
+      const found = inner.shell ? dangerousAt(inner.text, options, depth + 1) : scanCode(inner.text, options, depth + 1);
       if (found) return found;
     }
   }
@@ -868,23 +967,46 @@ function assignments(text: string): Map<string, string> {
   return out;
 }
 
-/** Programs that decode or decompress text (base64 -d, xxd -r, openssl -d, zcat …). */
-const DECODERS = /(?:^|[\s;&|(])(?:(?:base64|base32|basenc)\b[^|;&]*?\s(?:-d|-D|--decode)\b|openssl\b[^|;&]*?\s-d\b|xxd\b[^|;&]*?\s-r|uudecode\b|(?:zcat|gzcat|bzcat|xzcat|zstdcat|gunzip|bunzip2|unxz|unzstd)\b|(?:gzip|bzip2|xz|zstd)\b[^|;&]*?\s(?:-d|--decompress)\b)/;
+/** Programs that only decode or decompress (uudecode, zcat …). */
+const DECODER_WORDS = /(?:^|[\s;&|(])(?:uudecode|zcat|gzcat|bzcat|xzcat|zstdcat|gunzip|bunzip2|unxz|unzstd)\b/;
+/** Programs that decode with a flag after them in the same simple command (base64 … -d, openssl … -d, xxd … -r, gzip … -d). */
+const DECODER_FLAGS: ReadonlyArray<readonly [RegExp, RegExp]> = [
+  [/(?:^|[\s(])(?:base64|base32|basenc)\b/, /\s(?:-d|-D|--decode)\b/],
+  [/(?:^|[\s(])openssl\b/, /\s-d\b/],
+  [/(?:^|[\s(])xxd\b/, /\s-r/],
+  [/(?:^|[\s(])(?:gzip|bzip2|xz|zstd)\b/, /\s(?:-d|--decompress)\b/],
+];
+/** Whether text decodes or decompresses (base64 -d, xxd -r, openssl -d, zcat …): each part between `|`, `;` and `&` read once. */
+function decodes(text: string): boolean {
+  if (DECODER_WORDS.test(text)) return true;
+  for (const part of text.split(/[|;&]/)) {
+    for (const [program, flag] of DECODER_FLAGS) {
+      const at = part.search(program);
+      if (at !== -1 && flag.test(part.slice(at + 1))) return true;
+    }
+  }
+  return false;
+}
 const RUNS_TEXT = /^(eval|source|iex|invoke-expression)$/i;
 
 /** Decoded text run in one go: piped from a decoder into a shell or interpreter, or a decoded substitution run as a command. */
 function decodedRun(text: string): boolean {
-  if (!DECODERS.test(text)) return false;
+  if (!decodes(text)) return false;
   const segments = text.split(/\|(?!\|)/);
+  let decoded = false;
   for (let index = 1; index < segments.length; index += 1) {
-    if (!DECODERS.test(segments.slice(0, index).join("|"))) continue;
+    decoded ||= decodes(segments[index - 1]!);
+    if (!decoded) continue;
     const reader = simpleCommands(segments[index]!)[0];
     if (reader && (RUN_SHELLS.has(reader.program) || INTERPRETERS.test(reader.program) || RUNS_TEXT.test(reader.program))) return true;
   }
   for (const match of text.matchAll(/\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`|<\(([^()]*)\)/g)) {
     const inside = match[1] ?? match[2] ?? match[3] ?? "";
-    if (!DECODERS.test(inside)) continue;
-    const before = text.slice(0, match.index);
+    if (!decodes(inside)) continue;
+    // What runs it is written just before it: the last stretch of the line is read, marked where it was cut so `^` cannot match there.
+    const from = Math.max(0, match.index - 2_000);
+    spend(match.index - from);
+    const before = (from > 0 ? "\u0000" : "") + text.slice(from, match.index);
     if (match[3] !== undefined) {
       if (/(?:^|[\s;&|(])(?:sh|bash|zsh|dash|ksh|fish|source|\.)\s+(?:-\S+\s+)*$/.test(before)) return true;
       continue;
@@ -904,6 +1026,10 @@ export const quoteArgv = (argv: readonly string[]) => argv.map((word) => (/^[\w@
  */
 export function dangerousArgv(argv: readonly string[], options: { root?: boolean } = {}): DangerousHit | null {
   if (!argv.length) return null;
+  return budgeted(argv.reduce((total, word) => total + word.length + 1, 0), () => argvAt(argv, options));
+}
+
+function argvAt(argv: readonly string[], options: { root?: boolean }): DangerousHit | null {
   const root = options.root === true || /^(sudo|doas|pkexec)$/.test(base(argv[0]!));
   const commands = unwrap([...argv], argv.join(" "), 0);
   for (const command of commands) {
@@ -948,17 +1074,29 @@ function textThatRuns(text: string, commands: readonly Simple[]): Array<{ text: 
     // One that does not decode to text is not run unread.
     out.push({ text: /^[\x09\x0a\x0d\x20-\x7e\u00a0-\uffff]+$/.test(decoded) ? decoded : "Set-MpPreference -DisableRealtimeMonitoring $true", shell: true });
   }
-  // What `echo`, `printf` or `cat` writes into a pipe that a shell or interpreter reads.
+  // What `echo`, `printf` or `cat` writes into a pipe that a shell or interpreter reads. The line before the last such reader is
+  // read once, and what each writer writes is read as shell and as code when either kind of reader takes it.
   const segments = text.split(/\|(?!\|)/);
+  let last = 0;
+  let shell = false;
+  let code = false;
   for (let index = 1; index < segments.length; index += 1) {
     const reader = simpleCommands(segments[index]!)[0];
     if (!reader || !(RUN_SHELLS.has(reader.program) || INTERPRETERS.test(reader.program))) continue;
     if (reader.args.some((arg) => !arg.startsWith("-"))) continue;
-    for (const writer of simpleCommands(segments.slice(0, index).join("|"))) {
-      if (writer.program !== "echo" && writer.program !== "printf") continue;
-      const written = writer.args.filter((arg) => !/^-[neE]+$/.test(arg)).join(" ").replace(/\\n/g, "\n").replace(/\\t/g, " ");
-      out.push({ text: written, shell: RUN_SHELLS.has(reader.program) });
-    }
+    last = index;
+    if (RUN_SHELLS.has(reader.program)) shell = true;
+    else code = true;
+  }
+  if (!last) return out;
+  const seen = new Set<string>();
+  for (const writer of simpleCommands(segments.slice(0, last).join("|"))) {
+    if (writer.program !== "echo" && writer.program !== "printf") continue;
+    const written = writer.args.filter((arg) => !/^-[neE]+$/.test(arg)).join(" ").replace(/\\n/g, "\n").replace(/\\t/g, " ");
+    if (seen.has(written)) continue;
+    seen.add(written);
+    if (shell) out.push({ text: written, shell: true });
+    if (code) out.push({ text: written, shell: false });
   }
   return out;
 }
@@ -974,10 +1112,12 @@ function scanCode(code: string, options: { root?: boolean }, depth: number): Dan
     .replace(/\\n/g, "\n")
     .replace(/\bq[qwx]?\s*(?=[{([<])/g, " ")
     .replace(/["'`[\](),{}<>\\]+/g, " ");
+  const ends = /[\n;]/g;
   for (const match of flat.matchAll(FLOOR_PROGRAMS)) {
     const from = (match.index ?? 0) + match[0].indexOf(match[1]!);
-    const statement = flat.slice(from).split(/[\n;]/)[0]!;
-    const found = dangerousCommand(statement, options, depth);
+    ends.lastIndex = from;
+    const statement = flat.slice(from, ends.exec(flat)?.index ?? flat.length);
+    const found = dangerousAt(statement, options, depth);
     if (found) return found;
   }
   return null;
