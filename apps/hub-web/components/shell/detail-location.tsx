@@ -37,3 +37,8 @@ export function NoteLocation({ id }: { id: string }) {
   const parents = page.data ? pageCrumbs(page.data, family.data?.pages) : [{ href: "/pages", label: "Pages" }];
   return <Trail parents={parents} title={page.data?.title} />;
 }
+
+/** The Nodes tab with a page open in it: "Nodes / Atlas", the name Node gave the page (lib/node-title.ts). */
+export function NodesLocation({ title }: { title: string }) {
+  return <Trail parents={[{ href: "/nodes", label: "Nodes" }]} title={title} />;
+}

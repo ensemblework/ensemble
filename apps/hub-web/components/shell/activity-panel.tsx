@@ -10,6 +10,7 @@ import { activityPollInterval } from "@/lib/activity-poll";
 import { activityStatus } from "@/lib/activity-status";
 import { api, type ActivityNode, type AgentCall, type AgentJob } from "@/lib/api";
 import { NodeFace } from "@/components/task/node-face";
+import { useNodeDestination, useOpenInOwnSpace, type NodeDestination } from "@/components/nodes/node-link";
 import { useElapsed } from "../agent/job-card";
 import { usePeek } from "./peek";
 import { useToast } from "../toast";
@@ -19,7 +20,7 @@ import { InfoTip, Spinner, cx, useClickOutside } from "../ui";
 const CALL_ICON: Record<string, typeof Orbit> = { assistant: MessageSquare, model: Orbit, fetch: RefreshCw, run: Orbit, workspace: Orbit };
 const CALL_LABEL: Record<string, string> = { assistant: "Assistant", model: "AI", fetch: "Fetch", run: "Agent run", workspace: "Agent task" };
 
-function Row({ icon: Icon, face, title, detail, since, live, tone, href, onOpen, action }: { icon: typeof Orbit; face?: ActivityNode; title: string; detail?: string | null; since?: string | null; live?: boolean; tone?: "needs"; href?: string; onOpen?: () => void; action?: React.ReactNode }) {
+function Row({ icon: Icon, face, title, detail, since, live, tone, link, onOpen, action }: { icon: typeof Orbit; face?: ActivityNode; title: string; detail?: string | null; since?: string | null; live?: boolean; tone?: "needs"; link?: NodeDestination | null; onOpen?: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) => void; action?: React.ReactNode }) {
   const elapsed = useElapsed(since ?? null, Boolean(live));
   const body = (
     <>
@@ -34,7 +35,9 @@ function Row({ icon: Icon, face, title, detail, since, live, tone, href, onOpen,
   );
   return (
     <div className="activity-row">
-      {href ? <Link href={href} className="activity-row-main" onClick={onOpen}>{body}</Link> : onOpen ? <button type="button" className="activity-row-main" onClick={onOpen}>{body}</button> : <div className="activity-row-main">{body}</div>}
+      {link?.mode === "tab" ? <Link href={link.href} className="activity-row-main" onClick={onOpen}>{body}</Link>
+        : link ? <a href={link.href} className="activity-row-main" onClick={onOpen} {...(link.mode === "site" ? { target: "_blank", rel: "noreferrer" } : {})}>{body}</a>
+        : onOpen ? <button type="button" className="activity-row-main" onClick={onOpen}>{body}</button> : <div className="activity-row-main">{body}</div>}
       {action}
     </div>
   );
@@ -122,8 +125,16 @@ export function ActivityControls({ connected = true, serverError = false }: { co
   const { busy, starting, stopping, paused, label, tone, word, count, attention, summary, heading } = activityStatus({ data, connected, serverError, failed: state.isError });
   const anything = busy + starting + stopping + waiting.length + queued.length > 0;
 
+  // A node's turn or run opens its chat: in the Nodes tab, in your own space from one shared with you, or on Node's site.
+  const destination = useNodeDestination();
+  const ownSpace = useOpenInOwnSpace();
+  const openNode = (link: NodeDestination, event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) => {
+    setOpen(false);
+    if (link.mode === "own-space") ownSpace(link, event as React.MouseEvent<HTMLAnchorElement>);
+  };
   const jobRow = (job: AgentJob, needs?: boolean) => {
     const detail = job.status === "queued" ? `#${job.position} · ${job.waitingFor ?? job.model}` : job.progress ?? job.model;
+    const jobLink = destination(job.href);
     return (
       <Row
         key={job.id}
@@ -135,8 +146,8 @@ export function ActivityControls({ connected = true, serverError = false }: { co
         live={job.status !== "queued"}
         tone={needs ? "needs" : undefined}
         // A node's run opens its chat in the Nodes tab; any other its task.
-        href={job.href}
-        onOpen={job.href ? () => setOpen(false) : () => (peek.open(job.taskId), setOpen(false))}
+        link={jobLink}
+        onOpen={jobLink ? (event) => openNode(jobLink, event) : () => (peek.open(job.taskId), setOpen(false))}
         action={<StopButton label={job.status === "queued" ? "Remove from the queue" : "Stop this task now"} onClick={() => stopJob.mutate(job.id)} />}
       />
     );
@@ -183,20 +194,23 @@ export function ActivityControls({ connected = true, serverError = false }: { co
                 {waiting.map((job) => jobRow(job, true))}
               </Section>
               <Section title="Nodes" count={nodeCalls.length}>
-                {nodeCalls.map((call) => (
-                  <Row
-                    key={call.id}
-                    icon={Orbit}
-                    face={call.node}
-                    title={call.label}
-                    detail={call.detail}
-                    since={call.startedAt}
-                    live
-                    href={call.href}
-                    onOpen={call.href ? () => setOpen(false) : undefined}
-                    action={<StopButton label={`Stop ${call.node!.name}`} onClick={() => stop.mutate(call.id)} />}
-                  />
-                ))}
+                {nodeCalls.map((call) => {
+                  const link = destination(call.href);
+                  return (
+                    <Row
+                      key={call.id}
+                      icon={Orbit}
+                      face={call.node}
+                      title={call.label}
+                      detail={call.detail}
+                      since={call.startedAt}
+                      live
+                      link={link}
+                      onOpen={link ? (event) => openNode(link, event) : undefined}
+                      action={<StopButton label={`Stop ${call.node!.name}`} onClick={() => stop.mutate(call.id)} />}
+                    />
+                  );
+                })}
               </Section>
               <Section title="Model calls" count={modelCalls.length}>
                 {modelCalls.map((call) => (

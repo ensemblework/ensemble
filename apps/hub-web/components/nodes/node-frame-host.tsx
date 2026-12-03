@@ -11,14 +11,16 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   HELLO_TIMEOUT_MS,
+  addressedPath,
   NODE_HOME,
   NODES_PATH,
   frameSrc,
   guestOrigin,
   guestPathFor,
   hostMessage,
+  hubAddressFor,
   hubPath,
-  hubPathFor,
+  isNodesPath,
   nodesTitle,
   readGuestMessage,
   standaloneUrl,
@@ -27,11 +29,13 @@ import {
   type HostMessage,
   type ThemeMode,
 } from "@/lib/node-bridge";
+import { setNodesTitle } from "@/lib/node-title";
 import { setNodeAttention, useNodesTab } from "./node-shelf";
 import { NodesFailed, NodesSkeleton } from "./nodes-states";
 
 /** The Node page the Hub's own address names, or null outside `/nodes`. */
 const addressed = () => guestPathFor(window.location.pathname, window.location.search, window.location.hash);
+const hubAddress = () => `${window.location.pathname}${window.location.search}${window.location.hash}`;
 
 export default function NodeFrameHost({ active }: { active: boolean }) {
   const router = useRouter();
@@ -56,14 +60,30 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
     if (origin) frame.current?.contentWindow?.postMessage(hostMessage(message), origin);
   };
 
-  /** The frame's page into the Hub's address (`/nodes<path>`, without the Hub's own query) and the tab's title. */
-  const follow = (path: string, title?: string) => {
+  /** The frame's page into the Hub's address (`/nodes<path>`, without the Hub's own query), the tab's title and the top bar. */
+  const follow = (said: string, title?: string) => {
+    // As the Hub's address names it (no Hub keys, Node's home as itself), so `sync` compares like with like.
+    const path = addressedPath(said);
     shown.current = { path, title: title ?? (path === shown.current.path ? shown.current.title : undefined) };
     if (!visible.current) return;
-    const target = hubPathFor(path);
-    if (`${window.location.pathname}${window.location.search}${window.location.hash}` !== target) window.history.replaceState(null, "", target);
+    const target = hubAddressFor(path, window.location.search);
+    if (hubAddress() !== target) window.history.replaceState(null, "", target);
     hubTitle.current ??= document.title;
     document.title = nodesTitle(shown.current.title);
+    setNodesTitle(shown.current.title);
+  };
+
+  /**
+   * The Hub's address names another Node page (a link into a chat, a message's `#m-<id>`): the frame goes there.
+   * Only while the tab shows: a hidden frame is moved when it is shown again, so it never adds history out of sight.
+   */
+  const sync = () => {
+    if (!visible.current || !greeted.current) return;
+    const wanted = addressed();
+    if (wanted && wanted !== shown.current.path) {
+      shown.current = { path: wanted };
+      send({ type: "navigate", path: wanted });
+    }
   };
 
   const hear = (message: GuestMessage) => {
@@ -79,9 +99,9 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
         send({ type: "visible", visible: visible.current });
         // The Hub's address moved while the frame loaded (a link into another chat): go there, else stay where the frame is.
         const wanted = first && visible.current ? addressed() : null;
-        if (wanted && wanted !== requested.current && wanted !== message.path) {
-          shown.current = { path: message.path };
-          send({ type: "navigate", path: wanted });
+        if (wanted && wanted !== requested.current && wanted !== addressedPath(message.path)) {
+          shown.current = { path: addressedPath(message.path) };
+          sync();
         } else follow(message.path);
         return;
       }
@@ -103,8 +123,8 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
     }
   };
   // Listeners and effects below call the latest of these without subscribing again on every render.
-  const latest = useRef({ send, follow, hear });
-  latest.current = { send, follow, hear };
+  const latest = useRef({ send, follow, hear, sync });
+  latest.current = { send, follow, hear, sync };
 
   // What to load: the Hub's own address under /nodes (a deep link), else the page the frame last showed.
   useEffect(() => {
@@ -152,25 +172,62 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
     const changed = active !== visible.current;
     const entering = active && changed;
     visible.current = active;
-    const { send, follow } = latest.current;
+    const { send, follow, sync } = latest.current;
     if (greeted.current && changed) send({ type: "visible", visible: active });
     if (!active) {
       if (hubTitle.current !== null) document.title = hubTitle.current;
       hubTitle.current = null;
+      setNodesTitle(null);
       return;
     }
     if (!greeted.current) return;
     const { pathname: path, search, hash } = window.location;
     // Back to the tab by its plain address: the page it showed, not Node's home.
     if (entering && path === NODES_PATH && !search && !hash) return follow(shown.current.path, shown.current.title);
-    const wanted = addressed();
-    if (wanted && wanted !== shown.current.path) send({ type: "navigate", path: wanted });
-    else if (entering) follow(shown.current.path, shown.current.title);
+    sync();
+    if (entering) follow(shown.current.path, shown.current.title);
   }, [active, pathname]);
+
+  // A move the pathname does not show: Back or Forward between messages, or a link to another message of the open
+  // chat (`#m-<id>`). The router writes the address a moment after the click, so the click waits for it.
+  useEffect(() => {
+    let timer: number | undefined;
+    const later = () => {
+      window.clearTimeout(timer);
+      const before = window.location.href;
+      let tries = 0;
+      const check = () => {
+        if (window.location.href !== before) return latest.current.sync();
+        if (++tries < 20) timer = window.setTimeout(check, 50);
+      };
+      timer = window.setTimeout(check, 0);
+    };
+    const onClick = (event: MouseEvent) => {
+      const link = (event.target as Element | null)?.closest?.("a[href]");
+      if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const url = new URL((link as HTMLAnchorElement).href, window.location.href);
+      if (url.origin === window.location.origin && isNodesPath(url.pathname)) later();
+    };
+    const onHistory = () => window.setTimeout(() => latest.current.sync(), 0);
+    // Where the browser reports every same-page move (the Navigation API), a router push without a click is seen too.
+    const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+    document.addEventListener("click", onClick, true);
+    window.addEventListener("popstate", onHistory);
+    window.addEventListener("hashchange", onHistory);
+    navigation?.addEventListener("currententrychange", onHistory);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("click", onClick, true);
+      window.removeEventListener("popstate", onHistory);
+      window.removeEventListener("hashchange", onHistory);
+      navigation?.removeEventListener("currententrychange", onHistory);
+    };
+  }, []);
 
   useEffect(
     () => () => {
       if (hubTitle.current !== null) document.title = hubTitle.current;
+      setNodesTitle(null);
     },
     [],
   );
@@ -190,6 +247,8 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
           title="Ensemble Node"
           className="nodes-frame"
           data-ready={ready || undefined}
+          // Defence in depth: Node may open new windows and download files, but never navigate the Hub's tab itself.
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"
           allow="clipboard-read; clipboard-write; fullscreen"
         />
       ) : null}

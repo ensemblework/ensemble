@@ -37,21 +37,21 @@ export function needsYouCount(cards: ReadonlyArray<{ data: unknown }>, waitingJo
   return cards.length + waitingJobIds.filter((jobId) => !asking.has(jobId)).length;
 }
 
-/** `pending`: the owner's pending approval cards, as `GET /api/node/activity` lists them, read alongside. */
-export async function nodeShelf(prisma: PrismaClient, accountId: string, pending: Promise<ReadonlyArray<{ data: unknown }>>): Promise<NodeShelf> {
-  const [cards, all, waiting, busyRuns, busyTurns] = await Promise.all([
-    pending,
-    // Helpers too: a helper at work is its node at work.
-    prisma.nodeAgent.findMany({ where: { userId: accountId }, select: { id: true, name: true, avatar: true, status: true, createdAt: true, parentNodeId: true } }),
+/** `pending`: the owner's pending approval cards, as `GET /api/node/activity` lists them; read only when the account has nodes. */
+export async function nodeShelf(prisma: PrismaClient, accountId: string, pending: () => Promise<ReadonlyArray<{ data: unknown }>>): Promise<NodeShelf> {
+  // Helpers too: a helper at work is its node at work.
+  const all = await prisma.nodeAgent.findMany({ where: { userId: accountId }, select: { id: true, name: true, avatar: true, status: true, createdAt: true, parentNodeId: true } });
+  const nodes = all.filter((node) => !node.parentNodeId);
+  // Most accounts have no nodes: nothing else to read.
+  if (!nodes.length) return { nodeUrl: nodeWebOrigin(), nodes: [], total: 0, needsYou: 0, working: 0 };
+  const ids = nodes.map((node) => node.id);
+  const [cards, waiting, busyRuns, busyTurns, dms] = await Promise.all([
+    pending(),
     prisma.nodeRun.findMany({ where: { userId: accountId, status: "waiting_approval" }, select: { jobId: true }, take: 100 }),
     prisma.nodeRun.findMany({ where: { userId: accountId, status: { in: AT_WORK } }, select: { nodeId: true }, take: 100 }),
     prisma.nodeTurn.findMany({ where: { userId: accountId, status: "running" }, select: { nodeId: true }, take: 100 }),
+    prisma.nodeRoomMember.findMany({ where: { nodeId: { in: ids }, room: { kind: "dm", userId: accountId, archivedAt: null } }, select: { nodeId: true, room: { select: { lastMessageAt: true } } } }),
   ]);
-  const nodes = all.filter((node) => !node.parentNodeId);
-  const ids = nodes.map((node) => node.id);
-  const dms = ids.length
-    ? await prisma.nodeRoomMember.findMany({ where: { nodeId: { in: ids }, room: { kind: "dm", userId: accountId, archivedAt: null } }, select: { nodeId: true, room: { select: { lastMessageAt: true } } } })
-    : [];
   const spoke = new Map<string, Date | null>();
   for (const row of dms) if (row.nodeId && time(row.room.lastMessageAt) > time(spoke.get(row.nodeId) ?? null)) spoke.set(row.nodeId, row.room.lastMessageAt);
   // A node whose DM has no message yet falls back to its latest turn: only those are read, so this is usually skipped.

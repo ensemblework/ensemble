@@ -70,18 +70,26 @@ export async function heartbeatPlace(db: PrismaClient, request: FastifyRequest, 
     if (existing && input.seq <= existing.seq) {
       return { allowed: held, code: existing.revoked ? "PLACE_REPLACED" : "PLACE_EXPIRED", places };
     }
+    const limit = placeLimit(input.surface);
     if (replace !== undefined) {
-      const target = replace === "oldest" ? places.find((place) => place.windowId !== input.id)?.windowId : replace;
-      if (target && target !== input.id) {
-        const candidate = await tx.activePlace.findUnique({ where: { userId_windowId: { userId, windowId: target } } });
+      if (replace !== "oldest" && replace !== input.id) {
+        const candidate = await tx.activePlace.findUnique({ where: { userId_windowId: { userId, windowId: replace } } });
         if (candidate && poolOf(candidate.surface) !== poolOf(input.surface)) return { allowed: false, code: "PLACE_WRONG_SURFACE", places };
-        await tx.activePlace.updateMany({ where: { userId, windowId: target, surface: { in: poolSurfaces(input.surface) }, revoked: false }, data: { revoked: true } });
       }
+      // The named place first, then the least recently heard, until this one fits: a pool can hold more live places
+      // than its limit (a lower limit deployed while they were open), and one replacement must still let this window in.
+      const live = places.filter((place) => place.windowId !== input.id).map((place) => place.windowId);
+      const named = replace === "oldest" || replace === input.id ? [] : [replace];
+      const targets = [...named, ...live.filter((id) => !named.includes(id))].slice(0, Math.max(1, live.length - limit + 1, named.length));
+      if (targets.length) await tx.activePlace.updateMany({ where: { userId, windowId: { in: targets }, surface: { in: poolSurfaces(input.surface) }, revoked: false }, data: { revoked: true } });
     } else if (existing?.revoked) {
       return { allowed: false, code: "PLACE_REPLACED", places };
     }
     const others = (await activePlaces(tx, userId, input.surface, now)).filter((place) => place.windowId !== input.id);
-    if (others.length >= placeLimit(input.surface)) return { allowed: false, code: "PLACE_LIMIT", places: others };
+    // A place already live keeps its slot unless `limit` live places rank before it (by window id: stable, so the same
+    // ones keep theirs on every heartbeat); the rest lapse in a minute. Joining needs a free slot.
+    const ahead = held && replace === undefined ? others.filter((place) => place.windowId < input.id) : others;
+    if (ahead.length >= limit) return { allowed: false, code: "PLACE_LIMIT", places: others };
     const label = placeLabel(String(request.headers["user-agent"] ?? ""));
     const data = { sessionId, surface: input.surface, label, lastSeen: now, seq: input.seq, released: false, revoked: false };
     await tx.activePlace.upsert({ where: { userId_windowId: key }, create: { ...key, ...data }, update: data });

@@ -1378,7 +1378,7 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
   // The Hub's Nodes shelf item: the top three faces, what waits for the owner, how many nodes work (node/shelf.ts).
   app.get("/api/node/shelf", async (request) => {
     const accountId = nodeAccount(request);
-    return nodeShelf(prisma, accountId, pendingApprovals(prisma, accountId));
+    return nodeShelf(prisma, accountId, () => pendingApprovals(prisma, accountId));
   });
 
   app.get("/api/node/activity", async (request) => {

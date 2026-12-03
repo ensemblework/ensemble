@@ -88,6 +88,35 @@ test("Node is live in one window: a second is refused until Use here takes the p
   assert.equal((await user.inject({ method: "POST", url: "/api/auth/places/continue", payload: { ...live, seq: 4, replace: "oldest" } })).statusCode, 200);
 });
 
+test("more live Node places than the limit (a lower limit deployed while they were open): one keeps working, Use here gets in", async () => {
+  const user = await h.asUser();
+  const session = await h.prisma.session.findFirstOrThrow({ where: { userId: user.id }, select: { id: true } });
+  const live = Array.from({ length: 3 }, () => windowInput("node")).sort((a, b) => a.id.localeCompare(b.id));
+  const now = Date.now();
+  for (const [index, input] of live.entries()) {
+    await h.prisma.activePlace.create({ data: { userId: user.id, windowId: input.id, sessionId: session.id, surface: "node", label: "Chrome on Linux", lastSeen: new Date(now - (3 - index) * 1000), seq: 1 } });
+  }
+  // Each holder's next heartbeat: exactly one keeps its slot (the same one every time); the others are told the limit.
+  const beats = await Promise.all(live.map(input => heartbeat(user, { ...input, seq: 2 })));
+  assert.deepEqual(beats.map(answer => answer.statusCode), [200, 409, 409]);
+  assert.ok(beats.slice(1).every(answer => answer.json().code === "PLACE_LIMIT"));
+  assert.equal((await heartbeat(user, { ...live[0]!, seq: 3 })).statusCode, 200, "the keeper is not punished");
+  // Use here from a new window frees as many as it takes, not just one.
+  const here = windowInput("node");
+  const taken = await user.inject({ method: "POST", url: "/api/auth/places/continue", payload: { ...here, replace: "oldest" } });
+  assert.equal(taken.statusCode, 200, taken.body);
+  assert.deepEqual(taken.json().places.map((place: { windowId: string }) => place.windowId), [here.id]);
+  assert.equal(await h.prisma.activePlace.count({ where: { userId: user.id, surface: "node", revoked: true } }), 3);
+  // And from one of the refused holders, naming a place: the named one and enough others go.
+  const again = await user.inject({ method: "POST", url: "/api/auth/places/continue", payload: { ...live[2]!, seq: 4, replace: here.id } });
+  assert.equal(again.statusCode, 200, again.body);
+  assert.deepEqual(again.json().places.map((place: { windowId: string }) => place.windowId), [live[2]!.id]);
+  // Ensemble's pool was never touched, and a plain join still needs a free slot.
+  const hub = windowInput();
+  assert.equal((await heartbeat(user, hub)).statusCode, 200);
+  assert.equal((await heartbeat(user, windowInput("node"))).json().code, "PLACE_LIMIT");
+});
+
 test("Ensemble replacement never takes the older Node slot; expiry frees only its own pool", async () => {
   const user = await h.asUser();
   const hub = Array.from({ length: 3 }, () => windowInput());

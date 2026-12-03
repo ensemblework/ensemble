@@ -8,7 +8,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import NodeFrameHost from "./node-frame-host";
 import { NodeStack, STARTER_FACES, nodeStackHint } from "./node-stack";
-import { nodeLink } from "./node-link";
+import { nodeDestination } from "./node-link";
+import { NodesSlot } from "./nodes-slot";
+import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import type { NodeShelf } from "@/lib/api";
 (globalThis as { React?: typeof React }).React = React;
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
@@ -32,18 +34,16 @@ test("the shelf mark stacks the top three faces, Node's starter faces without no
   assert.equal(nodeStackHint({ needsYou: 0, working: 0 }), undefined);
 });
 
-test("links into Node open its page in the Nodes tab on the web, and Node's own site from the desktop app", () => {
-  assert.deepEqual(nodeLink("https://node.ensemblework.com/r/abc#m-1"), { href: "/nodes/r/abc#m-1", external: false });
-  assert.deepEqual(nodeLink("https://node.ensemblework.com/chat"), { href: "/nodes", external: false });
-  assert.equal(nodeLink("https://node.ensemblework.com//evil"), null);
-  assert.equal(nodeLink("not a url"), null);
-  assert.equal(nodeLink(null), null);
-  process.env.ENSEMBLE_DESKTOP_EXPORT = "1";
-  try {
-    assert.deepEqual(nodeLink("https://node.ensemblework.com/r/abc#m-1"), { href: "https://node.ensemblework.com/r/abc#m-1", external: true });
-  } finally {
-    delete process.env.ENSEMBLE_DESKTOP_EXPORT;
-  }
+test("links into Node: the Nodes tab where it is offered, your own space from a shared one, Node's site from the desktop app", () => {
+  const web = { offered: true, guest: false, desktop: false, nodeUrl: "https://node.ensemblework.com" };
+  assert.deepEqual(nodeDestination("https://node.ensemblework.com/r/abc#m-1", web), { href: "/nodes/r/abc#m-1", mode: "tab", site: "https://node.ensemblework.com/r/abc#m-1" });
+  assert.deepEqual(nodeDestination("/nodes/r/abc", web), { href: "/nodes/r/abc", mode: "tab", site: "https://node.ensemblework.com/r/abc" });
+  assert.equal(nodeDestination("https://node.ensemblework.com/chat", web)?.href, "/nodes");
+  assert.deepEqual(nodeDestination("/nodes/r/abc", { ...web, offered: false, guest: true, nodeUrl: null }), { href: "/nodes/r/abc", mode: "own-space" });
+  assert.deepEqual(nodeDestination("/nodes/r/abc", { ...web, offered: false, desktop: true }), { href: "https://node.ensemblework.com/r/abc", mode: "site", site: "https://node.ensemblework.com/r/abc" });
+  assert.deepEqual(nodeDestination("https://node.ensemblework.com/r/abc#m-1", { ...web, offered: false, desktop: true, nodeUrl: null }), { href: "https://node.ensemblework.com/r/abc#m-1", mode: "site", site: "https://node.ensemblework.com/r/abc#m-1" });
+  assert.equal(nodeDestination("/nodes/r/abc", { ...web, offered: false, nodeUrl: null }), null, "a server without Node: no link at all");
+  for (const bad of ["https://node.ensemblework.com//evil", "not a url", "/today", null, undefined]) assert.equal(nodeDestination(bad, web), null, String(bad));
 });
 
 test("the frame host: a deep link frames its page, hello gets init, the frame's page and title come into the Hub, open goes through the router", async () => {
@@ -117,6 +117,137 @@ test("the frame host: a deep link frames its page, hello gets init, the frame's 
     client.clear();
     globalThis.fetch = original;
     delete document.documentElement.dataset.theme;
+    window.history.replaceState(null, "", "/");
+  }
+});
+
+/** The frame host on its own, its frame's window captured: what the Hub sends, and a way to speak as Node. */
+async function hostHarness(start: string) {
+  window.history.replaceState(null, "", start);
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/api/node/shelf")) return json(shelf);
+    if (url.includes("/api/shell")) return json({ user: { id: "u1" }, modules: "", space: null });
+    return json({});
+  }) as typeof fetch;
+  const router = { push: () => undefined, replace: () => undefined, prefetch: () => undefined, back: () => undefined, forward: () => undefined, refresh: () => undefined };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (active: boolean, pathname = window.location.pathname) =>
+    act(async () => root.render(<AppRouterContext.Provider value={router as never}><PathnameContext.Provider value={pathname}><QueryClientProvider client={client}><NodeFrameHost active={active} /></QueryClientProvider></PathnameContext.Provider></AppRouterContext.Provider>));
+  await render(true);
+  for (let i = 0; i < 30 && !host.querySelector("iframe"); i++) await wait();
+  const frame = host.querySelector("iframe")!;
+  const sent: Array<{ type: string; path?: string; visible?: boolean }> = [];
+  frame.contentWindow!.postMessage = ((message: { type: string }) => sent.push(message)) as typeof window.postMessage;
+  const say = (data: Record<string, unknown>) =>
+    act(async () => { window.dispatchEvent(new window.MessageEvent("message", { data: { source: "ensemble-node", v: 1, ...data }, origin: NODE, source: frame.contentWindow as Window })); });
+  const navigates = () => sent.filter((message) => message.type === "navigate").map((message) => message.path);
+  const done = async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    client.clear();
+    globalThis.fetch = original;
+    window.history.replaceState(null, "", "/");
+  };
+  return { frame, sent, say, render, navigates, done };
+}
+
+test("Back and Forward stay the Hub's: a hidden frame is never moved, a deep link into it sends one navigate, and so does a link to another message", async () => {
+  const t = await hostHarness("/nodes/r/abc");
+  try {
+    await t.say({ type: "hello", path: "/r/abc" });
+    await t.say({ type: "navigated", path: "/r/abc", title: "Atlas" });
+    // Hidden on Today: Node's own moves leave the Hub's address alone, and nothing is sent to move it.
+    window.history.pushState(null, "", "/today");
+    await t.render(false);
+    await t.say({ type: "navigated", path: "/r/def", title: "Iris" });
+    assert.equal(window.location.pathname, "/today", "a hidden frame's page is not the Hub's address");
+    assert.equal(document.title, "Ensemble");
+    // A link into another chat from elsewhere in the Hub: shown, then moved there once.
+    window.history.pushState(null, "", "/nodes/r/xyz#m-1");
+    await t.render(true);
+    await wait();
+    assert.deepEqual(t.navigates(), ["/r/xyz#m-1"]);
+    assert.deepEqual(t.sent.filter((message) => message.type === "visible").map((message) => message.visible), [true, false, true]);
+    await t.say({ type: "navigated", path: "/r/xyz#m-1", title: "Juno" });
+    await wait();
+    assert.deepEqual(t.navigates(), ["/r/xyz#m-1"], "Node's answer moves nothing again");
+    // Another message of the open chat: only the hash moves, and the frame follows once.
+    const link = document.createElement("a");
+    link.href = "/nodes/r/xyz#m-2";
+    link.addEventListener("click", (event) => { event.preventDefault(); setTimeout(() => window.history.pushState(null, "", "/nodes/r/xyz#m-2"), 30); });
+    document.body.append(link);
+    await act(async () => link.click());
+    for (let i = 0; i < 20 && t.navigates().length < 2; i++) await wait();
+    assert.deepEqual(t.navigates(), ["/r/xyz#m-1", "/r/xyz#m-2"]);
+    link.remove();
+    // Back between the two: once, too.
+    window.history.replaceState(null, "", "/nodes/r/xyz#m-1");
+    await act(async () => { window.dispatchEvent(new window.PopStateEvent("popstate")); });
+    await wait();
+    assert.deepEqual(t.navigates(), ["/r/xyz#m-1", "/r/xyz#m-2", "/r/xyz#m-1"]);
+  } finally {
+    await t.done();
+  }
+});
+
+test("the frame is sandboxed: scripts, its own origin, forms, popups that leave the sandbox, downloads and dialogs; never the Hub's tab", async () => {
+  const t = await hostHarness("/nodes");
+  try {
+    assert.deepEqual(t.frame.getAttribute("sandbox")?.split(" ").sort(), ["allow-downloads", "allow-forms", "allow-modals", "allow-popups", "allow-popups-to-escape-sandbox", "allow-same-origin", "allow-scripts"]);
+    assert.equal(t.frame.getAttribute("allow"), "clipboard-read; clipboard-write; fullscreen");
+  } finally {
+    await t.done();
+  }
+});
+
+test("the slot: the frame mounts on the first /nodes visit only, stays hidden on other tabs, goes with the account; the rail flag only on /nodes", async () => {
+  window.history.replaceState(null, "", "/today");
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/api/node/shelf")) return json(shelf);
+    if (url.includes("/api/shell")) return json({ user: { id: "u1" }, modules: "", space: { id: "s1", name: "Mira's space", icon: null, primary: true } });
+    return json({});
+  }) as typeof fetch;
+  const router = { push: () => undefined, replace: () => undefined, prefetch: () => undefined, back: () => undefined, forward: () => undefined, refresh: () => undefined };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (pathname: string) => act(async () => root.render(<AppRouterContext.Provider value={router as never}><PathnameContext.Provider value={pathname}><QueryClientProvider client={client}><NodesSlot /></QueryClientProvider></PathnameContext.Provider></AppRouterContext.Provider>));
+  const flag = () => document.documentElement.dataset.codePanel;
+  try {
+    await render("/today");
+    for (let i = 0; i < 10; i++) await wait();
+    assert.equal(host.querySelector(".nodes-host"), null, "not before the first visit");
+    assert.equal(flag(), undefined);
+    window.history.replaceState(null, "", "/nodes");
+    await render("/nodes");
+    for (let i = 0; i < 40 && !host.querySelector("iframe"); i++) await wait();
+    const frame = host.querySelector("iframe");
+    assert.ok(frame, "mounted on the first visit");
+    assert.equal(flag(), "open", "the sidebar folds to its rail");
+    window.history.replaceState(null, "", "/today");
+    await render("/today");
+    await wait();
+    assert.equal(flag(), undefined, "the rail flag goes when the tab is left");
+    assert.equal((host.querySelector(".nodes-host") as HTMLElement).hidden, true);
+    assert.equal(host.querySelector("iframe"), frame, "kept, the same frame");
+    // Another account in this window (or another space): the frame goes, and comes back only with a visit.
+    await act(async () => { client.setQueryData(["shell"], { user: { id: "u2" }, modules: "", space: { id: "s9", name: "Sam's space", icon: null, primary: true } }); });
+    await wait();
+    assert.equal(host.querySelector(".nodes-host"), null);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    client.clear();
+    globalThis.fetch = original;
+    delete document.documentElement.dataset.codePanel;
     window.history.replaceState(null, "", "/");
   }
 });

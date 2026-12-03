@@ -110,3 +110,44 @@ test("an assistant or editor change that names files refreshes lists and records
   assert.equal(stale(["pages"]), true, "other keys refresh as before");
   client.clear();
 });
+
+test("the Nodes shelf is read again when a turn or a run starts or ends, once a burst settles, never for a step in between", async () => {
+  const { shelfMoved, SHELF_WAIT_MS } = await import("./live");
+  assert.equal(shelfMoved({ id: "assistant:c1", phase: "started" }), true);
+  assert.equal(shelfMoved({ id: "job:j1", phase: "ended" }), true);
+  assert.equal(shelfMoved({ id: "assistant:c1", phase: "updated" }), false, "a tool step");
+  assert.equal(shelfMoved({ id: "model:m1", phase: "started" }), false, "a model call inside a turn");
+  assert.equal(shelfMoved({ phase: "started" }), false);
+  const oldEvents = globalThis.EventSource;
+  Object.defineProperty(globalThis, "EventSource", { configurable: true, writable: true, value: TestEvents });
+  const oldTicket = api.eventsTicket;
+  const oldState = api.agentState;
+  api.eventsTicket = async () => ({ ticket: "test-ticket" });
+  api.agentState = async () => ({ paused: false, calls: [], running: [], waiting: [], queued: [] });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  client.setQueryData(["node-shelf"], { nodeUrl: null, nodes: [], total: 0, needsYou: 0, working: 0 });
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const stale = () => client.getQueryState(["node-shelf"])?.isInvalidated ?? false;
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><LiveProvider><Probe /></LiveProvider></QueryClientProvider>));
+    await act(async () => TestEvents.current.onopen?.());
+    await act(async () => { for (let i = 0; i < 5; i++) TestEvents.current.emit("activity.changed", { id: "assistant:c1", phase: "updated" }); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, SHELF_WAIT_MS + 200)); });
+    assert.equal(stale(), false, "tool steps leave the shelf alone");
+    await act(async () => {
+      TestEvents.current.emit("activity.changed", { id: "assistant:c1", phase: "started" });
+      TestEvents.current.emit("activity.changed", { id: "job:j1", phase: "ended" });
+    });
+    await settle();
+    assert.equal(stale(), false, "a burst waits before one read");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, SHELF_WAIT_MS)); });
+    assert.equal(stale(), true);
+  } finally {
+    await act(async () => root.unmount());
+    client.clear(); host.remove();
+    api.eventsTicket = oldTicket;
+    api.agentState = oldState;
+    Object.defineProperty(globalThis, "EventSource", { configurable: true, writable: true, value: oldEvents });
+  }
+});

@@ -13,6 +13,7 @@ import { presenceStore } from "@/lib/presence";
 import { consumeFlash, flash } from "@/lib/flash";
 import { AppearanceSettings } from "@ensemble/shared-types";
 import { publishAppearance, readAppearance } from "@/lib/prefs";
+import { NODE_SHELF_KEY } from "@/components/nodes/node-shelf";
 
 type LiveState = {
   connected: boolean;
@@ -36,6 +37,14 @@ export function refreshActedKey(client: QueryClient, key: string): void {
   else invalidateSoon(client, [key]);
 }
 
+/** How long a burst of activity starts and ends waits before the Nodes shelf is read again. */
+export const SHELF_WAIT_MS = 1500;
+
+/** An activity change that can move the Nodes shelf: a turn (`assistant:`) or a run (`job:`) starting or ending. */
+export function shelfMoved(change: { id?: unknown; phase?: unknown }): boolean {
+  return (change.phase === "started" || change.phase === "ended") && typeof change.id === "string" && /^(assistant|job):/.test(change.id);
+}
+
 export const INVALIDATES: Record<string, string[][]> = {
   // Today reads tasks through its own payload (`desk-live`), so a change anywhere refreshes its tiles too.
   task: [["tasks"], ["task"], ["desk-live"], ["pages"], ["boards"], ["labels"], ["workspace"], ["graph"], ["entities"], ["task-jobs"], ["shell"], ["notifications"], ["code-threads"], ["code-thread"]],
@@ -48,8 +57,7 @@ export const INVALIDATES: Record<string, string[][]> = {
   workspace: [["workspace"], ["runs"], ["agent-state"], ["task-jobs"], ["job"], ["reviews"], ["notifications"], ["code-thread"], ["code-threads"], ["run"]],
   device: [["devices"], ["workspace"]],
   agent: [["agent-state"], ["workspace"]],
-  // A node's turn started or ended: the Nodes shelf item's faces and counts too (components/nodes/node-shelf.ts).
-  "activity.changed": [["agent-state"], ["node-shelf"]],
+  "activity.changed": [["agent-state"]],
   deliverable: [["deliverables"], ["graph"], ["labels"]],
   // A meeting's AI read, project or prep brief changed (connectors/meetings/ai.ts, cowork/prep.ts).
   meetings: [["meeting-note"], ["meetings-imported"], ["meeting-sessions"], ["meeting-session"], ["meeting-cues"], ["meeting-calendar"], ["graph"]],
@@ -163,6 +171,15 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           for (const queryKey of keys) invalidateSoon(client, queryKey);
         });
       }
+      // A turn or a run started or ended: the Nodes shelf item's faces and counts may have moved. Its steps in between
+      // change neither, and a burst of starts and ends is read once.
+      source.addEventListener("activity.changed", (event) => {
+        try {
+          if (shelfMoved(JSON.parse((event as MessageEvent<string>).data))) invalidateSoon(client, NODE_SHELF_KEY, SHELF_WAIT_MS);
+        } catch {
+          // ignore malformed frames
+        }
+      });
       // A file added, edited or moved to Trash anywhere (Files, the assistant, an editor key): the lists and
       // records refresh; an open file loads new bytes only when its record has a new hash.
       source.addEventListener("documents", () => invalidateWhereSoon(client, "documents", fileListOrRecord));

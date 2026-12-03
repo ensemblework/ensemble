@@ -3,7 +3,6 @@
  * iframe at `GUEST/<path>?embed=ensemble`, and the two talk only through `postMessage`, each checking the
  * exact origin of every message. Pure: `components/nodes/node-frame-host.tsx` wires it to the window.
  */
-import { isAppRoute } from "./app-routes";
 
 export const NODES_PATH = "/nodes";
 /** The Node page `/nodes` frames: its chats. */
@@ -76,29 +75,70 @@ export function nodePath(path: unknown): string | null {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
-/** A Hub page `open` may go to: Hub-relative, on the Hub's own origin, one of its app routes. */
+/**
+ * The Hub's signed-in pages `open` may go to, all in the `(hub)` route group: never a sign-in, sign-up, recovery,
+ * device-approval, consent or public-link page, setup, nor the Nodes tab itself.
+ */
+export const OPEN_EXACT: ReadonlySet<string> = new Set([
+  "/today", "/board", "/needs-me", "/runs", "/workspace", "/context", "/skills", "/code", "/code/review", "/metrics", "/meetings",
+  "/routines", "/recap", "/completed", "/trash", "/connect", "/settings", "/spaces", "/shared", "/shared-by-me", "/diagrams", "/plots",
+  "/files", "/pages", "/marketplace", "/projects", "/tasks",
+]);
+/** One record under a page of the same group (`/files/<id>`). */
+export const OPEN_RECORDS: readonly string[] = ["/tasks/", "/pages/", "/files/", "/projects/", "/plots/", "/diagrams/", "/connect/", "/marketplace/"];
+
+function openable(pathname: string): boolean {
+  if (OPEN_EXACT.has(pathname)) return true;
+  return OPEN_RECORDS.some((prefix) => pathname.startsWith(prefix) && pathname.length > prefix.length && !pathname.slice(prefix.length).includes("/"));
+}
+
+/** A Hub page `open` may go to: Hub-relative, on the Hub's own origin, one of its signed-in pages (`OPEN_EXACT`, `OPEN_RECORDS`). */
 export function hubPath(path: unknown, hubOrigin: string): string | null {
   const url = samePath(path, hubOrigin);
-  if (!url || !isAppRoute(url.pathname)) return null;
+  if (!url || !openable(url.pathname)) return null;
   return `${url.pathname}${url.search}${url.hash}`;
 }
+
+/** Query keys the Hub acts on wherever they appear (a space to open, a peek, a search match): never taken from Node's address. */
+export const HUB_RESERVED_PARAMS: readonly string[] = ["openSpace", "peek", "kind", "match"];
 
 export function isNodesPath(pathname: string): boolean {
   return pathname === NODES_PATH || pathname.startsWith(`${NODES_PATH}/`);
 }
 
-/** The Hub address that shows a Node page: `/nodes<path>`, with Node's home as `/nodes` itself. */
+/** The Hub address that shows a Node page: `/nodes<path>`, with Node's home as `/nodes` itself and the Hub's own keys left out. */
 export function hubPathFor(guest: string): string {
   const url = dropFlags(new URL(guest, "https://node.invalid"));
+  for (const key of HUB_RESERVED_PARAMS) url.searchParams.delete(key);
   const path = url.pathname === NODE_HOME || url.pathname === "/" ? "" : url.pathname;
   return `${NODES_PATH}${path}${url.search}${url.hash}`;
+}
+
+/** `hubPathFor(guest)`, keeping the Hub's own keys from its current query (a peek open over the tab stays open). */
+export function hubAddressFor(guest: string, currentSearch: string): string {
+  const target = new URL(hubPathFor(guest), "https://hub.invalid");
+  const current = new URLSearchParams(currentSearch);
+  for (const key of HUB_RESERVED_PARAMS) {
+    const value = current.get(key);
+    if (value !== null) target.searchParams.set(key, value);
+  }
+  return `${target.pathname}${target.search}${target.hash}`;
 }
 
 /** The Node page a Hub address under `/nodes` shows (`/nodes/r/abc?x=1` → `/r/abc?x=1`), or null outside it. */
 export function guestPathFor(hubPathname: string, search = "", hash = ""): string | null {
   if (!isNodesPath(hubPathname)) return null;
   const rest = hubPathname.slice(NODES_PATH.length) || NODE_HOME;
-  return nodePath(`${rest}${search}${hash}`);
+  const params = new URLSearchParams(search);
+  for (const key of HUB_RESERVED_PARAMS) params.delete(key);
+  const query = params.toString();
+  return nodePath(`${rest}${query ? `?${query}` : ""}${hash}`);
+}
+
+/** A Node page as the Hub's address would name it again (`/chat`, no Hub keys): what the frame shows, comparable with the address. */
+export function addressedPath(guest: string): string {
+  const url = new URL(hubPathFor(guest), "https://hub.invalid");
+  return guestPathFor(url.pathname, url.search, url.hash) ?? NODE_HOME;
 }
 
 /** What the frame loads for a Node page: `GUEST/<path>?embed=ensemble&theme=<mode>` (a hash stays last). */

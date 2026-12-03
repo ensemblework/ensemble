@@ -21,7 +21,8 @@ import { desktopExport } from "@/lib/desktop-export";
 import { SpaceSwitcher } from "./space-switcher";
 import { useDesktopParam } from "@/lib/desktop-param";
 import { PageCrumbs, type Crumb } from "../pages/page-crumbs";
-import { BoardLocation, NoteLocation, TaskLocation } from "./detail-location";
+import { BoardLocation, NodesLocation, NoteLocation, TaskLocation } from "./detail-location";
+import { useNodesTitle } from "@/lib/node-title";
 
 const SECTION_TITLES: Record<string, string> = {
   today: "Today",
@@ -137,12 +138,14 @@ export function TopBar({ onToggleSidebar, drawerOpen = false }: { onToggleSideba
   const [, section = "", segment] = pathname.split("/");
   const title = (section === "board" && shell.data?.labels?.board) || SECTION_TITLES[section] || "Ensemble";
   const detailId = useDesktopParam(segment);
+  const nodesTitle = useNodesTitle();
   const boardId = section === "board" ? params.get("board") : null;
   const parent = segment ? DETAIL_PARENTS[section] : undefined;
   let location: React.ReactNode;
   if (boardId) location = <BoardLocation id={boardId} />;
   else if (segment && section === "pages") location = <NoteLocation id={detailId} />;
   else if (segment && section === "tasks") location = <TaskLocation id={detailId} />;
+  else if (section === "nodes" && nodesTitle) location = <NodesLocation title={nodesTitle} />;
   else if (parent) location = <PageCrumbs crumbs={[parent]} />;
 
   const fetchNow = useMutation({

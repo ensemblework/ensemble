@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import {
   frameSrc,
   guestOrigin,
   guestPathFor,
+  HUB_RESERVED_PARAMS,
+  OPEN_EXACT,
+  addressedPath,
+  OPEN_RECORDS,
   hostMessage,
+  hubAddressFor,
   hubPath,
   hubPathFor,
   isNodesPath,
@@ -63,6 +70,19 @@ test("open goes only to the Hub's own app routes", () => {
   for (const bad of ["//evil.test/files/abc", "https://evil.test/today", "javascript:alert(1)", "files/abc", "/\\evil.test", "/no-such-page", "/files/abc/more", "/today\n", "", 7, null]) {
     assert.equal(hubPath(bad, HUB), null, String(bad));
   }
+  // Ensemble's own sign-in, recovery, device approval, consent, public links and setup are not Node's to open.
+  for (const outside of ["/", "/login?next=/today", "/signup", "/forgot", "/reset", "/verify", "/link?code=ABCD-EFGH", "/oauth?request=x", "/p/abcdefghijklmnopqrstuvwxyz", "/shared/item-1", "/start", "/welcome", "/spaces/new", "/lost", "/unavailable", "/missing", "/nodes", "/nodes/r/abc"]) {
+    assert.equal(hubPath(outside, HUB), null, outside);
+  }
+});
+
+test("open's pages are all in the signed-in (hub) route group", () => {
+  const hub = join(import.meta.dirname, "../app/(hub)");
+  for (const route of OPEN_EXACT) assert.ok(existsSync(join(hub, route, "page.tsx")), route);
+  for (const prefix of OPEN_RECORDS) {
+    const dir = join(hub, prefix);
+    assert.ok(readdirSync(dir).some((name) => /^\[[a-z]+\]$/i.test(name) && existsSync(join(dir, name, "page.tsx"))), prefix);
+  }
 });
 
 test("Hub addresses under /nodes and Node pages map both ways; a deep link frames its page", () => {
@@ -79,6 +99,13 @@ test("Hub addresses under /nodes and Node pages map both ways; a deep link frame
   assert.equal(frameSrc(NODE, guestPathFor("/nodes/r/abc", "?embed=other&tab=crew&theme=light", "#m1")!, "dark"), `${NODE}/r/abc?tab=crew&embed=ensemble&theme=dark#m1`);
   assert.equal(frameSrc(NODE, "//evil.test/x", "dark"), `${NODE}/chat?embed=ensemble&theme=dark`);
   assert.equal(hubPathFor("/r/abc?theme=dark&embed=ensemble"), "/nodes/r/abc");
+  // The Hub's own keys never come from Node's address, nor go to it.
+  assert.deepEqual([...HUB_RESERVED_PARAMS], ["openSpace", "peek", "kind", "match"]);
+  assert.equal(hubPathFor("/r/abc?openSpace=s2&peek=t1&kind=page&match=x&tab=crew"), "/nodes/r/abc?tab=crew");
+  assert.equal(guestPathFor("/nodes/r/abc", "?peek=t1&tab=crew"), "/r/abc?tab=crew");
+  assert.equal(addressedPath("/r/abc?openSpace=x&tab=crew&embed=ensemble#m-1"), "/r/abc?tab=crew#m-1");
+  assert.equal(addressedPath("/"), "/chat");
+  assert.equal(hubAddressFor("/r/xyz?openSpace=evil#m-2", "?peek=t1&kind=task&openSpace=mine&tab=old"), "/nodes/r/xyz?openSpace=mine&peek=t1&kind=task#m-2", "a peek open over the tab stays; Node's keys never become the Hub's");
   assert.equal(standaloneUrl(NODE, "/settings?embed=ensemble"), `${NODE}/settings`);
   assert.equal(hubPathFor("/r/abc"), "/nodes/r/abc");
   assert.equal(hubPathFor("/chat"), "/nodes");

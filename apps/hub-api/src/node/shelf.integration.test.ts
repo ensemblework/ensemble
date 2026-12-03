@@ -19,7 +19,7 @@ const { settleTurns } = await import("./queue.js");
 const { postMessage } = await import("./store.js");
 const { listActivities } = await import("../lib/activity.js");
 const { redis } = await import("../lib/redis.js");
-const { needsYouCount, shelfOrder } = await import("./shelf.js");
+const { needsYouCount, nodeShelf, shelfOrder } = await import("./shelf.js");
 after(() => h.close());
 
 const json = (response: LightMyRequestResponse) => response.json() as any;
@@ -59,6 +59,10 @@ test("GET /api/node/shelf: the account's top three faces, what waits, who works;
   const empty = await stranger.inject({ url: "/api/node/shelf" });
   assert.equal(empty.statusCode, 200, empty.body);
   assert.deepEqual(json(empty), { nodeUrl: "https://node.example.test", nodes: [], total: 0, needsYou: 0, working: 0 });
+  // An account without nodes costs one read: its cards are never looked at.
+  let cardsRead = false;
+  await nodeShelf(h.prisma, stranger.id, async () => { cardsRead = true; return []; });
+  assert.equal(cardsRead, false);
 
   const assistant = await createNode(owner, "assistant");
   const developer = await createNode(owner, "developer");

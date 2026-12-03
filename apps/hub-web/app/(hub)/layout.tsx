@@ -47,44 +47,12 @@ import { switchSpace } from "@/lib/spaces";
 import { ShellLabelsProvider } from "@/lib/shell-labels";
 import { InteractionTracker, useTrackOpen } from "@/lib/telemetry";
 import { ActivePlaceGate } from "@/components/active-place-gate";
-import { useNodesTab } from "@/components/nodes/node-shelf";
-import { NodesBoundary } from "@/components/nodes/nodes-states";
+import { NodesSlot } from "@/components/nodes/nodes-slot";
+import { openInOwnSpace } from "@/components/nodes/node-link";
 import { isNodesPath } from "@/lib/node-bridge";
 import { peekPanel, warmPeek } from "@/lib/warm";
 
 const OnboardingTour = dynamic(() => import("@/components/onboarding/guided-tour").then((module) => module.OnboardingTour), { ssr: false });
-const NodeFrameHost = dynamic(() => import("@/components/nodes/node-frame-host"), { ssr: false });
-
-/**
- * The Nodes tab's frame (components/nodes/node-frame-host.tsx): mounted the first time a `/nodes` page opens,
- * then kept, hidden, on every other tab; gone with the account or space it opened in. While a `/nodes` page
- * shows, the sidebar folds to its rail, as on the Agents tab (`data-code-panel`, lib/sidebar-rail.ts).
- */
-function NodesSlot() {
-  const pathname = usePathname();
-  const onNodes = isNodesPath(pathname);
-  const { offered, account } = useNodesTab();
-  const [opened, setOpened] = useState<string | null>(null);
-  useEffect(() => {
-    if (onNodes && offered && account) setOpened(account);
-  }, [onNodes, offered, account]);
-  useEffect(() => {
-    if (!onNodes || desktopExport()) return;
-    const root = document.documentElement;
-    delete root.dataset.sidebarHover;
-    root.dataset.codePanel = "open";
-    return () => {
-      delete root.dataset.codePanel;
-    };
-  }, [onNodes]);
-  if (!offered || !opened || opened !== account) return null;
-  return (
-    <NodesBoundary key={opened} active={onNodes}>
-      <NodeFrameHost active={onNodes} />
-    </NodesBoundary>
-  );
-}
-
 function MobileNavigation({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useModalFocus(ref, true, onClose);
@@ -334,9 +302,10 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   // In a space shared with you, the owner's private pages are not there: the board is home.
   const guest = Boolean(shell.data?.space?.shared);
   useEffect(() => {
-    if (guest && OWNER_ONLY_PAGES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
-      window.location.replace("/board");
-    }
+    if (!guest || !OWNER_ONLY_PAGES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) return;
+    // Ensemble Node is yours wherever you are: its page opens in your own space.
+    if (isNodesPath(pathname)) void openInOwnSpace(`${pathname}${window.location.search}${window.location.hash}`).catch(() => window.location.replace("/board"));
+    else window.location.replace("/board");
   }, [guest, pathname]);
   useEffect(() => {
     if (shell.data && shell.data.onboardingComplete === false && pathname !== "/start") {
