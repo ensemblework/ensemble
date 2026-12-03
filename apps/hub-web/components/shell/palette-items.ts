@@ -29,6 +29,7 @@ import {
   SquarePen,
   User,
   Users,
+  Shapes,
   UsersRound,
   Workflow,
 } from "lucide-react";
@@ -75,6 +76,8 @@ const ROUTE_ICON: Array<[string, LucideIcon]> = [
   ["/context", Users],
   ["/skills", BookOpen],
   ["/code", Route],
+  // Nodes draw as faces; the list's nearest is their shapes.
+  ["/nodes", Shapes],
   ["/diagrams", Workflow],
   ["/plots", ChartSpline],
   ["/files", FolderOpen],

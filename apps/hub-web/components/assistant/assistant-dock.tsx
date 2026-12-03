@@ -38,6 +38,7 @@ import { ChatText } from "../chat-text";
 import { useChatFormat } from "@/lib/use-chat-format";
 import { usePersistentState } from "@/lib/prefs";
 import { useLive } from "../live";
+import { isNodesPath } from "@/lib/node-bridge";
 import { usePeek } from "../shell/peek";
 import { useToast } from "../toast";
 import { BrandMorph } from "@/components/motion/brand-morph";
@@ -372,8 +373,8 @@ export function AssistantDock() {
   const mod = useModKey();
   const { setWorking, working } = useLive();
   const [open, setOpen] = usePersistentState("ensemble.assistant.open", false);
-  // The Code tab has its own agent: the assistant steps aside there and is back as it was on any other tab.
-  const onCode = pathname === "/code" || pathname.startsWith("/code/");
+  // The Code tab has its own agent, and the Nodes tab its nodes: the assistant steps aside there and is back as it was on any other tab.
+  const onCode = pathname === "/code" || pathname.startsWith("/code/") || isNodesPath(pathname);
   // While the panel is open the page knows it (html[data-assistant-open]): on a phone, where the panel covers it, the page behind stays still.
   useEffect(() => {
     const root = document.documentElement;

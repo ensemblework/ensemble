@@ -35,3 +35,28 @@ export function invalidateSoon(client: QueryClient, queryKey: readonly unknown[]
     }, wait),
   );
 }
+
+const throttled = new Map<string, { timer: number; again: boolean }>();
+
+/**
+ * Invalidate `queryKey` at most `wait` ms after the first event of a burst, however long the burst lasts, and once
+ * more `wait` ms later when events kept coming meanwhile (the last one is never missed). A resetting debounce would
+ * put the read off for as long as events keep coming.
+ */
+export function invalidateThrottled(client: QueryClient, queryKey: readonly unknown[], wait: number): void {
+  const id = JSON.stringify(queryKey);
+  const current = throttled.get(id);
+  if (current) {
+    current.again = true;
+    return;
+  }
+  const fire = () => {
+    const state = throttled.get(id);
+    void client.invalidateQueries({ queryKey: [...queryKey] });
+    if (state?.again) {
+      state.again = false;
+      state.timer = window.setTimeout(fire, wait);
+    } else throttled.delete(id);
+  };
+  throttled.set(id, { timer: window.setTimeout(fire, wait), again: false });
+}

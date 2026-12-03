@@ -34,6 +34,8 @@ import { jobFileRoutes } from "./job-files.js";
 import { cloudRequestOf } from "../cloud/request.js";
 import { cloudRunOf } from "@ensemble/shared-types";
 import { taskTeam } from "../roles/team-assign.js";
+import { nodeJobs, type NodeJob } from "../node/shelf.js";
+import { accountIdOf } from "../lib/auth.js";
 
 const run = promisify(execFile);
 
@@ -538,13 +540,15 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
     ]);
     await onCurrentDevices(prisma, jobs);
     const jobIds = new Set(jobs.map((job) => `job:${job.id}`));
-    const host = await canUseHostCredentials(userId);
+    // A run one of my own nodes started shows that node and opens its chat in the Nodes tab (node/shelf.ts).
+    const [host, started] = await Promise.all([canUseHostCredentials(userId), nodeJobs(prisma, accountIdOf(request), jobs.map((job) => job.id)).catch(() => new Map<string, NodeJob>())]);
+    const shown = (job: (typeof jobs)[number], position?: number) => ({ ...card(job, position, { paths: host }), ...started.get(job.id) });
     return {
       paused,
       calls: activities.filter((row) => !jobIds.has(row.id) && (workspaceOn || (row.kind !== "workspace" && row.kind !== "run"))).sort((a, b) => a.startedAt.localeCompare(b.startedAt)),
-      running: jobs.filter((job) => job.status === "running" || job.status === "stopping" || job.status === "claimed").map((job) => card(job, undefined, { paths: host })),
-      waiting: jobs.filter((job) => job.status === "waiting_approval").map((job) => card(job, undefined, { paths: host })),
-      queued: jobs.filter((job) => job.status === "queued").map((job, index) => ({ ...card(job, index + 1, { paths: host }), ...queueWaitOf(job, jobs, settings.orchestration.maxConcurrentJobs, paused) })),
+      running: jobs.filter((job) => job.status === "running" || job.status === "stopping" || job.status === "claimed").map((job) => shown(job)),
+      waiting: jobs.filter((job) => job.status === "waiting_approval").map((job) => shown(job)),
+      queued: jobs.filter((job) => job.status === "queued").map((job, index) => ({ ...shown(job, index + 1), ...queueWaitOf(job, jobs, settings.orchestration.maxConcurrentJobs, paused) })),
     };
   });
 

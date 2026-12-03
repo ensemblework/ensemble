@@ -24,17 +24,19 @@ function track(route: string, check: RouteCheck): void {
 const windowInput = (surface: "hub" | "node" | "desktop" = "hub") => ({ id: randomUUID(), seq: 1, surface });
 const heartbeat = (user: HttpUser, input: ReturnType<typeof windowInput>) => user.inject({ method: "POST", url: "/api/auth/places", payload: input });
 
-test("three Ensemble places and three Node places coexist, with each fourth place refused independently", async () => {
+test("three Ensemble places and one Node place coexist, with each further place refused independently", async () => {
   const user = await h.asUser();
   const ensemble = [windowInput("desktop"), windowInput("hub"), windowInput("hub"), windowInput("hub")];
-  const node = Array.from({ length: 4 }, () => windowInput("node"));
+  const node = Array.from({ length: 3 }, () => windowInput("node"));
   const answers = await Promise.all([...ensemble, ...node].map(input => heartbeat(user, input)));
-  assert.equal(answers.filter(answer => answer.statusCode === 200).length, 6);
-  for (const [pool, allowed] of [[ensemble, ["hub", "desktop"]], [node, ["node"]]] as const) {
+  assert.equal(answers.filter(answer => answer.statusCode === 200).length, 4);
+  for (const [pool, allowed, limit] of [[ensemble, ["hub", "desktop"], 3], [node, ["node"], 1]] as const) {
     const listed = await user.inject({ url: `/api/auth/places?surface=${pool[0]!.surface}` });
-    assert.equal(listed.json().places.length, 3);
+    assert.equal(listed.json().places.length, limit);
     assert.ok(listed.json().places.every((place: { surface: string }) => allowed.some(surface => surface === place.surface)));
   }
+  const refused = answers.slice(ensemble.length).find(answer => answer.statusCode === 409)!;
+  assert.equal(refused.json().code, "PLACE_LIMIT");
   const token = await h.asToken(user, "full");
   assert.equal((await token.inject({ url: "/api/tasks" })).statusCode, 200);
 });
@@ -42,17 +44,17 @@ test("three Ensemble places and three Node places coexist, with each fourth plac
 test("Node replacement and release cannot evict or move an Ensemble slot", async () => {
   const user = await h.asUser();
   const hub = windowInput();
-  const node = [windowInput("node"), windowInput("node"), windowInput("node")];
-  for (const input of [hub, ...node]) assert.equal((await heartbeat(user, input)).statusCode, 200);
-  const fourth = windowInput("node");
-  const wrong = await user.inject({ method: "POST", url: "/api/auth/places/continue", payload: { ...fourth, replace: hub.id } });
+  const node = windowInput("node");
+  for (const input of [hub, node]) assert.equal((await heartbeat(user, input)).statusCode, 200);
+  const second = windowInput("node");
+  const wrong = await user.inject({ method: "POST", url: "/api/auth/places/continue", payload: { ...second, replace: hub.id } });
   assert.equal(wrong.statusCode, 409);
   assert.equal(wrong.json().code, "PLACE_WRONG_SURFACE");
   const move = await heartbeat(user, { ...hub, seq: 2, surface: "node" });
   assert.equal(move.statusCode, 409);
   const release = await user.inject({ method: "POST", url: "/api/auth/places/release", payload: { ...hub, seq: 3, surface: "node" } });
   assert.equal(release.statusCode, 409);
-  const replaced = await user.inject({ method: "POST", url: "/api/auth/places/continue", payload: { ...fourth, replace: "oldest" } });
+  const replaced = await user.inject({ method: "POST", url: "/api/auth/places/continue", payload: { ...second, replace: "oldest" } });
   assert.equal(replaced.statusCode, 200, replaced.body);
   const retained = await h.prisma.activePlace.findUniqueOrThrow({ where: { userId_windowId: { userId: user.id, windowId: hub.id } } });
   assert.equal(retained.revoked, false);
@@ -60,10 +62,65 @@ test("Node replacement and release cannot evict or move an Ensemble slot", async
   assert.equal((await user.inject({ url: "/api/tasks", headers: { "x-ensemble-place": hub.id } })).statusCode, 200);
 });
 
+test("Node is live in one window: a second is refused until Use here takes the place, and a reload keeps it", async () => {
+  const user = await h.asUser();
+  const live = windowInput("node");
+  const hub = windowInput();
+  for (const input of [live, hub]) assert.equal((await heartbeat(user, input)).statusCode, 200);
+  const other = windowInput("node");
+  const refused = await heartbeat(user, other);
+  assert.equal(refused.statusCode, 409);
+  assert.equal(refused.json().code, "PLACE_LIMIT");
+  assert.deepEqual(refused.json().places.map((place: { windowId: string }) => place.windowId), [live.id]);
+  // A reload of the live window keeps its lease id and its place.
+  assert.equal((await heartbeat(user, { ...live, seq: 2 })).statusCode, 200);
+  const taken = await user.inject({ method: "POST", url: "/api/auth/places/continue", payload: { ...other, seq: 2, replace: "oldest" } });
+  assert.equal(taken.statusCode, 200, taken.body);
+  const old = await heartbeat(user, { ...live, seq: 3 });
+  assert.equal(old.statusCode, 409);
+  assert.equal(old.json().code, "PLACE_REPLACED");
+  const stream = await user.inject({ url: `/api/node/events?place=${live.id}&placeAccount=${user.id}` });
+  assert.equal(stream.statusCode, 409);
+  assert.equal(stream.json().code, "PLACE_REPLACED");
+  // Ensemble's own window is untouched.
+  assert.equal((await heartbeat(user, { ...hub, seq: 2 })).statusCode, 200);
+  // Using it back takes the place again.
+  assert.equal((await user.inject({ method: "POST", url: "/api/auth/places/continue", payload: { ...live, seq: 4, replace: "oldest" } })).statusCode, 200);
+});
+
+test("more live Node places than the limit (a lower limit deployed while they were open): one keeps working, Use here gets in", async () => {
+  const user = await h.asUser();
+  const session = await h.prisma.session.findFirstOrThrow({ where: { userId: user.id }, select: { id: true } });
+  const live = Array.from({ length: 3 }, () => windowInput("node")).sort((a, b) => a.id.localeCompare(b.id));
+  const now = Date.now();
+  for (const [index, input] of live.entries()) {
+    await h.prisma.activePlace.create({ data: { userId: user.id, windowId: input.id, sessionId: session.id, surface: "node", label: "Chrome on Linux", lastSeen: new Date(now - (3 - index) * 1000), seq: 1 } });
+  }
+  // Each holder's next heartbeat: exactly one keeps its slot (the same one every time); the others are told the limit.
+  const beats = await Promise.all(live.map(input => heartbeat(user, { ...input, seq: 2 })));
+  assert.deepEqual(beats.map(answer => answer.statusCode), [200, 409, 409]);
+  assert.ok(beats.slice(1).every(answer => answer.json().code === "PLACE_LIMIT"));
+  assert.equal((await heartbeat(user, { ...live[0]!, seq: 3 })).statusCode, 200, "the keeper is not punished");
+  // Use here from a new window frees as many as it takes, not just one.
+  const here = windowInput("node");
+  const taken = await user.inject({ method: "POST", url: "/api/auth/places/continue", payload: { ...here, replace: "oldest" } });
+  assert.equal(taken.statusCode, 200, taken.body);
+  assert.deepEqual(taken.json().places.map((place: { windowId: string }) => place.windowId), [here.id]);
+  assert.equal(await h.prisma.activePlace.count({ where: { userId: user.id, surface: "node", revoked: true } }), 3);
+  // And from one of the refused holders, naming a place: the named one and enough others go.
+  const again = await user.inject({ method: "POST", url: "/api/auth/places/continue", payload: { ...live[2]!, seq: 4, replace: here.id } });
+  assert.equal(again.statusCode, 200, again.body);
+  assert.deepEqual(again.json().places.map((place: { windowId: string }) => place.windowId), [live[2]!.id]);
+  // Ensemble's pool was never touched, and a plain join still needs a free slot.
+  const hub = windowInput();
+  assert.equal((await heartbeat(user, hub)).statusCode, 200);
+  assert.equal((await heartbeat(user, windowInput("node"))).json().code, "PLACE_LIMIT");
+});
+
 test("Ensemble replacement never takes the older Node slot; expiry frees only its own pool", async () => {
   const user = await h.asUser();
   const hub = Array.from({ length: 3 }, () => windowInput());
-  const node = Array.from({ length: 3 }, () => windowInput("node"));
+  const node = [windowInput("node")];
   for (const input of [...node, ...hub]) await heartbeat(user, input);
   await h.prisma.activePlace.updateMany({ where: { userId: user.id, windowId: node[0]!.id }, data: { lastSeen: new Date(Date.now() - 61_000) } });
   assert.equal((await heartbeat(user, windowInput())).statusCode, 409, "an expired Node place cannot free an Ensemble slot");

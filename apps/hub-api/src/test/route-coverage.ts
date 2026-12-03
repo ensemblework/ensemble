@@ -455,6 +455,8 @@ export const routeCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
   "POST /api/docs/ask": ["happy-path", "isolation", "invalid-input"],
   "DELETE /api/node/sessions/:id": ["happy-path", "isolation", "invalid-input"],
   "GET /api/node/turns/:turnId/trace": ["happy-path", "isolation", "unknown-id"],
+  // The Hub's Nodes shelf item (node/shelf.integration.test.ts).
+  "GET /api/node/shelf": ["happy-path", "isolation"],
   "GET /api/boards": ["happy-path", "isolation"],
   "POST /api/boards": ["happy-path", "invalid-input"],
   "GET /api/boards/:id": ["happy-path", "isolation"],

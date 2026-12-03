@@ -2992,6 +2992,7 @@ model NodeMessage {
   @@unique([roomId, seq])
   @@unique([roomId, clientId])
   @@index([rootMessageId])
+  @@index([userId, kind])
   @@map("node_messages")
 }
 

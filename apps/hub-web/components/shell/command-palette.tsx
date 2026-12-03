@@ -15,6 +15,7 @@ import { plural } from "@/lib/format";
 import { isApplePlatform } from "@/lib/platform";
 import { findSettingsTarget, scrollSettingIntoView, SETTINGS_DESTINATION_BY_ID } from "../settings/navigation";
 import { navigationDestinations, navigationScore } from "./navigation-destinations";
+import { useNodesTab } from "@/components/nodes/node-shelf";
 import { useModalFocus } from "@/lib/modal-focus";
 import { SearchQuery } from "@/components/motion/search-query";
 import { HighlightMatch, searchHitHref } from "./search-match";
@@ -73,6 +74,7 @@ export function CommandPalette({ open, onClose, initialQuery = "" }: { open: boo
 
   const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, enabled: open, staleTime: 30_000 });
   const spaces = useQuery({ queryKey: ["spaces"], queryFn: api.spaces, enabled: open, staleTime: 30_000 });
+  const nodesOffered = useNodesTab().offered;
   const space = shell.data?.space?.id ?? "default";
   const apple = isApplePlatform();
 
@@ -144,7 +146,7 @@ export function CommandPalette({ open, onClose, initialQuery = "" }: { open: boo
       keys: shortcutKeys(action.id, bindings, apple),
       run: action.run,
     }));
-    const destinations = navigationDestinations(query, { modules, guest:Boolean(shell.data?.space?.shared), template:shell.data?.activeTemplateId, boardLabel:shell.data?.labels?.board, profile:shellProfile(shell.data) }).map((row): Item => ({
+    const destinations = navigationDestinations(query, { modules, guest:Boolean(shell.data?.space?.shared), template:shell.data?.activeTemplateId, boardLabel:shell.data?.labels?.board, profile:shellProfile(shell.data), nodes:nodesOffered }).map((row): Item => ({
       id: row.href,
       group: "go",
       label: row.label,
@@ -155,7 +157,7 @@ export function CommandPalette({ open, onClose, initialQuery = "" }: { open: boo
       run: () => go(row.href),
     }));
     return [...destinations, ...actions];
-  }, [query, router, shell.data, spaces.data, go, apple]);
+  }, [query, router, shell.data, spaces.data, go, apple, nodesOffered]);
 
   // Read when the palette opens; what you open now shows next time.
   const recents = useMemo<Item[]>(() => open ? readRecents(storage(), space).map((row) => {

@@ -63,3 +63,10 @@ test("queue and history share Runs without dropping queue-only accounts or keepi
   assert.ok(!navigationDestinations("", { modules: "" }).some(row => row.href === "/runs"));
   assert.ok(!navigationDestinations("workspace", { modules: "workspace", profile: "lawyer" }).some(row => row.href === "/runs"));
 });
+test("Jump to offers Nodes only where the Hub has the Nodes tab, and never to a guest",()=>{
+  const nodes=(extra:Record<string,unknown>)=>navigationDestinations("nodes",{...options,...extra}).some(row=>row.href==="/nodes");
+  assert.equal(nodes({nodes:true}),true);
+  assert.equal(navigationDestinations("crew",{...options,nodes:true})[0]?.href,"/nodes");
+  assert.equal(nodes({}),false,"the desktop app and servers without Node");
+  assert.equal(nodes({nodes:true,guest:true}),false);
+});

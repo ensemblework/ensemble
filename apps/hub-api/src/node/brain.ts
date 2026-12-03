@@ -750,6 +750,14 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       : undefined;
   // Every call to Ensemble's tools is recorded before it runs and settled after (node/journal.ts), across this turn's model calls.
   const journal = turnJournal(app, turn);
+  // The owner's top bar names the node and opens its chat in the Hub's Nodes tab; a helper's task room shows in its parent's chat.
+  const origin = room.kind === "task" ? roomSettings(room).originRoomId : null;
+  const activity = {
+    label: `${node.name} is working`,
+    detail: room.kind === "dm" ? truncateText(ownerWords.replace(/\s+/g, " ").trim(), 120) || undefined : room.title,
+    href: `/nodes/r/${encodeURIComponent(typeof origin === "string" && origin ? origin : room.id)}`,
+    node: { id: node.id, name: node.name, avatar: node.avatar },
+  };
   const ask = async (pick: ChatModel): Promise<AssistantTurnResult> => {
     const effort = await turnEffort(owner, node, pick.provider, pick.model, lead && pick === lead.pick ? lead.effort : undefined);
     trace.sending(pick, effort);
@@ -759,6 +767,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       userId: spaceId,
       conversationId: conversationId!,
       message: transcript,
+      activity,
       // Only where the owner's own words started it: a draft for someone else or a room-bound turn keeps the packet's routing.
       // A question turn routes no guides and keeps only a few reads of Ensemble's tools (node/question-tier.ts).
       ...(question ? { routeBy: "", onlyTools: QUESTION_HUB_TOOLS } : intent && !drafting && !bound && !fromNonOwner ? { routeBy: intent } : {}),

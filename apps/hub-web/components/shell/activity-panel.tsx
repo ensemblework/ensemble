@@ -8,7 +8,9 @@ import Link from "next/link";
 import { hasModule } from "@ensemble/shared-types/modules";
 import { activityPollInterval } from "@/lib/activity-poll";
 import { activityStatus } from "@/lib/activity-status";
-import { api, type AgentCall, type AgentJob } from "@/lib/api";
+import { api, type ActivityNode, type AgentCall, type AgentJob } from "@/lib/api";
+import { NodeFace } from "@/components/task/node-face";
+import { useNodeDestination, useOpenInOwnSpace, type NodeDestination } from "@/components/nodes/node-link";
 import { useElapsed } from "../agent/job-card";
 import { usePeek } from "./peek";
 import { useToast } from "../toast";
@@ -18,11 +20,12 @@ import { InfoTip, Spinner, cx, useClickOutside } from "../ui";
 const CALL_ICON: Record<string, typeof Orbit> = { assistant: MessageSquare, model: Orbit, fetch: RefreshCw, run: Orbit, workspace: Orbit };
 const CALL_LABEL: Record<string, string> = { assistant: "Assistant", model: "AI", fetch: "Fetch", run: "Agent run", workspace: "Agent task" };
 
-function Row({ icon: Icon, title, detail, since, live, tone, onOpen, action }: { icon: typeof Orbit; title: string; detail?: string | null; since?: string | null; live?: boolean; tone?: "needs"; onOpen?: () => void; action?: React.ReactNode }) {
+function Row({ icon: Icon, face, title, detail, since, live, tone, link, onOpen, action }: { icon: typeof Orbit; face?: ActivityNode; title: string; detail?: string | null; since?: string | null; live?: boolean; tone?: "needs"; link?: NodeDestination | null; onOpen?: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) => void; action?: React.ReactNode }) {
   const elapsed = useElapsed(since ?? null, Boolean(live));
   const body = (
     <>
-      <span className="activity-row-icon" data-tone={tone} aria-hidden><Icon size={14} /></span>
+      {/* A node's work shows its face, as Node draws it. */}
+      <span className="activity-row-icon" data-tone={tone} aria-hidden>{face ? <NodeFace look={face.avatar} paused={face.paused} size={18} /> : <Icon size={14} />}</span>
       <span className="activity-row-text">
         <span className="activity-row-title">{title}</span>
         {detail ? <span className="activity-row-detail">{detail}</span> : null}
@@ -32,7 +35,9 @@ function Row({ icon: Icon, title, detail, since, live, tone, onOpen, action }: {
   );
   return (
     <div className="activity-row">
-      {onOpen ? <button type="button" className="activity-row-main" onClick={onOpen}>{body}</button> : <div className="activity-row-main">{body}</div>}
+      {link?.mode === "tab" ? <Link href={link.href} className="activity-row-main" onClick={onOpen}>{body}</Link>
+        : link ? <a href={link.href} className="activity-row-main" onClick={onOpen} {...(link.mode === "site" ? { target: "_blank", rel: "noreferrer" } : {})}>{body}</a>
+        : onOpen ? <button type="button" className="activity-row-main" onClick={onOpen}>{body}</button> : <div className="activity-row-main">{body}</div>}
       {action}
     </div>
   );
@@ -120,19 +125,35 @@ export function ActivityControls({ connected = true, serverError = false }: { co
   const { busy, starting, stopping, paused, label, tone, word, count, attention, summary, heading } = activityStatus({ data, connected, serverError, failed: state.isError });
   const anything = busy + starting + stopping + waiting.length + queued.length > 0;
 
-  const jobRow = (job: AgentJob, needs?: boolean) => (
-    <Row
-      key={job.id}
-      icon={job.kind === "code" ? Code2 : FileText}
-      title={job.title}
-      detail={job.status === "queued" ? `#${job.position} · ${job.waitingFor ?? job.model}` : job.progress ?? job.model}
-      since={job.status === "queued" ? null : job.startedAt}
-      live={job.status !== "queued"}
-      tone={needs ? "needs" : undefined}
-      onOpen={() => (peek.open(job.taskId), setOpen(false))}
-      action={<StopButton label={job.status === "queued" ? "Remove from the queue" : "Stop this task now"} onClick={() => stopJob.mutate(job.id)} />}
-    />
-  );
+  // A node's turn or run opens its chat: in the Nodes tab, in your own space from one shared with you, or on Node's site.
+  const destination = useNodeDestination();
+  const ownSpace = useOpenInOwnSpace();
+  const openNode = (link: NodeDestination, event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) => {
+    setOpen(false);
+    if (link.mode === "own-space") ownSpace(link, event as React.MouseEvent<HTMLAnchorElement>);
+  };
+  const jobRow = (job: AgentJob, needs?: boolean) => {
+    const detail = job.status === "queued" ? `#${job.position} · ${job.waitingFor ?? job.model}` : job.progress ?? job.model;
+    const jobLink = destination(job.href);
+    return (
+      <Row
+        key={job.id}
+        icon={job.kind === "code" ? Code2 : FileText}
+        face={job.node}
+        title={job.title}
+        detail={job.node ? `${job.node.name} · ${detail}` : detail}
+        since={job.status === "queued" ? null : job.startedAt}
+        live={job.status !== "queued"}
+        tone={needs ? "needs" : undefined}
+        // A node's run opens its chat in the Nodes tab; any other its task.
+        link={jobLink}
+        onOpen={jobLink ? (event) => openNode(jobLink, event) : () => (peek.open(job.taskId), setOpen(false))}
+        action={<StopButton label={job.status === "queued" ? "Remove from the queue" : "Stop this task now"} onClick={() => stopJob.mutate(job.id)} />}
+      />
+    );
+  };
+  const nodeCalls = calls.filter((call) => call.node);
+  const modelCalls = calls.filter((call) => !call.node);
 
   return (
     <div ref={ref} className="relative flex items-center gap-1">
@@ -172,8 +193,27 @@ export function ActivityControls({ connected = true, serverError = false }: { co
               <Section title="Waiting for you" count={waiting.length}>
                 {waiting.map((job) => jobRow(job, true))}
               </Section>
-              <Section title="Model calls" count={calls.length}>
-                {calls.map((call) => (
+              <Section title="Nodes" count={nodeCalls.length}>
+                {nodeCalls.map((call) => {
+                  const link = destination(call.href);
+                  return (
+                    <Row
+                      key={call.id}
+                      icon={Orbit}
+                      face={call.node}
+                      title={call.label}
+                      detail={call.detail}
+                      since={call.startedAt}
+                      live
+                      link={link}
+                      onOpen={link ? (event) => openNode(link, event) : undefined}
+                      action={<StopButton label={`Stop ${call.node!.name}`} onClick={() => stop.mutate(call.id)} />}
+                    />
+                  );
+                })}
+              </Section>
+              <Section title="Model calls" count={modelCalls.length}>
+                {modelCalls.map((call) => (
                   <Row
                     key={call.id}
                     icon={CALL_ICON[call.kind] ?? Orbit}
