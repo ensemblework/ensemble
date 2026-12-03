@@ -138,6 +138,8 @@ Answers for the run: a computer with `capabilities.runAnswers` 1 takes a permiss
 
 The web refuses that answer for an older computer with "Update Ensemble on <computer> …"; a question or a push is always answered once.
 
+A question nobody answers is answered on the web at its deadline ([02 §3.3](02_MODULE_INTERACTION_HUB_UI.md#33-needs-me)), never by the computer's own Ensemble for a run it took from the web (`decideAtFor` in `workspace/ask-timers.ts` skips a job of web origin). The computer reads that answer as a one-time answer (`deviceDecision` in `src/lib/decisions.ts`) and applies it as any other. With its question it sends `recommendedByAgent` (`relayDecisions` in `remote/loop.ts`): the web picks the recommended option only when that is the agent's own; from a computer that does not say, it asks the agent to choose.
+
 #### Save a secret on the computer
 
 Secrets for runs ([35 §8.7](35_ENSEMBLE_NODE.md#87-secrets)): a computer takes `secret.save` frames on its event stream, keeps the value encrypted in its own `run_secrets` with where it may be sent (`allow`), and answers on `/api/devices/self/code-requests/:id` with only whether it saved it (`{saved, name, sealed, allow}`).
