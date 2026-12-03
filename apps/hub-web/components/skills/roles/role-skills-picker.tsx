@@ -1,23 +1,16 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
 import { CATALOG, type CatalogSkill } from "@ensemble/skill-library";
 import { Check, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Popover, SkeletonRows, cx } from "@/components/ui";
-import { api, type SkillSummary } from "@/lib/api";
+import type { SkillSummary } from "@/lib/api";
 import { libraryIdFor, type PendingSkill } from "@/lib/role-skill-adds";
 import { libraryName, librarySource } from "../library";
+import { useSkillList } from "../skill-data";
 import { moveInMenu } from "./menu-keys";
 
 type Row = { key: string; name: string; hint: string; on: boolean; pick: () => void };
-
-/** The skills without their bodies (`GET /api/skills?view=list`): what roles need to name and match them. */
-export const SKILL_LIST_KEY = ["skills", "list"] as const;
-
-export function useSkillList() {
-  return useQuery({ queryKey: SKILL_LIST_KEY, queryFn: api.skillList, staleTime: 30_000 });
-}
 
 /** Library skills turned on first, then the rest, each group A to Z. */
 function libraryOrder(a: SkillSummary, b: SkillSummary): number {

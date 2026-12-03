@@ -15,9 +15,10 @@ import { plural } from "@/lib/format";
 import { dropPending, usePendingSkills, type PendingSkill } from "@/lib/role-skill-adds";
 import type { RoleRecord } from "@/lib/roles";
 import { libraryName } from "../library";
+import { useSkillList } from "../skill-data";
 import { SAVE_DELAY_MS } from "../skill-library";
 import { moveInMenu } from "./menu-keys";
-import { RoleSkillsPicker, useSkillList } from "./role-skills-picker";
+import { RoleSkillsPicker } from "./role-skills-picker";
 import { takeNameFocus } from "./role-focus";
 
 /** Longest name and one line the editor takes (the API allows a little more). */

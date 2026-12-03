@@ -11,7 +11,7 @@ import { CountLine, ListSearch, NoMatch, useSkillsPage } from "../skills-page";
 
 /** The roles, in the person's order with the lead's first, as cards that open the editor (SPEC §6.1). */
 export function RolesList({ query, roles, selectedId, agents }: { query: UseQueryResult<unknown>; roles: RoleRecord[]; selectedId: string | null; agents: PickerAgent[] }) {
-  const { search, hrefFor } = useSkillsPage();
+  const { query: search, hrefFor } = useSkillsPage();
   const list = matchRoles(roles, search);
   return (
     <>
