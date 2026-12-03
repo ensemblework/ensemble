@@ -711,6 +711,9 @@ export type SkillRecord = {
   /** A person changed the body since it was last fetched. */
   edited: boolean;
   versions: Array<{ id: string; version: number; note: string | null; createdAt: string; body: string; source?: SkillSource | null }>;
+  createdAt?: string;
+  /** Any change (a toggle too): orders two answers about one version. */
+  updatedAt?: string;
 };
 
 /** A skill in `GET /api/skills?view=list`: no body or versions. */
@@ -1941,8 +1944,12 @@ export const api = bindClient({
   testSkill: (id: string, prompt?: string) => post<{ title: string; body: string }>(`/api/skills/${id}/test`, { prompt }),
   createSkill: (name: string) => post<{ skill: SkillRecord }>("/api/skills", { name }),
   patchSkill: (id: string, data: Record<string, unknown>) => patch<{ skill: SkillRecord }>(`/api/skills/${id}`, data),
-  /** The instructions typed: still sent when the person opens another skill or page while it is on its way. */
-  saveSkillBody: (id: string, body: string) => request<{ skill: SkillRecord }>(`/api/skills/${id}`, { method: "PATCH", json: { body }, base: knownRecords.get(`/api/skills/${id}`), surviveNavigation: true }),
+  /**
+   * The instructions typed, compared with `base`: the copy the editor started from, not the skill as last
+   * read (409 `SAVE_CONFLICT`, for the person to choose, when its text changed elsewhere since). Still sent
+   * when the person opens another skill or page while it is on its way.
+   */
+  saveSkillBody: (id: string, body: string, base: Pick<SkillRecord, "body">) => request<{ skill: SkillRecord }>(`/api/skills/${id}`, { method: "PATCH", json: { body }, base: { body: base.body }, surviveNavigation: true }),
   deleteSkill: (id: string) => del<void>(`/api/skills/${id}`),
   /** `expectedVersion`: the version on screen; the API refuses (409) when the skill changed since. */
   restoreSkill: (id: string, version: number, expectedVersion?: number) => post<{ skill: SkillRecord }>(`/api/skills/${id}/restore`, { version, ...(expectedVersion ? { expectedVersion } : {}) }),
