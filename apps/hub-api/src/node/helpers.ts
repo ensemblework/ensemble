@@ -19,7 +19,7 @@ import { handleFrom, SPECIAL_MENTIONS, uniqueHandle } from "./mentions.js";
 import { stopTurns } from "./queue.js";
 import { addStep, currentPlan, PlanError, planVisibility, stopPlans } from "./plans.js";
 import { addNode, addPerson, createNode, freeRoomTitle, nodeNameTaken, numbered, postMessage, roomTitleTaken } from "./store.js";
-import { AVATAR_COLORS, NODE_TEMPLATES } from "./templates.js";
+import { NODE_TEMPLATES, NodeAvatarTool } from "./templates.js";
 import type { SessionToolScope } from "./sessions.js";
 import { askNodeDeletesNow, noteNodeDeleted } from "../workspace/project-delete.js";
 
@@ -344,11 +344,7 @@ export const NewNode = z
     role: z.string().min(1).max(40).describe("A word or two, for example researcher."),
     charter: z.string().min(1).max(8000).describe("Its standing instructions: what it is for, how it works, what it reports."),
     templateId: z.enum(NODE_TEMPLATES.map((row) => row.id) as [string, ...string[]]).optional().describe("A template to start from: its look, and its handle when the name is the template's."),
-    avatar: z
-      .object({ shape: z.enum(["orb", "square", "spark", "hex", "leaf", "compass", "pebble", "bloom"]), color: z.enum(AVATAR_COLORS), eyes: z.enum(["dot", "line", "wide"]) })
-      .strict()
-      .optional()
-      .describe("Its look, only when your owner asked for one."),
+    avatar: NodeAvatarTool.optional().describe("Its look, only when your owner asked for one."),
   })
   .strict();
 /** A proposal card's input as stored: a card made before a template was retired names it by its old id. */

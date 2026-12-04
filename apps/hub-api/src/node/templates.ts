@@ -3,9 +3,43 @@
  * template is a set of nodes and the one that leads. People edit the charter before or after creating.
  * The crew roles' templates carry their role's default charter (node/charters.ts).
  */
+import { z } from "zod";
 import { charterFor, roleCharter } from "./charters.js";
 
-export type NodeAvatar = { shape: "orb" | "square" | "spark" | "hex" | "leaf" | "compass" | "pebble" | "bloom"; color: string; eyes: "dot" | "line" | "wide" };
+/**
+ * Shapes and eyes a node can be saved with. The picker offers the first nine shapes and the first
+ * three eyes (ensemble-node `apps/node-web/lib/node-face.js`). The face draws `puff` as bloom and
+ * `capsule` as pebble, `line` as sleepy, and `wide`, `star` and `soft` as dot. A save stores the id it was given.
+ */
+export const AVATAR_SHAPES = ["orb", "square", "spark", "hex", "leaf", "compass", "pebble", "bloom", "gumdrop", "puff", "capsule"] as const;
+export const AVATAR_EYES = ["dot", "happy", "sleepy", "line", "wide", "star", "soft"] as const;
+export type AvatarShape = (typeof AVATAR_SHAPES)[number];
+export type AvatarEyes = (typeof AVATAR_EYES)[number];
+
+/** Colours the Node face names. Node routes also take any other `#RRGGBB` (`NodeAvatarBody`). */
+export const AVATAR_COLORS = ["#D7B56F", "#7FB3D5", "#E07A5F", "#81B29A", "#B39DDB", "#F2CC8F", "#5FB4A2", "#E8A3B5"] as const;
+
+export type NodeAvatar = { shape: AvatarShape; color: string; eyes: AvatarEyes };
+
+/** What `POST` and `PATCH /api/node/nodes` accept. Any `#RRGGBB` saves, so a colour already stored still saves. */
+export const NodeAvatarBody = z.object({
+  shape: z.enum(AVATAR_SHAPES),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  eyes: z.enum(AVATAR_EYES),
+});
+
+/** What `node_create` accepts: the same shapes and eyes, and a colour from the face palette. */
+export const NodeAvatarTool = z
+  .object({
+    shape: z.enum(AVATAR_SHAPES),
+    color: z.enum(AVATAR_COLORS),
+    eyes: z.enum(AVATAR_EYES),
+  })
+  .strict();
+
+/** Looks handed out when nobody chooses one: eight shapes, then dot, line and wide, in turn. */
+const PALETTE_SHAPES = ["orb", "square", "spark", "hex", "leaf", "compass", "pebble", "bloom"] as const;
+const PALETTE_EYES = ["dot", "line", "wide"] as const;
 
 export type NodeTemplate = {
   id: string;
@@ -207,14 +241,10 @@ export function crewTemplate(id: string): CrewTemplate | undefined {
   return CREW_TEMPLATES.find((template) => template.id === id);
 }
 
-export const AVATAR_COLORS = ["#D7B56F", "#7FB3D5", "#E07A5F", "#81B29A", "#B39DDB", "#F2CC8F", "#5FB4A2", "#E8A3B5"] as const;
-const AVATAR_SHAPES = ["orb", "square", "spark", "hex", "leaf", "compass", "pebble", "bloom"] as const;
-const AVATAR_EYES = ["dot", "line", "wide"] as const;
-
 /** The look of a node made without a template: the account's nth node gets the nth pick, so new nodes look different. */
 export function paletteAvatar(index: number): NodeAvatar {
   const n = Math.max(0, Math.floor(index));
-  return { shape: AVATAR_SHAPES[n % AVATAR_SHAPES.length]!, color: AVATAR_COLORS[n % AVATAR_COLORS.length]!, eyes: AVATAR_EYES[n % AVATAR_EYES.length]! };
+  return { shape: PALETTE_SHAPES[n % PALETTE_SHAPES.length]!, color: AVATAR_COLORS[n % AVATAR_COLORS.length]!, eyes: PALETTE_EYES[n % PALETTE_EYES.length]! };
 }
 
 /**

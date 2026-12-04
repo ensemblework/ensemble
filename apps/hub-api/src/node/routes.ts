@@ -48,7 +48,7 @@ import {
   wireMessage,
   wireNode,
 } from "./store.js";
-import { CREW_TEMPLATES, NODE_TEMPLATES, nodeTemplate } from "./templates.js";
+import { CREW_TEMPLATES, NODE_TEMPLATES, NodeAvatarBody, nodeTemplate } from "./templates.js";
 import { registerOutbox } from "./outbox.js";
 import { registerRoutineRoutes } from "./routine-routes.js";
 import { steerConversation, stopCommand, stoppedLine, stopWork } from "./stop.js";
@@ -85,11 +85,6 @@ export function nodeAccount(request: FastifyRequest): string {
   return accountId;
 }
 
-const Avatar = z.object({
-  shape: z.enum(["orb", "square", "spark", "hex", "leaf", "compass", "pebble", "bloom"]),
-  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
-  eyes: z.enum(["dot", "line", "wide"]),
-});
 const Slug = z.string().min(1).max(24).regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and dashes.");
 const ModelPick = z.string().max(120).nullable();
 const ProviderPick = z.string().max(40).regex(/^[a-z0-9][a-z0-9-]*$/).nullable();
@@ -465,7 +460,7 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       slug: Slug.optional(),
       role: z.string().min(1).max(40).optional(),
       charter: z.string().max(8000).optional(),
-      avatar: Avatar.optional(),
+      avatar: NodeAvatarBody.optional(),
       provider: ProviderPick.optional(),
       model: ModelPick.optional(),
     }).strict().parse(request.body ?? {});
@@ -490,7 +485,7 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       slug: Slug.optional(),
       role: z.string().min(1).max(40).optional(),
       charter: z.string().max(8000).optional(),
-      avatar: Avatar.optional(),
+      avatar: NodeAvatarBody.optional(),
       provider: ProviderPick.optional(),
       model: ModelPick.optional(),
       runProfileId: z.string().max(60).nullable().optional(),
