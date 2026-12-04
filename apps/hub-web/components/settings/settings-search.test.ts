@@ -63,4 +63,7 @@ test("search leads only to what Settings draws: no morning brief, real tier pick
   }
   assert.ok(searchSettings("connected computers", { guest: true }).some((hit) => hit.tab === "connections"), "a guest finds their own computers");
   assert.ok(!searchSettings("calendars on today", { guest: true }).some((hit) => hit.tab === "connections"), "the owner's apps stay out");
+  assert.equal(searchSettings("node browsing")[0]?.tab, "nodes");
+  assert.ok(!searchSettings("nodes", { hidden: ["nodes"] }).some((hit) => hit.tab === "nodes"));
+  assert.ok(!searchSettings("nodes", { guest: true }).some((hit) => hit.tab === "nodes"));
 });

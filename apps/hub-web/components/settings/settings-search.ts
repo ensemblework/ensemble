@@ -42,7 +42,7 @@ const TAB_LABEL = new Map(SETTINGS_TABS.map((tab) => [tab.id, tab.label]));
 const TAB_ORDER = new Map(SETTINGS_TABS.map((tab, index) => [tab.id, index]));
 
 const CANDIDATES: Array<SettingsHit & { keywords: string; ownerOnly?: boolean; requires?: SettingsCondition }> = [
-  ...SETTINGS_TABS.map((tab) => ({ key: `tab-${tab.id}`, label: tab.label, place: "Settings", about: tab.hint, tab: tab.id, keywords: tab.hint, ownerOnly: tab.id === "data" })),
+  ...SETTINGS_TABS.map((tab) => ({ key: `tab-${tab.id}`, label: tab.label, place: "Settings", about: tab.hint, tab: tab.id, keywords: tab.hint, ownerOnly: tab.id === "data" || tab.id === "nodes" })),
   ...SETTINGS_DESTINATIONS.map((row) => {
     const tab = TAB_LABEL.get(row.tab)!;
     const heading = row.heading && row.heading !== row.label && row.heading !== tab ? row.heading : null;

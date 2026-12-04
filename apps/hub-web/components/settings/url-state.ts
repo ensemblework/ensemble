@@ -3,7 +3,7 @@
 import { SETTINGS_DESTINATION_BY_ID } from "./navigation";
 import { useMemo, useSyncExternalStore } from "react";
 
-export type SettingsTab = "account" | "appearance" | "notifications" | "shortcuts" | "assistant" | "agents" | "connections" | "spaces" | "sharing" | "data";
+export type SettingsTab = "account" | "appearance" | "notifications" | "shortcuts" | "assistant" | "agents" | "nodes" | "connections" | "spaces" | "sharing" | "data";
 
 export type SettingsTabGroup = "personal" | "ai" | "workspace";
 
@@ -22,6 +22,7 @@ export const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTab; label: string; hint
   { id: "shortcuts", label: "Shortcuts", hint: "See and change key bindings", group: "personal" },
   { id: "assistant", label: "Assistant", hint: "Models, keys, what it may change, automations", group: "ai" },
   { id: "agents", label: "Agents", hint: "Autonomy, run profiles, limits, sandbox, code", group: "ai" },
+  { id: "nodes", label: "Nodes", hint: "Node appearance, browsing, requests, computers and sessions", group: "ai" },
   { id: "connections", label: "Connections", hint: "Apps, calendars, editors, computers, imports", group: "workspace" },
   { id: "spaces", label: "Spaces", hint: "Your spaces, and shared settings", group: "workspace" },
   { id: "sharing", label: "Sharing", hint: "Contacts, what you share, shared with you", group: "workspace" },

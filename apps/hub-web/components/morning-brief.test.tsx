@@ -23,6 +23,8 @@ async function mount(node: React.ReactNode, data: { routine: Routine | null; ena
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
   client.setQueryData(["morning-brief"], data);
   client.setQueryData(["routines"], { routines: data.routine ? [data.routine] : [], enabled: data.enabled, timezone: "UTC" });
+  client.setQueryData(["shell"], { user: { id: "owner" }, space: null });
+  client.setQueryData(["node-shelf"], { nodeUrl: null, nodes: [], total: 0, needsYou: 0, working: 0 });
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);

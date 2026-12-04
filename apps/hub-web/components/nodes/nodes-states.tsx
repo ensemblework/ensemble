@@ -2,7 +2,7 @@
 
 /** The Nodes tab's own states while Ensemble Node's site is not on screen: loading, and not loading. Styles in `nodes.css`. */
 import { ArrowUpRight, RefreshCw } from "lucide-react";
-import { Component, type ReactNode } from "react";
+import { Component, type CSSProperties, type ReactNode } from "react";
 import { NodeFace } from "@/components/task/node-face";
 import { Skeleton } from "@/components/ui";
 
@@ -59,7 +59,7 @@ export function NodesFailed({ onRetry, standalone }: { onRetry: () => void; stan
 }
 
 /** A fault in the Nodes tab stays in the Nodes tab: the rest of the Hub keeps working. */
-export class NodesBoundary extends Component<{ active: boolean; children: ReactNode }, { failed: boolean }> {
+export class NodesBoundary extends Component<{ active: boolean; style?: CSSProperties; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
 
   static getDerivedStateFromError() {
@@ -69,7 +69,7 @@ export class NodesBoundary extends Component<{ active: boolean; children: ReactN
   render() {
     if (!this.state.failed) return this.props.children;
     return (
-      <div className="nodes-host" hidden={!this.props.active}>
+      <div className="nodes-host" hidden={!this.props.active} style={this.props.style}>
         <NodesFailed onRetry={() => this.setState({ failed: false })} standalone={null} />
       </div>
     );

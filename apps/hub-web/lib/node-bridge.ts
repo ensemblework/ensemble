@@ -17,19 +17,22 @@ export const HELLO_TIMEOUT_MS = 8_000;
 const MAX_PATH = 2048;
 
 export type ThemeMode = "light" | "dark";
+export type SurfaceColors = Record<"bg" | "sidebar" | "panel" | "raised" | "bubble" | "line" | "ink" | "muted" | "faint" | "accent" | "accent-ink", string>;
 
 export type GuestMessage =
   | { type: "hello"; path: string }
   | { type: "navigated"; path: string; title?: string }
   | { type: "open"; path: string }
   | { type: "attention"; needsYou: number; working: number; unread: number }
+  | { type: "assistant-conversation"; id: string }
   | { type: "signed-out" };
 
 export type HostMessage =
-  | { type: "init"; mode: ThemeMode }
+  | { type: "init"; mode: ThemeMode; sharedSurfaces?: boolean }
   | { type: "theme"; mode: ThemeMode }
   | { type: "navigate"; path: string }
-  | { type: "visible"; visible: boolean };
+  | { type: "visible"; visible: boolean }
+  | { type: "surface-theme"; colors: SurfaceColors };
 
 /** Node's website origin from the API's `nodeUrl`: one exact http(s) origin, or null. */
 export function guestOrigin(nodeUrl: string | null | undefined): string | null {
@@ -134,6 +137,11 @@ export function isNodesPath(pathname: string): boolean {
 export function hubPathFor(guest: string): string {
   const url = dropFlags(new URL(guest, "https://node.invalid"));
   for (const key of HUB_RESERVED_PARAMS) url.searchParams.delete(key);
+  if (url.pathname === "/settings") {
+    url.searchParams.set("tab", "nodes");
+    return `/settings${url.search}${url.hash}`;
+  }
+  if (url.pathname === "/routines") return `/routines${url.search}${url.hash}`;
   const path = url.pathname === NODE_HOME || url.pathname === "/" ? "" : url.pathname;
   return `${NODES_PATH}${path}${url.search}${url.hash}`;
 }
@@ -151,9 +159,11 @@ export function hubAddressFor(guest: string, currentSearch: string): string {
 
 /** The Node page a Hub address under `/nodes` shows (`/nodes/r/abc?x=1` → `/r/abc?x=1`), or null outside it. */
 export function guestPathFor(hubPathname: string, search = "", hash = ""): string | null {
-  if (!isNodesPath(hubPathname)) return null;
-  const rest = hubPathname.slice(NODES_PATH.length) || NODE_HOME;
   const params = new URLSearchParams(search);
+  const settings = hubPathname === "/settings" && params.get("tab") === "nodes";
+  if (!isNodesPath(hubPathname) && !settings && hubPathname !== "/routines") return null;
+  const rest = settings ? "/settings" : hubPathname === "/routines" ? "/routines" : hubPathname.slice(NODES_PATH.length) || NODE_HOME;
+  if (settings) params.delete("tab");
   for (const key of HUB_RESERVED_PARAMS) params.delete(key);
   const query = params.toString();
   return nodePath(`${rest}${query ? `?${query}` : ""}${hash}`);
@@ -218,6 +228,8 @@ export function readGuestMessage(event: { origin: string; data: unknown; source?
     }
     case "signed-out":
       return { type: "signed-out" };
+    case "assistant-conversation":
+      return typeof message.id === "string" && /^[a-zA-Z0-9-]{1,128}$/.test(message.id) ? { type: "assistant-conversation", id: message.id } : null;
     default:
       return null;
   }
@@ -231,4 +243,29 @@ export function hostMessage(message: HostMessage): HostMessage & { source: "ense
 /** The Hub's resolved light or dark mode (`data-theme` from lib/prefs.ts `applyAppearance`). */
 export function themeMode(root: { dataset: DOMStringMap }): ThemeMode {
   return root.dataset.theme === "light" ? "light" : "dark";
+}
+
+/** CSS resolves every host colour before it crosses the bridge; alpha borders are blended over the host canvas. */
+export function surfaceColors(): SurfaceColors {
+  const root = getComputedStyle(document.documentElement);
+  const probe = document.createElement("span");
+  probe.style.cssText = "position:fixed;visibility:hidden;pointer-events:none";
+  document.body.append(probe);
+  const read = (token: string) => {
+    probe.style.color = root.getPropertyValue(`--${token}`);
+    const values = getComputedStyle(probe).color.match(/[\d.]+/g)?.map(Number);
+    if (!values || values.length < 3) throw new Error(`Could not read the Ensemble ${token} colour.`);
+    return values;
+  };
+  try {
+    const bg = read("bg");
+    const names = { bg: "bg", sidebar: "sidebar", panel: "panel", raised: "raised", bubble: "raised", line: "line", ink: "ink", muted: "muted", faint: "faint", accent: "accent", "accent-ink": "accent-fg" } as const;
+    return Object.fromEntries(Object.entries(names).map(([key, token]) => {
+      const rgba = read(token);
+      const alpha = rgba[3] ?? 1;
+      return [key, rgba.slice(0, 3).map((part, index) => Math.round(part * alpha + bg[index]! * (1 - alpha))).join(" ")];
+    })) as SurfaceColors;
+  } finally {
+    probe.remove();
+  }
 }

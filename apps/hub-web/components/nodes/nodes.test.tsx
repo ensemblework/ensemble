@@ -81,7 +81,7 @@ test("the frame host: a deep link frames its page, hello gets init, the frame's 
     assert.equal(sent.length, 0, "another origin, or another window of Node's origin, is not heard");
     await say({ type: "hello", path: "/r/abc?tab=crew#m-1" });
     assert.deepEqual(sent.slice(), [
-      [{ source: "ensemble-hub", v: 1, type: "init", mode: "dark" }, NODE],
+      [{ source: "ensemble-hub", v: 1, type: "init", mode: "dark", sharedSurfaces: true }, NODE],
       [{ source: "ensemble-hub", v: 1, type: "visible", visible: true }, NODE],
     ]);
     assert.equal(frame.hasAttribute("data-ready"), true);
@@ -141,7 +141,7 @@ async function hostHarness(start: string) {
     if (url.includes("/api/shell")) return json({ user: { id: "u1" }, modules: "", space: null });
     return json({});
   }) as typeof fetch;
-  const router = { push: () => undefined, replace: () => undefined, prefetch: () => undefined, back: () => undefined, forward: () => undefined, refresh: () => undefined };
+  const router = { push: (href: string) => { setTimeout(() => window.history.pushState(null, "", href), 30); }, replace: () => undefined, prefetch: () => undefined, back: () => undefined, forward: () => undefined, refresh: () => undefined };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   const host = document.createElement("div");
   document.body.append(host);
@@ -151,7 +151,7 @@ async function hostHarness(start: string) {
   await render(true);
   for (let i = 0; i < 30 && !host.querySelector("iframe"); i++) await wait();
   const frame = host.querySelector("iframe")!;
-  const sent: Array<{ type: string; path?: string; visible?: boolean }> = [];
+  const sent: Array<{ type: string; path?: string; visible?: boolean; colors?: Record<string, string> }> = [];
   frame.contentWindow!.postMessage = ((message: { type: string }) => sent.push(message)) as typeof window.postMessage;
   const say = (data: Record<string, unknown>) =>
     act(async () => { window.dispatchEvent(new window.MessageEvent("message", { data: { source: "ensemble-node", v: 1, ...data }, origin: NODE, source: frame.contentWindow as Window })); });
@@ -212,6 +212,50 @@ test("the frame is sandboxed: scripts, its own origin, forms, popups that leave 
     assert.equal(t.frame.getAttribute("allow"), "clipboard-read; clipboard-write; fullscreen");
   } finally {
     await t.done();
+  }
+});
+
+test("one frame moves between chats, Node settings and combined routines, then returns to the chat", async () => {
+  const before = document.documentElement.style.cssText;
+  for (const token of ["bg", "sidebar", "panel", "raised", "line", "ink", "muted", "faint", "accent", "accent-fg"]) document.documentElement.style.setProperty(`--${token}`, "#112233");
+  document.documentElement.style.setProperty("--line", "rgba(255,255,255,0.1)");
+  const t = await hostHarness("/nodes/r/abc");
+  try {
+    await t.say({ type: "hello", path: "/r/abc" });
+    await t.say({ type: "navigated", path: "/r/abc", title: "Atlas" });
+    window.history.pushState(null, "", "/settings?tab=nodes");
+    await t.render(true);
+    assert.deepEqual(t.navigates(), ["/settings"]);
+    assert.equal(t.frame.hasAttribute("data-ready"), false, "the previous surface stays covered until Node confirms navigation");
+    assert.equal(t.sent.find((message) => message.type === "surface-theme")?.colors?.line, "41 56 71", "the shared border uses the host's actual colour over its canvas");
+    await t.say({ type: "navigated", path: "/r/abc", title: "late chat event" });
+    assert.equal(window.location.pathname, "/settings", "an old event cannot pull Settings back to the chat");
+    await t.say({ type: "navigated", path: "/settings", title: "Settings" });
+    assert.equal(t.frame.hasAttribute("data-ready"), true);
+    assert.equal(window.location.search, "?tab=nodes");
+    assert.equal(document.title, "Ensemble");
+    window.history.pushState(null, "", "/routines?routine=morning-brief");
+    await t.render(true);
+    assert.deepEqual(t.navigates(), ["/settings", "/routines?routine=morning-brief"]);
+    await t.say({ type: "navigated", path: "/routines?routine=morning-brief", title: "Routines" });
+    await t.say({ type: "open", path: "/routines?routine=brief-2" });
+    for (let i = 0; i < 20 && t.navigates().length < 3; i++) await wait();
+    assert.equal(t.navigates().at(-1), "/routines?routine=brief-2", "a query-only link from the frame works without the browser Navigation API");
+    await t.say({ type: "navigated", path: "/routines?routine=brief-2", title: "Routines" });
+    const conversations: string[] = [];
+    const open = (event: Event) => conversations.push((event as CustomEvent<{ id: string }>).detail.id);
+    window.addEventListener("ensemble:assistant-open-conversation", open);
+    try { await t.say({ type: "assistant-conversation", id: "conv-123" }); }
+    finally { window.removeEventListener("ensemble:assistant-open-conversation", open); }
+    assert.deepEqual(conversations, ["conv-123"]);
+    window.history.pushState(null, "", "/nodes");
+    await t.render(true);
+    assert.equal(t.navigates().at(-1), "/r/abc");
+    assert.equal(window.location.pathname, "/nodes/r/abc");
+    assert.equal(document.querySelector("iframe"), t.frame, "the browser lease and frame survive every move");
+  } finally {
+    await t.done();
+    document.documentElement.style.cssText = before;
   }
 });
 

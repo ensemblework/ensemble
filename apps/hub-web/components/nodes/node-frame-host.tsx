@@ -1,14 +1,12 @@
 "use client";
 
 /**
- * The Nodes tab's frame: Ensemble Node's site at `GUEST/<path>?embed=ensemble`, talking to the Hub only through
- * `postMessage` (lib/node-bridge.ts). The hub layout mounts it the first time a `/nodes` page opens and keeps
- * it, hidden, while the person is on other tabs, so coming back is instant and drafts, scroll and live state
- * survive. The frame's own Hub links come back as `open` and go through the Hub's router.
+ * The shared Node frame: chats, Node settings and routines use one browser lease, with `postMessage`
+ * as the only bridge to the Hub. Its Hub links return as `open` and go through the Hub's router.
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   HELLO_TIMEOUT_MS,
   addressedPath,
@@ -24,6 +22,7 @@ import {
   openTarget,
   readGuestMessage,
   standaloneUrl,
+  surfaceColors,
   themeMode,
   type GuestMessage,
   type HostMessage,
@@ -33,13 +32,14 @@ import { setNodesTitle } from "@/lib/node-title";
 import { setNodeAttention, useNodesTab } from "./node-shelf";
 import { NodesFailed, NodesSkeleton } from "./nodes-states";
 
-/** The Node page the Hub's own address names, or null outside `/nodes`. */
+/** The Node page the Hub's own address names, including its shared Settings and Routines surfaces. */
 const addressed = () => guestPathFor(window.location.pathname, window.location.search, window.location.hash);
 const hubAddress = () => `${window.location.pathname}${window.location.search}${window.location.hash}`;
 
-export default function NodeFrameHost({ active }: { active: boolean }) {
+export default function NodeFrameHost({ active, style }: { active: boolean; style?: CSSProperties }) {
   const router = useRouter();
   const pathname = usePathname();
+  const search = useSearchParams()?.toString() ?? "";
   const client = useQueryClient();
   const { shelf } = useNodesTab();
   const origin = guestOrigin(shelf.data?.nodeUrl);
@@ -50,6 +50,10 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
   const [late, setLate] = useState(false);
   // The frame's page and title as it last said them; the page it was asked to load; whether it has said hello.
   const shown = useRef<{ path: string; title?: string }>({ path: NODE_HOME });
+  const chats = useRef<{ path: string; title?: string }>({ path: NODE_HOME });
+  const navigating = useRef<string | null>(null);
+  const navigationTimer = useRef<number | undefined>(undefined);
+  const afterNavigation = useRef<() => void>(() => undefined);
   const requested = useRef(NODE_HOME);
   const greeted = useRef(false);
   const visible = useRef(active);
@@ -59,15 +63,38 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
   const send = (message: HostMessage) => {
     if (origin) frame.current?.contentWindow?.postMessage(hostMessage(message), origin);
   };
+  const sendSurfaceTheme = (path: string) => {
+    if (path.startsWith("/settings") || path.startsWith("/routines")) send({ type: "surface-theme", colors: surfaceColors() });
+  };
+  const navigate = (path: string) => {
+    navigating.current = path;
+    setReady(false);
+    setLate(false);
+    window.clearTimeout(navigationTimer.current);
+    navigationTimer.current = window.setTimeout(() => setLate(true), HELLO_TIMEOUT_MS);
+    send({ type: "navigate", path });
+    sendSurfaceTheme(path);
+  };
 
   /** The frame's page into the Hub's address (`/nodes<path>`, without the Hub's own query), the tab's title and the top bar. */
   const follow = (said: string, title?: string) => {
     // As the Hub's address names it (no Hub keys, Node's home as itself), so `sync` compares like with like.
     const path = addressedPath(said);
+    if (navigating.current && path !== navigating.current) return;
+    navigating.current = null;
+    window.clearTimeout(navigationTimer.current);
+    setReady(true);
     shown.current = { path, title: title ?? (path === shown.current.path ? shown.current.title : undefined) };
+    if (isNodesPath(new URL(hubAddressFor(path, ""), "https://hub.invalid").pathname)) chats.current = shown.current;
     if (!visible.current) return;
     const target = hubAddressFor(path, window.location.search);
+    const targetPath = new URL(target, window.location.origin).pathname;
+    if (window.location.pathname !== targetPath && !(isNodesPath(window.location.pathname) && isNodesPath(targetPath))) {
+      router.replace(target);
+      return;
+    }
     if (hubAddress() !== target) window.history.replaceState(null, "", target);
+    if (!isNodesPath(window.location.pathname)) return;
     hubTitle.current ??= document.title;
     document.title = nodesTitle(shown.current.title);
     setNodesTitle(shown.current.title);
@@ -80,10 +107,7 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
   const sync = () => {
     if (!visible.current || !greeted.current) return;
     const wanted = addressed();
-    if (wanted && wanted !== shown.current.path) {
-      shown.current = { path: wanted };
-      send({ type: "navigate", path: wanted });
-    }
+    if (wanted && wanted !== (navigating.current ?? shown.current.path)) navigate(wanted);
   };
 
   const hear = (message: GuestMessage) => {
@@ -92,11 +116,11 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
       case "hello": {
         const first = !greeted.current;
         greeted.current = true;
-        setReady(true);
         setLate(false);
         mode.current = themeMode(document.documentElement);
-        send({ type: "init", mode: mode.current });
+        send({ type: "init", mode: mode.current, sharedSurfaces: true });
         send({ type: "visible", visible: visible.current });
+        sendSurfaceTheme(message.path);
         // The Hub's address moved while the frame loaded (a link into another chat): go there, else stay where the frame is.
         const wanted = first && visible.current ? addressed() : null;
         if (wanted && wanted !== requested.current && wanted !== addressedPath(message.path)) {
@@ -110,13 +134,19 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
         return;
       case "open": {
         const target = openTarget(message.path, window.location.origin);
-        if (target?.in === "hub") router.push(target.path);
+        if (target?.in === "hub") {
+          afterNavigation.current();
+          router.push(target.path);
+        }
         // The click in the frame still counts as the person's: a new tab opens.
         else if (target) window.open(target.url, "_blank", "noopener");
         return;
       }
       case "attention":
         setNodeAttention(client, message);
+        return;
+      case "assistant-conversation":
+        window.dispatchEvent(new window.CustomEvent("ensemble:assistant-open-conversation", { detail: { id: message.id } }));
         return;
       case "signed-out":
         // The Hub's own session check: a 401 there signs this window out too (app/(hub)/layout.tsx).
@@ -125,8 +155,8 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
     }
   };
   // Listeners and effects below call the latest of these without subscribing again on every render.
-  const latest = useRef({ send, follow, hear, sync });
-  latest.current = { send, follow, hear, sync };
+  const latest = useRef({ send, follow, hear, sync, navigate, sendSurfaceTheme });
+  latest.current = { send, follow, hear, sync, navigate, sendSurfaceTheme };
 
   // What to load: the Hub's own address under /nodes (a deep link), else the page the frame last showed.
   useEffect(() => {
@@ -135,6 +165,7 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
     requested.current = start;
     shown.current = { path: start };
     greeted.current = false;
+    navigating.current = null;
     setReady(false);
     setLate(false);
     setSrc(frameSrc(origin, start, themeMode(document.documentElement)));
@@ -156,12 +187,15 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
   useEffect(() => {
     const changed = () => {
       const next = themeMode(document.documentElement);
-      if (!greeted.current || next === mode.current) return;
-      mode.current = next;
-      latest.current.send({ type: "theme", mode: next });
+      if (!greeted.current) return;
+      if (next !== mode.current) {
+        mode.current = next;
+        latest.current.send({ type: "theme", mode: next });
+      }
+      latest.current.sendSurfaceTheme(shown.current.path);
     };
     const observer = new MutationObserver(changed);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-color-theme", "style"] });
     window.addEventListener("ensemble:pref", changed);
     return () => {
       observer.disconnect();
@@ -174,21 +208,29 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
     const changed = active !== visible.current;
     const entering = active && changed;
     visible.current = active;
-    const { send, follow, sync } = latest.current;
+    const { send, follow, sync, navigate } = latest.current;
     if (greeted.current && changed) send({ type: "visible", visible: active });
-    if (!active) {
+    if (!active || !isNodesPath(pathname ?? "")) {
       if (hubTitle.current !== null) document.title = hubTitle.current;
       hubTitle.current = null;
       setNodesTitle(null);
-      return;
+      if (!active) return;
     }
     if (!greeted.current) return;
     const { pathname: path, search, hash } = window.location;
     // Back to the tab by its plain address: the page it showed, not Node's home.
-    if (entering && path === NODES_PATH && !search && !hash) return follow(shown.current.path, shown.current.title);
+    if (path === NODES_PATH && !search && !hash) {
+      if (shown.current.path !== chats.current.path) {
+        window.history.replaceState(null, "", hubAddressFor(chats.current.path, ""));
+        navigate(chats.current.path);
+        return;
+      }
+      navigating.current = null;
+      return follow(chats.current.path, chats.current.title);
+    }
     sync();
-    if (entering) follow(shown.current.path, shown.current.title);
-  }, [active, pathname]);
+    if (entering && !navigating.current) follow(shown.current.path, shown.current.title);
+  }, [active, pathname, search]);
 
   // A move the pathname does not show: Back or Forward between messages, or a link to another message of the open
   // chat (`#m-<id>`). The router writes the address a moment after the click, so the click waits for it.
@@ -208,9 +250,10 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
       const link = (event.target as Element | null)?.closest?.("a[href]");
       if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const url = new URL((link as HTMLAnchorElement).href, window.location.href);
-      if (url.origin === window.location.origin && isNodesPath(url.pathname)) later();
+      if (url.origin === window.location.origin && guestPathFor(url.pathname, url.search, url.hash)) later();
     };
     const onHistory = () => window.setTimeout(() => latest.current.sync(), 0);
+    afterNavigation.current = later;
     // Where the browser reports every same-page move (the Navigation API), a router push without a click is seen too.
     const navigation = (window as Window & { navigation?: EventTarget }).navigation;
     document.addEventListener("click", onClick, true);
@@ -219,6 +262,7 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
     navigation?.addEventListener("currententrychange", onHistory);
     return () => {
       window.clearTimeout(timer);
+      afterNavigation.current = () => undefined;
       document.removeEventListener("click", onClick, true);
       window.removeEventListener("popstate", onHistory);
       window.removeEventListener("hashchange", onHistory);
@@ -229,6 +273,7 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
   useEffect(
     () => () => {
       if (hubTitle.current !== null) document.title = hubTitle.current;
+      window.clearTimeout(navigationTimer.current);
       setNodesTitle(null);
     },
     [],
@@ -240,7 +285,7 @@ export default function NodeFrameHost({ active }: { active: boolean }) {
     setAttempt((value) => value + 1);
   };
   return (
-    <div className="nodes-host" hidden={!active}>
+    <div className="nodes-host" hidden={!active} style={style}>
       {src ? (
         <iframe
           key={attempt}

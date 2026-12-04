@@ -16,6 +16,8 @@ import { SkeletonRows } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
 import { useSpaceAccess } from "@/lib/access";
 import { useClientPlatform } from "@/lib/platform";
+import { useNodesTab } from "@/components/nodes/node-shelf";
+import { NodeSurface } from "@/components/nodes/node-surface";
 
 const loading = () => <SkeletonRows count={4} rowClassName="h-28" className="space-y-5" />;
 const AssistantTab = dynamic(() => import("@/components/settings/tab-assistant").then((mod) => mod.AssistantTab), { ssr: false, loading });
@@ -55,8 +57,12 @@ export default function SettingsPage() {
   // In a space shared with you, connected apps and the space's data are the owner's.
   const access = useSpaceAccess();
   const platform = useClientPlatform();
+  const nodes = useNodesTab();
   // A guest keeps Connections for their own computers (the owner's apps are not shown there); Data is the owner's.
-  const guestTabs: SettingsTab[] = [...(access.guest ? ["data"] as SettingsTab[] : []), ...(platform.mobile ? ["shortcuts"] as SettingsTab[] : [])];
+  const guestTabs: SettingsTab[] = [...(access.guest ? ["data"] as SettingsTab[] : []), ...(platform.mobile ? ["shortcuts"] as SettingsTab[] : []), ...(!nodes.offered ? ["nodes"] as SettingsTab[] : [])];
+  useEffect(() => {
+    if (nodes.ready && !nodes.offered && location.tab === "nodes") navigateSettings({ tab: "account" });
+  }, [nodes.ready, nodes.offered, location.tab]);
   useEffect(() => { if (platform.mobile && location.tab === "shortcuts") navigateSettings({ tab: "account" }); }, [platform.mobile, location.tab]);
   useEffect(() => {
     if (access.guest && location.tab === "data") navigateSettings({ tab: "account" });
@@ -330,6 +336,8 @@ export default function SettingsPage() {
                 <SkeletonRows count={6} />
               ) : location.tab === "appearance" ? (
                 <div id="appearance" className="scroll-mt-6"><AppearanceSection patch={patch} /></div>
+              ) : location.tab === "nodes" && nodes.offered ? (
+                <NodeSurface className="h-[calc(100dvh-11rem)] min-h-[32rem] w-full" />
               ) : location.tab === "assistant" ? (
                 <AssistantTab {...props} />
               ) : location.tab === "agents" ? (

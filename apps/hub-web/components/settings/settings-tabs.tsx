@@ -2,7 +2,7 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource react */
 
-import { Bell, CircleUser, Database, Keyboard, Layers, Palette, Plug, Users, type LucideIcon, MessageSquareText } from "lucide-react";
+import { Bell, CircleUser, Database, Keyboard, Layers, Network, Palette, Plug, Users, type LucideIcon, MessageSquareText } from "lucide-react";
 import { Fragment, useEffect, useRef, type ComponentType } from "react";
 import { AgentIcon } from "../agent-icon";
 import { cx } from "../ui";
@@ -15,6 +15,7 @@ const ICONS: Record<SettingsTab, LucideIcon | ComponentType<{ size?: number; cla
   shortcuts: Keyboard,
   assistant: MessageSquareText,
   agents: AgentIcon,
+  nodes: Network,
   connections: Plug,
   spaces: Layers,
   sharing: Users,
@@ -30,6 +31,7 @@ export function SettingsTabs({ value, onChange, hidden = [] }: { value: Settings
   const refs = useRef<Partial<Record<SettingsTab, HTMLAnchorElement | null>>>({});
   const list = useRef<HTMLDivElement>(null);
   const tabs = SETTINGS_TABS.filter((tab) => !hidden.includes(tab.id));
+  const tabIds = tabs.map((tab) => tab.id).join(",");
   useEffect(() => {
     // On a narrow screen the tabs are one scrolling row; bring the open tab into it. Only sideways, so the page stays put.
     const row = list.current;
@@ -40,7 +42,7 @@ export function SettingsTabs({ value, onChange, hidden = [] }: { value: Settings
     if (tab.left < box.left) row.scrollLeft -= box.left - tab.left + 12;
     // The row fades out at its right edge: bring a tab clear of the fade.
     else if (tab.right > box.right - 28) row.scrollLeft += tab.right - box.right + 36;
-  }, [value]);
+  }, [value, tabIds]);
   const move = (event: React.KeyboardEvent) => {
     const index = tabs.findIndex((tab) => tab.id === value);
     const last = tabs.length - 1;

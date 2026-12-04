@@ -150,3 +150,21 @@ test("the envelope, the title and the theme", () => {
   assert.equal(themeMode({ dataset: { theme: "dark" } }), "dark");
   assert.equal(themeMode({ dataset: {} }), "dark");
 });
+
+test("shared Node surfaces have one canonical Hub address and keep their deep links", () => {
+  for (const [guest, hub] of [
+    ["/settings", "/settings?tab=nodes"],
+    ["/settings#appearance", "/settings?tab=nodes#appearance"],
+    ["/settings#computers", "/settings?tab=nodes#computers"],
+    ["/routines#routine-abc", "/routines#routine-abc"],
+    ["/routines?routine=morning-brief", "/routines?routine=morning-brief"],
+  ]) {
+    assert.equal(hubPathFor(guest!), hub);
+    const url = new URL(hub!, HUB);
+    assert.equal(guestPathFor(url.pathname, url.search, url.hash), guest);
+    assert.equal(addressedPath(guest!), guest);
+  }
+  assert.equal(guestPathFor("/settings", "?tab=account"), null);
+  assert.deepEqual(from(guest("assistant-conversation", { id: "conv-123" })), { type: "assistant-conversation", id: "conv-123" });
+  assert.equal(from(guest("assistant-conversation", { id: "/settings" })), null);
+});
