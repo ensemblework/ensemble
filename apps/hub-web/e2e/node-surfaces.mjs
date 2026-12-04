@@ -4,6 +4,7 @@
  * NEXT_PUBLIC_ENSEMBLE_APP=http://localhost:3000.
  * Run from apps/hub-web: node --import tsx e2e/node-surfaces.mjs
  * CHROME_PATH names Chromium; NODE_SURFACE_SHOTS optionally saves captures.
+ * NODE_SURFACE_THEME=light exercises the light appearance (dark by default).
  */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -13,6 +14,8 @@ import { Settings } from "@ensemble/shared-types";
 
 const HUB = "http://localhost:3000";
 const NODE = "http://localhost:3300";
+const THEME = process.env.NODE_SURFACE_THEME ?? "dark";
+assert.ok(["light", "dark"].includes(THEME), "NODE_SURFACE_THEME must be light or dark.");
 const shots = process.env.NODE_SURFACE_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 const user = { id: "mira", name: "Mira Chen", email: "mira@fieldnote.example", profile: { role: "engineer" }, verified: true };
@@ -22,7 +25,7 @@ const modules = "code,runs,skills,metrics,diagrams,plots";
 const shell = { user, via: "session", onboardingComplete: true, verificationRequired: false, modules, decisions: 0, attention: 0, needsMe: 0, canUndo: false, canRedo: false, highlights: [], hostCode: false, space: { id: user.id, name: "Fieldnote", primary: true, icon: null } };
 const boot = { me: user, nodes: [node], rooms: [room], computers: [], credits: null, invites: [], templates: { nodes: [], crews: [] }, limits: { roomPeople: 10, nodesPerPerson: 3, crewNodes: 24, pins: 25, reactions: [] }, models: { default: "gpt-5-mini", options: [] } };
 const baseRoutine = { status: "active", nextRunAt: null, lastRunAt: null, timezone: "Europe/London", cron: "0 9 * * 1-5", instruction: "Summarize what needs my attention", title: "Morning brief" };
-let settings = Settings.parse({ timezone: "Europe/London", appearance: { theme: "dark" } });
+let settings = Settings.parse({ timezone: "Europe/London", appearance: { theme: THEME } });
 let assistant = [{ ...baseRoutine, id: "brief", builtInKey: "morning-brief", when: "Weekdays at 09:00", lastStatus: null, lastSummary: null, conversationId: null }];
 let routines = [{ ...baseRoutine, title: "Check deploy", id: "deploy", nodeId: node.id, roomId: room.id, trigger: "webhook", action: "prompt", template: null, event: null, webhook: { path: "/api/node/hooks/routines/deploy", hasToken: true }, notify: "needed", when: "When its webhook is called", runs: [] }];
 const writes = [];
@@ -96,11 +99,12 @@ await new Promise((resolve) => server.listen(4000, "localhost", resolve));
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", headless: true, args: ["--no-sandbox"] });
 try {
   for (const width of [1440, 375]) {
-    const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+    const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce", colorScheme: THEME });
     await context.addCookies([{ name: "ensemble_session", value: "local-fixture", url: HUB }]);
-    await context.addInitScript(() => {
+    await context.addInitScript((theme) => {
+      if (location.origin === "http://localhost:3000") localStorage.setItem("ensemble.appearance", JSON.stringify({ theme }));
       window.EventSource = class extends EventTarget { close() {} };
-    });
+    }, THEME);
     // Keep Next dev from compiling unrelated pages on prefetch.
     await context.route("**/*", (route) => route.request().headers()["next-router-prefetch"] ? route.abort() : route.continue());
     const page = await context.newPage();
@@ -114,6 +118,8 @@ try {
       if (shots) await page.screenshot({ path: `${shots}/failure-${width}.png` });
       throw error;
     });
+    assert.equal(await page.locator("html").getAttribute("data-theme"), THEME);
+    assert.equal(await frame.locator("html").getAttribute("data-theme"), THEME);
     const frameId = await page.locator("iframe").evaluate((element) => { element.dataset.fixtureId = "persistent"; return element.dataset.fixtureId; });
     assert.equal(await frame.getByRole("navigation", { name: "Conversations" }).count(), 0);
     await frame.getByText("Ask before a node opens a new website", { exact: true }).waitFor();

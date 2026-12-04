@@ -449,7 +449,7 @@ The packaged desktop app and servers without Node retain the assistant-only edit
 
 The assistant adds, lists and changes its routines itself (`hub_create_routine`, `hub_list_routines`, `hub_update_routine`, playbook `routines`). Settings › Notifications › Routines (`routines.enabled`, on by default) pauses assistant schedules only. Node routines keep their own status, and the shared Routines page stays in navigation wherever Node is offered. At most 50 assistant routines belong to each space's owner.
 
-`e2e/node-surfaces.mjs` exercises both local websites with a mock API, without model calls: Settings docking, the combined list, draft-preserving assignment, both write APIs, refusal/recovery and standalone navigation. Start Hub on :3000 and Node on :3300 with API :4000, then run `node --import tsx e2e/node-surfaces.mjs` from `apps/hub-web`; `CHROME_PATH` names Chromium and `NODE_SURFACE_SHOTS` saves captures outside the repository.
+`e2e/node-surfaces.mjs` exercises both local websites with a mock API, without model calls: Settings docking, the combined list, draft-preserving assignment, both write APIs, refusal/recovery and standalone navigation. Start Hub on :3000 and Node on :3300 with API :4000, then run `node --import tsx e2e/node-surfaces.mjs` from `apps/hub-web`; `CHROME_PATH` names Chromium, `NODE_SURFACE_SHOTS` saves captures outside the repository and `NODE_SURFACE_THEME=light` checks light appearance (dark by default).
 
 #### Edit the morning brief
 
