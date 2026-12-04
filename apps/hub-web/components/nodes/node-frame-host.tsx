@@ -5,7 +5,7 @@
  * as the only bridge to the Hub. Its Hub links return as `open` and go through the Hub's router.
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   HELLO_TIMEOUT_MS,
@@ -39,6 +39,7 @@ const hubAddress = () => `${window.location.pathname}${window.location.search}${
 export default function NodeFrameHost({ active, style }: { active: boolean; style?: CSSProperties }) {
   const router = useRouter();
   const pathname = usePathname();
+  const search = useSearchParams()?.toString() ?? "";
   const client = useQueryClient();
   const { shelf } = useNodesTab();
   const origin = guestOrigin(shelf.data?.nodeUrl);
@@ -52,6 +53,7 @@ export default function NodeFrameHost({ active, style }: { active: boolean; styl
   const chats = useRef<{ path: string; title?: string }>({ path: NODE_HOME });
   const navigating = useRef<string | null>(null);
   const navigationTimer = useRef<number | undefined>(undefined);
+  const afterNavigation = useRef<() => void>(() => undefined);
   const requested = useRef(NODE_HOME);
   const greeted = useRef(false);
   const visible = useRef(active);
@@ -132,7 +134,10 @@ export default function NodeFrameHost({ active, style }: { active: boolean; styl
         return;
       case "open": {
         const target = openTarget(message.path, window.location.origin);
-        if (target?.in === "hub") router.push(target.path);
+        if (target?.in === "hub") {
+          afterNavigation.current();
+          router.push(target.path);
+        }
         // The click in the frame still counts as the person's: a new tab opens.
         else if (target) window.open(target.url, "_blank", "noopener");
         return;
@@ -225,7 +230,7 @@ export default function NodeFrameHost({ active, style }: { active: boolean; styl
     }
     sync();
     if (entering && !navigating.current) follow(shown.current.path, shown.current.title);
-  }, [active, pathname]);
+  }, [active, pathname, search]);
 
   // A move the pathname does not show: Back or Forward between messages, or a link to another message of the open
   // chat (`#m-<id>`). The router writes the address a moment after the click, so the click waits for it.
@@ -248,6 +253,7 @@ export default function NodeFrameHost({ active, style }: { active: boolean; styl
       if (url.origin === window.location.origin && guestPathFor(url.pathname, url.search, url.hash)) later();
     };
     const onHistory = () => window.setTimeout(() => latest.current.sync(), 0);
+    afterNavigation.current = later;
     // Where the browser reports every same-page move (the Navigation API), a router push without a click is seen too.
     const navigation = (window as Window & { navigation?: EventTarget }).navigation;
     document.addEventListener("click", onClick, true);
@@ -256,6 +262,7 @@ export default function NodeFrameHost({ active, style }: { active: boolean; styl
     navigation?.addEventListener("currententrychange", onHistory);
     return () => {
       window.clearTimeout(timer);
+      afterNavigation.current = () => undefined;
       document.removeEventListener("click", onClick, true);
       window.removeEventListener("popstate", onHistory);
       window.removeEventListener("hashchange", onHistory);

@@ -142,6 +142,18 @@ try {
     await frame.getByRole("heading", { name: "Check deploy", exact: true }).waitFor();
     assert.equal(await frame.getByRole("list", { name: "Routines", exact: true }).count(), 1);
     if (shots) await page.screenshot({ path: `${shots}/routines-${width}.png` });
+    const guest = page.frames().find((candidate) => candidate.url().startsWith(NODE));
+    await guest.evaluate(() => {
+      const link = document.createElement("a");
+      link.href = "/routines?routine=brief";
+      link.textContent = "Fixture routine link";
+      link.style.cssText = "position:fixed;top:8px;right:8px;z-index:9999";
+      document.body.append(link);
+    });
+    await guest.getByRole("link", { name: "Fixture routine link", exact: true }).click();
+    await guest.waitForURL(`${NODE}/routines?routine=brief`);
+    await guest.waitForFunction(() => document.getElementById("routine-brief")?.classList.contains("border-accent"));
+    await guest.getByRole("link", { name: "Fixture routine link", exact: true }).evaluate((element) => element.remove());
     await frame.getByRole("button", { name: "New routine", exact: true }).click();
     const form = frame.getByRole("form", { name: "New routine" });
     await form.getByLabel("Title", { exact: true }).fill(`Weekly review ${width}`);

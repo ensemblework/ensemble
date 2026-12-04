@@ -141,7 +141,7 @@ async function hostHarness(start: string) {
     if (url.includes("/api/shell")) return json({ user: { id: "u1" }, modules: "", space: null });
     return json({});
   }) as typeof fetch;
-  const router = { push: () => undefined, replace: () => undefined, prefetch: () => undefined, back: () => undefined, forward: () => undefined, refresh: () => undefined };
+  const router = { push: (href: string) => { setTimeout(() => window.history.pushState(null, "", href), 30); }, replace: () => undefined, prefetch: () => undefined, back: () => undefined, forward: () => undefined, refresh: () => undefined };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   const host = document.createElement("div");
   document.body.append(host);
@@ -238,6 +238,10 @@ test("one frame moves between chats, Node settings and combined routines, then r
     await t.render(true);
     assert.deepEqual(t.navigates(), ["/settings", "/routines?routine=morning-brief"]);
     await t.say({ type: "navigated", path: "/routines?routine=morning-brief", title: "Routines" });
+    await t.say({ type: "open", path: "/routines?routine=brief-2" });
+    for (let i = 0; i < 20 && t.navigates().length < 3; i++) await wait();
+    assert.equal(t.navigates().at(-1), "/routines?routine=brief-2", "a query-only link from the frame works without the browser Navigation API");
+    await t.say({ type: "navigated", path: "/routines?routine=brief-2", title: "Routines" });
     const conversations: string[] = [];
     const open = (event: Event) => conversations.push((event as CustomEvent<{ id: string }>).detail.id);
     window.addEventListener("ensemble:assistant-open-conversation", open);
