@@ -808,11 +808,11 @@ export function DeleteDataSection({ settings: _settings, children }: { settings:
   );
 }
 
-/** Routines (docs/02 §3.10): off, none run and the Routines page leaves the sidebar. */
+/** The assistant's scheduled routines; Node routines keep their own status. */
 export function RoutinesSection({ settings, patch }: Props) {
   const on = settings.routines?.enabled !== false;
   return (
-    <SectionCard title="Routines" description="Scheduled results arrive in the bell.">
+    <SectionCard title="Routines" description="Scheduled assistant results arrive in the bell.">
       <SettingRow
         title="Run my routines"
         description={
@@ -825,7 +825,7 @@ export function RoutinesSection({ settings, patch }: Props) {
               .
             </>
           ) : (
-            "Routines are paused and hidden from the sidebar."
+            "Assistant routines are paused."
           )
         }
       >

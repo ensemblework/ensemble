@@ -217,8 +217,8 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
   const guest = Boolean(shell.data?.space?.shared);
   const visible = (href: string) => {
     if (guest && (href === "/today" || href === "/metrics")) return false;
-    // Routines are the owner's, and leave the sidebar when Settings turns them off.
-    if (href === "/routines") return !guest && settings.data?.settings.routines?.enabled !== false;
+    // Node routines remain available when the assistant's schedules are off.
+    if (href === "/routines") return !guest && (nodes.offered || settings.data?.settings.routines?.enabled !== false);
     const gate = href === "/runs" ? runsModule(modules) : moduleForPath(href);
     if (!gate) return true;
     // Optional modules wait for the shell: when it fails, a link the space has

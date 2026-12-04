@@ -15,6 +15,8 @@ import { relative } from "@/lib/format";
 import { useToast } from "@/components/toast";
 import { TimeInput } from "@/components/date-time";
 import { InfoTip, PageToolbar, Segmented, SkeletonRows, Spinner, Toggle, cx } from "@/components/ui";
+import { useNodesTab } from "@/components/nodes/node-shelf";
+import { NodeSurface } from "@/components/nodes/node-surface";
 
 type Every = "hour" | "day" | "weekday" | "week" | "month" | "custom";
 type Day = NonNullable<RoutineCadence["days"]>[number];
@@ -325,6 +327,13 @@ function RoutineCard({ routine, focused, onEdit }: { routine: Routine; focused: 
 }
 
 export function RoutinesPage() {
+  const nodes = useNodesTab();
+  if (!nodes.ready) return <SkeletonRows count={3} className="p-6" rowClassName="h-24" />;
+  if (nodes.offered) return <NodeSurface className="h-full min-h-[32rem] w-full" />;
+  return <AssistantRoutinesPage />;
+}
+
+function AssistantRoutinesPage() {
   const client = useQueryClient();
   const toast = useToast();
   const params = useSearchParams();

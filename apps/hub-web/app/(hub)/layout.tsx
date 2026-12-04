@@ -48,6 +48,7 @@ import { ShellLabelsProvider } from "@/lib/shell-labels";
 import { InteractionTracker, useTrackOpen } from "@/lib/telemetry";
 import { ActivePlaceGate } from "@/components/active-place-gate";
 import { NodesSlot } from "@/components/nodes/nodes-slot";
+import { NodeSurfaceProvider } from "@/components/nodes/node-surface";
 import { openInOwnSpace } from "@/components/nodes/node-link";
 import { isNodesPath } from "@/lib/node-bridge";
 import { peekPanel, warmPeek } from "@/lib/warm";
@@ -191,8 +192,10 @@ function Frame({ children }: { children: React.ReactNode }) {
           <SeasonBanner />
           <VerificationBanner />
           <main id="main-content" tabIndex={-1} data-theme-canvas className="relative min-h-0 min-w-0 flex-1 overflow-y-auto focus:outline-none">
+            <NodeSurfaceProvider>
             <FeatureGate>{children}</FeatureGate>
             <NodesSlot />
+            </NodeSurfaceProvider>
           </main>
           <AssistantDock />
         </div>
