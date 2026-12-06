@@ -4,8 +4,8 @@
  */
 import "../ui-test-dom.js";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { act, createElement } from "react";
@@ -16,7 +16,9 @@ import { useTitleRow, WindowFrameChrome } from "./window-frame";
 type Call = [string, Record<string, unknown> | undefined];
 type TestWindow = Window & { __ENSEMBLE_DESKTOP__?: Record<string, unknown>; __TAURI__?: unknown };
 
-const css = readFileSync(join(fileURLToPath(new URL(".", import.meta.url)), "window-frame.css"), "utf8");
+const here = fileURLToPath(new URL(".", import.meta.url));
+const web = join(here, "../..");
+const css = readFileSync(join(here, "window-frame.css"), "utf8");
 
 // jsdom has no layout: every observed element counts as on screen once it is in the document.
 class FakeResizeObserver {
@@ -150,8 +152,114 @@ test("every layout rule waits for the frameless window", () => {
     for (const selector of rule.split(/,(?![^(]*\))/).map((part) => part.trim())) {
       if (selector.startsWith("html[data-title-bar")) continue;
       // Outside the frame only the frame's own parts are styled; they are drawn only in it.
-      assert.match(selector, /^(:root|\.window-drag-strip|\.titlebar-strip|\.window-controls?\b)/, selector);
+      assert.match(selector, /^(:root|\.window-drag-strip|\.window-band|\.titlebar-strip|\.window-controls?\b)/, selector);
     }
   }
   assert.match(css, /:root \{ --titlebar-h: 44px; --window-controls-w: 0px; \}/);
+});
+
+/*
+ * Every fixed layer that covers the window's top edge, found in the source. A layer whose own controls
+ * reach the top corners carries `data-window-layer` (window-frame.css moves it below the title row and
+ * the frame draws a band there); the rest say why they need not. A new layer fails here until it is listed.
+ */
+const WINDOW_LAYERS: Record<string, string[]> = {
+  "components/files/file-screen.tsx": ["components/files/file-screen.tsx"],
+  "components/files/viewers/present.tsx": ["components/files/viewers/present.tsx"],
+  "components/runs/run-preview.tsx": ["components/runs/run-preview.tsx"],
+  "components/code/run-code.tsx": ["components/code/run-code.tsx"],
+  "components/code/ide-chrome.tsx#code-frame": ["components/code/ide-chrome.tsx", "components/code/ide-theme.tsx"],
+  "components/plots/focus-editor.tsx": ["components/plots/focus-editor.tsx"],
+  "components/pages/page-focus.tsx": ["components/pages/note-page.tsx", "components/task/task-page.tsx"],
+  "components/context/graph.tsx": ["components/context/graph.tsx"],
+  "components/active-place-gate.tsx": ["components/active-place-gate.tsx"],
+  ".diagram-stage.is-focus": ["components/diagrams/editor.tsx"],
+};
+const NOT_LAYERS: Record<string, string> = {
+  "app/(hub)/layout.tsx": "the phone navigation drawer: narrower than any desktop window",
+  "components/code/ide-chrome.tsx#Keyboard shortcuts": "a dialog centred on a backdrop; the window's buttons stay above the backdrop",
+  "components/features/tour.tsx": "a dialog centred on a backdrop",
+  "components/files/files-screen.tsx": "the drop overlay takes no pointer",
+  "components/pages/pages-panel.tsx": "the phone sheet; on a computer the panel is a column (window-frame.css)",
+  "components/plots/plot-dialog.tsx": "a dialog below the top of a backdrop",
+  "components/settings/modal.tsx": "a dialog centred on a backdrop",
+  "components/sharing/people.tsx": "the following outline takes no pointer",
+  "components/shell/command-palette.tsx": "dialogs below the top of a backdrop",
+  "components/shell/quick-capture.tsx": "a dialog below the top of a backdrop",
+  "components/ui.tsx": "the shared dialog, below the top of its backdrop",
+  ".comment-overlay": "a click catcher with nothing in it",
+  ".peek-scrim": "a backdrop",
+  ".ask-launcher": "the assistant's bubble, along the bottom or right edge below the top bar",
+  ".pages-panel[data-sheet]": "the phone sheet",
+  ".cm-sheet-layer": "the context menu's phone sheet",
+  ".desk-drag-ghost": "follows the pointer while dragging a tile",
+  ".desk-resize-outline": "an outline while resizing a tile",
+  ".bdg-layer": "the board's drag layer takes no pointer",
+  ".m-splash": "the opening splash takes no pointer",
+  ".guided-tour": "the tour's card is centred",
+  ".notification-overlay": "the bell's click catcher with its panel below the top bar",
+  ".window-drag-strip": "the frame's own",
+  ".window-band": "the frame's own",
+  ".window-controls": "the frame's own",
+};
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name === "node_modules" || entry.name.startsWith(".next")) return [];
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? sourceFiles(path) : [path];
+  });
+}
+
+function fixedTopLayers(): string[] {
+  const found: string[] = [];
+  const files = [...sourceFiles(join(web, "app")), ...sourceFiles(join(web, "components"))];
+  for (const file of files.filter((name) => /\.tsx?$/.test(name) && !/\.test\./.test(name))) {
+    const name = relative(web, file);
+    const lines = readFileSync(file, "utf8").split("\n");
+    // A file with layers of both kinds names each by a word on its line: `file#word`.
+    const named = [...Object.keys(WINDOW_LAYERS), ...Object.keys(NOT_LAYERS)].filter((key) => key.startsWith(`${name}#`));
+    for (const line of lines.filter((text) => /\bfixed (?:[^"`']*? )?(?:inset-0|inset-y-0|top-0)\b/.test(text))) {
+      found.push(named.find((key) => line.includes(key.slice(name.length + 1))) ?? name);
+    }
+  }
+  for (const file of files.filter((name) => name.endsWith(".css"))) {
+    const text = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const rule of text.split("}")) {
+      const [selector = "", body = ""] = rule.split("{").slice(-2);
+      if (/position:\s*fixed/.test(body) && /(?:^|;)\s*(?:inset|top):\s*0\s*(?:;|$)/m.test(body)) found.push(selector.trim());
+    }
+  }
+  return [...new Set(found)];
+}
+
+test("every fixed layer over the window's top edge is a window layer or says why not", () => {
+  const found = fixedTopLayers();
+  assert.ok(found.length >= 20, "the scan finds the layers");
+  for (const layer of found) assert.ok(layer in WINDOW_LAYERS || layer in NOT_LAYERS, `${layer} covers the top of the window: give it data-window-layer (WINDOW_LAYERS) or say why not (NOT_LAYERS)`);
+  for (const listed of [...Object.keys(WINDOW_LAYERS), ...Object.keys(NOT_LAYERS)]) assert.ok(found.includes(listed), `${listed} is listed but no longer found`);
+  for (const [layer, files] of Object.entries(WINDOW_LAYERS)) {
+    assert.ok(files.some((file) => /data-window-layer/.test(readFileSync(join(web, file), "utf8"))), `${layer} carries data-window-layer`);
+  }
+});
+
+test("a layer that fills the window gets the band that moves it, and starts below it", async () => {
+  reset();
+  desktop({ titleBar: "custom", platform: "linux" });
+  document.documentElement.setAttribute("data-title-bar", "custom");
+  const { host, unmount } = await render(createElement("div", null, createElement(Bar), createElement(WindowFrameChrome)));
+  assert.equal(host.querySelector(".window-band"), null, "the top bar is the title row");
+  const layer = document.createElement("div");
+  layer.setAttribute("data-window-layer", "");
+  await act(async () => { document.body.appendChild(layer); await new Promise((done) => setTimeout(done, 40)); });
+  assert.ok(host.querySelector(".window-band[data-tauri-drag-region]"), "a band over the layer moves the window");
+  await act(async () => { layer.remove(); await new Promise((done) => setTimeout(done, 40)); });
+  assert.equal(host.querySelector(".window-band"), null);
+  await unmount();
+  reset();
+  assert.match(css, /html\[data-title-bar\]:not\(\[data-window-fullscreen\]\) \[data-window-layer\] \{ top: var\(--titlebar-h\); \}/);
+});
+
+test("the Activity panel inside the top bar does not move the window", () => {
+  assert.match(readFileSync(join(web, "components/shell/activity-panel.tsx"), "utf8"), /data-activity-panel data-tauri-drag-region="false"/);
 });

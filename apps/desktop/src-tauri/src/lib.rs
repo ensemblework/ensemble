@@ -54,17 +54,23 @@ const TITLE_BAR: Option<&str> = None;
 const TRAFFIC_LIGHTS: (f64, f64) = (16.0, 20.0);
 
 /// What a page that draws the window's title bar may do: the list `capabilities/default.json`
-/// and `capabilities/updates.json` grant.
-const FRAME_PERMISSIONS: [&str; 8] = [
-    "app-menu",
-    "core:window:allow-start-dragging",
-    "core:window:allow-internal-toggle-maximize",
-    "core:window:allow-minimize",
-    "core:window:allow-toggle-maximize",
-    "core:window:allow-close",
-    "core:window:allow-is-maximized",
-    "core:window:allow-is-fullscreen",
-];
+/// and `capabilities/updates.json` grant, and on Windows and Linux `capabilities/app-menu.json`.
+fn frame_permissions() -> Vec<&'static str> {
+    let mut list = vec![
+        "page-frame",
+        "core:window:allow-start-dragging",
+        "core:window:allow-internal-toggle-maximize",
+        "core:window:allow-minimize",
+        "core:window:allow-toggle-maximize",
+        "core:window:allow-close",
+        "core:window:allow-is-maximized",
+        "core:window:allow-is-fullscreen",
+    ];
+    if cfg!(any(target_os = "windows", target_os = "linux")) {
+        list.push("app-menu");
+    }
+    list
+}
 
 pub struct AppState {
     config_path: PathBuf,
@@ -178,8 +184,12 @@ pub fn run() {
                 // The start page: the first-run choice, or (with an account) loading the account's web app.
                 WebviewUrl::App("index.html".into())
             };
-            if let Ok(site) = parse_site_url(&state.url) {
-                allow_site_frame(app.handle(), &site);
+            // Only a site the person chose (or the build or environment set), never the
+            // fallback address a computer gets when nothing is configured.
+            if state.source != SiteSource::Default {
+                if let Ok(site) = parse_site_url(&state.url) {
+                    allow_site_frame(app.handle(), &site);
+                }
             }
             app.manage(Mutex::new(state));
             let window = build_window(app, start, local.as_ref(), chosen.mode)?;
@@ -215,7 +225,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![shell_state, connect_to, install_update, open_sign_in, open_app, open_local, show_account, open_in_browser, app_menu])
+        .invoke_handler(tauri::generate_handler![shell_state, connect_to, install_update, open_sign_in, open_app, open_local, show_account, open_in_browser, app_menu, page_frame])
         .build(tauri::generate_context!())
         .expect("Ensemble desktop failed to start")
         .run(|app, event| {
@@ -281,7 +291,7 @@ fn allow_site_frame(app: &tauri::AppHandle, site: &Url) {
         .remote(origin.clone())
         .remote(format!("{origin}/*"))
         .window(MAIN_WINDOW);
-    for permission in FRAME_PERMISSIONS {
+    for permission in frame_permissions() {
         capability = capability.permission(permission);
     }
     match app.add_capability(capability) {
@@ -338,7 +348,7 @@ fn initialization_script(local: Option<&(u16, String)>, mode: Mode) -> String {
     }
     parts.push(format!("window.__ENSEMBLE_DESKTOP__=Object.assign({{}},window.__ENSEMBLE_DESKTOP__||{{}},{{version:{},platform:{},arch:{},mode:{},titleBar:{}}});", serde_json::to_string(env!("ENSEMBLE_VERSION")).unwrap(), serde_json::to_string(std::env::consts::OS).unwrap(), serde_json::to_string(std::env::consts::ARCH).unwrap(), serde_json::to_string(&mode).unwrap(), serde_json::to_string(&TITLE_BAR).unwrap()));
     #[cfg(any(target_os = "windows", target_os = "linux"))]
-    parts.push(desktop::menu_keys_script().to_string());
+    parts.push(desktop::frame_script().to_string());
     parts.push(blank_target_script().to_string());
     parts.push(motion_probe_script(motion_report_prefix()));
     parts.join("\n")
@@ -488,7 +498,6 @@ async fn open_app(app: tauri::AppHandle, state: tauri::State<'_, Mutex<AppState>
     if !mode::same_origin(&target, &origin) {
         return Err("That address is not your Ensemble account.".into());
     }
-    allow_site_frame(&app, &origin);
     {
         let mut guard = state.lock().map_err(|error| error.to_string())?;
         guard.mode = Mode::Account;
@@ -503,6 +512,7 @@ async fn open_app(app: tauri::AppHandle, state: tauri::State<'_, Mutex<AppState>
         guard.hold_on_shell = true;
         return Err(failure.message);
     }
+    allow_site_frame(&app, &origin);
     {
         let mut guard = state.lock().map_err(|error| error.to_string())?;
         guard.trust_navigation_until = Some(Instant::now() + Duration::from_secs(3));
@@ -539,17 +549,47 @@ fn open_in_browser(app: tauri::AppHandle, url: String) -> Result<(), String> {
     app.opener().open_url(target.as_str(), None::<&str>).map_err(|error| error.to_string())
 }
 
-/// The app's menu (Ensemble, Edit) as a pop-up at a point in the window, in logical pixels from
-/// its top-left corner. Windows and Linux show no menu bar; the page's menu button calls this.
+/// Windows and Linux show no menu bar: the page's menu button opens the app's menu (Ensemble,
+/// Edit) as a pop-up at a point in the window, in logical pixels from its top-left corner, kept
+/// inside the window. Elsewhere the menu is in the system's menu bar.
 #[tauri::command]
 fn app_menu(window: tauri::WebviewWindow, x: f64, y: f64) -> Result<(), String> {
     if !(x.is_finite() && y.is_finite()) {
         return Err("That is not a point in the window.".into());
     }
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    return popup_app_menu(&window, x, y);
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        let _ = window;
+        return Err("The menu is in the menu bar.".into());
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn popup_app_menu(window: &tauri::WebviewWindow, x: f64, y: f64) -> Result<(), String> {
+    let scale = window.scale_factor().map_err(|error| error.to_string())?;
+    let size = window.inner_size().map_err(|error| error.to_string())?.to_logical::<f64>(scale);
+    let point = tauri::LogicalPosition::new(x.clamp(0.0, size.width.max(0.0)), y.clamp(0.0, size.height.max(0.0)));
     let menu = window.app_handle().menu().ok_or("The menu is not ready.")?;
-    window
-        .popup_menu_at(&menu, tauri::LogicalPosition::new(x.max(0.0), y.max(0.0)))
-        .map_err(|error| error.to_string())
+    window.popup_menu_at(&menu, point).map_err(|error| error.to_string())
+}
+
+/// Whether the page in the window draws its title bar (`__ENSEMBLE_DESKTOP__.titleBar`; the
+/// init script asks every page once it has loaded). On Windows and Linux a page that does not, a
+/// server whose Hub has no frameless support, gets the OS title bar back, so the window can
+/// still be moved and closed; the next page that draws it takes it away again.
+#[tauri::command]
+fn page_frame(window: tauri::WebviewWindow, drawn: bool) -> Result<(), String> {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        if window.is_decorated().map_err(|error| error.to_string())? == drawn {
+            window.set_decorations(!drawn).map_err(|error| error.to_string())?;
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let _ = (window, drawn);
+    Ok(())
 }
 
 #[tauri::command]
@@ -561,7 +601,6 @@ async fn connect_to(
 ) -> Result<(), String> {
     let chosen = url.trim().to_string();
     let parsed = parse_site_url(&chosen)?;
-    allow_site_frame(&app, &parsed);
     if save {
         let path = {
             let guard = state.lock().map_err(|error| error.to_string())?;
@@ -584,6 +623,7 @@ async fn connect_to(
         guard.hold_on_shell = true;
         return Err(failure.message);
     }
+    allow_site_frame(&app, &parsed);
     {
         let mut guard = state.lock().map_err(|error| error.to_string())?;
         guard.trust_navigation_until = Some(Instant::now() + Duration::from_secs(3));

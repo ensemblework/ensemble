@@ -267,6 +267,7 @@ export function FileScreen({ id }: { id: string }) {
         aria-label={full ? file.filename : undefined}
         className={cx("min-h-[420px] flex-1", full && "fixed inset-0 z-[60] flex min-h-0 flex-col overscroll-contain bg-bg outline-none")}
         data-file-full-screen={full ? "true" : undefined}
+        data-window-layer={full ? "" : undefined}
       >
         {full ? (
           <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-3">

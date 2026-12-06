@@ -18,10 +18,10 @@ export function desktopInitScript(apiBase: string, token: string): string {
     .replace(/\u0001/g, "}");
 }
 
-/** Ctrl+R and Ctrl+Q on Windows and Linux, where the window shows no menu bar (desktop.rs), from the Rust source. */
-export function menuKeysScript(): string {
+/** Windows and Linux's frame script (desktop.rs): Ctrl+R and Ctrl+Q without a menu bar, and the page's frame report. From the Rust source. */
+export function frameScript(): string {
   const source = readFileSync(join(repoRoot, "apps/desktop/src-tauri/src/desktop.rs"), "utf8");
-  const body = /pub fn menu_keys_script[\s\S]*?r#"([\s\S]*?)"#/.exec(source)?.[1];
-  if (!body) throw new Error("menu_keys_script not found in desktop.rs");
+  const body = /pub fn frame_script[\s\S]*?r#"([\s\S]*?)"#/.exec(source)?.[1];
+  if (!body) throw new Error("frame_script not found in desktop.rs");
   return body;
 }

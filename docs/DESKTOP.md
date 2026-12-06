@@ -65,7 +65,7 @@ The local database stays on the computer as the runner's.
 ### 1.4 With an account
 
 - The window opens `appUrl` from `mode.json` (`/today`) after the start page checks it can be reached; otherwise it shows the offline page.
-- On the account's pages `window.__ENSEMBLE_DESKTOP__` carries the version, platform, mode and title bar kind, without `apiBase`. Those pages may call `show_account`, `open_in_browser`, `install_update` and `app_menu`, and move, minimise, maximise and close the window (`capabilities/updates.json`, §3.1), nothing else. The launch token stays on the bundled Hub's own origin (§3.1).
+- On the account's pages `window.__ENSEMBLE_DESKTOP__` carries the version, platform, mode and title bar kind, without `apiBase`. Those pages may call `show_account`, `open_in_browser`, `install_update` and `page_frame` (and `app_menu` on Windows and Linux), and move, minimise, maximise and close the window (`capabilities/updates.json`, `app-menu.json`, §3.1), nothing else. The launch token stays on the bundled Hub's own origin (§3.1).
 - Signing in: the login page shows **Continue in your browser**, which opens the start page's sign-in (scope `web` alone once paired). Google, GitHub and Microsoft sign-in do not complete inside an embedded window.
 - Connecting an app (OAuth, or an MCP server's sign-in) opens the same Ensemble page in the system browser, where the connection finishes; the window shows it on return.
 - Pairing follows `ensemble login`: a computer already paired with that server for the same account (by the CLI or an earlier sign-in) keeps its device; another account signing in unpairs it and pairs it for that account. The runtime asks the server whose device it is (`GET /api/devices/self`) and compares it with the `accountId` of the sign-in.
@@ -193,7 +193,7 @@ Paired host ← device token / claims / progress / bounded files → local remot
 | `apps/desktop/src-tauri/src/lib.rs` | Window and its title bar, single-instance lock, site resolution, the first screen by mode, commands |
 | `src/mode.rs` | Reads `mode.json`; the local-only update address |
 | `apps/desktop/ui/` | Start page: first-run choice, browser sign-in, the move to an account, offline |
-| `src/desktop.rs` | Menu (Export diagnostics, Check for updates, Reload, Quit; Edit), its Ctrl+R and Ctrl+Q on Windows and Linux, updater |
+| `src/desktop.rs` | Menu (Export diagnostics, Check for updates, Reload, Quit; Edit), the frame script on Windows and Linux (the menu's Ctrl+R and Ctrl+Q, the page's frame report), updater |
 | `src/site.rs` | Navigation rules, `desktop_init_script` (API rewrite and token) |
 | `src/assets.rs` | The `ensemble` protocol serving the static export |
 | `src/sidecar.rs` | Starting, attaching to and stopping the sidecar |
@@ -223,23 +223,26 @@ The window has no OS title bar: the page's top bar is the title bar, and `initia
 
 | Platform | `titleBar` | Window |
 | --- | --- | --- |
-| macOS | `overlay` | `TitleBarStyle::Overlay` with the title hidden. The traffic lights sit over the page's top-left corner, centred in the 44 px top row, from 16 to about 70 px from the left (`TRAFFIC_LIGHTS`); full screen hides them. The menu stays in the menu bar. |
-| Windows, Linux | `custom` | Undecorated, with the window shadow (and Windows 11's rounded corners); the edges still resize. The window has no menu bar: the page's ⋮ button opens the same menu (`app_menu`), and every page keeps its Ctrl+R (Reload) and Ctrl+Q (Quit) (`menu_keys_script` in `desktop.rs`). |
+| macOS | `overlay` | `TitleBarStyle::Overlay` with the title hidden. The traffic lights sit over the page's top-left corner, centred on the 44 px top row, from 17 to about 69 px from the left (`TRAFFIC_LIGHTS`); full screen hides them. The menu stays in the menu bar. |
+| Windows, Linux | `custom` | Undecorated, with the window shadow (and Windows 11's rounded corners); the edges still resize. The window has no menu bar: the page's ⋮ button opens the same menu as a pop-up (`app_menu`, kept inside the window). `frame_script` in `desktop.rs` keeps the menu's Ctrl+R (Reload) and Ctrl+Q (Quit) on every page, by the key's position on layouts without Latin letters, and asks each page once it has loaded whether it draws the title bar (`page_frame`): a page that does not, from a server whose Hub has no frameless support, gets the OS title bar back until a page that draws it loads. |
 
 The pages draw the rest. The Hub does it only when `titleBar` is set, so in a browser, and in a desktop build that keeps the OS title bar, it looks as it always has (`apps/hub-web/lib/window-frame.ts`, `components/shell/window-frame.tsx` and `.css`):
 
 - A boot script marks `<html>` with `data-title-bar` and `data-title-bar-os` before the first paint.
-- The top row moves the window and double-clicking it maximises (`data-tauri-drag-region="deep"`, so its buttons and links still work): the top bar, a peek's header and the Pages panel's header. A screen with none of them (sign-in, onboarding, an error) gets a 32 px strip along the top that does the same.
+- The top row moves the window and double-clicking it maximises (`data-tauri-drag-region="deep"`, so its buttons and links still work): the top bar, a peek's header and the Pages panel's header. The Activity panel, which opens inside the top bar, is left out (`data-tauri-drag-region="false"`). A screen with none of them (sign-in, onboarding, an error) gets a 32 px strip along the top that does the same.
+- A layer that fills the window (a file or Code in full screen, a run's code in full screen, the run sheet, page focus, the graph and a diagram in full screen, present mode, the plot editor, the active-place gate) carries `data-window-layer`: it starts below the 44 px title row, and the frame draws a band there that moves the window, under the traffic lights or the window's buttons, so none of the layer's own controls sit beneath them. `components/shell/window-frame.test.tsx` lists every fixed layer over the top of the window, so a new one is either marked or says why not. The assistant's floating window stays below the title row.
 - macOS: the sidebar keeps its top 44 px for the traffic lights, the rail widens to 80 px to hold them, and sign-in's brand sits below them.
 - Windows and Linux: ⋮, minimise, maximise or restore, and close sit over the top-right corner, above everything else, so they stay reachable over dialogs; Windows 11's flat buttons with a red close, GNOME's round ones on Linux. The top bar, a full-screen peek's header and a right-hand Pages panel leave them room; a side peek opens under the top bar.
 
 The start page (`apps/desktop/ui/`) draws the same: its header is the title bar, with the traffic lights' room on macOS and the buttons on Windows and Linux.
 
-Capabilities (`src-tauri/capabilities/`): the app's own pages (start page and bundled Hub) may call `shell_state` (which gives the start page the local API's port and token), `connect_to`, `install_update`, `open_sign_in` (an Ensemble `/link` page in the system browser), `open_app` (the signed-in account's site), `open_local`, `show_account` and `app_menu`, open the folder dialog (`dialog:allow-open`) and use notifications.
+Capabilities (`src-tauri/capabilities/`): the app's own pages (start page and bundled Hub) may call `shell_state` (which gives the start page the local API's port and token), `connect_to`, `install_update`, `open_sign_in` (an Ensemble `/link` page in the system browser), `open_app` (the signed-in account's site), `open_local`, `show_account` and `page_frame`, open the folder dialog (`dialog:allow-open`) and use notifications.
 
-The official site `https://app.ensemblework.com` may call only `install_update`, `show_account`, `open_in_browser` (its own pages) and `app_menu`.
+The official site `https://app.ensemblework.com` may call only `install_update`, `show_account`, `open_in_browser` (its own pages) and `page_frame`.
 
-Both may move the window, maximise it on a double-click, minimise, maximise and close it, and read whether it is maximised or full screen (`core:window:allow-start-dragging`, `allow-internal-toggle-maximize`, `allow-minimize`, `allow-toggle-maximize`, `allow-close`, `allow-is-maximized`, `allow-is-fullscreen`); no other window permission. Another site the window opens (`ENSEMBLE_SITE_URL`, a saved server URL, an account on another server) gets these and `app_menu` for its own origin when the app starts or connects to it (`allow_site_frame` in `lib.rs`), so it can draw the title bar too, and nothing else.
+Both may move the window, maximise it on a double-click, minimise, maximise and close it, and read whether it is maximised or full screen (`core:window:allow-start-dragging`, `allow-internal-toggle-maximize`, `allow-minimize`, `allow-toggle-maximize`, `allow-close`, `allow-is-maximized`, `allow-is-fullscreen`); no other window permission. On Windows and Linux both may also call `app_menu` (`capabilities/app-menu.json`); macOS has no use for it.
+
+A site the person set up (`ENSEMBLE_SITE_URL`, a server URL saved on the start page, an account on another server) gets the same list for its own origin, and nothing else, when the app starts with it or once the start page has reached it (`allow_site_frame` in `lib.rs`). The address a computer falls back to when no site is set (`http://localhost:3000`) gets nothing.
 
 #### 3.2 Local API
 

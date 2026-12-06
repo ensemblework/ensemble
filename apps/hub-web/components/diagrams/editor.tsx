@@ -1056,7 +1056,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
             />
           </>
         )}
-        <div ref={stageRef} className={focus ? "diagram-stage is-focus" : "diagram-stage"} data-arranging={arranging || undefined}>
+        <div ref={stageRef} className={focus ? "diagram-stage is-focus" : "diagram-stage"} data-arranging={arranging || undefined} data-window-layer={focus ? "" : undefined}>
           {arranging ? (
             <span className="diagram-arranging" role="status">
               Arranging blocks…

@@ -22,3 +22,8 @@ commands.allow = ["show_account", "open_in_browser"]
 identifier = "app-menu"
 description = "Ensemble's pages may open the app's own menu (Ensemble, Edit) as a pop-up at a point in the window. Windows and Linux show no menu bar."
 commands.allow = ["app_menu"]
+
+[[permission]]
+identifier = "page-frame"
+description = "Ensemble's pages may say whether they draw the window's title bar. On Windows and Linux a page that does not gets the OS title bar back; nothing else changes."
+commands.allow = ["page_frame"]

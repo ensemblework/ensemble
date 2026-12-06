@@ -55,6 +55,29 @@ export function useTitleRow<T extends HTMLElement>() {
   return { ref, "data-tauri-drag-region": frame ? "deep" : undefined } as const;
 }
 
+/** Whether a layer that fills the window (`data-window-layer`, window-frame.css) is open. */
+function useWindowLayer(frame: WindowFrame | null): boolean {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!frame) return;
+    let queued = 0;
+    const read = () => {
+      queued = 0;
+      setOpen(document.querySelector("[data-window-layer]") !== null);
+    };
+    const observer = new MutationObserver(() => {
+      if (!queued) queued = requestAnimationFrame(read);
+    });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-window-layer"] });
+    read();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(queued);
+    };
+  }, [frame]);
+  return open;
+}
+
 /** The empty strip at the top of the sidebar where macOS draws the traffic lights (window-frame.css). */
 export function TitleBarStrip() {
   const frame = useWindowFrame();
@@ -113,17 +136,19 @@ function WindowButtons({ frame, maximized }: { frame: WindowFrame; maximized: bo
 }
 
 /**
- * Mounted once at the root. Windows and Linux: the window's buttons. Every platform: on a screen
- * without a top row (sign-in, the start of onboarding, an error), a strip along the top that moves the window.
+ * Mounted once at the root. Windows and Linux: the window's buttons. Every platform: over a layer that
+ * fills the window, a band that moves it; on a screen without a top row (sign-in, the start of
+ * onboarding, an error), a strip along the top that does the same.
  */
 export function WindowFrameChrome() {
   const frame = useWindowFrame();
   const row = useSyncExternalStore(subscribe, rowShowing, () => false);
+  const layer = useWindowLayer(frame);
   const maximized = useWindowState(frame);
   if (!frame) return null;
   return (
     <>
-      {row ? null : <div className="window-drag-strip" data-tauri-drag-region aria-hidden />}
+      {layer ? <div className="window-band" data-tauri-drag-region aria-hidden /> : row ? null : <div className="window-drag-strip" data-tauri-drag-region aria-hidden />}
       {frame.titleBar === "custom" ? <WindowButtons frame={frame} maximized={maximized} /> : null}
     </>
   );

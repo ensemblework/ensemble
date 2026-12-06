@@ -123,6 +123,7 @@ export function Presenter({
       aria-modal="true"
       aria-label={label}
       tabIndex={-1}
+      data-window-layer=""
       className={cx("fixed inset-0 z-[100] touch-none select-none overflow-hidden bg-black outline-none", !awake && "cursor-none")}
       onPointerMove={wake}
       onPointerDown={onPointerDown}

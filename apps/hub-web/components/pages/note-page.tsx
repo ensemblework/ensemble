@@ -296,6 +296,7 @@ export function NotePage({
       className={focusMode.active ? PAGE_FOCUS_CLASS : inPeek ? "mx-auto w-full max-w-[900px] px-4 pb-24 pt-6 sm:px-8" : "mx-auto w-full max-w-[900px] px-4 pb-24 pt-6 sm:px-16 sm:pt-10"}
       inert={leaving}
       data-page-focus={focusMode.active ? "true" : undefined}
+      data-window-layer={focusMode.active ? "" : undefined}
       data-plain-canvas
     >
       {focusMode.active ? <PageFocusBar status={saveText} error={saveState === "error"} onExit={focusMode.exit} /> : null}

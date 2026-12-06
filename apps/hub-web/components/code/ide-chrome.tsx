@@ -401,7 +401,7 @@ export function PanelHeader({ title, children }: { title: string; children?: Rea
 /** Code's window: the sessions, the tabs and the right panel side by side. Full screen fills the browser's window. */
 export function CodeFrame({ layout, full, sessions, panel, children, testId }: { layout: IdeLayout; full: boolean; sessions: ReactNode; panel: ReactNode; children: ReactNode; testId?: string }) {
   return (
-    <IdeSpace className={cx("code-frame flex min-h-0 min-w-0 flex-col overflow-hidden bg-bg", full ? "fixed inset-0 z-[70]" : "relative h-full")} root>
+    <IdeSpace className={cx("code-frame flex min-h-0 min-w-0 flex-col overflow-hidden bg-bg", full ? "fixed inset-0 z-[70]" : "relative h-full")} root layer={full}>
       <div className="relative flex min-h-0 min-w-0 flex-1" data-testid={testId}>
         {sessions}
         <div className="code-main flex min-w-0 flex-1 flex-col" style={textScale(layout.fontSize)}>
