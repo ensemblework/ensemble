@@ -9,6 +9,17 @@ function keyboardLock(): KeyboardLock | undefined {
 }
 
 /**
+ * Whether the page may ask for the browser's fullscreen. Not in the Ensemble desktop app on Linux:
+ * there WebKitGTK stops the whole app when a page enters it (reproduced with release builds from
+ * before and after the frameless window), so the full-screen layer alone is the mode.
+ */
+export function browserFullscreenAllowed(): boolean {
+  if (typeof window === "undefined") return false;
+  const desktop = (window as Window & { __ENSEMBLE_DESKTOP__?: { platform?: unknown } }).__ENSEMBLE_DESKTOP__;
+  return desktop?.platform !== "linux";
+}
+
+/**
  * Asks for the browser's fullscreen on the whole document. False where it is refused: no
  * Fullscreen API (iPhone Safari), a WebView that turns it off, or no click or key behind the
  * request. The whole document rather than one element, so menus, dialogs and toasts that
@@ -16,7 +27,7 @@ function keyboardLock(): KeyboardLock | undefined {
  */
 export async function requestDocumentFullscreen(): Promise<boolean> {
   const root = document.documentElement;
-  if (typeof root.requestFullscreen !== "function" || document.fullscreenEnabled === false) return false;
+  if (typeof root.requestFullscreen !== "function" || document.fullscreenEnabled === false || !browserFullscreenAllowed()) return false;
   try {
     await root.requestFullscreen({ navigationUI: "hide" });
   } catch {

@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { frameOf, TITLE_BAR_BOOT, windowFrame } from "@/lib/window-frame";
+import { browserFullscreenAllowed, requestDocumentFullscreen } from "@/lib/fullscreen";
 import { useTitleRow, WindowFrameChrome } from "./window-frame";
 
 type Call = [string, Record<string, unknown> | undefined];
@@ -262,4 +263,23 @@ test("a layer that fills the window gets the band that moves it, and starts belo
 
 test("the Activity panel inside the top bar does not move the window", () => {
   assert.match(readFileSync(join(web, "components/shell/activity-panel.tsx"), "utf8"), /data-activity-panel data-tauri-drag-region="false"/);
+});
+
+test("the desktop app on Linux never asks for the browser's full screen, which stops WebKitGTK", async () => {
+  let asked = 0;
+  Object.defineProperty(document.documentElement, "requestFullscreen", { configurable: true, value: async () => { asked += 1; } });
+  Object.defineProperty(document, "fullscreenEnabled", { configurable: true, value: true });
+  try {
+    for (const [info, allowed] of [[null, true], [{ platform: "windows", titleBar: "custom" }, true], [{ platform: "macos" }, true], [{ platform: "linux", titleBar: "custom" }, false], [{ platform: "linux", version: "0.9.3" }, false]] as const) {
+      reset();
+      desktop(info as Record<string, unknown> | null);
+      assert.equal(browserFullscreenAllowed(), allowed, JSON.stringify(info));
+      asked = 0;
+      assert.equal(await requestDocumentFullscreen(), allowed, JSON.stringify(info));
+      assert.equal(asked, allowed ? 1 : 0);
+    }
+  } finally {
+    delete (document.documentElement as { requestFullscreen?: unknown }).requestFullscreen;
+    reset();
+  }
 });

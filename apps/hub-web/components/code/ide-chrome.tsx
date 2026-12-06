@@ -15,6 +15,7 @@ import { usePersistentState } from "@/lib/prefs";
 import { useKeyLabel } from "./quick-open";
 import { desktopExport } from "@/lib/desktop-export";
 import { IdeSpace } from "./ide-theme";
+import { browserFullscreenAllowed } from "@/lib/fullscreen";
 
 export const SIDEBAR_DEFAULT = 300;
 export const SIDEBAR_MIN = 220;
@@ -134,7 +135,7 @@ export function useFullscreen(): [boolean, (on: boolean) => void] {
   }, []);
   const set = useCallback((on: boolean) => {
     setFull(on);
-    if (on && !document.fullscreenElement) void document.documentElement.requestFullscreen?.({ navigationUI: "hide" }).catch(() => undefined);
+    if (on && !document.fullscreenElement && browserFullscreenAllowed()) void document.documentElement.requestFullscreen?.({ navigationUI: "hide" }).catch(() => undefined);
     else if (!on && document.fullscreenElement) void document.exitFullscreen?.().catch(() => undefined);
   }, []);
   return [full, set];
