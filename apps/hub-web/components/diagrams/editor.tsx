@@ -65,6 +65,7 @@ import { FloatMenu, ToolButton, ToolDivider, shortcutLabel } from "./toolbar";
 import { useSpaceAccess } from "@/lib/access";
 import { PagePeople } from "../sharing/page-people";
 import { ShareButton } from "../sharing/share-dialog";
+import { windowFrame } from "@/lib/window-frame";
 
 const DiagramCode = dynamic(() => import("./diagram-code").then((mod) => mod.DiagramCode), {
   ssr: false,
@@ -579,7 +580,9 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     setFocus(true);
     const stage = stageRef.current;
     const request = stage?.requestFullscreen?.bind(stage);
-    if (!request) return;
+    // The desktop app's frameless window: the stage stays a window layer below the title row
+    // (components/shell/window-frame.css), not the browser's full screen over the window's buttons.
+    if (!request || windowFrame()) return;
     try {
       await request();
     } catch {

@@ -50,7 +50,7 @@ The editor (`components/diagrams/editor.tsx`, styles in `diagrams.css`) keeps Ba
 - **Opening a diagram whose blocks have no stored position** (written as text, or a block an agent added): only those blocks are placed (`placeMissing` in `layout.ts`), each where layout would put it next to a block it is joined to, then into the nearest clear spot; every saved position stays. A diagram with no positions at all is laid out from scratch. The canvas shows "Arranging blocks…" until that is done (at most 6 seconds), then fades in fitted. The positions are saved with the next edit.
 - **Zoom** (bottom left; centred with the dock on a narrow canvas): out, the zoom level (click for 100%), in, fit, and *Snap to grid* (`ZoomPill` in `canvas.tsx`). Snap to grid is kept per browser (`components/diagrams/grid.ts`): with it on, a dragged block or selection lands on the 18 px dot grid where no other block's edge is in reach, a resized one takes grid sizes, and an arrow key moves to the next grid line.
 - **The format bar** (top centre) while something is selected.
-- **Canvas only** puts the canvas in the browser's full screen with the title and save state at the top left and Export and Exit at the top right.
+- **Canvas only** puts the canvas in the browser's full screen with the title and save state at the top left and Export and Exit at the top right. In the desktop app's window, which draws its own title bar, the canvas fills the window below it instead ([DESKTOP §3.1](DESKTOP.md#31-shell-and-webview)).
 
 Every tool is a 32 px button (40 px on touch screens) with a tooltip that names it and its shortcut (`components/diagrams/toolbar.tsx`). Menus on the canvas are drawn inside it, so they still show in full screen; ↑ and ↓ move through them and Esc closes them.
 
