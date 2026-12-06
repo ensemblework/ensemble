@@ -45,12 +45,13 @@ const TITLE_BAR: Option<&str> = Some("custom");
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 const TITLE_BAR: Option<&str> = None;
 
-/// Where the traffic lights sit: centred in the page's 44px top bar. The runtime grows the
-/// title bar container to the button height plus `y` and leaves the buttons at its foot, so
-/// their centre lands about 2pt above `y`. The Hub (`components/shell/window-frame.css`) and
+/// Where the traffic lights sit: centred on the page's 44px top bar (above its 1px bottom
+/// border). The runtime grows the title bar container to the button height plus `y` and leaves
+/// the buttons at its foot, so their centre lands 1.5pt below `y` (measured on macOS 15 and 26),
+/// and they run from 17 to about 69pt across. The Hub (`components/shell/window-frame.css`) and
 /// the start page (`ui/app.css`) leave 80px free on the left for them.
 #[cfg(target_os = "macos")]
-const TRAFFIC_LIGHTS: (f64, f64) = (16.0, 24.0);
+const TRAFFIC_LIGHTS: (f64, f64) = (16.0, 20.0);
 
 /// What a page that draws the window's title bar may do: the list `capabilities/default.json`
 /// and `capabilities/updates.json` grant.
