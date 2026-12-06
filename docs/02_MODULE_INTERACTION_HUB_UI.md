@@ -73,7 +73,7 @@ Ctrl/Cmd+B, I, E and Shift+X wrap the selection in bold, italic, code and strike
 
 ### Open and collapse the sidebar
 
-`app/(hub)` holds the signed-in routes. `components/shell` provides the rail, phone navigation, space switcher, Pages browser, search and floating assistant. The top bar's sidebar button switches the sidebar between full and rail (on a phone it opens the navigation drawer).
+`app/(hub)` holds the signed-in routes. `components/shell` provides the rail, phone navigation, space switcher, Pages browser, search and floating assistant. The top bar's sidebar button switches the sidebar between full and rail (on a phone it opens the navigation drawer). In the desktop app's window the top bar is also the window's title bar: it moves the window, and on Windows and Linux the window's buttons sit at its right end ([DESKTOP §3.1](DESKTOP.md#31-shell-and-webview), `components/shell/window-frame.tsx`).
 
 The app bar names the current section at desktop and phone widths. Collection screens open on their controls or content. Files groups search, grid/list, import and upload together, and Needs me opens on the review queue. Each collection also has a screen-reader heading in the main content.
 

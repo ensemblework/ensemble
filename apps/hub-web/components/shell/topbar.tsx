@@ -23,6 +23,7 @@ import { useDesktopParam } from "@/lib/desktop-param";
 import { PageCrumbs, type Crumb } from "../pages/page-crumbs";
 import { BoardLocation, NodesLocation, NoteLocation, TaskLocation } from "./detail-location";
 import { useNodesTitle } from "@/lib/node-title";
+import { useTitleRow } from "./window-frame";
 
 const SECTION_TITLES: Record<string, string> = {
   today: "Today",
@@ -125,6 +126,7 @@ export function TopBar({ onToggleSidebar, drawerOpen = false }: { onToggleSideba
   const { undo, redo } = useUndoRedo();
   const mod = useModKey();
   const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell });
+  const titleRow = useTitleRow<HTMLElement>();
   const canUndo = shell.data?.canUndo === true;
   const canRedo = shell.data?.canRedo === true;
   const undoKeys = mod === "⌘" ? "⌘Z" : "Ctrl+Z";
@@ -182,7 +184,7 @@ export function TopBar({ onToggleSidebar, drawerOpen = false }: { onToggleSideba
   }, [undo, redo]);
 
   return (
-    <header className={cx("topbar relative grid h-11 shrink-0 items-center gap-1.5 border-b border-line px-2 sm:gap-3 sm:px-3", webShelf ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-[minmax(0,1fr)_minmax(0,30%)_minmax(max-content,1fr)] max-md:grid-cols-[minmax(0,1fr)_auto_auto]")}>
+    <header {...titleRow} className={cx("topbar relative grid h-11 shrink-0 items-center gap-1.5 border-b border-line px-2 sm:gap-3 sm:px-3", webShelf ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-[minmax(0,1fr)_minmax(0,30%)_minmax(max-content,1fr)] max-md:grid-cols-[minmax(0,1fr)_auto_auto]")}>
       <div className="topbar-location flex min-w-0 items-center gap-2" data-detail={location ? "" : undefined}>
         <button type="button" className="topbar-sidebar-toggle icon-btn" onClick={onToggleSidebar} aria-label="Toggle sidebar" aria-expanded={sidebarExpanded}>
           <Menu size={16} />

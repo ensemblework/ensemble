@@ -18,6 +18,41 @@ function invoke(command, args) {
   return call(command, args);
 }
 
+// ── The title bar: the window has no OS one (index.html marks <html>) ─────────
+
+function setUpTitleBar() {
+  const root = document.documentElement;
+  const kind = root.getAttribute("data-title-bar");
+  if (!kind) return;
+  const windowCommand = (command) => invoke("plugin:window|" + command);
+  const controls = document.querySelector(".ub-window");
+  const maximize = controls.querySelector('[data-control="maximize"]');
+  const readState = () => {
+    if (kind === "custom") {
+      windowCommand("is_maximized").then((maximized) => {
+        controls.toggleAttribute("data-maximized", maximized === true);
+        maximize.setAttribute("aria-label", maximized ? "Restore" : "Maximize");
+        maximize.title = maximized ? "Restore" : "Maximize";
+      }).catch(() => undefined);
+    } else {
+      // Full screen hides the traffic lights, and the room kept for them goes too.
+      windowCommand("is_fullscreen").then((full) => root.toggleAttribute("data-window-fullscreen", full === true)).catch(() => undefined);
+    }
+  };
+  readState();
+  window.addEventListener("resize", readState);
+  if (kind !== "custom") return;
+  controls.querySelector('[data-control="menu"]').addEventListener("click", (event) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    invoke("app_menu", { x: Math.round(box.left), y: Math.round(box.bottom) }).catch(() => undefined);
+  });
+  controls.querySelector('[data-control="minimize"]').addEventListener("click", () => windowCommand("minimize").catch(() => undefined));
+  maximize.addEventListener("click", () => windowCommand("toggle_maximize").catch(() => undefined));
+  controls.querySelector('[data-control="close"]').addEventListener("click", () => windowCommand("close").catch(() => undefined));
+}
+
+setUpTitleBar();
+
 function messageOf(error) {
   if (typeof error === "string") return error;
   if (error && typeof error.message === "string") return error.message;

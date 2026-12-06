@@ -56,6 +56,7 @@ import { NodeStack, nodeStackHint } from "@/components/nodes/node-stack";
 import { useNodesTab } from "@/components/nodes/node-shelf";
 import { NODES_PATH, isNodesPath } from "@/lib/node-bridge";
 import { ShelfPin, ShelfTools, type ShelfTool } from "./shelf-tools";
+import { TitleBarStrip } from "./window-frame";
 
 /** The tabs that can be dragged into another order (lib/sidebar-order.ts keeps it). */
 const TABS: Record<string, { label: string; icon: typeof CirclePlay }> = {
@@ -362,7 +363,7 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
     const toggle = (href: string) => setPins(pins.includes(href) ? pins.filter(key => key !== href) : [...pins, href]);
     return <aside className={cx("app-sidebar shelf-sidebar bg-sidebar", mobile && "sidebar-mobile")} onPointerEnter={reveal} onPointerLeave={hide} onFocusCapture={reveal}
       onBlurCapture={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hide(); }} onContextMenu={e => openContextMenu(e, () => sidebarMenu({ client, navigate: router.push, toast }))}>
-      {!mobile && <SidebarResize />}
+      {!mobile && <><TitleBarStrip /><SidebarResize /></>}
       <HomeLogoLink size={24} railSize={24} className="sidebar-brand shelf-brand" />
       <div className="shelf-scroll">
       <nav className="shelf-primary" aria-label="Primary">
@@ -386,7 +387,7 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
   let firstGroup = true;
   return (
     <aside onContextMenu={(event) => openContextMenu(event, () => sidebarMenu({ client, navigate: router.push, toast }))} className={cx("app-sidebar flex h-full shrink-0 flex-col border-r border-line bg-sidebar/90", mobile && "sidebar-mobile")} onPointerEnter={reveal} onPointerLeave={hide} onFocusCapture={reveal} onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) hide(); }}>
-      {mobile ? null : <SidebarResize />}
+      {mobile ? null : <><TitleBarStrip /><SidebarResize /></>}
       <HomeLogoLink size={24} railSize={24} className="sidebar-brand mx-2 mt-3 flex min-h-10 items-center gap-2 rounded-lg px-2 font-semibold" />
       <div className="px-2 pb-2 pt-3">
         <SpaceSwitcher />

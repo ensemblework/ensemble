@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "shell",
-  "description": "The app's own pages: the start page and the bundled Hub. The hosted Ensemble origin is not listed here, so it cannot call these commands or use shell, filesystem, or opener APIs. The bundled page may open the system folder picker; it returns a path the person chose, and hub-api still validates it.",
+  "description": "The app's own pages: the start page and the bundled Hub. The hosted Ensemble origin is not listed here, so it cannot call these commands or use shell, filesystem, or opener APIs. The bundled page may open the system folder picker; it returns a path the person chose, and hub-api still validates it. The window has no OS title bar, so the pages move, minimise, maximise and close it and open the app's menu.",
   "windows": [
     "main"
   ],
@@ -10,6 +10,14 @@
     "dialog:allow-open",
     "notification:default",
     "release-commands",
-    "account-commands"
+    "account-commands",
+    "app-menu",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-is-maximized",
+    "core:window:allow-is-fullscreen"
   ]
 }

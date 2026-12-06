@@ -100,6 +100,15 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Windows and Linux show no menu bar (the page's top bar is the title bar), and a
+/// hidden GTK menu bar no longer answers its shortcuts. Every page keeps the
+/// Ensemble menu's two: Ctrl+R reloads (on the start page it connects again, as
+/// the menu does) and Ctrl+Q closes the window, which quits.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub fn menu_keys_script() -> &'static str {
+    r#"(function(){if(window.__ensembleMenuKeys)return;window.__ensembleMenuKeys=true;document.addEventListener("keydown",function(e){if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||e.repeat)return;var k=String(e.key||"").toLowerCase();if(k!=="r"&&k!=="q")return;e.preventDefault();if(k==="q"){var t=window.__TAURI__&&window.__TAURI__.core;if(t)t.invoke("plugin:window|close").catch(function(){});return;}var shell=location.protocol==="tauri:"||location.hostname==="tauri.localhost";var connect=shell&&document.getElementById("connect");if(connect)connect.click();else location.reload();},true);})();"#
+}
+
 /// Edit → Cut on Linux.
 ///
 /// muda 0.20 (the version Tauri 2.12 pins) runs the predefined Cut item by sending

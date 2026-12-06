@@ -65,7 +65,7 @@ The local database stays on the computer as the runner's.
 ### 1.4 With an account
 
 - The window opens `appUrl` from `mode.json` (`/today`) after the start page checks it can be reached; otherwise it shows the offline page.
-- On the account's pages `window.__ENSEMBLE_DESKTOP__` carries the version, platform and mode, without `apiBase`. Those pages may call `show_account`, `open_in_browser` and `install_update` (`capabilities/updates.json`), nothing else. The launch token stays on the bundled Hub's own origin (§3.1).
+- On the account's pages `window.__ENSEMBLE_DESKTOP__` carries the version, platform, mode and title bar kind, without `apiBase`. Those pages may call `show_account`, `open_in_browser`, `install_update` and `app_menu`, and move, minimise, maximise and close the window (`capabilities/updates.json`, §3.1), nothing else. The launch token stays on the bundled Hub's own origin (§3.1).
 - Signing in: the login page shows **Continue in your browser**, which opens the start page's sign-in (scope `web` alone once paired). Google, GitHub and Microsoft sign-in do not complete inside an embedded window.
 - Connecting an app (OAuth, or an MCP server's sign-in) opens the same Ensemble page in the system browser, where the connection finishes; the window shows it on return.
 - Pairing follows `ensemble login`: a computer already paired with that server for the same account (by the CLI or an earlier sign-in) keeps its device; another account signing in unpairs it and pairs it for that account. The runtime asks the server whose device it is (`GET /api/devices/self`) and compares it with the `accountId` of the sign-in.
@@ -190,10 +190,10 @@ Paired host ← device token / claims / progress / bounded files → local remot
 
 | Path | Owns |
 | --- | --- |
-| `apps/desktop/src-tauri/src/lib.rs` | Window, single-instance lock, site resolution, the first screen by mode, commands |
+| `apps/desktop/src-tauri/src/lib.rs` | Window and its title bar, single-instance lock, site resolution, the first screen by mode, commands |
 | `src/mode.rs` | Reads `mode.json`; the local-only update address |
 | `apps/desktop/ui/` | Start page: first-run choice, browser sign-in, the move to an account, offline |
-| `src/desktop.rs` | Menu (Export diagnostics, Check for updates, Reload, Quit; Edit), updater |
+| `src/desktop.rs` | Menu (Export diagnostics, Check for updates, Reload, Quit; Edit), its Ctrl+R and Ctrl+Q on Windows and Linux, updater |
 | `src/site.rs` | Navigation rules, `desktop_init_script` (API rewrite and token) |
 | `src/assets.rs` | The `ensemble` protocol serving the static export |
 | `src/sidecar.rs` | Starting, attaching to and stopping the sidecar |
@@ -219,9 +219,27 @@ Links go through Next's router, so pages switch in place. Each dynamic route (`/
 
 The page reads the real id from the address (`useDesktopParam` in `apps/hub-web/lib/desktop-param.ts`) and is keyed by it.
 
-Capabilities (`src-tauri/capabilities/`): the app's own pages (start page and bundled Hub) may call `shell_state` (which gives the start page the local API's port and token), `connect_to`, `install_update`, `open_sign_in` (an Ensemble `/link` page in the system browser), `open_app` (the signed-in account's site), `open_local` and `show_account`, open the folder dialog (`dialog:allow-open`) and use notifications.
+The window has no OS title bar: the page's top bar is the title bar, and `initialization_script` (`lib.rs`) tells every page how in `__ENSEMBLE_DESKTOP__.titleBar`.
 
-The official site `https://app.ensemblework.com` may call only `install_update`, `show_account` and `open_in_browser` (its own pages).
+| Platform | `titleBar` | Window |
+| --- | --- | --- |
+| macOS | `overlay` | `TitleBarStyle::Overlay` with the title hidden. The traffic lights sit over the page's top-left corner, centred in the 44 px top row, from 16 to about 70 px from the left (`TRAFFIC_LIGHTS`); full screen hides them. The menu stays in the menu bar. |
+| Windows, Linux | `custom` | Undecorated, with the window shadow (and Windows 11's rounded corners); the edges still resize. The menu bar is hidden: the page's ⋮ button opens the same menu (`app_menu`), and every page keeps its Ctrl+R (Reload) and Ctrl+Q (Quit) (`menu_keys_script` in `desktop.rs`). |
+
+The pages draw the rest. The Hub does it only when `titleBar` is set, so in a browser, and in a desktop build that keeps the OS title bar, it looks as it always has (`apps/hub-web/lib/window-frame.ts`, `components/shell/window-frame.tsx` and `.css`):
+
+- A boot script marks `<html>` with `data-title-bar` and `data-title-bar-os` before the first paint.
+- The top row moves the window and double-clicking it maximises (`data-tauri-drag-region="deep"`, so its buttons and links still work): the top bar, a peek's header and the Pages panel's header. A screen with none of them (sign-in, onboarding, an error) gets a 32 px strip along the top that does the same.
+- macOS: the sidebar keeps its top 44 px for the traffic lights, the rail widens to 80 px to hold them, and sign-in's brand sits below them.
+- Windows and Linux: ⋮, minimise, maximise or restore, and close sit over the top-right corner, above everything else, so they stay reachable over dialogs; Windows 11's flat buttons with a red close, GNOME's round ones on Linux. The top bar, a full-screen peek's header and a right-hand Pages panel leave them room; a side peek opens under the top bar.
+
+The start page (`apps/desktop/ui/`) draws the same: its header is the title bar, with the traffic lights' room on macOS and the buttons on Windows and Linux.
+
+Capabilities (`src-tauri/capabilities/`): the app's own pages (start page and bundled Hub) may call `shell_state` (which gives the start page the local API's port and token), `connect_to`, `install_update`, `open_sign_in` (an Ensemble `/link` page in the system browser), `open_app` (the signed-in account's site), `open_local`, `show_account` and `app_menu`, open the folder dialog (`dialog:allow-open`) and use notifications.
+
+The official site `https://app.ensemblework.com` may call only `install_update`, `show_account`, `open_in_browser` (its own pages) and `app_menu`.
+
+Both may move the window, maximise it on a double-click, minimise, maximise and close it, and read whether it is maximised or full screen (`core:window:allow-start-dragging`, `allow-internal-toggle-maximize`, `allow-minimize`, `allow-toggle-maximize`, `allow-close`, `allow-is-maximized`, `allow-is-fullscreen`); no other window permission.
 
 #### 3.2 Local API
 
@@ -271,7 +289,7 @@ Code folders use the Tauri dialog plugin (`core.invoke("plugin:dialog|open", { o
 
 The sidecar receives `ENSEMBLE_INSTALL_PATH`, the installed executable. If that file stays missing for 10 minutes while the runtime survives, the next remote heartbeat stops remote tasks and assistant turns, revokes the device when reachable and forgets the pairing. An update that replaces the file within that time keeps the pairing.
 
-The Ensemble menu's **Export diagnostics** writes a redacted report to `diagnostics/ensemble-diagnostics-<time>.txt` in the data folder.
+The Ensemble menu's **Export diagnostics** (on Windows and Linux under the title bar's ⋮ button) writes a redacted report to `diagnostics/ensemble-diagnostics-<time>.txt` in the data folder.
 
 ### 2. Run it
 

@@ -34,6 +34,24 @@ use site::{
 const MAIN_WINDOW: &str = "main";
 const COMPILED_SITE_URL: Option<&str> = option_env!("ENSEMBLE_SITE_URL");
 
+/// The window has no OS title bar: the page's own top bar is the title bar
+/// (`__ENSEMBLE_DESKTOP__.titleBar`). "overlay": macOS keeps its traffic lights,
+/// drawn over the page's top-left corner. "custom": Windows and Linux, where the
+/// page draws the minimise, maximise and close buttons.
+#[cfg(target_os = "macos")]
+const TITLE_BAR: Option<&str> = Some("overlay");
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+const TITLE_BAR: Option<&str> = Some("custom");
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+const TITLE_BAR: Option<&str> = None;
+
+/// Where the traffic lights sit: centred in the page's 44px top bar. The runtime grows the
+/// title bar container to the button height plus `y` and leaves the buttons at its foot, so
+/// their centre lands about 2pt above `y`. The Hub (`components/shell/window-frame.css`) and
+/// the start page (`ui/app.css`) leave 80px free on the left for them.
+#[cfg(target_os = "macos")]
+const TRAFFIC_LIGHTS: (f64, f64) = (16.0, 24.0);
+
 pub struct AppState {
     config_path: PathBuf,
     motion_path: PathBuf,
@@ -158,6 +176,10 @@ pub fn run() {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             {
                 desktop::install_menu(app)?;
+                // The page's top bar is the title bar, so there is no menu bar under it: the
+                // menu opens from the top bar's menu button (`app_menu`).
+                #[cfg(any(target_os = "windows", target_os = "linux"))]
+                let _ = window.hide_menu();
                 let maximize = desktop::restore(&window);
                 window.show()?;
                 if maximize {
@@ -175,7 +197,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![shell_state, connect_to, install_update, open_sign_in, open_app, open_local, show_account, open_in_browser])
+        .invoke_handler(tauri::generate_handler![shell_state, connect_to, install_update, open_sign_in, open_app, open_local, show_account, open_in_browser, app_menu])
         .build(tauri::generate_context!())
         .expect("Ensemble desktop failed to start")
         .run(|app, event| {
@@ -246,6 +268,15 @@ fn build_window(
         .background_color(tauri::window::Color(0x14, 0x12, 0x10, 0xff))
         .icon(tauri::include_image!("icons/128x128.png"))
         .map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(TRAFFIC_LIGHTS.0, TRAFFIC_LIGHTS.1));
+    // Undecorated windows still resize from their edges; the shadow keeps the
+    // window's outline (and Windows 11's rounded corners).
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let builder = builder.decorations(false).shadow(true);
     builder
         .initialization_script(initialization_script(local, mode))
         .on_navigation(move |url| on_navigation(&navigation, url))
@@ -260,7 +291,9 @@ fn initialization_script(local: Option<&(u16, String)>, mode: Mode) -> String {
     if let Some((port, token)) = local {
         parts.push(desktop_init_script(&format!("http://127.0.0.1:{port}"), token));
     }
-    parts.push(format!("window.__ENSEMBLE_DESKTOP__=Object.assign({{}},window.__ENSEMBLE_DESKTOP__||{{}},{{version:{},platform:{},arch:{},mode:{}}});", serde_json::to_string(env!("ENSEMBLE_VERSION")).unwrap(), serde_json::to_string(std::env::consts::OS).unwrap(), serde_json::to_string(std::env::consts::ARCH).unwrap(), serde_json::to_string(&mode).unwrap()));
+    parts.push(format!("window.__ENSEMBLE_DESKTOP__=Object.assign({{}},window.__ENSEMBLE_DESKTOP__||{{}},{{version:{},platform:{},arch:{},mode:{},titleBar:{}}});", serde_json::to_string(env!("ENSEMBLE_VERSION")).unwrap(), serde_json::to_string(std::env::consts::OS).unwrap(), serde_json::to_string(std::env::consts::ARCH).unwrap(), serde_json::to_string(&mode).unwrap(), serde_json::to_string(&TITLE_BAR).unwrap()));
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    parts.push(desktop::menu_keys_script().to_string());
     parts.push(blank_target_script().to_string());
     parts.push(motion_probe_script(motion_report_prefix()));
     parts.join("\n")
@@ -458,6 +491,19 @@ fn open_in_browser(app: tauri::AppHandle, url: String) -> Result<(), String> {
         return Err("Only your Ensemble account's pages open in the browser from here.".into());
     }
     app.opener().open_url(target.as_str(), None::<&str>).map_err(|error| error.to_string())
+}
+
+/// The app's menu (Ensemble, Edit) as a pop-up at a point in the window, in logical pixels from
+/// its top-left corner. Windows and Linux show no menu bar; the page's menu button calls this.
+#[tauri::command]
+fn app_menu(window: tauri::WebviewWindow, x: f64, y: f64) -> Result<(), String> {
+    if !(x.is_finite() && y.is_finite()) {
+        return Err("That is not a point in the window.".into());
+    }
+    let menu = window.app_handle().menu().ok_or("The menu is not ready.")?;
+    window
+        .popup_menu_at(&menu, tauri::LogicalPosition::new(x.max(0.0), y.max(0.0)))
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

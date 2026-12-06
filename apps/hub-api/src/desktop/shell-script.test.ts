@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
-import { desktopInitScript } from "./shell-script.js";
+import { desktopInitScript, menuKeysScript } from "./shell-script.js";
 
 const API = "http://127.0.0.1:51234";
 const TOKEN = "launch-token";
@@ -125,4 +125,46 @@ test("with no sidecar, every fetch goes through as the caller wrote it", async (
   await fetch("/api/tasks");
   assert.equal(calls[0]!.input, route);
   assert.equal(calls[1]!.input, "/api/tasks");
+});
+
+function keys(page: string, connect = false) {
+  const listeners: Array<(event: Record<string, unknown>) => void> = [];
+  const calls: string[] = [];
+  const window: Record<string, unknown> = { __TAURI__: { core: { invoke: (command: string) => { calls.push(command); return Promise.resolve(); } } } };
+  const location = Object.assign(new URL(page), { reload: () => calls.push("reload") });
+  const document = {
+    addEventListener: (type: string, listener: (event: Record<string, unknown>) => void) => { if (type === "keydown") listeners.push(listener); },
+    getElementById: (id: string) => (connect && id === "connect" ? { click: () => calls.push("connect") } : null),
+  };
+  const context = vm.createContext({ window, document, location, String });
+  vm.runInContext(menuKeysScript(), context);
+  vm.runInContext(menuKeysScript(), context);
+  const press = (key: string, mods: Record<string, boolean> = { ctrlKey: true }) => {
+    let prevented = false;
+    for (const listener of listeners) listener({ key, ...mods, preventDefault: () => { prevented = true; } });
+    return prevented;
+  };
+  return { calls, press, listeners };
+}
+
+test("without a menu bar, Ctrl+R reloads and Ctrl+Q closes the window, once each", () => {
+  const hub = keys("https://app.ensemblework.com/today");
+  assert.equal(hub.listeners.length, 1, "a second run of the script adds nothing");
+  assert.equal(hub.press("r"), true);
+  assert.equal(hub.press("Q"), true);
+  assert.deepEqual(hub.calls, ["reload", "plugin:window|close"]);
+  // Other keys and other modifiers are the page's own.
+  assert.equal(hub.press("r", { ctrlKey: true, shiftKey: true }), false);
+  assert.equal(hub.press("r", { metaKey: true }), false);
+  assert.equal(hub.press("z"), false);
+  assert.equal(hub.press("r", { ctrlKey: true, repeat: true }), false);
+  assert.deepEqual(hub.calls, ["reload", "plugin:window|close"]);
+});
+
+test("on the start page Ctrl+R connects again, as the menu's Reload does", () => {
+  for (const page of ["tauri://localhost/index.html", "http://tauri.localhost/index.html"]) {
+    const start = keys(page, true);
+    start.press("r");
+    assert.deepEqual(start.calls, ["connect"], page);
+  }
 });

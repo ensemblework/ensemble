@@ -116,3 +116,32 @@
 .ub-progress span { display: block; height: 100%; width: 35%; background: var(--brand-agent); border-radius: 4px; animation: ub-slide 1.6s var(--m-ease-loop) infinite; }
 @keyframes ub-slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 @media (prefers-reduced-motion: reduce) { .ub-progress span { animation: none; width: 100%; opacity: .5; } }
+
+/* The window has no OS title bar (index.html, app.js): the header is the title bar. macOS draws its
+   traffic lights over its left end (src-tauri/src/lib.rs TRAFFIC_LIGHTS: 16px to about 70px from the
+   left, centred 22px down); Windows and Linux get the window's buttons at its right end. */
+.ub-window { display: none; }
+html[data-title-bar] .ub-top { height: 44px; padding: 0 0 0 16px; }
+html[data-title-bar="overlay"]:not([data-window-fullscreen]) .ub-top { padding-left: 80px; }
+html[data-title-bar] .ub-brand { gap: 8px; font-size: 13px; }
+html[data-title-bar] .ub-brand img { width: 20px; height: 20px; }
+html[data-title-bar="custom"] .ub-window { display: flex; align-self: stretch; color: var(--ink); }
+.ub-window-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; padding: 0; border: 0; background: transparent; color: inherit; cursor: default; }
+.ub-window-btn svg { display: block; overflow: visible; }
+.ub-window-btn .ub-glyph-restore, .ub-window[data-maximized] .ub-glyph-maximize { display: none; }
+.ub-window[data-maximized] .ub-glyph-restore { display: block; }
+/* Windows 11: flat buttons the bar's full height; Close turns red. */
+html[data-title-bar-os="windows"] .ub-window-btn { width: 46px; height: 100%; transition: background-color 80ms linear, color 80ms linear; }
+html[data-title-bar-os="windows"] .ub-window-btn:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+html[data-title-bar-os="windows"] .ub-window-btn:active { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+html[data-title-bar-os="windows"] .ub-window-btn[data-control="close"]:hover { background: #c42b1c; color: #fff; }
+html[data-title-bar-os="windows"] .ub-window-btn[data-control="close"]:active { background: color-mix(in srgb, #c42b1c 90%, transparent); color: rgb(255 255 255 / .8); }
+/* Linux (GNOME): round buttons on a soft disc, the menu a plain button beside them. */
+html[data-title-bar-os="linux"] .ub-window { align-items: center; gap: 10px; padding: 0 12px 0 4px; }
+html[data-title-bar-os="linux"] .ub-window-btn { width: 24px; height: 24px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 10%, transparent); transition: background-color 120ms ease; }
+html[data-title-bar-os="linux"] .ub-window-btn:hover { background: color-mix(in srgb, var(--ink) 16%, transparent); }
+html[data-title-bar-os="linux"] .ub-window-btn:active { background: color-mix(in srgb, var(--ink) 24%, transparent); }
+html[data-title-bar-os="linux"] .ub-window-btn svg { width: 8px; height: 8px; stroke-width: 1.4px; }
+html[data-title-bar-os="linux"] .ub-window-btn[data-control="menu"] { width: 32px; height: 32px; margin-right: 4px; border-radius: 8px; background: transparent; }
+html[data-title-bar-os="linux"] .ub-window-btn[data-control="menu"]:hover { background: var(--line); }
+html[data-title-bar-os="linux"] .ub-window-btn[data-control="menu"] svg { width: 10px; height: 10px; }

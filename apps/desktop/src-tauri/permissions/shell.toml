@@ -17,3 +17,8 @@ commands.allow = ["open_sign_in", "open_app", "open_local", "show_account"]
 identifier = "account-screen"
 description = "The official web app may show the app's own browser sign-in screen, and open one of the account's own pages in the system browser (a connected app's sign-in finishes there)."
 commands.allow = ["show_account", "open_in_browser"]
+
+[[permission]]
+identifier = "app-menu"
+description = "Ensemble's pages may open the app's own menu (Ensemble, Edit) as a pop-up at a point in the window. Windows and Linux show no menu bar."
+commands.allow = ["app_menu"]
