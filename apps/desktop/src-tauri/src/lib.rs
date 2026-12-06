@@ -193,9 +193,10 @@ pub fn run() {
             {
                 desktop::install_menu(app)?;
                 // The page's top bar is the title bar, so there is no menu bar under it: the
-                // menu opens from the top bar's menu button (`app_menu`).
+                // menu opens from the top bar's menu button (`app_menu`). Removed, not hidden:
+                // GTK shows a hidden menu bar again each time the window is shown.
                 #[cfg(any(target_os = "windows", target_os = "linux"))]
-                let _ = window.hide_menu();
+                let _ = window.remove_menu();
                 let maximize = desktop::restore(&window);
                 window.show()?;
                 if maximize {

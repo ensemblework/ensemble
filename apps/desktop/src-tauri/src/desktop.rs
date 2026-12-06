@@ -100,8 +100,8 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Windows and Linux show no menu bar (the page's top bar is the title bar), and a
-/// hidden GTK menu bar no longer answers its shortcuts. Every page keeps the
+/// Windows and Linux show no menu bar (the page's top bar is the title bar), so its
+/// shortcuts have nothing to answer them. Every page keeps the
 /// Ensemble menu's two: Ctrl+R reloads (on the start page it connects again, as
 /// the menu does) and Ctrl+Q closes the window, which quits.
 #[cfg(any(target_os = "windows", target_os = "linux"))]

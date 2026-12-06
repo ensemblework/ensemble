@@ -224,7 +224,7 @@ The window has no OS title bar: the page's top bar is the title bar, and `initia
 | Platform | `titleBar` | Window |
 | --- | --- | --- |
 | macOS | `overlay` | `TitleBarStyle::Overlay` with the title hidden. The traffic lights sit over the page's top-left corner, centred in the 44 px top row, from 16 to about 70 px from the left (`TRAFFIC_LIGHTS`); full screen hides them. The menu stays in the menu bar. |
-| Windows, Linux | `custom` | Undecorated, with the window shadow (and Windows 11's rounded corners); the edges still resize. The menu bar is hidden: the page's ⋮ button opens the same menu (`app_menu`), and every page keeps its Ctrl+R (Reload) and Ctrl+Q (Quit) (`menu_keys_script` in `desktop.rs`). |
+| Windows, Linux | `custom` | Undecorated, with the window shadow (and Windows 11's rounded corners); the edges still resize. The window has no menu bar: the page's ⋮ button opens the same menu (`app_menu`), and every page keeps its Ctrl+R (Reload) and Ctrl+Q (Quit) (`menu_keys_script` in `desktop.rs`). |
 
 The pages draw the rest. The Hub does it only when `titleBar` is set, so in a browser, and in a desktop build that keeps the OS title bar, it looks as it always has (`apps/hub-web/lib/window-frame.ts`, `components/shell/window-frame.tsx` and `.css`):
 
