@@ -11,12 +11,14 @@ html[data-title-bar="custom"][data-title-bar-os="linux"] { --window-controls-w: 
 /* ── Layers that fill the window ──────────────────────────────────────────
    Full screen, focus and present modes, the run sheet, the plot editor and the active-place gate carry
    `data-window-layer` (every fixed full-window layer is listed in window-frame.test.tsx). They start below
-   the title row, and the frame draws a band there (`.window-band`, window-frame.tsx) that moves the window,
+   the title row, and the band there (`.window-band`, window-frame.tsx; shown by `:has()`) moves the window,
    under the traffic lights or the window's buttons, so none of a layer's own controls sit beneath them.
    macOS full screen hides the lights: no band then. */
 html[data-title-bar]:not([data-window-fullscreen]) [data-window-layer] { top: var(--titlebar-h); }
-.window-band { position: fixed; top: 0; left: 0; right: 0; z-index: 2290; height: var(--titlebar-h); border-bottom: 1px solid var(--line); background: var(--bg); }
-html[data-title-bar][data-window-fullscreen] .window-band { display: none; }
+.window-band { display: none; position: fixed; top: 0; left: 0; right: 0; z-index: 2290; height: var(--titlebar-h); border-bottom: 1px solid var(--line); background: var(--bg); }
+html[data-title-bar]:not([data-window-fullscreen]):has([data-window-layer]) .window-band { display: block; }
+/* "Ensemble is temporarily unavailable · Retry" stays above the band. */
+html[data-title-bar] [data-motion-slot="net.connection"] { z-index: 2295; }
 /* The assistant's floating window stays below the title row, expanded or resized. */
 html[data-title-bar]:not([data-window-fullscreen]) .assistant-window { max-height: calc(100dvh - var(--titlebar-h) - 32px); }
 html[data-title-bar]:not([data-window-fullscreen]) .assistant-window[data-expanded] { top: max(5vh, calc(var(--titlebar-h) + 8px)); max-height: none; }

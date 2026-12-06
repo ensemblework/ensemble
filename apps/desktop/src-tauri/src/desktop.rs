@@ -95,17 +95,16 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Windows and Linux, in every page's top frame:
+/// Every page's top frame:
 ///
-/// - The window has no menu bar (the page's top bar is the title bar), so its shortcuts have
-///   nothing to answer them. Ctrl+R reloads (on the start page it connects again, as the menu
-///   does) and Ctrl+Q closes the window, which quits. The key is read as typed, and by its
-///   position when a layout types no Latin letter there, as GTK's accelerators did.
 /// - The page says whether it draws the title bar (`page_frame`): a page that does not (a server
 ///   whose Hub has no frameless support) gets the OS title bar back.
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+/// - Windows and Linux (`titleBar` "custom"): the window has no menu bar, so its shortcuts have
+///   nothing to answer them. Ctrl+R reloads (on the start page it connects again, as the menu
+///   does) and Ctrl+Q closes the window, which quits. The key is read as typed, and by its
+///   position when the layout types a letter of another alphabet there, as GTK's accelerators did.
 pub fn frame_script() -> &'static str {
-    r#"(function(){if(window.top!==window||window.__ensembleFrame)return;window.__ensembleFrame=true;function core(){return window.__TAURI__&&window.__TAURI__.core;}document.addEventListener("keydown",function(e){if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||e.repeat)return;var k=String(e.key||"").toLowerCase();if(!/^[a-z]$/.test(k))k=e.code==="KeyR"?"r":e.code==="KeyQ"?"q":k;if(k!=="r"&&k!=="q")return;e.preventDefault();if(k==="q"){var t=core();if(t)t.invoke("plugin:window|close").catch(function(){});return;}var shell=location.protocol==="tauri:"||location.hostname==="tauri.localhost";var connect=shell&&document.getElementById("connect");if(connect)connect.click();else location.reload();},true);function report(){var t=core();if(t)t.invoke("page_frame",{drawn:document.documentElement.hasAttribute("data-title-bar")}).catch(function(){});}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",report,{once:true});else report();})();"#
+    r#"(function(){if(window.top!==window||window.__ensembleFrame)return;window.__ensembleFrame=true;function core(){return window.__TAURI__&&window.__TAURI__.core;}var desktop=window.__ENSEMBLE_DESKTOP__||{};if(desktop.titleBar==="custom")document.addEventListener("keydown",function(e){if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||e.repeat)return;var k=String(e.key||"").toLowerCase();if(!/^[a-z]$/.test(k)&&/^\p{L}$/u.test(k))k=e.code==="KeyR"?"r":e.code==="KeyQ"?"q":k;if(k!=="r"&&k!=="q")return;e.preventDefault();if(k==="q"){var t=core();if(t)t.invoke("plugin:window|close").catch(function(){});return;}var shell=location.protocol==="tauri:"||location.hostname==="tauri.localhost";var connect=shell&&document.getElementById("connect");if(connect)connect.click();else location.reload();},true);function report(){var t=core();if(t)t.invoke("page_frame",{drawn:document.documentElement.hasAttribute("data-title-bar")}).catch(function(){});}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",report,{once:true});else report();})();"#
 }
 
 /// Edit → Cut on Linux.

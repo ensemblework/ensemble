@@ -244,21 +244,27 @@ test("every fixed layer over the window's top edge is a window layer or says why
   }
 });
 
-test("a layer that fills the window gets the band that moves it, and starts below it", async () => {
+test("a layer that fills the window gets the band that moves it, and starts below it, with nothing watching the page", async () => {
   reset();
   desktop({ titleBar: "custom", platform: "linux" });
-  document.documentElement.setAttribute("data-title-bar", "custom");
-  const { host, unmount } = await render(createElement("div", null, createElement(Bar), createElement(WindowFrameChrome)));
-  assert.equal(host.querySelector(".window-band"), null, "the top bar is the title row");
-  const layer = document.createElement("div");
-  layer.setAttribute("data-window-layer", "");
-  await act(async () => { document.body.appendChild(layer); await new Promise((done) => setTimeout(done, 40)); });
-  assert.ok(host.querySelector(".window-band[data-tauri-drag-region]"), "a band over the layer moves the window");
-  await act(async () => { layer.remove(); await new Promise((done) => setTimeout(done, 40)); });
-  assert.equal(host.querySelector(".window-band"), null);
-  await unmount();
+  const watched: unknown[] = [];
+  const RealObserver = globalThis.MutationObserver;
+  Object.defineProperty(globalThis, "MutationObserver", { configurable: true, writable: true, value: class { constructor() { watched.push(1); } observe() {} disconnect() {} takeRecords() { return []; } } });
+  try {
+    const { host, unmount } = await render(createElement("div", null, createElement(Bar), createElement(WindowFrameChrome)));
+    assert.ok(host.querySelector(".window-band[data-tauri-drag-region]"), "the band is there for the stylesheet to show");
+    assert.equal(watched.length, 0, "no observer runs on every change to the page");
+    await unmount();
+  } finally {
+    Object.defineProperty(globalThis, "MutationObserver", { configurable: true, writable: true, value: RealObserver });
+  }
   reset();
+  assert.match(css, /\.window-band \{ display: none;/);
+  assert.match(css, /html\[data-title-bar\]:not\(\[data-window-fullscreen\]\):has\(\[data-window-layer\]\) \.window-band \{ display: block; \}/);
   assert.match(css, /html\[data-title-bar\]:not\(\[data-window-fullscreen\]\) \[data-window-layer\] \{ top: var\(--titlebar-h\); \}/);
+  // The connection notice (app/(hub)/layout.tsx) stays above the band.
+  assert.match(css, /html\[data-title-bar\] \[data-motion-slot="net\.connection"\] \{ z-index: 2295; \}/);
+  assert.match(readFileSync(join(web, "app/(hub)/layout.tsx"), "utf8"), /data-motion-slot="net\.connection"/);
 });
 
 test("the Activity panel inside the top bar does not move the window", () => {

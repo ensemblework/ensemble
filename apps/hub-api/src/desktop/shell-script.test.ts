@@ -129,10 +129,13 @@ test("with no sidecar, every fetch goes through as the caller wrote it", async (
 
 type Calls = Array<[string, unknown]>;
 
-function frame(page: string, options: { connect?: boolean; drawn?: boolean; loading?: boolean; top?: boolean } = {}) {
+function frame(page: string, options: { connect?: boolean; drawn?: boolean; loading?: boolean; top?: boolean; titleBar?: string } = {}) {
   const listeners: Record<string, Array<(event: Record<string, unknown>) => void>> = {};
   const calls: Calls = [];
-  const window: Record<string, unknown> = { __TAURI__: { core: { invoke: (command: string, args?: unknown) => { calls.push([command, args]); return Promise.resolve(); } } } };
+  const window: Record<string, unknown> = {
+    __ENSEMBLE_DESKTOP__: { titleBar: options.titleBar ?? "custom" },
+    __TAURI__: { core: { invoke: (command: string, args?: unknown) => { calls.push([command, args]); return Promise.resolve(); } } },
+  };
   window.top = options.top === false ? {} : window;
   const location = Object.assign(new URL(page), { reload: () => calls.push(["reload", undefined]) });
   const document = {
@@ -175,6 +178,8 @@ test("a layout without Latin letters uses the key's position; a Latin layout kee
   assert.equal(hub.press("й", { ctrlKey: true, code: "KeyQ" }), true, "Russian layout, the Q key");
   // AZERTY: the key that types "a" sits where QWERTY has Q.
   assert.equal(hub.press("a", { ctrlKey: true, code: "KeyQ" }), false);
+  // Hebrew: the Q key types "/", which is not a letter, so it stays the page's own Ctrl+/.
+  assert.equal(hub.press("/", { ctrlKey: true, code: "KeyQ" }), false);
   assert.deepEqual(hub.calls.map(([command]) => command), ["reload", "plugin:window|close"]);
 });
 
@@ -196,6 +201,9 @@ test("each page says whether it draws the title bar, once it has loaded; frames 
   assert.deepEqual(older.calls, [], "not before the document has loaded");
   older.load();
   assert.deepEqual(json(older.calls), [["page_frame", { drawn: false }]]);
+  const mac = frame("https://app.ensemblework.com/today", { titleBar: "overlay" });
+  assert.deepEqual(json(mac.calls), [["page_frame", { drawn: true }]], "macOS asks too");
+  assert.equal(mac.listeners.keydown, undefined, "macOS keeps Cmd+R and Cmd+Q in its menu bar");
   const inner = frame("https://node.example/chat", { top: false });
   inner.press("r");
   assert.deepEqual(inner.calls, []);

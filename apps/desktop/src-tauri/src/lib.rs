@@ -273,11 +273,63 @@ fn state_from(config_path: PathBuf, motion_path: PathBuf, resolved: ResolvedSite
     }
 }
 
+/// Origins `allow_site_frame` granted the frame permissions to, besides the official site.
+static GRANTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The official site; `capabilities/updates.json` grants it the frame permissions.
+const OFFICIAL_SITE: &str = "https://app.ensemblework.com";
+
+/// Whether a page at `url` may draw the window's title bar: the app's own pages, the official
+/// site and a site the person set up. A web page anywhere else could not move or close the window.
+fn may_draw_frame(url: &Url) -> bool {
+    if is_shell(url) {
+        return true;
+    }
+    let origin = url.origin().ascii_serialization();
+    origin == OFFICIAL_SITE || GRANTED.lock().map(|granted| granted.contains(&origin)).unwrap_or(false)
+}
+
+/// The OS title bar (and on Windows and Linux the menu bar) instead of the page's own, or back.
+/// The window starts without them; a page that cannot draw the title bar gets them back.
+fn show_os_frame(window: &tauri::WebviewWindow, on: bool) {
+    static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if SHOWN.swap(on, std::sync::atomic::Ordering::SeqCst) == on {
+        return;
+    }
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        let _ = window.set_decorations(on);
+        if on {
+            if let Some(menu) = window.app_handle().menu() {
+                let _ = window.set_menu(menu);
+            }
+        } else {
+            let _ = window.remove_menu();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let style = if on { tauri::TitleBarStyle::Visible } else { tauri::TitleBarStyle::Overlay };
+        let _ = window.set_title_bar_style(style);
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    let _ = window;
+}
+
+/// A page from an origin that cannot draw the title bar gets the OS frame as it starts loading,
+/// so no page leaves the window without a way to move or close it. Other pages say for themselves
+/// once loaded (`page_frame`).
+fn on_page_load(window: tauri::WebviewWindow, payload: tauri::webview::PageLoadPayload<'_>) {
+    let url = payload.url();
+    if payload.event() == tauri::webview::PageLoadEvent::Started && matches!(url.scheme(), "http" | "https") && !may_draw_frame(url) {
+        show_os_frame(&window, true);
+    }
+}
+
 /// The site in the window draws the window's title bar, so it may move, minimise, maximise and
 /// close the window and open the app's menu. `capabilities/updates.json` grants that to the official
 /// site; a developer's or self-hosted site gets the same here, for its own origin only.
 fn allow_site_frame(app: &tauri::AppHandle, site: &Url) {
-    static GRANTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
     if !matches!(site.scheme(), "http" | "https") {
         return;
     }
@@ -336,6 +388,7 @@ fn build_window(
         .initialization_script(initialization_script(local, mode))
         .on_navigation(move |url| on_navigation(&navigation, url))
         .on_new_window(move |url, _features| on_new_window(&popups, url))
+        .on_page_load(on_page_load)
         .build()
         .map_err(|error| error.to_string())
 }
@@ -347,7 +400,7 @@ fn initialization_script(local: Option<&(u16, String)>, mode: Mode) -> String {
         parts.push(desktop_init_script(&format!("http://127.0.0.1:{port}"), token));
     }
     parts.push(format!("window.__ENSEMBLE_DESKTOP__=Object.assign({{}},window.__ENSEMBLE_DESKTOP__||{{}},{{version:{},platform:{},arch:{},mode:{},titleBar:{}}});", serde_json::to_string(env!("ENSEMBLE_VERSION")).unwrap(), serde_json::to_string(std::env::consts::OS).unwrap(), serde_json::to_string(std::env::consts::ARCH).unwrap(), serde_json::to_string(&mode).unwrap(), serde_json::to_string(&TITLE_BAR).unwrap()));
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     parts.push(desktop::frame_script().to_string());
     parts.push(blank_target_script().to_string());
     parts.push(motion_probe_script(motion_report_prefix()));
@@ -402,7 +455,14 @@ fn decision_for(app: &tauri::AppHandle, target: &Url) -> NavDecision {
     let Ok(guard) = state.lock() else {
         return NavDecision::Block;
     };
-    match parse_site_url(&guard.url) {
+    // With no site set (`SiteSource::Default`) the fallback address is nobody's site: a local-only
+    // window or the first-run start page sends it to the browser like any other.
+    let site = if guard.source == SiteSource::Default && guard.mode != Mode::Account {
+        Err(String::new())
+    } else {
+        parse_site_url(&guard.url)
+    };
+    match site {
         Ok(site) => decide(target, &site),
         Err(_) => match target.scheme() {
             "http" | "https" | "mailto" | "tel" => NavDecision::OpenExternal,
@@ -576,20 +636,12 @@ fn popup_app_menu(window: &tauri::WebviewWindow, x: f64, y: f64) -> Result<(), S
 }
 
 /// Whether the page in the window draws its title bar (`__ENSEMBLE_DESKTOP__.titleBar`; the
-/// init script asks every page once it has loaded). On Windows and Linux a page that does not, a
-/// server whose Hub has no frameless support, gets the OS title bar back, so the window can
-/// still be moved and closed; the next page that draws it takes it away again.
+/// init script asks every page once it has loaded). A page that does not, a server whose Hub
+/// has no frameless support, gets the OS title bar back (with the menu bar on Windows and
+/// Linux), so the window can still be moved and closed; the next page that draws it takes it away.
 #[tauri::command]
-fn page_frame(window: tauri::WebviewWindow, drawn: bool) -> Result<(), String> {
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    {
-        if window.is_decorated().map_err(|error| error.to_string())? == drawn {
-            window.set_decorations(!drawn).map_err(|error| error.to_string())?;
-        }
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-    let _ = (window, drawn);
-    Ok(())
+fn page_frame(window: tauri::WebviewWindow, drawn: bool) {
+    show_os_frame(&window, !drawn);
 }
 
 #[tauri::command]
