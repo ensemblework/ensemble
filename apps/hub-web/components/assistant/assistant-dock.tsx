@@ -901,6 +901,7 @@ export function AssistantDock() {
         attachments.add(files);
         input.current?.focus();
       }}
+      data-expanded={expanded || undefined}
       className={cx(
         "assistant-window pop-in fixed flex flex-col overflow-hidden border border-line-strong shadow-pop",
         expanded ? "inset-x-[5vw] bottom-6 top-[5vh]" : "bottom-5 right-5 h-[min(720px,85vh)] w-[min(660px,94vw)]",

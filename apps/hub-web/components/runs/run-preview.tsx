@@ -89,6 +89,7 @@ export function RunPreview({ runId, onClose }: { runId: string; onClose: () => v
       aria-modal="true"
       aria-label="Run"
       className="fixed inset-0 z-[70] flex justify-end bg-black/40"
+      data-window-layer=""
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}

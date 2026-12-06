@@ -72,11 +72,6 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
     )?;
     let menu = Menu::with_items(app, &[&submenu, &edit])?;
     app.set_menu(menu)?;
-    #[cfg(target_os = "linux")]
-    {
-        let handle = app.handle().clone();
-        let _ = app.run_on_main_thread(move || linux_edit::show_cut_shortcut(&handle));
-    }
     app.on_menu_event(|app, event| match event.id.as_ref() {
         "diagnostics" => {
             if let Err(error) = export_diagnostics(app) {
@@ -100,6 +95,18 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Every page's top frame:
+///
+/// - The page says whether it draws the title bar (`page_frame`): a page that does not (a server
+///   whose Hub has no frameless support) gets the OS title bar back.
+/// - Windows and Linux (`titleBar` "custom"): the window has no menu bar, so its shortcuts have
+///   nothing to answer them. Ctrl+R reloads (on the start page it connects again, as the menu
+///   does) and Ctrl+Q closes the window, which quits. The key is read as typed, and by its
+///   position when the layout types a letter of another alphabet there, as GTK's accelerators did.
+pub fn frame_script() -> &'static str {
+    r#"(function(){if(window.top!==window||window.__ensembleFrame)return;window.__ensembleFrame=true;function core(){return window.__TAURI__&&window.__TAURI__.core;}var desktop=window.__ENSEMBLE_DESKTOP__||{};if(desktop.titleBar==="custom")document.addEventListener("keydown",function(e){if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||e.repeat)return;var k=String(e.key||"").toLowerCase();if(!/^[a-z]$/.test(k)&&/^\p{L}$/u.test(k))k=e.code==="KeyR"?"r":e.code==="KeyQ"?"q":k;if(k!=="r"&&k!=="q")return;e.preventDefault();if(k==="q"){var t=core();if(t)t.invoke("plugin:window|close").catch(function(){});return;}var shell=location.protocol==="tauri:"||location.hostname==="tauri.localhost";var connect=shell&&document.getElementById("connect");if(connect)connect.click();else location.reload();},true);function report(){var t=core();if(t)t.invoke("page_frame",{drawn:document.documentElement.hasAttribute("data-title-bar")}).catch(function(){});}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",report,{once:true});else report();})();"#
+}
+
 /// Edit → Cut on Linux.
 ///
 /// muda 0.20 (the version Tauri 2.12 pins) runs the predefined Cut item by sending
@@ -109,12 +116,11 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
 ///
 /// This item asks the focused WebKitWebView to run its own "Cut" editing command,
 /// which is what WebKit runs for a real Ctrl+X: it fires the page's `cut` event and
-/// moves the selection to the clipboard. It has no real accelerator, so a pressed
-/// Ctrl+X still goes straight to the webview as before, and only the menu shows
-/// the Ctrl+X label, the same way muda shows it for the predefined items.
+/// moves the selection to the clipboard. The window has no menu bar, so the menu's
+/// accelerators are not attached to it: Ctrl+X goes straight to the webview, and
+/// the accelerator only labels the item in the title bar's menu.
 #[cfg(target_os = "linux")]
 mod linux_edit {
-    use gtk::prelude::*;
     use tauri::menu::MenuItem;
     use tauri::{AppHandle, Manager};
     use webkit2gtk::WebViewExt;
@@ -123,7 +129,7 @@ mod linux_edit {
     const CUT_TEXT: &str = "Cu&t";
 
     pub fn cut_item(app: &tauri::App) -> tauri::Result<MenuItem<tauri::Wry>> {
-        MenuItem::with_id(app, CUT_ID, CUT_TEXT, true, None::<&str>)
+        MenuItem::with_id(app, CUT_ID, CUT_TEXT, true, Some("CmdOrCtrl+X"))
     }
 
     pub fn cut(app: &AppHandle) {
@@ -138,52 +144,6 @@ mod linux_edit {
         });
         if let Err(error) = result {
             eprintln!("ensemble desktop: cut failed: {error}");
-        }
-    }
-
-    /// Puts the Ctrl+X label on the Cut item of every window's menu bar.
-    pub fn show_cut_shortcut(app: &AppHandle) {
-        for window in app.webview_windows().into_values() {
-            let Ok(vbox) = window.default_vbox() else { continue };
-            for child in vbox.children() {
-                if let Ok(bar) = child.downcast::<gtk::MenuBar>() {
-                    label_cut_items(bar.upcast_ref());
-                }
-            }
-        }
-    }
-
-    fn label_cut_items(shell: &gtk::MenuShell) {
-        for child in shell.children() {
-            let Ok(item) = child.downcast::<gtk::MenuItem>() else { continue };
-            if let Some(submenu) = item.submenu().and_then(|menu| menu.downcast::<gtk::MenuShell>().ok()) {
-                label_cut_items(&submenu);
-                continue;
-            }
-            if !is_cut_label(item.label().as_deref()) {
-                continue;
-            }
-            if let Some(label) = item.child().and_then(|child| child.downcast::<gtk::AccelLabel>().ok()) {
-                label.set_accel(*gtk::gdk::keys::constants::x, gtk::gdk::ModifierType::CONTROL_MASK);
-            }
-        }
-    }
-
-    /// muda turns the "&" mnemonic marker into GTK's "_" before building the item.
-    pub(super) fn is_cut_label(label: Option<&str>) -> bool {
-        label.is_some_and(|label| label == CUT_TEXT.replace('&', "_"))
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::is_cut_label;
-
-        #[test]
-        fn matches_only_the_cut_item_label() {
-            assert!(is_cut_label(Some("Cu_t")));
-            assert!(!is_cut_label(Some("_Copy")));
-            assert!(!is_cut_label(Some("Cut")));
-            assert!(!is_cut_label(None));
         }
     }
 }

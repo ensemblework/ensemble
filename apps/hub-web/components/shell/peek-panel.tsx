@@ -18,11 +18,13 @@ import { titleMenuProps } from "../context-menu/text-field-menu";
 import { LabelPicker } from "../task/labels";
 import { useSpaceAccess } from "@/lib/access";
 import { useToast } from "../toast";
+import { useTitleRow } from "./window-frame";
 
 
 export function PeekPanel({ id, kind = "task" }: { id: string; kind?: PeekKind }) {
   const router = useRouter();
   const { close, fullscreen, setFullscreen, open } = usePeek();
+  const titleRow = useTitleRow<HTMLDivElement>();
   const task = useQuery({ queryKey: ["task", id], queryFn: () => api.task(id), enabled: kind === "task" });
   const page = useQuery({ queryKey: ["standalone-page", id], queryFn: () => api.standalonePage(id), enabled: kind === "page" });
   const deliverables = useQuery({
@@ -39,7 +41,7 @@ export function PeekPanel({ id, kind = "task" }: { id: string; kind?: PeekKind }
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-bg" data-peek-kind={kind}>
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-3">
+      <div {...titleRow} className="peek-head flex h-11 shrink-0 items-center gap-2 border-b border-line px-3">
         <div className="min-w-0 flex-1 truncate text-[13.5px] font-semibold">{title}</div>
         {fullHref ? (
           <button type="button" className="icon-btn" title="Open as full page" aria-label="Open as full page" onClick={() => { close(); router.push(fullHref); }}>

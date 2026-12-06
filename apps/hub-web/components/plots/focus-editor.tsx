@@ -104,7 +104,7 @@ export function FocusEditor({
   useModalFocus(ref, true, close);
   return (
     <ModalScope.Provider value={modalId}>
-    <div ref={ref} data-modal-layer={modalId} role="dialog" aria-modal="true" aria-label={`Edit ${tile.title || "chart"}`} tabIndex={-1} className={`plot-focus fixed inset-0 z-[80] flex p-3 ${closing ? "is-closing" : ""}`} data-plot-focus onAnimationEnd={(event) => { if (closing && event.animationName === "plot-focus-out") onClose(); }}>
+    <div ref={ref} data-modal-layer={modalId} data-window-layer="" role="dialog" aria-modal="true" aria-label={`Edit ${tile.title || "chart"}`} tabIndex={-1} className={`plot-focus fixed inset-0 z-[80] flex p-3 ${closing ? "is-closing" : ""}`} data-plot-focus onAnimationEnd={(event) => { if (closing && event.animationName === "plot-focus-out") onClose(); }}>
       <button type="button" className="plot-focus-veil absolute inset-0 border-0" aria-label="Close editor" onClick={close} />
       <div ref={panelRow} className="plot-focus-panel relative flex min-h-0 flex-1 overflow-hidden">
         <div className="plot-focus-preview flex min-w-0 flex-1 flex-col">

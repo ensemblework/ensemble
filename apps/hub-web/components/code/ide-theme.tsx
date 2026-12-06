@@ -137,7 +137,8 @@ function surfaceStyle(theme: IdeTheme, appearance: Pick<AppearanceSettings, "acc
 }
 
 /** `root`: Code's window, which its panels measure (`ide-chrome.tsx`). */
-export function IdeSpace({ className, children, diagram = false, root = false }: { className?: string; children: ReactNode; diagram?: boolean; root?: boolean }) {
+/** `layer`: it fills the window (Code in full screen), a `data-window-layer` (components/shell/window-frame.css). */
+export function IdeSpace({ className, children, diagram = false, root = false, layer = false }: { className?: string; children: ReactNode; diagram?: boolean; root?: boolean; layer?: boolean }) {
   const toast = useToast();
   const client = useQueryClient();
   const settings = useQuery({ queryKey: ["settings"], queryFn: hub.settings, staleTime: 30_000 });
@@ -370,7 +371,7 @@ export function IdeSpace({ className, children, diagram = false, root = false }:
     <CodeLayer.Provider value={root}>
     <ApiContext.Provider value={controls}>
       <IdeThemeContext.Provider value={shown}>
-        <div ref={space} className={cx("ide-space", className)} style={{ ...surfaceStyle(shown, settings.data?.settings.appearance ?? null), ...fontStyle }} data-ide-theme={shown.id} data-ide-kind={shown.kind} {...(diagram ? { "data-diagram-editor": "" } : {})} {...(root ? { "data-ide-root": "" } : {})}>
+        <div ref={space} className={cx("ide-space", className)} style={{ ...surfaceStyle(shown, settings.data?.settings.appearance ?? null), ...fontStyle }} data-ide-theme={shown.id} data-ide-kind={shown.kind} {...(diagram ? { "data-diagram-editor": "" } : {})} {...(root ? { "data-ide-root": "" } : {})} {...(layer ? { "data-window-layer": "" } : {})}>
           {children}
         </div>
         {picker ? (

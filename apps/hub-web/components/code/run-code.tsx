@@ -86,6 +86,7 @@ export function RunCode({ job, initialPath, onClose, embedded = false }: { job: 
     <div
       className={cx("flex min-h-0 flex-col overflow-hidden bg-bg", full ? "fixed inset-0 z-[70]" : embedded ? "min-w-0 flex-1" : "h-[72vh] rounded-lg border border-line")}
       data-testid="run-code"
+      data-window-layer={full ? "" : undefined}
       role={full ? "dialog" : undefined}
       aria-label={full ? `Code of ${job.title}` : undefined}
     >

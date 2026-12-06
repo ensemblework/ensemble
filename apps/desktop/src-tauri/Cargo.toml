@@ -34,10 +34,9 @@ libc = "0.2"
 # targets only, so macOS and Windows builds are unchanged.
 [target.'cfg(target_os = "linux")'.dependencies]
 tauri = { version = "2", features = ["linux-libxdo"] }
-# Edit → Cut on Linux runs WebKit's own Cut command on the focused webview and
-# labels its menu item through GTK (see `linux_edit` in src/desktop.rs). Both
-# crates are already in the tree through Tauri and wry; these are the same versions.
-gtk = "0.18"
+# Edit → Cut on Linux runs WebKit's own Cut command on the focused webview (see
+# `linux_edit` in src/desktop.rs). The crate is already in the tree through wry;
+# this is the same version.
 webkit2gtk = "2.0"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

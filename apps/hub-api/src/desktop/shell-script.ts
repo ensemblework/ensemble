@@ -17,3 +17,11 @@ export function desktopInitScript(apiBase: string, token: string): string {
     .replace(/\u0000/g, "{")
     .replace(/\u0001/g, "}");
 }
+
+/** Windows and Linux's frame script (desktop.rs): Ctrl+R and Ctrl+Q without a menu bar, and the page's frame report. From the Rust source. */
+export function frameScript(): string {
+  const source = readFileSync(join(repoRoot, "apps/desktop/src-tauri/src/desktop.rs"), "utf8");
+  const body = /pub fn frame_script[\s\S]*?r#"([\s\S]*?)"#/.exec(source)?.[1];
+  if (!body) throw new Error("frame_script not found in desktop.rs");
+  return body;
+}

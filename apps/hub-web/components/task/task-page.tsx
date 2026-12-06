@@ -404,6 +404,7 @@ export function TaskPage({
       onContextMenu={(event) => openContextMenu(event, () => ({ title: menuValue.title(), sections: menuValue.sections() }))}
       ref={focusMode.layer}
       tabIndex={focusMode.active ? -1 : undefined}
+      data-window-layer={focusMode.active ? "" : undefined}
       className={
         focusMode.active
           ? PAGE_FOCUS_CLASS

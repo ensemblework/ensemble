@@ -846,7 +846,7 @@ export function GraphTab({ compact = false, contextTabs, mockServices = EMPTY_MO
   };
 
   return (
-    <div ref={fullscreenLayer} data-graph-workspace={!compact || undefined} className={cx("flex h-full min-h-0 min-w-0 flex-col", fullscreen && "fixed inset-0 z-[60] bg-bg")}>
+    <div ref={fullscreenLayer} data-graph-workspace={!compact || undefined} data-window-layer={fullscreen ? "" : undefined} className={cx("flex h-full min-h-0 min-w-0 flex-col", fullscreen && "fixed inset-0 z-[60] bg-bg")}>
       {phone && !compact && (
         <div hidden={!showList} className="h-full min-h-0 overflow-y-auto overscroll-contain">
           <Held pending={graph.isLoading} fallback={<GraphSkeleton tall={false} />}>

@@ -4,6 +4,8 @@ import { Figtree, Fraunces, JetBrains_Mono } from "next/font/google";
 import { APPEARANCE_BOOT } from "@/lib/accent";
 import { COLOR_THEME_STYLES } from "@/lib/color-themes";
 import { PAGE_BOOT } from "@/lib/page-width";
+import { TITLE_BAR_BOOT } from "@/lib/window-frame";
+import { WindowFrameChrome } from "@/components/shell/window-frame";
 import { publicSiteUrl } from "@/lib/site-url";
 import "./globals.css";
 import "@/components/settings/color-theme-picker.css";
@@ -11,6 +13,7 @@ import "@/components/settings/doodle-picker.css";
 import "@/components/code/folder-picker.css";
 import "@/components/shell/notifications.css";
 import "@/components/shell/topbar-surfaces.css";
+import "@/components/shell/window-frame.css";
 import "@/components/work-surfaces.css";
 import "@/components/motion/suite.css";
 import "@/components/motion/loading.css";
@@ -97,9 +100,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <style id="ensemble-color-themes" dangerouslySetInnerHTML={{ __html: COLOR_THEME_STYLES }} />
         <script dangerouslySetInnerHTML={{ __html: APPEARANCE_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: PAGE_BOOT }} />
+        <script dangerouslySetInnerHTML={{ __html: TITLE_BAR_BOOT }} />
       </head>
       <body className="min-h-screen font-sans text-[14px] antialiased">
         <Providers>{children}</Providers>
+        <WindowFrameChrome />
       </body>
     </html>
   );

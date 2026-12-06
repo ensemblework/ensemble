@@ -7,13 +7,38 @@
     <meta name="theme-color" content="#10282B" />
     <link rel="stylesheet" href="morph.css" />
     <link rel="stylesheet" href="app.css" />
+    <!-- The window has no OS title bar: this header is the title bar (app.css, app.js). Before the first paint, so its room is there at once. -->
+    <script>
+      (function () {
+        var d = window.__ENSEMBLE_DESKTOP__ || {};
+        var frame = (d.titleBar === "overlay" && d.platform === "macos") || (d.titleBar === "custom" && (d.platform === "windows" || d.platform === "linux"));
+        if (!frame) return;
+        document.documentElement.setAttribute("data-title-bar", d.titleBar);
+        document.documentElement.setAttribute("data-title-bar-os", d.platform);
+      })();
+    </script>
   </head>
   <body class="ub">
-    <header class="ub-top">
+    <header class="ub-top" data-tauri-drag-region="deep">
       <span class="ub-brand">
         <img src="woven-satin.svg" width="28" height="28" alt="" />
         <span>Ensemble</span>
       </span>
+      <div class="ub-window" role="group" aria-label="Window">
+        <button type="button" tabindex="-1" class="ub-window-btn" data-control="menu" aria-label="Ensemble menu" title="Ensemble menu">
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><circle cx="5" cy="1.5" r="1" /><circle cx="5" cy="5" r="1" /><circle cx="5" cy="8.5" r="1" /></svg>
+        </button>
+        <button type="button" tabindex="-1" class="ub-window-btn" data-control="minimize" aria-label="Minimize" title="Minimize">
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><path d="M0 5.5h10" /></svg>
+        </button>
+        <button type="button" tabindex="-1" class="ub-window-btn" data-control="maximize" aria-label="Maximize" title="Maximize">
+          <svg class="ub-glyph-maximize" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><path d="M.5.5h9v9h-9z" /></svg>
+          <svg class="ub-glyph-restore" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><path d="M.5 2.5h7v7h-7zM2.5 2.5v-2h7v7h-2" /></svg>
+        </button>
+        <button type="button" tabindex="-1" class="ub-window-btn" data-control="close" aria-label="Close" title="Close">
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><path d="M.5.5l9 9M9.5.5l-9 9" /></svg>
+        </button>
+      </div>
     </header>
     <main class="ub-main">
       <div id="loading" class="ub-card" hidden>
