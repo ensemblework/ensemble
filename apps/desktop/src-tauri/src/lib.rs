@@ -52,6 +52,19 @@ const TITLE_BAR: Option<&str> = None;
 #[cfg(target_os = "macos")]
 const TRAFFIC_LIGHTS: (f64, f64) = (16.0, 24.0);
 
+/// What a page that draws the window's title bar may do: the list `capabilities/default.json`
+/// and `capabilities/updates.json` grant.
+const FRAME_PERMISSIONS: [&str; 8] = [
+    "app-menu",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-is-maximized",
+    "core:window:allow-is-fullscreen",
+];
+
 pub struct AppState {
     config_path: PathBuf,
     motion_path: PathBuf,
@@ -164,6 +177,9 @@ pub fn run() {
                 // The start page: the first-run choice, or (with an account) loading the account's web app.
                 WebviewUrl::App("index.html".into())
             };
+            if let Ok(site) = parse_site_url(&state.url) {
+                allow_site_frame(app.handle(), &site);
+            }
             app.manage(Mutex::new(state));
             let window = build_window(app, start, local.as_ref(), chosen.mode)?;
             if let Ok(current) = window.url() {
@@ -242,6 +258,33 @@ fn state_from(config_path: PathBuf, motion_path: PathBuf, resolved: ResolvedSite
         motion_theme,
         mode: Mode::Unset,
         api: None,
+    }
+}
+
+/// The site in the window draws the window's title bar, so it may move, minimise, maximise and
+/// close the window and open the app's menu. `capabilities/updates.json` grants that to the official
+/// site; a developer's or self-hosted site gets the same here, for its own origin only.
+fn allow_site_frame(app: &tauri::AppHandle, site: &Url) {
+    static GRANTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    if !matches!(site.scheme(), "http" | "https") {
+        return;
+    }
+    let origin = site.origin().ascii_serialization();
+    let Ok(mut granted) = GRANTED.lock() else { return };
+    if granted.contains(&origin) {
+        return;
+    }
+    let mut capability = tauri::ipc::CapabilityBuilder::new(format!("site-frame-{}", granted.len()))
+        .local(false)
+        .remote(origin.clone())
+        .remote(format!("{origin}/*"))
+        .window(MAIN_WINDOW);
+    for permission in FRAME_PERMISSIONS {
+        capability = capability.permission(permission);
+    }
+    match app.add_capability(capability) {
+        Ok(()) => granted.push(origin),
+        Err(error) => eprintln!("ensemble desktop: {origin} cannot draw the title bar: {error}"),
     }
 }
 
@@ -443,6 +486,7 @@ async fn open_app(app: tauri::AppHandle, state: tauri::State<'_, Mutex<AppState>
     if !mode::same_origin(&target, &origin) {
         return Err("That address is not your Ensemble account.".into());
     }
+    allow_site_frame(&app, &origin);
     {
         let mut guard = state.lock().map_err(|error| error.to_string())?;
         guard.mode = Mode::Account;
@@ -515,6 +559,7 @@ async fn connect_to(
 ) -> Result<(), String> {
     let chosen = url.trim().to_string();
     let parsed = parse_site_url(&chosen)?;
+    allow_site_frame(&app, &parsed);
     if save {
         let path = {
             let guard = state.lock().map_err(|error| error.to_string())?;

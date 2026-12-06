@@ -74,10 +74,14 @@ function useWindowState(frame: WindowFrame | null) {
       else void windowCommand<boolean>("is_fullscreen").then((value) => { if (live) root.toggleAttribute("data-window-fullscreen", value === true); }).catch(() => undefined);
     };
     read();
-    window.addEventListener("resize", read);
+    // Once a resize settles, not on every step of a drag along the edge.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settle = () => { clearTimeout(timer); timer = setTimeout(read, 120); };
+    window.addEventListener("resize", settle);
     return () => {
       live = false;
-      window.removeEventListener("resize", read);
+      clearTimeout(timer);
+      window.removeEventListener("resize", settle);
       root.removeAttribute("data-window-fullscreen");
     };
   }, [frame]);

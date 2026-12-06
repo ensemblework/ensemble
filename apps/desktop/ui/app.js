@@ -40,7 +40,9 @@ function setUpTitleBar() {
     }
   };
   readState();
-  window.addEventListener("resize", readState);
+  // Once a resize settles, not on every step of a drag along the edge.
+  let settling;
+  window.addEventListener("resize", () => { clearTimeout(settling); settling = setTimeout(readState, 120); });
   if (kind !== "custom") return;
   controls.querySelector('[data-control="menu"]').addEventListener("click", (event) => {
     const box = event.currentTarget.getBoundingClientRect();

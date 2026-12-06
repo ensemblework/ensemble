@@ -239,7 +239,7 @@ Capabilities (`src-tauri/capabilities/`): the app's own pages (start page and bu
 
 The official site `https://app.ensemblework.com` may call only `install_update`, `show_account`, `open_in_browser` (its own pages) and `app_menu`.
 
-Both may move the window, maximise it on a double-click, minimise, maximise and close it, and read whether it is maximised or full screen (`core:window:allow-start-dragging`, `allow-internal-toggle-maximize`, `allow-minimize`, `allow-toggle-maximize`, `allow-close`, `allow-is-maximized`, `allow-is-fullscreen`); no other window permission.
+Both may move the window, maximise it on a double-click, minimise, maximise and close it, and read whether it is maximised or full screen (`core:window:allow-start-dragging`, `allow-internal-toggle-maximize`, `allow-minimize`, `allow-toggle-maximize`, `allow-close`, `allow-is-maximized`, `allow-is-fullscreen`); no other window permission. Another site the window opens (`ENSEMBLE_SITE_URL`, a saved server URL, an account on another server) gets these and `app_menu` for its own origin when the app starts or connects to it (`allow_site_frame` in `lib.rs`), so it can draw the title bar too, and nothing else.
 
 #### 3.2 Local API
 
