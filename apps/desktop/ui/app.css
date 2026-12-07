@@ -118,19 +118,12 @@
 @media (prefers-reduced-motion: reduce) { .ub-progress span { animation: none; width: 100%; opacity: .5; } }
 
 /* The window has no OS title bar (index.html, app.js): the header is the title bar. macOS draws its
-   traffic lights over its left end (src-tauri/src/lib.rs TRAFFIC_LIGHTS: 16px to about 70px from the
-   left, centred 22px down); Windows and Linux get the window's buttons at its right end. */
+   traffic lights over its left end, centred on its middle at every zoom level; `--title-room` (set by the
+   app, src-tauri/src/zoom.rs; 80px at 100%) is the room they take. Windows and Linux get the window's
+   buttons at its right end. */
 .ub-window { display: none; }
 html[data-title-bar] .ub-top { height: 44px; padding: 0 0 0 16px; }
-html[data-title-bar="overlay"]:not([data-window-fullscreen]) .ub-top { padding-left: 80px; }
-/* The window's zoom scales the page, not the traffic lights: the header keeps their height, and zoomed in
-   its contents stay at 100% (`--title-zoom` is 1 / zoom and `--title-scale` the same, never above 1; set by
-   the app, src-tauri/src/zoom.rs). */
-html[data-title-bar="overlay"]:not([data-window-fullscreen]) .ub-top {
-  transform: scale(var(--title-scale, 1)); transform-origin: 0 0; width: calc(100% / var(--title-scale, 1));
-  height: calc(44px * var(--title-zoom, 1) / var(--title-scale, 1)); padding-left: calc(80px * var(--title-zoom, 1) / var(--title-scale, 1));
-  margin-bottom: calc(44px * var(--title-zoom, 1) - 44px * var(--title-zoom, 1) / var(--title-scale, 1));
-}
+html[data-title-bar="overlay"]:not([data-window-fullscreen]) .ub-top { padding-left: var(--title-room, 80px); }
 html[data-title-bar] .ub-brand { gap: 8px; font-size: 13px; }
 html[data-title-bar] .ub-brand img { width: 20px; height: 20px; }
 html[data-title-bar="custom"] .ub-window { display: flex; align-self: stretch; color: var(--ink); }

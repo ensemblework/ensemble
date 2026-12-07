@@ -2,8 +2,11 @@
    `data-title-bar` is on <html> only in that window: browsers and builds with the OS title bar match none of this. */
 
 :root { --titlebar-h: 44px; --window-controls-w: 0px; }
-html[data-title-bar="custom"][data-title-bar-os="windows"] { --window-controls-w: 184px; }
-html[data-title-bar="custom"][data-title-bar-os="linux"] { --window-controls-w: 156px; }
+/* Windows and Linux: zoomed out, the title row and the window's buttons keep at least 32px on screen, so the buttons
+   stay easy to hit (`--window-zoom` is the app's; without it, as in older desktop builds, nothing changes). */
+html[data-title-bar="custom"] { --titlebar-h: max(44px, calc(32px / var(--window-zoom, 1))); --window-control: max(32px, calc(32px / var(--window-zoom, 1))); }
+html[data-title-bar="custom"][data-title-bar-os="windows"] { --window-controls-w: calc(4 * max(46px, var(--window-control))); }
+html[data-title-bar="custom"][data-title-bar-os="linux"] { --window-controls-w: calc(4 * var(--window-control) + 28px); }
 
 /* A screen without a top row: a strip along the top that moves the window, left of the window's buttons. */
 .window-drag-strip { position: fixed; top: 0; left: 0; right: var(--window-controls-w); z-index: 2290; height: 32px; }
@@ -24,35 +27,27 @@ html[data-title-bar]:not([data-window-fullscreen]) .assistant-window { max-heigh
 html[data-title-bar]:not([data-window-fullscreen]) .assistant-window[data-expanded] { top: max(5vh, calc(var(--titlebar-h) + 8px)); max-height: none; }
 
 /* ── macOS: room for the traffic lights ───────────────────────────────────
-   src-tauri/src/lib.rs (TRAFFIC_LIGHTS) centres them 22px from the top, from 16px to about 70px from
-   the left. They sit in a strip at the top of the sidebar, which is as tall as the top bar; the rail
-   widens to hold them. Full screen hides them, and the room goes with them.
-   The window's zoom (lib/app-zoom.ts) scales the page but not the lights, so the title row keeps their
-   height at every level: `--title-zoom` is 1 / zoom (set by the app), and the room around the lights is
-   measured in it. The top bar keeps that height too; zoomed in, its contents stay at 100% (`--title-scale`,
-   never above 1, scales them back), and zoomed out they shrink with the page. Everything below zooms. */
-html[data-title-bar="overlay"]:not([data-window-fullscreen]) { --titlebar-h: calc(44px * var(--title-zoom, 1)); }
-html[data-title-bar="overlay"]:not([data-window-fullscreen]) .topbar {
-  z-index: 30; transform: scale(var(--title-scale, 1)); transform-origin: 0 0;
-  width: calc(100% / var(--title-scale, 1)); height: calc(var(--titlebar-h) / var(--title-scale, 1));
-  margin-bottom: calc(var(--titlebar-h) - var(--titlebar-h) / var(--title-scale, 1));
-}
-html[data-title-bar="overlay"]:not([data-window-fullscreen]) .window-drag-strip { height: calc(32px * var(--title-zoom, 1)); }
+   The app centres them on the top bar's middle at every zoom level, 16pt in at 100% (src-tauri: `lights_at`
+   in src/zoom.rs, src/lights.rs). The top bar zooms with the page; the lights keep their size, so the room
+   left for them, `--title-room` (set by the app, 80px at 100%), grows as the page shrinks. They sit in a strip
+   at the top of the sidebar, which is as tall as the top bar; the rail widens to hold them. Full screen hides
+   them, and the room goes with them. */
 /* A narrow page (a small window, or a large zoom) puts the sidebar in a drawer, so the top bar starts at the left
    edge, under the lights: it starts after them instead. */
 @media (max-width: 767px) {
-  html[data-title-bar="overlay"]:not([data-window-fullscreen]) .topbar { padding-left: 80px; }
+  html[data-title-bar="overlay"]:not([data-window-fullscreen]) .topbar { padding-left: var(--title-room, 80px); }
 }
 .titlebar-strip { display: none; }
 html[data-title-bar="overlay"]:not([data-window-fullscreen]) .app-sidebar:not(.sidebar-mobile) { padding-top: var(--titlebar-h); }
 html[data-title-bar="overlay"]:not([data-window-fullscreen]) .app-sidebar:not(.sidebar-mobile) .sidebar-brand { margin-top: 0; }
 html[data-title-bar="overlay"]:not([data-window-fullscreen]) .app-sidebar:not(.sidebar-mobile) > .titlebar-strip { display: block; position: absolute; top: 0; left: 0; right: 0; height: var(--titlebar-h); }
 html[data-title-bar="overlay"]:not([data-window-fullscreen]):is([data-sidebar="rail"], [data-pages-panel="left"], [data-code-panel="open"], [data-sidebar-auto="true"]) .main-sidebar-slot,
-html[data-title-bar="overlay"]:not([data-window-fullscreen]):is([data-sidebar="rail"], [data-pages-panel="left"], [data-code-panel="open"], [data-sidebar-auto="true"]):not([data-sidebar-hover="true"]) .app-sidebar:not(.sidebar-mobile) { width: max(80px, calc(80px * var(--title-zoom, 1))); }
+html[data-title-bar="overlay"]:not([data-window-fullscreen]):is([data-sidebar="rail"], [data-pages-panel="left"], [data-code-panel="open"], [data-sidebar-auto="true"]):not([data-sidebar-hover="true"]) .app-sidebar:not(.sidebar-mobile) { width: max(56px, var(--title-room, 80px)); }
 /* Sign-in's brand sits below the lights. */
 html[data-title-bar="overlay"]:not([data-window-fullscreen]) .auth-brand { top: calc(var(--titlebar-h) + 8px); }
 
 /* ── Windows and Linux: the window's buttons over the top-right corner ───── */
+html[data-title-bar="custom"] .topbar { height: var(--titlebar-h); }
 html[data-title-bar="custom"]:not([data-pages-panel="right"]) .topbar,
 html[data-title-bar="custom"] .task-peek.is-full .peek-head { padding-right: calc(var(--window-controls-w) + 8px); }
 /* A side peek opens under the top bar, and the Pages panel docked right starts its header below the buttons. */
@@ -64,18 +59,20 @@ html[data-title-bar="custom"] .pages-panel[data-side="right"] .pages-panel-head 
 .window-control svg { display: block; overflow: visible; }
 
 /* Windows 11: flat buttons the bar's full height; Close turns red. */
-.window-controls[data-os="windows"] .window-control { width: 46px; height: 100%; transition: background-color 80ms linear, color 80ms linear; }
+.window-controls[data-os="windows"] .window-control { width: max(46px, var(--window-control, 46px)); height: 100%; transition: background-color 80ms linear, color 80ms linear; }
+.window-controls[data-os="windows"] .window-control svg { width: calc(max(46px, var(--window-control, 46px)) * 10 / 46); height: auto; }
 .window-controls[data-os="windows"] .window-control:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
 .window-controls[data-os="windows"] .window-control:active { background: color-mix(in srgb, var(--ink) 5%, transparent); color: color-mix(in srgb, var(--ink) 75%, transparent); }
 .window-controls[data-os="windows"] .window-control[data-control="close"]:hover { background: #c42b1c; color: #fff; }
 .window-controls[data-os="windows"] .window-control[data-control="close"]:active { background: color-mix(in srgb, #c42b1c 90%, transparent); color: rgb(255 255 255 / .8); }
 
-/* Linux (GNOME): round buttons on a soft disc, the menu a plain button beside them. */
-.window-controls[data-os="linux"] { align-items: center; gap: 10px; padding: 0 12px 0 4px; }
-.window-controls[data-os="linux"] .window-control { width: 24px; height: 24px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 10%, transparent); transition: background-color 120ms ease; }
-.window-controls[data-os="linux"] .window-control:hover { background: color-mix(in srgb, var(--ink) 16%, transparent); }
-.window-controls[data-os="linux"] .window-control:active { background: color-mix(in srgb, var(--ink) 24%, transparent); }
-.window-controls[data-os="linux"] .window-control svg { width: 8px; height: 8px; stroke-width: 1.4px; }
-.window-controls[data-os="linux"] .window-control[data-control="menu"] { width: 32px; height: 32px; margin-right: 4px; border-radius: 8px; background: transparent; }
-.window-controls[data-os="linux"] .window-control[data-control="menu"]:hover { background: var(--hover); }
-.window-controls[data-os="linux"] .window-control[data-control="menu"] svg { width: 10px; height: 10px; }
+/* Linux (GNOME): round buttons on a soft disc, the menu a plain button beside them. Each button is a 32px target
+   (`--window-control`) with its disc drawn inside. */
+.window-controls[data-os="linux"] { --disc: max(24px, calc(20px / var(--window-zoom, 1))); align-items: center; gap: 2px; padding: 0 8px 0 4px; }
+.window-controls[data-os="linux"] .window-control { width: var(--window-control, 32px); height: var(--window-control, 32px); padding: calc((var(--window-control, 32px) - var(--disc)) / 2); border-radius: 999px; background-color: color-mix(in srgb, var(--ink) 10%, transparent); background-clip: content-box; transition: background-color 120ms ease; }
+.window-controls[data-os="linux"] .window-control:hover { background-color: color-mix(in srgb, var(--ink) 16%, transparent); }
+.window-controls[data-os="linux"] .window-control:active { background-color: color-mix(in srgb, var(--ink) 24%, transparent); }
+.window-controls[data-os="linux"] .window-control svg { width: calc(var(--disc) / 3); height: calc(var(--disc) / 3); stroke-width: 1.4px; }
+.window-controls[data-os="linux"] .window-control[data-control="menu"] { padding: 0; margin-right: 8px; border-radius: 8px; background-color: transparent; }
+.window-controls[data-os="linux"] .window-control[data-control="menu"]:hover { background-color: var(--hover); }
+.window-controls[data-os="linux"] .window-control[data-control="menu"] svg { width: calc(var(--window-control, 32px) * 10 / 32); height: calc(var(--window-control, 32px) * 10 / 32); }

@@ -160,6 +160,21 @@ test("every layout rule waits for the frameless window", () => {
   assert.match(css, /:root \{ --titlebar-h: 44px; --window-controls-w: 0px; \}/);
 });
 
+test("macOS: the title row zooms with the page, and the room for the traffic lights is the app's", () => {
+  // The app moves the lights with the zoom (src-tauri/src/lights.rs) and says how much room they take.
+  assert.doesNotMatch(css, /--title-zoom|--title-scale|transform/, "nothing scales the title row back");
+  assert.match(css, /html\[data-title-bar="overlay"\]:not\(\[data-window-fullscreen\]\) \.topbar \{ padding-left: var\(--title-room, 80px\); \}/);
+  assert.match(css, /\.app-sidebar:not\(\.sidebar-mobile\) \{ width: max\(56px, var\(--title-room, 80px\)\); \}/);
+  assert.doesNotMatch(css, /:root[^}]*--titlebar-h: calc/, "the row is 44px of the page at every level");
+});
+
+test("Windows and Linux: zoomed out, the title row and the window's buttons keep 32px on screen", () => {
+  assert.match(css, /html\[data-title-bar="custom"\] \{ --titlebar-h: max\(44px, calc\(32px \/ var\(--window-zoom, 1\)\)\); --window-control: max\(32px, calc\(32px \/ var\(--window-zoom, 1\)\)\); \}/);
+  assert.match(css, /html\[data-title-bar="custom"\] \.topbar \{ height: var\(--titlebar-h\); \}/);
+  assert.match(css, /\.window-controls\[data-os="windows"\] \.window-control \{ width: max\(46px, var\(--window-control, 46px\)\);/);
+  assert.match(css, /\.window-controls\[data-os="linux"\] \.window-control \{ width: var\(--window-control, 32px\); height: var\(--window-control, 32px\);/);
+});
+
 /*
  * Every fixed layer that covers the window's top edge, found in the source. A layer whose own controls
  * reach the top corners carries `data-window-layer` (window-frame.css moves it below the title row and

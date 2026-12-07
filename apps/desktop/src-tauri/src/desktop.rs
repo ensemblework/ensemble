@@ -74,9 +74,10 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
             &PredefinedMenuItem::select_all(app, None)?,
         ],
     )?;
-    // View: the window's zoom (`change_zoom`, lib.rs), 50% to 200%. On macOS these accelerators also
-    // answer the keys when the focus is in a frame; on Windows and Linux the window has no menu bar,
-    // so `frame_script` answers them, and the items are in the title bar's menu.
+    // View: the window's zoom (`change_zoom`, lib.rs), 50% to 200%. On macOS these accelerators answer
+    // Cmd =, - and 0 whenever the page (or a frame in it) leaves them alone; `frame_script` answers the
+    // rest. Windows and Linux have no menu bar: `frame_script` answers the keys there, and the items are
+    // in the title bar's menu.
     let view = Submenu::with_items(
         app,
         "View",
@@ -130,13 +131,18 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
 ///   does) and Ctrl+Q closes the window, which quits. The key is read as typed, and by its
 ///   position when the layout types a letter of another alphabet there, as GTK's accelerators did.
 /// - Zoom (`zoom`, lib.rs): Cmd on macOS, Ctrl elsewhere, with = or + (the keypad's too) zooms in,
-///   - zooms out and 0 goes back to 100%, wherever the focus is in this page, text fields included,
-///   as browsers do. The page's own handlers come first: one that takes the key (a diagram's own
-///   zoom) keeps it. Ctrl with the mouse wheel, or a pinch on a trackpad, zooms a step at a time.
-///   On macOS the View menu answers the same keys when the focus is in a frame; elsewhere Node's
-///   frame passes them to the Hub (`zoom` on the embed bridge).
+///   - zooms out and 0 goes back to 100%, wherever the focus is in this page, text fields included.
+///   The key is read as typed, so Ctrl+Insert (the keypad's 0 with Num Lock off) stays Copy. The
+///   page's own listeners come first, as in a browser: the script decides only once they have run,
+///   and leaves a key one of them took (Code's font size, a diagram's own zoom). On macOS the View
+///   menu answers Cmd =, - and 0 (AppKit offers them to it only when the page leaves them alone), in
+///   a frame too; the script takes the rest (+, and the keypad's +). On Windows and Linux Node's
+///   frame passes the keys to the Hub (`zoom` on the embed bridge). Ctrl with the mouse wheel zooms a
+///   step at a time, after the page's own elements; over Node's frame the wheel is the frame's.
+///
+/// Kept in `frame.js`, which `apps/hub-web/components/shell/frame-script.test.ts` runs in a page.
 pub fn frame_script() -> &'static str {
-    r#"(function(){if(window.top!==window||window.__ensembleFrame)return;window.__ensembleFrame=true;function core(){return window.__TAURI__&&window.__TAURI__.core;}var desktop=window.__ENSEMBLE_DESKTOP__||{};if(desktop.titleBar==="custom")document.addEventListener("keydown",function(e){if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||e.repeat)return;var k=String(e.key||"").toLowerCase();if(!/^[a-z]$/.test(k)&&/^\p{L}$/u.test(k))k=e.code==="KeyR"?"r":e.code==="KeyQ"?"q":k;if(k!=="r"&&k!=="q")return;e.preventDefault();if(k==="q"){var t=core();if(t)t.invoke("plugin:window|close").catch(function(){});return;}var shell=location.protocol==="tauri:"||location.hostname==="tauri.localhost";var connect=shell&&document.getElementById("connect");if(connect)connect.click();else location.reload();},true);var mac=desktop.platform==="macos";function zoomOf(e){if(e.altKey||(mac?!e.metaKey||e.ctrlKey:!e.ctrlKey||e.metaKey))return null;var k=e.key,c=e.code;if(k==="="||k==="+"||c==="Equal"||c==="NumpadAdd")return"in";if(k==="-"||k==="_"||c==="Minus"||c==="NumpadSubtract")return"out";if(k==="0"||c==="Digit0"||c==="Numpad0")return"reset";return null;}function zoom(change){var t=core();if(t)t.invoke("zoom",{change:change}).catch(function(){});}window.addEventListener("keydown",function(e){if(e.defaultPrevented||e.isComposing)return;var change=zoomOf(e);if(!change||!core())return;e.preventDefault();zoom(change);});var wheel=0,stepped=0,seen=0;window.addEventListener("wheel",function(e){if(!e.ctrlKey||e.defaultPrevented||!core())return;e.preventDefault();var now=Date.now();if(now-seen>300)wheel=0;seen=now;wheel+=e.deltaMode===1?e.deltaY*40:e.deltaY;if(Math.abs(wheel)<50||now-stepped<120)return;zoom(wheel<0?"in":"out");wheel=0;stepped=now;},{passive:false});function report(){var t=core();if(t)t.invoke("page_frame",{drawn:document.documentElement.hasAttribute("data-title-bar")}).catch(function(){});}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",report,{once:true});else report();})();"#
+    include_str!("frame.js")
 }
 
 /// Edit → Cut on Linux.
@@ -409,10 +415,11 @@ mod tests {
     #[test]
     fn the_frame_script_zooms_only_by_steps_and_after_the_page() {
         let script = frame_script();
-        assert!(script.contains(r#"t.invoke("zoom",{change:change})"#));
-        assert!(script.contains(r#"return"in""#) && script.contains(r#"return"out""#) && script.contains(r#"return"reset""#));
-        assert!(script.contains("if(e.defaultPrevented||e.isComposing)return;"), "a page that takes the key keeps it");
-        assert!(script.contains("{passive:false}"));
+        assert!(script.contains(r#"t.invoke("zoom", { change: change })"#));
+        assert!(script.contains(r#"return "in";"#) && script.contains(r#"return "out";"#) && script.contains(r#"return "reset";"#));
+        assert!(script.contains("if (!e.defaultPrevented) zoom(change);"), "decided after the page's own listeners");
+        assert!(!script.contains("Numpad") && !script.contains("e.code === \"Equal\""), "the key as typed, not its position");
+        assert!(script.contains("{ passive: false }"));
         assert!(!script.contains("set_zoom") && !script.contains("zoom:1") && !script.contains("percent"), "never a level");
     }
 }

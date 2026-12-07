@@ -25,7 +25,7 @@ export function ZoomSetting() {
   const mod = zoomModifier(platform);
   return (
     <SectionCard title="Window">
-      <SettingRow title="Zoom" description={`Everything in this window, from ${ZOOM_MIN}% to ${ZOOM_MAX}%. ${mod} + and ${mod} − work anywhere; ${mod} 0 resets.`}>
+      <SettingRow title="Zoom" description={`Everything in this window, from ${ZOOM_MIN}% to ${ZOOM_MAX}%. ${mod} + and ${mod} − zoom too, and ${mod} 0 resets.`}>
         <div className="flex items-center gap-1.5" role="group" aria-label="Zoom">
           <button type="button" className="icon-btn" aria-label="Zoom out" disabled={level !== null && level <= ZOOM_MIN} onClick={() => step("out")}>
             <Minus size={15} aria-hidden />

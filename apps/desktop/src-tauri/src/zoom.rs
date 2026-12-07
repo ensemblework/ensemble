@@ -1,7 +1,8 @@
 //! The window's zoom: browser-like steps from 50% to 200%, chosen only by in, out and reset.
 //!
 //! Pure rules here, tested; `lib.rs` applies the level to the webview, remembers it in `zoom.json`
-//! (the app's data folder, beside `mode.json`) and tells the page.
+//! (the app's data folder, beside `mode.json`) and tells the page, and `lights.rs` moves macOS's
+//! traffic lights to `lights_at`.
 
 use serde::{Deserialize, Serialize};
 
@@ -62,12 +63,42 @@ pub fn write_zoom(percent: u16) -> String {
     serde_json::to_string(&ZoomFile { percent: f64::from(nearest_step(f64::from(percent))) }).unwrap_or_default()
 }
 
+/// The traffic lights' (macOS) place at a level, in points from the window's top-left corner:
+/// `x` to the close button's left edge and `centre` down to the buttons' middle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lights {
+    pub x: f64,
+    pub centre: f64,
+}
+
+/// How far the three lights run across, from the close button's left edge to the zoom button's
+/// right edge (macOS 15 and 26).
+pub const LIGHTS_SPAN: f64 = 54.0;
+
+/// Where the traffic lights sit at `percent`. The page's top bar is 44 CSS px with a 1 px border at
+/// its foot, so its middle is 21.5 px down, and the zoom scales that; the lights are AppKit's and keep
+/// their size, so they are centred there. They start 16 pt in at 100%, the inset scaled too but kept
+/// between 10 pt (clear of the window's rounded corner at 50%) and 32 pt; their middle is never less
+/// than 10 pt down, so the 16 pt buttons always fit in the row.
+pub fn lights_at(percent: u16) -> Lights {
+    let zoom = f64::from(nearest_step(f64::from(percent))) / 100.0;
+    Lights { x: (16.0 * zoom).clamp(10.0, 32.0), centre: (21.5 * zoom).max(10.0) }
+}
+
+/// The room the page leaves the lights at the left of its title row, in CSS px (which the zoom
+/// scales): the inset, the lights and a gap after them, 80 px at 100%. Zoomed out it grows, as the
+/// lights stay the same size while the page shrinks.
+pub fn title_room(percent: u16) -> u16 {
+    let zoom = f64::from(nearest_step(f64::from(percent))) / 100.0;
+    let lights = lights_at(percent);
+    let gap = (10.0 * zoom).clamp(6.0, 20.0);
+    // Rounded first, so a whole number does not tip over to the next one.
+    (((lights.x + LIGHTS_SPAN + gap) / zoom * 1e6).round() / 1e6).ceil() as u16
+}
+
 /// The page's side, as JavaScript: `__ENSEMBLE_DESKTOP__.zoom` and the CSS variables the title row
-/// uses: `--window-zoom`; its inverse `--title-zoom`, which keeps the macOS title row at the
-/// traffic lights' height; and `--title-scale` (the inverse, but never above 1), which keeps the top
-/// bar's contents from growing past 100% there: zoomed out they shrink with the page, as they would
-/// blur and meet WebKit's smallest font if scaled back up. Top frame only, and set on `<html>` as
-/// soon as it exists.
+/// uses: `--window-zoom`, and `--title-room` (`title_room`), the room the macOS traffic lights take
+/// at the left of the title row. Top frame only, and set on `<html>` as soon as it exists.
 ///
 /// `measured`: the script the window runs at the start of every page. It cannot know a level chosen
 /// after the window opened, so it reads the level off the page itself (the window's width over the
@@ -75,13 +106,15 @@ pub fn write_zoom(percent: u16) -> String {
 pub fn page_zoom_script(percent: u16, measured: bool) -> String {
     let percent = nearest_step(f64::from(percent));
     let steps = ZOOM_STEPS.map(|step| step.to_string()).join(",");
+    let rooms = ZOOM_STEPS.map(|step| format!("{step}:{}", title_room(step))).join(",");
     let measure = if measured {
         format!("var o=window.outerWidth,i=window.innerWidth,m=o&&i?o/i*100:0;if(m>={low}&&m<={high})p=[{steps}].reduce(function(a,b){{return Math.abs(b-m)<Math.abs(a-m)?b:a;}});", low = ZOOM_STEPS[0] - 5, high = ZOOM_STEPS[ZOOM_STEPS.len() - 1] + 10)
     } else {
         String::new()
     };
     format!(
-        "(function(){{if(window.top!==window)return;var p={percent};{measure}var d=window.__ENSEMBLE_DESKTOP__;if(d)d.zoom=p;function set(){{var r=document.documentElement;if(!r)return false;r.style.setProperty('--window-zoom',String(p/100));r.style.setProperty('--title-zoom',String(100/p));r.style.setProperty('--title-scale',String(Math.min(1,100/p)));return true;}}if(!set()){{var o2=new MutationObserver(function(){{if(set())o2.disconnect();}});o2.observe(document,{{childList:true}});}}}})();"
+        "(function(){{if(window.top!==window)return;var p={percent};{measure}var d=window.__ENSEMBLE_DESKTOP__;if(d)d.zoom=p;var rooms={{{rooms}}};function set(){{var r=document.documentElement;if(!r)return false;r.style.setProperty('--window-zoom',String(p/100));r.style.setProperty('--title-room',(rooms[p]||{room})+'px');return true;}}if(!set()){{var o2=new MutationObserver(function(){{if(set())o2.disconnect();}});o2.observe(document,{{childList:true}});}}}})();",
+        room = title_room(DEFAULT_ZOOM)
     )
 }
 
@@ -153,8 +186,9 @@ mod tests {
         assert!(script.starts_with("(function(){if(window.top!==window)return;var p=200;var d="));
         assert!(script.contains("d.zoom=p"));
         assert!(script.contains("'--window-zoom',String(p/100)"));
-        assert!(script.contains("'--title-zoom',String(100/p)"));
-        assert!(script.contains("'--title-scale',String(Math.min(1,100/p))"));
+        assert!(script.contains("'--title-room',(rooms[p]||80)+'px'"));
+        assert!(script.contains("var rooms={50:140,67:107,75:98,80:94,90:86,100:80,110:76,125:70,150:62,175:57,200:53};"));
+        assert!(!script.contains("--title-zoom") && !script.contains("--title-scale"), "the title row zooms with the page");
         assert!(script.contains("MutationObserver"), "waits for <html> when it is not there yet");
         assert!(!script.contains("outerWidth"));
         assert!(page_zoom_script(130, false).contains("var p=125;"));
@@ -169,6 +203,28 @@ mod tests {
         let small = fallback_indicator_script(200);
         assert!(small.contains("scale(0.5000)") && small.contains("top='28.00px'"), "one size at every level");
         assert!(fallback_indicator_script(50).contains("scale(2.0000)"));
+    }
+
+    #[test]
+    fn the_lights_sit_in_the_middle_of_the_top_bar_at_every_level() {
+        assert_eq!(lights_at(100), Lights { x: 16.0, centre: 21.5 }, "as before the zoom");
+        assert_eq!(lights_at(50), Lights { x: 10.0, centre: 10.75 });
+        assert_eq!(lights_at(150), Lights { x: 24.0, centre: 32.25 });
+        assert_eq!(lights_at(200), Lights { x: 32.0, centre: 43.0 });
+        assert_eq!(lights_at(130), lights_at(125), "a step");
+        for step in ZOOM_STEPS {
+            let zoom = f64::from(step) / 100.0;
+            let lights = lights_at(step);
+            assert!((lights.centre - 21.5 * zoom).abs() < 1e-9, "{step}%: the top bar's middle");
+            assert!(lights.centre - 8.0 >= 2.0, "{step}%: the buttons fit in the row");
+            assert!((10.0..=32.0).contains(&lights.x), "{step}%: inset");
+            let room = f64::from(title_room(step)) * zoom;
+            assert!(room >= lights.x + LIGHTS_SPAN + 6.0, "{step}%: the page leaves the lights room");
+            assert!(room <= lights.x + LIGHTS_SPAN + 21.0, "{step}%: and not much more");
+        }
+        assert_eq!(title_room(100), 80, "the room the page always left");
+        assert_eq!(title_room(50), 140);
+        assert_eq!(title_room(200), 53);
     }
 
     #[test]

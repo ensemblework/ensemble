@@ -8,6 +8,8 @@
 
 mod assets;
 mod diagnostics;
+#[cfg(target_os = "macos")]
+mod lights;
 mod mode;
 mod sidecar;
 mod site;
@@ -48,14 +50,6 @@ const TITLE_BAR: Option<&str> = Some("overlay");
 const TITLE_BAR: Option<&str> = Some("custom");
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 const TITLE_BAR: Option<&str> = None;
-
-/// Where the traffic lights sit: centred on the page's 44px top bar (above its 1px bottom
-/// border). The runtime grows the title bar container to the button height plus `y` and leaves
-/// the buttons at its foot, so their centre lands 1.5pt below `y` (measured on macOS 15 and 26),
-/// and they run from 17 to about 69pt across. The Hub (`components/shell/window-frame.css`) and
-/// the start page (`ui/app.css`) leave 80px free on the left for them.
-#[cfg(target_os = "macos")]
-const TRAFFIC_LIGHTS: (f64, f64) = (16.0, 20.0);
 
 /// What the site in the window may do: be the window's title bar, show a file the app saved for
 /// it, show the app's sign-in screen and open its own or its Node's pages in the browser. The list
@@ -155,6 +149,17 @@ pub fn run() {
                 .expect("empty motion response")
         })
         .on_window_event(|window, event| {
+            // The traffic lights again where the zoom wants them, after anything that may lay the
+            // title bar out (the window's own notifications catch most of it first: `lights.rs`).
+            #[cfg(target_os = "macos")]
+            if window.label() == MAIN_WINDOW
+                && matches!(event, tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_) | tauri::WindowEvent::ThemeChanged(_) | tauri::WindowEvent::ScaleFactorChanged { .. })
+            {
+                if let Ok(ns_window) = window.ns_window() {
+                    // Window events come on the main thread.
+                    unsafe { lights::place(ns_window, current_zoom()) };
+                }
+            }
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             desktop::on_window_event(window, event);
         })
@@ -218,6 +223,15 @@ pub fn run() {
             if level != DEFAULT_ZOOM {
                 let _ = window.set_zoom(f64::from(level) / 100.0);
             }
+            // The traffic lights in the middle of the top bar at this level, and kept there.
+            #[cfg(target_os = "macos")]
+            if let Ok(ns_window) = window.ns_window() {
+                // `setup` runs on the main thread, and the window lives as long as the app.
+                unsafe {
+                    lights::place(ns_window, level);
+                    lights::keep_placed(ns_window, current_zoom);
+                }
+            }
             if let Ok(current) = window.url() {
                 if is_shell(&current) {
                     if let Ok(mut guard) = app.state::<Mutex<AppState>>().lock() {
@@ -238,6 +252,9 @@ pub fn run() {
                 if maximize {
                     let _ = window.maximize();
                 }
+                // Showing the window lays its title bar out once more.
+                #[cfg(target_os = "macos")]
+                place_lights(&window);
                 desktop::mark_ready();
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -367,7 +384,7 @@ fn on_page_load(window: tauri::WebviewWindow, payload: tauri::webview::PageLoadP
     }
     // The zoom stays with the window across pages (WebView2 may reset it for another origin), and the
     // new page learns the level for its title row before it draws much.
-    let level = ZOOM_LEVEL.load(Ordering::SeqCst);
+    let level = current_zoom();
     if level != DEFAULT_ZOOM {
         let _ = window.set_zoom(f64::from(level) / 100.0);
     }
@@ -376,6 +393,21 @@ fn on_page_load(window: tauri::WebviewWindow, payload: tauri::webview::PageLoadP
 
 /// The window's zoom in percent: one of `zoom::ZOOM_STEPS`, remembered in `zoom.json`.
 static ZOOM_LEVEL: AtomicU16 = AtomicU16::new(DEFAULT_ZOOM);
+
+fn current_zoom() -> u16 {
+    ZOOM_LEVEL.load(Ordering::SeqCst)
+}
+
+/// macOS: the traffic lights where the current zoom wants them (`lights.rs`), on the main thread.
+#[cfg(target_os = "macos")]
+fn place_lights(window: &tauri::WebviewWindow) {
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        if let Ok(ns_window) = target.ns_window() {
+            unsafe { lights::place(ns_window, current_zoom()) };
+        }
+    });
+}
 
 fn zoom_path(app: &tauri::AppHandle) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|dir| dir.join(ZOOM_FILE))
@@ -399,7 +431,7 @@ fn save_zoom(app: &tauri::AppHandle, level: u16) {
 /// applies it to the window, remembers it and shows the level. At 50% or 200% the level stays and
 /// still shows, so the limit is visible.
 pub(crate) fn change_zoom(app: &tauri::AppHandle, change: ZoomChange) -> u16 {
-    let before = ZOOM_LEVEL.load(Ordering::SeqCst);
+    let before = current_zoom();
     let after = next_zoom(before, change);
     if change == ZoomChange::Current {
         return after;
@@ -409,6 +441,8 @@ pub(crate) fn change_zoom(app: &tauri::AppHandle, change: ZoomChange) -> u16 {
     if after != before {
         let _ = window.set_zoom(f64::from(after) / 100.0);
         let _ = window.eval(page_zoom_script(after, false));
+        #[cfg(target_os = "macos")]
+        place_lights(&window);
         save_zoom(app, after);
     }
     if window.url().is_ok_and(|url| is_own_page(app, &url)) {
@@ -568,8 +602,7 @@ fn build_window(
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(TRAFFIC_LIGHTS.0, TRAFFIC_LIGHTS.1));
+        .hidden_title(true);
     // Undecorated windows still resize from their edges; the shadow keeps the
     // window's outline (and Windows 11's rounded corners).
     #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -1038,7 +1071,7 @@ fn popup_app_menu(window: &tauri::WebviewWindow, x: f64, y: f64) -> Result<(), S
     let scale = window.scale_factor().map_err(|error| error.to_string())?;
     let size = window.inner_size().map_err(|error| error.to_string())?.to_logical::<f64>(scale);
     // The page measures in its own pixels, which the zoom makes larger or smaller than the window's.
-    let zoom = f64::from(ZOOM_LEVEL.load(Ordering::SeqCst)) / 100.0;
+    let zoom = f64::from(current_zoom()) / 100.0;
     let (x, y) = (x * zoom, y * zoom);
     let point = tauri::LogicalPosition::new(x.clamp(0.0, size.width.max(0.0)), y.clamp(0.0, size.height.max(0.0)));
     let menu = window.app_handle().menu().ok_or("The menu is not ready.")?;
