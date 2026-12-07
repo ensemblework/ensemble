@@ -99,8 +99,9 @@ pub struct AppState {
     corrections: Vec<Instant>,
     /// When the window last went home because a page kept coming back.
     looped_at: Option<Instant>,
-    /// Main-frame loads so far: whether the window moved on after a correction.
-    loads: u64,
+    /// `history.length` on the page `return_to` names, when the app could read it: whether a framed
+    /// page pushed a new history entry (go back) or replaced the page's own (load it again).
+    return_depth: Option<u32>,
 }
 
 struct ProbeFailure {
@@ -287,7 +288,7 @@ fn state_from(config_path: PathBuf, motion_path: PathBuf, resolved: ResolvedSite
         return_to: None,
         corrections: Vec::new(),
         looped_at: None,
-        loads: 0,
+        return_depth: None,
     }
 }
 
@@ -346,14 +347,12 @@ fn on_page_load(window: tauri::WebviewWindow, payload: tauri::webview::PageLoadP
     }
     let url = payload.url();
     let app = window.app_handle();
-    if let Ok(mut guard) = app.state::<Mutex<AppState>>().lock() {
-        guard.loads += 1;
-    }
     if let Some((kind, site)) = framed_site(app, url) {
         correct_window_page(&window, url, kind, site);
         return;
     }
-    if matches!(url.scheme(), "http" | "https") && !may_draw_frame(url) {
+    // A `blob:` page as the window's own (none of the app's pages is one) cannot draw the title bar.
+    if url.scheme() == "blob" || (matches!(url.scheme(), "http" | "https") && !may_draw_frame(url)) {
         show_os_frame(&window, true);
     }
 }
@@ -372,7 +371,7 @@ const CORRECTION_GRACE: Duration = Duration::from_secs(6);
 /// the window goes home once, and the second time stops on the app's own page with what happened.
 fn correct_window_page(window: &tauri::WebviewWindow, url: &Url, kind: Framed, site: Option<Url>) {
     let app = window.app_handle();
-    let Some((looping, again, back, home, loads)) = app.state::<Mutex<AppState>>().lock().ok().map(|mut guard| {
+    let Some((looping, again, back, depth, home)) = app.state::<Mutex<AppState>>().lock().ok().map(|mut guard| {
         let now = Instant::now();
         guard.corrections.retain(|at| now.duration_since(*at) < LOOP_WINDOW);
         guard.corrections.push(now);
@@ -382,7 +381,7 @@ fn correct_window_page(window: &tauri::WebviewWindow, url: &Url, kind: Framed, s
             guard.corrections.clear();
             guard.looped_at = Some(now);
         }
-        (looping, again, guard.return_to.take(), home_of(&guard), guard.loads)
+        (looping, again, guard.return_to.take(), guard.return_depth.take(), home_of(&guard))
     }) else {
         show_os_frame(window, true);
         return;
@@ -402,20 +401,27 @@ fn correct_window_page(window: &tauri::WebviewWindow, url: &Url, kind: Framed, s
         (Framed::Node, Some(hub)) => format!("location.replace({})", json_string(hub.as_str())),
         _ => {
             open_external(app, url);
+            // Back to the page the window was on: through history when the framed page added an entry
+            // (the page may come back from the back-forward cache as it was), else by loading it again
+            // in the framed page's place, so Back never skips a page.
             let back = back.unwrap_or_else(|| home.clone());
-            format!("if(history.length>1)history.back();else location.replace({})", json_string(back.as_str()))
+            let replace = format!("location.replace({})", json_string(back.as_str()));
+            match depth {
+                Some(depth) => format!("if(history.length>{depth})history.back();else {replace}"),
+                None => replace,
+            }
         }
     };
     let _ = window.eval(script);
+    // Judged by origin: a page that stopped the load and then moved itself with `pushState` is still
+    // not one of the site's pages.
     let window = window.clone();
-    let stuck = url.clone();
     std::thread::spawn(move || {
         std::thread::sleep(CORRECTION_GRACE);
         let main = window.clone();
         let _ = main.run_on_main_thread(move || {
             let app = window.app_handle();
-            let moved = app.state::<Mutex<AppState>>().lock().map(|guard| guard.loads != loads).unwrap_or(true);
-            if !moved && window.url().ok().as_ref() == Some(&stuck) {
+            if window.url().is_ok_and(|current| !is_own_page(app, &current)) {
                 show_os_frame(&window, true);
                 let _ = window.navigate(home);
             }
@@ -544,8 +550,7 @@ fn download_notice(app: &tauri::AppHandle, path: Option<PathBuf>, success: bool)
     let name = path
         .as_ref()
         .and_then(|path| path.file_name())
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "The file".to_string());
+        .map(|name| name.to_string_lossy().into_owned());
     let folder = path
         .as_ref()
         .and_then(|path| path.parent())
@@ -563,8 +568,13 @@ fn download_notice(app: &tauri::AppHandle, path: Option<PathBuf>, success: bool)
         }),
         _ => None,
     };
-    eprintln!("ensemble desktop: {} {name} in {folder}", if success { "saved" } else { "could not save" });
-    let text = if success { format!("Saved {name} to {folder}") } else { format!("Could not save {name}") };
+    let text = match (&name, success) {
+        (Some(name), true) => format!("Saved {name} to {folder}"),
+        (None, true) => format!("Saved a file to {folder}"),
+        (Some(name), false) => format!("Could not save {name}"),
+        (None, false) => "Could not save the file".to_string(),
+    };
+    eprintln!("ensemble desktop: {text}");
     let notice = serde_json::json!({ "id": id, "name": name, "folder": folder, "ok": success });
     let script = format!("(function(){{try{{var hub=window.__ENSEMBLE_HUB__;return !!(hub&&hub.downloaded&&hub.downloaded({notice}));}}catch(e){{return false;}}}})()");
     let fallback = app.clone();
@@ -576,7 +586,7 @@ fn download_notice(app: &tauri::AppHandle, path: Option<PathBuf>, success: bool)
         })
     });
     if !matches!(shown, Some(Ok(()))) {
-        system_notice(app, if success { "Saved a file to Downloads" } else { "Could not save a file" });
+        system_notice(app, if success { "Saved a file to Downloads" } else { "Could not save the file" });
     }
 }
 
@@ -598,8 +608,10 @@ fn is_own_page(app: &tauri::AppHandle, url: &Url) -> bool {
 }
 
 /// Shows a file the window saved (its notice's button) in Finder, Explorer or the file manager.
-/// Only files the app itself saved, by their notice's number.
-#[tauri::command]
+/// Only files the app itself saved, by their notice's number. Off the main thread: on Linux the
+/// file manager is asked over D-Bus, which waits when none answers. `missing` when the file was
+/// moved, renamed or deleted since, or has left the list.
+#[tauri::command(async)]
 fn reveal_download(app: tauri::AppHandle, id: u32) -> Result<(), String> {
     let path = SAVED
         .lock()
@@ -607,7 +619,8 @@ fn reveal_download(app: tauri::AppHandle, id: u32) -> Result<(), String> {
         .iter()
         .find(|(saved, _)| *saved == id)
         .map(|(_, path)| path.clone())
-        .ok_or("That file is no longer in the list.")?;
+        .filter(|path| path.exists())
+        .ok_or("missing")?;
     app.opener().reveal_item_in_dir(path).map_err(|error| error.to_string())
 }
 
@@ -633,10 +646,20 @@ fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
             leave_frame(app, url, kind, site.as_ref());
             return false;
         }
-        let here = app.get_webview_window(MAIN_WINDOW).and_then(|window| window.url().ok());
-        if let Some(here) = here.filter(|here| framed_site(app, here).is_none()) {
-            if let Ok(mut guard) = app.state::<Mutex<AppState>>().lock() {
-                guard.return_to = Some(here);
+        if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+            if let Some(here) = window.url().ok().filter(|here| is_own_page(app, here)) {
+                if let Ok(mut guard) = app.state::<Mutex<AppState>>().lock() {
+                    guard.return_to = Some(here.clone());
+                    guard.return_depth = None;
+                }
+                let state = app.clone();
+                let _ = window.eval_with_callback("history.length", move |result| {
+                    if let (Ok(depth), Ok(mut guard)) = (result.trim().parse::<u32>(), state.state::<Mutex<AppState>>().lock()) {
+                        if guard.return_to.as_ref() == Some(&here) {
+                            guard.return_depth = Some(depth);
+                        }
+                    }
+                });
             }
         }
         return true;
@@ -667,6 +690,12 @@ fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
 }
 
 fn on_new_window(app: &tauri::AppHandle, url: Url) -> NewWindowResponse<tauri::Wry> {
+    // A new window on `about:` or `blob:` would put that page (perhaps a frame's, from another
+    // origin) in the Hub's place, with no title bar: the app has one window, so nothing opens.
+    // Saving a `blob:` file is a download, not a new window, and still works.
+    if matches!(url.scheme(), "about" | "blob") {
+        return NewWindowResponse::Deny;
+    }
     if let Some((kind, site)) = framed_site(app, &url) {
         leave_frame(app, &url, kind, site.as_ref());
         return NewWindowResponse::Deny;

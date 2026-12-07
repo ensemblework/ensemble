@@ -84,14 +84,17 @@ export function appPlatform(): string | null {
   return native()?.platform ?? null;
 }
 
-/** Shows a file the app saved in Finder, Explorer or the file manager, by the number its notice gave it. */
-export async function revealDownload(id: number): Promise<boolean> {
+/**
+ * Shows a file the app saved in Finder, Explorer or the file manager, by the number its notice gave it: `missing`
+ * when it was moved, renamed or deleted since, `failed` when nothing could show it.
+ */
+export async function revealDownload(id: number): Promise<"shown" | "missing" | "failed"> {
   const invoke = invoker();
-  if (!invoke || (!inAccountApp() && !inLocalApp())) return false;
+  if (!invoke || (!inAccountApp() && !inLocalApp())) return "failed";
   try {
     await invoke("reveal_download", { id });
-    return true;
-  } catch {
-    return false;
+    return "shown";
+  } catch (error) {
+    return error === "missing" ? "missing" : "failed";
   }
 }

@@ -16,12 +16,12 @@ export type DesktopHub = {
   version: 1;
   /** A Node page (`/r/abc?x=1#m-2`, Node's own path) in the Nodes tab; false when it is not one or the tab is not here. */
   openNode: (path: unknown) => boolean;
-  /** A file the app saved (`id` for its Show button), or could not save. */
+  /** A file the app saved (`id` for its Show button), or could not save; `name` may be unknown. */
   downloaded: (file: unknown) => boolean;
 };
 
 type Where = { pathname: string; search: string; hash: string };
-type Hooks = { push: (href: string) => void; where: () => Where; nodes: boolean; toast: (text: string, options?: ToastOptions) => void; reveal: (id: number) => void; platform: string | null };
+type Hooks = { push: (href: string) => void; where: () => Where; nodes: boolean; toast: (text: string, options?: ToastOptions) => void; reveal: (id: number) => Promise<"shown" | "missing" | "failed">; platform: string | null };
 
 const MAX_NAME = 255;
 
@@ -40,16 +40,21 @@ export function desktopHub(hooks: Hooks): DesktopHub {
     downloaded(file) {
       if (!file || typeof file !== "object") return false;
       const row = file as Record<string, unknown>;
+      if (typeof row.ok !== "boolean") return false;
       const name = typeof row.name === "string" ? row.name.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, MAX_NAME) : "";
       const folder = typeof row.folder === "string" && row.folder ? row.folder.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, MAX_NAME) : "Downloads";
-      if (!name) return false;
-      if (row.ok !== true) {
-        hooks.toast(`Could not save ${name}`, { tone: "error" });
+      if (!row.ok) {
+        hooks.toast(name ? `Could not save ${name}` : "Could not save the file", { tone: "error" });
         return true;
       }
-      const id = typeof row.id === "number" && Number.isInteger(row.id) && row.id > 0 ? row.id : null;
+      const id = name && typeof row.id === "number" && Number.isInteger(row.id) && row.id > 0 ? row.id : null;
       const label = hooks.platform === "macos" ? "Show in Finder" : "Show in folder";
-      hooks.toast(`Saved ${name} to ${folder}`, { tone: "ok", ...(id !== null ? { action: { label, run: () => hooks.reveal(id) } } : {}) });
+      // A file moved, renamed or deleted since cannot be shown: say so rather than do nothing.
+      const show = (id: number) => void hooks.reveal(id).then((result) => {
+        if (result === "missing") hooks.toast(`Could not find ${name}`, { tone: "error" });
+        else if (result === "failed") hooks.toast(`Could not show ${name}`, { tone: "error" });
+      });
+      hooks.toast(name ? `Saved ${name} to ${folder}` : `Saved a file to ${folder}`, { tone: "ok", ...(id !== null ? { action: { label, run: () => show(id) } } : {}) });
       return true;
     },
   };
@@ -68,7 +73,7 @@ export function DesktopHost() {
       where: () => ({ pathname: window.location.pathname, search: window.location.search, hash: window.location.hash }),
       nodes: account,
       toast: emitToast,
-      reveal: (id) => void revealDownload(id),
+      reveal: revealDownload,
       platform: appPlatform(),
     });
     const target = window as HubWindow;
