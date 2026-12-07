@@ -148,7 +148,8 @@ test("a screen without a top row still moves the window; macOS draws no buttons 
 });
 
 test("every layout rule waits for the frameless window", () => {
-  const rules = css.replace(/\/\*[\s\S]*?\*\//g, "").split("}").map((rule) => rule.split("{")[0]!.trim()).filter(Boolean);
+  // A media query only narrows its rules: its own selectors are the ones checked.
+  const rules = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@media[^{]*\{/g, "").split("}").map((rule) => rule.split("{")[0]!.trim()).filter(Boolean);
   for (const rule of rules) {
     for (const selector of rule.split(/,(?![^(]*\))/).map((part) => part.trim())) {
       if (selector.startsWith("html[data-title-bar")) continue;

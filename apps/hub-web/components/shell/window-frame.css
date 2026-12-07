@@ -36,6 +36,11 @@ html[data-title-bar="overlay"]:not([data-window-fullscreen]) .topbar {
   width: calc(100% / var(--title-zoom, 1)); margin-bottom: calc(44px * (var(--title-zoom, 1) - 1));
 }
 html[data-title-bar="overlay"]:not([data-window-fullscreen]) .window-drag-strip { height: calc(32px * var(--title-zoom, 1)); }
+/* A narrow page (a small window, or a large zoom) puts the sidebar in a drawer, so the top bar starts at the left
+   edge, under the lights: it starts after them instead. */
+@media (max-width: 767px) {
+  html[data-title-bar="overlay"]:not([data-window-fullscreen]) .topbar { padding-left: 80px; }
+}
 .titlebar-strip { display: none; }
 html[data-title-bar="overlay"]:not([data-window-fullscreen]) .app-sidebar:not(.sidebar-mobile) { padding-top: var(--titlebar-h); }
 html[data-title-bar="overlay"]:not([data-window-fullscreen]) .app-sidebar:not(.sidebar-mobile) .sidebar-brand { margin-top: 0; }

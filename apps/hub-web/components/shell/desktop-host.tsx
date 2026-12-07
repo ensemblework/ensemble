@@ -103,10 +103,13 @@ export function DesktopHost() {
   return zoom ? <ZoomLevel key={zoom.at} level={zoom.level} /> : null;
 }
 
-/** The window's zoom for a moment after it changes: a small label under the top bar, centred. */
+/**
+ * The window's zoom for a moment after it changes: a small label under the top bar, centred. It keeps one size at every
+ * level (`--title-zoom` is 1 / zoom), as a browser's zoom bubble does, so 50% is as readable as 200%.
+ */
 export function ZoomLevel({ level }: { level: number }) {
   return (
-    <div role="status" aria-live="polite" className="zoom-level pop-in pointer-events-none fixed left-1/2 z-[2400] -translate-x-1/2 rounded-full border border-line bg-raised px-3 py-1.5 text-[13px] font-semibold tabular-nums text-ink shadow-pop" style={{ top: "calc(var(--titlebar-h, 44px) + 12px)" }}>
+    <div role="status" aria-live="polite" className="zoom-level pointer-events-none fixed left-1/2 z-[2400] rounded-full border border-line bg-raised px-3 py-1.5 text-[13px] font-semibold tabular-nums text-ink shadow-pop" style={{ top: "calc(var(--titlebar-h, 44px) + 12px)", transform: "translateX(-50%) scale(var(--title-zoom, 1))", transformOrigin: "top center" }}>
       <span className="sr-only">Zoom </span>{level}%
     </div>
   );

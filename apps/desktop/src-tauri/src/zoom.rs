@@ -83,11 +83,14 @@ pub fn page_zoom_script(percent: u16, measured: bool) -> String {
 }
 
 /// A small "125%" for pages that draw none of their own (the start page, an older Hub): fixed at the
-/// top centre, gone a moment later. Built with the DOM, so a page's style rules do not matter.
+/// top centre, the same size at every level, gone a moment later. Built with the DOM, so a page's
+/// style rules do not matter.
 pub fn fallback_indicator_script(percent: u16) -> String {
+    let percent = nearest_step(f64::from(percent));
+    let inverse = 100.0 / f64::from(percent);
     format!(
-        "(function(){{if(window.top!==window||!document.body)return;var id='ensemble-zoom-indicator',el=document.getElementById(id);if(!el){{el=document.createElement('div');el.id=id;el.setAttribute('role','status');var s=el.style;s.position='fixed';s.top='56px';s.left='50%';s.transform='translateX(-50%)';s.zIndex='2147483647';s.padding='6px 12px';s.borderRadius='999px';s.font='600 13px system-ui,sans-serif';s.background='rgba(20,18,16,.86)';s.color='#fff';s.pointerEvents='none';s.transition='opacity 160ms ease';document.body.appendChild(el);}}el.textContent='{percent}%';el.style.opacity='1';clearTimeout(el.__t);el.__t=setTimeout(function(){{el.style.opacity='0';}},1200);}})();",
-        percent = nearest_step(f64::from(percent)),
+        "(function(){{if(window.top!==window||!document.body)return;var id='ensemble-zoom-indicator',el=document.getElementById(id);if(!el){{el=document.createElement('div');el.id=id;el.setAttribute('role','status');var s=el.style;s.position='fixed';s.left='50%';s.transformOrigin='top center';s.zIndex='2147483647';s.padding='6px 12px';s.borderRadius='999px';s.font='600 13px system-ui,sans-serif';s.background='rgba(20,18,16,.86)';s.color='#fff';s.pointerEvents='none';s.transition='opacity 160ms ease';document.body.appendChild(el);}}el.style.top='{top:.2}px';el.style.transform='translateX(-50%) scale({inverse:.4})';el.textContent='{percent}%';el.style.opacity='1';clearTimeout(el.__t);el.__t=setTimeout(function(){{el.style.opacity='0';}},1200);}})();",
+        top = 56.0 * inverse,
     )
 }
 
@@ -159,6 +162,9 @@ mod tests {
         assert!(pill.contains("'125%'"));
         assert!(!pill.contains("innerHTML"));
         assert!(fallback_indicator_script(9999).contains("'200%'"));
+        let small = fallback_indicator_script(200);
+        assert!(small.contains("scale(0.5000)") && small.contains("top='28.00px'"), "one size at every level");
+        assert!(fallback_indicator_script(50).contains("scale(2.0000)"));
     }
 
     #[test]
