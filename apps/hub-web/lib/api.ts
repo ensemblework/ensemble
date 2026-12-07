@@ -1,3 +1,4 @@
+import { windowClient } from "./window-client";
 import { browserTimeZone } from "./time-zones";
 import type { SecretAnswer, SecretTarget } from "./node-secret";
 import type { McpOAuthConnections, McpOAuthConsent, McpOAuthDecision, SkillKind, SkillSource, SkillUpstream, ToolCatalog } from "@ensemble/shared-types";
@@ -587,6 +588,8 @@ export type NodeApprovalCard = {
     computer?: string | null;
     /** Secret cards: the destinations the secret may be sent to (secret_http). */
     allow?: string[];
+    /** Secret cards being saved (`status: "saving"`): since when. Listed here only once that save is stuck. */
+    savingAt?: string | null;
     /** Held captures: the files waiting for a check (previewed in Node). */
     evidence?: Array<{ id: string; name: string }>;
     /** A request to someone in a room, drafted by the node for the person to send (`type: "post"`). */
@@ -2251,8 +2254,11 @@ export const api = bindClient({
     }>(`/api/agent/threads/${id}`),
   /** Stops a lead thread's roles at work (its children), not the lead: the team strip's "Stop team". */
   stopCodeTeam: (id: string) => post<{ stopped: number }>(`/api/agent/threads/${id}/team/stop`),
-  /** The thread is open on screen (`open`) or closed: what its agent asks while it is open waits in it first, then goes to Needs me. */
-  watchCodeThread: (id: string, open = true) => post<void>(`/api/agent/threads/${id}/watch`, { open }),
+  /**
+   * The thread is open on screen (`open`) or closed: what its agent asks while it is open waits in it first, then goes to
+   * Needs me. `client` is this window's id (lib/window-client.ts): closing it here leaves another window's mark alone.
+   */
+  watchCodeThread: (id: string, open = true) => post<void>(`/api/agent/threads/${id}/watch`, { open, client: windowClient() }),
   /**
    * One browser tab of Code is in front of the person, or no longer, by its own `tab` id: a thread's finished turn notifies
    * only while no tab is; on the Agents tab (`surface: "agents"`) a thread's ask also waits in the thread first.

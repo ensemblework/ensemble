@@ -244,14 +244,18 @@ test("a listed secret card is answered here with the sealed secret form, or decl
   }
 });
 
-test("a secret its computer is saving says so, with nothing to answer; Decline waits while this page sends one", async () => {
-  const saving = nodeCard("c-saving", { type: "secret", name: "OPENAI_API_KEY", computer: "Studio", status: "saving" }, { body: "For the eval run" });
-  const view = await page({ decisions: [], cards: [saving] });
+test("a secret its computer is saving says so; a save stuck over 30 s is offered again; Decline waits while this page sends one", async () => {
+  const saving = nodeCard("c-saving", { type: "secret", name: "OPENAI_API_KEY", computer: "Studio", status: "saving", savingAt: new Date(Date.now() - 5_000).toISOString() }, { body: "For the eval run" });
+  const stuck = nodeCard("c-stuck", { type: "secret", name: "STRIPE_TEST_KEY", computer: "Studio", status: "saving", savingAt: new Date(Date.now() - 60_000).toISOString() }, { body: "For the checkout tests" });
+  const view = await page({ decisions: [], cards: [saving, stuck] });
   try {
-    const card = view.host.querySelector<HTMLElement>('[data-testid="node-card-secret"]')!;
-    assert.equal(card.querySelector('[data-testid="secret-saving"]')?.textContent, "Saving on Studio…");
-    assert.equal(card.querySelector("input"), null, "no empty form");
-    assert.equal(button(card, /Decline/), undefined, "no Decline");
+    const [busy, again] = [...view.host.querySelectorAll<HTMLElement>('[data-testid="node-card-secret"]')];
+    assert.equal(busy!.querySelector('[data-testid="secret-saving"]')?.textContent, "Saving on Studio…");
+    assert.equal(busy!.querySelector("input"), null, "no empty form");
+    assert.equal(button(busy!, /Decline/), undefined, "no Decline");
+    assert.equal(again!.querySelector('[data-testid="secret-saving"]'), null, "the server lost that save: it can be answered again");
+    assert.ok(again!.querySelector('input[aria-label="Value for STRIPE_TEST_KEY"]'), "the form");
+    assert.equal(button(again!, /Decline/)?.disabled, false);
   } finally {
     await view.done();
   }

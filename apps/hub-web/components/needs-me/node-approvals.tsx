@@ -224,6 +224,9 @@ export function useNodeApprovals() {
 
 type ApprovalList = { approvals: NodeApprovalCard[]; nodeUrl: string | null };
 
+/** A secret's save older than this is stuck and can be answered again (hub-api node/node-secrets.ts `SAVE_STALE_MS`). */
+const SAVE_STALE_MS = 30_000;
+
 /**
  * Settles a card with one of its two answers. It leaves at once. Refused because it is no longer waiting (409: answered
  * elsewhere, or its asker left), it stays gone with the server's reason, and the list is read again. What it asked for
@@ -349,8 +352,10 @@ function OwnCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: string | 
   const handle = card.node?.slug ?? "node";
   const words = nodeCardWords(card.data, handle, card.room?.title ?? "this chat");
   const secret = card.data.type === "secret";
-  // Saved from the chat or a phone, its computer is saving it: nothing to answer until it is saved or offered again.
-  const saving = secret && card.data.status === "saving";
+  // Saved from the chat or a phone, its computer is saving it: nothing to answer. A save older than half a minute is
+  // stuck (the server lost it) and is offered again, as in Ensemble Node (its components/secret-box.tsx); the server
+  // lists a saving secret only then.
+  const saving = secret && card.data.status === "saving" && !(card.data.savingAt && Date.now() - Date.parse(card.data.savingAt) > SAVE_STALE_MS);
   const [sending, setSending] = useState(false);
   const inPlace = answeredInPlace(card.data);
   const open = cardUrl(card, nodeUrl);
