@@ -92,24 +92,42 @@ function describe(shown: Shown, open: Open): { tip: string; name: string } {
   };
 }
 
-/** A chip this space has no record for: focusable, with the reason as its description and, on hover, focus or tap, on screen. */
+/**
+ * A chip this space has no record for: a button that is not a link. Why it is unavailable is its
+ * accessible description, always, and on screen while it is hovered, has focus or was tapped or
+ * clicked (a click keeps it open; a tap elsewhere, leaving it or Escape closes it).
+ */
 function MissingChip({ shown, card }: { shown: Shown; card: boolean }) {
   const reasonId = useId();
-  const tipId = useId();
-  const [open, setOpen] = useState(false);
+  const [hover, setHover] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const open = hover || focus || pinned;
   const [box, setBox] = useState<{ left: number; top: number } | null>(null);
   const anchor = useRef<HTMLButtonElement>(null);
   const codeLayer = useContext(CodeLayer);
   const z = useLayerZ(130);
   const IconView = shown.icon as ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
+  const close = () => {
+    setHover(false);
+    setFocus(false);
+    setPinned(false);
+  };
   useEffect(() => {
     if (!open || !anchor.current) return setBox(null);
     const rect = anchor.current.getBoundingClientRect();
     const width = Math.min(280, window.innerWidth - 16);
     setBox({ left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)), top: rect.bottom + 6 });
-    const close = () => setOpen(false);
+    // A tap or click anywhere else closes it (a tapped button does not always take focus, so blur is not enough).
+    const outside = (event: PointerEvent) => {
+      if (!anchor.current?.contains(event.target as Node)) close();
+    };
     window.addEventListener("scroll", close, true);
-    return () => window.removeEventListener("scroll", close, true);
+    document.addEventListener("pointerdown", outside);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      document.removeEventListener("pointerdown", outside);
+    };
   }, [open]);
   const body = card ? (
     <>
@@ -135,19 +153,21 @@ function MissingChip({ shown, card }: { shown: Shown; card: boolean }) {
         data-kind={shown.kind}
         data-state="missing"
         aria-describedby={reasonId}
-        aria-expanded={open}
         onClick={(event) => {
           stop(event);
-          setOpen((value) => !value);
+          setPinned(true);
         }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
-        onMouseEnter={() => setOpen(true)}
-        onMouseLeave={() => setOpen(false)}
+        onFocus={() => setFocus(true)}
+        onBlur={() => {
+          setFocus(false);
+          setPinned(false);
+        }}
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
         onKeyDown={(event) => {
           if (event.key === "Escape" && open) {
             event.stopPropagation();
-            setOpen(false);
+            close();
           }
         }}
       >
@@ -159,7 +179,8 @@ function MissingChip({ shown, card }: { shown: Shown; card: boolean }) {
       </span>
       {open && box && typeof document !== "undefined"
         ? createPortal(
-            <div id={tipId} role="tooltip" aria-hidden="true" className="record-link-tip" {...codeLayerProps(codeLayer)} style={{ position: "fixed", left: box.left, top: box.top, zIndex: z }}>
+            // What the description says, on screen; assistive technology reads the description instead.
+            <div aria-hidden="true" className="record-link-tip" data-record-tip="" {...codeLayerProps(codeLayer)} style={{ position: "fixed", left: box.left, top: box.top, zIndex: z }}>
               {MISSING_REASON}
             </div>,
             document.body,

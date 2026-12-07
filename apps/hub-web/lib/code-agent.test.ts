@@ -178,6 +178,12 @@ test("a reply's links to Ensemble records become cards, once each, with their na
   assert.equal(links[0]!.href, `/files/${id}`);
   // Another site's path, or another Ensemble environment's address, is not a record of this Hub.
   assert.deepEqual(recordLinks(`See https://example.com/tasks/${id} and [prod](https://app.ensemblework.com/pages/${id}).`), []);
+  // A card opens the address rebuilt from the record's kind and id, as a chip in text does, never the address as written.
+  const rebuilt = recordLinks(`Open /tasks/${id.toUpperCase()}/?peek=x#top, /tasks/abc12345 and [notes](/meetings?note=${id.replace("3f", "6f")}).`);
+  assert.deepEqual(rebuilt.map((row) => [row.kind, row.id, row.href]), [
+    ["meeting", id.replace("3f", "6f"), `/meetings?note=${id.replace("3f", "6f")}`],
+    ["task", id, `/tasks/${id}`],
+  ]);
 });
 
 test("a message's mentions of pages and meeting notes go as handles, and what the server attached stays out of the thread", () => {

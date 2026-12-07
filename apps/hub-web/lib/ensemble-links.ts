@@ -19,7 +19,7 @@ export type LinkEnv = { origin: string | null; nodeOrigin: string | null };
 
 export type EnsembleLink =
   /** One record in this Hub. `href` is its Hub path, built from `kind` and `id`; `id` is null when the address names it only by `label` (a person's search). */
-  | { to: "record"; kind: LinkKind; id: string | null; href: string; label?: string }
+  | { to: "record"; kind: LinkKind; id: string | null; href: string; label?: string; form?: RecordForm }
   /** Another page of this Hub (Today, Settings). */
   | { to: "page"; href: string; pathname: string }
   /** A page of Ensemble Node: a Hub `/nodes` path or an address on this environment's Node site (`node-link.tsx` decides where it opens). */
@@ -35,7 +35,10 @@ const TILE = /^[\w.~-]{1,40}$/;
 // eslint-disable-next-line no-control-regex
 const UNSAFE = /[\\\s\u0000-\u001f\u007f]/;
 
-type Matcher = { kind: LinkKind; pathname: string; param: string | null };
+/** Which of a kind's addresses names it, where the Hub reads more than one: meeting notes by `?note=` rather than `?session=`. */
+export type RecordForm = "note";
+
+type Matcher = { kind: LinkKind; pathname: string; param: string | null; form?: RecordForm };
 
 /**
  * Hub addresses that open one record, worked out from `refPath`, so a link reads the same routes
@@ -54,7 +57,7 @@ const MATCHERS: Matcher[] = (["task", "project", "page", "file", "repo", "delive
 const EXTRA_PARAMS: Matcher[] = [
   { kind: "people", pathname: "/context", param: "person" },
   { kind: "repo", pathname: "/context", param: "repo" },
-  { kind: "meeting", pathname: "/meetings", param: "note" },
+  { kind: "meeting", pathname: "/meetings", param: "note", form: "note" },
   { kind: "meeting", pathname: "/meetings", param: "session" },
   { kind: "board", pathname: new URL(boardHref(SENTINEL), HUB_BASE).pathname, param: "board" },
 ];
@@ -102,7 +105,7 @@ export function hubHref(href: string | null | undefined): string | null {
  * it was written as, so a chip opens the record it shows. Null when the id is not one or the record has
  * no page of its own.
  */
-export function recordHref(kind: LinkKind, rawId: string): string | null {
+export function recordHref(kind: LinkKind, rawId: string, form?: RecordForm): string | null {
   const id = recordId(kind, rawId);
   if (!id) return null;
   const encoded = encodeURIComponent(id);
@@ -113,6 +116,8 @@ export function recordHref(kind: LinkKind, rawId: string): string | null {
   else if (kind === "people") href = `/context?tab=people&person=${encoded}`;
   // A repository opens marked in Context's Repos (the context graph's path); the mention link only searches its name.
   else if (kind === "repo") href = `/context?tab=repos&repo=${encoded}`;
+  // Notes of a meeting, kept as the address named them (`app/(hub)/meetings/page.tsx` reads both).
+  else if (kind === "meeting" && form === "note") href = `/meetings?note=${encoded}`;
   else if (kind === "plot" && id.includes("/")) {
     const [space, tile] = id.split("/");
     href = `/plots?space=${encodeURIComponent(space!)}&tile=${encodeURIComponent(tile!)}`;
@@ -124,18 +129,19 @@ export function recordHref(kind: LinkKind, rawId: string): string | null {
  * The record a Hub address opens, or null. A side peek (`?peek=<id>&kind=`) counts only on a page
  * of the Hub that shows one.
  */
-export function recordAt(url: URL): { kind: LinkKind; id: string } | null {
+export function recordAt(url: URL): { kind: LinkKind; id: string; form?: RecordForm } | null {
   const params = url.searchParams;
   for (const matcher of [...MATCHERS, ...EXTRA_PARAMS]) {
     if (matcher.param) {
       if (url.pathname !== matcher.pathname) continue;
       const id = recordId(matcher.kind, params.get(matcher.param));
-      if (id) return { kind: matcher.kind, id };
+      if (id) return matcher.form ? { kind: matcher.kind, id, form: matcher.form } : { kind: matcher.kind, id };
       continue;
     }
     const prefix = `${matcher.pathname}/`;
     if (!url.pathname.startsWith(prefix)) continue;
-    const id = recordId(matcher.kind, decoded(url.pathname.slice(prefix.length)));
+    // One trailing slash is the same page (`/tasks/<id>/`).
+    const id = recordId(matcher.kind, decoded(url.pathname.slice(prefix.length).replace(/\/$/, "")));
     if (id) return { kind: matcher.kind, id };
   }
   // A plot tile (`/plots?space=<id>&tile=<id>`) is one record with a two-part id.
@@ -168,9 +174,11 @@ function inHub(url: URL): EnsembleLink | null {
   }
   const record = recordAt(url);
   if (record) {
-    const href = recordHref(record.kind, record.id);
+    const href = recordHref(record.kind, record.id, record.form);
     return href ? { to: "record", ...record, href } : null;
   }
+  // Under a record's route but with no record's id (`/tasks/abc123`, `/pages/new`): an ordinary link, not a chip.
+  if (MATCHERS.some((matcher) => !matcher.param && url.pathname.startsWith(`${matcher.pathname}/`) && url.pathname.length > matcher.pathname.length + 1)) return null;
   const name = personByName(url);
   if (name) {
     const href = hubHref(`/context?tab=people&search=${encodeURIComponent(name)}`);

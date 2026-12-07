@@ -8,6 +8,7 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { RouterContext } from "next/dist/shared/lib/router-context.shared-runtime";
 import { LinkifiedText } from "./linkified-text.js";
 import { MarkdownText, soloLink } from "./markdown-text.js";
+import { HumanDescription } from "./pages/human-description.js";
 
 // next/link schedules its prefetch with self.requestIdleCallback.
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
@@ -287,6 +288,54 @@ test("an address that leads off this Hub never becomes a chip, and no link point
   const plain = await render(<pre><LinkifiedText text={`GET ${window.location.origin}//evil.com/?peek=${TASK}`} plain /></pre>);
   assert.equal(plain.host.querySelector("a")?.getAttribute("target"), "_blank", "a log keeps it as an ordinary address");
   await unmount(plain);
+  await unmount(mounted);
+  api.restore();
+});
+
+test("the unavailable chip shows why on a tap and stays open on a click; Escape or a tap elsewhere closes it", async () => {
+  const api = mockApi();
+  const mounted = await render(<MarkdownText text={`Gone: ensemble://task/${GONE}`} />);
+  await settle();
+  const chip = mounted.host.querySelector<HTMLButtonElement>("button.record-link")!;
+  const tip = () => document.querySelector("[data-record-tip]")?.textContent ?? null;
+  assert.equal(chip.hasAttribute("aria-expanded"), false, "a description, not a disclosure");
+  assert.match(document.getElementById(chip.getAttribute("aria-describedby")!)?.textContent ?? "", /Not in this space/);
+  // A tap: the button may or may not take focus, then a click. The reason shows and stays.
+  await act(async () => chip.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true })));
+  assert.match(tip() ?? "", /Not in this space/);
+  await act(async () => chip.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true })));
+  assert.match(tip() ?? "", /Not in this space/, "a second click does not toggle it shut");
+  await act(async () => document.body.dispatchEvent(new window.Event("pointerdown", { bubbles: true })));
+  assert.equal(tip(), null, "a tap elsewhere closes it");
+  // Hover, then a click: still open, and still after the pointer leaves.
+  await act(async () => chip.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })));
+  assert.match(tip() ?? "", /Not in this space/);
+  await act(async () => chip.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true })));
+  await act(async () => chip.dispatchEvent(new window.MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })));
+  assert.match(tip() ?? "", /Not in this space/, "a click keeps it open after the pointer leaves");
+  await act(async () => chip.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+  assert.equal(tip(), null, "Escape closes it");
+  await unmount(mounted);
+  api.restore();
+});
+
+test("Enter, Space or a click on any chip in a task's short description never starts an edit", async () => {
+  const api = mockApi();
+  const edits: boolean[] = [];
+  const mounted = await render(<HumanDescription value={`Old: ensemble://task/${GONE} and now ensemble://task/${TASK}`} editing={false} onEditing={(value) => edits.push(value)} onSave={() => undefined} />);
+  await settle();
+  const gone = mounted.host.querySelector<HTMLElement>("button.record-link")!;
+  const live = mounted.host.querySelector<HTMLAnchorElement>("a.record-link")!;
+  assert.ok(gone && live);
+  live.addEventListener("click", (event) => event.preventDefault());
+  for (const chip of [gone, live]) {
+    for (const key of ["Enter", " "]) await act(async () => chip.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+    await act(async () => chip.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true })));
+  }
+  assert.deepEqual(edits, []);
+  const field = mounted.host.querySelector<HTMLElement>("[aria-label='Edit short description']")!;
+  await act(async () => field.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+  assert.deepEqual(edits, [true], "Enter on the text itself still edits");
   await unmount(mounted);
   api.restore();
 });

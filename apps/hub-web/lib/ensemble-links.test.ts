@@ -40,6 +40,7 @@ test("every record address the Hub writes reads back as the same record", () => 
     const href = recordHref(kind, ID)!;
     assert.deepEqual(recordAt(new URL(href, "https://hub.invalid")), { kind, id: ID }, href);
   }
+  assert.deepEqual(recordAt(new URL(recordHref("meeting", ID, "note")!, "https://hub.invalid")), { kind: "meeting", id: ID, form: "note" });
   const tile = recordHref("plot", `${ID}/t-1`)!;
   assert.equal(tile, `/plots?space=${ID}&tile=t-1`);
   assert.deepEqual(recordAt(new URL(tile, "https://hub.invalid")), { kind: "plot", id: `${ID}/t-1` });
@@ -60,13 +61,19 @@ test("this Hub's addresses, relative or on its own origin, open the record they 
   assert.deepEqual(ensembleLink(`/tasks/${ID}`, HERE), { to: "record", kind: "task", id: ID, href: `/tasks/${ID}` });
   assert.deepEqual(ensembleLink(`https://app.ensemblework.com/pages/${ID}#comment-1`, HERE), { to: "record", kind: "page", id: ID, href: `/pages/${ID}` });
   assert.deepEqual(ensembleLink(`http://localhost:3000/projects/${ID}`, LOCAL), { to: "record", kind: "project", id: ID, href: `/projects/${ID}` });
-  assert.deepEqual(ensembleLink(`/meetings?note=${ID}`, HERE), { to: "record", kind: "meeting", id: ID, href: `/meetings?session=${ID}` });
+  assert.deepEqual(ensembleLink(`/meetings?note=${ID}`, HERE), { to: "record", kind: "meeting", id: ID, form: "note", href: `/meetings?note=${ID}` }, "notes stay notes");
+  assert.deepEqual(ensembleLink(`/meetings?session=${ID}`, HERE), { to: "record", kind: "meeting", id: ID, href: `/meetings?session=${ID}` });
+  for (const path of [`/tasks/${ID}/`, `/projects/${ID}/`, `/pages/${ID}/`, `/files/${ID}/`]) {
+    assert.equal(hrefOf(ensembleLink(path, HERE)), path.slice(0, -1), `${path}: a trailing slash is the same record`);
+  }
   assert.deepEqual(ensembleLink(`/today?peek=${ID}&kind=page`, HERE), { to: "record", kind: "page", id: ID, href: `/pages/${ID}` }, "a peek opens the record's own page");
   assert.deepEqual(ensembleLink(`/plots?space=${ID}&tile=t1`, HERE), { to: "record", kind: "plot", id: `${ID}/t1`, href: `/plots?space=${ID}&tile=t1` });
   assert.deepEqual(ensembleLink("/context?tab=people&search=Mira%20Chen", HERE), { to: "record", kind: "people", id: null, label: "Mira Chen", href: "/context?tab=people&search=Mira%20Chen" });
   assert.deepEqual(ensembleLink("https://app.ensemblework.com/settings?tab=connections", HERE), { to: "page", href: "/settings?tab=connections", pathname: "/settings" });
   assert.deepEqual(ensembleLink("/tasks", HERE), { to: "page", href: "/tasks", pathname: "/tasks" });
-  assert.equal(ensembleLink("/pages/new", HERE)?.to, "page", "a word after /pages/ is a screen, not a record");
+  for (const path of ["/pages/new", "/tasks/abc123", "/projects/123", `/tasks/${ID}x`, `/tasks/${ID}/edit`, "/files/a1/b2"]) {
+    assert.equal(ensembleLink(path, HERE), null, `${path}: no record's id, so an ordinary link and not an "Ensemble · Tasks" chip`);
+  }
   assert.deepEqual(ensembleLink(`/nodes/r/${ID}#m-1`, HERE), { to: "node", target: `/nodes/r/${ID}#m-1` });
   // Sign-in, public links and unknown pages stay ordinary links.
   assert.equal(ensembleLink("https://app.ensemblework.com/login", HERE), null);
