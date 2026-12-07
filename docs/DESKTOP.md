@@ -33,6 +33,7 @@ The start page is `apps/desktop/ui/`; `GET /api/desktop/account` supplies the pa
 - Updates come from the newest desktop release on GitHub (`releases/latest/download/latest.json`), not the Ensemble API.
 - Editors use MCP without the CLI. Connect your apps shows a stdio command (`GET /api/desktop/mcp`) for Claude Code, Cursor and other `mcpServers` apps, VS Code with Copilot, and Codex: this app's Node runs the Context Bridge, which finds the runtime through `api.json` and reads it again after the app restarts. The app has to be open.
 - Connected apps: API-key and token apps and remote MCP servers work as on the web; their secrets are encrypted with this computer's `secret.key`. An OAuth app (Google, Microsoft, GitHub…) needs an OAuth app of your own (Settings → Connections), because Ensemble's shared OAuth apps live on its servers. Its redirect URI is `http://127.0.0.1:<port>/api/connectors/<provider>/callback`; register it as a desktop or native client, which accepts any loopback port. The browser then lands on `GET /api/desktop/connected`, a short page served by the runtime.
+- The window zooms as with an account (§1.4, §3.1).
 - Not available: included models, Ensemble Node, sharing with other people and public links, the web app and other devices.
 
 ### 1.3 Moving to an account
@@ -65,10 +66,11 @@ The local database stays on the computer as the runner's.
 ### 1.4 With an account
 
 - The window opens `appUrl` from `mode.json` (`/today`) after the start page checks it can be reached; otherwise it shows the offline page.
-- On the account's pages `window.__ENSEMBLE_DESKTOP__` carries the version, platform, mode and title bar kind, without `apiBase`. Those pages may call `show_account`, `open_in_browser`, `install_update`, `page_frame` and `reveal_download` (and `app_menu` on Windows and Linux), and move, minimise, maximise and close the window (`capabilities/updates.json`, `app-menu.json`, §3.1), nothing else. The launch token stays on the bundled Hub's own origin (§3.1).
+- On the account's pages `window.__ENSEMBLE_DESKTOP__` carries the version, platform, mode, title bar kind and zoom level, without `apiBase`. Those pages may call `show_account`, `open_in_browser`, `install_update`, `page_frame`, `reveal_download` and `zoom` (and `app_menu` on Windows and Linux), and move, minimise, maximise and close the window (`capabilities/updates.json`, `app-menu.json`, §3.1), nothing else. The launch token stays on the bundled Hub's own origin (§3.1).
 - Signing in: the login page shows **Continue in your browser**, which opens the start page's sign-in (scope `web` alone once paired). Google, GitHub and Microsoft sign-in do not complete inside an embedded window.
 - Connecting an app (OAuth, or an MCP server's sign-in) opens the same Ensemble page in the system browser, where the connection finishes: providers' sign-in pages only work in a browser. The window shows the connection on return.
 - The Nodes tab shows Ensemble Node in the window, as on the web (§3.1, embedded frames). Node's pages opened from anywhere in the window open there too, without reloading the Hub. Node hides its own **Open in a new window** there. When Node does not load, the tab offers **Retry** and **Open in your browser** (an app that cannot open Node's site itself sends a new window to the browser).
+- The window zooms from 50% to 200% (§3.1): Cmd or Ctrl with + and -, 0 for 100%, the View menu (the ⋮ menu on Windows and Linux) or Settings › Appearance › Window. The level stays the next time the app opens.
 - Saving a file (an export, a file's original, a download in Node) puts it where the platform does, the Downloads folder, and the Hub says *Saved <file> to Downloads* with **Show in Finder** (**Show in folder** on Windows and Linux). A page without that notice gets a system notification instead.
 - Pairing follows `ensemble login`: a computer already paired with that server for the same account (by the CLI or an earlier sign-in) keeps its device; another account signing in unpairs it and pairs it for that account. The runtime asks the server whose device it is (`GET /api/devices/self`) and compares it with the `accountId` of the sign-in.
 
@@ -144,7 +146,7 @@ Installs older than 0.4.0 cannot update in-app; install the current version once
 
 Find your local data and configuration in the operating-system folder below. These paths use the app identifier `com.ensemblework.desktop`.
 
-| OS | Data (`api.json`, `runtime.lock`, `mode.json`, `pglite/`, `secret.key`, `backups/`, `remote.json`, `logs/sidecar.log`, `diagnostics/`; mode 0700 on Unix) | Config (`site.json`, `motion.json`) |
+| OS | Data (`api.json`, `runtime.lock`, `mode.json`, `zoom.json`, `pglite/`, `secret.key`, `backups/`, `remote.json`, `logs/sidecar.log`, `diagnostics/`; mode 0700 on Unix) | Config (`site.json`, `motion.json`) |
 |---|---|---|
 | macOS | `~/Library/Application Support/com.ensemblework.desktop` | same |
 | Windows | `%APPDATA%\com.ensemblework.desktop` | same |
@@ -260,11 +262,19 @@ The pages draw the rest. The Hub does it only when `titleBar` is set, so in a br
 
 The start page (`apps/desktop/ui/`) draws the same: its header is the title bar, with the traffic lights' room on macOS and the buttons on Windows and Linux.
 
+Zoom: the whole window zooms like a browser page, 50% to 200% in the browsers' steps (50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200), every page it shows included (the start page, the bundled Hub, the account's Hub and the Node frame in it). The webview does it (`set_zoom`), so the layout reflows, not just the text.
+
+- Shortcuts, wherever the focus is, text fields included: Cmd (macOS) or Ctrl (Windows, Linux) with = or + (the keypad's too) zooms in, - zooms out and 0 goes back to 100%. Ctrl with the mouse wheel, or a pinch on a trackpad, goes a step at a time. A page's own handlers come first, as in a browser: a diagram that zooms itself with Ctrl and + keeps the key. `frame_script` (`desktop.rs`) answers them in the page; the View menu (Actual Size, Zoom In, Zoom Out) answers them on macOS when the focus is in a frame, and the same items are in the ⋮ menu on Windows and Linux. Node's frame passes them to the Hub (`zoom` on the embed bridge), which asks the app; Google's picker and Cloudflare's check do not, so the keys do nothing while the focus is in one of those. WebView2's own zoom (its keys, Ctrl with the wheel, pinch) stays off, so nothing goes past the bounds.
+- The page never names a level: `zoom` takes `in`, `out`, `reset` or `current` and returns the level the app chose (`src/zoom.rs`). Only the pages that may draw the title bar may call it, never a frame.
+- The level is kept in `zoom.json` in the data folder (§4) and applied before the window shows, so nothing flashes at 100% first.
+- The Hub shows the new level for a moment under the top bar (`__ENSEMBLE_HUB__.zoomed`, `components/shell/desktop-host.tsx`), also at a bound; other pages get a small label the app draws. Settings › Appearance › Window has the same control (−, the level, +, Reset), shown only in an app that can zoom.
+- The title row: macOS's traffic lights do not zoom, so on macOS the top bar keeps their size at every level (`--title-zoom`, 1 / zoom, set by the app; `window-frame.css`), and so do the room around them, the band over full-window layers and the start page's header; everything below the title row zooms. On Windows and Linux the top bar zooms with the page, the window's buttons included, and the ⋮ menu opens under its button at any level (`app_menu` scales the point).
+
 Downloads: a file a page saves (an export, a file's original, a download in the Node frame) goes where the platform puts it, the Downloads folder under its own name, numbered rather than over another file (`on_download`). Once it is saved the app tells the page (`__ENSEMBLE_HUB__.downloaded`), and the Hub says *Saved <file> to <folder>* with a button that shows it (`reveal_download`, which takes only the number the app gave that file, never a path, and runs off the main thread, since on Linux it waits for the file manager); a file moved, renamed or deleted since says *Could not find <file>*. A failure says *Could not save <file>* (*Could not save the file* when the platform gave no name). A page without the notice gets a system notification. Windows shows no download list of its own then.
 
-Capabilities (`src-tauri/capabilities/`): the app's own pages (start page and bundled Hub) may call `shell_state` (which gives the start page the local API's port and token), `connect_to`, `install_update`, `open_sign_in` (an Ensemble `/link` page in the system browser), `open_app` (the signed-in account's site), `open_local`, `show_account`, `page_frame` and `reveal_download`, open the folder dialog (`dialog:allow-open`) and use notifications.
+Capabilities (`src-tauri/capabilities/`): the app's own pages (start page and bundled Hub) may call `zoom`, `shell_state` (which gives the start page the local API's port and token), `connect_to`, `install_update`, `open_sign_in` (an Ensemble `/link` page in the system browser), `open_app` (the signed-in account's site), `open_local`, `show_account`, `page_frame` and `reveal_download`, open the folder dialog (`dialog:allow-open`) and use notifications.
 
-The official site `https://app.ensemblework.com` may call only `install_update`, `show_account`, `open_in_browser` (its own pages and its Node site's), `page_frame` and `reveal_download`.
+The official site `https://app.ensemblework.com` may call only `install_update`, `show_account`, `open_in_browser` (its own pages and its Node site's), `page_frame`, `reveal_download` and `zoom`.
 
 Both may move the window, maximise it on a double-click, minimise, maximise and close it, and read whether it is maximised or full screen (`core:window:allow-start-dragging`, `allow-internal-toggle-maximize`, `allow-minimize`, `allow-toggle-maximize`, `allow-close`, `allow-is-maximized`, `allow-is-fullscreen`); no other window permission. On Windows and Linux both may also call `app_menu` (`capabilities/app-menu.json`); macOS has no use for it.
 
@@ -402,7 +412,7 @@ An override uses that origin's backend and sign-in; local data is not moved (§1
 
 | Check | Command |
 | --- | --- |
-| Shell unit tests (navigation, framed sites and Node's Hub paths, the init script's origin guard, modes, assets, sidecar, diagnostics) | `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml` |
+| Shell unit tests (navigation, framed sites and Node's Hub paths, the zoom's steps, bounds and file, the init script's origin guard, modes, assets, sidecar, diagnostics) | `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml` |
 | Sidecar, runtime lock, user PATH, the local database in UTC on a computer in another zone | `pnpm --filter @ensemble/hub-api test` |
 | Prisma's Rust-free client on PGlite (the Windows arm64 sidecar) | `cd apps/hub-api && npx tsx --test src/lib/pglite-adapter.test.ts` |
 | Moving local data into an account (ids, merges, hostile rows, the transfer key) | `cd apps/hub-api && npx tsx --test src/transfer/transfer.integration.test.ts src/routes/cli-auth.integration.test.ts` |

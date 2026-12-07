@@ -20,6 +20,8 @@ Sign in to Windows as a standard user (not an administrator) for the checks, so 
 - [ ] **Google Drive picker.** With Google Drive connected, add a file from Drive: Google's picker opens inside the window and a picked file arrives. Note here if it asks to sign in to Google or opens the browser.
 - [ ] **Email sign-up.** Signed out, on the sign-up page, use the email form: Cloudflare's check runs inside the window and the account is created. The text above **Continue in your browser** names only the sign-in providers the server offers.
 - [ ] **Saving a file.** Export a page as Markdown, and download a file from a Node chat: each lands in Downloads, and Ensemble says *Saved <file> to Downloads*; **Show in folder** shows it selected in File Explorer.
+- [ ] **Zoom.** Ctrl + zooms the whole window a step at a time (everything grows, not just the text) and a small label shows the level; at 200% one more Ctrl + stays at 200%. Ctrl − goes down to 50% and no further; Ctrl 0 goes back to 100%. The same with the focus in a text field and in a Node chat. The ⋮ menu has Actual Size, Zoom In and Zoom Out. The window's buttons zoom with the top bar and stay in its right end at every level; ⋮ opens the menu under itself at 50% and 200%.
+- [ ] **Zoom stays.** Settings › Appearance › Window shows the level with −, + and Reset, and follows the shortcuts. Quit at 125% and open the app again: it opens at 125% without showing 100% first.
 
 ## Readiness
 

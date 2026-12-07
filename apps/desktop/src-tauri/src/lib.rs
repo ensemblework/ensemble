@@ -11,11 +11,13 @@ mod diagnostics;
 mod mode;
 mod sidecar;
 mod site;
+mod zoom;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -25,6 +27,7 @@ use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
 use mode::Mode;
+use zoom::{fallback_indicator_script, next_zoom, page_zoom_script, read_zoom, write_zoom, ZoomChange, DEFAULT_ZOOM, ZOOM_FILE};
 use site::{
     blank_target_script, decide, desktop_init_script, framed, hub_url_for, is_shell, local_app_url,
     motion_probe_script, motion_report_prefix, node_origin, node_page_path, parse_motion_theme,
@@ -62,6 +65,7 @@ fn frame_permissions() -> Vec<&'static str> {
     let mut list = vec![
         "page-frame",
         "downloads",
+        "zoom",
         "account-screen",
         "core:window:allow-start-dragging",
         "core:window:allow-internal-toggle-maximize",
@@ -207,7 +211,13 @@ pub fn run() {
                 }
             }
             app.manage(Mutex::new(state));
-            let window = build_window(app, start, local.as_ref(), chosen.mode)?;
+            let level = load_zoom(app.handle());
+            ZOOM_LEVEL.store(level, Ordering::SeqCst);
+            let window = build_window(app, start, local.as_ref(), chosen.mode, level)?;
+            // Before the window shows, so a page never flashes at 100% first.
+            if level != DEFAULT_ZOOM {
+                let _ = window.set_zoom(f64::from(level) / 100.0);
+            }
             if let Ok(current) = window.url() {
                 if is_shell(&current) {
                     if let Ok(mut guard) = app.state::<Mutex<AppState>>().lock() {
@@ -240,7 +250,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![shell_state, connect_to, install_update, open_sign_in, open_app, open_local, show_account, open_in_browser, app_menu, page_frame, reveal_download])
+        .invoke_handler(tauri::generate_handler![shell_state, connect_to, install_update, open_sign_in, open_app, open_local, show_account, open_in_browser, app_menu, page_frame, reveal_download, zoom])
         .build(tauri::generate_context!())
         .expect("Ensemble desktop failed to start")
         .run(|app, event| {
@@ -355,6 +365,69 @@ fn on_page_load(window: tauri::WebviewWindow, payload: tauri::webview::PageLoadP
     if url.scheme() == "blob" || (matches!(url.scheme(), "http" | "https") && !may_draw_frame(url)) {
         show_os_frame(&window, true);
     }
+    // The zoom stays with the window across pages (WebView2 may reset it for another origin), and the
+    // new page learns the level for its title row before it draws much.
+    let level = ZOOM_LEVEL.load(Ordering::SeqCst);
+    if level != DEFAULT_ZOOM {
+        let _ = window.set_zoom(f64::from(level) / 100.0);
+    }
+    let _ = window.eval(page_zoom_script(level, false));
+}
+
+/// The window's zoom in percent: one of `zoom::ZOOM_STEPS`, remembered in `zoom.json`.
+static ZOOM_LEVEL: AtomicU16 = AtomicU16::new(DEFAULT_ZOOM);
+
+fn zoom_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|dir| dir.join(ZOOM_FILE))
+}
+
+fn load_zoom(app: &tauri::AppHandle) -> u16 {
+    read_zoom(zoom_path(app).and_then(|path| std::fs::read_to_string(path).ok()).as_deref())
+}
+
+fn save_zoom(app: &tauri::AppHandle, level: u16) {
+    let Some(path) = zoom_path(app) else { return };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(error) = std::fs::write(&path, write_zoom(level)) {
+        eprintln!("ensemble desktop: could not remember the zoom ({error})");
+    }
+}
+
+/// One step in or out, or back to 100% (a shortcut, the View menu, or the page's own control):
+/// applies it to the window, remembers it and shows the level. At 50% or 200% the level stays and
+/// still shows, so the limit is visible.
+pub(crate) fn change_zoom(app: &tauri::AppHandle, change: ZoomChange) -> u16 {
+    let before = ZOOM_LEVEL.load(Ordering::SeqCst);
+    let after = next_zoom(before, change);
+    if change == ZoomChange::Current {
+        return after;
+    }
+    ZOOM_LEVEL.store(after, Ordering::SeqCst);
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else { return after };
+    if after != before {
+        let _ = window.set_zoom(f64::from(after) / 100.0);
+        let _ = window.eval(page_zoom_script(after, false));
+        save_zoom(app, after);
+    }
+    if window.url().is_ok_and(|url| is_own_page(app, &url)) {
+        let shown = window.clone();
+        let script = format!("(function(){{try{{var hub=window.__ENSEMBLE_HUB__;return !!(hub&&hub.zoomed&&hub.zoomed({after}));}}catch(e){{return false;}}}})()");
+        let _ = window.eval_with_callback(script, move |result| {
+            if result.trim() != "true" {
+                let _ = shown.eval(fallback_indicator_script(after));
+            }
+        });
+    }
+    after
+}
+
+/// The window's zoom, for a page's own control: `in`, `out` or `reset` (never a level), or
+/// `current` to read it. Returns the level in percent.
+#[tauri::command]
+fn zoom(app: tauri::AppHandle, change: ZoomChange) -> u16 {
+    change_zoom(&app, change)
 }
 
 /// More corrections than this within `LOOP_WINDOW` mean a page keeps sending the window back.
@@ -478,6 +551,7 @@ fn build_window(
     start: WebviewUrl,
     local: Option<&(u16, String)>,
     mode: Mode,
+    zoom: u16,
 ) -> Result<tauri::WebviewWindow, String> {
     let navigation = app.handle().clone();
     let popups = app.handle().clone();
@@ -501,7 +575,7 @@ fn build_window(
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     let builder = builder.decorations(false).shadow(true);
     let builder = builder
-        .initialization_script(initialization_script(local, mode))
+        .initialization_script(initialization_script(local, mode, zoom))
         .on_navigation(move |url| on_navigation(&navigation, url))
         .on_new_window(move |url, _features| on_new_window(&popups, url))
         .on_page_load(on_page_load);
@@ -624,13 +698,16 @@ fn reveal_download(app: tauri::AppHandle, id: u32) -> Result<(), String> {
     app.opener().reveal_item_in_dir(path).map_err(|error| error.to_string())
 }
 
-fn initialization_script(local: Option<&(u16, String)>, mode: Mode) -> String {
+fn initialization_script(local: Option<&(u16, String)>, mode: Mode, zoom: u16) -> String {
     let mut parts = Vec::new();
     // Guarded inside: it only acts on the bundled Hub's own origin (site.rs).
     if let Some((port, token)) = local {
         parts.push(desktop_init_script(&format!("http://127.0.0.1:{port}"), token));
     }
-    parts.push(format!("window.__ENSEMBLE_DESKTOP__=Object.assign({{}},window.__ENSEMBLE_DESKTOP__||{{}},{{version:{},platform:{},arch:{},mode:{},titleBar:{}}});", serde_json::to_string(env!("ENSEMBLE_VERSION")).unwrap(), serde_json::to_string(std::env::consts::OS).unwrap(), serde_json::to_string(std::env::consts::ARCH).unwrap(), serde_json::to_string(&mode).unwrap(), serde_json::to_string(&TITLE_BAR).unwrap()));
+    parts.push(format!("window.__ENSEMBLE_DESKTOP__=Object.assign({{}},window.__ENSEMBLE_DESKTOP__||{{}},{{version:{},platform:{},arch:{},mode:{},titleBar:{},zoom:{zoom}}});", serde_json::to_string(env!("ENSEMBLE_VERSION")).unwrap(), serde_json::to_string(std::env::consts::OS).unwrap(), serde_json::to_string(std::env::consts::ARCH).unwrap(), serde_json::to_string(&mode).unwrap(), serde_json::to_string(&TITLE_BAR).unwrap()));
+    // The level for the title row's first paint (read off the page: a level chosen after the window
+    // opened is not in this script); `on_page_load` and `change_zoom` then give the exact one.
+    parts.push(page_zoom_script(zoom, true));
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     parts.push(desktop::frame_script().to_string());
     parts.push(blank_target_script().to_string());
@@ -960,6 +1037,9 @@ fn app_menu(window: tauri::WebviewWindow, x: f64, y: f64) -> Result<(), String> 
 fn popup_app_menu(window: &tauri::WebviewWindow, x: f64, y: f64) -> Result<(), String> {
     let scale = window.scale_factor().map_err(|error| error.to_string())?;
     let size = window.inner_size().map_err(|error| error.to_string())?.to_logical::<f64>(scale);
+    // The page measures in its own pixels, which the zoom makes larger or smaller than the window's.
+    let zoom = f64::from(ZOOM_LEVEL.load(Ordering::SeqCst)) / 100.0;
+    let (x, y) = (x * zoom, y * zoom);
     let point = tauri::LogicalPosition::new(x.clamp(0.0, size.width.max(0.0)), y.clamp(0.0, size.height.max(0.0)));
     let menu = window.app_handle().menu().ok_or("The menu is not ready.")?;
     window.popup_menu_at(&menu, point).map_err(|error| error.to_string())

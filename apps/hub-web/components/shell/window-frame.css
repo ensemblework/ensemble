@@ -26,13 +26,22 @@ html[data-title-bar]:not([data-window-fullscreen]) .assistant-window[data-expand
 /* ── macOS: room for the traffic lights ───────────────────────────────────
    src-tauri/src/lib.rs (TRAFFIC_LIGHTS) centres them 22px from the top, from 16px to about 70px from
    the left. They sit in a strip at the top of the sidebar, which is as tall as the top bar; the rail
-   widens to hold them. Full screen hides them, and the room goes with them. */
+   widens to hold them. Full screen hides them, and the room goes with them.
+   The window's zoom (lib/app-zoom.ts) scales the page but not the lights, so the title row keeps their
+   size: `--title-zoom` (1 / zoom, set by the app) scales the top bar back to 100%, and the room around
+   the lights is measured in it. Everything below the title row zooms. */
+html[data-title-bar="overlay"]:not([data-window-fullscreen]) { --titlebar-h: calc(44px * var(--title-zoom, 1)); }
+html[data-title-bar="overlay"]:not([data-window-fullscreen]) .topbar {
+  z-index: 30; transform: scale(var(--title-zoom, 1)); transform-origin: 0 0;
+  width: calc(100% / var(--title-zoom, 1)); margin-bottom: calc(44px * (var(--title-zoom, 1) - 1));
+}
+html[data-title-bar="overlay"]:not([data-window-fullscreen]) .window-drag-strip { height: calc(32px * var(--title-zoom, 1)); }
 .titlebar-strip { display: none; }
 html[data-title-bar="overlay"]:not([data-window-fullscreen]) .app-sidebar:not(.sidebar-mobile) { padding-top: var(--titlebar-h); }
 html[data-title-bar="overlay"]:not([data-window-fullscreen]) .app-sidebar:not(.sidebar-mobile) .sidebar-brand { margin-top: 0; }
 html[data-title-bar="overlay"]:not([data-window-fullscreen]) .app-sidebar:not(.sidebar-mobile) > .titlebar-strip { display: block; position: absolute; top: 0; left: 0; right: 0; height: var(--titlebar-h); }
 html[data-title-bar="overlay"]:not([data-window-fullscreen]):is([data-sidebar="rail"], [data-pages-panel="left"], [data-code-panel="open"], [data-sidebar-auto="true"]) .main-sidebar-slot,
-html[data-title-bar="overlay"]:not([data-window-fullscreen]):is([data-sidebar="rail"], [data-pages-panel="left"], [data-code-panel="open"], [data-sidebar-auto="true"]):not([data-sidebar-hover="true"]) .app-sidebar:not(.sidebar-mobile) { width: 80px; }
+html[data-title-bar="overlay"]:not([data-window-fullscreen]):is([data-sidebar="rail"], [data-pages-panel="left"], [data-code-panel="open"], [data-sidebar-auto="true"]):not([data-sidebar-hover="true"]) .app-sidebar:not(.sidebar-mobile) { width: max(80px, calc(80px * var(--title-zoom, 1))); }
 /* Sign-in's brand sits below the lights. */
 html[data-title-bar="overlay"]:not([data-window-fullscreen]) .auth-brand { top: calc(var(--titlebar-h) + 8px); }
 

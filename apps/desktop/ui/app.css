@@ -123,6 +123,9 @@
 .ub-window { display: none; }
 html[data-title-bar] .ub-top { height: 44px; padding: 0 0 0 16px; }
 html[data-title-bar="overlay"]:not([data-window-fullscreen]) .ub-top { padding-left: 80px; }
+/* The window's zoom scales the page, not the traffic lights: the header keeps their height and room.
+   `--title-zoom` is 1 / zoom, set by the app (src-tauri/src/zoom.rs). */
+html[data-title-bar="overlay"]:not([data-window-fullscreen]) .ub-top { height: calc(44px * var(--title-zoom, 1)); padding-left: calc(80px * var(--title-zoom, 1)); }
 html[data-title-bar] .ub-brand { gap: 8px; font-size: 13px; }
 html[data-title-bar] .ub-brand img { width: 20px; height: 20px; }
 html[data-title-bar="custom"] .ub-window { display: flex; align-self: stretch; color: var(--ink); }

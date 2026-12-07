@@ -40,6 +40,10 @@ pub fn focus_main(app: &AppHandle) {
     }
 }
 
+const ZOOM_IN_ID: &str = "zoom-in";
+const ZOOM_OUT_ID: &str = "zoom-out";
+const ZOOM_RESET_ID: &str = "zoom-reset";
+
 pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
     let diagnostics = MenuItem::with_id(app, "diagnostics", "Export diagnostics", true, None::<&str>)?;
     let updates = MenuItem::with_id(app, "updates", "Check for updates", true, None::<&str>)?;
@@ -70,7 +74,20 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
             &PredefinedMenuItem::select_all(app, None)?,
         ],
     )?;
-    let menu = Menu::with_items(app, &[&submenu, &edit])?;
+    // View: the window's zoom (`change_zoom`, lib.rs), 50% to 200%. On macOS these accelerators also
+    // answer the keys when the focus is in a frame; on Windows and Linux the window has no menu bar,
+    // so `frame_script` answers them, and the items are in the title bar's menu.
+    let view = Submenu::with_items(
+        app,
+        "View",
+        true,
+        &[
+            &MenuItem::with_id(app, ZOOM_RESET_ID, "Actual Size", true, Some("CmdOrCtrl+0"))?,
+            &MenuItem::with_id(app, ZOOM_IN_ID, "Zoom In", true, Some("CmdOrCtrl+="))?,
+            &MenuItem::with_id(app, ZOOM_OUT_ID, "Zoom Out", true, Some("CmdOrCtrl+-"))?,
+        ],
+    )?;
+    let menu = Menu::with_items(app, &[&submenu, &edit, &view])?;
     app.set_menu(menu)?;
     app.on_menu_event(|app, event| match event.id.as_ref() {
         "diagnostics" => {
@@ -87,6 +104,15 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
             });
         }
         "reload" => reload(app),
+        ZOOM_IN_ID => {
+            crate::change_zoom(app, crate::zoom::ZoomChange::In);
+        }
+        ZOOM_OUT_ID => {
+            crate::change_zoom(app, crate::zoom::ZoomChange::Out);
+        }
+        ZOOM_RESET_ID => {
+            crate::change_zoom(app, crate::zoom::ZoomChange::Reset);
+        }
         #[cfg(target_os = "linux")]
         linux_edit::CUT_ID => linux_edit::cut(app),
         "quit" => app.exit(0),
@@ -103,8 +129,14 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
 ///   nothing to answer them. Ctrl+R reloads (on the start page it connects again, as the menu
 ///   does) and Ctrl+Q closes the window, which quits. The key is read as typed, and by its
 ///   position when the layout types a letter of another alphabet there, as GTK's accelerators did.
+/// - Zoom (`zoom`, lib.rs): Cmd on macOS, Ctrl elsewhere, with = or + (the keypad's too) zooms in,
+///   - zooms out and 0 goes back to 100%, wherever the focus is in this page, text fields included,
+///   as browsers do. The page's own handlers come first: one that takes the key (a diagram's own
+///   zoom) keeps it. Ctrl with the mouse wheel, or a pinch on a trackpad, zooms a step at a time.
+///   On macOS the View menu answers the same keys when the focus is in a frame; elsewhere Node's
+///   frame passes them to the Hub (`zoom` on the embed bridge).
 pub fn frame_script() -> &'static str {
-    r#"(function(){if(window.top!==window||window.__ensembleFrame)return;window.__ensembleFrame=true;function core(){return window.__TAURI__&&window.__TAURI__.core;}var desktop=window.__ENSEMBLE_DESKTOP__||{};if(desktop.titleBar==="custom")document.addEventListener("keydown",function(e){if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||e.repeat)return;var k=String(e.key||"").toLowerCase();if(!/^[a-z]$/.test(k)&&/^\p{L}$/u.test(k))k=e.code==="KeyR"?"r":e.code==="KeyQ"?"q":k;if(k!=="r"&&k!=="q")return;e.preventDefault();if(k==="q"){var t=core();if(t)t.invoke("plugin:window|close").catch(function(){});return;}var shell=location.protocol==="tauri:"||location.hostname==="tauri.localhost";var connect=shell&&document.getElementById("connect");if(connect)connect.click();else location.reload();},true);function report(){var t=core();if(t)t.invoke("page_frame",{drawn:document.documentElement.hasAttribute("data-title-bar")}).catch(function(){});}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",report,{once:true});else report();})();"#
+    r#"(function(){if(window.top!==window||window.__ensembleFrame)return;window.__ensembleFrame=true;function core(){return window.__TAURI__&&window.__TAURI__.core;}var desktop=window.__ENSEMBLE_DESKTOP__||{};if(desktop.titleBar==="custom")document.addEventListener("keydown",function(e){if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||e.repeat)return;var k=String(e.key||"").toLowerCase();if(!/^[a-z]$/.test(k)&&/^\p{L}$/u.test(k))k=e.code==="KeyR"?"r":e.code==="KeyQ"?"q":k;if(k!=="r"&&k!=="q")return;e.preventDefault();if(k==="q"){var t=core();if(t)t.invoke("plugin:window|close").catch(function(){});return;}var shell=location.protocol==="tauri:"||location.hostname==="tauri.localhost";var connect=shell&&document.getElementById("connect");if(connect)connect.click();else location.reload();},true);var mac=desktop.platform==="macos";function zoomOf(e){if(e.altKey||(mac?!e.metaKey||e.ctrlKey:!e.ctrlKey||e.metaKey))return null;var k=e.key,c=e.code;if(k==="="||k==="+"||c==="Equal"||c==="NumpadAdd")return"in";if(k==="-"||k==="_"||c==="Minus"||c==="NumpadSubtract")return"out";if(k==="0"||c==="Digit0"||c==="Numpad0")return"reset";return null;}function zoom(change){var t=core();if(t)t.invoke("zoom",{change:change}).catch(function(){});}window.addEventListener("keydown",function(e){if(e.defaultPrevented||e.isComposing)return;var change=zoomOf(e);if(!change||!core())return;e.preventDefault();zoom(change);});var wheel=0,stepped=0,seen=0;window.addEventListener("wheel",function(e){if(!e.ctrlKey||e.defaultPrevented||!core())return;e.preventDefault();var now=Date.now();if(now-seen>300)wheel=0;seen=now;wheel+=e.deltaMode===1?e.deltaY*40:e.deltaY;if(Math.abs(wheel)<50||now-stepped<120)return;zoom(wheel<0?"in":"out");wheel=0;stepped=now;},{passive:false});function report(){var t=core();if(t)t.invoke("page_frame",{drawn:document.documentElement.hasAttribute("data-title-bar")}).catch(function(){});}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",report,{once:true});else report();})();"#
 }
 
 /// Edit → Cut on Linux.
@@ -368,4 +400,19 @@ fn write_placement(path: &std::path::Path, placement: &Placement) -> Result<(), 
     }
     let body = serde_json::to_vec_pretty(placement).map_err(|error| error.to_string())?;
     std::fs::write(path, body).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frame_script;
+
+    #[test]
+    fn the_frame_script_zooms_only_by_steps_and_after_the_page() {
+        let script = frame_script();
+        assert!(script.contains(r#"t.invoke("zoom",{change:change})"#));
+        assert!(script.contains(r#"return"in""#) && script.contains(r#"return"out""#) && script.contains(r#"return"reset""#));
+        assert!(script.contains("if(e.defaultPrevented||e.isComposing)return;"), "a page that takes the key keeps it");
+        assert!(script.contains("{passive:false}"));
+        assert!(!script.contains("set_zoom") && !script.contains("zoom:1") && !script.contains("percent"), "never a level");
+    }
 }
