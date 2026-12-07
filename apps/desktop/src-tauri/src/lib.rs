@@ -321,11 +321,12 @@ fn show_os_frame(window: &tauri::WebviewWindow, on: bool) {
     let _ = window;
 }
 
-/// Only the window's own page reports here, never a frame. A page from an origin that cannot draw
-/// the title bar gets the OS frame as it starts loading, so no page leaves the window without a way
-/// to move or close it. Other pages say for themselves once loaded (`page_frame`). A framed site
-/// (`framed_site`) never stays the window's own page: Node's page opens in the Nodes tab instead,
-/// any other in the system browser while the window goes back to where it was.
+/// Only the window's own page reports here, never a frame; `Started` is when the page commits. A
+/// page from an origin that cannot draw the title bar gets the OS frame then, so no page leaves the
+/// window without a way to move or close it. Other pages say for themselves once loaded
+/// (`page_frame`). A framed site (`framed_site`) never stays the window's own page: Node's page
+/// opens in the Nodes tab instead, any other in the system browser while the window goes back to
+/// where it was.
 fn on_page_load(window: tauri::WebviewWindow, payload: tauri::webview::PageLoadPayload<'_>) {
     if payload.event() != tauri::webview::PageLoadEvent::Started {
         return;
@@ -418,45 +419,7 @@ fn build_window(
     // WebKitGTK raises no new window for `target="_blank"` in a frame either (`blank_target_script`).
     #[cfg(target_os = "linux")]
     let builder = builder.initialization_script_for_all_frames(site::frame_target_script());
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    let builder = builder.on_download(on_download);
     builder.build().map_err(|error| error.to_string())
-}
-
-/// Where each file being saved goes, by its address: macOS does not say once it is done.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-static DOWNLOADS: Mutex<Vec<(String, PathBuf)>> = Mutex::new(Vec::new());
-
-/// A file the page saves (an export, a file's original) goes to the Downloads folder under its own
-/// name, never over another file (wry numbers it), and shows in the file manager once saved. Without
-/// this handler macOS and Linux drop it; Windows saves it with WebView2's own download list.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn on_download(webview: tauri::Webview, event: tauri::webview::DownloadEvent<'_>) -> bool {
-    use tauri::webview::DownloadEvent;
-    match event {
-        DownloadEvent::Requested { url, destination } => {
-            if let Ok(mut list) = DOWNLOADS.lock() {
-                list.push((url.to_string(), destination.clone()));
-            }
-        }
-        DownloadEvent::Finished { url, path, success } => {
-            let requested = DOWNLOADS.lock().ok().and_then(|mut list| {
-                let at = list.iter().position(|(address, _)| address == url.as_str())?;
-                Some(list.remove(at).1)
-            });
-            match path.or(requested) {
-                Some(path) if success => {
-                    eprintln!("ensemble desktop: saved {}", path.display());
-                    if let Err(error) = webview.app_handle().opener().reveal_item_in_dir(&path) {
-                        eprintln!("ensemble desktop: could not show {} ({error})", path.display());
-                    }
-                }
-                _ => eprintln!("ensemble desktop: could not save {url}"),
-            }
-        }
-        _ => {}
-    }
-    true
 }
 
 fn initialization_script(local: Option<&(u16, String)>, mode: Mode) -> String {
