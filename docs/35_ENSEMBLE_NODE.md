@@ -2,7 +2,7 @@
 
 Work with persistent AI teammates in a direct chat, a private crew or a room with other people. Each teammate is a **node** with a role, instructions and its owner's permissions.
 
-Open [Ensemble Node](https://node.ensemblework.com) and sign in with your Ensemble account, or open **Nodes** in Ensemble's sidebar, below Agents, to use it inside Ensemble. Describe the work in a node's chat. For work on your computer, pair the desktop app or CLI and keep that computer online. Coding changes run in your own coding agent's sessions.
+Open [Ensemble Node](https://node.ensemblework.com) and sign in with your Ensemble account, or open **Nodes** in Ensemble's sidebar, below Agents, to use it inside Ensemble, on the web or in the desktop app with your account. Describe the work in a node's chat. For work on your computer, pair the desktop app or CLI and keep that computer online. Coding changes run in your own coding agent's sessions.
 
 In the hosted Hub, global Node settings are in **Settings › Nodes** (`/settings?tab=nodes`). **Routines** is one shared list with an assistant-or-node assignee, using each executor's existing routines and history. The embedded chat menu and per-node pane omit their routines entry; standalone Node retains its own Settings and Routines. One persistent frame serves all three Hub surfaces, so they share one Node window lease ([02](02_MODULE_INTERACTION_HUB_UI.md#the-nodes-tab)).
 

@@ -65,9 +65,11 @@ The local database stays on the computer as the runner's.
 ### 1.4 With an account
 
 - The window opens `appUrl` from `mode.json` (`/today`) after the start page checks it can be reached; otherwise it shows the offline page.
-- On the account's pages `window.__ENSEMBLE_DESKTOP__` carries the version, platform, mode and title bar kind, without `apiBase`. Those pages may call `show_account`, `open_in_browser`, `install_update` and `page_frame` (and `app_menu` on Windows and Linux), and move, minimise, maximise and close the window (`capabilities/updates.json`, `app-menu.json`, §3.1), nothing else. The launch token stays on the bundled Hub's own origin (§3.1).
+- On the account's pages `window.__ENSEMBLE_DESKTOP__` carries the version, platform, mode and title bar kind, without `apiBase`. Those pages may call `show_account`, `open_in_browser`, `install_update`, `page_frame` and `reveal_download` (and `app_menu` on Windows and Linux), and move, minimise, maximise and close the window (`capabilities/updates.json`, `app-menu.json`, §3.1), nothing else. The launch token stays on the bundled Hub's own origin (§3.1).
 - Signing in: the login page shows **Continue in your browser**, which opens the start page's sign-in (scope `web` alone once paired). Google, GitHub and Microsoft sign-in do not complete inside an embedded window.
-- Connecting an app (OAuth, or an MCP server's sign-in) opens the same Ensemble page in the system browser, where the connection finishes; the window shows it on return.
+- Connecting an app (OAuth, or an MCP server's sign-in) opens the same Ensemble page in the system browser, where the connection finishes: providers' sign-in pages only work in a browser. The window shows the connection on return.
+- The Nodes tab shows Ensemble Node in the window, as on the web (§3.1, embedded frames). Node's pages opened from anywhere in the window open there too, without reloading the Hub. Node hides its own **Open in a new window** there. When Node does not load, the tab offers **Retry** and **Open in your browser** (an app that cannot open Node's site itself sends a new window to the browser).
+- Saving a file (an export, a file's original, a download in Node) puts it where the platform does, the Downloads folder, and the Hub says *Saved <file> to Downloads* with **Show in Finder** (**Show in folder** on Windows and Linux). A page without that notice gets a system notification instead.
 - Pairing follows `ensemble login`: a computer already paired with that server for the same account (by the CLI or an earlier sign-in) keeps its device; another account signing in unpairs it and pairs it for that account. The runtime asks the server whose device it is (`GET /api/devices/self`) and compares it with the `accountId` of the sign-in.
 
 The paired sidecar reports `sessionDelete: 1`: Node's confirmed session deletion stops active jobs and removes the underlying coding agent's saved history, not project files or sign-ins. Its computer-side receipts make retries safe; native errors remain visible. Update and restart the desktop runtime before deleting sessions from the web.
@@ -213,7 +215,24 @@ Local only, the window loads the bundled Hub at `ensemble://localhost` (`http://
 
 `desktop_init_script` runs on every page but acts only on the bundled Hub's origin: there it rewrites `/api` and `/health` requests (and baked `http://127.0.0.1:4000` / `http://localhost:4000` URLs) to the sidecar's loopback port and adds the launch token. No other page sees the token. The webview has no shell or filesystem permission.
 
-Navigation: in-app URLs stay in the window; other `http`, `https`, `mailto:` and `tel:` URLs open in the system browser; `javascript:`, `file:` and other schemes are dropped. On Linux, `target="_blank"` clicks are turned into `window.open` so the same rule applies.
+Navigation (`on_navigation`, `on_new_window` and `on_page_load` in `lib.rs`, the rules in `site.rs`): the site's own pages stay in the window, and a new window the page opens on one of them opens in the window instead; a new window on `about:` or `blob:` opens nothing (it would put that page, perhaps a frame's, in the Hub's place; saving a `blob:` file is a download and still works), and a `blob:` page that becomes the window's own gets the OS title bar; other `http`, `https`, `mailto:` and `tel:` URLs open in the system browser; `javascript:`, `file:` and other schemes are dropped. On Linux, `target="_blank"` clicks are turned into `window.open` so the same rule applies, in frames too (`frame_target_script`, after the frame's own click handlers). A move to another page of the site checks the server (`probe`, 4 s) and shows the offline page when it cannot be reached; a `blob:` download (an export) or an `about:` page has no server to check.
+
+Embedded frames: the site's pages frame a few other sites, which load in their frames like the site's own pages (`framed` in `site.rs`):
+
+- Ensemble Node's site, in the Nodes tab: `https://node.ensemblework.com` for the official site and `https://node-test.ensemblework.com` for `https://test.ensemblework.com`, whatever the environment says. For a developer's or self-hosted site, `ENSEMBLE_NODE_URL` (§9) names it: one http(s) origin, never the site's own. Local-only mode has no Node.
+- Google's file picker with its account and API frames (`docs.google.com`, `drive.google.com`, `accounts.google.com`, `apis.google.com`, `content.googleapis.com`) and Cloudflare's check on the sign-up page (`challenges.cloudflare.com`). Google's OAuth pages (`accounts.google.com/o/oauth2/…`, `/signin/oauth…`) are not among them: they never load in a frame, so a connection's sign-in that reaches the window goes to the browser before it loads, at the address it started from.
+
+None of them stays the window's own page:
+
+- A new window on one of Node's pages, from the Hub or the Node frame (and on Windows a link to the whole window), opens the Hub page that shows it: `/nodes<path>`, Settings › Nodes or Routines (`hub_path_for`, the same mapping as `hubPathFor` in `apps/hub-web/lib/node-bridge.ts`). The app asks the Hub already in the window to route there itself (`window.__ENSEMBLE_HUB__.openNode`, registered by `components/shell/desktop-host.tsx` only in the app, which checks the path again and keeps the Hub's own keys such as an open peek), so the Hub, an assistant draft and the Node frame stay as they are. A Hub without it, or another page in the window, loads the page instead. A new window on one of the other sites goes to the system browser.
+- On macOS and Linux the app is asked about frames and the window's own page alike, without saying which, so a framed site's page that loads as the whole window is only known as it commits (`on_page_load`, `correct_window_page`), before the title bar changes. Node's page then replaces itself with the Hub page that shows it (`location.replace`: no history entry). Any other goes to the system browser, at the address it ended on after any redirects (the first one is not known by then), and the window goes back to the page it was on: through history when that page had added an entry (the app reads `history.length` when the framed site starts to load), else by loading the page again in the framed page's place, so Back never skips a page. If the window is still on another site's page a few seconds later (judged by origin: the page stopped the load, perhaps then moving itself with `pushState`), the window gets its OS title bar and the site's home (the bundled Hub, or the start page with no site), so it never sits on another site without a way to move or close it. If it comes back more than three times in thirty seconds, the window goes home the same way without opening the browser again; a second loop within a minute stops on the app's own page, which says what happened.
+
+Frames and the app's commands: the app's own scripts, Tauri's included, run in the window's own page only on macOS and Linux (on Linux, `frame_target_script` runs in frames too); WebView2 runs them in frames as well. Each command call is judged by the origin of the page the app attributes it to, and only the site's origin and the app's own pages have capabilities:
+
+- A call through Tauri's own protocol, as `invoke` makes it on all three platforms, carries the calling frame's origin, so a frame is refused ("not allowed by ACL"), Windows included.
+- On macOS a call through the message handler carries the frame's origin too.
+- On Linux the message handler attributes every call to the window's own page, so a frame that posted there would be judged as the Hub. What stops it is the window's invoke key, which Tauri puts only in the window's own page and which a frame does not have.
+- Residual risk: a framed site's page that loads as the window's own page (above) has the key while it is there. On Linux, if it forced its calls through the message handler while the window is already loading the Hub, they would be judged as the Hub until the Hub commits. That needs a script on Node's site or a Google or Cloudflare page, and reaches only what the site may call (the capabilities below), which is kept small.
 
 Links go through Next's router, so pages switch in place. Each dynamic route (`/tasks/<id>`, `/pages/<id>`, `/files/<id>`, `/projects/<id>` and the rest) has one placeholder page in the export, `<route>/_/`; `src/assets.rs` serves it for any id, and `<route>/_/index.txt` for `<route>/<id>/index.txt`.
 
@@ -241,13 +260,15 @@ The pages draw the rest. The Hub does it only when `titleBar` is set, so in a br
 
 The start page (`apps/desktop/ui/`) draws the same: its header is the title bar, with the traffic lights' room on macOS and the buttons on Windows and Linux.
 
-Capabilities (`src-tauri/capabilities/`): the app's own pages (start page and bundled Hub) may call `shell_state` (which gives the start page the local API's port and token), `connect_to`, `install_update`, `open_sign_in` (an Ensemble `/link` page in the system browser), `open_app` (the signed-in account's site), `open_local`, `show_account` and `page_frame`, open the folder dialog (`dialog:allow-open`) and use notifications.
+Downloads: a file a page saves (an export, a file's original, a download in the Node frame) goes where the platform puts it, the Downloads folder under its own name, numbered rather than over another file (`on_download`). Once it is saved the app tells the page (`__ENSEMBLE_HUB__.downloaded`), and the Hub says *Saved <file> to <folder>* with a button that shows it (`reveal_download`, which takes only the number the app gave that file, never a path, and runs off the main thread, since on Linux it waits for the file manager); a file moved, renamed or deleted since says *Could not find <file>*. A failure says *Could not save <file>* (*Could not save the file* when the platform gave no name). A page without the notice gets a system notification. Windows shows no download list of its own then.
 
-The official site `https://app.ensemblework.com` may call only `install_update`, `show_account`, `open_in_browser` (its own pages) and `page_frame`.
+Capabilities (`src-tauri/capabilities/`): the app's own pages (start page and bundled Hub) may call `shell_state` (which gives the start page the local API's port and token), `connect_to`, `install_update`, `open_sign_in` (an Ensemble `/link` page in the system browser), `open_app` (the signed-in account's site), `open_local`, `show_account`, `page_frame` and `reveal_download`, open the folder dialog (`dialog:allow-open`) and use notifications.
+
+The official site `https://app.ensemblework.com` may call only `install_update`, `show_account`, `open_in_browser` (its own pages and its Node site's), `page_frame` and `reveal_download`.
 
 Both may move the window, maximise it on a double-click, minimise, maximise and close it, and read whether it is maximised or full screen (`core:window:allow-start-dragging`, `allow-internal-toggle-maximize`, `allow-minimize`, `allow-toggle-maximize`, `allow-close`, `allow-is-maximized`, `allow-is-fullscreen`); no other window permission. On Windows and Linux both may also call `app_menu` (`capabilities/app-menu.json`); macOS has no use for it.
 
-A site the person set up (`ENSEMBLE_SITE_URL`, a server URL saved on the start page, an account on another server) gets the same list for its own origin, and nothing else, when the app starts with it or once the start page has reached it (`allow_site_frame` in `lib.rs`). The address a computer falls back to when no site is set (`http://localhost:3000`) gets nothing, and a link to it from a local-only window or the first-run start page opens in the system browser.
+A site the person set up (`ENSEMBLE_SITE_URL`, a server URL saved on the start page, an account on another server, the testing site) gets the official site's list but `install_update` for its own origin, and nothing else, when the app starts with it or once the start page has reached it (`allow_site_frame` in `lib.rs`). The address a computer falls back to when no site is set (`http://localhost:3000`) gets nothing, and a link to it from a local-only window or the first-run start page opens in the system browser.
 
 #### 3.2 Local API
 
@@ -373,13 +394,15 @@ ENSEMBLE_SITE_URL=https://your-host.example pnpm desktop:build   # bake a hosted
 
 An override uses that origin's backend and sign-in; local data is not moved (§1.3 is how a local-only computer joins an account).
 
+`ENSEMBLE_NODE_URL=https://node.your-host.example` names a developer's or self-hosted site's Ensemble Node, so its Nodes tab loads in the window (§3.1). The app reads it when it starts, never at build time, and ignores it for the official and testing sites, which have their own, and when it is the site's own origin.
+
 `ENSEMBLE_DESKTOP_EXTERNAL_LOG=/path/to/log` appends each URL handed to the system browser, one per line, for testing the navigation rule.
 
 ### 10. Tests
 
 | Check | Command |
 | --- | --- |
-| Shell unit tests (navigation, the init script's origin guard, modes, assets, sidecar, diagnostics) | `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml` |
+| Shell unit tests (navigation, framed sites and Node's Hub paths, the init script's origin guard, modes, assets, sidecar, diagnostics) | `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml` |
 | Sidecar, runtime lock, user PATH, the local database in UTC on a computer in another zone | `pnpm --filter @ensemble/hub-api test` |
 | Prisma's Rust-free client on PGlite (the Windows arm64 sidecar) | `cd apps/hub-api && npx tsx --test src/lib/pglite-adapter.test.ts` |
 | Moving local data into an account (ids, merges, hostile rows, the transfer key) | `cd apps/hub-api && npx tsx --test src/transfer/transfer.integration.test.ts src/routes/cli-auth.integration.test.ts` |

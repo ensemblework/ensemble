@@ -129,6 +129,127 @@ pub fn decide(target: &Url, site: &Url) -> NavDecision {
     }
 }
 
+/// A page the site's own pages show in a frame, from another origin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Framed {
+    /// Ensemble Node's site, in the Hub's Nodes tab.
+    Node,
+    /// Google's file picker (and Google's sign-in in it) or Cloudflare's check on the sign-up page.
+    Other,
+}
+
+/// Hosts of the third-party frames the Hub shows: Google's file picker (`components/files/google-picker.ts`)
+/// with Google's account and API frames, and Cloudflare Turnstile (`components/auth-turnstile.tsx`).
+const FRAMED_HOSTS: [&str; 6] = [
+    "docs.google.com",
+    "drive.google.com",
+    "accounts.google.com",
+    "apis.google.com",
+    "content.googleapis.com",
+    "challenges.cloudflare.com",
+];
+
+/// Whether `target` is one of the sites the Hub frames, with `node` as Ensemble Node's site.
+pub fn framed(target: &Url, node: Option<&Url>) -> Option<Framed> {
+    if !matches!(target.scheme(), "http" | "https") {
+        return None;
+    }
+    if node.is_some_and(|node| node.origin() == target.origin()) {
+        return Some(Framed::Node);
+    }
+    let third_party = target.scheme() == "https"
+        && target.port().is_none()
+        && target.host_str().is_some_and(|host| FRAMED_HOSTS.contains(&host));
+    (third_party && !is_oauth_page(target)).then_some(Framed::Other)
+}
+
+/// Google's OAuth consent pages never load in a frame (Google refuses that). A connection's sign-in
+/// that reaches the window goes to the browser before it loads, at the address it started from.
+fn is_oauth_page(target: &Url) -> bool {
+    target.host_str() == Some("accounts.google.com")
+        && (target.path().starts_with("/o/oauth2") || target.path().starts_with("/signin/oauth"))
+}
+
+/// Ensemble Node's site for the Ensemble site at `site`. The official site and the testing site have
+/// their own, whatever `configured` says. `configured` (`ENSEMBLE_NODE_URL`, one http(s) origin, read
+/// at run time) names it for any other site, a developer's or a self-hosted one, and never the site's
+/// own origin, which would send every page of the site to the Nodes tab.
+pub fn node_origin(site: &Url, configured: Option<&str>) -> Option<Url> {
+    if site.scheme() == "https" && site.port().is_none() {
+        match site.host_str() {
+            Some("app.ensemblework.com") => return Url::parse("https://node.ensemblework.com").ok(),
+            Some("test.ensemblework.com") => return Url::parse("https://node-test.ensemblework.com").ok(),
+            _ => {}
+        }
+    }
+    let url = parse_site_url(nonempty(configured)?).ok()?;
+    let bare = matches!(url.path(), "" | "/") && url.query().is_none() && url.fragment().is_none();
+    let origin = Url::parse(&url.origin().ascii_serialization()).ok()?;
+    (bare && origin.origin() != site.origin()).then_some(origin)
+}
+
+/// The Hub's Nodes tab path.
+const NODES_PATH: &str = "/nodes";
+/// The Node page `/nodes` shows.
+const NODE_HOME: &str = "/chat";
+/// Query keys of a Node page in a frame (`embed`, `theme`) and keys the Hub acts on wherever they
+/// appear (`openSpace`, `peek`, `kind`, `match`): never carried from Node's address to the Hub's.
+const DROPPED_KEYS: [&str; 6] = ["embed", "theme", "openSpace", "peek", "kind", "match"];
+/// The longest Node path the Hub takes (`MAX_PATH` in `apps/hub-web/lib/node-bridge.ts`).
+const MAX_NODE_PATH: usize = 2048;
+
+/// The Hub address that shows a Node page: `hubPathFor` in `apps/hub-web/lib/node-bridge.ts`.
+/// `/nodes<path>`, with Node's home as `/nodes` itself, its settings as Settings › Nodes and its
+/// routines on the Hub's Routines page; the frame's flags and the Hub's own keys left out.
+pub fn hub_path_for(page: &Url) -> String {
+    let length = page.path().len() + page.query().map_or(0, |query| query.len() + 1) + page.fragment().map_or(0, |hash| hash.len() + 1);
+    if length > MAX_NODE_PATH {
+        return NODES_PATH.to_string();
+    }
+    let mut pairs: Vec<(String, String)> = page
+        .query_pairs()
+        .filter(|(key, _)| !DROPPED_KEYS.contains(&key.as_ref()))
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    let hash = page.fragment().filter(|hash| !hash.is_empty()).map(|hash| format!("#{hash}")).unwrap_or_default();
+    let path = match page.path() {
+        "/settings" => {
+            match pairs.iter_mut().find(|(key, _)| key == "tab") {
+                Some(pair) => pair.1 = "nodes".into(),
+                None => pairs.push(("tab".into(), "nodes".into())),
+            }
+            pairs.retain({
+                let mut seen = false;
+                move |(key, _)| key != "tab" || !std::mem::replace(&mut seen, true)
+            });
+            "/settings".to_string()
+        }
+        "/routines" => "/routines".to_string(),
+        path if path == NODE_HOME || path == "/" => NODES_PATH.to_string(),
+        path => format!("{NODES_PATH}{path}"),
+    };
+    let query = if pairs.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", url::form_urlencoded::Serializer::new(String::new()).extend_pairs(pairs).finish())
+    };
+    format!("{path}{query}{hash}")
+}
+
+/// A Node page's path, query and hash (what the Hub's `openNode` takes), or None when it is longer
+/// than the Hub takes.
+pub fn node_page_path(page: &Url) -> Option<String> {
+    let query = page.query().map(|query| format!("?{query}")).unwrap_or_default();
+    let hash = page.fragment().filter(|hash| !hash.is_empty()).map(|hash| format!("#{hash}")).unwrap_or_default();
+    let path = format!("{}{query}{hash}", page.path());
+    (path.starts_with('/') && !path.starts_with("//") && path.len() <= MAX_NODE_PATH).then_some(path)
+}
+
+/// The page on the Ensemble site at `site` that shows the Node page `page`.
+pub fn hub_url_for(site: &Url, page: &Url) -> Option<Url> {
+    Url::parse(&format!("{}{}", site.origin().ascii_serialization(), hub_path_for(page))).ok()
+}
+
 fn nonempty(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
@@ -149,6 +270,13 @@ pub fn parse_motion_theme(raw: Option<&str>) -> Option<&'static str> {
 /// same in-app versus browser rule. The listener does not write storage.
 pub fn blank_target_script() -> &'static str {
     r#"(function(){document.addEventListener("click",function(event){if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;var node=event.target;if(!node||!node.closest)return;var link=node.closest("a[href]");if(!link)return;if((link.getAttribute("target")||"").toLowerCase()!=="_blank")return;event.preventDefault();window.open(link.href,"_blank");},true);})();"#
+}
+
+/// `blank_target_script` for the frames of a page (the Nodes tab's Node page), on Linux. It acts
+/// after the frame's own handlers, so a link the page already handles is left to it.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn frame_target_script() -> &'static str {
+    r#"(function(){if(window.top===window)return;window.addEventListener("click",function(event){if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;var node=event.target;if(!node||!node.closest)return;var link=node.closest("a[href]");if(!link)return;if((link.getAttribute("target")||"").toLowerCase()!=="_blank")return;event.preventDefault();window.open(link.href,"_blank");});})();"#
 }
 
 /// Read-only probe. It parses `localStorage["ensemble.appearance"].motion` and
@@ -354,6 +482,80 @@ mod tests {
     }
 
     #[test]
+    fn node_site_pairs_with_the_ensemble_site() {
+        let official = url("https://app.ensemblework.com/today");
+        assert_eq!(node_origin(&official, None), Some(url("https://node.ensemblework.com")));
+        assert_eq!(node_origin(&url("https://test.ensemblework.com"), None), Some(url("https://node-test.ensemblework.com")));
+        assert_eq!(node_origin(&url("http://localhost:3000"), None), None);
+        assert_eq!(node_origin(&url("http://app.ensemblework.com"), None), None);
+        assert_eq!(node_origin(&url("https://app.ensemblework.com:8443"), None), None);
+        assert_eq!(
+            node_origin(&url("http://127.0.0.1:8765"), Some(" http://localhost:8766 ")),
+            Some(url("http://localhost:8766"))
+        );
+        let dev = url("http://127.0.0.1:8765");
+        assert_eq!(node_origin(&dev, Some("http://localhost:8766/")), Some(url("http://localhost:8766")));
+        for wrong in ["http://localhost:8766/chat", "http://localhost:8766/?x=1", "localhost:8766", "file:///tmp", "http://user:pw@localhost:8766", "http://127.0.0.1:8765", "http://127.0.0.1:8765/"] {
+            assert_eq!(node_origin(&dev, Some(wrong)), None, "{wrong}");
+        }
+        // The official and testing sites keep their own Node whatever the environment says.
+        assert_eq!(node_origin(&official, Some("http://localhost:8766")), Some(url("https://node.ensemblework.com")));
+        assert_eq!(node_origin(&url("https://test.ensemblework.com/today"), Some("http://localhost:8766")), Some(url("https://node-test.ensemblework.com")));
+        assert_eq!(node_origin(&official, Some("  ")), Some(url("https://node.ensemblework.com")));
+        assert_eq!(node_origin(&dev, Some("  ")), None);
+    }
+
+    #[test]
+    fn framed_sites_are_node_and_a_closed_list() {
+        let node = url("https://node.ensemblework.com");
+        assert_eq!(framed(&url("https://node.ensemblework.com/r/abc?embed=ensemble"), Some(&node)), Some(Framed::Node));
+        assert_eq!(framed(&url("https://node.ensemblework.com/r/abc"), None), None);
+        assert_eq!(framed(&url("http://node.ensemblework.com/"), Some(&node)), None);
+        assert_eq!(framed(&url("https://node-test.ensemblework.com/"), Some(&node)), None);
+        assert_eq!(framed(&url("https://docs.google.com/picker?x=1"), None), Some(Framed::Other));
+        assert_eq!(framed(&url("https://accounts.google.com/ServiceLogin?passive=1"), None), Some(Framed::Other));
+        assert_eq!(framed(&url("https://accounts.google.com/o/oauth2/v2/auth?client_id=x"), None), None, "OAuth goes to the browser");
+        assert_eq!(framed(&url("https://accounts.google.com/signin/oauth/consent"), None), None);
+        assert_eq!(framed(&url("https://challenges.cloudflare.com/cdn-cgi/challenge-platform/x"), None), Some(Framed::Other));
+        assert_eq!(framed(&url("http://docs.google.com/"), None), None);
+        assert_eq!(framed(&url("https://docs.google.com:444/"), None), None);
+        assert_eq!(framed(&url("https://evil.docs.google.com.example/"), None), None);
+        assert_eq!(framed(&url("https://google.com/"), None), None);
+        assert_eq!(framed(&url("https://github.com/ensemblework"), Some(&node)), None);
+        assert_eq!(framed(&url("blob:https://node.ensemblework.com/1"), Some(&node)), None);
+        let local = url("http://localhost:8766");
+        assert_eq!(framed(&url("http://localhost:8766/r/x"), Some(&local)), Some(Framed::Node));
+        assert_eq!(framed(&url("http://127.0.0.1:8766/r/x"), Some(&local)), None);
+    }
+
+    #[test]
+    fn node_pages_map_to_the_hub_like_hub_path_for() {
+        // The same cases as `hubPathFor` in apps/hub-web/lib/node-bridge.test.ts.
+        let page = |path: &str| url(&format!("https://node.ensemblework.com{path}"));
+        assert_eq!(hub_path_for(&page("/r/abc?theme=dark&embed=ensemble")), "/nodes/r/abc");
+        assert_eq!(hub_path_for(&page("/r/abc?openSpace=s2&peek=t1&kind=page&match=x&tab=crew")), "/nodes/r/abc?tab=crew");
+        assert_eq!(hub_path_for(&page("/r/abc")), "/nodes/r/abc");
+        assert_eq!(hub_path_for(&page("/chat")), "/nodes");
+        assert_eq!(hub_path_for(&page("/")), "/nodes");
+        assert_eq!(hub_path_for(&page("")), "/nodes");
+        assert_eq!(hub_path_for(&page("/r/abc?tab=crew&embed=ensemble#m1")), "/nodes/r/abc?tab=crew#m1");
+        assert_eq!(hub_path_for(&page("/chat?embed=ensemble&theme=light#")), "/nodes");
+        assert_eq!(hub_path_for(&page("/settings?embed=ensemble&section=models")), "/settings?section=models&tab=nodes");
+        assert_eq!(hub_path_for(&page("/settings?tab=general&x=1&tab=again")), "/settings?tab=nodes&x=1");
+        assert_eq!(hub_path_for(&page("/routines?embed=ensemble&id=r1")), "/routines?id=r1");
+        assert_eq!(hub_path_for(&page("/r/a%20b?q=two words")), "/nodes/r/a%20b?q=two+words");
+        assert_eq!(hub_path_for(&page(&format!("/r/{}", "x".repeat(2100)))), "/nodes");
+        assert_eq!(node_page_path(&page("/r/abc?embed=ensemble&x=1#m-1")).as_deref(), Some("/r/abc?embed=ensemble&x=1#m-1"));
+        assert_eq!(node_page_path(&page("")).as_deref(), Some("/"));
+        assert_eq!(node_page_path(&page(&format!("/r/{}", "x".repeat(2100)))), None);
+        let site = url("https://app.ensemblework.com/today");
+        assert_eq!(
+            hub_url_for(&site, &page("/r/abc?embed=ensemble")).map(String::from),
+            Some("https://app.ensemblework.com/nodes/r/abc".to_string())
+        );
+    }
+
+    #[test]
     fn motion_theme_is_a_closed_set() {
         assert_eq!(parse_motion_theme(Some(" expressive ")), Some("expressive"));
         assert_eq!(
@@ -388,6 +590,12 @@ mod tests {
         assert!(is_shell(&shell_page_url("welcome")));
         assert_eq!(shell_page_url("account").fragment(), Some("account"));
         assert!(!script.contains("document.cookie"));
+        let frames = frame_target_script();
+        assert!(frames.starts_with("(function(){if(window.top===window)return;"), "only inside frames");
+        assert!(frames.contains("event.defaultPrevented"));
+        assert!(frames.contains("window.open"));
+        assert!(!frames.contains("__TAURI"));
+        assert!(!frames.contains("localStorage"));
         let blanks = blank_target_script();
         assert!(blanks.contains("window.open"));
         assert!(blanks.contains("preventDefault"));

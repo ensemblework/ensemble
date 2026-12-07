@@ -5,6 +5,7 @@ import { ArrowUpRight, RefreshCw } from "lucide-react";
 import { Component, type CSSProperties, type ReactNode } from "react";
 import { NodeFace } from "@/components/task/node-face";
 import { Skeleton } from "@/components/ui";
+import { inAccountApp, openNodeInBrowser } from "@/lib/native-app";
 
 /** Node's own layout, quietly: its chat list and a chat with the composer at the foot. */
 export function NodesSkeleton() {
@@ -31,8 +32,14 @@ export function NodesSkeleton() {
   );
 }
 
-/** No `hello` from the frame in time: try again, or open Node on its own. */
+/**
+ * No `hello` from the frame in time: try again, or open Node's own site on the same page. In a browser that is a new
+ * window; the desktop app keeps Node in this tab, so it offers the system browser instead. There the link still opens
+ * a new window, which an app that cannot open Node's site itself (0.9.17, or a site whose Node it does not know) sends
+ * to the browser, while a newer app shows that page here (where it already is) and opens it in the browser.
+ */
 export function NodesFailed({ onRetry, standalone }: { onRetry: () => void; standalone: string | null }) {
+  const app = inAccountApp();
   return (
     <div className="nodes-cover">
       <section className="nodes-failed" role="alert" aria-labelledby="nodes-failed-title">
@@ -47,7 +54,11 @@ export function NodesFailed({ onRetry, standalone }: { onRetry: () => void; stan
           <button type="button" className="btn-primary min-h-9" onClick={onRetry}>
             <RefreshCw size={14} aria-hidden /> Retry
           </button>
-          {standalone ? (
+          {standalone && app ? (
+            <a className="btn min-h-9" href={standalone} target="_blank" rel="noopener noreferrer" onClick={() => void openNodeInBrowser(standalone)}>
+              Open in your browser <ArrowUpRight size={14} aria-hidden />
+            </a>
+          ) : standalone ? (
             <a className="btn min-h-9" href={standalone} target="_blank" rel="noopener noreferrer">
               Open in a new window <ArrowUpRight size={14} aria-hidden />
             </a>

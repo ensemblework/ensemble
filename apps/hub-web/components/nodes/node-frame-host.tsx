@@ -28,6 +28,7 @@ import {
   type HostMessage,
   type ThemeMode,
 } from "@/lib/node-bridge";
+import { inAccountApp } from "@/lib/native-app";
 import { setNodesTitle } from "@/lib/node-title";
 import { setNodeAttention, useNodesTab } from "./node-shelf";
 import { NodesFailed, NodesSkeleton } from "./nodes-states";
@@ -118,7 +119,7 @@ export default function NodeFrameHost({ active, style }: { active: boolean; styl
         greeted.current = true;
         setLate(false);
         mode.current = themeMode(document.documentElement);
-        send({ type: "init", mode: mode.current, sharedSurfaces: true });
+        send({ type: "init", mode: mode.current, sharedSurfaces: true, ...(inAccountApp() ? { host: "desktop" as const } : {}) });
         send({ type: "visible", visible: visible.current });
         sendSurfaceTheme(message.path);
         // The Hub's address moved while the frame loaded (a link into another chat): go there, else stay where the frame is.

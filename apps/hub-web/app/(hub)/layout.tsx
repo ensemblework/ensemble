@@ -16,6 +16,7 @@ import { ContextMenuHost } from "@/components/context-menu/context-menu";
 import { QuickCapture } from "@/components/shell/quick-capture";
 import { ShortcutsHost } from "@/components/shell/shortcuts-host";
 import { Notifier } from "@/components/shell/notifier";
+import { DesktopHost } from "@/components/shell/desktop-host";
 import { PeekProvider, usePeek, useResizablePeek } from "@/components/shell/peek";
 import { toggleSidebarRail } from "@/lib/sidebar-rail";
 import { desktopExport } from "@/lib/desktop-export";
@@ -352,6 +353,7 @@ export default function HubLayout({ children }: { children: React.ReactNode }) {
         <LiveProvider>
           <InteractionTracker />
           <Notifier />
+          <DesktopHost />
           <PresenceHost />
           <FollowHost />
           <PeekProvider>

@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ClipboardPaste, ExternalLink, KeyRound, Mail, Upload } from "lucide-react";
 import { connectorsApi } from "@/lib/api-connectors";
 import { MEETING_QUERY, meetingsApi, type MeetingProblem, type ProblemAction } from "@/lib/api-meetings";
+import { browser } from "../connectors/browser";
 import { useToast } from "../toast";
 
 const RETURN = "/meetings";
@@ -33,7 +34,7 @@ export function useConnectApp() {
       return connectorsApi.start(entry.provider, { products, returnTo: RETURN });
     },
     onSuccess: (result) => {
-      if (result.url) window.location.assign(result.url);
+      if (result.url) browser.assign(result.url);
       else {
         toast("Switched on. Try again.");
         void client.invalidateQueries({ queryKey: MEETING_QUERY.sources });

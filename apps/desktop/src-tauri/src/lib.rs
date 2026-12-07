@@ -26,9 +26,10 @@ use url::Url;
 
 use mode::Mode;
 use site::{
-    blank_target_script, decide, desktop_init_script, is_shell, local_app_url, motion_probe_script,
-    motion_report_prefix, parse_motion_theme, parse_site_url, resolve_site_url, shell_page_url,
-    theme_from_motion_path, NavDecision, ResolvedSite, SiteSource, MOTION_THEME_KEY,
+    blank_target_script, decide, desktop_init_script, framed, hub_url_for, is_shell, local_app_url,
+    motion_probe_script, motion_report_prefix, node_origin, node_page_path, parse_motion_theme,
+    parse_site_url, resolve_site_url, shell_page_url, theme_from_motion_path, Framed, NavDecision,
+    ResolvedSite, SiteSource, MOTION_THEME_KEY,
 };
 
 const MAIN_WINDOW: &str = "main";
@@ -53,11 +54,15 @@ const TITLE_BAR: Option<&str> = None;
 #[cfg(target_os = "macos")]
 const TRAFFIC_LIGHTS: (f64, f64) = (16.0, 20.0);
 
-/// What a page that draws the window's title bar may do: the list `capabilities/default.json`
-/// and `capabilities/updates.json` grant, and on Windows and Linux `capabilities/app-menu.json`.
+/// What the site in the window may do: be the window's title bar, show a file the app saved for
+/// it, show the app's sign-in screen and open its own or its Node's pages in the browser. The list
+/// `capabilities/updates.json` grants the official site (but `install_update`), and on Windows and
+/// Linux `capabilities/app-menu.json`.
 fn frame_permissions() -> Vec<&'static str> {
     let mut list = vec![
         "page-frame",
+        "downloads",
+        "account-screen",
         "core:window:allow-start-dragging",
         "core:window:allow-internal-toggle-maximize",
         "core:window:allow-minimize",
@@ -87,6 +92,16 @@ pub struct AppState {
     mode: Mode,
     /// The local runtime's port and launch token, for the app's own start page.
     api: Option<(u16, String)>,
+    /// The window's page when a framed site last asked to load: where the window goes back to if
+    /// that site was loading as the window's own page and went to the system browser instead.
+    return_to: Option<Url>,
+    /// When a framed site's page last had to be moved off the window (`correct_window_page`).
+    corrections: Vec<Instant>,
+    /// When the window last went home because a page kept coming back.
+    looped_at: Option<Instant>,
+    /// `history.length` on the page `return_to` names, when the app could read it: whether a framed
+    /// page pushed a new history entry (go back) or replaced the page's own (load it again).
+    return_depth: Option<u32>,
 }
 
 struct ProbeFailure {
@@ -225,7 +240,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![shell_state, connect_to, install_update, open_sign_in, open_app, open_local, show_account, open_in_browser, app_menu, page_frame])
+        .invoke_handler(tauri::generate_handler![shell_state, connect_to, install_update, open_sign_in, open_app, open_local, show_account, open_in_browser, app_menu, page_frame, reveal_download])
         .build(tauri::generate_context!())
         .expect("Ensemble desktop failed to start")
         .run(|app, event| {
@@ -270,6 +285,10 @@ fn state_from(config_path: PathBuf, motion_path: PathBuf, resolved: ResolvedSite
         motion_theme,
         mode: Mode::Unset,
         api: None,
+        return_to: None,
+        corrections: Vec::new(),
+        looped_at: None,
+        return_depth: None,
     }
 }
 
@@ -316,14 +335,111 @@ fn show_os_frame(window: &tauri::WebviewWindow, on: bool) {
     let _ = window;
 }
 
-/// A page from an origin that cannot draw the title bar gets the OS frame as it starts loading,
-/// so no page leaves the window without a way to move or close it. Other pages say for themselves
-/// once loaded (`page_frame`).
+/// Only the window's own page reports here, never a frame; `Started` is when the page commits. A
+/// page from an origin that cannot draw the title bar gets the OS frame then, so no page leaves the
+/// window without a way to move or close it. Other pages say for themselves once loaded
+/// (`page_frame`). A framed site (`framed_site`) never stays the window's own page: Node's page
+/// opens in the Nodes tab instead, any other in the system browser while the window goes back to
+/// where it was.
 fn on_page_load(window: tauri::WebviewWindow, payload: tauri::webview::PageLoadPayload<'_>) {
+    if payload.event() != tauri::webview::PageLoadEvent::Started {
+        return;
+    }
     let url = payload.url();
-    if payload.event() == tauri::webview::PageLoadEvent::Started && matches!(url.scheme(), "http" | "https") && !may_draw_frame(url) {
+    let app = window.app_handle();
+    if let Some((kind, site)) = framed_site(app, url) {
+        correct_window_page(&window, url, kind, site);
+        return;
+    }
+    // A `blob:` page as the window's own (none of the app's pages is one) cannot draw the title bar.
+    if url.scheme() == "blob" || (matches!(url.scheme(), "http" | "https") && !may_draw_frame(url)) {
         show_os_frame(&window, true);
     }
+}
+
+/// More corrections than this within `LOOP_WINDOW` mean a page keeps sending the window back.
+const LOOP_LIMIT: usize = 3;
+const LOOP_WINDOW: Duration = Duration::from_secs(30);
+/// How long a corrected page may still be the window's page before the app takes over.
+const CORRECTION_GRACE: Duration = Duration::from_secs(6);
+
+/// A framed site's page committed as the window's own page (on macOS and Linux the app cannot tell
+/// a frame from the window's page before then). Without a new history entry, Node's page becomes
+/// the Hub page that shows it, and any other page goes to the system browser while the window goes
+/// back. If the page stays anyway (it stopped the load), the window gets its OS title bar and the
+/// site's home, so it never sits on another site without a way to move it. If it keeps coming back,
+/// the window goes home once, and the second time stops on the app's own page with what happened.
+fn correct_window_page(window: &tauri::WebviewWindow, url: &Url, kind: Framed, site: Option<Url>) {
+    let app = window.app_handle();
+    let Some((looping, again, back, depth, home)) = app.state::<Mutex<AppState>>().lock().ok().map(|mut guard| {
+        let now = Instant::now();
+        guard.corrections.retain(|at| now.duration_since(*at) < LOOP_WINDOW);
+        guard.corrections.push(now);
+        let looping = guard.corrections.len() > LOOP_LIMIT;
+        let again = looping && guard.looped_at.is_some_and(|at| now.duration_since(at) < 2 * LOOP_WINDOW);
+        if looping {
+            guard.corrections.clear();
+            guard.looped_at = Some(now);
+        }
+        (looping, again, guard.return_to.take(), guard.return_depth.take(), home_of(&guard))
+    }) else {
+        show_os_frame(window, true);
+        return;
+    };
+    if looping {
+        let host = url.host_str().unwrap_or("another site").to_string();
+        eprintln!("ensemble desktop: the window keeps being sent to {url}");
+        if again {
+            show_offline(app, format!("A page kept sending this window to {host}, so Ensemble stopped it."));
+        } else {
+            show_os_frame(window, true);
+            let _ = window.navigate(home);
+        }
+        return;
+    }
+    let script = match (kind, site.as_ref().and_then(|site| hub_url_for(site, url))) {
+        (Framed::Node, Some(hub)) => format!("location.replace({})", json_string(hub.as_str())),
+        _ => {
+            open_external(app, url);
+            // Back to the page the window was on: through history when the framed page added an entry
+            // (the page may come back from the back-forward cache as it was), else by loading it again
+            // in the framed page's place, so Back never skips a page.
+            let back = back.unwrap_or_else(|| home.clone());
+            let replace = format!("location.replace({})", json_string(back.as_str()));
+            match depth {
+                Some(depth) => format!("if(history.length>{depth})history.back();else {replace}"),
+                None => replace,
+            }
+        }
+    };
+    let _ = window.eval(script);
+    // Judged by origin: a page that stopped the load and then moved itself with `pushState` is still
+    // not one of the site's pages.
+    let window = window.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(CORRECTION_GRACE);
+        let main = window.clone();
+        let _ = main.run_on_main_thread(move || {
+            let app = window.app_handle();
+            if window.url().is_ok_and(|current| !is_own_page(app, &current)) {
+                show_os_frame(&window, true);
+                let _ = window.navigate(home);
+            }
+        });
+    });
+}
+
+/// Where the window starts: local-only, the bundled Hub; else the site's home, or the app's own
+/// start page when no site is set.
+fn home_of(state: &AppState) -> Url {
+    if state.mode == Mode::Local {
+        return local_app_url();
+    }
+    site_of(state).unwrap_or_else(|| state.shell.clone())
+}
+
+fn json_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
 }
 
 /// The site in the window draws the window's title bar, so it may move, minimise, maximise and
@@ -384,13 +500,128 @@ fn build_window(
     // window's outline (and Windows 11's rounded corners).
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     let builder = builder.decorations(false).shadow(true);
-    builder
+    let builder = builder
         .initialization_script(initialization_script(local, mode))
         .on_navigation(move |url| on_navigation(&navigation, url))
         .on_new_window(move |url, _features| on_new_window(&popups, url))
-        .on_page_load(on_page_load)
-        .build()
-        .map_err(|error| error.to_string())
+        .on_page_load(on_page_load);
+    // WebKitGTK raises no new window for `target="_blank"` in a frame either (`blank_target_script`).
+    #[cfg(target_os = "linux")]
+    let builder = builder.initialization_script_for_all_frames(site::frame_target_script());
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.on_download(on_download);
+    builder.build().map_err(|error| error.to_string())
+}
+
+/// Downloads being saved, by address: macOS does not say where once one is done.
+static SAVING: Mutex<Vec<(String, PathBuf)>> = Mutex::new(Vec::new());
+/// Files saved, by the number the Hub's notice reveals them with (`reveal_download`). The last few only.
+static SAVED: Mutex<Vec<(u32, PathBuf)>> = Mutex::new(Vec::new());
+const SAVED_KEPT: usize = 50;
+
+/// A file the page saves (an export, a file's original) goes where the platform puts it (the
+/// Downloads folder, under its own name, numbered rather than over another file), and the window
+/// says so once it is saved: the Hub's notice, or a system notification on a page without one.
+/// Windows then shows no download list of its own.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn on_download(webview: tauri::Webview, event: tauri::webview::DownloadEvent<'_>) -> bool {
+    use tauri::webview::DownloadEvent;
+    match event {
+        DownloadEvent::Requested { url, destination } => {
+            if let Ok(mut saving) = SAVING.lock() {
+                saving.push((url.to_string(), destination.clone()));
+            }
+        }
+        DownloadEvent::Finished { url, path, success } => {
+            let requested = SAVING.lock().ok().and_then(|mut saving| {
+                let at = saving.iter().position(|(address, _)| address == url.as_str())?;
+                Some(saving.remove(at).1)
+            });
+            download_notice(webview.app_handle(), path.or(requested), success);
+        }
+        _ => {}
+    }
+    true
+}
+
+/// "Saved <file> to <folder>" in the Hub, with a button that shows the file; a system notification
+/// when the window's page has no `__ENSEMBLE_HUB__` (an older Hub, the start page).
+fn download_notice(app: &tauri::AppHandle, path: Option<PathBuf>, success: bool) {
+    let name = path
+        .as_ref()
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned());
+    let folder = path
+        .as_ref()
+        .and_then(|path| path.parent())
+        .and_then(|folder| folder.file_name())
+        .map(|folder| folder.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Downloads".to_string());
+    let id = match (&path, success) {
+        (Some(path), true) => SAVED.lock().ok().map(|mut saved| {
+            let id = saved.last().map_or(1, |(id, _)| id + 1);
+            saved.push((id, path.clone()));
+            if saved.len() > SAVED_KEPT {
+                saved.remove(0);
+            }
+            id
+        }),
+        _ => None,
+    };
+    let text = match (&name, success) {
+        (Some(name), true) => format!("Saved {name} to {folder}"),
+        (None, true) => format!("Saved a file to {folder}"),
+        (Some(name), false) => format!("Could not save {name}"),
+        (None, false) => "Could not save the file".to_string(),
+    };
+    eprintln!("ensemble desktop: {text}");
+    let notice = serde_json::json!({ "id": id, "name": name, "folder": folder, "ok": success });
+    let script = format!("(function(){{try{{var hub=window.__ENSEMBLE_HUB__;return !!(hub&&hub.downloaded&&hub.downloaded({notice}));}}catch(e){{return false;}}}})()");
+    let fallback = app.clone();
+    let shown = app.get_webview_window(MAIN_WINDOW).filter(|window| window.url().is_ok_and(|url| is_own_page(app, &url))).map(|window| {
+        window.eval_with_callback(script, move |result| {
+            if result.trim() != "true" {
+                system_notice(&fallback, &text);
+            }
+        })
+    });
+    if !matches!(shown, Some(Ok(()))) {
+        system_notice(app, if success { "Saved a file to Downloads" } else { "Could not save the file" });
+    }
+}
+
+fn system_notice(app: &tauri::AppHandle, text: &str) {
+    use tauri_plugin_notification::NotificationExt;
+    if let Err(error) = app.notification().builder().title("Ensemble").body(text).show() {
+        eprintln!("ensemble desktop: {text} ({error})");
+    }
+}
+
+/// The app's own pages, or the Ensemble site's: the pages the app asks to show a notice or a Node page.
+fn is_own_page(app: &tauri::AppHandle, url: &Url) -> bool {
+    if is_shell(url) {
+        return true;
+    }
+    app.try_state::<Mutex<AppState>>()
+        .and_then(|state| state.lock().ok().and_then(|guard| site_of(&guard)))
+        .is_some_and(|site| site.origin() == url.origin())
+}
+
+/// Shows a file the window saved (its notice's button) in Finder, Explorer or the file manager.
+/// Only files the app itself saved, by their notice's number. Off the main thread: on Linux the
+/// file manager is asked over D-Bus, which waits when none answers. `missing` when the file was
+/// moved, renamed or deleted since, or has left the list.
+#[tauri::command(async)]
+fn reveal_download(app: tauri::AppHandle, id: u32) -> Result<(), String> {
+    let path = SAVED
+        .lock()
+        .map_err(|error| error.to_string())?
+        .iter()
+        .find(|(saved, _)| *saved == id)
+        .map(|(_, path)| path.clone())
+        .filter(|path| path.exists())
+        .ok_or("missing")?;
+    app.opener().reveal_item_in_dir(path).map_err(|error| error.to_string())
 }
 
 fn initialization_script(local: Option<&(u16, String)>, mode: Mode) -> String {
@@ -408,9 +639,36 @@ fn initialization_script(local: Option<&(u16, String)>, mode: Mode) -> String {
 }
 
 fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
+    if let Some((kind, site)) = framed_site(app, url) {
+        // Windows asks for the window's own page only. macOS and Linux ask for frames too, without
+        // saying which: the page loads, and `on_page_load` moves it on if it is the window's own.
+        if cfg!(windows) {
+            leave_frame(app, url, kind, site.as_ref());
+            return false;
+        }
+        if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+            if let Some(here) = window.url().ok().filter(|here| is_own_page(app, here)) {
+                if let Ok(mut guard) = app.state::<Mutex<AppState>>().lock() {
+                    guard.return_to = Some(here.clone());
+                    guard.return_depth = None;
+                }
+                let state = app.clone();
+                let _ = window.eval_with_callback("history.length", move |result| {
+                    if let (Ok(depth), Ok(mut guard)) = (result.trim().parse::<u32>(), state.state::<Mutex<AppState>>().lock()) {
+                        if guard.return_to.as_ref() == Some(&here) {
+                            guard.return_depth = Some(depth);
+                        }
+                    }
+                });
+            }
+        }
+        return true;
+    }
     match decision_for(app, url) {
         NavDecision::Allow => {
-            if !is_shell(url) && !navigation_is_trusted(app) {
+            // Only a server can be offline: a `blob:` download (every export on Linux) or `about:blank`
+            // has nothing to check, and a failed check would send the window to the offline page.
+            if matches!(url.scheme(), "http" | "https") && !is_shell(url) && !navigation_is_trusted(app) {
                 let app = app.clone();
                 let target = url.clone();
                 tauri::async_runtime::spawn(async move {
@@ -432,6 +690,16 @@ fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
 }
 
 fn on_new_window(app: &tauri::AppHandle, url: Url) -> NewWindowResponse<tauri::Wry> {
+    // A new window on `about:` or `blob:` would put that page (perhaps a frame's, from another
+    // origin) in the Hub's place, with no title bar: the app has one window, so nothing opens.
+    // Saving a `blob:` file is a download, not a new window, and still works.
+    if matches!(url.scheme(), "about" | "blob") {
+        return NewWindowResponse::Deny;
+    }
+    if let Some((kind, site)) = framed_site(app, &url) {
+        leave_frame(app, &url, kind, site.as_ref());
+        return NewWindowResponse::Deny;
+    }
     match decision_for(app, &url) {
         NavDecision::Allow if !is_shell(&url) => {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
@@ -455,19 +723,79 @@ fn decision_for(app: &tauri::AppHandle, target: &Url) -> NavDecision {
     let Ok(guard) = state.lock() else {
         return NavDecision::Block;
     };
-    // With no site set (`SiteSource::Default`) the fallback address is nobody's site: a local-only
-    // window or the first-run start page sends it to the browser like any other.
-    let site = if guard.source == SiteSource::Default && guard.mode != Mode::Account {
-        Err(String::new())
-    } else {
-        parse_site_url(&guard.url)
-    };
-    match site {
-        Ok(site) => decide(target, &site),
-        Err(_) => match target.scheme() {
+    match site_of(&guard) {
+        Some(site) => decide(target, &site),
+        None => match target.scheme() {
             "http" | "https" | "mailto" | "tel" => NavDecision::OpenExternal,
             _ => NavDecision::Block,
         },
+    }
+}
+
+/// The Ensemble site the window shows. With no site set (`SiteSource::Default`) the fallback
+/// address is nobody's site: a local-only window or the first-run start page sends it to the
+/// browser like any other.
+fn site_of(state: &AppState) -> Option<Url> {
+    if state.source == SiteSource::Default && state.mode != Mode::Account {
+        return None;
+    }
+    parse_site_url(&state.url).ok()
+}
+
+/// Ensemble Node's site for the window's Ensemble site (`ENSEMBLE_NODE_URL` names it for a site
+/// other than the official and testing ones). Local-only mode has no Node.
+fn node_site(state: &AppState) -> Option<Url> {
+    if state.mode == Mode::Local {
+        return None;
+    }
+    node_origin(&site_of(state)?, std::env::var("ENSEMBLE_NODE_URL").ok().as_deref())
+}
+
+/// Whether `target` is a site the Ensemble site shows in a frame (Node's in the Nodes tab, Google's
+/// file picker, Cloudflare's sign-up check), with the window's Ensemble site. Such a page loads in
+/// its frame like the site's own; it gets no permissions (none name its origin).
+fn framed_site(app: &tauri::AppHandle, target: &Url) -> Option<(Framed, Option<Url>)> {
+    let state = app.try_state::<Mutex<AppState>>()?;
+    let guard = state.lock().ok()?;
+    let kind = framed(target, node_site(&guard).as_ref())?;
+    Some((kind, site_of(&guard)))
+}
+
+/// A framed site's page leaving its frame before it loads (a new window; on Windows a link to the
+/// whole window): Node's page opens in the Nodes tab, any other goes to the system browser.
+fn leave_frame(app: &tauri::AppHandle, url: &Url, kind: Framed, site: Option<&Url>) {
+    let hub = match (kind, site) {
+        (Framed::Node, Some(site)) => hub_url_for(site, url),
+        _ => None,
+    };
+    match hub {
+        Some(hub) => open_in_nodes_tab(app, url, hub),
+        None => open_external(app, url),
+    }
+}
+
+/// Node's page `page` in the Nodes tab. The Hub already in the window routes there itself
+/// (`__ENSEMBLE_HUB__.openNode`, which checks the path again), so it keeps its state: an open peek,
+/// an assistant draft, the Node frame. Another page, or a Hub without it, loads `hub`.
+fn open_in_nodes_tab(app: &tauri::AppHandle, page: &Url, hub: Url) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else { return };
+    let here = window.url().ok();
+    let on_site = here.as_ref().is_some_and(|here| here.origin() == hub.origin());
+    let Some(path) = node_page_path(page).filter(|_| on_site) else {
+        if here.as_ref() != Some(&hub) {
+            let _ = window.navigate(hub);
+        }
+        return;
+    };
+    let script = format!("(function(){{try{{var hub=window.__ENSEMBLE_HUB__;return !!(hub&&hub.openNode&&hub.openNode({}));}}catch(e){{return false;}}}})()", json_string(&path));
+    let fallback = window.clone();
+    let asked = window.eval_with_callback(script, move |result| {
+        if result.trim() != "true" && fallback.url().ok().as_ref() != Some(&hub) {
+            let _ = fallback.navigate(hub.clone());
+        }
+    });
+    if asked.is_err() {
+        eprintln!("ensemble desktop: could not ask the Hub to open {page}");
     }
 }
 
@@ -598,12 +926,14 @@ fn show_account(app: tauri::AppHandle) -> Result<(), String> {
     main_window(&app)?.navigate(shell_page_url("account")).map_err(|error| error.to_string())
 }
 
-/// One of the account's own pages in the system browser (a connected app's sign-in finishes there).
+/// One of the account's own pages, or its Ensemble Node's, in the system browser (a connected
+/// app's sign-in finishes there; Node's page when the Nodes tab cannot show it).
 #[tauri::command]
 fn open_in_browser(app: tauri::AppHandle, url: String) -> Result<(), String> {
     let target = parse_site_url(&url)?;
     let origin = current_mode(&app)?.app_url.ok_or("Sign in to your Ensemble account first.")?;
-    if !mode::same_origin(&target, &origin) {
+    let node = node_origin(&origin, std::env::var("ENSEMBLE_NODE_URL").ok().as_deref());
+    if !mode::same_origin(&target, &origin) && !node.is_some_and(|node| mode::same_origin(&target, &node)) {
         return Err("Only your Ensemble account's pages open in the browser from here.".into());
     }
     app.opener().open_url(target.as_str(), None::<&str>).map_err(|error| error.to_string())

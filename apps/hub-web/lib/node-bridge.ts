@@ -28,7 +28,7 @@ export type GuestMessage =
   | { type: "signed-out" };
 
 export type HostMessage =
-  | { type: "init"; mode: ThemeMode; sharedSurfaces?: boolean }
+  | { type: "init"; mode: ThemeMode; sharedSurfaces?: boolean; host?: "desktop" }
   | { type: "theme"; mode: ThemeMode }
   | { type: "navigate"; path: string }
   | { type: "visible"; visible: boolean }

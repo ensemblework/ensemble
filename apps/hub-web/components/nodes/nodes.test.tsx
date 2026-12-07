@@ -10,6 +10,7 @@ import NodeFrameHost from "./node-frame-host";
 import { NodeStack, STARTER_FACES, nodeStackHint } from "./node-stack";
 import { nodeDestination } from "./node-link";
 import { NodesSlot } from "./nodes-slot";
+import { NodesFailed } from "./nodes-states";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import type { NodeShelf } from "@/lib/api";
 (globalThis as { React?: typeof React }).React = React;
@@ -34,16 +35,50 @@ test("the shelf mark stacks the top three faces, Node's starter faces without no
   assert.equal(nodeStackHint({ needsYou: 0, working: 0 }), undefined);
 });
 
-test("links into Node: the Nodes tab where it is offered, your own space from a shared one, Node's site from the desktop app", () => {
+test("links into Node: the Nodes tab where it is offered, your own space from a shared one, none from the local-only desktop app", () => {
   const web = { offered: true, guest: false, desktop: false, nodeUrl: "https://node.ensemblework.com" };
   assert.deepEqual(nodeDestination("https://node.ensemblework.com/r/abc#m-1", web), { href: "/nodes/r/abc#m-1", mode: "tab", site: "https://node.ensemblework.com/r/abc#m-1" });
   assert.deepEqual(nodeDestination("/nodes/r/abc", web), { href: "/nodes/r/abc", mode: "tab", site: "https://node.ensemblework.com/r/abc" });
   assert.equal(nodeDestination("https://node.ensemblework.com/chat", web)?.href, "/nodes");
   assert.deepEqual(nodeDestination("/nodes/r/abc", { ...web, offered: false, guest: true, nodeUrl: null }), { href: "/nodes/r/abc", mode: "own-space" });
-  assert.deepEqual(nodeDestination("/nodes/r/abc", { ...web, offered: false, desktop: true }), { href: "https://node.ensemblework.com/r/abc", mode: "site", site: "https://node.ensemblework.com/r/abc" });
-  assert.deepEqual(nodeDestination("https://node.ensemblework.com/r/abc#m-1", { ...web, offered: false, desktop: true, nodeUrl: null }), { href: "https://node.ensemblework.com/r/abc#m-1", mode: "site", site: "https://node.ensemblework.com/r/abc#m-1" });
+  assert.deepEqual(nodeDestination("/nodes/r/abc", { ...web, offered: false }), { href: "https://node.ensemblework.com/r/abc", mode: "site", site: "https://node.ensemblework.com/r/abc" }, "a Hub without the tab: Node's own site");
+  assert.equal(nodeDestination("/nodes/r/abc", { ...web, offered: false, desktop: true }), null, "local-only has no Node");
+  assert.equal(nodeDestination("https://node.ensemblework.com/r/abc#m-1", { ...web, offered: false, desktop: true, nodeUrl: null }), null);
   assert.equal(nodeDestination("/nodes/r/abc", { ...web, offered: false, nodeUrl: null }), null, "a server without Node: no link at all");
   for (const bad of ["https://node.ensemblework.com//evil", "not a url", "/today", null, undefined]) assert.equal(nodeDestination(bad, web), null, String(bad));
+});
+
+test("Node did not load: a new window in a browser, the system browser from the desktop app's window", async () => {
+  const page = `${NODE}/r/abc`;
+  const web = renderToStaticMarkup(<NodesFailed onRetry={() => {}} standalone={page} />);
+  assert.match(web, /Retry/);
+  assert.match(web, new RegExp(`<a class="btn min-h-9" href="${page}" target="_blank"[^>]*>Open in a new window`));
+  assert.doesNotMatch(renderToStaticMarkup(<NodesFailed onRetry={() => {}} standalone={null} />), /Open in/);
+
+  const calls: Array<[string, unknown]> = [];
+  const app = window as unknown as Record<string, unknown>;
+  app.__ENSEMBLE_DESKTOP__ = { version: "0.9.18", mode: "account" };
+  app.__TAURI__ = { core: { invoke: async (command: string, args: unknown) => { calls.push([command, args]); } } };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<NodesFailed onRetry={() => {}} standalone={page} />));
+    const open = [...host.querySelectorAll("a")].find((link) => link.textContent?.includes("Open in your browser"));
+    assert.ok(open, "the app offers the system browser");
+    assert.equal(host.textContent?.includes("Open in a new window"), false, "no second window in the app");
+    // Still a new-window link: an app that cannot open Node's site itself (0.9.17) sends it to the browser.
+    assert.equal(open.getAttribute("href"), page);
+    assert.equal(open.getAttribute("target"), "_blank");
+    open.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    await act(async () => open.click());
+    assert.deepEqual(calls, [["open_in_browser", { url: page }]], "a newer app opens it in the browser itself");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    delete app.__ENSEMBLE_DESKTOP__;
+    delete app.__TAURI__;
+  }
 });
 
 test("the frame host: a deep link frames its page, hello gets init, the frame's page and title come into the Hub, open goes through the router", async () => {
