@@ -978,7 +978,7 @@ export function AssistantDock() {
             {liveTools.length ? <ToolSteps live calls={liveTools} conversationId={conversationId} refs={liveRefs} running={!executing || streaming ? null : liveStep ?? "Thinking…"} /> : null}
             {streaming ? (
               <div className="assistant-answer-body">
-                <MarkdownText text={formatEntityText(streaming, liveRefs, { streaming: true, showIds: liveShowIds })} />
+                <MarkdownText text={formatEntityText(streaming, liveRefs, { streaming: true, showIds: liveShowIds })} streaming />
               </div>
             ) : null}
             <ToolProposals calls={liveTools} conversationId={conversationId} refs={liveRefs} />

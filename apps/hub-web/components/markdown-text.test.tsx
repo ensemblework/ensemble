@@ -193,7 +193,7 @@ test("record links show their label and open the record in this tab", async () =
   assert.deepEqual(anchors.map((anchor) => [anchor.textContent, anchor.getAttribute("href")]), [
     ["Draft brief", `/tasks/${id}`],
     ["Launch", `/projects/${id}`],
-    ["Mira Chen", "/context?tab=people&search=Mira%20Chen"],
+    ["Mira Chen", `/context?tab=people&person=${id}`],
   ]);
   assert.equal(mounted.host.querySelector("strong a")?.textContent, "Launch", "a link inside bold is still a link");
   assert.equal(mounted.host.textContent?.includes(id), false, "the id is only in the link target");

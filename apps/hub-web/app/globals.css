@@ -1064,7 +1064,9 @@ body.block-marquee-active .block-controls, body.block-marquee-active .block-comm
    --kind-* tokens, mixed soft so it reads in light and dark under every color theme. Inline, so a
    chip never changes the height of its line. */
 .mention,
-.mention-mark {
+.mention-mark,
+.record-link,
+.record-card {
   --mention: var(--accent);
   --mention-fg: color-mix(in oklab, var(--mention) 68%, var(--ink));
   --mention-bg: color-mix(in oklab, var(--mention) 15%, transparent);
@@ -1072,24 +1074,27 @@ body.block-marquee-active .block-controls, body.block-marquee-active .block-comm
   --mention-bg-hover: color-mix(in oklab, var(--mention) 22%, transparent);
   --mention-ring-hover: color-mix(in oklab, var(--mention) 42%, transparent);
 }
-[data-theme="light"] :is(.mention, .mention-mark) {
+[data-theme="light"] :is(.mention, .mention-mark, .record-link, .record-card) {
   --mention-fg: color-mix(in oklab, var(--mention) 84%, var(--ink));
   --mention-bg: color-mix(in oklab, var(--mention) 10%, transparent);
   --mention-ring: color-mix(in oklab, var(--mention) 24%, transparent);
   --mention-bg-hover: color-mix(in oklab, var(--mention) 16%, transparent);
   --mention-ring-hover: color-mix(in oklab, var(--mention) 40%, transparent);
 }
-:is(.mention, .mention-mark)[data-kind="people"] { --mention: var(--kind-people); }
-:is(.mention, .mention-mark)[data-kind="project"] { --mention: var(--kind-project); }
-:is(.mention, .mention-mark)[data-kind="repo"] { --mention: var(--kind-repo); }
-:is(.mention, .mention-mark)[data-kind="task"] { --mention: var(--kind-task); }
-:is(.mention, .mention-mark)[data-kind="deliverable"] { --mention: var(--kind-deliverable); }
-:is(.mention, .mention-mark)[data-kind="skill"] { --mention: var(--kind-skill); }
-:is(.mention, .mention-mark)[data-kind="diagram"] { --mention: color-mix(in oklab, var(--kind-diagram) 55%, var(--kind-deliverable)); }
-:is(.mention, .mention-mark)[data-kind="plot"] { --mention: var(--kind-artifact); }
-:is(.mention, .mention-mark)[data-kind="dataset"] { --mention: color-mix(in oklab, var(--kind-repo) 55%, var(--kind-project)); }
-:is(.mention, .mention-mark)[data-kind="file"] { --mention: color-mix(in oklab, var(--kind-note) 50%, var(--kind-project)); }
-:is(.mention, .mention-mark)[data-kind="date"] { --mention: var(--kind-note); }
+:is(.mention, .mention-mark, .record-link, .record-card)[data-kind="people"] { --mention: var(--kind-people); }
+:is(.mention, .mention-mark, .record-link, .record-card)[data-kind="project"] { --mention: var(--kind-project); }
+:is(.mention, .mention-mark, .record-link, .record-card)[data-kind="repo"] { --mention: var(--kind-repo); }
+:is(.mention, .mention-mark, .record-link, .record-card)[data-kind="task"] { --mention: var(--kind-task); }
+:is(.mention, .mention-mark, .record-link, .record-card)[data-kind="deliverable"] { --mention: var(--kind-deliverable); }
+:is(.mention, .mention-mark, .record-link, .record-card)[data-kind="skill"] { --mention: var(--kind-skill); }
+:is(.mention, .mention-mark, .record-link, .record-card)[data-kind="diagram"] { --mention: color-mix(in oklab, var(--kind-diagram) 55%, var(--kind-deliverable)); }
+:is(.mention, .mention-mark, .record-link, .record-card)[data-kind="plot"] { --mention: var(--kind-artifact); }
+:is(.mention, .mention-mark, .record-link, .record-card)[data-kind="dataset"] { --mention: color-mix(in oklab, var(--kind-repo) 55%, var(--kind-project)); }
+:is(.mention, .mention-mark, .record-link, .record-card)[data-kind="file"] { --mention: color-mix(in oklab, var(--kind-note) 50%, var(--kind-project)); }
+:is(.mention, .mention-mark, .record-link, .record-card)[data-kind="date"] { --mention: var(--kind-note); }
+:is(.record-link, .record-card)[data-kind="page"] { --mention: var(--kind-page); }
+:is(.record-link, .record-card)[data-kind="meeting"] { --mention: var(--kind-note); }
+:is(.record-link, .record-card)[data-kind="board"] { --mention: var(--kind-task); }
 
 .mention {
   display: inline;
@@ -1127,6 +1132,161 @@ span.mention:not(.mention-off) {
   background: transparent;
   box-shadow: none;
   border: 1px dashed var(--line-strong);
+}
+
+/* Links to Ensemble's own records in text (components/ensemble-link.tsx): the mention chip's family with
+   the kind's icon, on one line, a long title cut short (the whole title is in the tooltip). Inline-flex
+   on the text's baseline and shorter than the line, so a chip never changes the height of its line. */
+.record-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3em;
+  max-width: 100%;
+  padding: 0.04em 0.42em 0.04em 0.34em;
+  border-radius: 0.4em;
+  vertical-align: baseline;
+  line-height: 1.3;
+  color: var(--mention-fg);
+  background: var(--mention-bg);
+  box-shadow: inset 0 0 0 1px var(--mention-ring);
+  font-family: var(--font-app);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+a.record-link:hover {
+  background: var(--mention-bg-hover);
+  box-shadow: inset 0 0 0 1px var(--mention-ring-hover);
+}
+.record-link-icon,
+.record-link-out {
+  flex: none;
+  align-self: center;
+  width: 1em;
+  height: 1em;
+}
+.record-link-out {
+  width: 0.85em;
+  height: 0.85em;
+  margin-left: -0.1em;
+  opacity: 0.7;
+}
+.record-link-title {
+  min-width: 0;
+  max-width: 24em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.record-link[data-state="loading"] .record-link-title {
+  opacity: 0.62;
+}
+.record-link-note {
+  font-size: 0.9em;
+  font-weight: 400;
+  opacity: 0.85;
+}
+/* Not in this space (Trash, another space, not shared): quiet, and not a link. */
+.record-link[data-state="missing"],
+.record-card[data-state="missing"] {
+  --mention: var(--muted);
+  color: var(--muted);
+  background: transparent;
+  cursor: default;
+}
+.record-link[data-state="missing"] {
+  font-weight: 400;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+:is(.record-link, .record-card)[data-status="done"] :is(.record-link-icon, .record-card-glyph) {
+  color: var(--ok);
+}
+:is(.record-link, .record-card)[data-status="blocked"] :is(.record-link-icon, .record-card-glyph) {
+  color: var(--danger);
+}
+/* The unavailable chip is a button: it takes focus, and shows why on hover, focus or tap. */
+button:is(.record-link, .record-card) {
+  font: inherit;
+  text-align: left;
+  border-width: 0;
+  appearance: none;
+}
+button.record-card {
+  border-width: 1px;
+}
+.record-link-tip {
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+  box-shadow: var(--elev-2);
+  pointer-events: none;
+}
+/* A paragraph that is only one such link: a one-line card. */
+.record-card {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: fit-content;
+  min-width: min(100%, 16rem);
+  max-width: min(100%, 30rem);
+  padding: 0.4rem 0.75rem 0.4rem 0.45rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--ink);
+  line-height: 1.35;
+  text-decoration: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+a.record-card:hover {
+  border-color: var(--mention-ring-hover);
+  background: var(--raised);
+}
+.record-card-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 0.45rem;
+  color: var(--mention-fg);
+  background: var(--mention-bg);
+}
+.record-card-glyph {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+.record-card-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.record-card-meta {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.record-card-out {
+  flex: none;
+  width: 0.9rem;
+  height: 0.9rem;
+  color: var(--muted);
+}
+.record-card[data-state="missing"] {
+  border-style: dashed;
+}
+.record-card[data-state="missing"] .record-card-title {
+  font-weight: 400;
+  color: var(--muted);
 }
 
 /* A text box with the @ menu (components/mentions/mention-field.tsx): a copy of the text sits
@@ -3507,7 +3667,7 @@ html[data-theme="light"] .vendor-signin-monochrome { filter: none; }
   .ProseMirror .block-selected::after, .block-marquee,
   .block-controls, .block-comment-action, .comment-selection-action, .comment-margin, .comment-overlay, .toggle-block-trigger, .embed-resize, .page-image-toolbar, .page-image-handle { display: none !important; }
   .ProseMirror { min-height: 0; }
-  .mention { color: #111 !important; background: none !important; box-shadow: inset 0 0 0 1px #bbb !important; }
+  .mention, .record-link { color: #111 !important; background: none !important; box-shadow: inset 0 0 0 1px #bbb !important; }
   .mention .mention-at { opacity: 1; }
   .ProseMirror code { color: #8a2c17; }
   h1, h2, h3, .ProseMirror h1, .ProseMirror h2, .ProseMirror h3 { break-after: avoid; }

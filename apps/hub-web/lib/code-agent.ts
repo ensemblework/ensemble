@@ -5,6 +5,7 @@
  * `compactCount` and `elapsed` follow T3 Code's `DiffStatLabel` and `AgentElapsed`
  * (https://github.com/pingdotgg/t3code, MIT License, Copyright (c) 2026 T3 Tools Inc.).
  */
+import { recordHref, recordId, type RecordForm } from "./ensemble-links";
 import type { PageMention } from "@ensemble/shared-types";
 import type { AgentJob, CodeThread } from "./api";
 import type { TraceEntry } from "./run-trace";
@@ -545,30 +546,41 @@ const RECORD_PATHS: Array<[RegExp, RecordLink["kind"]]> = [
 
 const HANDLE_KIND: Record<string, RecordLink["kind"]> = { file: "file", page: "page", task: "task", diagram: "diagram", plot: "plot", project: "project", meeting: "meeting", dataset: "dataset" };
 
+/**
+ * A record a reply links to, with the address its card opens: rebuilt from its kind and a checked id
+ * (`recordHref`, the same as a chip in text), never the address as written. Null when it names none.
+ */
 function recordOf(url: string, label: string | null): RecordLink | null {
+  const found = foundRecord(url);
+  if (!found) return null;
+  const id = recordId(found.kind, found.id);
+  const href = id ? recordHref(found.kind, id, found.form) : null;
+  return id && href ? { kind: found.kind, id, label, href } : null;
+}
+
+function foundRecord(url: string): { kind: RecordLink["kind"]; id: string; form?: RecordForm } | null {
   const handle = /^ensemble:\/\/([a-z]+)\/([\w-]+)/.exec(url);
   if (handle) {
     const kind = HANDLE_KIND[handle[1]!];
-    if (!kind) return null;
-    const href = kind === "meeting" ? `/meetings?session=${handle[2]}` : kind === "dataset" ? "/plots" : `/${kind}s/${handle[2]}`;
-    return { kind, id: handle[2]!, label, href };
+    return kind ? { kind, id: handle[2]! } : null;
   }
   let path = url;
   if (/^https?:\/\//.test(url)) {
     try {
       const parsedUrl = new URL(url);
+      // Only this Hub's own addresses: another site's `/tasks/…`, or another Ensemble environment's, is not a record here.
+      if (typeof window === "undefined" || parsedUrl.origin !== window.location.origin) return null;
       path = `${parsedUrl.pathname}${parsedUrl.search}`;
     } catch {
       return null;
     }
   }
-  if (!path.startsWith("/")) return null;
-  const meeting = /^\/meetings\?session=([\w-]{8,})/.exec(path);
-  if (meeting) return { kind: "meeting", id: meeting[1]!, label, href: path };
+  if (!path.startsWith("/") || path.startsWith("//")) return null;
+  const meeting = /^\/meetings\?(session|note)=([\w-]{8,})/.exec(path);
+  if (meeting) return { kind: "meeting", id: meeting[2]!, ...(meeting[1] === "note" ? { form: "note" as const } : {}) };
   for (const [pattern, kind] of RECORD_PATHS) {
     const match = pattern.exec(path);
-    // A record's id has a digit: `/pages/new` and other words are screens, not records.
-    if (match && /\d/.test(match[1]!)) return { kind, id: match[1]!, label, href: path };
+    if (match) return { kind, id: match[1]! };
   }
   return null;
 }

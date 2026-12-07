@@ -14,8 +14,10 @@ import {
   FileVideo,
   FolderKanban,
   GitBranch,
+  MessagesSquare,
   Paperclip,
   Presentation,
+  SquareKanban,
   Target,
   NotebookText,
   User,
@@ -39,6 +41,8 @@ const KIND_ICON: Record<string, LucideIcon> = {
   file: Paperclip,
   page: FileText,
   meeting: NotebookText,
+  board: SquareKanban,
+  room: MessagesSquare,
   ensemble: EnsembleIcon,
   date: Calendar,
 };
@@ -56,11 +60,17 @@ const FILE_ICON: Record<FileKind, LucideIcon> = {
   other: File,
 };
 
+/** The icon for a record of `kind`; a file's follows its format, from its name. */
+export function kindIcon(kind: string, label = ""): LucideIcon {
+  if (kind === "file" && label) return FILE_ICON[fileFormat(label).kind] ?? Paperclip;
+  return KIND_ICON[kind] ?? AtSign;
+}
+
 /** The icon for an @ menu row. Groups and hints show a plain "@" instead. */
 export function mentionIcon(item: MentionMenuItem): LucideIcon | null {
   if (item.type === "group" || item.type === "hint") return null;
   if (item.type === "entity" && item.kind === "file") return FILE_ICON[fileFormat(item.label).kind] ?? File;
-  return KIND_ICON[item.kind] ?? AtSign;
+  return kindIcon(item.kind);
 }
 
 /** The small text at the end of a row: the kind ("Person") or the group's prefix ("@people:"). */
