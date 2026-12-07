@@ -46,7 +46,7 @@ export default function TextViewer({ file, format, bytes, compact }: ViewerProps
         </pre>
       </div>
     ) : (
-      <pre className="whitespace-pre-wrap break-words px-4 py-3 font-mono text-[12.5px] leading-[1.6] text-ink"><LinkifiedText text={shown} /></pre>
+      <pre className="whitespace-pre-wrap break-words px-4 py-3 font-mono text-[12.5px] leading-[1.6] text-ink"><LinkifiedText text={shown} plain /></pre>
     );
 
   return (

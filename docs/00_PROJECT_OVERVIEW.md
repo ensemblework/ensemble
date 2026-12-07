@@ -184,7 +184,7 @@ Built-in playbooks (`apps/hub-api/src/assistant/skills/*.md`) route each request
 - Surface context is structured app state, not screenshots or DOM access. Neither the assistant nor Ensemble Node ever opens Ensemble's own web app in a browser ([39](39_ENSEMBLE_TOOLS_AUDIT.md)). Credentials, account deletion, sharing permissions and folder trust are human-only.
 - Connected-app content is read only when the person asks for remote content or gives an item link (`assistant/apps.ts`). The attachment button uploads into Files or lists saved Files and searches no connector.
 - Files attached in chat, in Ensemble Node or to a task go to the model as the files themselves, whatever their kind; a provider that refuses one gets the request again without it. A person's own subscription agent gets them in its own input form. Ensemble's extracted text of a file is not given to models; plots on a task page arrive as settings and data ([38](38_AGENT_READABLE_FILES.md)).
-- Replies, receipts and previews name records by title and link to them; ids stay in tool data and link targets, and show only when the person asks ([11 §4.1](11_HOW_THE_ASSISTANT_WORKS.md#41-records-by-title-ids-for-machines)).
+- Replies, receipts and previews name records by title and link to them; ids stay in tool data and link targets, and show only when the person asks ([11 §4.1](11_HOW_THE_ASSISTANT_WORKS.md#41-records-by-title-ids-for-machines)). In the Hub, links to records (in replies and in agents' output: `ensemble://` handles and Hub addresses) show as chips with the record's title and a task's status and open in the same window ([02 §8](02_MODULE_INTERACTION_HUB_UI.md#8-visual-style)).
 
 ## 6. Connected apps and imports
 

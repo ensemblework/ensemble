@@ -2,29 +2,44 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource react */
 
-import { INLINE_MATH_SOURCE, inlineMathMatch, inlineMathPattern, mathBlockAt, refKind, refPath, startsMathBlock, unescapeMathText, type PageMention } from "@ensemble/shared-types";
+import { INLINE_MATH_SOURCE, inlineMathMatch, inlineMathPattern, mathBlockAt, startsMathBlock, unescapeMathText, type PageMention } from "@ensemble/shared-types";
 import Link from "next/link";
 import { Fragment, createContext, useContext, useState, type ReactNode } from "react";
 import { ADDRESS_SOURCE, addressLink } from "@/lib/linkify";
-import { LINK_CLASS, LinkifiedText, TextLink } from "./linkified-text";
+import { SmartLink } from "./ensemble-link";
+import { LINK_CLASS, LinkifiedText, AddressLink, TextLink } from "./linkified-text";
 import { MathText } from "./math-text";
 
 const Mentions = createContext<PageMention[] | null>(null);
+const LinkCards = createContext(true);
 
 /**
  * Small safe Markdown for model output: headings, paragraphs, bold, italics, code, links, bullet,
  * numbered and task lists (nested by indent), quotes, fenced code, tables, rules and TeX math
  * (`$…$`, `$$…$$`, shared-types page-math.ts). No raw HTML.
- * Bare addresses become links. With `mentions`, `@kind:Label` for those exact mentions shows as a chip.
+ * Bare addresses become links, and links to Ensemble's own records chips (`ensemble-link.tsx`); a
+ * paragraph that is only such a link is a one-line card, unless `linkCards` is off (a reply that
+ * shows its records as cards of its own). With `mentions`, `@kind:Label` for those exact mentions
+ * shows as a chip.
  */
-export function MarkdownText({ text, className, mentions }: { text: string; className?: string; mentions?: PageMention[] | null }) {
+export function MarkdownText({ text, className, mentions, linkCards = true }: { text: string; className?: string; mentions?: PageMention[] | null; linkCards?: boolean }) {
   return (
     <div className={className ?? "space-y-2 text-[13.5px] leading-[1.6]"}>
       <Mentions.Provider value={mentions?.length ? mentions : null}>
-        <Blocks blocks={parseBlocks(text)} />
+        <LinkCards.Provider value={linkCards}>
+          <Blocks blocks={parseBlocks(text)} />
+        </LinkCards.Provider>
       </Mentions.Provider>
     </div>
   );
+}
+
+/** A paragraph: a one-line card when it is only one record link (and cards are on), else its lines. */
+function Paragraph({ lines }: { lines: string[] }) {
+  const cards = useContext(LinkCards);
+  const paragraph = <p>{lineBreaks(lines)}</p>;
+  const solo = cards && lines.length === 1 ? soloLink(lines[0]!) : null;
+  return solo ? <SmartLink href={solo.href} label={solo.label} card fallback={paragraph} /> : paragraph;
 }
 
 function Plain({ text }: { text: string }) {
@@ -211,7 +226,7 @@ function BlockView({ block, depth }: { block: MdBlock; depth: number }) {
       return <h4 className={className}>{inline(block.text)}</h4>;
     }
     case "paragraph":
-      return <p>{lineBreaks(block.lines)}</p>;
+      return <Paragraph lines={block.lines} />;
     case "list":
       return <List items={block.items} />;
     case "code":
@@ -315,6 +330,19 @@ function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
 }
 
+const SOLO_LINK = /^\[([^\]\n]+)\]\(((?:https?:\/\/|ensemble:\/\/|\/(?![\/\\]))[^()\s\\]*)\)[.!]?$/;
+const SOLO_ADDRESS = /^(?:ensemble|https?):\/\/\S+$/i;
+
+/** A line that is only one link, `[words](address)` or a bare address: the address and its words. Exported for tests. */
+export function soloLink(line: string): { href: string; label: string | null } | null {
+  const text = line.trim();
+  const named = SOLO_LINK.exec(text);
+  if (named) return { href: named[2]!, label: named[1]! };
+  if (!SOLO_ADDRESS.test(text)) return null;
+  const link = addressLink(text);
+  return link && /^[.!]?$/.test(text.slice(link.text.length)) ? { href: link.href, label: null } : null;
+}
+
 /** A paragraph keeps the line breaks the model wrote. */
 function lineBreaks(lines: string[]): ReactNode {
   return lines.map((line, index) => (
@@ -335,7 +363,7 @@ const INLINE = new RegExp(
     String.raw`(?<![A-Za-z0-9])\*(?!\*|\s)([^*\n]*?[^\s*])\*(?!\*)(?![A-Za-z0-9])`,
     String.raw`(?<![A-Za-z0-9])_(?!_|\s)([^_\n]*?[^\s_])_(?!_)(?![A-Za-z0-9])`,
     "(~~[^~]+~~)",
-    String.raw`<((?:https?:\/\/|mailto:)[^\s<>]+|[\w.%+-]+@[^\s<>@]+)>`,
+    String.raw`<((?:https?:\/\/|mailto:|ensemble:\/\/)[^\s<>]+|[\w.%+-]+@[^\s<>@]+)>`,
     `(${ADDRESS_SOURCE})`,
     `(?<math>${INLINE_MATH_SOURCE})`,
   ].join("|"),
@@ -366,7 +394,7 @@ function inline(text: string): ReactNode[] {
       end = match.index + link.text.length;
       pattern.lastIndex = end;
       if (match.index > last) plain(text.slice(last, match.index));
-      nodes.push(<TextLink key={key++} href={link.href}>{link.text}</TextLink>);
+      nodes.push(<AddressLink key={key++} href={link.href} text={link.text} />);
       last = end;
       continue;
     }
@@ -380,32 +408,22 @@ function inline(text: string): ReactNode[] {
       const inner = match[9];
       const link = addressLink(inner);
       const href = /^(?:https?:\/\/[\p{L}\p{N}[]|mailto:)/iu.test(inner) ? inner : link?.text === inner ? link.href : null;
-      nodes.push(href ? <TextLink key={key++} href={href}>{inner}</TextLink> : <Plain key={key++} text={token} />);
+      nodes.push(href ? <AddressLink key={key++} href={href} text={inner} /> : <Plain key={key++} text={token} />);
     } else if (match[3]) {
+      // `[words](address)`. A record link from the model (`[@Draft brief](ensemble://task/<id>)`) or the
+      // assistant (`[Draft brief](/tasks/<id>)`) is a chip with its words; a handle of an unknown kind shows only them.
       const href = match[5]!;
-      const record = /^ensemble:\/\/([a-z]+)\/([^/?#]+)$/i.exec(href);
-      if (record) {
-        // A record link from the model, `[@Draft brief](ensemble://task/<id>)`: its label, opening the record.
-        const label = match[4]!.replace(/^@+/, "");
-        const kind = refKind(record[1]!);
-        let path: string | null = null;
-        try {
-          path = kind ? refPath({ kind, id: decodeURIComponent(record[2]!), label }) : null;
-        } catch {
-          path = null;
-        }
-        nodes.push(path ? <Link key={key++} href={path} className={LINK_CLASS}>{label}</Link> : <Fragment key={key++}>{label}</Fragment>);
-      } else {
-        nodes.push(
-          /^https?:\/\//i.test(href) ? (
-            <TextLink key={key++} href={href}>{match[4]}</TextLink>
-          ) : (
-            <Link key={key++} href={href} className={LINK_CLASS}>
-              {match[4]}
-            </Link>
-          ),
-        );
-      }
+      const label = match[4]!;
+      const fallback = /^ensemble:/i.test(href) ? (
+        label.replace(/^@+/, "")
+      ) : /^https?:\/\//i.test(href) ? (
+        <TextLink href={href}>{label}</TextLink>
+      ) : (
+        <Link href={href} className={LINK_CLASS}>
+          {label}
+        </Link>
+      );
+      nodes.push(<SmartLink key={key++} href={href} label={label} fallback={fallback} />);
     }
     last = end;
   }

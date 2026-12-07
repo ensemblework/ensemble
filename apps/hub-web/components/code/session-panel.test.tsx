@@ -75,3 +75,33 @@ test("the Session panel shows what the agent did: its files (each opens its chan
     client.clear();
   }
 });
+
+test("Linked work names each record by its title, never its id, and marks one this space does not have", async () => {
+  const page = "7cdac7a7-e425-49d0-a86c-721283118d2e";
+  const gone = "08700212-bbdf-4b22-af87-ccd7f1a14550";
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: 0 } } });
+  client.setQueryData(["code-thread", "t1"], {
+    thread: { id: "t1", title: "Tidy the launch docs", place: { deviceId: null, deviceName: null, folder: "/work/web", workdir: "/work/web" } },
+    turns: [turn("j1", { summary: `Read ensemble://page/${page} and ensemble://file/${gone}.` })],
+  });
+  client.setQueryData(["entities"], { entities: [{ kind: "page", id: page, label: "Launch notes", detail: "" }] });
+  const original = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ error: "Not found, or it is in Trash." }), { status: 404, headers: { "content-type": "application/json" } })) as typeof fetch;
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><SessionPanel threadId="t1" place={{ deviceId: null, folder: "/work/web" }} onOpenFile={() => undefined} /></QueryClientProvider>));
+    for (let i = 0; i < 5; i += 1) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    const rows = [...host.querySelectorAll<HTMLElement>(".code-panel-row")].filter((row) => row.querySelector(".code-panel-kind"));
+    assert.deepEqual(rows.map((row) => [row.tagName, row.textContent, row.getAttribute("href")]), [
+      ["A", "pageLaunch notes", `/pages/${page}`],
+      ["SPAN", "fileUnavailable", null],
+    ]);
+    assert.equal(host.textContent?.includes(page), false, "no id on screen");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.fetch = original;
+  }
+});

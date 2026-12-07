@@ -33,7 +33,6 @@ import {
   Cloud,
   Copy,
   CornerDownRight,
-  ExternalLink,
   MessageCircleQuestion,
   File,
   FilePen,
@@ -68,6 +67,9 @@ import { ChatText } from "@/components/chat-text";
 import { copyText } from "@/components/context-menu/builders";
 import { openContextMenu } from "@/components/context-menu/menu-store";
 import { MarkdownText } from "@/components/markdown-text";
+import { taskStatusLabel } from "@/components/ensemble-link";
+import { meaningfulLabel } from "@/lib/ensemble-links";
+import { useRecordLook } from "@/lib/link-records";
 import { LoadError } from "@/components/load-error";
 import { MentionTextarea } from "@/components/mentions/mention-field";
 import { MentionPopover, useMentionMenu } from "@/components/mentions/mention-menu";
@@ -695,7 +697,7 @@ function Turn({
       ))}
       {reply ? (
         <div className="agent-reply text-[13.5px]" data-testid="agent-reply">
-          <MarkdownText text={reply} />
+          <MarkdownText text={reply} linkCards={false} />
         </div>
       ) : null}
       {records.length && !live ? <RecordCards records={records} /> : null}
@@ -868,29 +870,52 @@ function ToolDetail({ row, command, output }: { row: Extract<WorkRow, { type: "t
 const RECORD_ICON: Record<RecordLink["kind"], LucideIcon> = { file: File, page: FileText, task: CheckSquare, diagram: Workflow, plot: ChartLine, project: Flag, meeting: Users, dataset: Table };
 const RECORD_KIND: Record<RecordLink["kind"], string> = { file: "File", page: "Page", task: "Task", diagram: "Diagram", plot: "Plot", project: "Project", meeting: "Meeting notes", dataset: "Dataset" };
 
-/** The Ensemble records a reply links to, as cards that open them. */
+/** The Ensemble records a reply links to, as cards that open them in this window. */
 function RecordCards({ records }: { records: RecordLink[] }) {
   return (
     <div className="agent-records" data-testid="agent-records">
-      {records.map((record) => {
-        const Icon = RECORD_ICON[record.kind];
-        const extension = record.kind === "file" && record.label ? /\.([a-z0-9]{1,5})$/i.exec(record.label)?.[1]?.toUpperCase() : null;
-        return (
-          <Link key={`${record.kind}:${record.id}`} href={record.href} className="agent-record">
-            <span className="agent-record-icon">
-              <Icon size={15} aria-hidden />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[12.5px] font-medium text-ink">{record.label ?? RECORD_KIND[record.kind]}</span>
-              <span className="flex items-center gap-1 text-[11px] text-faint">
-                <EnsembleIcon size={10} aria-hidden /> {RECORD_KIND[record.kind]} in Ensemble{extension ? ` · ${extension}` : ""}
-              </span>
-            </span>
-            <ExternalLink size={12} className="shrink-0 text-faint" aria-hidden />
-          </Link>
-        );
-      })}
+      {records.map((record) => (
+        <RecordCard key={`${record.kind}:${record.id}`} record={record} />
+      ))}
     </div>
+  );
+}
+
+/** One record's card: its title (looked up when the reply only had its address), a task's status, or that it is gone. */
+function RecordCard({ record }: { record: RecordLink }) {
+  const look = useRecordLook(record.kind, record.id);
+  const Icon = RECORD_ICON[record.kind];
+  const named = meaningfulLabel(record.label, record.href, [record.kind, RECORD_KIND[record.kind]]) ? record.label : null;
+  const title = named ?? look.title ?? RECORD_KIND[record.kind];
+  const name = look.title ?? named;
+  const extension = record.kind === "file" && name ? /\.([a-z0-9]{1,5})$/i.exec(name)?.[1]?.toUpperCase() : null;
+  const status = record.kind === "task" && look.state === "found" ? taskStatusLabel(look.status) : null;
+  const body = (
+    <>
+      <span className="agent-record-icon">
+        <Icon size={15} aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[12.5px] font-medium text-ink">{title}</span>
+        <span className="flex min-w-0 items-center gap-1 text-[11px] text-faint">
+          <EnsembleIcon size={10} className="shrink-0" aria-hidden />
+          <span className="truncate">{look.state === "missing" ? "Not in this space" : status ? `${RECORD_KIND[record.kind]} · ${status}` : `${RECORD_KIND[record.kind]} in Ensemble${extension ? ` · ${extension}` : ""}`}</span>
+        </span>
+      </span>
+    </>
+  );
+  if (look.state === "missing") {
+    return (
+      <div className="agent-record" data-state="missing" title={`${title}: not in this space. It may be in Trash, in another space, or not shared with you.`}>
+        {body}
+      </div>
+    );
+  }
+  return (
+    <Link href={record.href} prefetch={false} className="agent-record" title={look.title && look.title !== title ? look.title : undefined}>
+      {body}
+      <ChevronRight size={13} className="shrink-0 text-faint" aria-hidden />
+    </Link>
   );
 }
 

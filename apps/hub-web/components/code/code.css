@@ -2419,3 +2419,17 @@ html[data-ide-resizing="horizontal"] * {
   width: 1px;
   background: var(--line-strong);
 }
+/* A record the reply names that this space does not have (Trash, another space): quiet, not a link. */
+.agent-record[data-state="missing"],
+.agent-record[data-state="missing"]:hover {
+  border-style: dashed;
+  border-color: var(--line-strong);
+  background: transparent;
+  cursor: default;
+}
+.agent-record[data-state="missing"] :is(.agent-record-icon, .text-ink) {
+  color: var(--muted);
+}
+.agent-record[data-state="missing"] .agent-record-icon {
+  background: var(--hover);
+}

@@ -557,6 +557,8 @@ function recordOf(url: string, label: string | null): RecordLink | null {
   if (/^https?:\/\//.test(url)) {
     try {
       const parsedUrl = new URL(url);
+      // Only this Hub's own addresses: another site's `/tasks/…`, or another Ensemble environment's, is not a record here.
+      if (typeof window === "undefined" || parsedUrl.origin !== window.location.origin) return null;
       path = `${parsedUrl.pathname}${parsedUrl.search}`;
     } catch {
       return null;
