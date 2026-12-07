@@ -63,8 +63,11 @@ pub fn write_zoom(percent: u16) -> String {
 }
 
 /// The page's side, as JavaScript: `__ENSEMBLE_DESKTOP__.zoom` and the CSS variables the title row
-/// uses (`--window-zoom`, and its inverse `--title-zoom`, which keeps the macOS title row at the
-/// traffic lights' size). Top frame only, and set on `<html>` as soon as it exists.
+/// uses: `--window-zoom`; its inverse `--title-zoom`, which keeps the macOS title row at the
+/// traffic lights' height; and `--title-scale` (the inverse, but never above 1), which keeps the top
+/// bar's contents from growing past 100% there: zoomed out they shrink with the page, as they would
+/// blur and meet WebKit's smallest font if scaled back up. Top frame only, and set on `<html>` as
+/// soon as it exists.
 ///
 /// `measured`: the script the window runs at the start of every page. It cannot know a level chosen
 /// after the window opened, so it reads the level off the page itself (the window's width over the
@@ -78,7 +81,7 @@ pub fn page_zoom_script(percent: u16, measured: bool) -> String {
         String::new()
     };
     format!(
-        "(function(){{if(window.top!==window)return;var p={percent};{measure}var d=window.__ENSEMBLE_DESKTOP__;if(d)d.zoom=p;function set(){{var r=document.documentElement;if(!r)return false;r.style.setProperty('--window-zoom',String(p/100));r.style.setProperty('--title-zoom',String(100/p));return true;}}if(!set()){{var o2=new MutationObserver(function(){{if(set())o2.disconnect();}});o2.observe(document,{{childList:true}});}}}})();"
+        "(function(){{if(window.top!==window)return;var p={percent};{measure}var d=window.__ENSEMBLE_DESKTOP__;if(d)d.zoom=p;function set(){{var r=document.documentElement;if(!r)return false;r.style.setProperty('--window-zoom',String(p/100));r.style.setProperty('--title-zoom',String(100/p));r.style.setProperty('--title-scale',String(Math.min(1,100/p)));return true;}}if(!set()){{var o2=new MutationObserver(function(){{if(set())o2.disconnect();}});o2.observe(document,{{childList:true}});}}}})();"
     )
 }
 
@@ -151,6 +154,7 @@ mod tests {
         assert!(script.contains("d.zoom=p"));
         assert!(script.contains("'--window-zoom',String(p/100)"));
         assert!(script.contains("'--title-zoom',String(100/p)"));
+        assert!(script.contains("'--title-scale',String(Math.min(1,100/p))"));
         assert!(script.contains("MutationObserver"), "waits for <html> when it is not there yet");
         assert!(!script.contains("outerWidth"));
         assert!(page_zoom_script(130, false).contains("var p=125;"));
