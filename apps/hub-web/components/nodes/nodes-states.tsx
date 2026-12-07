@@ -34,7 +34,9 @@ export function NodesSkeleton() {
 
 /**
  * No `hello` from the frame in time: try again, or open Node's own site on the same page. In a browser that is a new
- * window; the desktop app keeps Node in this tab, so it offers the system browser instead.
+ * window; the desktop app keeps Node in this tab, so it offers the system browser instead. There the link still opens
+ * a new window, which an app that cannot open Node's site itself (0.9.17, or a site whose Node it does not know) sends
+ * to the browser, while a newer app shows that page here (where it already is) and opens it in the browser.
  */
 export function NodesFailed({ onRetry, standalone }: { onRetry: () => void; standalone: string | null }) {
   const app = inAccountApp();
@@ -53,12 +55,9 @@ export function NodesFailed({ onRetry, standalone }: { onRetry: () => void; stan
             <RefreshCw size={14} aria-hidden /> Retry
           </button>
           {standalone && app ? (
-            <button type="button" className="btn min-h-9" onClick={() => void openNodeInBrowser(standalone).then((opened) => {
-              // An app that cannot open Node's site itself (0.9.17, or a site other than the official one) sends a new window to the browser.
-              if (!opened) window.open(standalone, "_blank", "noopener,noreferrer");
-            })}>
+            <a className="btn min-h-9" href={standalone} target="_blank" rel="noopener noreferrer" onClick={() => void openNodeInBrowser(standalone)}>
               Open in your browser <ArrowUpRight size={14} aria-hidden />
-            </button>
+            </a>
           ) : standalone ? (
             <a className="btn min-h-9" href={standalone} target="_blank" rel="noopener noreferrer">
               Open in a new window <ArrowUpRight size={14} aria-hidden />

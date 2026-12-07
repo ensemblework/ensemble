@@ -64,23 +64,15 @@ test("Node did not load: a new window in a browser, the system browser from the 
   const root = createRoot(host);
   try {
     await act(async () => root.render(<NodesFailed onRetry={() => {}} standalone={page} />));
-    assert.equal(host.querySelector("a"), null, "no second window in the app");
-    const open = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Open in your browser"));
-    assert.ok(open);
+    const open = [...host.querySelectorAll("a")].find((link) => link.textContent?.includes("Open in your browser"));
+    assert.ok(open, "the app offers the system browser");
+    assert.equal(host.textContent?.includes("Open in a new window"), false, "no second window in the app");
+    // Still a new-window link: an app that cannot open Node's site itself (0.9.17) sends it to the browser.
+    assert.equal(open.getAttribute("href"), page);
+    assert.equal(open.getAttribute("target"), "_blank");
+    open.addEventListener("click", (event) => event.preventDefault(), { once: true });
     await act(async () => open.click());
-    assert.deepEqual(calls, [["open_in_browser", { url: page }]]);
-    // An app that refuses (0.9.17, or another site than the official one): a new window, which it sends to the browser.
-    const opened: unknown[][] = [];
-    const original = window.open;
-    window.open = ((...args: unknown[]) => { opened.push(args); return null; }) as typeof window.open;
-    app.__TAURI__ = { core: { invoke: async () => { throw new Error("Only your Ensemble account's pages open in the browser from here."); } } };
-    try {
-      await act(async () => open.click());
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-      assert.deepEqual(opened, [[page, "_blank", "noopener,noreferrer"]]);
-    } finally {
-      window.open = original;
-    }
+    assert.deepEqual(calls, [["open_in_browser", { url: page }]], "a newer app opens it in the browser itself");
   } finally {
     await act(async () => root.unmount());
     host.remove();

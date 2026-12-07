@@ -97,6 +97,8 @@ pub struct AppState {
     return_to: Option<Url>,
     /// When a framed site's page last had to be moved off the window (`correct_window_page`).
     corrections: Vec<Instant>,
+    /// When the window last went home because a page kept coming back.
+    looped_at: Option<Instant>,
     /// Main-frame loads so far: whether the window moved on after a correction.
     loads: u64,
 }
@@ -284,6 +286,7 @@ fn state_from(config_path: PathBuf, motion_path: PathBuf, resolved: ResolvedSite
         api: None,
         return_to: None,
         corrections: Vec::new(),
+        looped_at: None,
         loads: 0,
     }
 }
@@ -364,22 +367,35 @@ const CORRECTION_GRACE: Duration = Duration::from_secs(6);
 /// A framed site's page committed as the window's own page (on macOS and Linux the app cannot tell
 /// a frame from the window's page before then). Without a new history entry, Node's page becomes
 /// the Hub page that shows it, and any other page goes to the system browser while the window goes
-/// back. If the page stays anyway (it stopped the load, or keeps coming back), the window gets its
-/// OS title bar and the site's home, so it never sits on another site without a way to move it.
+/// back. If the page stays anyway (it stopped the load), the window gets its OS title bar and the
+/// site's home, so it never sits on another site without a way to move it. If it keeps coming back,
+/// the window goes home once, and the second time stops on the app's own page with what happened.
 fn correct_window_page(window: &tauri::WebviewWindow, url: &Url, kind: Framed, site: Option<Url>) {
     let app = window.app_handle();
-    let Some((looping, back, home, loads)) = app.state::<Mutex<AppState>>().lock().ok().map(|mut guard| {
+    let Some((looping, again, back, home, loads)) = app.state::<Mutex<AppState>>().lock().ok().map(|mut guard| {
         let now = Instant::now();
         guard.corrections.retain(|at| now.duration_since(*at) < LOOP_WINDOW);
         guard.corrections.push(now);
-        (guard.corrections.len() > LOOP_LIMIT, guard.return_to.take(), home_of(&guard), guard.loads)
+        let looping = guard.corrections.len() > LOOP_LIMIT;
+        let again = looping && guard.looped_at.is_some_and(|at| now.duration_since(at) < 2 * LOOP_WINDOW);
+        if looping {
+            guard.corrections.clear();
+            guard.looped_at = Some(now);
+        }
+        (looping, again, guard.return_to.take(), home_of(&guard), guard.loads)
     }) else {
         show_os_frame(window, true);
         return;
     };
     if looping {
-        eprintln!("ensemble desktop: {url} keeps loading as the window's page; it stays, with the OS title bar");
-        show_os_frame(window, true);
+        let host = url.host_str().unwrap_or("another site").to_string();
+        eprintln!("ensemble desktop: the window keeps being sent to {url}");
+        if again {
+            show_offline(app, format!("A page kept sending this window to {host}, so Ensemble stopped it."));
+        } else {
+            show_os_frame(window, true);
+            let _ = window.navigate(home);
+        }
         return;
     }
     let script = match (kind, site.as_ref().and_then(|site| hub_url_for(site, url))) {
