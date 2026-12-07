@@ -1,19 +1,21 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Lock, ShieldCheck, X } from "lucide-react";
 import { NodeLink } from "@/components/nodes/node-link";
 import { useRunnerName } from "@/lib/runner";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useToast } from "@/components/toast";
+import { useEffect, useMemo, useState } from "react";
 import { SkeletonRows, Tag } from "@/components/ui";
-import { api, ApiError, type AgentDecisionRecord, type SessionOrigin } from "@/lib/api";
+import { api, type AgentDecisionRecord, type SessionOrigin } from "@/lib/api";
 import { deviceDecisionView } from "@/lib/device-copy";
 import { relative } from "@/lib/format";
 import { askLabel } from "@/lib/code-team";
 import { inputFields, leftLabel, toolVerb } from "@/lib/needs-me";
+import { isComputerAsk } from "@/lib/node-asks";
 import { AskTimerLine } from "./ask-timer";
+import { ComputerAskCard } from "./computer-ask";
+import { useAnswer, type Answer } from "./use-answer";
 
 const SOURCE: Record<string, { label: string; tone: "blue" | "purple" | "orange" | "gray" }> = {
   cursor: { label: "Cursor", tone: "blue" },
@@ -39,50 +41,6 @@ export function SessionLine({ origin }: { origin: SessionOrigin | null | undefin
       </NodeLink>
     </span>
   );
-}
-
-type Answer = { decision: "allow" | "deny"; scope?: "once" | "session" | "always"; reason?: string; confirmed?: boolean };
-type DecisionList = { decisions: AgentDecisionRecord[] };
-
-/**
- * Sends one answer. The card leaves at once and any further press is ignored; a request answered or
- * closed elsewhere meanwhile (409) stays gone with the server's one line, and any other failure brings
- * the card back with its error.
- */
-function useAnswer(decision: AgentDecisionRecord, after?: (input: Answer) => void) {
-  const client = useQueryClient();
-  const toast = useToast();
-  const sent = useRef(false);
-  const mutation = useMutation({
-    mutationFn: (input: Answer) => api.decideAgent(decision.id, { decision: input.decision, scope: input.scope ?? "once", reason: input.reason, confirmed: input.confirmed }),
-    onMutate: async () => {
-      await client.cancelQueries({ queryKey: ["decisions"] });
-      const previous = client.getQueryData<DecisionList>(["decisions"]);
-      const pending = client.getQueryData<DecisionList>(["decisions", "pending"]);
-      const strip = (list: DecisionList | undefined) => (list ? { ...list, decisions: list.decisions.filter((row) => row.id !== decision.id) } : list);
-      if (previous) client.setQueryData(["decisions"], strip(previous));
-      if (pending) client.setQueryData(["decisions", "pending"], strip(pending));
-      return { previous, pending };
-    },
-    onSuccess: (_result, input) => after?.(input),
-    onError: (error, _input, context) => {
-      if (error instanceof ApiError && error.status === 409) return toast(error.message);
-      sent.current = false;
-      if (context?.previous) client.setQueryData(["decisions"], context.previous);
-      if (context?.pending) client.setQueryData(["decisions", "pending"], context.pending);
-      toast((error as Error).message, { tone: "error" });
-    },
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: ["decisions"] });
-      void client.invalidateQueries({ queryKey: ["shell"] });
-    },
-  });
-  const answer = (input: Answer) => {
-    if (sent.current) return;
-    sent.current = true;
-    mutation.mutate(input);
-  };
-  return { answer, busy: mutation.isPending };
 }
 
 /**
@@ -327,6 +285,7 @@ function ObserveCard({ decision }: { decision: AgentDecisionRecord }) {
 /** One Needs me card; the Code tab agent's thread shows its own run's cards with it, and an answer in either place counts once. */
 export function DecisionCard({ decision }: { decision: AgentDecisionRecord }) {
   if (decision.canAnswer === false) return <ObserveCard decision={decision} />;
+  if (isComputerAsk(decision)) return <ComputerAskCard decision={decision} />;
   if (decision.source === "ensemble" && decision.detail.deviceId) return <DeviceCard decision={decision} />;
   if (decision.source === "ensemble") return <EnsembleCard decision={decision} />;
   if (decision.event === "question") return <EditorQuestionCard decision={decision} />;
@@ -525,7 +484,8 @@ function PagedCards({ rows }: { rows: AgentDecisionRecord[] }) {
 
 export function EditorDecisions({ hideEmpty = false }: { hideEmpty?: boolean }) {
   const pending = usePendingDecisions();
-  const all = pending.decisions;
+  // A node's questions about the computer are listed with its other cards (NodeRequests in node-approvals.tsx).
+  const all = pending.decisions.filter((row) => !isComputerAsk(row));
   const mine = all.filter((row) => row.source === "ensemble");
   const rows = all.filter((row) => row.source !== "ensemble");
   return (

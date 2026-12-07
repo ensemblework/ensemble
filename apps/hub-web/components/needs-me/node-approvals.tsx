@@ -5,95 +5,24 @@ import { useState } from "react";
 import { Check, KeyRound, LogIn, Monitor, X } from "lucide-react";
 import { NodeLink } from "@/components/nodes/node-link";
 import { useToast } from "@/components/toast";
-import { api, ApiError, type NodeApprovalCard } from "@/lib/api";
-import { keptText, parseAllow, routeText, secretAnswer, targetFingerprint } from "@/lib/node-secret";
+import { api, ApiError, type AgentDecisionRecord, type NodeApprovalCard } from "@/lib/api";
 import { codeAnswer, loginFingerprint, loginRouteText, typedLoginAnswer } from "@/lib/node-login";
+import { answeredInPlace, cardUrl, nodeCardWords, sessionCard } from "@/lib/node-asks";
 import { relative } from "@/lib/format";
+import { ComputerAskCard } from "./computer-ask";
 import { SessionLine } from "./editor-decisions";
 
-const WANTS: Record<string, string> = {
-  tools: "wants to act for you",
-  post: "wants to post for you",
-  session: "wants to start work on your computer",
-  secret: "needs a secret for work on your computer",
-  login: "needs you to sign in on your computer",
-  node_proposal: "proposes something new for you",
-  disclosure: "asks before sharing something with a room",
-  peer_request: "has a request for you from a room",
-  media_preview: "has a capture for you to check first",
-};
-
-/** What the node wants, as the card's first line says it after its handle. */
+/** What a run's card wants, as its first line says it after the agent that asks. */
 function wants(card: NodeApprovalCard): string {
-  if (card.data.type === "session" && card.data.action === "hand_over") return "wants to hand a session to another node";
-  if (card.data.type === "post" && card.data.request) return `drafted a request to ${card.data.request.to.handle ? `@${card.data.request.to.handle}` : card.data.request.to.name} for you to send`;
   const count = Array.isArray(card.data.evidence) ? card.data.evidence.length : 0;
-  if (card.data.type === "media_preview" && count > 1) return `has ${count} captures for you to check first`;
-  if (card.data.type === "login" && card.data.purpose === "human_check") return "needs you to pass a human check on your computer";
-  if (card.data.type === "login" && card.data.status === "needs_code") return "needs the code the site asks for";
-  return WANTS[card.data.type ?? "tools"] ?? WANTS.tools;
+  if (card.data.type === "media_preview") return count > 1 ? `has ${count} captures for you to check first` : "has a capture for you to check first";
+  if (card.data.purpose === "human_check") return "needs you to pass a human check on your computer";
+  if (card.data.status === "needs_code") return "needs the code the site asks for";
+  return "needs you to sign in on your computer";
 }
 
-/**
- * Who asks, as the card's first line names it before what it wants: the session's agent. The Hub lists
- * only cards a node's runs raise for their agents (hub-api node/needs-me.ts).
- */
+/** Who asks a run's card, as its first line names it before what it wants: the session's agent. */
 const asker = (card: NodeApprovalCard): string => card.origin?.agent ?? "The agent";
-
-/**
- * The value is encrypted here for the computer on the card (lib/node-secret.ts) and sent once; it is
- * not kept in this page after sending. A computer too old for a key gets it over HTTPS, and the card
- * says so.
- */
-function SecretForm({ card, onDone }: { card: NodeApprovalCard; onDone: () => void }) {
-  const toast = useToast();
-  const [value, setValue] = useState("");
-  const [allowText, setAllowText] = useState((card.data.allow ?? []).join(", "));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const name = card.data.name ?? "SECRET";
-  const target = useQuery({ queryKey: ["node-secret", card.id], queryFn: () => api.nodeSecretTarget(card.id), retry: false, staleTime: 30_000 });
-  const fingerprint = useQuery({ queryKey: ["node-secret-key", card.id, target.data?.route.mode === "sealed" ? target.data.route.sealKey.kid : null], queryFn: () => targetFingerprint(target.data!), enabled: Boolean(target.data) });
-  const computer = target.data?.computer.name ?? card.data.computer ?? "your computer";
-  const allow = parseAllow(allowText);
-  const blocked = target.data?.route.mode === "pair_again";
-  return (
-    <form
-      className="mt-3 space-y-2"
-      autoComplete="off"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!value || !target.data) return;
-        setBusy(true);
-        setError(null);
-        secretAnswer(target.data, card, value, allow, window.location.origin)
-          .then((answer) => api.saveNodeSecret(card.id, answer))
-          .then(() => {
-            setValue("");
-            onDone();
-          })
-          .catch((failure: Error) => setError(failure.message))
-          .finally(() => setBusy(false));
-      }}
-    >
-      <label className="field flex items-center gap-2">
-        <KeyRound size={14} className="shrink-0 text-muted" />
-        <input type="password" value={value} onChange={(event) => setValue(event.target.value)} autoComplete="new-password" spellCheck={false} aria-label={`Value for ${name}`} placeholder={`Paste ${name}`} className="min-w-0 flex-1 bg-transparent font-mono outline-none" disabled={busy || blocked} />
-      </label>
-      <label className="block text-[12px] text-muted">
-        Only send it to (optional)
-        <input value={allowText} onChange={(event) => setAllowText(event.target.value)} spellCheck={false} aria-label={`Where ${name} may be sent`} placeholder="https://api.example.com" className="field mt-1 w-full font-mono text-[12px]" disabled={busy || blocked} />
-      </label>
-      <div className="text-[12px] text-muted" data-secret-route={target.data?.route.mode ?? "loading"}>
-        {target.data ? routeText(target.data, fingerprint.data ?? null) : target.error ? (target.error as Error).message : "Checking how this goes to the computer…"} {keptText(name, computer, allow)} The node and its models never see it.
-      </div>
-      {error ? <div className="text-[12px] text-danger">{error}</div> : null}
-      <button type="submit" className="btn-primary" disabled={!value || busy || !target.data || blocked}>
-        <Check size={13} /> Save to {computer}
-      </button>
-    </form>
-  );
-}
 
 /**
  * A tab on the person's computer waits for them to sign in (B11), or to pass a human check there. The
@@ -226,26 +155,31 @@ function LoginForm({ card, nodeUrl, onDone }: { card: NodeApprovalCard; nodeUrl:
   );
 }
 
-/** Cards the person's Ensemble Node runs raised for their agents. Ensemble on a computer has no Node, so a refusal there is an empty list. */
+/**
+ * What waits for the person in their Ensemble Node chats, once it is in Needs me (`GET /api/node/approvals`). Ensemble on
+ * a computer has no Node, so a refusal there is an empty list.
+ */
 export function useNodeApprovals() {
-  // Cards answered or closed on Node leave here too: the live stream says so, and this poll is the fallback.
+  // Cards answered or closed in the chat leave here too: the live stream's `approval` says so, and this poll is the fallback.
   return useQuery({ queryKey: ["node-approvals"], queryFn: api.nodeApprovals, retry: false, staleTime: 15_000, refetchInterval: 30_000, refetchOnWindowFocus: true });
 }
 
-function NodeCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: string | null }) {
+type ApprovalList = { approvals: NodeApprovalCard[]; nodeUrl: string | null };
+
+/** Settles a card with one of its two answers. It leaves at once; answered elsewhere first (409), it stays gone and the list is read again. */
+function useSettle(card: NodeApprovalCard) {
   const client = useQueryClient();
   const toast = useToast();
-  const settle = useMutation({
+  return useMutation({
     mutationFn: (decision: "approve" | "discard") => api.settleNodeApproval(card.id, decision),
     onMutate: async () => {
       await client.cancelQueries({ queryKey: ["node-approvals"] });
-      const previous = client.getQueryData<{ approvals: NodeApprovalCard[]; nodeUrl: string | null }>(["node-approvals"]);
+      const previous = client.getQueryData<ApprovalList>(["node-approvals"]);
       if (previous) client.setQueryData(["node-approvals"], { ...previous, approvals: previous.approvals.filter((row) => row.id !== card.id) });
       return { previous };
     },
     onError: (error, _decision, context) => {
-      // Already answered or closed on Node: the card stays gone.
-      if (error instanceof ApiError && error.status === 409) return toast("This was already settled.");
+      if (error instanceof ApiError && error.status === 409) return toast("This was already answered elsewhere.");
       if (context?.previous) client.setQueryData(["node-approvals"], context.previous);
       toast((error as Error).message, { tone: "error" });
     },
@@ -254,9 +188,16 @@ function NodeCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: string |
       void client.invalidateQueries({ queryKey: ["shell"] });
     },
   });
-  const open = nodeUrl ? `${nodeUrl}/r/${card.roomId}#m-${card.id}` : null;
+}
+
+/** A card a node's run raised for its agent: a sign-in (answered here) or captures to check (sent or discarded here). */
+function SessionCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: string | null }) {
+  const client = useQueryClient();
+  const settle = useSettle(card);
+  const open = cardUrl(card, nodeUrl);
+  const login = card.data.type === "login";
   return (
-    <div className="review-card items-start" data-motion-slot="needs.waiting" data-state="waiting">
+    <div className="review-card items-start" data-testid="node-session-card" data-motion-slot="needs.waiting" data-state="waiting">
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-3">
           <span className="min-w-0">
@@ -277,9 +218,9 @@ function NodeCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: string |
             </NodeLink>
           ) : null}
         </div>
-        <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-raised p-3 text-[13px] leading-5">{card.data.type === "secret" ? `${card.data.name}: ${card.body}` : card.body}</pre>
+        <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-raised p-3 text-[13px] leading-5">{card.body}</pre>
         {card.data.error ? <div className="mt-2 text-[12px] text-danger">{card.data.error}</div> : null}
-        {card.data.type === "login" ? (
+        {login ? (
           <LoginForm
             card={card}
             nodeUrl={nodeUrl}
@@ -289,23 +230,14 @@ function NodeCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: string |
             }}
           />
         ) : null}
-        {card.data.type === "secret" ? (
-          <SecretForm
-            card={card}
-            onDone={() => {
-              void client.invalidateQueries({ queryKey: ["node-approvals"] });
-              void client.invalidateQueries({ queryKey: ["shell"] });
-            }}
-          />
-        ) : null}
         <div className="mt-3 flex items-center gap-2">
-          {card.data.type === "secret" || card.data.type === "login" ? null : (
+          {login ? null : (
             <button type="button" className="btn-primary" onClick={() => settle.mutate("approve")} disabled={settle.isPending}>
-              <Check size={13} /> {card.data.type === "media_preview" ? "Send" : card.data.type === "post" && card.data.request ? "Send request" : "Approve"}
+              <Check size={13} /> Send
             </button>
           )}
           <button type="button" className="btn-ghost" onClick={() => settle.mutate("discard")} disabled={settle.isPending}>
-            <X size={13} /> {card.data.type === "login" ? "Not now" : "Discard"}
+            <X size={13} /> {login ? "Not now" : "Discard"}
           </button>
         </div>
       </div>
@@ -313,11 +245,100 @@ function NodeCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: string |
   );
 }
 
-export function NodeApprovals({ cards, nodeUrl }: { cards: NodeApprovalCard[]; nodeUrl: string | null }) {
+/** A tool's name as a label: `hub_create_tasks` reads "Create tasks". */
+const toolLabel = (name: string): string => {
+  const words = name.replace(/^(hub|node)_/, "").replace(/[_-]+/g, " ").trim();
+  return words ? words[0]!.toUpperCase() + words.slice(1) : name;
+};
+
+/** What a card asks for, under its title: the calls it holds, or its text (a draft, a proposal, a session's work). */
+function CardBody({ card }: { card: NodeApprovalCard }) {
+  const calls = Array.isArray(card.data.calls) ? card.data.calls : [];
+  if (card.data.type === "tools" && calls.length) {
+    return (
+      <ul className="mt-3 space-y-1.5" data-testid="held-calls">
+        {calls.map((call) => (
+          <li key={call.callId} className="rounded-md border border-line bg-raised px-3 py-2 text-[13px] leading-5">
+            <span className="block text-[12px] font-medium text-muted">{toolLabel(call.name)}</span>
+            <span className="whitespace-pre-wrap break-words">{call.summary}</span>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  const body = card.data.type === "session" ? card.body.replace(/^@\S+ wants to /, "") : card.data.type === "secret" ? `${card.data.name ?? "Secret"}: ${card.body}` : card.body;
+  return body.trim() ? <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-raised p-3 text-[13px] leading-5">{body}</pre> : null;
+}
+
+/**
+ * A node's own card, in Ensemble Node's words: one with two answers (held writes, a post, work on the computer, a new
+ * node or crew, a crew member, a plan's decision, sharing with a room) is answered here in one press with
+ * `POST /api/node/approvals/:id`; any other (a secret, a sign-in, a command as administrator, captures, a request from
+ * a room, a drafted request) opens its chat, where it is answered.
+ */
+function OwnCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: string | null }) {
+  const settle = useSettle(card);
+  const handle = card.node?.slug ?? "node";
+  const words = nodeCardWords(card.data, handle, card.room?.title ?? "this chat");
+  const inPlace = answeredInPlace(card.data);
+  const open = cardUrl(card, nodeUrl);
+  return (
+    <div className="review-card items-start" data-testid={inPlace ? "node-card" : "node-card-chat"} data-motion-slot="needs.waiting" data-state="waiting">
+      <div className="flex items-start justify-between gap-3">
+        <span className="min-w-0">
+          <span className="block text-[12px] uppercase tracking-[0.04em] text-muted">
+            {card.node?.name ?? `@${handle}`}
+            {card.room ? ` · ${card.room.title}` : ""}
+          </span>
+          <span className="block text-[15px] font-medium">{words.title}</span>
+          <span className="mt-0.5 block text-[12px] text-muted">{relative(card.createdAt)}</span>
+        </span>
+        {inPlace ? (
+          <NodeLink className="btn shrink-0" url={open}>
+            Open in chat
+          </NodeLink>
+        ) : null}
+      </div>
+      <CardBody card={card} />
+      {card.data.error ? <div className="mt-2 text-[12px] text-danger">{card.data.error}</div> : null}
+      {inPlace ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button type="button" className="btn-primary" onClick={() => settle.mutate("approve")} disabled={settle.isPending}>
+            <Check size={13} aria-hidden /> {words.approve}
+          </button>
+          <button type="button" className="btn-ghost" onClick={() => settle.mutate("discard")} disabled={settle.isPending}>
+            <X size={13} aria-hidden /> {words.discard}
+          </button>
+        </div>
+      ) : (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <NodeLink className="btn-primary" url={open}>
+            Open in chat
+          </NodeLink>
+          <span className="text-[12px] text-muted">Answer it in its chat.</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function NodeCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: string | null }) {
+  return sessionCard(card) ? <SessionCard card={card} nodeUrl={nodeUrl} /> : <OwnCard card={card} nodeUrl={nodeUrl} />;
+}
+
+/**
+ * Everything a node waits on the person for, oldest first: its questions about the computer (requests from
+ * `GET /api/decisions?surface=hub`) and its cards (`GET /api/node/approvals`).
+ */
+export function NodeRequests({ asks = [], cards, nodeUrl }: { asks?: AgentDecisionRecord[]; cards: NodeApprovalCard[]; nodeUrl: string | null }) {
+  const rows = [
+    ...asks.map((decision) => ({ key: `ask:${decision.id}`, at: Date.parse(decision.requestedAt), view: <ComputerAskCard decision={decision} /> })),
+    ...cards.map((card) => ({ key: `card:${card.id}`, at: Date.parse(card.createdAt), view: <NodeCard card={card} nodeUrl={nodeUrl} /> })),
+  ].sort((a, b) => (a.at || 0) - (b.at || 0));
   return (
     <div className="space-y-3">
-      {cards.map((card) => (
-        <NodeCard key={card.id} card={card} nodeUrl={nodeUrl} />
+      {rows.map((row) => (
+        <div key={row.key}>{row.view}</div>
       ))}
     </div>
   );

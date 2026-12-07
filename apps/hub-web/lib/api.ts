@@ -527,6 +527,7 @@ export type StandalonePageRecord = {
 /**
  * The session a Needs me request comes from (hub-api `node/needs-me.ts`): its agent, folder and computer,
  * its task, and the Ensemble Node node that follows it, if one does (with where its run card is on Node).
+ * A node's own question about the computer has the node (`url` opens its card) and the computer only.
  */
 export type SessionOrigin = {
   agent: string | null;
@@ -539,16 +540,46 @@ export type SessionOrigin = {
   lead?: { id: string; title: string } | null;
 };
 
-/** A card one of the person's Ensemble Node runs raised for its agent: a sign-in, captures to check (GET /api/node/approvals). */
+/**
+ * A card waiting for the person in one of their Ensemble Node chats (GET /api/node/approvals): a node's own request
+ * (held writes, a draft, work on the computer, a new node or crew, a plan's decision, a secret, a command as
+ * administrator…) or one its run raised for its agent (a sign-in, captures to check). Owner only.
+ */
 export type NodeApprovalCard = {
   id: string;
   roomId: string;
   body: string;
   createdAt: string;
+  /** Opens the card in its Node chat. */
+  url?: string | null;
   data: {
-    type?: "tools" | "post" | "session" | "secret" | "login" | "node_proposal" | "disclosure" | "peer_request" | "media_preview";
-    /** Session cards: start, send, or hand_over (hand a session to another node). */
+    type?: "tools" | "post" | "session" | "secret" | "login" | "sudo" | "node_proposal" | "crew_add" | "plan_decision" | "disclosure" | "peer_request" | "media_preview" | (string & {});
+    /** Session cards: start, send, hand_over (hand a session to another node) or delete; proposals: crew. */
     action?: string;
+    /** Hand-over cards: the node it goes to (`to`). */
+    input?: { to?: string | null } | null;
+    /** A post's result its work delivers to the room, or the disclosure or peer request it answers. */
+    result?: unknown;
+    disclosure?: unknown;
+    peerRequest?: unknown;
+    /** Disclosure cards: `answer` (the node drafted an answer) or sharing. */
+    mode?: string;
+    asker?: { name?: string | null } | null;
+    /** Peer requests: who asks, and for what (`review` or work). */
+    from?: { name?: string | null } | null;
+    kind?: string;
+    /** A plan's decision: its two answers' own words. */
+    approveLabel?: string | null;
+    discardLabel?: string | null;
+    /** Crew cards: the node to add and the crew. */
+    nodeSlug?: string | null;
+    nodeName?: string | null;
+    crewTitle?: string | null;
+    /** Administrator commands: the computer. */
+    deviceName?: string | null;
+    /** A command's sign-in (`source: "cli"`) and its command. */
+    source?: string;
+    command?: string;
     status?: string;
     error?: string | null;
     name?: string;
@@ -1759,6 +1790,19 @@ export type AgentDecisionRecord = {
     header?: string | null;
     /** A field of an agent's form: nobody answering cancels the form (hub-api workspace/ask-timers.ts). */
     form?: boolean;
+    /** A node's question about its owner's computer (tool name `Computer tools`, hub-api node/device-tool-decisions.ts). */
+    nodeTool?: {
+      nodeSlug?: string;
+      roomId?: string;
+      planId?: string | null;
+      deviceName?: string;
+      capability?: string;
+      label?: string;
+      scope?: "folder" | "origin" | "app";
+      screen?: "agent" | "owner";
+      /** About one of the agent's own calls on the owner's AI plan, and what an answer covers. */
+      own?: { what?: string; kind?: string | null } | null;
+    };
   };
   sessionId: string | null;
   cwd: string | null;
