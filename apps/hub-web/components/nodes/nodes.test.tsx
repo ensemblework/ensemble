@@ -69,6 +69,18 @@ test("Node did not load: a new window in a browser, the system browser from the 
     assert.ok(open);
     await act(async () => open.click());
     assert.deepEqual(calls, [["open_in_browser", { url: page }]]);
+    // An app that refuses (0.9.17, or another site than the official one): a new window, which it sends to the browser.
+    const opened: unknown[][] = [];
+    const original = window.open;
+    window.open = ((...args: unknown[]) => { opened.push(args); return null; }) as typeof window.open;
+    app.__TAURI__ = { core: { invoke: async () => { throw new Error("Only your Ensemble account's pages open in the browser from here."); } } };
+    try {
+      await act(async () => open.click());
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      assert.deepEqual(opened, [[page, "_blank", "noopener,noreferrer"]]);
+    } finally {
+      window.open = original;
+    }
   } finally {
     await act(async () => root.unmount());
     host.remove();

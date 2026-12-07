@@ -24,6 +24,16 @@ export function authRedirectTarget(mode: "login" | "signup", result: { verificat
   return safeLoginNext(next) ?? "/today";
 }
 
+const PROVIDER_NAMES: Record<string, string> = { google: "Google", github: "GitHub", microsoft: "Microsoft" };
+
+/** Why the desktop app signs in through the browser: the providers this server offers ("Google and GitHub sign-in only work in a browser."), or "" without any. */
+export function browserOnlySignIn(providers: readonly string[] | undefined): string {
+  const names = [...new Set((providers ?? []).map((provider) => PROVIDER_NAMES[provider]).filter(Boolean))];
+  if (!names.length) return "";
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `${list} sign-in only ${names.length === 1 ? "works" : "work"} in a browser.`;
+}
+
 export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const status = useQuery({ queryKey: ["auth-status"], queryFn: api.authStatus });
   const [email, setEmail] = useState("");
@@ -120,8 +130,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
             </button>
             <p className="mt-2 text-center text-[12px] text-muted">
               {handoffExpired ? "That sign-in took too long. " : ""}
-              {mode === "signup" ? "Create your account there. " : ""}Google, GitHub and Microsoft sign-in only work in a browser.
-              {emailAvailable && !closed ? " Or use your email below." : ""}
+              {[mode === "signup" ? "Create your account there." : "", browserOnlySignIn(status.data?.providers), emailAvailable && !closed ? "Or use your email below." : ""].filter(Boolean).join(" ")}
             </p>
           </div>
         ) : null}
@@ -129,7 +138,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           <div className="mt-5 space-y-2">
             {status.data.providers.map((provider) => (
               <a key={provider} href={`${HUB_API}/api/auth/oauth/${provider}/start${mcpRequest ? `?mcp_request=${encodeURIComponent(mcpRequest)}` : docsReturn ? "?return=docs" : ""}`} className="btn flex w-full justify-center py-2">
-                <SignInLogo provider={provider} /> Continue with {provider === "github" ? "GitHub" : provider === "google" ? "Google" : "Microsoft"}
+                <SignInLogo provider={provider} /> Continue with {PROVIDER_NAMES[provider] ?? provider}
               </a>
             ))}
             {emailAvailable ? <p className="py-2 text-center text-[12px] text-muted">or continue with email</p> : null}

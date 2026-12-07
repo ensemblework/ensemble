@@ -11,6 +11,16 @@ Sign in to Windows as a standard user (not an administrator) for the checks, so 
 - [ ] **One title bar.** The window has no white Windows title bar or menu bar: Ensemble's top bar runs to the window's edges with ⋮, minimise, maximise and close at its right end, in light and dark. Hovering close turns it red; maximise becomes restore while maximised; dragging the bar moves the window, double-clicking it maximises, Windows+arrow keys snap it, and every edge resizes it. ⋮ opens the Ensemble menu (Export diagnostics, Check for updates, Reload, Quit) and Edit; Ctrl+R reloads and Ctrl+Q quits. The start page and the sign-in page have the same buttons. Open a file in full screen, a run (its sheet, then full screen) and Code in full screen: each starts below a band with the window's buttons, its own Close and Exit full screen are clickable and do not close the app, and the band moves the window. In Windows 10's dark theme, check the 1 px border the undecorated window's shadow draws.
 - [ ] **Pair.** Sign in with an Ensemble account (or pair as in the [Mac checklist](MAC_CHECKLIST.md#pairing): Settings → Connections → Connected computers → Connect a computer, then the code in the app). Settings → Connections → Connected computers lists the PC once.
 
+## Ensemble Node and other pages inside the window
+
+- [ ] **Nodes tab.** With an account, open **Nodes**: Ensemble Node's chats load inside the window, and no browser window opens. Open a chat, then Node's own menu: it has no *Open in a new window*.
+- [ ] **A Node link in a new window.** In a Node chat, open a link to another Node chat that opens a new window (or the top bar's node row from another page, with a page open as a peek): the window shows that chat in the Nodes tab, without reloading Ensemble (the peek and an unsent assistant message stay), and no browser window opens.
+- [ ] **A link out of Node.** In a Node chat, open a link to another website: it opens in the browser, and the window stays where it was.
+- [ ] **Node did not load.** Turn the network off, open Nodes and wait for *Ensemble Node did not load*: **Retry** tries again, and **Open in your browser** opens the same Node page in the browser.
+- [ ] **Google Drive picker.** With Google Drive connected, add a file from Drive: Google's picker opens inside the window and a picked file arrives. Note here if it asks to sign in to Google or opens the browser.
+- [ ] **Email sign-up.** Signed out, on the sign-up page, use the email form: Cloudflare's check runs inside the window and the account is created. The text above **Continue in your browser** names only the sign-in providers the server offers.
+- [ ] **Saving a file.** Export a page as Markdown, and download a file from a Node chat: each lands in Downloads, and Ensemble says *Saved <file> to Downloads*; **Show in folder** shows it selected in File Explorer.
+
 ## Readiness
 
 - [ ] **Ready.** Ask a node for `desktop_status` on the PC. The owner's screen is ready: `driver` names Cua Driver 0.56.6 (and says so when Ensemble runs as administrator, which it should not), `session` is working, `uia` answers, `dpi` gives the main monitor's size and scale (try 100% and 150% in Settings → Display), `capture` shows a real screenshot's size, and the agent screen says Windows has none. Nothing asks for a permission.

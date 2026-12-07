@@ -34,6 +34,16 @@ Open the `.dmg` at the path printed by the script. Use the Apple silicon install
 
 - [ ] **Plots export.** Plots → Export → PNG. This uses the Mac's own `python3` with matplotlib. If either is missing the app says: "Plots need Python 3 with matplotlib on this computer. Install it, then try again." After `python3 -m pip install matplotlib`, the export downloads.
 
+## Ensemble Node and other pages inside the window
+
+- [ ] **Nodes tab.** With an account, open **Nodes**: Ensemble Node's chats load inside the window, and no browser window opens. Open a chat, then Node's own menu: it has no *Open in a new window*.
+- [ ] **A Node link in a new window.** In a Node chat, open a link to another Node chat that opens a new window (or the top bar's node row from another page, with a page open as a peek): the window shows that chat in the Nodes tab, without reloading Ensemble (the peek and an unsent assistant message stay), and no browser window opens.
+- [ ] **A link out of Node.** In a Node chat, open a link to another website: it opens in the browser, and the window stays where it was.
+- [ ] **Node did not load.** Turn the network off, open Nodes and wait for *Ensemble Node did not load*: **Retry** tries again, and **Open in your browser** opens the same Node page in the browser.
+- [ ] **Google Drive picker.** With Google Drive connected, add a file from Drive: Google's picker opens inside the window and a picked file arrives. Note here if it asks to sign in to Google or opens the browser.
+- [ ] **Email sign-up.** Signed out, on the sign-up page, use the email form: Cloudflare's check runs inside the window and the account is created. The text above **Continue in your browser** names only the sign-in providers the server offers.
+- [ ] **Saving a file.** Export a page as Markdown, and download a file from a Node chat: each lands in Downloads, and Ensemble says *Saved <file> to Downloads*; **Show in Finder** shows it selected in Finder.
+
 ## Pairing
 
 These steps pair an app kept local only from an earlier version; an app with an account pairs when it signs in (above).

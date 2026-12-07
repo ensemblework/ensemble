@@ -139,7 +139,7 @@ pub enum Framed {
 }
 
 /// Hosts of the third-party frames the Hub shows: Google's file picker (`components/files/google-picker.ts`)
-/// with Google's sign-in and API frames, and Cloudflare Turnstile (`components/auth-turnstile.tsx`).
+/// with Google's account and API frames, and Cloudflare Turnstile (`components/auth-turnstile.tsx`).
 const FRAMED_HOSTS: [&str; 6] = [
     "docs.google.com",
     "drive.google.com",
@@ -160,25 +160,32 @@ pub fn framed(target: &Url, node: Option<&Url>) -> Option<Framed> {
     let third_party = target.scheme() == "https"
         && target.port().is_none()
         && target.host_str().is_some_and(|host| FRAMED_HOSTS.contains(&host));
-    third_party.then_some(Framed::Other)
+    (third_party && !is_oauth_page(target)).then_some(Framed::Other)
 }
 
-/// Ensemble Node's site for the Ensemble site at `site`: the official site and the testing site have
-/// their own; `configured` (`ENSEMBLE_NODE_URL`, one http(s) origin) names it for any other site.
+/// Google's OAuth consent pages never load in a frame (Google refuses that). A connection's sign-in
+/// that reaches the window goes to the browser before it loads, at the address it started from.
+fn is_oauth_page(target: &Url) -> bool {
+    target.host_str() == Some("accounts.google.com")
+        && (target.path().starts_with("/o/oauth2") || target.path().starts_with("/signin/oauth"))
+}
+
+/// Ensemble Node's site for the Ensemble site at `site`. The official site and the testing site have
+/// their own, whatever `configured` says. `configured` (`ENSEMBLE_NODE_URL`, one http(s) origin, read
+/// at run time) names it for any other site, a developer's or a self-hosted one, and never the site's
+/// own origin, which would send every page of the site to the Nodes tab.
 pub fn node_origin(site: &Url, configured: Option<&str>) -> Option<Url> {
-    if let Some(value) = nonempty(configured) {
-        let url = parse_site_url(value).ok()?;
-        let bare = matches!(url.path(), "" | "/") && url.query().is_none() && url.fragment().is_none();
-        return bare.then(|| Url::parse(&url.origin().ascii_serialization()).ok()).flatten();
+    if site.scheme() == "https" && site.port().is_none() {
+        match site.host_str() {
+            Some("app.ensemblework.com") => return Url::parse("https://node.ensemblework.com").ok(),
+            Some("test.ensemblework.com") => return Url::parse("https://node-test.ensemblework.com").ok(),
+            _ => {}
+        }
     }
-    if site.scheme() != "https" || site.port().is_some() {
-        return None;
-    }
-    match site.host_str() {
-        Some("app.ensemblework.com") => Url::parse("https://node.ensemblework.com").ok(),
-        Some("test.ensemblework.com") => Url::parse("https://node-test.ensemblework.com").ok(),
-        _ => None,
-    }
+    let url = parse_site_url(nonempty(configured)?).ok()?;
+    let bare = matches!(url.path(), "" | "/") && url.query().is_none() && url.fragment().is_none();
+    let origin = Url::parse(&url.origin().ascii_serialization()).ok()?;
+    (bare && origin.origin() != site.origin()).then_some(origin)
 }
 
 /// The Hub's Nodes tab path.
@@ -227,6 +234,15 @@ pub fn hub_path_for(page: &Url) -> String {
         format!("?{}", url::form_urlencoded::Serializer::new(String::new()).extend_pairs(pairs).finish())
     };
     format!("{path}{query}{hash}")
+}
+
+/// A Node page's path, query and hash (what the Hub's `openNode` takes), or None when it is longer
+/// than the Hub takes.
+pub fn node_page_path(page: &Url) -> Option<String> {
+    let query = page.query().map(|query| format!("?{query}")).unwrap_or_default();
+    let hash = page.fragment().filter(|hash| !hash.is_empty()).map(|hash| format!("#{hash}")).unwrap_or_default();
+    let path = format!("{}{query}{hash}", page.path());
+    (path.starts_with('/') && !path.starts_with("//") && path.len() <= MAX_NODE_PATH).then_some(path)
 }
 
 /// The page on the Ensemble site at `site` that shows the Node page `page`.
@@ -477,11 +493,16 @@ mod tests {
             node_origin(&url("http://127.0.0.1:8765"), Some(" http://localhost:8766 ")),
             Some(url("http://localhost:8766"))
         );
-        assert_eq!(node_origin(&official, Some("http://localhost:8766/")), Some(url("http://localhost:8766")));
-        for wrong in ["http://localhost:8766/chat", "http://localhost:8766/?x=1", "localhost:8766", "file:///tmp", "http://user:pw@localhost:8766"] {
-            assert_eq!(node_origin(&official, Some(wrong)), None, "{wrong}");
+        let dev = url("http://127.0.0.1:8765");
+        assert_eq!(node_origin(&dev, Some("http://localhost:8766/")), Some(url("http://localhost:8766")));
+        for wrong in ["http://localhost:8766/chat", "http://localhost:8766/?x=1", "localhost:8766", "file:///tmp", "http://user:pw@localhost:8766", "http://127.0.0.1:8765", "http://127.0.0.1:8765/"] {
+            assert_eq!(node_origin(&dev, Some(wrong)), None, "{wrong}");
         }
+        // The official and testing sites keep their own Node whatever the environment says.
+        assert_eq!(node_origin(&official, Some("http://localhost:8766")), Some(url("https://node.ensemblework.com")));
+        assert_eq!(node_origin(&url("https://test.ensemblework.com/today"), Some("http://localhost:8766")), Some(url("https://node-test.ensemblework.com")));
         assert_eq!(node_origin(&official, Some("  ")), Some(url("https://node.ensemblework.com")));
+        assert_eq!(node_origin(&dev, Some("  ")), None);
     }
 
     #[test]
@@ -492,7 +513,9 @@ mod tests {
         assert_eq!(framed(&url("http://node.ensemblework.com/"), Some(&node)), None);
         assert_eq!(framed(&url("https://node-test.ensemblework.com/"), Some(&node)), None);
         assert_eq!(framed(&url("https://docs.google.com/picker?x=1"), None), Some(Framed::Other));
-        assert_eq!(framed(&url("https://accounts.google.com/o/oauth2"), None), Some(Framed::Other));
+        assert_eq!(framed(&url("https://accounts.google.com/ServiceLogin?passive=1"), None), Some(Framed::Other));
+        assert_eq!(framed(&url("https://accounts.google.com/o/oauth2/v2/auth?client_id=x"), None), None, "OAuth goes to the browser");
+        assert_eq!(framed(&url("https://accounts.google.com/signin/oauth/consent"), None), None);
         assert_eq!(framed(&url("https://challenges.cloudflare.com/cdn-cgi/challenge-platform/x"), None), Some(Framed::Other));
         assert_eq!(framed(&url("http://docs.google.com/"), None), None);
         assert_eq!(framed(&url("https://docs.google.com:444/"), None), None);
@@ -522,6 +545,9 @@ mod tests {
         assert_eq!(hub_path_for(&page("/routines?embed=ensemble&id=r1")), "/routines?id=r1");
         assert_eq!(hub_path_for(&page("/r/a%20b?q=two words")), "/nodes/r/a%20b?q=two+words");
         assert_eq!(hub_path_for(&page(&format!("/r/{}", "x".repeat(2100)))), "/nodes");
+        assert_eq!(node_page_path(&page("/r/abc?embed=ensemble&x=1#m-1")).as_deref(), Some("/r/abc?embed=ensemble&x=1#m-1"));
+        assert_eq!(node_page_path(&page("")).as_deref(), Some("/"));
+        assert_eq!(node_page_path(&page(&format!("/r/{}", "x".repeat(2100)))), None);
         let site = url("https://app.ensemblework.com/today");
         assert_eq!(
             hub_url_for(&site, &page("/r/abc?embed=ensemble")).map(String::from),

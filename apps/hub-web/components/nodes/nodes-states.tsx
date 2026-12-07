@@ -53,7 +53,10 @@ export function NodesFailed({ onRetry, standalone }: { onRetry: () => void; stan
             <RefreshCw size={14} aria-hidden /> Retry
           </button>
           {standalone && app ? (
-            <button type="button" className="btn min-h-9" onClick={() => void openNodeInBrowser(standalone)}>
+            <button type="button" className="btn min-h-9" onClick={() => void openNodeInBrowser(standalone).then((opened) => {
+              // An app that cannot open Node's site itself (0.9.17, or a site other than the official one) sends a new window to the browser.
+              if (!opened) window.open(standalone, "_blank", "noopener,noreferrer");
+            })}>
               Open in your browser <ArrowUpRight size={14} aria-hidden />
             </button>
           ) : standalone ? (

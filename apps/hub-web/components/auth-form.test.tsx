@@ -4,7 +4,7 @@ import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { AuthForm, authRedirectTarget } from "./auth-form.js";
+import { AuthForm, authRedirectTarget, browserOnlySignIn } from "./auth-form.js";
 import { HUB_API } from "@/lib/api";
 
 (globalThis as { React?: typeof React }).React = React;
@@ -191,4 +191,13 @@ test("email sign-in and signup can return to the docs chat without changing othe
   assert.equal(authRedirectTarget("login", {}, docs), docs);
   assert.equal(authRedirectTarget("signup", { verificationSent: true }, docs), docs);
   assert.equal(authRedirectTarget("login", {}, "https://docs.ensemblework.com/evil"), "/today");
+});
+
+test("the desktop app's sign-in names only the providers this server offers", () => {
+  assert.equal(browserOnlySignIn(["google", "github", "microsoft"]), "Google, GitHub and Microsoft sign-in only work in a browser.");
+  assert.equal(browserOnlySignIn(["github", "google"]), "GitHub and Google sign-in only work in a browser.");
+  assert.equal(browserOnlySignIn(["microsoft"]), "Microsoft sign-in only works in a browser.");
+  assert.equal(browserOnlySignIn(["google", "google", "unknown"]), "Google sign-in only works in a browser.");
+  assert.equal(browserOnlySignIn([]), "");
+  assert.equal(browserOnlySignIn(undefined), "");
 });

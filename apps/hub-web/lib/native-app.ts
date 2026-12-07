@@ -8,7 +8,7 @@
 
 type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 type NativeWindow = Window & {
-  __ENSEMBLE_DESKTOP__?: { apiBase?: string; version?: string; mode?: string };
+  __ENSEMBLE_DESKTOP__?: { apiBase?: string; version?: string; mode?: string; platform?: string };
   __TAURI__?: { core?: { invoke?: Invoke } };
 };
 
@@ -73,6 +73,23 @@ export async function openNodeInBrowser(url: string): Promise<boolean> {
   if (!invoke || !inAccountApp()) return false;
   try {
     await invoke("open_in_browser", { url });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The desktop app's operating system (`macos`, `windows`, `linux`), or null outside the app. */
+export function appPlatform(): string | null {
+  return native()?.platform ?? null;
+}
+
+/** Shows a file the app saved in Finder, Explorer or the file manager, by the number its notice gave it. */
+export async function revealDownload(id: number): Promise<boolean> {
+  const invoke = invoker();
+  if (!invoke || (!inAccountApp() && !inLocalApp())) return false;
+  try {
+    await invoke("reveal_download", { id });
     return true;
   } catch {
     return false;

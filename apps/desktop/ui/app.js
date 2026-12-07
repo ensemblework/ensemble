@@ -218,7 +218,7 @@ async function showAccount() {
   if (account.mode === null) return showWelcome();
   if (account.mode === "account") {
     heading.textContent = "Sign in to Ensemble";
-    text.textContent = "Sign in with your browser to open your account in this window. Google, GitHub and Microsoft sign-in only work in a browser.";
+    text.textContent = "Sign in with your browser to open your account in this window. Signing in through another service only works in a browser.";
     row.hidden = true;
   } else {
     heading.textContent = "Move to your Ensemble account";

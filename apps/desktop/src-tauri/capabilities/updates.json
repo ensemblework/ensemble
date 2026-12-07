@@ -1,6 +1,6 @@
 {
   "identifier": "hosted-app",
-  "description": "The official web app may request the signed Ensemble updater, show the app's browser sign-in screen, open its own pages in the system browser, and, as the window's title bar, move, minimise, maximise and close the window. No filesystem or shell permissions.",
+  "description": "The official web app may request the signed Ensemble updater, show the app's browser sign-in screen, open its own pages and its Ensemble Node pages in the system browser, show a file the app saved for it, and, as the window's title bar, move, minimise, maximise and close the window. No filesystem or shell permissions.",
   "windows": [
     "main"
   ],
@@ -14,6 +14,7 @@
     "release-commands",
     "account-screen",
     "page-frame",
+    "downloads",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
     "core:window:allow-minimize",

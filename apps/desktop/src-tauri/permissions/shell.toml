@@ -15,8 +15,13 @@ commands.allow = ["open_sign_in", "open_app", "open_local", "show_account"]
 
 [[permission]]
 identifier = "account-screen"
-description = "The official web app may show the app's own browser sign-in screen, and open one of the account's own pages in the system browser (a connected app's sign-in finishes there)."
+description = "The official web app may show the app's own browser sign-in screen, and open one of the account's own pages or its Ensemble Node pages in the system browser (a connected app's sign-in finishes there; Node's page when the Nodes tab cannot show it)."
 commands.allow = ["show_account", "open_in_browser"]
+
+[[permission]]
+identifier = "downloads"
+description = "Ensemble's pages may show a file the app saved for them in Finder, Explorer or the file manager. Only files the app saved, by the number its notice gave them; no path is accepted."
+commands.allow = ["reveal_download"]
 
 [[permission]]
 identifier = "app-menu"
