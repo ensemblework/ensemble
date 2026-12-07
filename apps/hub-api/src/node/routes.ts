@@ -68,8 +68,9 @@ import { accountLimits } from "../lib/limits.js";
 import { dropStewardNodes } from "./steward.js";
 import { followPresence } from "./status-cards.js";
 import { assignable, registerTaskAssignment, taskNodeWork } from "./task-assignment.js";
-import { hubListsCard, nodeNeedsInEnsemble, sessionCard, sessionOrigins, type SessionOrigin } from "./needs-me.js";
+import { nodeNeedsInEnsemble, sessionCard, sessionOrigins, type SessionOrigin } from "./needs-me.js";
 import { nodeCardUrl, unwatchRoom, watchRoom } from "../lib/node-watch.js";
+import { CLIENT_ID, DEFAULT_CLIENT } from "../lib/code-watch.js";
 import { leftAskPlace } from "../workspace/ask-timers.js";
 import { answerFromChat } from "./chat-answers.js";
 import { FileQuote, registerFileWorkspace, validateFileQuotes } from "./file-workspace.js";
@@ -274,14 +275,31 @@ export function listedOutsideNode(row: { data: unknown }): boolean {
   return !NODE_CHAT_ONLY.has(String((row.data as { type?: unknown } | null)?.type ?? ""));
 }
 
+/** The most node cards the Hub's Needs me reads: its list and its count read the same rows. */
+const HUB_CARD_LIMIT = 50;
+
 /**
- * The owner's pending cards the Hub's Needs me lists (node/needs-me.ts `hubListsCard`): every card but those whose
- * decision is listed instead, once no longer held in its chat. None when the account keeps its nodes' requests on Node.
+ * The owner's waiting cards the Hub's Needs me lists, newest first, as `pendingApprovals` reads them: every card but
+ * `computer` and `run_decision` ones (their decision is listed instead) and those still held in their chat
+ * (`data.holdUntil` ahead, not yet `data.surfacedAt`: workspace/ask-timers.ts). Left out in the query, before its
+ * limit, so no number of them pushes a card out. None when the account keeps its nodes' requests on Node.
  */
 async function hubApprovalRows(prisma: PrismaClient, accountId: string) {
   if (!(await nodeNeedsInEnsemble(prisma, accountId))) return [];
-  const now = Date.now();
-  return (await pendingApprovals(prisma, accountId)).filter((row) => hubListsCard(row.data, now));
+  const now = new Date().toISOString();
+  const ids = await prisma.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM "node_messages"
+    WHERE "user_id" = ${accountId} AND "kind" = 'approval' AND "visible_to" = ARRAY[${accountId}]::text[]
+      AND (("data"->>'status') = 'pending'
+        OR (("data"->>'type') = 'secret' AND ("data"->>'status') = 'saving')
+        OR (("data"->>'type') = 'login' AND ("data"->>'status') IN ('working', 'needs_code')))
+      AND COALESCE("data"->>'type', '') NOT IN ('computer', 'run_decision')
+      AND NOT (("data"->>'holdUntil') IS NOT NULL AND ("data"->>'surfacedAt') IS NULL AND ("data"->>'holdUntil') > ${now})
+    ORDER BY "created_at" DESC LIMIT ${HUB_CARD_LIMIT}`;
+  if (!ids.length) return [];
+  const rows = await prisma.nodeMessage.findMany({ where: { id: { in: ids.map((row) => row.id) } }, orderBy: { createdAt: "desc" } });
+  // A secret is listed while saving only once its save is stuck, as in `pendingApprovals`.
+  return rows.filter((row) => (row.data as { status?: unknown }).status !== "saving" || secretStuck(row.data)).map(wireMessage);
 }
 
 /**
@@ -1146,19 +1164,20 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
   });
 
   /**
-   * This room is in front of the person now (`open: true`, sent at once and every 15 s while its page is visible or
-   * its phone screen is focused), or no longer (`open: false`). An ask whose card is here waits in the chat first
-   * while it is (workspace/ask-timers.ts); leaving moves held asks of rooms the person no longer watches to Needs me
-   * after `LEFT_GRACE_MS`. A person in the room only.
+   * This room is in front of the person now on this screen (`open: true`, sent at once and every 15 s while its page
+   * is visible or its phone screen is focused), or no longer (`open: false`). `client` names the screen (a browser
+   * window, an app launch): its close clears only its own mark (lib/node-watch.ts). An ask whose card is here waits in
+   * the chat first while any screen has it open (workspace/ask-timers.ts); leaving moves held asks of rooms the person
+   * no longer watches to Needs me after `LEFT_GRACE_MS`. A person in the room only.
    */
   app.post("/api/node/rooms/:id/watch", async (request) => {
     const accountId = nodeAccount(request);
     const { id } = request.params as { id: string };
-    const { open } = z.object({ open: z.boolean().default(true) }).strict().parse(request.body ?? {});
+    const { open, client } = z.object({ open: z.boolean().default(true), client: z.string().regex(CLIENT_ID).default(DEFAULT_CLIENT) }).strict().parse(request.body ?? {});
     const room = await prisma.nodeRoom.findUnique({ where: { id }, select: { id: true } });
     if (!room || !(await personIn(prisma, room.id, accountId))) throw fail(404, "That room is not available.");
-    if (open) return { watching: await watchRoom(accountId, room.id).then(() => true, () => false) };
-    await unwatchRoom(accountId, room.id).catch(() => false);
+    if (open) return { watching: await watchRoom(accountId, room.id, client).then(() => true, () => false) };
+    await unwatchRoom(accountId, room.id, client).catch(() => false);
     leftAskPlace(prisma, accountId);
     return { watching: false };
   });

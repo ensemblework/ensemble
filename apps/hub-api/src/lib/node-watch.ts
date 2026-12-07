@@ -1,36 +1,31 @@
 /**
- * Where the person is in Ensemble Node (docs/35 §8.6): which of its rooms they have open in front of them now. An
- * open room says so every 15 s while its page is visible or its phone screen is focused
- * (`POST /api/node/rooms/:id/watch {open}`), and `open: false` when it no longer is. An ask whose card is in a room
- * the owner watches waits in that chat before it goes to Needs me (workspace/ask-timers.ts).
+ * Where the person is in Ensemble Node (docs/35 §8.6): which of its rooms they have open in front of them now, per
+ * screen. An open room says so every 15 s while its page is visible or its phone screen is focused
+ * (`POST /api/node/rooms/:id/watch {open, client}`), and `open: false` when it no longer is. Each screen (`client`, a
+ * browser window or an app launch) has its own mark `node:watch:<account>:<room>:<client>` (40 s, listed in
+ * `node:watch-clients:<account>:<room>`), so one closing never clears another's. An ask whose card is in a room the
+ * owner has open on any screen waits in that chat before it goes to Needs me (workspace/ask-timers.ts).
  */
 import type { NodeMessage, PrismaClient } from "@prisma/client";
-import { WATCH_TTL_SECONDS } from "./code-watch.js";
+import { DEFAULT_CLIENT, markPlace, placeOpen, type PlaceMarks } from "./code-watch.js";
 import { nodeWebOrigin } from "./node-origin.js";
-import { redis } from "./redis.js";
 
-const key = (accountId: string, roomId: string) => `node:watch:${accountId}:${roomId}`;
+const roomMarks = (accountId: string, roomId: string): PlaceMarks => ({ mark: (client) => `node:watch:${accountId}:${roomId}:${client}`, clients: `node:watch-clients:${accountId}:${roomId}` });
 
-/** Marks the room open for another while (`WATCH_TTL_SECONDS`). True when it was not open before. */
-export async function watchRoom(accountId: string, roomId: string): Promise<boolean> {
-  const before = await redis.get(key(accountId, roomId));
-  await redis.set(key(accountId, roomId), "1", "EX", WATCH_TTL_SECONDS);
-  return !before;
+/** Marks the room open on this screen for another while. True when it was not open on any screen before. */
+export async function watchRoom(accountId: string, roomId: string, client = DEFAULT_CLIENT): Promise<boolean> {
+  return markPlace(roomMarks(accountId, roomId), client, true);
 }
 
-/** The room is no longer in front of the person. True when it was. */
-export async function unwatchRoom(accountId: string, roomId: string): Promise<boolean> {
-  return (await redis.del(key(accountId, roomId))) > 0;
+/** The room is no longer in front of the person on this screen; other screens' marks stay. True when this screen had it open. */
+export async function unwatchRoom(accountId: string, roomId: string, client = DEFAULT_CLIENT): Promise<boolean> {
+  return markPlace(roomMarks(accountId, roomId), client, false);
 }
 
-/** True while the person has the room open on a screen. Never throws: without Redis nothing is watched. */
+/** True while the person has the room open on any screen. Never throws: without Redis nothing is watched. */
 export async function watchingRoom(accountId: string, roomId: string | null | undefined): Promise<boolean> {
   if (!roomId) return false;
-  try {
-    return Boolean(await redis.get(key(accountId, roomId)));
-  } catch {
-    return false;
-  }
+  return placeOpen(roomMarks(accountId, roomId));
 }
 
 /** Where a Node card opens on Ensemble Node's site, or null without one. */

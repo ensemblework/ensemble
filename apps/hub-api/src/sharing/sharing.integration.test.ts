@@ -627,18 +627,19 @@ test("Ensemble Node's cards stay in your own space: another space's Needs me nei
   assert.equal((await ok<{ nodeApprovals: number }>(as(ben, { method: "GET", url: "/api/shell" }, { space: mira.id }))).nodeApprovals, 0);
 });
 
-test("a node's question about its computer tools is its owner's: someone the space is shared with never sees it in Needs me", async () => {
+test("a node's question about its computer tools is its owner's: someone the space is shared with never sees it, in Needs me or the plain list", async () => {
   const mira = await person("Mira Tools");
   const ben = await person("Ben Tools");
   await ok(as(mira, { method: "POST", url: `/api/sharing/spaces/${mira.id}/members`, payload: { personId: ben.id, role: "editor" } }), 201);
   const asked = await db.agentDecision.create({
     data: { userId: mira.id, source: "ensemble", event: "question", toolName: "Computer tools", title: "@assistant wants to change files in ~/site on Mira's laptop", detail: { options: ["Once"] }, expiresAt: new Date(Date.now() + 86_400_000), surfacedAt: new Date() },
   });
-  for (const url of ["/api/decisions?surface=hub", "/api/decisions?surface=hub&status=recent"]) {
+  for (const url of ["/api/decisions?surface=hub", "/api/decisions?surface=hub&status=recent", "/api/decisions", "/api/decisions?status=recent"]) {
     const own = await ok<{ decisions: Array<{ id: string }> }>(as(mira, { method: "GET", url }));
     assert.ok(own.decisions.some((row) => row.id === asked.id), `${url}: its owner's Needs me lists it`);
     const shared = await ok<{ decisions: Array<{ id: string }> }>(as(ben, { method: "GET", url }, { space: mira.id }));
     assert.ok(!shared.decisions.some((row) => row.id === asked.id), `${url}: not for someone the space is shared with`);
+    assert.ok(!JSON.stringify(shared).includes("~/site"), `${url}: nor what it was about`);
   }
   assert.equal((await ok<{ decisions: number }>(as(ben, { method: "GET", url: "/api/shell" }, { space: mira.id }))).decisions, 0);
 });

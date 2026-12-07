@@ -20,10 +20,11 @@ const h = await createHttpHarness();
 const db = h.prisma;
 const { setAskRuntimeStreamForTests } = await import("../lib/model-turn.js");
 const { settleTurns } = await import("./queue.js");
-const { postMessage } = await import("./store.js");
+const { postMessage, updateMessageData } = await import("./store.js");
 const { askOwner, computerCard, noticeAsked } = await import("./device-tool-decisions.js");
-const { ASK_HOLD_MS, LEFT_GRACE_MS, sweepAskTimers } = await import("../workspace/ask-timers.js");
+const { ASK_HOLD_MS, LEFT_GRACE_MS, armCardHold, surfaceAsk, surfaceCard, sweepAskTimers } = await import("../workspace/ask-timers.js");
 const { watchingRoom } = await import("../lib/node-watch.js");
+const { isWatched } = await import("../lib/code-watch.js");
 const { saveSettings } = await import("../lib/settings.js");
 const { sseHub } = await import("../lib/sse.js");
 after(async () => {
@@ -69,7 +70,7 @@ async function setup() {
 }
 type Env = Awaited<ReturnType<typeof setup>>;
 
-const watch = (user: HttpUser, roomId: string, open: boolean) => user.inject({ method: "POST", url: `/api/node/rooms/${roomId}/watch`, payload: { open } });
+const watch = (user: HttpUser, roomId: string, open: boolean, client?: string) => user.inject({ method: "POST", url: `/api/node/rooms/${roomId}/watch`, payload: { open, ...(client ? { client } : {}) } });
 
 /** A node's question about its computer tools in `roomId` (each `folder` its own question), as device-tools.ts asks it. */
 async function computerQuestion(env: Env, folder = `site-${randomUUID().slice(0, 8)}`, roomId = env.room.id) {
@@ -157,13 +158,55 @@ test("the watch route marks a room its people have open, for a signed-in page, a
     assert.deepEqual(json(response), { watching: true });
     assert.deepEqual(json(await key.inject({ method: "POST", url: `/api/node/rooms/${env.room.id}/watch`, payload: { open: false } })), { watching: false });
   }
-  const bridge = await h.asToken(env.mira, "bridge");
-  assert.equal((await bridge.inject({ method: "POST", url: `/api/node/rooms/${env.room.id}/watch`, payload: { open: true } })).statusCode, 403, "a narrow key never reaches Node");
+  for (const scope of ["bridge", "device"] as const) {
+    const key = await h.asToken(env.mira, scope);
+    assert.equal((await key.inject({ method: "POST", url: `/api/node/rooms/${env.room.id}/watch`, payload: { open: true } })).statusCode, 403, `a ${scope} key never reaches Node`);
+  }
+  assert.equal(await watchingRoom(env.mira.id, env.room.id), false);
 
   assert.equal((await watch(ben, env.room.id, true)).statusCode, 404, "someone not in the room");
   assert.equal(await watchingRoom(ben.id, env.room.id), false);
   assert.equal((await watch(env.mira, randomUUID(), true)).statusCode, 404, "a room that does not exist");
   assert.equal((await env.mira.inject({ method: "POST", url: `/api/node/rooms/${env.room.id}/watch`, payload: { open: "yes" } })).statusCode, 400);
+  assert.equal((await watch(env.mira, env.room.id, true, "x".repeat(64))).statusCode, 200, "a screen's id of 64 characters");
+  for (const client of ["", "a b", "x".repeat(65), "tab/1"]) assert.equal((await env.mira.inject({ method: "POST", url: `/api/node/rooms/${env.room.id}/watch`, payload: { open: true, client } })).statusCode, 400, `client ${client.slice(0, 8)} is refused`);
+  await watch(env.mira, env.room.id, false, "x".repeat(64));
+});
+
+test("two screens with a chat open: one closing keeps the other's mark, and nothing held there reaches Needs me until both are gone", async () => {
+  const env = await setup();
+  assert.deepEqual(json(await watch(env.mira, env.room.id, true, "web-window-1")), { watching: true });
+  assert.deepEqual(json(await watch(env.mira, env.room.id, true, "phone_launch-2")), { watching: true });
+  const card = await postCard(env);
+  assert.ok((await cardData(card.id)).holdUntil, "held while the chat is open");
+
+  // The phone goes to the background: the web window still has the chat.
+  assert.deepEqual(json(await watch(env.mira, env.room.id, false, "phone_launch-2")), { watching: false });
+  assert.equal(await watchingRoom(env.mira.id, env.room.id), true, "the other screen's mark stays");
+  await new Promise((resolve) => setTimeout(resolve, LEFT_GRACE_MS + 400));
+  assert.equal((await cardData(card.id)).surfacedAt, undefined, "still held");
+  assert.equal(await alerts(`node-card:${card.id}`), 0);
+
+  // An older client without an id has a mark of its own too.
+  await watch(env.mira, env.room.id, true);
+  await watch(env.mira, env.room.id, false);
+  assert.equal(await watchingRoom(env.mira.id, env.room.id), true);
+
+  await watch(env.mira, env.room.id, false, "web-window-1");
+  assert.equal(await watchingRoom(env.mira.id, env.room.id), false);
+  await until("the held card's alert", async () => (await alerts(`node-card:${card.id}`)) === 1, LEFT_GRACE_MS + 5_000);
+  assert.ok((await cardData(card.id)).surfacedAt);
+
+  // A Code tab thread's watch is per screen the same way.
+  const thread = await db.task.create({ data: { userId: env.mira.id, title: "CSV export", owner: "agent", status: "todo", sourceKind: "other", sourceRef: "code:local:fieldnote", createdBy: "me" } });
+  const threadWatch = (open: boolean, client?: string) => env.mira.inject({ method: "POST", url: `/api/agent/threads/${thread.id}/watch`, payload: { open, ...(client ? { client } : {}) } });
+  assert.equal((await threadWatch(true, "web-window-1")).statusCode, 204);
+  assert.equal((await threadWatch(true, "phone_launch-2")).statusCode, 204);
+  assert.equal((await threadWatch(false, "phone_launch-2")).statusCode, 204);
+  assert.equal(await isWatched(env.mira.id, thread.id), true, "the web window still has the thread");
+  assert.equal((await threadWatch(false, "web-window-1")).statusCode, 204);
+  assert.equal(await isWatched(env.mira.id, thread.id), false);
+  assert.equal((await env.mira.inject({ method: "POST", url: `/api/agent/threads/${thread.id}/watch`, payload: { open: true, client: "no spaces" } })).statusCode, 400);
 });
 
 test("a computer-tool question asked while its owner watches the chat waits there a minute, then reaches Needs me once with an alert that opens its card", async () => {
@@ -329,7 +372,11 @@ test("an ask answered in the chat while it is held never reaches Needs me or the
 test("the Hub lists every card a node holds for its owner once not held, with a link to it, besides its runs' and computer questions' decisions; answered there, the chat's card says so", async () => {
   const env = await setup();
   const card = await postCard(env);
-  assert.equal((await cardData(card.id)).holdUntil, undefined, "not watched: no hold");
+  const placed = await cardData(card.id);
+  assert.equal(placed.holdUntil, undefined, "not watched: no hold");
+  assert.ok(placed.surfacedAt, "in Needs me at once");
+  const notice = await db.notification.findFirstOrThrow({ where: { subject: `node-card:${card.id}` } });
+  assert.deepEqual([notice.urgent, notice.kind, notice.url], [true, "decision", `${NODE_SITE}/r/${env.room.id}#m-${card.id}`], "with its urgent alert, as any ask the owner is away from");
   const asked = await computerQuestion(env);
   const lists = await countsMatch(env.mira);
   assert.equal(lists.cards.length, 1);
@@ -398,4 +445,89 @@ test("a node run's question asked while its owner watches the chat waits there, 
   await until("the card to say it was answered", async () => ((await cardData(card.id)).status === "answered" ? true : null));
   assert.ok(!(await countsMatch(env.mira)).decisions.some((item) => item.id === id));
   await watch(env.mira, env.room.id, false);
+});
+
+test("a held ask's own timer moves it to Needs me at the end of its hold, without the sweep", async () => {
+  const env = await setup();
+  await watch(env.mira, env.room.id, true);
+  const card = await postCard(env);
+  const asked = await computerQuestion(env);
+  assert.ok((await cardData(card.id)).holdUntil);
+  assert.ok((await decision(asked.id)).holdUntil);
+
+  // The minute is shortened to a moment: the timers are the ones a hold arms.
+  const soon = new Date(Date.now() + 300);
+  const data = await cardData(card.id);
+  const shortened = await db.nodeMessage.update({ where: { id: card.id }, data: { data: { ...data, holdUntil: soon.toISOString() } } });
+  armCardHold(db, shortened);
+  await db.agentDecision.update({ where: { id: asked.id }, data: { holdUntil: soon } });
+  assert.equal(await surfaceAsk(db, asked.id), false, "not due yet: its timer is armed again for the new end");
+  const frames = await framesDuring(env.mira.id, () => until("both alerts", async () => (await alerts(`node-card:${card.id}`)) === 1 && (await alerts(`decision:${asked.id}`)) === 1, 5_000));
+  assert.ok((await cardData(card.id)).surfacedAt);
+  assert.ok((await decision(asked.id)).surfacedAt);
+  assert.ok(frames.some((frame) => frame.event === "approval" && frame.data.id === card.id));
+  assert.ok(frames.some((frame) => frame.event === "decision" && frame.data.id === asked.id && frame.data.status === "pending"));
+  const lists = await countsMatch(env.mira);
+  assert.deepEqual([lists.cards.map((item) => item.id), lists.decisions.map((item) => item.id)], [[card.id], [asked.id]]);
+  await watch(env.mira, env.room.id, false);
+});
+
+test("two attempts to move one held ask to Needs me at once: one alert, one frame", async () => {
+  const env = await setup();
+  await watch(env.mira, env.room.id, true);
+  const card = await postCard(env);
+  const asked = await computerQuestion(env);
+  let won: boolean[] = [];
+  const frames = await framesDuring(env.mira.id, async () => {
+    won = [...(await Promise.all([surfaceCard(db, card.id, { early: true }), surfaceCard(db, card.id, { early: true }), surfaceCard(db, card.id)])), ...(await Promise.all([surfaceAsk(db, asked.id, { early: true }), surfaceAsk(db, asked.id, { early: true })]))];
+  });
+  assert.equal(won.slice(0, 3).filter(Boolean).length, 1, "one card surfacing wins");
+  assert.equal(won.slice(3).filter(Boolean).length, 1, "one decision surfacing wins");
+  assert.equal(await alerts(`node-card:${card.id}`), 1);
+  assert.equal(await alerts(`decision:${asked.id}`), 1);
+  assert.equal(frames.filter((frame) => frame.event === "approval" && frame.data.id === card.id).length, 1);
+  assert.equal(frames.filter((frame) => frame.event === "decision" && frame.data.id === asked.id && frame.data.status === "pending").length, 1);
+  await watch(env.mira, env.room.id, false);
+});
+
+test("a held card that asks again after a failed attempt keeps its hold and its timer; one waiting for a code keeps its alert", async () => {
+  const env = await setup();
+  await watch(env.mira, env.room.id, true);
+  const card = await postCard(env);
+  // Ensemble acts on the owner's answer while the hold runs out: nothing surfaces meanwhile.
+  const working = await updateMessageData(db, card, { status: "applying", holdUntil: new Date(Date.now() - 1_000).toISOString() });
+  assert.deepEqual(await sweepAskTimers(h.app), { surfaced: 0, decided: 0 });
+  assert.equal(await alerts(`node-card:${card.id}`), 0);
+  // The attempt failed: the card asks again, and its hold being over, its timer moves it to Needs me at once.
+  await updateMessageData(db, working, { status: "pending", error: "Could not apply." });
+  await until("the card's alert", async () => (await alerts(`node-card:${card.id}`)) === 1, 5_000);
+  assert.ok((await cardData(card.id)).surfacedAt);
+  assert.deepEqual((await countsMatch(env.mira)).cards.map((item) => item.id), [card.id]);
+  await watch(env.mira, env.room.id, false);
+
+  // A sign-in asked while the owner is away: in Needs me at once with its alert, which stays while the site asks for a code.
+  const { message: login } = await postMessage(db, { roomId: env.room.id, userId: env.mira.id, authorKind: "node", authorNodeId: env.node.id, kind: "approval", body: `@${env.node.slug} needs you to sign in to portal.example.test.`, data: { type: "login", status: "pending" }, visibleTo: [env.mira.id] });
+  const notice = await db.notification.findFirstOrThrow({ where: { subject: `node-card:${login.id}` } });
+  assert.equal(notice.title, `@${env.node.slug} needs you to sign in to portal.example.test.`);
+  const asking = await updateMessageData(db, login, { status: "needs_code", codeHint: "Enter the 6-digit code" });
+  assert.ok((await hubCards(env.mira)).some((item) => item.id === login.id), "the Hub lists it");
+  assert.ok((await bell(env.mira)).some((item) => item.id === notice.id), "and the bell keeps its alert");
+  await updateMessageData(db, asking, { status: "signed_in" });
+  assert.ok(!(await bell(env.mira)).some((item) => item.id === notice.id), "signed in: the alert leaves");
+});
+
+test("no number of computer, run or held cards pushes a card out of the Hub's list or its count", async () => {
+  const env = await setup();
+  const card = await postCard(env);
+  const later = Date.now() + 1_000;
+  const room = await db.nodeRoom.findUniqueOrThrow({ where: { id: env.room.id }, select: { lastSeq: true } });
+  const holdUntil = new Date(Date.now() + ASK_HOLD_MS).toISOString();
+  const kinds = [...Array.from({ length: 30 }, () => ({ type: "computer", status: "pending", decisionId: randomUUID() })), ...Array.from({ length: 30 }, () => ({ type: "run_decision", status: "pending", decisionId: randomUUID() })), ...Array.from({ length: 10 }, () => ({ type: "post", status: "pending", holdUntil }))];
+  await db.nodeMessage.createMany({
+    data: kinds.map((data, index) => ({ roomId: env.room.id, seq: room.lastSeq + 100 + index, userId: env.mira.id, authorKind: "node", authorNodeId: env.node.id, kind: "approval", body: "Newer card", data, visibleTo: [env.mira.id], createdAt: new Date(later + index) })),
+  });
+  const lists = await countsMatch(env.mira);
+  assert.deepEqual(lists.cards.map((item) => item.id), [card.id], "only the card that waits in Needs me");
+  assert.equal((await shell(env.mira)).nodeApprovals, 1);
+  await db.nodeMessage.deleteMany({ where: { roomId: env.room.id, body: "Newer card" } });
 });

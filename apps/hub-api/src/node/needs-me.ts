@@ -23,7 +23,6 @@ import { nodeWebOrigin } from "../lib/node-origin.js";
 import { loadSettings } from "../lib/settings.js";
 import { COMPUTER_CARD, NODE_TOOL_DECISION } from "./device-tool-decisions.js";
 import { RUN_DECISION_CARD } from "./run-decisions.js";
-import { heldCard } from "../workspace/ask-timers.js";
 import { canAnswerDecision, closeStaleRunDecisions } from "../lib/decisions.js";
 import { waitingTaskIds } from "../lib/needs-me.js";
 import { ON_BOARD } from "../lib/node-tasks.js";
@@ -31,8 +30,6 @@ import { isGuestIn } from "../sharing/context.js";
 
 /** Card types a run raises for its agent (node/logins.ts `LOGIN_CARD`, evidence/held.ts `MEDIA_PREVIEW_CARD`). */
 const SESSION_CARD_TYPES = new Set(["login", "media_preview"]);
-/** Cards the Hub does not list: their decision is listed instead (node/device-tool-decisions.ts, node/run-decisions.ts). */
-const DECISION_CARD_TYPES = new Set([COMPUTER_CARD, RUN_DECISION_CARD]);
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
@@ -48,11 +45,12 @@ export function sessionCard(data: unknown): boolean {
 }
 
 /**
- * Whether the Hub lists one of the owner's pending Node cards: not a card whose decision is listed instead, and
- * not one still held in its chat (`heldCard`, workspace/ask-timers.ts).
+ * Whether a node card still waits on its owner, as Needs me lists it: pending, a sign-in at work or asking for the
+ * site's code, a secret being saved (node/routes.ts `pendingApprovals`). Its alert stays in the bell meanwhile.
  */
-export function hubListsCard(data: unknown, now = Date.now()): boolean {
-  return !DECISION_CARD_TYPES.has(String(record(data).type ?? "")) && !heldCard(data, now);
+export function cardWaits(data: unknown): boolean {
+  const row = record(data);
+  return row.status === "pending" || (row.type === "login" && (row.status === "working" || row.status === "needs_code")) || (row.type === "secret" && row.status === "saving");
 }
 
 /** A node's question about its computer tools (node/device-tool-decisions.ts). */
@@ -83,10 +81,11 @@ export async function withoutHiddenNodeRequests<T extends { sessionId: string | 
 }
 
 /**
- * The Hub's Needs me in space `spaceId`: a node's computer-tool questions are its owner's alone (Node is personal),
- * so someone the space is shared with never sees them.
+ * Any list of requests in space `spaceId` (`GET /api/decisions`, with or without `surface`): a node's computer-tool
+ * questions (what it tried and where) are its owner's alone (Node is personal), so someone the space is shared with
+ * never sees them.
  */
-export function hubDecisionsWhere(spaceId: string): Prisma.AgentDecisionWhereInput {
+export function ownerOnlyDecisionsWhere(spaceId: string): Prisma.AgentDecisionWhereInput {
   return isGuestIn(spaceId) ? { NOT: { source: "ensemble", toolName: NODE_TOOL_DECISION } } : {};
 }
 
@@ -248,7 +247,7 @@ export async function hubDecisionRows(prisma: PrismaClient, userId: string): Pro
   const now = new Date();
   // A request past its time is closed on the next sweep: it no longer waits.
   const rows = await prisma.agentDecision.findMany({
-    where: { userId, status: "pending", expiresAt: { gt: now }, OR: [{ holdUntil: null }, { holdUntil: { lte: now } }], ...hubDecisionsWhere(userId), ...(isGuestIn(userId) ? { source: "ensemble" } : {}) },
+    where: { userId, status: "pending", expiresAt: { gt: now }, OR: [{ holdUntil: null }, { holdUntil: { lte: now } }], ...ownerOnlyDecisionsWhere(userId), ...(isGuestIn(userId) ? { source: "ensemble" } : {}) },
     orderBy: { requestedAt: "asc" },
     take: HUB_DECISION_LIMIT,
   });

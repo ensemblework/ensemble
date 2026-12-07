@@ -9,7 +9,7 @@
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { isNodeTask } from "../lib/node-tasks.js";
-import { nodeNeedsInEnsemble, nodeRunJobs, nodeToolQuestion } from "../node/needs-me.js";
+import { cardWaits, nodeNeedsInEnsemble, nodeRunJobs, nodeToolQuestion } from "../node/needs-me.js";
 import { waitingTaskIds } from "../lib/needs-me.js";
 import { closeStaleRunDecisions } from "../lib/decisions.js";
 
@@ -36,8 +36,9 @@ export async function staleNeeds(db: Db, userId: string, rows: NeedsRow[]): Prom
   if (cardRows.length) {
     const ids = cardRows.map((row) => subjectId(row.subject, "node-card")!);
     const shown = await nodeNeedsInEnsemble(db as PrismaClient, userId);
-    const cards = shown ? await db.nodeMessage.findMany({ where: { id: { in: ids }, userId, kind: "approval", data: { path: ["status"], equals: "pending" } }, select: { id: true } }) : [];
-    const waiting = new Set(cards.map((card) => card.id));
+    const cards = shown ? await db.nodeMessage.findMany({ where: { id: { in: ids }, userId, kind: "approval" }, select: { id: true, data: true } }) : [];
+    // While Needs me lists it: a sign-in at work or asking for a code keeps its alert.
+    const waiting = new Set(cards.filter((card) => cardWaits(card.data)).map((card) => card.id));
     for (const row of cardRows) if (!waiting.has(subjectId(row.subject, "node-card")!)) stale.add(row.id);
   }
 

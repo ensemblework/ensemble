@@ -21,7 +21,7 @@ import { ownsOpenSpace } from "../lib/auth.js";
 import { takesRunAnswer } from "../remote/policy.js";
 import { ownerAnswering, recoverRunDecisions, settleRunDecisionCards } from "../node/run-decisions.js";
 import { NODE_TOOL_DECISION, settleComputerCards } from "../node/device-tool-decisions.js";
-import { decisionOrigins, hubDecisionRows, hubDecisionsWhere, withoutHiddenNodeRequests } from "../node/needs-me.js";
+import { decisionOrigins, hubDecisionRows, ownerOnlyDecisionsWhere, withoutHiddenNodeRequests } from "../node/needs-me.js";
 import { decidedForYou, forgetAsk, startAskTimers } from "../workspace/ask-timers.js";
 
 // In the repository, or copied into the packaged sidecar (scripts/assemble-desktop-sidecar.mjs).
@@ -338,8 +338,8 @@ export async function decisionRoutes(app: FastifyInstance): Promise<void> {
         // People a space is shared with see its runs' questions, not the owner's own editors.
         ...(ownsOpenSpace(request) ? {} : { source: "ensemble" }),
         ...(status === "pending" ? { status: "pending" } : { requestedAt: { gte: new Date(Date.now() - 7 * 86_400_000) } }),
-        // The Hub's Needs me: a node's computer-tool questions are its owner's alone (node/needs-me.ts).
-        ...(hub ? hubDecisionsWhere(request.userId) : {}),
+        // A node's computer-tool questions are its owner's alone (node/needs-me.ts).
+        ...ownerOnlyDecisionsWhere(request.userId),
       },
       orderBy: { requestedAt: status === "pending" ? "asc" : "desc" },
       take: 100,

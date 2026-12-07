@@ -14,7 +14,7 @@ import type { FastifyInstance } from "fastify";
 import { CLOUD_OFFERS, ENGINE_LABELS, isCodeEngine, threadTitle } from "@ensemble/shared-types";
 import { cloudRequestOf } from "../cloud/request.js";
 import { MODULE_DENIED, hasModule } from "@ensemble/shared-types/modules";
-import { markCodePresent, unwatchThread, watchThread } from "../lib/code-watch.js";
+import { CLIENT_ID, DEFAULT_CLIENT, markCodePresent, unwatchThread, watchThread } from "../lib/code-watch.js";
 import { publicDecision } from "../lib/decisions.js";
 import { canUseHostCredentials } from "../lib/hosted-access.js";
 import { appendLedger } from "../lib/ledger.js";
@@ -299,14 +299,15 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
   /**
    * The thread is open on a screen now: what its agent asks meanwhile, and a lead's roles, waits here first. Closed:
    * its asks held here go to Needs me shortly unless the person is still on the Agents tab or on another thread that
-   * shows them, a role's thread or its lead's (`watchingAsk` in workspace/ask-timers.ts).
+   * shows them, a role's thread or its lead's (`watchingAsk` in workspace/ask-timers.ts). `client` names the screen (a
+   * browser window, an app launch): its close clears only its own mark, so another screen with the thread keeps it.
    */
   app.post("/api/agent/threads/:id/watch", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const { open } = z.object({ open: z.boolean().default(true) }).parse(request.body ?? {});
+    const { open, client } = z.object({ open: z.boolean().default(true), client: z.string().regex(CLIENT_ID).default(DEFAULT_CLIENT) }).parse(request.body ?? {});
     const thread = await prisma.task.findFirst({ where: { id, userId: request.userId, deletedAt: null, sourceRef: { startsWith: CODE_THREAD_PREFIX } }, select: { id: true } });
     if (!thread) return reply.code(404).send({ error: "That thread is gone." });
-    await (open ? watchThread(request.userId, id) : unwatchThread(request.userId, id)).catch(() => false);
+    await (open ? watchThread(request.userId, id, client) : unwatchThread(request.userId, id, client)).catch(() => false);
     if (!open) leftAskPlace(prisma, request.userId);
     return reply.code(204).send();
   });
