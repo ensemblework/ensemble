@@ -627,7 +627,9 @@ fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
     }
     match decision_for(app, url) {
         NavDecision::Allow => {
-            if !is_shell(url) && !navigation_is_trusted(app) {
+            // Only a server can be offline: a `blob:` download (every export on Linux) or `about:blank`
+            // has nothing to check, and a failed check would send the window to the offline page.
+            if matches!(url.scheme(), "http" | "https") && !is_shell(url) && !navigation_is_trusted(app) {
                 let app = app.clone();
                 let target = url.clone();
                 tauri::async_runtime::spawn(async move {
