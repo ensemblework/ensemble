@@ -15,6 +15,7 @@ import { inputFields, leftLabel, toolVerb } from "@/lib/needs-me";
 import { isComputerAsk } from "@/lib/node-asks";
 import { AskTimerLine } from "./ask-timer";
 import { ComputerAskCard } from "./computer-ask";
+import { useKeepFocus } from "./keep-focus";
 import { useAnswer, type Answer } from "./use-answer";
 
 const SOURCE: Record<string, { label: string; tone: "blue" | "purple" | "orange" | "gray" }> = {
@@ -468,10 +469,14 @@ const PAGE = 50;
 function PagedCards({ rows }: { rows: AgentDecisionRecord[] }) {
   const [shown, setShown] = useState(PAGE);
   const more = rows.length - shown;
+  const visible = rows.slice(0, shown);
+  const focus = useKeepFocus(visible.map((row) => row.id).join(" "));
   return (
-    <div className="space-y-3">
-      {rows.slice(0, shown).map((decision) => (
-        <DecisionCard key={decision.id} decision={decision} />
+    <div className="space-y-3" ref={focus.ref} onFocusCapture={focus.onFocusCapture}>
+      {visible.map((decision) => (
+        <div key={decision.id} data-focus-row tabIndex={-1} className="rounded-lg">
+          <DecisionCard decision={decision} />
+        </div>
       ))}
       {more > 0 ? (
         <button type="button" className="btn" onClick={() => setShown((count) => count + PAGE)}>

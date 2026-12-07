@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { AgentDecisionRecord, NodeApprovalCard } from "./api";
-import { answeredInPlace, cardUrl, choiceHint, computerAnswer, computerAskData, computerAskInfo, computerChoices, computerPlace, isComputerAsk, nodeCardWords, sessionCard } from "./node-asks";
+import { answeredInPlace, cardIdOf, cardUrl, choiceHint, computerAnswer, computerAskData, computerAskInfo, computerAskView, computerChoices, computerPlace, isComputerAsk, loginCommand, loginProvider, nodeCardWords, sessionCard } from "./node-asks";
 
 const ask = (detail: AgentDecisionRecord["detail"], origin: AgentDecisionRecord["origin"] = null): Pick<AgentDecisionRecord, "detail" | "origin"> => ({ detail, origin });
 
@@ -97,4 +97,37 @@ test("a run's sign-in or captures keep their own card; the server's link opens a
   assert.equal(cardUrl(card({ type: "tools" }, { url: "https://node.example.com/r/r1#m-m1" }), null), "https://node.example.com/r/r1#m-m1");
   assert.equal(cardUrl(card({ type: "tools" }), "https://node.example.com"), "https://node.example.com/r/r1#m-m1", "an older API: built from Node's address");
   assert.equal(cardUrl(card({ type: "tools" }), null), null);
+});
+
+test("a once-only question about the agent's own folder or address never reads as a lasting grant", () => {
+  const push = computerAskData(ask({ options: ["Allow once"], onceOnly: true, command: "Run: git push", nodeTool: { scope: "folder", label: "~/site", own: { kind: "write" } } } as AgentDecisionRecord["detail"]));
+  assert.deepEqual(computerChoices(push), [{ option: "Allow once", label: "Allow once" }]);
+  assert.equal(choiceHint("Allow once", push), "Only this call");
+  assert.equal(computerAskInfo(push), "This call sends something out of your computer, so it is allowed once at a time: Allow once covers just this call.");
+  const publish = computerAskData(ask({ options: ["Allow once"], nodeTool: { scope: "origin", label: "registry.npmjs.org", own: { kind: "origin" } } }));
+  assert.equal(choiceHint("Allow once", publish), "Only this call");
+  assert.doesNotMatch(computerAskInfo(publish) ?? "", /from now on/);
+  const task = computerAskData(ask({ options: ["Allow changes and commands", "Allow changes and commands for this task"], nodeTool: { scope: "folder", label: "~/site", planId: "plan-1", own: { kind: "write" } } }));
+  assert.equal(computerAskInfo(task), "Your agent's own tools, on your AI plan, want to change files or run commands here. Allow covers them in this folder from now on. Allow for this run covers this plan's work.");
+});
+
+test("a command's sign-in is titled in Node's words: the provider, and the command cut at 80 characters", () => {
+  const long = `az login --tenant ${"x".repeat(100)}`;
+  assert.equal(nodeCardWords({ type: "login", source: "cli", command: "az login\n--use-device-code", origin: "https://login.microsoftonline.com/common", computer: "Studio" }, "lead", "Launch").title, "az login on Studio needs you to sign in to Microsoft");
+  assert.equal(loginCommand({ source: "cli", command: long })!.length, 80);
+  assert.match(loginCommand({ source: "cli", command: long })!, /…$/);
+  assert.equal(loginCommand({ source: "cli", command: "" }), "a command");
+  assert.equal(loginCommand({ command: "az login" }), null, "a node's own browser sign-in");
+  assert.equal(loginProvider("https://github.com/login/device"), "GitHub");
+  assert.equal(loginProvider("https://sso.example.com"), "sso.example.com");
+});
+
+test("a computer question shows its chat card's latest command and every node that asked", () => {
+  const decision = { title: "@web wants to change files in app on Studio", detail: { command: "Run: npm install", nodeTool: { nodeSlug: "web" } }, origin: null } as Pick<AgentDecisionRecord, "title" | "detail" | "origin">;
+  assert.deepEqual(computerAskView(decision, null), { title: "@web wants to change files in app on Studio", call: "Run: npm install", handles: ["web"] }, "no card: the decision's own");
+  const card = { body: "@web and @qa want to change files in app on Studio", data: { call: "Run: npm test", askers: [{ nodeId: "n1", handle: "web", call: "Run: npm install" }, { nodeId: "n2", handle: "qa", call: "Run: npm test" }] } };
+  assert.deepEqual(computerAskView(decision, card), { title: "@web and @qa want to change files in app on Studio", call: "Run: npm test", handles: ["web", "qa"] });
+  assert.equal(cardIdOf("https://node.example.com/r/room-1#m-card_1"), "card_1");
+  assert.equal(cardIdOf("https://node.example.com/r/room-1"), null, "a run's card link names no card");
+  assert.equal(cardIdOf(null), null);
 });

@@ -1,11 +1,12 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import { AppWindow, Check, FolderOpen, Globe, Monitor, SquareTerminal, X, type LucideIcon } from "lucide-react";
 import { NodeLink } from "@/components/nodes/node-link";
 import { InfoTip } from "@/components/ui";
-import type { AgentDecisionRecord } from "@/lib/api";
+import { api, type AgentDecisionRecord } from "@/lib/api";
 import { relative } from "@/lib/format";
-import { choiceHint, computerAnswer, computerAskData, computerAskInfo, computerChoices, computerPlace } from "@/lib/node-asks";
+import { cardIdOf, choiceHint, computerAnswer, computerAskData, computerAskInfo, computerAskView, computerChoices, computerPlace } from "@/lib/node-asks";
 import { useAnswer } from "./use-answer";
 
 const PLACE: Record<NonNullable<ReturnType<typeof computerPlace>>, { icon: LucideIcon; name: string }> = {
@@ -21,11 +22,16 @@ const PLACE: Record<NonNullable<ReturnType<typeof computerPlace>>, { icon: Lucid
  * asks it: the node and its chat, what it tried and where, and the same answers in the same order (the lasting one
  * first for a folder or an address), or Don't allow. Here and in the chat it is one decision
  * (`POST /api/decisions/:id/decide`, the option as `reason`): the first answer counts and leaves both places.
+ * When other calls wait on the same question, the chat's card names every node that asked and the latest command;
+ * this card reads them from it (`GET /api/node/messages/:id`).
  */
 export function ComputerAskCard({ decision }: { decision: AgentDecisionRecord }) {
-  const data = computerAskData(decision);
   const node = decision.origin?.node ?? null;
-  const handle = node?.slug ?? decision.detail.nodeTool?.nodeSlug ?? "node";
+  const cardId = cardIdOf(node?.url);
+  const card = useQuery({ queryKey: ["node-message", cardId], queryFn: () => api.nodeMessage(cardId!), enabled: Boolean(cardId), retry: false, staleTime: 15_000, refetchInterval: 30_000 });
+  const view = computerAskView(decision, card.data?.message);
+  const data = { ...computerAskData(decision), call: view.call };
+  const who = view.handles.map((handle) => `@${handle}`);
   const choices = computerChoices(data);
   const place = computerPlace(data);
   const where = place ? PLACE[place] : null;
@@ -36,13 +42,13 @@ export function ComputerAskCard({ decision }: { decision: AgentDecisionRecord })
       <div className="flex items-start justify-between gap-3">
         <span className="min-w-0">
           <span className="block text-[12px] uppercase tracking-[0.04em] text-muted">
-            {node?.name ?? `@${handle}`}
+            {node?.name ?? who[0]}
             {node?.room ? ` · ${node.room}` : ""}
           </span>
-          <span className="block text-[15px] font-medium">{decision.title}</span>
+          <span className="block text-[15px] font-medium">{view.title}</span>
           <span className="mt-0.5 block text-[12px] text-muted">{relative(decision.requestedAt)}</span>
         </span>
-        <NodeLink className="btn shrink-0" url={node?.url}>
+        <NodeLink className="btn shrink-0" url={node?.url} label={`Open in chat: ${view.title}`}>
           Open in chat
         </NodeLink>
       </div>
@@ -82,7 +88,7 @@ export function ComputerAskCard({ decision }: { decision: AgentDecisionRecord })
         </button>
       </div>
       <p className="mt-2 flex items-center gap-1 text-[12px] text-muted">
-        @{handle} waits for your answer, then goes on by itself.
+        {who.length > 1 ? `${who.slice(0, -1).join(", ")} and ${who.at(-1)} wait for your answer, then go on by themselves.` : `${who[0]} waits for your answer, then goes on by itself.`}
         {info ? <InfoTip text={info} label="About this question" /> : null}
       </p>
     </div>

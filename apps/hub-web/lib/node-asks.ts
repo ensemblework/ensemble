@@ -120,13 +120,25 @@ function runReach(data: ComputerAskData | null | undefined): { covers: string; w
   return text(data?.plan?.id) ? { covers: "this plan's work", within: "for this plan's work" } : { covers: "its chat, for up to 30 days", within: "in its chat for up to 30 days" };
 }
 
-/** What a question's answers mean, for its ⓘ: the agent's own calls and an app on a screen; none for the node's computer tools. */
+/** An answer that covers this call only: "Once", "Allow once". */
+const onceAnswer = (option: string): boolean => /^(allow )?once$/i.test(option.trim());
+
+/**
+ * What a question's answers mean, for its ⓘ: the agent's own calls and an app on a screen; none for the node's
+ * computer tools. It names only the answers the question offers: a push, a publish or a call out of the computer
+ * is offered once only, never for good.
+ */
 export function computerAskInfo(data: ComputerAskData | null | undefined): string | null {
   const kind = computerAskKind(data);
-  const run = `Allow for this run covers ${runReach(data).covers}.`;
-  if (kind === "own_folder") return `Your agent's own tools, on your AI plan, want to change files or run commands here. Allow covers them in this folder from now on. ${run}`;
-  if (kind === "own_address") return `Your agent's own tools, on your AI plan, want to call this address. Allow covers it from now on. ${run}`;
-  if (kind === "own_call") return `A program that can change your system, or a tool Ensemble does not know, is never allowed for good. ${run}`;
+  const reach = `Allow for this run covers ${runReach(data).covers}.`;
+  const offered = computerOptions(data);
+  const onceOnly = offered.every(onceAnswer);
+  const run = offered.some((option) => /for this (run|task)$/i.test(option)) ? ` ${reach}` : "";
+  const lasting = offered.some((option) => !onceAnswer(option) && !/for this (run|task)$/i.test(option));
+  if ((kind === "own_folder" || kind === "own_address") && onceOnly) return "This call sends something out of your computer, so it is allowed once at a time: Allow once covers just this call.";
+  if (kind === "own_folder") return `Your agent's own tools, on your AI plan, want to change files or run commands here.${lasting ? " Allow covers them in this folder from now on." : ""}${run}`;
+  if (kind === "own_address") return `Your agent's own tools, on your AI plan, want to call this address.${lasting ? " Allow covers it from now on." : ""}${run}`;
+  if (kind === "own_call") return `A program that can change your system, or a tool Ensemble does not know, is never allowed for good.${run}`;
   if (kind === "own_unnamed") return "A call that names no file or folder is asked about each time.";
   if (kind === "own") return "Your agent's own tools, on your AI plan, want to make this call. Each answer allows just what it says.";
   if (kind === "app") return "Password managers, system settings, terminals, banking or wallet apps, and your own pointer and keyboard are asked about once per app for this piece of work, never for good.";
@@ -139,9 +151,10 @@ export function choiceHint(option: string, data: ComputerAskData | null | undefi
   const label = text(data?.label);
   const run = /for this run$/i.test(option);
   const reach = runReach(data);
+  // Once is this call only, whatever the question is about: never "from now on".
+  if (onceAnswer(option)) return "Only this call";
   if (kind === "own_folder") return `Changes and commands in ${label || "this folder"}, ${run ? reach.within : "from now on"}`;
   if (kind === "own_address") return `Calls to ${label || "this address"}, ${run ? reach.within : "from now on"}`;
-  if (/^(allow )?once$/i.test(option)) return "Only this call";
   if (run) return `Covers ${reach.covers}`;
   if (/mission/i.test(option)) return "Until this piece of work ends";
   if (/^always/i.test(option)) {
@@ -163,6 +176,43 @@ export function computerPlace(data: ComputerAskData | null | undefined): "folder
 }
 
 type CardData = NodeApprovalCard["data"];
+
+/** Sign-in sites by who runs them, for a command's sign-in: "login.microsoftonline.com" reads "Microsoft" (Ensemble Node's lib/login.ts). */
+const PROVIDERS: ReadonlyArray<[RegExp, string]> = [
+  [/(^|\.)(microsoftonline\.com|microsoft\.com|live\.com|windows\.net|microsoftonline\.us|azure\.com)$/, "Microsoft"],
+  [/(^|\.)github\.com$/, "GitHub"],
+  [/(^|\.)gitlab\.com$/, "GitLab"],
+  [/(^|\.)(google\.com|cloud\.google\.com)$/, "Google"],
+  [/(^|\.)(awsapps\.com|aws\.amazon\.com|signin\.aws|amazonaws\.com)$/, "AWS"],
+  [/(^|\.)wandb\.ai$/, "Weights & Biases"],
+  [/(^|\.)huggingface\.co$/, "Hugging Face"],
+  [/(^|\.)vercel\.com$/, "Vercel"],
+  [/(^|\.)netlify\.com$/, "Netlify"],
+  [/(^|\.)cloudflare(access)?\.com$/, "Cloudflare"],
+  [/(^|\.)heroku\.com$/, "Heroku"],
+  [/(^|\.)fly\.io$/, "Fly.io"],
+  [/(^|\.)supabase\.(com|io)$/, "Supabase"],
+  [/(^|\.)okta\.com$/, "Okta"],
+  [/(^|\.)auth0\.com$/, "Auth0"],
+  [/(^|\.)atlassian\.com$/, "Atlassian"],
+  [/(^|\.)salesforce\.com$/, "Salesforce"],
+  [/(^|\.)openai\.com$/, "OpenAI"],
+  [/(^|\.)anthropic\.com$/, "Anthropic"],
+];
+
+/** Who runs a sign-in site, as people say it ("Microsoft", "GitHub"); else its host. */
+export function loginProvider(origin: unknown): string {
+  const site = siteName(origin);
+  const host = site.replace(/:\d+$/, "").toLowerCase();
+  return PROVIDERS.find(([pattern]) => pattern.test(host))?.[1] ?? site;
+}
+
+/** A command's sign-in (`source: "cli"`): the command as it was run, on one line, cut at 80 characters. Null for a node's own browser. */
+export function loginCommand(data: Pick<CardData, "source" | "command">): string | null {
+  if (text(data.source) !== "cli") return null;
+  const command = text(data.command).split("\n")[0]!.trim();
+  return command ? (command.length > 80 ? `${command.slice(0, 79)}…` : command) : "a command";
+}
 
 /** A sign-in site's host: "https://github.com/login" reads "github.com". */
 function siteName(origin: unknown): string {
@@ -208,8 +258,8 @@ export function nodeCardWords(data: CardData, handle: string, roomTitle: string)
       return { title: `@${handle} needs a secret: ${text(data.name, "a value")}`, approve: "Save", discard: "Decline" };
     case "login": {
       const site = siteName(data.origin);
-      const command = data.source === "cli" ? text(data.command, "a command").split("\n")[0]! : null;
-      if (command) return { title: `${command}${on(data.computer)} needs you to sign in to ${site}`, approve: "Sign in here", discard: "Not now" };
+      const command = loginCommand(data);
+      if (command) return { title: `${command}${on(data.computer)} needs you to sign in to ${loginProvider(data.origin)}`, approve: "Sign in here", discard: "Not now" };
       return data.purpose === "human_check"
         ? { title: `@${handle} needs you to pass a human check on ${site}`, approve: "Open it here", discard: "Not now" }
         : { title: `@${handle} needs you to sign in to ${site}`, approve: "Sign in here", discard: "Not now" };
@@ -247,6 +297,29 @@ export function answeredInPlace(data: CardData): boolean {
 /** A card a node's run raised for its agent (a sign-in, captures to check): answered here as the session's own request. */
 export function sessionCard(card: Pick<NodeApprovalCard, "data">): boolean {
   return (card.data.type === "login" || card.data.type === "media_preview") && Boolean(text(card.data.jobId));
+}
+
+/** The chat card a link opens (`…/r/<room>#m-<card>`), by id. */
+export function cardIdOf(url: string | null | undefined): string | null {
+  return /#m-([A-Za-z0-9_-]+)$/.exec(url ?? "")?.[1] ?? null;
+}
+
+/** A computer question's card in the chat, as `GET /api/node/messages/:id` returns it. */
+export type ComputerCardMessage = { body?: string | null; data?: { call?: unknown; askers?: unknown } | null };
+
+/**
+ * What a computer question shows, as its card in the chat does: when other calls wait on the same question (a crew
+ * plan's folder), the card names every node that asked ("@a and @b want to …") and the latest command; the decision
+ * keeps the first. Without the card, the decision's own title and command.
+ */
+export function computerAskView(decision: Pick<AgentDecisionRecord, "title" | "detail" | "origin">, card: ComputerCardMessage | null | undefined): { title: string; call: string | null; handles: string[] } {
+  const askers = Array.isArray(card?.data?.askers) ? (card.data.askers as Array<{ handle?: unknown }>).map((row) => text(row?.handle).replace(/^@/, "")).filter(Boolean) : [];
+  const handle = decision.origin?.node?.slug ?? decision.detail.nodeTool?.nodeSlug ?? "node";
+  return {
+    title: text(card?.body) || decision.title,
+    call: text(card?.data?.call) || decision.detail.command || null,
+    handles: askers.length ? askers : [handle],
+  };
 }
 
 /** Where a card opens in its Node chat: the server's link, else the card in its room on Node's site. */

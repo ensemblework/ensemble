@@ -56,7 +56,17 @@ const nodeCard = (id: string, data: NodeApprovalCard["data"], over: Partial<Node
   ...over,
 });
 
-type Fakes = { decisions: AgentDecisionRecord[]; cards: NodeApprovalCard[]; decide?: (id: string) => Promise<unknown>; settle?: (id: string) => Promise<unknown> };
+type ChatMessage = { id: string; roomId: string; body: string; data: Record<string, unknown> };
+type Fakes = {
+  decisions: AgentDecisionRecord[];
+  cards: NodeApprovalCard[];
+  decide?: (id: string) => Promise<unknown>;
+  settle?: (id: string) => Promise<unknown>;
+  /** Node messages by id (a computer question's chat card); any other is not available. */
+  messages?: Record<string, ChatMessage>;
+  secretTarget?: () => Promise<unknown>;
+  saveSecret?: () => Promise<unknown>;
+};
 
 /** The Needs me page over a fake API, with Ensemble Node's tab offered; records every answer sent. */
 async function page(fakes: Fakes) {
@@ -64,7 +74,7 @@ async function page(fakes: Fakes) {
   document.body.append(host);
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
-  const old = { waitingTasks: api.waitingTasks, decisions: api.decisions, nodeApprovals: api.nodeApprovals, decideAgent: api.decideAgent, settleNodeApproval: api.settleNodeApproval, shell: api.shell, nodeShelf: api.nodeShelf, decidedForYou: api.decidedForYou, nodeLoginTarget: api.nodeLoginTarget, nodeSecretTarget: api.nodeSecretTarget };
+  const old = { waitingTasks: api.waitingTasks, decisions: api.decisions, nodeApprovals: api.nodeApprovals, decideAgent: api.decideAgent, settleNodeApproval: api.settleNodeApproval, shell: api.shell, nodeShelf: api.nodeShelf, decidedForYou: api.decidedForYou, nodeLoginTarget: api.nodeLoginTarget, nodeSecretTarget: api.nodeSecretTarget, nodeMessage: api.nodeMessage, saveNodeSecret: api.saveNodeSecret };
   const sent: string[] = [];
   let decisions = fakes.decisions;
   let cards = fakes.cards;
@@ -73,8 +83,17 @@ async function page(fakes: Fakes) {
   api.nodeLoginTarget = async () => {
     throw new ApiError("No computer here.", 404);
   };
-  // Where a secret goes is still being read: the form shows, its Save waits.
-  api.nodeSecretTarget = () => new Promise<never>(() => {});
+  // Where a secret goes is still being read unless a test says: the form shows, its Save waits.
+  api.nodeSecretTarget = (() => (fakes.secretTarget ?? (() => new Promise<never>(() => {})))()) as typeof api.nodeSecretTarget;
+  api.saveNodeSecret = (async (id: string) => {
+    sent.push(`secret ${id}`);
+    return (fakes.saveSecret ?? (async () => ({})))();
+  }) as typeof api.saveNodeSecret;
+  api.nodeMessage = async (id: string) => {
+    const message = fakes.messages?.[id];
+    if (!message) throw new ApiError("That message is not available.", 404);
+    return { message };
+  };
   api.decisions = async () => ({ decisions });
   api.nodeApprovals = async () => ({ approvals: cards, nodeUrl: NODE });
   api.shell = (async () => ({ user: { id: "u1" }, space: null })) as unknown as typeof api.shell;
@@ -181,6 +200,10 @@ test("a node's two-answer card is answered here with its own words; any other ca
     assert.ok(button(postCard!, /^\s*Post$/) && button(postCard!, /Discard/), "a post: Post or Discard");
     assert.match(postCard!.textContent ?? "", /Shipped the pricing page/, "the draft it would post");
     assert.match(toolsCard!.querySelector('[data-testid="held-calls"]')?.textContent ?? "", /Create tasksCreate 2 tasks in Launch/);
+    const names = [...nodes.querySelectorAll("a")].filter((row) => /Open in chat/.test(row.textContent ?? "")).map((row) => row.getAttribute("aria-label") ?? "");
+    assert.equal(names.length, 5);
+    assert.equal(new Set(names).size, names.length, "each Open in chat link is named apart");
+    assert.ok(names.every((name) => name.startsWith("Open in chat: ")), names.join(" | "));
     assert.equal(nodes.querySelectorAll('[data-testid="node-card-chat"]').length, 1, "the command as administrator; the secret has its own form");
     for (const chat of nodes.querySelectorAll<HTMLElement>('[data-testid="node-card-chat"]')) {
       assert.equal(button(chat, /Approve|Discard|Save|Run as administrator/), undefined, "answered in its chat only");
@@ -216,6 +239,96 @@ test("a listed secret card is answered here with the sealed secret form, or decl
     await view.settle();
     assert.deepEqual(view.sent, ["settle c-secret discard"]);
     assert.equal(view.host.querySelector('[data-testid="node-card-secret"]'), null);
+  } finally {
+    await view.done();
+  }
+});
+
+test("a secret its computer is saving says so, with nothing to answer; Decline waits while this page sends one", async () => {
+  const saving = nodeCard("c-saving", { type: "secret", name: "OPENAI_API_KEY", computer: "Studio", status: "saving" }, { body: "For the eval run" });
+  const view = await page({ decisions: [], cards: [saving] });
+  try {
+    const card = view.host.querySelector<HTMLElement>('[data-testid="node-card-secret"]')!;
+    assert.equal(card.querySelector('[data-testid="secret-saving"]')?.textContent, "Saving on Studio…");
+    assert.equal(card.querySelector("input"), null, "no empty form");
+    assert.equal(button(card, /Decline/), undefined, "no Decline");
+  } finally {
+    await view.done();
+  }
+  let finish: (value: unknown) => void = () => {};
+  const target = { id: "c-secret", name: "STRIPE_TEST_KEY", status: "pending", computer: { id: "dev-1", name: "Studio", online: true }, route: { mode: "tls" }, ttlMs: 60_000, allow: [] };
+  const sending = await page({ decisions: [], cards: [nodeCard("c-secret", { type: "secret", name: "STRIPE_TEST_KEY", computer: "Studio" })], secretTarget: async () => target, saveSecret: () => new Promise((resolve) => { finish = resolve; }) });
+  try {
+    const card = sending.host.querySelector<HTMLElement>('[data-testid="node-card-secret"]')!;
+    const input = card.querySelector<HTMLInputElement>('input[aria-label="Value for STRIPE_TEST_KEY"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "sk_test_123");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert.equal(button(card, /Decline/)?.disabled, false);
+    await act(async () => button(card, /Save to Studio/)!.click());
+    await sending.settle();
+    assert.deepEqual(sending.sent, ["secret c-secret"]);
+    assert.equal(button(card, /Decline/)?.disabled, true, "not while the value is on its way");
+    await act(async () => { finish({}); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    assert.equal(input.value, "", "not kept in the page");
+  } finally {
+    await sending.done();
+  }
+});
+
+test("a computer question shows its chat card's latest command and every node that asked", async () => {
+  const card = { id: "card-1", roomId: "room-1", body: "@web and @qa want to run commands in live-test on Studio", data: { type: "computer", status: "pending", call: "Run: npm run e2e", askers: [{ nodeId: "n1", handle: "web", call: "Run: npm test" }, { nodeId: "n2", handle: "qa", call: "Run: npm run e2e" }] } };
+  const view = await page({ decisions: [computerAsk()], cards: [], messages: { "card-1": card } });
+  try {
+    const ask = view.host.querySelector<HTMLElement>('[data-testid="computer-ask"]')!;
+    assert.match(ask.textContent ?? "", /@web and @qa want to run commands in live-test on Studio/);
+    assert.equal(ask.querySelector('pre[aria-label="What it tried"]')?.textContent, "Run: npm run e2e", "the latest command");
+    assert.match(ask.textContent ?? "", /@web and @qa wait for your answer, then go on by themselves\./);
+  } finally {
+    await view.done();
+  }
+});
+
+test("a card no longer waiting (409) says the server's reason; one whose action failed comes back with a notice", async () => {
+  const left = nodeCard("c-ask", { type: "disclosure", mode: "answer", asker: { name: "Ben" } }, { body: "Ben asked about the launch date." });
+  const gone = await page({ decisions: [], cards: [left], settle: async () => { throw new ApiError("They have left the room, so there is nothing to answer.", 409); } });
+  try {
+    gone.next({ cards: [] });
+    await act(async () => button(gone.host, /^\s*Answer$/)!.click());
+    await gone.settle();
+    assert.ok([...gone.host.querySelectorAll("[role=status]")].some((row) => /They have left the room, so there is nothing to answer\./.test(row.textContent ?? "")));
+    assert.doesNotMatch(gone.host.textContent ?? "", /answered elsewhere/);
+  } finally {
+    await gone.done();
+  }
+  const proposal = nodeCard("c-node", { type: "node_proposal" }, { body: "A node that watches the docs site." });
+  const failed = await page({ decisions: [], cards: [proposal], settle: async () => ({ message: { id: "c-node", body: proposal.body, data: { type: "node_proposal", status: "pending", error: "A node named docs already exists." } } }) });
+  try {
+    failed.next({ cards: [{ ...proposal, data: { ...proposal.data, error: "A node named docs already exists." } }] });
+    await act(async () => button(failed.host, /Make it/)!.click());
+    await failed.settle();
+    const notice = [...failed.host.querySelectorAll<HTMLElement>("[role=status]")].find((row) => /did not go through/.test(row.textContent ?? ""));
+    assert.equal(notice?.textContent?.includes("That did not go through: A node named docs already exists."), true);
+    assert.match(failed.host.querySelector('[data-testid="node-card"]')?.textContent ?? "", /A node named docs already exists\./, "back, with its error");
+  } finally {
+    await failed.done();
+  }
+});
+
+test("after an answer, focus moves to the card that takes its place, not the page", async () => {
+  const first = nodeCard("c-post", { type: "post" }, { body: "First draft", createdAt: minutesAgo(5) });
+  const second = nodeCard("c-crew", { type: "crew_add", nodeSlug: "qa" }, { createdAt: minutesAgo(2) });
+  const view = await page({ decisions: [], cards: [first, second] });
+  try {
+    const post = button(view.host.querySelector<HTMLElement>('[data-testid="node-card"]')!, /^\s*Post$/)!;
+    post.focus();
+    view.next({ cards: [second] });
+    await act(async () => post.click());
+    await view.settle();
+    const active = document.activeElement as HTMLElement | null;
+    assert.ok(active?.hasAttribute("data-focus-row"), `focus on ${active?.tagName}`);
+    assert.match(active?.textContent ?? "", /@lead wants to add @qa to this crew/);
   } finally {
     await view.done();
   }

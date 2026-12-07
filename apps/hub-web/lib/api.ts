@@ -527,7 +527,8 @@ export type StandalonePageRecord = {
 /**
  * The session a Needs me request comes from (hub-api `node/needs-me.ts`): its agent, folder and computer,
  * its task, and the Ensemble Node node that follows it, if one does (with where its run card is on Node).
- * A node's own question about the computer has the node (`url` opens its card) and the computer only.
+ * A node's own question about the computer has the node (`url` opens its card), the computer and, about a
+ * folder, that folder.
  */
 export type SessionOrigin = {
   agent: string | null;
@@ -2062,7 +2063,10 @@ export const api = bindClient({
   nodeTaskWork: (taskId: string) => get<{ work: NodeTaskWork | null }>(`/api/node/tasks/${encodeURIComponent(taskId)}/work`),
   /** Ensemble Node's approval cards: the same Needs me as on Node (hosted Ensemble only). */
   nodeApprovals: () => get<{ approvals: NodeApprovalCard[]; nodeUrl: string | null }>("/api/node/approvals"),
-  settleNodeApproval: (id: string, decision: "approve" | "discard") => post(`/api/node/approvals/${id}`, { decision }),
+  /** The card afterwards: back at `pending` with its `error` when what it asked for failed. */
+  settleNodeApproval: (id: string, decision: "approve" | "discard") => post<{ message: Pick<NodeApprovalCard, "id" | "body" | "data"> }>(`/api/node/approvals/${id}`, { decision }),
+  /** One Node message the person may see (a computer question's card: its latest call and every node that asked). */
+  nodeMessage: (id: string) => get<{ message: { id: string; roomId: string; body: string; data: Record<string, unknown> } }>(`/api/node/messages/${encodeURIComponent(id)}`),
   /** Where a node's secret request goes: the computer and its key, for a box sealed in this browser (docs/35 §8.7). */
   nodeSecretTarget: (id: string) => get<SecretTarget>(`/api/node/secrets/${id}`),
   /** The answer to a node's secret request: sealed for the computer (or, for an older one, the value over HTTPS); never stored by Ensemble on the web. */

@@ -73,27 +73,27 @@ export function useOpenInOwnSpace(): (destination: NodeDestination, event: Mouse
   };
 }
 
-/** A link into Node, by `nodeDestination`; `onOpen` runs as it opens (a panel closing). */
-export function NodeLink({ url, className, iconSize = 13, onOpen, children }: { url: string | null | undefined; className?: string; iconSize?: number; onOpen?: () => void; children: ReactNode }) {
+/** A link into Node, by `nodeDestination`; `onOpen` runs as it opens (a panel closing); `label` names it apart from links with the same words. */
+export function NodeLink({ url, className, iconSize = 13, onOpen, label, children }: { url: string | null | undefined; className?: string; iconSize?: number; onOpen?: () => void; label?: string; children: ReactNode }) {
   const destination = useNodeDestination()(url);
   const ownSpace = useOpenInOwnSpace();
   if (!destination) return null;
   if (destination.mode === "site") {
     return (
-      <a className={className} href={destination.href} target="_blank" rel="noreferrer" onClick={onOpen}>
+      <a className={className} href={destination.href} target="_blank" rel="noreferrer" onClick={onOpen} aria-label={label}>
         {children} <ArrowUpRight size={iconSize} aria-hidden />
       </a>
     );
   }
   if (destination.mode === "own-space") {
     return (
-      <a className={className} href={destination.href} onClick={(event) => { onOpen?.(); ownSpace(destination, event); }}>
+      <a className={className} href={destination.href} aria-label={label} onClick={(event) => { onOpen?.(); ownSpace(destination, event); }}>
         {children}
       </a>
     );
   }
   return (
-    <Link className={className} href={destination.href} onClick={onOpen}>
+    <Link className={className} href={destination.href} onClick={onOpen} aria-label={label}>
       {children}
     </Link>
   );

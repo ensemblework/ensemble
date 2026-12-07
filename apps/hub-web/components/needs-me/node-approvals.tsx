@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, KeyRound, LogIn, Monitor, X } from "lucide-react";
 import { NodeLink } from "@/components/nodes/node-link";
 import { useToast } from "@/components/toast";
@@ -12,6 +12,7 @@ import { answeredInPlace, cardUrl, nodeCardWords, sessionCard } from "@/lib/node
 import { relative } from "@/lib/format";
 import { ComputerAskCard } from "./computer-ask";
 import { SessionLine } from "./editor-decisions";
+import { useKeepFocus } from "./keep-focus";
 
 /** What a run's card wants, as its first line says it after the agent that asks. */
 function wants(card: NodeApprovalCard): string {
@@ -30,12 +31,13 @@ const asker = (card: NodeApprovalCard): string => card.origin?.agent ?? "The age
  * not kept in this page after sending. A computer too old for a key gets it over HTTPS, and the card
  * says so.
  */
-function SecretForm({ card, onDone }: { card: NodeApprovalCard; onDone: () => void }) {
+function SecretForm({ card, onDone, onBusy }: { card: NodeApprovalCard; onDone: () => void; onBusy?: (busy: boolean) => void }) {
   const toast = useToast();
   const [value, setValue] = useState("");
   const [allowText, setAllowText] = useState((card.data.allow ?? []).join(", "));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => onBusy?.(busy), [busy, onBusy]);
   const name = card.data.name ?? "SECRET";
   const target = useQuery({ queryKey: ["node-secret", card.id], queryFn: () => api.nodeSecretTarget(card.id), retry: false, staleTime: 30_000 });
   const fingerprint = useQuery({ queryKey: ["node-secret-key", card.id, target.data?.route.mode === "sealed" ? target.data.route.sealKey.kid : null], queryFn: () => targetFingerprint(target.data!), enabled: Boolean(target.data) });
@@ -72,7 +74,7 @@ function SecretForm({ card, onDone }: { card: NodeApprovalCard; onDone: () => vo
       <div className="text-[12px] text-muted" data-secret-route={target.data?.route.mode ?? "loading"}>
         {target.data ? routeText(target.data, fingerprint.data ?? null) : target.error ? (target.error as Error).message : "Checking how this goes to the computer…"} {keptText(name, computer, allow)} The node and its models never see it.
       </div>
-      {error ? <div className="text-[12px] text-danger">{error}</div> : null}
+      {error ? <div className="text-[12px] text-danger" role="alert">{error}</div> : null}
       <button type="submit" className="btn-primary" disabled={!value || busy || !target.data || blocked}>
         <Check size={13} /> Save to {computer}
       </button>
@@ -222,12 +224,20 @@ export function useNodeApprovals() {
 
 type ApprovalList = { approvals: NodeApprovalCard[]; nodeUrl: string | null };
 
-/** Settles a card with one of its two answers. It leaves at once; answered elsewhere first (409), it stays gone and the list is read again. */
+/**
+ * Settles a card with one of its two answers. It leaves at once. Refused because it is no longer waiting (409: answered
+ * elsewhere, or its asker left), it stays gone with the server's reason, and the list is read again. What it asked for
+ * failed: the card comes back waiting, with its error, and a notice says so.
+ */
 function useSettle(card: NodeApprovalCard) {
   const client = useQueryClient();
   const toast = useToast();
   return useMutation({
     mutationFn: (decision: "approve" | "discard") => api.settleNodeApproval(card.id, decision),
+    onSuccess: (result) => {
+      const data = result?.message?.data;
+      if (data?.status === "pending") toast(data.error ? `That did not go through: ${data.error}` : "That did not go through. The card is back.", { tone: "error" });
+    },
     onMutate: async () => {
       await client.cancelQueries({ queryKey: ["node-approvals"] });
       const previous = client.getQueryData<ApprovalList>(["node-approvals"]);
@@ -235,7 +245,7 @@ function useSettle(card: NodeApprovalCard) {
       return { previous };
     },
     onError: (error, _decision, context) => {
-      if (error instanceof ApiError && error.status === 409) return toast("This was already answered elsewhere.");
+      if (error instanceof ApiError && error.status === 409) return toast(error.message || "This was already answered elsewhere.");
       if (context?.previous) client.setQueryData(["node-approvals"], context.previous);
       toast((error as Error).message, { tone: "error" });
     },
@@ -269,7 +279,7 @@ function SessionCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: strin
             <span className="mt-0.5 block text-[12px] text-muted">{relative(card.createdAt)}</span>
           </span>
           {open ? (
-            <NodeLink className="btn shrink-0" url={open}>
+            <NodeLink className="btn shrink-0" url={open} label={`Open in Node: ${asker(card)} ${wants(card)}`}>
               Open in Node
             </NodeLink>
           ) : null}
@@ -339,8 +349,12 @@ function OwnCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: string | 
   const handle = card.node?.slug ?? "node";
   const words = nodeCardWords(card.data, handle, card.room?.title ?? "this chat");
   const secret = card.data.type === "secret";
+  // Saved from the chat or a phone, its computer is saving it: nothing to answer until it is saved or offered again.
+  const saving = secret && card.data.status === "saving";
+  const [sending, setSending] = useState(false);
   const inPlace = answeredInPlace(card.data);
   const open = cardUrl(card, nodeUrl);
+  const label = `Open in chat: ${words.title}`;
   return (
     <div className="review-card items-start" data-testid={secret ? "node-card-secret" : inPlace ? "node-card" : "node-card-chat"} data-motion-slot="needs.waiting" data-state="waiting">
       <div className="flex items-start justify-between gap-3">
@@ -353,24 +367,29 @@ function OwnCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: string | 
           <span className="mt-0.5 block text-[12px] text-muted">{relative(card.createdAt)}</span>
         </span>
         {inPlace || secret ? (
-          <NodeLink className="btn shrink-0" url={open}>
+          <NodeLink className="btn shrink-0" url={open} label={label}>
             Open in chat
           </NodeLink>
         ) : null}
       </div>
       <CardBody card={card} />
       {card.data.error ? <div className="mt-2 text-[12px] text-danger">{card.data.error}</div> : null}
-      {secret ? (
+      {saving ? (
+        <div className="mt-3 text-[12px] text-muted" role="status" data-testid="secret-saving">
+          Saving on {card.data.computer ?? "your computer"}…
+        </div>
+      ) : secret ? (
         <>
           <SecretForm
             card={card}
+            onBusy={setSending}
             onDone={() => {
               void client.invalidateQueries({ queryKey: ["node-approvals"] });
               void client.invalidateQueries({ queryKey: ["shell"] });
             }}
           />
           <div className="mt-2 flex items-center gap-2">
-            <button type="button" className="btn-ghost" onClick={() => settle.mutate("discard")} disabled={settle.isPending}>
+            <button type="button" className="btn-ghost" onClick={() => settle.mutate("discard")} disabled={settle.isPending || sending}>
               <X size={13} aria-hidden /> {words.discard}
             </button>
           </div>
@@ -386,7 +405,7 @@ function OwnCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: string | 
         </div>
       ) : (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <NodeLink className="btn-primary" url={open}>
+          <NodeLink className="btn-primary" url={open} label={label}>
             Open in chat
           </NodeLink>
           <span className="text-[12px] text-muted">Answer it in its chat.</span>
@@ -409,10 +428,13 @@ export function NodeRequests({ asks = [], cards, nodeUrl }: { asks?: AgentDecisi
     ...asks.map((decision) => ({ key: `ask:${decision.id}`, at: Date.parse(decision.requestedAt), view: <ComputerAskCard decision={decision} /> })),
     ...cards.map((card) => ({ key: `card:${card.id}`, at: Date.parse(card.createdAt), view: <NodeCard card={card} nodeUrl={nodeUrl} /> })),
   ].sort((a, b) => (a.at || 0) - (b.at || 0));
+  const focus = useKeepFocus(rows.map((row) => row.key).join(" "));
   return (
-    <div className="space-y-3">
+    <div className="space-y-3" ref={focus.ref} onFocusCapture={focus.onFocusCapture}>
       {rows.map((row) => (
-        <div key={row.key}>{row.view}</div>
+        <div key={row.key} data-focus-row tabIndex={-1} className="rounded-[11px]">
+          {row.view}
+        </div>
       ))}
     </div>
   );
