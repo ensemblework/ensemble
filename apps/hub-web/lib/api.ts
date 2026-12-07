@@ -1,3 +1,4 @@
+import { windowClient } from "./window-client";
 import { browserTimeZone } from "./time-zones";
 import type { SecretAnswer, SecretTarget } from "./node-secret";
 import type { McpOAuthConnections, McpOAuthConsent, McpOAuthDecision, SkillKind, SkillSource, SkillUpstream, ToolCatalog } from "@ensemble/shared-types";
@@ -527,6 +528,8 @@ export type StandalonePageRecord = {
 /**
  * The session a Needs me request comes from (hub-api `node/needs-me.ts`): its agent, folder and computer,
  * its task, and the Ensemble Node node that follows it, if one does (with where its run card is on Node).
+ * A node's own question about the computer has the node (`url` opens its card), the computer and, about a
+ * folder, that folder.
  */
 export type SessionOrigin = {
   agent: string | null;
@@ -539,22 +542,54 @@ export type SessionOrigin = {
   lead?: { id: string; title: string } | null;
 };
 
-/** A card one of the person's Ensemble Node runs raised for its agent: a sign-in, captures to check (GET /api/node/approvals). */
+/**
+ * A card waiting for the person in one of their Ensemble Node chats (GET /api/node/approvals): a node's own request
+ * (held writes, a draft, work on the computer, a new node or crew, a plan's decision, a secret, a command as
+ * administrator…) or one its run raised for its agent (a sign-in, captures to check). Owner only.
+ */
 export type NodeApprovalCard = {
   id: string;
   roomId: string;
   body: string;
   createdAt: string;
+  /** Opens the card in its Node chat. */
+  url?: string | null;
   data: {
-    type?: "tools" | "post" | "session" | "secret" | "login" | "node_proposal" | "disclosure" | "peer_request" | "media_preview";
-    /** Session cards: start, send, or hand_over (hand a session to another node). */
+    type?: "tools" | "post" | "session" | "secret" | "login" | "sudo" | "node_proposal" | "crew_add" | "plan_decision" | "disclosure" | "peer_request" | "media_preview" | (string & {});
+    /** Session cards: start, send, hand_over (hand a session to another node) or delete; proposals: crew. */
     action?: string;
+    /** Hand-over cards: the node it goes to (`to`). */
+    input?: { to?: string | null } | null;
+    /** A post's result its work delivers to the room, or the disclosure or peer request it answers. */
+    result?: unknown;
+    disclosure?: unknown;
+    peerRequest?: unknown;
+    /** Disclosure cards: `answer` (the node drafted an answer) or sharing. */
+    mode?: string;
+    asker?: { name?: string | null } | null;
+    /** Peer requests: who asks, and for what (`review` or work). */
+    from?: { name?: string | null } | null;
+    kind?: string;
+    /** A plan's decision: its two answers' own words. */
+    approveLabel?: string | null;
+    discardLabel?: string | null;
+    /** Crew cards: the node to add and the crew. */
+    nodeSlug?: string | null;
+    nodeName?: string | null;
+    crewTitle?: string | null;
+    /** Administrator commands: the computer. */
+    deviceName?: string | null;
+    /** A command's sign-in (`source: "cli"`) and its command. */
+    source?: string;
+    command?: string;
     status?: string;
     error?: string | null;
     name?: string;
     computer?: string | null;
     /** Secret cards: the destinations the secret may be sent to (secret_http). */
     allow?: string[];
+    /** Secret cards being saved (`status: "saving"`): since when. Listed here only once that save is stuck. */
+    savingAt?: string | null;
     /** Held captures: the files waiting for a check (previewed in Node). */
     evidence?: Array<{ id: string; name: string }>;
     /** A request to someone in a room, drafted by the node for the person to send (`type: "post"`). */
@@ -1759,6 +1794,19 @@ export type AgentDecisionRecord = {
     header?: string | null;
     /** A field of an agent's form: nobody answering cancels the form (hub-api workspace/ask-timers.ts). */
     form?: boolean;
+    /** A node's question about its owner's computer (tool name `Computer tools`, hub-api node/device-tool-decisions.ts). */
+    nodeTool?: {
+      nodeSlug?: string;
+      roomId?: string;
+      planId?: string | null;
+      deviceName?: string;
+      capability?: string;
+      label?: string;
+      scope?: "folder" | "origin" | "app";
+      screen?: "agent" | "owner";
+      /** About one of the agent's own calls on the owner's AI plan, and what an answer covers. */
+      own?: { what?: string; kind?: string | null } | null;
+    };
   };
   sessionId: string | null;
   cwd: string | null;
@@ -2018,7 +2066,10 @@ export const api = bindClient({
   nodeTaskWork: (taskId: string) => get<{ work: NodeTaskWork | null }>(`/api/node/tasks/${encodeURIComponent(taskId)}/work`),
   /** Ensemble Node's approval cards: the same Needs me as on Node (hosted Ensemble only). */
   nodeApprovals: () => get<{ approvals: NodeApprovalCard[]; nodeUrl: string | null }>("/api/node/approvals"),
-  settleNodeApproval: (id: string, decision: "approve" | "discard") => post(`/api/node/approvals/${id}`, { decision }),
+  /** The card afterwards: back at `pending` with its `error` when what it asked for failed. */
+  settleNodeApproval: (id: string, decision: "approve" | "discard") => post<{ message: Pick<NodeApprovalCard, "id" | "body" | "data"> }>(`/api/node/approvals/${id}`, { decision }),
+  /** One Node message the person may see (a computer question's card: its latest call and every node that asked). */
+  nodeMessage: (id: string) => get<{ message: { id: string; roomId: string; body: string; data: Record<string, unknown> } }>(`/api/node/messages/${encodeURIComponent(id)}`),
   /** Where a node's secret request goes: the computer and its key, for a box sealed in this browser (docs/35 §8.7). */
   nodeSecretTarget: (id: string) => get<SecretTarget>(`/api/node/secrets/${id}`),
   /** The answer to a node's secret request: sealed for the computer (or, for an older one, the value over HTTPS); never stored by Ensemble on the web. */
@@ -2203,8 +2254,11 @@ export const api = bindClient({
     }>(`/api/agent/threads/${id}`),
   /** Stops a lead thread's roles at work (its children), not the lead: the team strip's "Stop team". */
   stopCodeTeam: (id: string) => post<{ stopped: number }>(`/api/agent/threads/${id}/team/stop`),
-  /** The thread is open on screen (`open`) or closed: what its agent asks while it is open waits in it first, then goes to Needs me. */
-  watchCodeThread: (id: string, open = true) => post<void>(`/api/agent/threads/${id}/watch`, { open }),
+  /**
+   * The thread is open on screen (`open`) or closed: what its agent asks while it is open waits in it first, then goes to
+   * Needs me. `client` is this window's id (lib/window-client.ts): closing it here leaves another window's mark alone.
+   */
+  watchCodeThread: (id: string, open = true) => post<void>(`/api/agent/threads/${id}/watch`, { open, client: windowClient() }),
   /**
    * One browser tab of Code is in front of the person, or no longer, by its own `tab` id: a thread's finished turn notifies
    * only while no tab is; on the Agents tab (`surface: "agents"`) a thread's ask also waits in the thread first.

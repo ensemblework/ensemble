@@ -6,12 +6,13 @@ import { AgentIcon } from "@/components/agent-icon";
 import { useSpaceAccess } from "@/lib/access";
 import { DecidedForYou } from "@/components/needs-me/decided-for-you";
 import { EditorDecisions, usePendingDecisions } from "@/components/needs-me/editor-decisions";
-import { NodeApprovals, useNodeApprovals } from "@/components/needs-me/node-approvals";
+import { NodeRequests, useNodeApprovals } from "@/components/needs-me/node-approvals";
 import { usePeek } from "@/components/shell/peek";
 import { useToast } from "@/components/toast";
 import { PageToolbar, SkeletonRows } from "@/components/ui";
 import { api, ApiError, type TaskRecord } from "@/lib/api";
 import { relative } from "@/lib/format";
+import { isComputerAsk } from "@/lib/node-asks";
 import { useWarmEditors, warmTask } from "@/lib/warm";
 
 function WaitingTask({ task }: { task: TaskRecord }) {
@@ -54,7 +55,7 @@ function WaitingTask({ task }: { task: TaskRecord }) {
 export default function NeedsMePage() {
   const tasks = useQuery({ queryKey: ["tasks", "needs-me"], queryFn: api.waitingTasks, refetchInterval: 30_000 });
   const decisions = usePendingDecisions();
-  // Cards Ensemble Node's runs raise for their agents; where there is no Node (Ensemble on a computer) the list is empty.
+  // What Ensemble Node's chats wait on you for, once it is here; where there is no Node (Ensemble on a computer) the list is empty.
   const nodes = useNodeApprovals();
   const nodeCards = nodes.data?.approvals ?? [];
   // No Ensemble Node here (403, 404): nothing to list. Any other failure is a failure, not an empty list.
@@ -62,6 +63,9 @@ export default function NeedsMePage() {
   useWarmEditors("peek");
   const blocked = [...(tasks.data?.tasks ?? [])].sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt));
   const requests = decisions.decisions;
+  // A node's questions about the computer are listed with its cards, not with the agents' requests.
+  const nodeAsks = requests.filter(isComputerAsk);
+  const nodeCount = nodeAsks.length + nodeCards.length;
   const ready = tasks.isSuccess && decisions.isSuccess && !nodes.isPending;
   const failed = tasks.isError || decisions.isError || nodesFailed;
   const clear = ready && !failed && !blocked.length && !requests.length && !nodeCards.length;
@@ -69,8 +73,8 @@ export default function NeedsMePage() {
     <PageToolbar title="Needs me" />
     {failed && <div className="work-load-error" role="alert">Some of your review queue could not load.<button className="btn" type="button" onClick={() => { void decisions.refetch(); void tasks.refetch(); void nodes.refetch(); }}>Try again</button></div>}
     {clear ? <div className="work-clear-state"><span><CheckCheck size={30} /></span><h2>All caught up</h2></div> : <>
-      {(requests.length > 0 || decisions.isPending) && <div className="review-requests"><EditorDecisions hideEmpty /></div>}
-      {nodeCards.length > 0 && <section className="review-section"><header><span><AgentIcon size={16} />From your nodes' sessions</span><small>{nodeCards.length}</small></header><NodeApprovals cards={nodeCards} nodeUrl={nodes.data?.nodeUrl ?? null} /></section>}
+      {(requests.length > nodeAsks.length || decisions.isPending) && <div className="review-requests"><EditorDecisions hideEmpty /></div>}
+      {nodeCount > 0 && <section className="review-section"><header><span><AgentIcon size={16} />From your nodes</span><small>{nodeCount}</small></header><NodeRequests asks={nodeAsks} cards={nodeCards} nodeUrl={nodes.data?.nodeUrl ?? null} /></section>}
       {(blocked.length > 0 || tasks.isPending) && <section className="review-section"><header><span><CircleHelp size={16} />Waiting tasks</span><small>{blocked.length || ""}</small></header>{tasks.isPending ? <SkeletonRows count={2} /> : <div className="waiting-grid">{blocked.map((task) => <WaitingTask key={task.id} task={task} />)}</div>}</section>}
     </>}
     {/* Answered for you while nobody did: nothing waits, so it shows under "All caught up" too and is not counted. */}
