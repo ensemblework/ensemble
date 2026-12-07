@@ -106,13 +106,13 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
         }
         "reload" => reload(app),
         ZOOM_IN_ID => {
-            crate::change_zoom(app, crate::zoom::ZoomChange::In);
+            crate::change_zoom(app, crate::zoom::ZoomChange::In, crate::zoom::ZoomSource::Menu);
         }
         ZOOM_OUT_ID => {
-            crate::change_zoom(app, crate::zoom::ZoomChange::Out);
+            crate::change_zoom(app, crate::zoom::ZoomChange::Out, crate::zoom::ZoomSource::Menu);
         }
         ZOOM_RESET_ID => {
-            crate::change_zoom(app, crate::zoom::ZoomChange::Reset);
+            crate::change_zoom(app, crate::zoom::ZoomChange::Reset, crate::zoom::ZoomSource::Menu);
         }
         #[cfg(target_os = "linux")]
         linux_edit::CUT_ID => linux_edit::cut(app),
@@ -136,8 +136,8 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
 ///   page's own listeners come first, as in a browser: the script decides only once they have run,
 ///   and leaves a key one of them took (Code's font size, a diagram's own zoom). On macOS the View
 ///   menu answers Cmd =, - and 0 (AppKit offers them to it only when the page leaves them alone), in
-///   a frame too, with Shift or without (= is Shift+0 on a German keyboard), so the script leaves
-///   them to it and takes only + and _: each press is one step. On Windows and Linux Node's
+///   a frame too; the script takes + and the Shift forms (= is Shift+0 on a German keyboard), and
+///   should both answer one press the app counts one step (`same_press`). On Windows and Linux Node's
 ///   frame passes the keys to the Hub (`zoom` on the embed bridge). Ctrl with the mouse wheel zooms a
 ///   step at a time, after the page's own elements; over Node's frame the wheel is the frame's.
 ///

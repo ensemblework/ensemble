@@ -38,10 +38,10 @@
   function zoomOf(e) {
     if (e.altKey || e.isComposing || (mac ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey)) return null;
     var k = e.key;
-    // macOS: the View menu answers Cmd =, - and 0 itself, and only when the page leaves them alone. It matches the
-    // character typed, with Shift or without (= is Shift+0 on a German keyboard), so the script leaves those keys to
-    // it entirely, and each press is one step.
-    if (mac && (k === "=" || k === "-" || k === "0")) return null;
+    // macOS: the View menu answers Cmd =, - and 0 itself, and only when the page leaves them alone. It does not answer
+    // them typed with Shift (= is Shift+0 on a German keyboard), so the script does; should both answer one press, the
+    // app counts one step (`same_press`, zoom.rs).
+    if (mac && !e.shiftKey && (k === "=" || k === "-" || k === "0")) return null;
     if (k === "=" || k === "+") return "in";
     if (k === "-" || k === "_") return "out";
     if (k === "0") return "reset";

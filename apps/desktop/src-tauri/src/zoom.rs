@@ -22,6 +22,27 @@ pub enum ZoomChange {
     Current,
 }
 
+/// Where a step was asked for: the View menu's key equivalents (macOS), or a page (its script's keys,
+/// its own control, Node's frame through the Hub).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoomSource {
+    Menu,
+    Page,
+}
+
+/// How close together the menu and a page must ask for it to be the same key press.
+pub const SAME_PRESS_MS: u128 = 250;
+
+/// Whether `change` from `source` repeats one key press that `previous` (the step asked for
+/// `elapsed_ms` before) already counted: the same step, from the other way in, at once. On a keyboard
+/// where the menu and the page both answer a key (the macOS menu matches the typed character, the
+/// page reads the key), one press still makes one step. A held key repeats from one way in only.
+pub fn same_press(previous: Option<(ZoomSource, ZoomChange)>, elapsed_ms: u128, source: ZoomSource, change: ZoomChange) -> bool {
+    change != ZoomChange::Current
+        && elapsed_ms < SAME_PRESS_MS
+        && previous.is_some_and(|(before, asked)| before != source && asked == change)
+}
+
 /// The step nearest to `percent` (a level read from a file, or one the webview reports).
 pub fn nearest_step(percent: f64) -> u16 {
     if !percent.is_finite() {
@@ -254,6 +275,20 @@ mod tests {
         assert_eq!(title_room(100), 80, "the room the page always left");
         assert_eq!(title_room(50), 140);
         assert_eq!(title_room(200), 53);
+    }
+
+    #[test]
+    fn one_key_press_is_one_step_whichever_way_it_comes_in() {
+        use ZoomSource::{Menu, Page};
+        // The menu and the page both answer one press: the second is the same press.
+        assert!(same_press(Some((Menu, ZoomChange::In)), 40, Page, ZoomChange::In));
+        assert!(same_press(Some((Page, ZoomChange::In)), 40, Menu, ZoomChange::In));
+        // A held key repeats from one way in; a second press comes later; another step is another press.
+        assert!(!same_press(Some((Menu, ZoomChange::In)), 40, Menu, ZoomChange::In));
+        assert!(!same_press(Some((Page, ZoomChange::In)), 300, Menu, ZoomChange::In));
+        assert!(!same_press(Some((Menu, ZoomChange::In)), 40, Page, ZoomChange::Out));
+        assert!(!same_press(None, 0, Page, ZoomChange::In));
+        assert!(!same_press(Some((Menu, ZoomChange::Current)), 10, Page, ZoomChange::Current), "reading the level is no step");
     }
 
     #[test]

@@ -29,7 +29,7 @@ use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
 use mode::Mode;
-use zoom::{fallback_indicator_script, next_zoom, read_zoom, start_state_script, title_room, window_state_call, write_zoom, WindowState, ZoomChange, DEFAULT_ZOOM, ZOOM_FILE};
+use zoom::{fallback_indicator_script, next_zoom, read_zoom, same_press, start_state_script, title_room, window_state_call, write_zoom, WindowState, ZoomChange, ZoomSource, DEFAULT_ZOOM, ZOOM_FILE};
 use site::{
     blank_target_script, decide, desktop_init_script, framed, hub_url_for, is_shell, local_app_url,
     motion_probe_script, motion_report_prefix, node_origin, node_page_path, parse_motion_theme,
@@ -464,13 +464,22 @@ fn save_zoom(app: &tauri::AppHandle, level: u16) {
 
 /// One step in or out, or back to 100% (a shortcut, the View menu, or the page's own control):
 /// applies it to the window, remembers it and shows the level. At 50% or 200% the level stays and
-/// still shows, so the limit is visible.
-pub(crate) fn change_zoom(app: &tauri::AppHandle, change: ZoomChange) -> u16 {
+/// still shows, so the limit is visible. `source` says where it was asked for: one key press that
+/// both the menu and the page answer is one step (`same_press`).
+pub(crate) fn change_zoom(app: &tauri::AppHandle, change: ZoomChange, source: ZoomSource) -> u16 {
     let before = current_zoom();
-    let after = next_zoom(before, change);
     if change == ZoomChange::Current {
-        return after;
+        return before;
     }
+    // One key press is one step, though the menu and the page may both answer it (`same_press`).
+    if let Ok(mut last) = LAST_STEP.lock() {
+        let previous = (*last).map(|(from, asked, at)| ((from, asked), at.elapsed().as_millis()));
+        if same_press(previous.map(|(step, _)| step), previous.map_or(u128::MAX, |(_, ms)| ms), source, change) {
+            return before;
+        }
+        *last = Some((source, change, Instant::now()));
+    }
+    let after = next_zoom(before, change);
     ZOOM_LEVEL.store(after, Ordering::SeqCst);
     let Some(window) = app.get_webview_window(MAIN_WINDOW) else { return after };
     if after != before {
@@ -491,11 +500,14 @@ pub(crate) fn change_zoom(app: &tauri::AppHandle, change: ZoomChange) -> u16 {
     after
 }
 
+/// The last step asked for, where from and when (`change_zoom`).
+static LAST_STEP: Mutex<Option<(ZoomSource, ZoomChange, Instant)>> = Mutex::new(None);
+
 /// The window's zoom, for a page's own control: `in`, `out` or `reset` (never a level), or
 /// `current` to read it. Returns the level in percent.
 #[tauri::command]
 fn zoom(app: tauri::AppHandle, change: ZoomChange) -> u16 {
-    change_zoom(&app, change)
+    change_zoom(&app, change, ZoomSource::Page)
 }
 
 /// More corrections than this within `LOOP_WINDOW` mean a page keeps sending the window back.

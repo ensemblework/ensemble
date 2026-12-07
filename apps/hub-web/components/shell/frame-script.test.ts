@@ -86,13 +86,14 @@ test("a page's own listeners come first: one that takes the key keeps it, even o
   assert.deepEqual(await press({ key: "-", code: "Minus", ctrlKey: true }, field), []);
 });
 
-test("macOS: the View menu answers Cmd =, - and 0 (with Shift too); the script takes only + and _", async () => {
+test("macOS: the View menu answers Cmd =, - and 0; the script takes + and the Shift forms", async () => {
   const { press } = page("macos");
   assert.deepEqual(await press({ key: "=", code: "Equal", metaKey: true }), [], "the menu's");
   assert.deepEqual(await press({ key: "-", code: "Minus", metaKey: true }), []);
   assert.deepEqual(await press({ key: "0", code: "Digit0", metaKey: true }), []);
-  // A German keyboard types = with Shift and 0: the menu matches the =, so the script stays out (one step a press).
-  assert.deepEqual(await press({ key: "=", code: "Digit0", metaKey: true, shiftKey: true }), [], "German Cmd =: the menu's");
+  // A German keyboard types = with Shift and 0, which the menu does not answer: the script does (the app counts one
+  // step should both, `same_press`).
+  assert.deepEqual(await press({ key: "=", code: "Digit0", metaKey: true, shiftKey: true }), ["in"], "German Cmd =");
   assert.deepEqual(await press({ key: "+", code: "BracketRight", metaKey: true }), ["in"], "German Cmd +, a key of its own");
   assert.deepEqual(await press({ key: "-", code: "Slash", metaKey: true }), [], "German Cmd -: the menu's");
   assert.deepEqual(await press({ key: "+", code: "Equal", metaKey: true, shiftKey: true }), ["in"]);
