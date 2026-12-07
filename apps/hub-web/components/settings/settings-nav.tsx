@@ -9,6 +9,7 @@ import { cx } from "../ui";
 import { api } from "@/lib/api";
 import { importsApi } from "@/lib/api-imports";
 import { desktopShell } from "@/lib/desktop-param";
+import { appZoomSupported } from "@/lib/app-zoom";
 import { flashSetting, scrollSettingIntoView, type SettingsCondition } from "./navigation";
 import { searchSettings, type SettingsHit } from "./settings-search";
 import { SettingsTabs } from "./settings-tabs";
@@ -72,15 +73,20 @@ export function SettingsSearch({ hidden, guest, focus, onJump, onDismiss }: { hi
   const watchers = useQuery({ queryKey: ["watchers"], queryFn: api.watchers, enabled: asking });
   const imports = useQuery({ queryKey: ["imports"], queryFn: importsApi.jobs, retry: false, enabled: asking && !guest });
   const [desktop, setDesktop] = useState(false);
-  useEffect(() => setDesktop(desktopShell()), []);
+  const [zoom, setZoom] = useState(false);
+  useEffect(() => {
+    setDesktop(desktopShell());
+    setZoom(appZoomSupported());
+  }, []);
   const missing = useMemo(() => {
     const out = new Set<SettingsCondition>();
     if (!desktop) out.add("desktop");
+    if (!zoom) out.add("zoom");
     if (!watchers.data?.watchers.some((row) => row.status === "active")) out.add("watchers");
     if (!imports.data?.jobs.length) out.add("imports");
     if (!settings.data?.settings.automations.meetings.enabled) out.add("meetings");
     return out;
-  }, [desktop, watchers.data, imports.data, settings.data]);
+  }, [desktop, zoom, watchers.data, imports.data, settings.data]);
   const hits = useMemo(() => searchSettings(query, { guest, hidden, missing }), [query, guest, hidden, missing]);
   useEffect(() => setActive(0), [query]);
   useEffect(() => {
