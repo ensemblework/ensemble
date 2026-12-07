@@ -51,6 +51,21 @@ function reset() {
   desktop(null);
   const root = document.documentElement;
   for (const name of ["data-title-bar", "data-title-bar-os", "data-window-fullscreen"]) root.removeAttribute(name);
+  for (const name of ["--title-room", "--window-zoom"]) root.style.removeProperty(name);
+  delete (window as TestWindow & { __ensembleWindowState?: unknown }).__ensembleWindowState;
+}
+
+// The app's script in every page (src-tauri/src/window-state.js), and what the app tells it.
+const stateScript = readFileSync(join(web, "../desktop/src-tauri/src/window-state.js"), "utf8");
+function runStateScript() {
+  new Function("window", "document", "MutationObserver", "CustomEvent", stateScript)(window, document, window.MutationObserver, window.CustomEvent);
+}
+type Told = { zoom: number; fullscreen: boolean; maximized: boolean; room: number };
+async function tell(state: Told) {
+  await act(async () => { (window as unknown as { __ensembleWindowState: (state: Told) => void }).__ensembleWindowState(state); });
+}
+async function settle(ms = 200) {
+  await act(async () => { await new Promise((done) => setTimeout(done, ms)); });
 }
 
 async function render(node: Parameters<ReturnType<typeof createRoot>["render"]>[0]) {
@@ -114,6 +129,7 @@ test("in a browser and an older desktop build, nothing changes", async () => {
 
 test("Windows: the top bar moves the window and the window's buttons call the app", async () => {
   reset();
+  // An older desktop build tells the page nothing: it asks the window.
   const calls = desktop({ titleBar: "custom", platform: "windows" }, { "plugin:window|is_maximized": true });
   const { host, unmount } = await render(createElement("div", null, createElement(Bar), createElement(WindowFrameChrome)));
   assert.equal(host.querySelector("header")!.getAttribute("data-tauri-drag-region"), "deep");
@@ -130,6 +146,51 @@ test("Windows: the top bar moves the window and the window's buttons call the ap
   });
   assert.deepEqual(calls.map(([command]) => command), ["app_menu", "plugin:window|minimize", "plugin:window|toggle_maximize", "plugin:window|close"]);
   assert.deepEqual(calls[0]![1], { x: 1100, y: 43 }, "the menu opens under its button");
+  await unmount();
+  reset();
+});
+
+test("macOS at 150%: in and out of full screen, the page takes the app's word, and gives the lights their room back", async () => {
+  reset();
+  // The window would still say "full screen" while macOS animates out of it: the page never asks.
+  const calls = desktop({ titleBar: "overlay", platform: "macos" }, { "plugin:window|is_fullscreen": true });
+  document.documentElement.setAttribute("data-title-bar", "overlay");
+  runStateScript();
+  const root = document.documentElement;
+  await tell({ zoom: 150, fullscreen: false, maximized: false, room: 62 });
+  const { unmount } = await render(createElement("div", null, createElement(Bar), createElement(WindowFrameChrome)));
+  assert.equal(root.style.getPropertyValue("--title-room"), "62px");
+  assert.equal(root.style.getPropertyValue("--window-zoom"), "1.5");
+  assert.equal(root.hasAttribute("data-window-fullscreen"), false);
+  await tell({ zoom: 150, fullscreen: true, maximized: false, room: 62 });
+  assert.ok(root.hasAttribute("data-window-fullscreen"), "full screen: no lights, no room for them");
+  await tell({ zoom: 150, fullscreen: false, maximized: false, room: 62 });
+  // The resize that ends the way out of full screen comes late; it changes nothing now.
+  await act(async () => { window.dispatchEvent(new window.Event("resize")); });
+  await settle();
+  assert.equal(root.hasAttribute("data-window-fullscreen"), false, "out of full screen: the top bar starts after the lights again");
+  assert.equal(root.style.getPropertyValue("--title-room"), "62px");
+  assert.deepEqual(calls.filter(([command]) => command.startsWith("plugin:window|is_")), [], "the page asks the window nothing");
+  await unmount();
+  assert.equal(root.hasAttribute("data-window-fullscreen"), false);
+  reset();
+});
+
+test("Windows at 150%: maximised, restored and full screen as the app says", async () => {
+  reset();
+  const calls = desktop({ titleBar: "custom", platform: "windows" }, { "plugin:window|is_maximized": false });
+  runStateScript();
+  await tell({ zoom: 150, fullscreen: false, maximized: true, room: 62 });
+  const { host, unmount } = await render(createElement("div", null, createElement(Bar), createElement(WindowFrameChrome)));
+  const labels = () => [...host.querySelectorAll(".window-controls button")].map((button) => button.getAttribute("aria-label"));
+  assert.deepEqual(labels(), ["Ensemble menu", "Minimize", "Restore", "Close"]);
+  await tell({ zoom: 150, fullscreen: false, maximized: false, room: 62 });
+  assert.deepEqual(labels(), ["Ensemble menu", "Minimize", "Maximize", "Close"]);
+  await tell({ zoom: 150, fullscreen: true, maximized: false, room: 62 });
+  assert.equal(document.documentElement.hasAttribute("data-window-fullscreen"), false, "the window's buttons stay over the top: so does the title row");
+  await act(async () => { window.dispatchEvent(new window.Event("resize")); });
+  await settle();
+  assert.deepEqual(calls.filter(([command]) => command.startsWith("plugin:window|is_")), []);
   await unmount();
   reset();
 });

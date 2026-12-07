@@ -3,7 +3,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { openAppMenu, windowCommand, windowFrame, type WindowFrame } from "@/lib/window-frame";
+import { openAppMenu, pushedWindowState, windowCommand, windowFrame, WINDOW_STATE_EVENT, type WindowFrame } from "@/lib/window-frame";
 
 /*
  * The desktop app's window has no OS title bar when `lib/window-frame.ts` says so. Then the top row of
@@ -66,6 +66,15 @@ function useWindowState(frame: WindowFrame | null) {
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
     if (!frame) return;
+    // The app tells the page the window's state and marks full screen itself (window-state.js in src-tauri).
+    const pushed = pushedWindowState();
+    if (pushed) {
+      setMaximized(pushed.maximized);
+      const onState = () => setMaximized(pushedWindowState()?.maximized === true);
+      window.addEventListener(WINDOW_STATE_EVENT, onState);
+      return () => window.removeEventListener(WINDOW_STATE_EVENT, onState);
+    }
+    // Older desktop builds tell the page nothing: it asks the window once a resize settles.
     const root = document.documentElement;
     let live = true;
     const read = () => {

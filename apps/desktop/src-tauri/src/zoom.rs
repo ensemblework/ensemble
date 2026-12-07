@@ -86,34 +86,48 @@ pub fn lights_at(percent: u16) -> Lights {
 }
 
 /// The room the page leaves the lights at the left of its title row, in CSS px (which the zoom
-/// scales): the inset, the lights and a gap after them, 80 px at 100%. Zoomed out it grows, as the
-/// lights stay the same size while the page shrinks.
-pub fn title_room(percent: u16) -> u16 {
+/// scales): the lights, as far as their right edge (`right`, points from the window's left), and a gap
+/// after them. Zoomed out it grows, as the lights stay the same size while the page shrinks.
+pub fn room_for(right: f64, percent: u16) -> u16 {
     let zoom = f64::from(nearest_step(f64::from(percent))) / 100.0;
-    let lights = lights_at(percent);
     let gap = (10.0 * zoom).clamp(6.0, 20.0);
     // Rounded first, so a whole number does not tip over to the next one.
-    (((lights.x + LIGHTS_SPAN + gap) / zoom * 1e6).round() / 1e6).ceil() as u16
+    (((right + gap) / zoom * 1e6).round() / 1e6).ceil() as u16
 }
 
-/// The page's side, as JavaScript: `__ENSEMBLE_DESKTOP__.zoom` and the CSS variables the title row
-/// uses: `--window-zoom`, and `--title-room` (`title_room`), the room the macOS traffic lights take
-/// at the left of the title row. Top frame only, and set on `<html>` as soon as it exists.
-///
-/// `measured`: the script the window runs at the start of every page. It cannot know a level chosen
-/// after the window opened, so it reads the level off the page itself (the window's width over the
-/// page's, which the zoom divides), snapped to a step, and falls back to `percent`.
-pub fn page_zoom_script(percent: u16, measured: bool) -> String {
+/// The room at `percent` with the lights where `lights_at` puts them: 80 px at 100%.
+pub fn title_room(percent: u16) -> u16 {
+    room_for(lights_at(percent).x + LIGHTS_SPAN, percent)
+}
+
+/// What the app tells the page about its window (`window-state.js`): the zoom, whether the window is
+/// full screen or maximised, and the room the macOS traffic lights take (`room_for`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct WindowState {
+    pub zoom: u16,
+    pub fullscreen: bool,
+    pub maximized: bool,
+    pub room: u16,
+}
+
+/// The call that hands the page its window's state. Numbers and booleans only.
+pub fn window_state_call(state: WindowState) -> String {
+    let state = WindowState { zoom: nearest_step(f64::from(state.zoom)), ..state };
+    format!("window.__ensembleWindowState&&window.__ensembleWindowState({});", serde_json::to_string(&state).unwrap_or_default())
+}
+
+/// The state a page starts with, before the app gives the exact one (`window_state_call`): the
+/// window's script cannot know a level chosen after the window opened, so it reads the level off
+/// the page itself (the window's width over the page's, which the zoom divides), snapped to a step,
+/// and falls back to `percent`. Not full screen, not maximised, until the app says otherwise.
+pub fn start_state_script(percent: u16) -> String {
     let percent = nearest_step(f64::from(percent));
     let steps = ZOOM_STEPS.map(|step| step.to_string()).join(",");
     let rooms = ZOOM_STEPS.map(|step| format!("{step}:{}", title_room(step))).join(",");
-    let measure = if measured {
-        format!("var o=window.outerWidth,i=window.innerWidth,m=o&&i?o/i*100:0;if(m>={low}&&m<={high})p=[{steps}].reduce(function(a,b){{return Math.abs(b-m)<Math.abs(a-m)?b:a;}});", low = ZOOM_STEPS[0] - 5, high = ZOOM_STEPS[ZOOM_STEPS.len() - 1] + 10)
-    } else {
-        String::new()
-    };
     format!(
-        "(function(){{if(window.top!==window)return;var p={percent};{measure}var d=window.__ENSEMBLE_DESKTOP__;if(d)d.zoom=p;var rooms={{{rooms}}};function set(){{var r=document.documentElement;if(!r)return false;r.style.setProperty('--window-zoom',String(p/100));r.style.setProperty('--title-room',(rooms[p]||{room})+'px');return true;}}if(!set()){{var o2=new MutationObserver(function(){{if(set())o2.disconnect();}});o2.observe(document,{{childList:true}});}}}})();",
+        "(function(){{if(window.top!==window||!window.__ensembleWindowState)return;var p={percent};var o=window.outerWidth,i=window.innerWidth,m=o&&i?o/i*100:0;if(m>={low}&&m<={high})p=[{steps}].reduce(function(a,b){{return Math.abs(b-m)<Math.abs(a-m)?b:a;}});var rooms={{{rooms}}};window.__ensembleWindowState({{zoom:p,fullscreen:false,maximized:false,room:rooms[p]||{room}}});}})();",
+        low = ZOOM_STEPS[0] - 5,
+        high = ZOOM_STEPS[ZOOM_STEPS.len() - 1] + 10,
         room = title_room(DEFAULT_ZOOM)
     )
 }
@@ -181,21 +195,22 @@ mod tests {
     }
 
     #[test]
-    fn page_scripts_carry_only_the_number() {
-        let script = page_zoom_script(200, false);
-        assert!(script.starts_with("(function(){if(window.top!==window)return;var p=200;var d="));
-        assert!(script.contains("d.zoom=p"));
-        assert!(script.contains("'--window-zoom',String(p/100)"));
-        assert!(script.contains("'--title-room',(rooms[p]||80)+'px'"));
-        assert!(script.contains("var rooms={50:140,67:107,75:98,80:94,90:86,100:80,110:76,125:70,150:62,175:57,200:53};"));
-        assert!(!script.contains("--title-zoom") && !script.contains("--title-scale"), "the title row zooms with the page");
-        assert!(script.contains("MutationObserver"), "waits for <html> when it is not there yet");
-        assert!(!script.contains("outerWidth"));
-        assert!(page_zoom_script(130, false).contains("var p=125;"));
-        let start = page_zoom_script(150, true);
-        assert!(start.contains("var p=150;var o=window.outerWidth,i=window.innerWidth"));
+    fn page_scripts_carry_only_the_state() {
+        let state = WindowState { zoom: 150, fullscreen: false, maximized: false, room: 62 };
+        assert_eq!(
+            window_state_call(state),
+            r#"window.__ensembleWindowState&&window.__ensembleWindowState({"zoom":150,"fullscreen":false,"maximized":false,"room":62});"#
+        );
+        assert!(window_state_call(WindowState { zoom: 130, ..state }).contains(r#""zoom":125"#), "a step");
+        let start = start_state_script(150);
+        assert!(start.starts_with("(function(){if(window.top!==window||!window.__ensembleWindowState)return;var p=150;var o=window.outerWidth,i=window.innerWidth"));
         assert!(start.contains("[50,67,75,80,90,100,110,125,150,175,200]"));
         assert!(start.contains("m>=45&&m<=210"));
+        assert!(start.contains("var rooms={50:140,67:107,75:98,80:94,90:86,100:80,110:76,125:70,150:62,175:57,200:53};"));
+        assert!(start.contains("window.__ensembleWindowState({zoom:p,fullscreen:false,maximized:false,room:rooms[p]||80});"));
+        let page = include_str!("window-state.js");
+        assert!(page.contains("removeAttribute(\"data-window-fullscreen\")") && page.contains("\"--title-room\", current.room + \"px\""));
+        assert!(!page.contains("is_fullscreen") && !page.contains("--title-zoom") && !page.contains("--title-scale"), "the page asks the window nothing");
         let pill = fallback_indicator_script(125);
         assert!(pill.contains("'125%'"));
         assert!(!pill.contains("innerHTML"));
@@ -203,6 +218,20 @@ mod tests {
         let small = fallback_indicator_script(200);
         assert!(small.contains("scale(0.5000)") && small.contains("top='28.00px'"), "one size at every level");
         assert!(fallback_indicator_script(50).contains("scale(2.0000)"));
+    }
+
+    #[test]
+    fn leaving_full_screen_at_a_zoom_gives_the_lights_their_room_back() {
+        // What the app pushes as the window goes into full screen at 150% and out again.
+        let full = WindowState { zoom: 150, fullscreen: true, maximized: false, room: title_room(150) };
+        let back = WindowState { fullscreen: false, ..full };
+        assert!(window_state_call(full).contains(r#""fullscreen":true"#));
+        assert!(window_state_call(back).contains(r#""fullscreen":false,"maximized":false,"room":62"#));
+        // The room follows the lights' measured right edge, so it matches wherever AppKit has them.
+        for step in ZOOM_STEPS {
+            assert_eq!(room_for(lights_at(step).x + LIGHTS_SPAN, step), title_room(step));
+        }
+        assert_eq!(room_for(24.0 + 60.0, 150), 66, "wider lights, more room");
     }
 
     #[test]
