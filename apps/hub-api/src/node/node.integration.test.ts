@@ -832,7 +832,7 @@ test("pausing a node stops everything it is doing and says what, without a model
   assert.equal(quietNotice.body, "Paused, as you asked. Send me a message when you need me again.", "with nothing running it only says it paused");
 });
 
-test("with Ask me first, work on the computer waits for the owner's card, which is in Needs me on Node and the CLI but not the Hub's", async () => {
+test("with Ask me first, work on the computer waits for the owner's card, which is in Needs me on Node, the CLI and the Hub's", async () => {
   const mira = await person("Mira");
   const ben = await person("Ben");
   await laptopFor(mira, "Mira's laptop");
@@ -847,9 +847,12 @@ test("with Ask me first, work on the computer waits for the owner's card, which 
   assert.equal(cards.length, 1);
   assert.equal(cards[0]!.data.type, "session");
   assert.equal(cards[0]!.roomId, room.id);
-  // The node's own request (to start work) is answered in its chat: the Hub neither lists nor counts it.
-  assert.deepEqual(json(await mira.inject({ method: "GET", url: "/api/node/approvals" })).approvals, []);
-  assert.equal(json(await mira.inject({ method: "GET", url: "/api/shell" })).nodeApprovals, 0);
+  // The node's own request (to start work), asked with its chat not open: the Hub lists and counts it, linking to the card.
+  const hub = json(await mira.inject({ method: "GET", url: "/api/node/approvals" })).approvals as Array<{ id: string; url: string | null; origin: unknown }>;
+  assert.deepEqual(hub.map((row) => row.id), [cards[0]!.id]);
+  assert.equal(hub[0]!.url, null, "no Node site in this suite: no link");
+  assert.equal(hub[0]!.origin, null, "a node's own card is no run's");
+  assert.equal(json(await mira.inject({ method: "GET", url: "/api/shell" })).nodeApprovals, 1);
   const bridge = await h.asToken(mira, "bridge");
   const overview = json(await bridge.inject({ method: "GET", url: "/api/bridge/node" }));
   assert.equal(overview.approvals[0].node.slug, node.slug, "the CLI lists it with its node");
@@ -1379,7 +1382,7 @@ test("a node asks for a secret in a secure box: the value goes to the computer o
   assert.equal(card.private, true, "only the owner sees the box");
   const needs = json(await mira.inject({ method: "GET", url: "/api/node/activity" })).approvals as Array<{ id: string; data: { type: string } }>;
   assert.ok(needs.some((row) => row.id === card!.id && row.data.type === "secret"), "the box is in Node's Needs me");
-  assert.ok(!(json(await mira.inject({ method: "GET", url: "/api/node/approvals" })).approvals as Array<{ id: string }>).some((row) => row.id === card!.id), "a node's own request is not in the Hub's");
+  assert.ok((json(await mira.inject({ method: "GET", url: "/api/node/approvals" })).approvals as Array<{ id: string }>).some((row) => row.id === card!.id), "and in the Hub's");
   assert.equal((await mira.inject({ method: "POST", url: `/api/node/approvals/${card.id}`, payload: { decision: "approve" } })).statusCode, 400, "approving without a value is refused");
 
   // The computer answers the secret.save frame it hears on its stream.

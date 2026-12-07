@@ -310,8 +310,8 @@ test("a site that wants the owner's account pauses the tab and asks them; a logi
     assert.ok((card.data.reasons as string[]).includes("the page has a password field"));
     const needs = json(await mira.inject({ method: "GET", url: "/api/node/activity" })).approvals as Array<{ id: string }>;
     assert.ok(needs.some((row) => row.id === card.id), "it is on Node's Needs me");
-    const hub = json(await mira.inject({ method: "GET", url: "/api/node/approvals" })).approvals as Array<{ id: string }>;
-    assert.ok(!hub.some((row) => row.id === card.id), "the node's own sign-in is not in the Hub's Needs me");
+    const hub = json(await mira.inject({ method: "GET", url: "/api/node/approvals" })).approvals as Array<{ id: string; origin: unknown }>;
+    assert.equal(hub.find((row) => row.id === card.id)?.origin, null, "the node's own sign-in is in the Hub's Needs me too, as no run's");
     // Signing in on the computer needs a screen; this one has none.
     assert.equal((await answer(mira, card.id, { action: "local" })).statusCode, 409);
 

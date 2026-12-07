@@ -22,7 +22,7 @@ const h = await createHttpHarness();
 const db = h.prisma;
 const { askPerson, runTool } = await import("./tools.js");
 const { judgeEngineCall } = await import("./engines/judge.js");
-const { AGENTS_TAB_HOLD_MS, DECIDE_BEFORE_EXPIRY_MS, LEFT_GRACE_MS, autoDecide, decideTime, releaseHeldAsks, sweepAskTimers } = await import("./ask-timers.js");
+const { ASK_HOLD_MS, DECIDE_BEFORE_EXPIRY_MS, LEFT_GRACE_MS, autoDecide, decideTime, releaseHeldAsks, sweepAskTimers } = await import("./ask-timers.js");
 const { markCodePresent, onAgentsTab, onCodeTab, unwatchThread, watchThread } = await import("../lib/code-watch.js");
 const { saveSettings } = await import("../lib/settings.js");
 const { judgeAnswer, actionHash } = await import("../remote/policy.js");
@@ -124,13 +124,13 @@ const pastHold = (id: string) => db.agentDecision.update({ where: { id }, data: 
 const pastDeadline = (id: string) => db.agentDecision.update({ where: { id }, data: { surfacedAt: new Date(Date.now() - 61 * MINUTE), decideAt: new Date(Date.now() - MINUTE) } });
 const deny = (user: HttpUser, id: string) => user.inject({ method: "POST", url: `/api/decisions/${id}/decide`, payload: { decision: "deny" } });
 
-test("an ask in the thread the person has open waits there 2 minutes, then reaches Needs me with an alert, once", async () => {
+test("an ask in the thread the person has open waits there a minute, then reaches Needs me with an alert, once", async () => {
   const user = await h.asUser();
   const { task, job, ctx } = await run(user, { thread: true });
   await watchThread(user.id, task.id);
   const answer = askPerson(ctx, QUESTION);
   const row = await asked(job);
-  near(row.holdUntil, row.requestedAt.getTime() + AGENTS_TAB_HOLD_MS);
+  near(row.holdUntil, row.requestedAt.getTime() + ASK_HOLD_MS);
   assert.equal(row.surfacedAt, null);
   assert.equal(row.decideAt, null, "the deadline counts from Needs me");
   assert.equal(row.recommendedByAgent, true);
@@ -230,14 +230,14 @@ test("presence counts each browser tab; when the person leaves, the asks held fo
   assert.equal(await releaseHeldAsks(db, user.id), 0);
   assert.equal((await db.agentDecision.findUniqueOrThrow({ where: { id: row.id } })).surfacedAt, null);
 
-  // The last one goes: shortly after, the ask is in Needs me with its alert, without waiting the rest of its 2 minutes.
+  // The last one goes: shortly after, the ask is in Needs me with its alert, without waiting the rest of its minute.
   const left = Date.now();
   await presence("tab-b", false);
   assert.equal(await onAgentsTab(user.id), false);
   await until("the held ask's alert", async () => (await alerts(row.id)) === 1, LEFT_GRACE_MS + 5_000);
   const surfaced = (await db.agentDecision.findUniqueOrThrow({ where: { id: row.id } })).surfacedAt!;
   assert.ok(surfaced.getTime() - left >= LEFT_GRACE_MS - 100, "a page moving between views has a moment to say it is back");
-  assert.ok(surfaced.getTime() < row.holdUntil!.getTime(), "before its 2 minutes ended");
+  assert.ok(surfaced.getTime() < row.holdUntil!.getTime(), "before its minute ended");
   assert.deepEqual(await needsMe(user), [row.id]);
   assert.equal(await releaseHeldAsks(db, user.id), 0, "once");
 

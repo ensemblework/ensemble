@@ -92,7 +92,12 @@ export async function postMessage(prisma: PrismaClient, input: PostInput): Promi
   }
   // What a node's running turn posts names that turn, so its owner can open the turn's trace from it.
   const turn = input.authorKind === "node" ? postingTurn(input.authorNodeId) : null;
-  const data = turn && input.data?.turnId === undefined ? { ...(input.data ?? {}), turnId: turn.turnId } : (input.data ?? {});
+  const named = turn && input.data?.turnId === undefined ? { ...(input.data ?? {}), turnId: turn.turnId } : (input.data ?? {});
+  // A card for its owner alone waits in the chat while they have this room open, then goes to Needs me (workspace/ask-timers.ts).
+  // Loaded when used: the ask timers read this module.
+  const holds = input.kind === "approval" ? await import("../workspace/ask-timers.js") : null;
+  const holdUntil = holds ? await holds.cardHoldUntil({ ...input, data: named }).catch(() => null) : null;
+  const data = holdUntil ? { ...named, holdUntil } : named;
   let message: NodeMessage;
   try {
     message = await prisma.$transaction(async (tx) => {
@@ -125,16 +130,25 @@ export async function postMessage(prisma: PrismaClient, input: PostInput): Promi
   }
   turn?.noted({ id: message.id, kind: message.kind, ...(typeof data.type === "string" ? { type: data.type } : {}) });
   await announce(prisma, message, "node.message");
-  if (message.kind === "approval") needsMeChanged(message);
+  if (holdUntil) holds?.armCardHold(prisma, message);
+  if (message.kind === "approval") needsMeChanged(message, holdUntil ? "held" : undefined);
   return { message, duplicate: false };
 }
 
 /**
  * A node's approval card is in Needs me everywhere (the Hub, Node, the CLI): a change to one goes to
- * the owner's own Ensemble stream as `approval`, like a run approval, without its content.
+ * the owner's own Ensemble stream as `approval`, like a run approval, without its content; `held` while
+ * it waits in its chat first.
  */
-function needsMeChanged(card: Pick<NodeMessage, "id" | "userId">): void {
-  sseHub.publish(card.userId, { event: "approval", data: { source: "node", id: card.id } });
+function needsMeChanged(card: Pick<NodeMessage, "id" | "userId">, status?: "held"): void {
+  sseHub.publish(card.userId, { event: "approval", data: { source: "node", id: card.id, ...(status ? { status } : {}) } });
+}
+
+/** A card answered or closed while held in its chat: its hold's timer is stopped, so it never reaches Needs me late. */
+function settledCard(card: NodeMessage): void {
+  const data = card.data as { status?: unknown; holdUntil?: unknown; surfacedAt?: unknown } | null;
+  if (data?.status === "pending" || typeof data?.holdUntil !== "string" || data.surfacedAt) return;
+  void import("../workspace/ask-timers.js").then(({ forgetCardHold }) => forgetCardHold(card.id)).catch(() => undefined);
 }
 
 /** Sends a message (new or changed) to the people in its room who may see it. */
@@ -147,7 +161,10 @@ export async function updateMessageData(prisma: PrismaClient, message: NodeMessa
   const data = { ...(message.data as Record<string, unknown>), ...patch };
   const next = await prisma.nodeMessage.update({ where: { id: message.id }, data: { data: data as Prisma.InputJsonValue, ...(body !== undefined ? { body } : {}) } });
   await announce(prisma, next, "node.message.updated");
-  if (next.kind === "approval" && "status" in patch) needsMeChanged(next);
+  if (next.kind === "approval" && "status" in patch) {
+    needsMeChanged(next);
+    settledCard(next);
+  }
   return next;
 }
 
@@ -158,7 +175,10 @@ export async function updateMessageDataIf(prisma: PrismaClient, message: NodeMes
   if (changed.count !== 1) return null;
   const next = await prisma.nodeMessage.findUniqueOrThrow({ where: { id: message.id } });
   await announce(prisma, next, "node.message.updated");
-  if (next.kind === "approval" && "status" in patch) needsMeChanged(next);
+  if (next.kind === "approval" && "status" in patch) {
+    needsMeChanged(next);
+    settledCard(next);
+  }
   return next;
 }
 

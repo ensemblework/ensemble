@@ -4,8 +4,9 @@
  * browsing), one question asks, with Once, This mission and Always for this folder; another call for
  * the same folder in the same conversation or plan while it waits does not ask again. The question is
  * an inline card in the chat where the node is talking (`data.type: "computer"`, owner only), and an
- * Ensemble decision behind it, so the phone and `ensemble needs` can answer it too (the Hub's Needs me
- * leaves it out, as the node's own request: node/needs-me.ts); any answer updates the card.
+ * Ensemble decision behind it, so Needs me (the Hub, the phone, `ensemble needs`) can answer it too; any
+ * answer updates the card. Asked while the owner has that chat open, it waits there first
+ * (workspace/ask-timers.ts `placeAsk`), then reaches Needs me with its alert.
  *
  * The node's tool call waits in its turn for the answer (`awaitAnswer`), then makes the call again with
  * it. When the owner does not answer in time, the turn parks on the question, and the answer wakes each
@@ -37,6 +38,7 @@ import { publishTo } from "./events.js";
 import { enqueueTurn, waitingForOwner } from "./queue.js";
 import { postMessage, updateMessageDataIf } from "./store.js";
 import { commandReachesOut } from "../workspace/guard.js";
+import { placeAsk } from "../workspace/ask-timers.js";
 
 /** `agent_decisions.tool_name` of these questions. */
 export const NODE_TOOL_DECISION = "Computer tools";
@@ -278,13 +280,16 @@ async function openQuestion(prisma: Pick<PrismaClient, "agentDecision">, owner: 
   return { row, created: true };
 }
 
-/** A new question reaches the owner: a notification that opens its card in the Node chat (or Needs me), Needs me everywhere, the ledger. */
+/**
+ * A new question reaches the owner (workspace/ask-timers.ts `placeAsk`): while they have the chat with its card open
+ * it waits there first; otherwise, and once that wait ends, it is in Needs me everywhere with a notification that opens
+ * its card in the Node chat (or Needs me). The ledger has it either way.
+ */
 export async function noticeAsked(app: Pick<FastifyInstance, "prisma">, row: AgentDecision, roomId: string, cardId: string | null): Promise<void> {
   const card = detailOf(row).nodeTool;
   const origin = nodeWebOrigin();
   const url = origin ? `${origin}/r/${roomId}${cardId ? `#m-${cardId}` : ""}` : "/needs-me";
-  await app.prisma.notification.create({ data: { userId: row.userId, kind: "decision", title: row.title.slice(0, 200), body: card?.label ?? "", subject: `decision:${row.id}`, urgent: true, url } });
-  sseHub.publish(row.userId, { event: "decision", data: { id: row.id, status: "pending", title: row.title, source: "ensemble", runnerAccountId: null } });
+  await placeAsk(app.prisma as PrismaClient, row, { card: cardId ? { id: cardId, roomId } : null, alertFor: () => ({ userId: row.userId, title: row.title, body: card?.label ?? "", url }) });
   await appendLedger({ userId: row.userId, actor: "agent", action: "node.tool.asked", payload: { nodeId: card?.nodeId ?? null, deviceId: card?.deviceId ?? null, capability: card?.capability ?? null, target: card?.label ?? null } });
 }
 

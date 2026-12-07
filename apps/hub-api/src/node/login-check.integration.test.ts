@@ -225,9 +225,10 @@ test("a site that asks for a code: the card asks for it, the code goes sealed fo
     assert.equal(json(await computer.user.inject({ method: "GET", url: `/api/node/logins/${card.id}` })).codeHint, "Enter the 6-digit code from your authenticator app");
     const waiting = json(await computer.user.inject({ method: "GET", url: "/api/node/activity" })).approvals as Array<{ id: string }>;
     assert.ok(waiting.some((row) => row.id === card.id), "it still waits for the owner in the Node chat");
-    // The node's own sign-in: not in the Hub's Needs me, nor counted there (node/needs-me.ts).
-    assert.ok(!(json(await computer.user.inject({ method: "GET", url: "/api/node/approvals" })).approvals as Array<{ id: string }>).some((row) => row.id === card.id));
-    assert.equal(json(await computer.user.inject({ method: "GET", url: "/api/shell" })).nodeApprovals, 0);
+    // The node's own sign-in, asked with its chat not open: in the Hub's Needs me too, and counted (node/needs-me.ts).
+    const hub = json(await computer.user.inject({ method: "GET", url: "/api/node/approvals" })).approvals as Array<{ id: string }>;
+    assert.ok(hub.some((row) => row.id === card.id));
+    assert.equal(json(await computer.user.inject({ method: "GET", url: "/api/shell" })).nodeApprovals, hub.length);
     // The page can be opened here too while it asks.
     assert.equal((await computer.user.inject({ method: "POST", url: "/api/node/takeovers", headers: { origin: NODE_SITE }, payload: { loginCardId: card.id } })).statusCode, 200);
     const sealed = await sealedFor(computer.user, card.id, { origin: "https://login.microsoftonline.com", code: "424242" });

@@ -4,7 +4,8 @@
  * answers) gets one card in the run card's conversation and thread, for the owner only
  * (`data.type: "run_decision"`). It is answered there through `POST /api/decisions/:id/decide`, like any
  * decision; the card follows every answer, from anywhere (the decision bus), its expiry and the run's
- * end. Ensemble's Hub lists the decision itself, named by the session that asks (node/needs-me.ts), and
+ * end. Asked while the owner has that chat open, it waits there first (workspace/ask-timers.ts `placeAsk`).
+ * Ensemble's Hub lists the decision itself, named by the session that asks (node/needs-me.ts), and
  * not this card. A plan step's card carries the plan (`plan_id`), so it shows inside the plan card.
  *
  * A question of fact from a plan step's run (not a permission, and nothing `questionRefusal` keeps for the

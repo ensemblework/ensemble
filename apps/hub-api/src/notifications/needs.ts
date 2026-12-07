@@ -1,15 +1,15 @@
 /**
  * "Needs you" notifications (the bell's Needs me) last only while what they are about still waits:
- * a run's question or permission (`decision:<id>`), or a board task a run left blocked (`task:<id>`),
- * the same things the Needs me page lists.
+ * a run's question or permission or a node's computer-tool question (`decision:<id>`), a node's card for its
+ * owner (`node-card:<message id>`), or a board task a run left blocked (`task:<id>`), the same things the Needs
+ * me page lists. A node's requests leave it when the account keeps them on Node (`node.needsInEnsemble` off).
  * Answered anywhere (here, Ensemble Node, the CLI, a phone), expired, cancelled, retried, done or
  * deleted, they leave the bell at once and are marked read. Notifications saved before they named their
  * subject are matched by their title (a decision) or their link (`/tasks/<id>`).
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { isNodeTask } from "../lib/node-tasks.js";
-import { NODE_TOOL_DECISION } from "../node/device-tool-decisions.js";
-import { nodeNeedsInEnsemble, nodeRunJobs } from "../node/needs-me.js";
+import { nodeNeedsInEnsemble, nodeRunJobs, nodeToolQuestion } from "../node/needs-me.js";
 import { waitingTaskIds } from "../lib/needs-me.js";
 import { closeStaleRunDecisions } from "../lib/decisions.js";
 
@@ -29,8 +29,17 @@ export async function staleNeeds(db: Db, userId: string, rows: NeedsRow[]): Prom
   const needs = rows.filter((row) => NEEDS_KINDS.has(row.kind));
   if (!needs.length) return stale;
   const now = new Date();
-  const decisionRows = needs.filter((row) => row.kind === "decision");
+  const cardRows = needs.filter((row) => row.kind === "decision" && subjectId(row.subject, "node-card"));
+  const decisionRows = needs.filter((row) => row.kind === "decision" && !subjectId(row.subject, "node-card"));
   const taskRows = needs.filter((row) => row.kind === "agent");
+
+  if (cardRows.length) {
+    const ids = cardRows.map((row) => subjectId(row.subject, "node-card")!);
+    const shown = await nodeNeedsInEnsemble(db as PrismaClient, userId);
+    const cards = shown ? await db.nodeMessage.findMany({ where: { id: { in: ids }, userId, kind: "approval", data: { path: ["status"], equals: "pending" } }, select: { id: true } }) : [];
+    const waiting = new Set(cards.map((card) => card.id));
+    for (const row of cardRows) if (!waiting.has(subjectId(row.subject, "node-card")!)) stale.add(row.id);
+  }
 
   if (decisionRows.length) {
     await closeStaleRunDecisions(db, userId);
@@ -41,13 +50,13 @@ export async function staleNeeds(db: Db, userId: string, rows: NeedsRow[]): Prom
     const legacy = decisionRows.some((row) => !subjectId(row.subject, "decision"));
     const pending = legacy ? await db.agentDecision.findMany({ where: { userId, status: "pending", expiresAt: { gt: now } }, select, take: 200 }) : [];
     const all = [...named, ...pending];
-    const hideNodeRuns = !(await nodeNeedsInEnsemble(db as PrismaClient, userId));
-    const nodeJobs = hideNodeRuns ? await nodeRunJobs(db as PrismaClient, all.map((row) => row.sessionId)) : new Set<string>();
+    const hideNode = !(await nodeNeedsInEnsemble(db as PrismaClient, userId));
+    const nodeJobs = hideNode ? await nodeRunJobs(db as PrismaClient, all.map((row) => row.sessionId)) : new Set<string>();
     const waits = (row: (typeof all)[number]) =>
       row.status === "pending" &&
       row.expiresAt > now &&
-      // A node's own computer-tool question is answered in the Node chat only.
-      !(row.source === "ensemble" && row.toolName === NODE_TOOL_DECISION) &&
+      // The account keeps its nodes' requests (their runs' and their computer-tool questions) in the Node chat.
+      !(hideNode && nodeToolQuestion(row)) &&
       !(row.sessionId && nodeJobs.has(row.sessionId));
     const byId = new Map(named.map((row) => [row.id, row]));
     for (const row of decisionRows) {

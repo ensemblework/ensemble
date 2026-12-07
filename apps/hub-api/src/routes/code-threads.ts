@@ -38,7 +38,7 @@ import { forkOf } from "../workspace/sessions.js";
 import { PacketSummarySchema } from "../workspace/turn-packet.js";
 import { binStart, deleteFromBin, restoreTeam } from "../workspace/thread-bin.js";
 import { stopJob } from "../workspace/worker.js";
-import { leftCode } from "../workspace/ask-timers.js";
+import { leftAskPlace } from "../workspace/ask-timers.js";
 import { card, onCurrentDevices } from "./agents.js";
 
 /** The run event that records where a turn's reply was kept. */
@@ -307,7 +307,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     const thread = await prisma.task.findFirst({ where: { id, userId: request.userId, deletedAt: null, sourceRef: { startsWith: CODE_THREAD_PREFIX } }, select: { id: true } });
     if (!thread) return reply.code(404).send({ error: "That thread is gone." });
     await (open ? watchThread(request.userId, id) : unwatchThread(request.userId, id)).catch(() => false);
-    if (!open) leftCode(prisma, request.userId);
+    if (!open) leftAskPlace(prisma, request.userId);
     return reply.code(204).send();
   });
 
@@ -322,7 +322,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
       .object({ present: z.boolean().default(true), tab: z.string().regex(/^[\w-]{1,64}$/).default("page"), surface: z.enum(["agents", "editor"]).default("agents") })
       .parse(request.body ?? {});
     await markCodePresent(request.userId, present, tab, surface).catch(() => undefined);
-    if (!present) leftCode(prisma, request.userId);
+    if (!present) leftAskPlace(prisma, request.userId);
     return reply.code(204).send();
   });
 

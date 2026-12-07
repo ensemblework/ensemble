@@ -1,21 +1,29 @@
 /**
- * What of Ensemble Node the Hub's Needs me shows (docs/35 §8.6, docs/02 §3.3). The rule: the Hub lists
- * only what a node's sessions ask for, named by the agent that asks (GitHub Copilot, Claude Code…), its
- * folder and computer, with the node it works for as secondary context. That is the questions and
- * permissions of a node run's agent (`agent_decisions` of the run's job, `GET /api/decisions`) and the
- * cards a run raises for its agent: a sign-in or captures held for a preview that carry the run's
- * `jobId` (`GET /api/node/approvals`); a run's own card in the chat (`run_decision`) is not listed, as its
- * decision is. A node's own requests (Ensemble writes, posts and drafts, starting, steering or handing over
- * a session, proposals, secrets, administrator commands, its own sign-ins and captures, room cards and its
- * computer tools) are answered in the Node chat only. `GET /api/shell` counts exactly the rows these
- * lists return.
+ * What of Ensemble Node the Hub's Needs me shows (docs/35 §8.6, docs/02 §3.3). The rule: every ask waiting on
+ * the owner is in its Node chat, and in Needs me too once it is no longer held there (workspace/ask-timers.ts:
+ * an ask made while the owner has that chat open waits there `ASK_HOLD_MS` first). Answered anywhere, it
+ * leaves both. The Hub lists:
+ *
+ * - **Decisions** (`GET /api/decisions?surface=hub`): the questions and permissions of a node run's agent
+ *   (`agent_decisions` of the run's job), named by the agent that asks (GitHub Copilot, Claude Code…), its
+ *   folder and computer, with the node it works for; and a node's questions about its computer tools
+ *   (`NODE_TOOL_DECISION`), named by the node and the computer. Each `origin.node.url` opens its card.
+ * - **Cards** (`GET /api/node/approvals`): every other pending card for the owner alone (Ensemble writes, posts
+ *   and drafts, sessions, proposals, secrets, administrator commands, sign-ins and captures, room cards), each
+ *   with a `url` to it in its chat. A computer card and a run's own card in the chat (`run_decision`) are not
+ *   listed, as their decision is.
+ *
+ * Node's setting `node.needsInEnsemble` off keeps all of these in the Node chat only. Only the account's owner,
+ * in their own space, sees a node's cards and computer-tool questions. `GET /api/shell` counts exactly the rows
+ * these lists return.
  */
 import type { AgentDecision, Prisma, PrismaClient } from "@prisma/client";
 import { ENGINE_LABELS, isCodeEngine } from "@ensemble/shared-types";
 import { nodeWebOrigin } from "../lib/node-origin.js";
 import { loadSettings } from "../lib/settings.js";
-import { NODE_TOOL_DECISION } from "./device-tool-decisions.js";
+import { COMPUTER_CARD, NODE_TOOL_DECISION } from "./device-tool-decisions.js";
 import { RUN_DECISION_CARD } from "./run-decisions.js";
+import { heldCard } from "../workspace/ask-timers.js";
 import { canAnswerDecision, closeStaleRunDecisions } from "../lib/decisions.js";
 import { waitingTaskIds } from "../lib/needs-me.js";
 import { ON_BOARD } from "../lib/node-tasks.js";
@@ -23,19 +31,32 @@ import { isGuestIn } from "../sharing/context.js";
 
 /** Card types a run raises for its agent (node/logins.ts `LOGIN_CARD`, evidence/held.ts `MEDIA_PREVIEW_CARD`). */
 const SESSION_CARD_TYPES = new Set(["login", "media_preview"]);
+/** Cards the Hub does not list: their decision is listed instead (node/device-tool-decisions.ts, node/run-decisions.ts). */
+const DECISION_CARD_TYPES = new Set([COMPUTER_CARD, RUN_DECISION_CARD]);
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
 
 /**
- * Whether a node's approval card is raised for one of its runs, so the Hub lists it: a run's sign-in or
- * held captures, which carry the run's `jobId`. The node's own sign-in or captures carry an `operation`
- * instead, and its other cards are its own requests.
+ * Whether a node's approval card is raised for one of its runs: a run's sign-in or held captures, which carry the
+ * run's `jobId`, so the Hub names the run's session as its origin. The node's own sign-in or captures carry an
+ * `operation` instead.
  */
 export function sessionCard(data: unknown): boolean {
   const row = record(data);
   return SESSION_CARD_TYPES.has(String(row.type ?? "")) && Boolean(text(row.jobId));
 }
+
+/**
+ * Whether the Hub lists one of the owner's pending Node cards: not a card whose decision is listed instead, and
+ * not one still held in its chat (`heldCard`, workspace/ask-timers.ts).
+ */
+export function hubListsCard(data: unknown, now = Date.now()): boolean {
+  return !DECISION_CARD_TYPES.has(String(record(data).type ?? "")) && !heldCard(data, now);
+}
+
+/** A node's question about its computer tools (node/device-tool-decisions.ts). */
+export const nodeToolQuestion = (row: { source?: string | null; toolName?: string | null }): boolean => row.source === "ensemble" && row.toolName === NODE_TOOL_DECISION;
 
 /**
  * Whether the Hub shows what this account's nodes' sessions ask (Node's setting `node.needsInEnsemble`,
@@ -54,16 +75,19 @@ export async function nodeRunJobs(prisma: PrismaClient, jobIds: Array<string | n
   return new Set(rows.map((row) => row.jobId));
 }
 
-/** The Hub's requests without those of node runs, when the account keeps them on Node. */
-export async function withoutHiddenNodeRequests<T extends { sessionId: string | null }>(prisma: PrismaClient, userId: string, rows: T[]): Promise<T[]> {
+/** The Hub's requests without those of nodes (their runs' and their computer-tool questions), when the account keeps them on Node. */
+export async function withoutHiddenNodeRequests<T extends { sessionId: string | null; source?: string | null; toolName?: string | null }>(prisma: PrismaClient, userId: string, rows: T[]): Promise<T[]> {
   if (!rows.length || (await nodeNeedsInEnsemble(prisma, userId))) return rows;
   const node = await nodeRunJobs(prisma, rows.map((row) => row.sessionId));
-  return rows.filter((row) => !row.sessionId || !node.has(row.sessionId));
+  return rows.filter((row) => !nodeToolQuestion(row) && (!row.sessionId || !node.has(row.sessionId)));
 }
 
-/** The Hub's Needs me leaves out a node's own computer-tool questions (node/device-tool-decisions.ts). */
-export function hubDecisionsWhere(): Prisma.AgentDecisionWhereInput {
-  return { NOT: { source: "ensemble", toolName: NODE_TOOL_DECISION } };
+/**
+ * The Hub's Needs me in space `spaceId`: a node's computer-tool questions are its owner's alone (Node is personal),
+ * so someone the space is shared with never sees them.
+ */
+export function hubDecisionsWhere(spaceId: string): Prisma.AgentDecisionWhereInput {
+  return isGuestIn(spaceId) ? { NOT: { source: "ensemble", toolName: NODE_TOOL_DECISION } } : {};
 }
 
 /** The agent's name for a run's engine, or null for anything else. */
@@ -149,10 +173,11 @@ export async function sessionOrigins(prisma: PrismaClient, spaceId: string, jobI
 }
 
 /**
- * Origins of a run's requests in a list of decisions, by decision id. A request with its own card in the
- * Node chat (node/run-decisions.ts) links to that card, else to its run's card.
+ * Origins of a run's requests and a node's computer-tool questions in a list of decisions, by decision id. A
+ * request with its own card in the Node chat (node/run-decisions.ts, node/device-tool-decisions.ts) links to that
+ * card, else to its run's card.
  */
-export async function decisionOrigins(prisma: PrismaClient, spaceId: string, rows: readonly Pick<AgentDecision, "id" | "source" | "sessionId" | "detail">[]): Promise<Map<string, SessionOrigin>> {
+export async function decisionOrigins(prisma: PrismaClient, spaceId: string, rows: readonly Pick<AgentDecision, "id" | "source" | "toolName" | "sessionId" | "detail">[]): Promise<Map<string, SessionOrigin>> {
   const jobOf = (row: (typeof rows)[number]) => (row.source === "ensemble" ? (text(record(row.detail).jobId) ?? row.sessionId) : null);
   const origins = await sessionOrigins(prisma, spaceId, rows.map(jobOf).filter((id): id is string => Boolean(id)));
   const site = nodeWebOrigin();
@@ -170,6 +195,43 @@ export async function decisionOrigins(prisma: PrismaClient, spaceId: string, row
     const card = cards.find((item) => record(item.data).decisionId === row.id);
     out.set(row.id, card && origin.node ? { ...origin, node: { ...origin.node, url: `${site}/r/${card.roomId}#m-${card.id}` } } : origin);
   }
+  for (const [id, origin] of await nodeToolOrigins(prisma, spaceId, rows.filter(nodeToolQuestion))) out.set(id, origin);
+  return out;
+}
+
+/**
+ * Origins of a node's questions about its computer tools, by decision id: the node and the chat it asks in, with a
+ * link to its card there (the one in the room it asked in, else its first), the computer, and the folder it is about.
+ */
+async function nodeToolOrigins(prisma: PrismaClient, spaceId: string, rows: readonly Pick<AgentDecision, "id" | "detail">[]): Promise<Map<string, SessionOrigin>> {
+  const out = new Map<string, SessionOrigin>();
+  const asked = rows.map((row) => ({ id: row.id, tool: record(record(row.detail).nodeTool) })).filter((row) => text(row.tool.nodeId) && text(row.tool.roomId));
+  if (!asked.length) return out;
+  const [nodes, cards] = await Promise.all([
+    prisma.nodeAgent.findMany({ where: { id: { in: [...new Set(asked.map((row) => String(row.tool.nodeId)))] }, userId: spaceId }, select: { id: true, slug: true, name: true } }),
+    prisma.nodeMessage.findMany({
+      where: { userId: spaceId, kind: "approval", AND: [{ data: { path: ["type"], equals: COMPUTER_CARD } }, { OR: asked.map((row) => ({ data: { path: ["decisionId"], equals: row.id } })) }] },
+      select: { id: true, roomId: true, data: true },
+      orderBy: { createdAt: "asc" },
+    }),
+  ]);
+  const rooms = await prisma.nodeRoom.findMany({ where: { id: { in: [...new Set([...asked.map((row) => String(row.tool.roomId)), ...cards.map((card) => card.roomId)])] } }, select: { id: true, title: true } });
+  const site = nodeWebOrigin();
+  for (const { id, tool } of asked) {
+    const node = nodes.find((row) => row.id === tool.nodeId);
+    if (!node) continue;
+    const mine = cards.filter((card) => record(card.data).decisionId === id);
+    const card = mine.find((row) => row.roomId === tool.roomId) ?? mine[0];
+    const roomId = card?.roomId ?? String(tool.roomId);
+    const target = text(tool.target) ?? "";
+    out.set(id, {
+      agent: null,
+      folder: tool.scope === "folder" && !/^(?:program|tool|unnamed|publish):/.test(target) ? text(tool.label) : null,
+      computer: text(tool.deviceName),
+      task: null,
+      node: { slug: node.slug, name: node.name, roomId, room: rooms.find((row) => row.id === roomId)?.title ?? null, url: site ? `${site}/r/${roomId}${card ? `#m-${card.id}` : ""}` : null },
+    });
+  }
   return out;
 }
 
@@ -177,16 +239,16 @@ export async function decisionOrigins(prisma: PrismaClient, spaceId: string, row
 export const HUB_DECISION_LIMIT = 500;
 
 /**
- * Requests the Hub's Needs me lists (`GET /api/decisions?surface=hub`), oldest first: a node's own
- * requests stay on Node, someone a space is shared with sees its runs' questions, not the owner's
- * own editors' prompts, and an ask still held in its Code tab thread waits there (workspace/ask-timers.ts).
+ * Requests the Hub's Needs me lists (`GET /api/decisions?surface=hub`), oldest first: someone a space is shared
+ * with sees its runs' questions, not the owner's own editors' prompts nor a node's computer-tool questions, and an
+ * ask still held in its chat (a Code tab thread, a Node room) waits there (workspace/ask-timers.ts).
  */
 export async function hubDecisionRows(prisma: PrismaClient, userId: string): Promise<AgentDecision[]> {
   await closeStaleRunDecisions(prisma, userId);
   const now = new Date();
   // A request past its time is closed on the next sweep: it no longer waits.
   const rows = await prisma.agentDecision.findMany({
-    where: { userId, status: "pending", expiresAt: { gt: now }, OR: [{ holdUntil: null }, { holdUntil: { lte: now } }], ...hubDecisionsWhere(), ...(isGuestIn(userId) ? { source: "ensemble" } : {}) },
+    where: { userId, status: "pending", expiresAt: { gt: now }, OR: [{ holdUntil: null }, { holdUntil: { lte: now } }], ...hubDecisionsWhere(userId), ...(isGuestIn(userId) ? { source: "ensemble" } : {}) },
     orderBy: { requestedAt: "asc" },
     take: HUB_DECISION_LIMIT,
   });
