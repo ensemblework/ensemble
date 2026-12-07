@@ -83,14 +83,17 @@ function useWindowState(frame: WindowFrame | null) {
       else void windowCommand<boolean>("is_fullscreen").then((value) => { if (live) root.toggleAttribute("data-window-fullscreen", value === true); }).catch(() => undefined);
     };
     read();
-    // Once a resize settles, not on every step of a drag along the edge.
+    // Once a resize settles, not on every step of a drag along the edge; and again when the window gets the focus,
+    // since macOS may still be leaving full screen when the last resize settles.
     let timer: ReturnType<typeof setTimeout> | undefined;
     const settle = () => { clearTimeout(timer); timer = setTimeout(read, 120); };
     window.addEventListener("resize", settle);
+    window.addEventListener("focus", read);
     return () => {
       live = false;
       clearTimeout(timer);
       window.removeEventListener("resize", settle);
+      window.removeEventListener("focus", read);
       root.removeAttribute("data-window-fullscreen");
     };
   }, [frame]);

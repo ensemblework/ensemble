@@ -136,7 +136,8 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
 ///   page's own listeners come first, as in a browser: the script decides only once they have run,
 ///   and leaves a key one of them took (Code's font size, a diagram's own zoom). On macOS the View
 ///   menu answers Cmd =, - and 0 (AppKit offers them to it only when the page leaves them alone), in
-///   a frame too; the script takes the rest (+, and the keypad's +). On Windows and Linux Node's
+///   a frame too, with Shift or without (= is Shift+0 on a German keyboard), so the script leaves
+///   them to it and takes only + and _: each press is one step. On Windows and Linux Node's
 ///   frame passes the keys to the Hub (`zoom` on the embed bridge). Ctrl with the mouse wheel zooms a
 ///   step at a time, after the page's own elements; over Node's frame the wheel is the frame's.
 ///

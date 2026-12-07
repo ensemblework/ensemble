@@ -157,6 +157,11 @@ pub fn run() {
                 // Window events come on the main thread.
                 push_window_state(window.app_handle(), false);
             }
+            // The window's notifications end with it (`lights.rs`).
+            #[cfg(target_os = "macos")]
+            if window.label() == MAIN_WINDOW && matches!(event, tauri::WindowEvent::Destroyed) {
+                lights::stop_keeping();
+            }
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             desktop::on_window_event(window, event);
         })
@@ -224,7 +229,7 @@ pub fn run() {
             // The traffic lights in the middle of the top bar at this level, and kept there.
             #[cfg(target_os = "macos")]
             if let Ok(ns_window) = window.ns_window() {
-                // `setup` runs on the main thread, and the window lives as long as the app.
+                // `setup` runs on the main thread; the observers go with the window (`stop_keeping`).
                 unsafe {
                     lights::place(ns_window, level);
                     lights::keep_placed(ns_window, current_zoom, window_changed);

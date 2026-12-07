@@ -197,12 +197,22 @@ test("Windows at 150%: maximised, restored and full screen as the app says", asy
 
 test("a screen without a top row still moves the window; macOS draws no buttons of its own", async () => {
   reset();
-  desktop({ titleBar: "overlay", platform: "macos" }, { "plugin:window|is_fullscreen": true });
+  // An older desktop build tells the page nothing: it asks the window, and again when the window gets the focus.
+  const answers: Record<string, unknown> = { "plugin:window|is_fullscreen": true };
+  desktop({ titleBar: "overlay", platform: "macos" }, answers);
   document.documentElement.setAttribute("data-title-bar", "overlay");
   const { host, unmount } = await render(createElement(WindowFrameChrome));
   assert.ok(host.querySelector(".window-drag-strip[data-tauri-drag-region]"));
   assert.equal(host.querySelector(".window-controls"), null);
   assert.ok(document.documentElement.hasAttribute("data-window-fullscreen"), "full screen hides the traffic lights and their room");
+  answers["plugin:window|is_fullscreen"] = false;
+  await act(async () => { window.dispatchEvent(new window.Event("focus")); });
+  await settle(10);
+  assert.equal(document.documentElement.hasAttribute("data-window-fullscreen"), false, "out of full screen by the time it has the focus");
+  answers["plugin:window|is_fullscreen"] = true;
+  await act(async () => { window.dispatchEvent(new window.Event("focus")); });
+  await settle(10);
+  assert.ok(document.documentElement.hasAttribute("data-window-fullscreen"));
   await unmount();
   assert.equal(document.documentElement.hasAttribute("data-window-fullscreen"), false);
   reset();

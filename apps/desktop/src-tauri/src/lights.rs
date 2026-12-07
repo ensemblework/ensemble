@@ -10,7 +10,7 @@
 //! (`push_window_state`, lib.rs: whether it is full screen, and the room the lights take). In full
 //! screen the lights belong to AppKit's title bar, and are left alone.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{c_void, CStr};
 use std::ptr::NonNull;
 
@@ -81,6 +81,8 @@ thread_local! {
     static PLACING: Cell<bool> = const { Cell::new(false) };
     /// A state change already waits on the main queue.
     static TELLING: Cell<bool> = const { Cell::new(false) };
+    /// The window's observers (`keep_placed`), until the window goes (`stop_keeping`).
+    static OBSERVERS: RefCell<Vec<Retained<AnyObject>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Whether the window is full screen, as AppKit has it now (so right once a transition has ended).
@@ -158,8 +160,8 @@ pub unsafe fn place(ns_window: *mut c_void, percent: u16) -> Option<f64> {
 /// runs `changed` once from the main queue (outside AppKit's own work, and once for a burst of them).
 ///
 /// # Safety
-/// `ns_window` must be the app's main `NSWindow`, which lives as long as the app, and this must run
-/// on the main thread.
+/// `ns_window` must be the app's main `NSWindow`, and this must run on the main thread; call
+/// `stop_keeping` when the window goes.
 pub unsafe fn keep_placed(ns_window: *mut c_void, level: fn() -> u16, changed: fn()) {
     let window = ns_window as *mut AnyObject;
     if window.is_null() {
@@ -186,8 +188,28 @@ pub unsafe fn keep_placed(ns_window: *mut c_void, level: fn() -> u16, changed: f
             queue: std::ptr::null_mut::<AnyObject>(),
             usingBlock: &*block
         ];
-        // Kept for the window's life, which is the app's.
-        std::mem::forget(Retained::retain(observer));
+        // Kept until the window goes (`stop_keeping`).
+        if let Some(observer) = Retained::retain(observer) {
+            OBSERVERS.with(|observers| observers.borrow_mut().push(observer));
+        }
+    }
+}
+
+/// Stops `keep_placed` when the window goes, so nothing is told about a window that is no more.
+/// Main thread only.
+pub fn stop_keeping() {
+    let observers = OBSERVERS.with(|observers| std::mem::take(&mut *observers.borrow_mut()));
+    if observers.is_empty() {
+        return;
+    }
+    unsafe {
+        let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+        if center.is_null() {
+            return;
+        }
+        for observer in &observers {
+            let () = msg_send![center, removeObserver: &**observer];
+        }
     }
 }
 
