@@ -151,7 +151,7 @@ function useNow(active: boolean): number {
 
 /**
  * While the thread is on screen it says so every few seconds: what its agent asks meanwhile waits here for
- * 2 minutes before it also goes to Needs me. Hidden or closed, it says so once, and an ask still held goes to
+ * 1 minute before it also goes to Needs me. Hidden or closed, it says so once, and an ask still held goes to
  * Needs me shortly unless the person is on the Agents tab (hub-api workspace/ask-timers.ts).
  */
 function useThreadWatch(threadId: string | null, visible: boolean) {

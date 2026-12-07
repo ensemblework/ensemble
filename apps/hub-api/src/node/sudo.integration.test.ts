@@ -206,9 +206,9 @@ test("the owner approves the exact command with their password, sealed for the c
     );
     assert.equal(computer.heard.length, 0, "nothing runs before the owner answers");
 
-    // Answered only in the Node chat: not in the Hub's Needs me or the CLI; Node's activity keeps it.
-    assert.ok(!(json(await mira.inject({ method: "GET", url: "/api/node/approvals" })).approvals as Array<{ id: string }>).some((row) => row.id === card.id));
-    assert.equal(json(await mira.inject({ method: "GET", url: "/api/shell" })).nodeApprovals, 0);
+    // Its password box is only in the Node chat: the Hub's Needs me lists it with a link there (node/needs-me.ts); Node's activity keeps it.
+    assert.ok((json(await mira.inject({ method: "GET", url: "/api/node/approvals" })).approvals as Array<{ id: string }>).some((row) => row.id === card.id));
+    assert.equal(json(await mira.inject({ method: "GET", url: "/api/shell" })).nodeApprovals, 1);
     assert.ok((json(await mira.inject({ method: "GET", url: "/api/node/activity" })).approvals as Array<{ id: string }>).some((row) => row.id === card.id));
 
     const target = json(await mira.inject({ method: "GET", url: `/api/node/sudo/${card.id}` }));
