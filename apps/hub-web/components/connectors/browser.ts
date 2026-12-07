@@ -12,7 +12,7 @@ export const browser = {
     if (inAccountApp()) {
       void continueInBrowser(`${window.location.pathname}${window.location.search}`).then((opened) => {
         // A consequence the screen does not show: the connection is finished elsewhere.
-        if (opened) emitToast("Finish connecting in your browser. Ensemble here shows the connection when you come back.", { durationMs: 8000 });
+        if (opened) emitToast("Finish connecting in your browser: app sign-in only works there. The connection shows here when you are done.", { durationMs: 8000 });
         else window.location.assign(url);
       });
       return;

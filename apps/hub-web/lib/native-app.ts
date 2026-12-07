@@ -63,3 +63,18 @@ export async function continueInBrowser(path: string): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * Ensemble Node's page `url` in the system browser, the explicit choice when the Nodes tab could not show it: the
+ * app's window keeps Node in the Nodes tab otherwise. False outside the app or when the app refuses.
+ */
+export async function openNodeInBrowser(url: string): Promise<boolean> {
+  const invoke = invoker();
+  if (!invoke || !inAccountApp()) return false;
+  try {
+    await invoke("open_in_browser", { url });
+    return true;
+  } catch {
+    return false;
+  }
+}

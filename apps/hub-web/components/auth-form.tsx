@@ -120,7 +120,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
             </button>
             <p className="mt-2 text-center text-[12px] text-muted">
               {handoffExpired ? "That sign-in took too long. " : ""}
-              {mode === "signup" ? "Create your account there; every sign-in method works." : "Every sign-in method works there."}
+              {mode === "signup" ? "Create your account there. " : ""}Google, GitHub and Microsoft sign-in only work in a browser.
               {emailAvailable && !closed ? " Or use your email below." : ""}
             </p>
           </div>

@@ -3,8 +3,8 @@
 /**
  * Links into Ensemble Node from the rest of the Hub (Needs me, the top bar's activity). Where the Nodes tab is
  * offered they open that page there, in this tab (`/nodes/r/<room>#m-<id>`). In a space shared with you, which has
- * no Nodes tab, they open your own space on that page. The packaged desktop app, or a server whose Hub has no
- * tab, opens Node's own site in a new tab.
+ * no Nodes tab, they open your own space on that page. A server whose Hub has no tab opens Node's own site in a new
+ * tab. The packaged desktop app (local-only, which has no Node) shows no link.
  */
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
@@ -26,7 +26,7 @@ export type NodeLinkContext = { offered: boolean; guest: boolean; desktop: boole
  * (`https://node.ensemblework.com/r/abc#m-1`). Null when it is neither, or when Node is not reachable from here.
  */
 export function nodeDestination(target: string | null | undefined, context: NodeLinkContext): NodeDestination | null {
-  if (!target) return null;
+  if (!target || context.desktop) return null;
   let page: string | null = null;
   let origin = guestOrigin(context.nodeUrl);
   if (target.startsWith("/")) {
@@ -43,8 +43,8 @@ export function nodeDestination(target: string | null | undefined, context: Node
   }
   if (!page) return null;
   const site = origin ? standaloneUrl(origin, page) : undefined;
-  if (!context.desktop && context.offered) return { href: hubPathFor(page), mode: "tab", ...(site ? { site } : {}) };
-  if (!context.desktop && context.guest) return { href: hubPathFor(page), mode: "own-space", ...(site ? { site } : {}) };
+  if (context.offered) return { href: hubPathFor(page), mode: "tab", ...(site ? { site } : {}) };
+  if (context.guest) return { href: hubPathFor(page), mode: "own-space", ...(site ? { site } : {}) };
   return site ? { href: site, mode: "site", site } : null;
 }
 
