@@ -64,7 +64,7 @@ async function page(fakes: Fakes) {
   document.body.append(host);
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
-  const old = { waitingTasks: api.waitingTasks, decisions: api.decisions, nodeApprovals: api.nodeApprovals, decideAgent: api.decideAgent, settleNodeApproval: api.settleNodeApproval, shell: api.shell, nodeShelf: api.nodeShelf, decidedForYou: api.decidedForYou, nodeLoginTarget: api.nodeLoginTarget };
+  const old = { waitingTasks: api.waitingTasks, decisions: api.decisions, nodeApprovals: api.nodeApprovals, decideAgent: api.decideAgent, settleNodeApproval: api.settleNodeApproval, shell: api.shell, nodeShelf: api.nodeShelf, decidedForYou: api.decidedForYou, nodeLoginTarget: api.nodeLoginTarget, nodeSecretTarget: api.nodeSecretTarget };
   const sent: string[] = [];
   let decisions = fakes.decisions;
   let cards = fakes.cards;
@@ -73,6 +73,8 @@ async function page(fakes: Fakes) {
   api.nodeLoginTarget = async () => {
     throw new ApiError("No computer here.", 404);
   };
+  // Where a secret goes is still being read: the form shows, its Save waits.
+  api.nodeSecretTarget = () => new Promise<never>(() => {});
   api.decisions = async () => ({ decisions });
   api.nodeApprovals = async () => ({ approvals: cards, nodeUrl: NODE });
   api.shell = (async () => ({ user: { id: "u1" }, space: null })) as unknown as typeof api.shell;
@@ -179,16 +181,41 @@ test("a node's two-answer card is answered here with its own words; any other ca
     assert.ok(button(postCard!, /^\s*Post$/) && button(postCard!, /Discard/), "a post: Post or Discard");
     assert.match(postCard!.textContent ?? "", /Shipped the pricing page/, "the draft it would post");
     assert.match(toolsCard!.querySelector('[data-testid="held-calls"]')?.textContent ?? "", /Create tasksCreate 2 tasks in Launch/);
+    assert.equal(nodes.querySelectorAll('[data-testid="node-card-chat"]').length, 1, "the command as administrator; the secret has its own form");
     for (const chat of nodes.querySelectorAll<HTMLElement>('[data-testid="node-card-chat"]')) {
       assert.equal(button(chat, /Approve|Discard|Save|Run as administrator/), undefined, "answered in its chat only");
       const link = [...chat.querySelectorAll("a")].find((row) => /Open in chat/.test(row.textContent ?? ""));
-      assert.match(link?.getAttribute("href") ?? "", /^\/nodes\/r\/room-1#m-c-(secret|sudo)$/);
+      assert.match(link?.getAttribute("href") ?? "", /^\/nodes\/r\/room-1#m-c-sudo$/);
     }
     view.next({ cards: [tools, secret, sudo] });
     await act(async () => button(postCard!, /^\s*Post$/)!.click());
     await view.settle();
     assert.deepEqual(view.sent, ["settle c-post approve"]);
     assert.doesNotMatch(view.host.textContent ?? "", /Shipped the pricing page/);
+  } finally {
+    await view.done();
+  }
+});
+
+test("a listed secret card is answered here with the sealed secret form, or declined, and opens its chat too", async () => {
+  const secret = nodeCard("c-secret", { type: "secret", name: "STRIPE_TEST_KEY", computer: "Studio" }, { body: "To run the checkout tests" });
+  const view = await page({ decisions: [], cards: [secret] });
+  try {
+    const card = view.host.querySelector<HTMLElement>('[data-testid="node-card-secret"]')!;
+    assert.ok(card, "listed");
+    assert.match(card.querySelector(".font-medium")?.textContent ?? "", /@lead needs a secret: STRIPE_TEST_KEY/);
+    const value = card.querySelector<HTMLInputElement>('input[aria-label="Value for STRIPE_TEST_KEY"]');
+    assert.equal(value?.type, "password", "the value box");
+    assert.ok(card.querySelector('input[aria-label="Where STRIPE_TEST_KEY may be sent"]'), "where it may be sent");
+    assert.equal(card.querySelector("[data-secret-route]")?.getAttribute("data-secret-route"), "loading", "sealed for the computer once its key is read");
+    assert.equal(button(card, /Save to/)?.disabled, true, "nothing to send yet");
+    const link = [...card.querySelectorAll("a")].find((row) => /Open in chat/.test(row.textContent ?? ""));
+    assert.equal(link?.getAttribute("href"), "/nodes/r/room-1#m-c-secret");
+    view.next({ cards: [] });
+    await act(async () => button(card, /Decline/)!.click());
+    await view.settle();
+    assert.deepEqual(view.sent, ["settle c-secret discard"]);
+    assert.equal(view.host.querySelector('[data-testid="node-card-secret"]'), null);
   } finally {
     await view.done();
   }

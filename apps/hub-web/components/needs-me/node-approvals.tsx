@@ -6,6 +6,7 @@ import { Check, KeyRound, LogIn, Monitor, X } from "lucide-react";
 import { NodeLink } from "@/components/nodes/node-link";
 import { useToast } from "@/components/toast";
 import { api, ApiError, type AgentDecisionRecord, type NodeApprovalCard } from "@/lib/api";
+import { keptText, parseAllow, routeText, secretAnswer, targetFingerprint } from "@/lib/node-secret";
 import { codeAnswer, loginFingerprint, loginRouteText, typedLoginAnswer } from "@/lib/node-login";
 import { answeredInPlace, cardUrl, nodeCardWords, sessionCard } from "@/lib/node-asks";
 import { relative } from "@/lib/format";
@@ -23,6 +24,61 @@ function wants(card: NodeApprovalCard): string {
 
 /** Who asks a run's card, as its first line names it before what it wants: the session's agent. */
 const asker = (card: NodeApprovalCard): string => card.origin?.agent ?? "The agent";
+
+/**
+ * The value is encrypted here for the computer on the card (lib/node-secret.ts) and sent once; it is
+ * not kept in this page after sending. A computer too old for a key gets it over HTTPS, and the card
+ * says so.
+ */
+function SecretForm({ card, onDone }: { card: NodeApprovalCard; onDone: () => void }) {
+  const toast = useToast();
+  const [value, setValue] = useState("");
+  const [allowText, setAllowText] = useState((card.data.allow ?? []).join(", "));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const name = card.data.name ?? "SECRET";
+  const target = useQuery({ queryKey: ["node-secret", card.id], queryFn: () => api.nodeSecretTarget(card.id), retry: false, staleTime: 30_000 });
+  const fingerprint = useQuery({ queryKey: ["node-secret-key", card.id, target.data?.route.mode === "sealed" ? target.data.route.sealKey.kid : null], queryFn: () => targetFingerprint(target.data!), enabled: Boolean(target.data) });
+  const computer = target.data?.computer.name ?? card.data.computer ?? "your computer";
+  const allow = parseAllow(allowText);
+  const blocked = target.data?.route.mode === "pair_again";
+  return (
+    <form
+      className="mt-3 space-y-2"
+      autoComplete="off"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!value || !target.data) return;
+        setBusy(true);
+        setError(null);
+        secretAnswer(target.data, card, value, allow, window.location.origin)
+          .then((answer) => api.saveNodeSecret(card.id, answer))
+          .then(() => {
+            setValue("");
+            onDone();
+          })
+          .catch((failure: Error) => setError(failure.message))
+          .finally(() => setBusy(false));
+      }}
+    >
+      <label className="field flex items-center gap-2">
+        <KeyRound size={14} className="shrink-0 text-muted" />
+        <input type="password" value={value} onChange={(event) => setValue(event.target.value)} autoComplete="new-password" spellCheck={false} aria-label={`Value for ${name}`} placeholder={`Paste ${name}`} className="min-w-0 flex-1 bg-transparent font-mono outline-none" disabled={busy || blocked} />
+      </label>
+      <label className="block text-[12px] text-muted">
+        Only send it to (optional)
+        <input value={allowText} onChange={(event) => setAllowText(event.target.value)} spellCheck={false} aria-label={`Where ${name} may be sent`} placeholder="https://api.example.com" className="field mt-1 w-full font-mono text-[12px]" disabled={busy || blocked} />
+      </label>
+      <div className="text-[12px] text-muted" data-secret-route={target.data?.route.mode ?? "loading"}>
+        {target.data ? routeText(target.data, fingerprint.data ?? null) : target.error ? (target.error as Error).message : "Checking how this goes to the computer…"} {keptText(name, computer, allow)} The node and its models never see it.
+      </div>
+      {error ? <div className="text-[12px] text-danger">{error}</div> : null}
+      <button type="submit" className="btn-primary" disabled={!value || busy || !target.data || blocked}>
+        <Check size={13} /> Save to {computer}
+      </button>
+    </form>
+  );
+}
 
 /**
  * A tab on the person's computer waits for them to sign in (B11), or to pass a human check there. The
@@ -273,17 +329,20 @@ function CardBody({ card }: { card: NodeApprovalCard }) {
 /**
  * A node's own card, in Ensemble Node's words: one with two answers (held writes, a post, work on the computer, a new
  * node or crew, a crew member, a plan's decision, sharing with a room) is answered here in one press with
- * `POST /api/node/approvals/:id`; any other (a secret, a sign-in, a command as administrator, captures, a request from
- * a room, a drafted request) opens its chat, where it is answered.
+ * `POST /api/node/approvals/:id`; a secret with its value, sealed in this browser for the computer (`SecretForm`), or
+ * declined; any other (a sign-in, a command as administrator, captures, a request from a room, a drafted request)
+ * opens its chat, where it is answered.
  */
 function OwnCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: string | null }) {
+  const client = useQueryClient();
   const settle = useSettle(card);
   const handle = card.node?.slug ?? "node";
   const words = nodeCardWords(card.data, handle, card.room?.title ?? "this chat");
+  const secret = card.data.type === "secret";
   const inPlace = answeredInPlace(card.data);
   const open = cardUrl(card, nodeUrl);
   return (
-    <div className="review-card items-start" data-testid={inPlace ? "node-card" : "node-card-chat"} data-motion-slot="needs.waiting" data-state="waiting">
+    <div className="review-card items-start" data-testid={secret ? "node-card-secret" : inPlace ? "node-card" : "node-card-chat"} data-motion-slot="needs.waiting" data-state="waiting">
       <div className="flex items-start justify-between gap-3">
         <span className="min-w-0">
           <span className="block text-[12px] uppercase tracking-[0.04em] text-muted">
@@ -293,7 +352,7 @@ function OwnCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: string | 
           <span className="block text-[15px] font-medium">{words.title}</span>
           <span className="mt-0.5 block text-[12px] text-muted">{relative(card.createdAt)}</span>
         </span>
-        {inPlace ? (
+        {inPlace || secret ? (
           <NodeLink className="btn shrink-0" url={open}>
             Open in chat
           </NodeLink>
@@ -301,7 +360,22 @@ function OwnCard({ card, nodeUrl }: { card: NodeApprovalCard; nodeUrl: string | 
       </div>
       <CardBody card={card} />
       {card.data.error ? <div className="mt-2 text-[12px] text-danger">{card.data.error}</div> : null}
-      {inPlace ? (
+      {secret ? (
+        <>
+          <SecretForm
+            card={card}
+            onDone={() => {
+              void client.invalidateQueries({ queryKey: ["node-approvals"] });
+              void client.invalidateQueries({ queryKey: ["shell"] });
+            }}
+          />
+          <div className="mt-2 flex items-center gap-2">
+            <button type="button" className="btn-ghost" onClick={() => settle.mutate("discard")} disabled={settle.isPending}>
+              <X size={13} aria-hidden /> {words.discard}
+            </button>
+          </div>
+        </>
+      ) : inPlace ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button type="button" className="btn-primary" onClick={() => settle.mutate("approve")} disabled={settle.isPending}>
             <Check size={13} aria-hidden /> {words.approve}
