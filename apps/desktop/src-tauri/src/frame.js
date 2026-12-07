@@ -44,7 +44,8 @@
     if (mac && !e.shiftKey && (k === "=" || k === "-" || k === "0")) return null;
     if (k === "=" || k === "+") return "in";
     if (k === "-" || k === "_") return "out";
-    if (k === "0") return "reset";
+    // 0 resets only as itself: with Shift it is another key (= on a German keyboard, ) on a US one).
+    if (k === "0" && !e.shiftKey) return "reset";
     return null;
   }
   function zoom(change) {

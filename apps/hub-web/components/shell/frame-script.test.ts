@@ -57,6 +57,7 @@ test("the key as typed: Ctrl+Insert stays Copy, and other keys and modifiers are
   assert.deepEqual(await press({ key: "Insert", code: "Numpad0", ctrlKey: true }), [], "the keypad's 0 with Num Lock off");
   assert.deepEqual(await press({ key: "ß", code: "Minus", ctrlKey: true }), [], "a German layout's ß");
   assert.deepEqual(await press({ key: ")", code: "Digit0", ctrlKey: true, shiftKey: true }), []);
+  assert.deepEqual(await press({ key: "0", code: "Digit0", ctrlKey: true, shiftKey: true }), [], "0 with Shift is not a reset");
   assert.deepEqual(await press({ key: "=", code: "Equal", ctrlKey: true, altKey: true }), []);
   assert.deepEqual(await press({ key: "=", code: "Equal", metaKey: true }), []);
   assert.deepEqual(await press({ key: "=", code: "Equal" }), []);
@@ -94,6 +95,7 @@ test("macOS: the View menu answers Cmd =, - and 0; the script takes + and the Sh
   // A German keyboard types = with Shift and 0, which the menu does not answer: the script does (the app counts one
   // step should both, `same_press`).
   assert.deepEqual(await press({ key: "=", code: "Digit0", metaKey: true, shiftKey: true }), ["in"], "German Cmd =");
+  assert.deepEqual(await press({ key: "0", code: "Digit0", metaKey: true, shiftKey: true }), [], "never a reset for that key");
   assert.deepEqual(await press({ key: "+", code: "BracketRight", metaKey: true }), ["in"], "German Cmd +, a key of its own");
   assert.deepEqual(await press({ key: "-", code: "Slash", metaKey: true }), [], "German Cmd -: the menu's");
   assert.deepEqual(await press({ key: "+", code: "Equal", metaKey: true, shiftKey: true }), ["in"]);
