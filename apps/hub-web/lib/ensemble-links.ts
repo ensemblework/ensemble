@@ -5,7 +5,7 @@
  */
 import { refKind, refPath } from "@ensemble/shared-types";
 import { boardHref } from "./page-boards";
-import { isNodesPath, openTarget } from "./node-bridge";
+import { HUB_RESERVED_PARAMS, OPEN_EXACT, guestPathFor, hubPathFor, isNodesPath, nodePath, openTarget } from "./node-bridge";
 
 /** Ensemble's hosted Hubs and Node sites. A link to one that is not this environment opens there, in a new tab. */
 export const HUB_ORIGINS: readonly string[] = ["https://app.ensemblework.com", "https://test.ensemblework.com"];
@@ -18,7 +18,7 @@ export type LinkKind = "task" | "project" | "page" | "file" | "people" | "repo" 
 export type LinkEnv = { origin: string | null; nodeOrigin: string | null };
 
 export type EnsembleLink =
-  /** One record in this Hub. `href` is its Hub path; `id` is null when the address names it only by `label` (a person's search). */
+  /** One record in this Hub. `href` is its Hub path, built from `kind` and `id`; `id` is null when the address names it only by `label` (a person's search). */
   | { to: "record"; kind: LinkKind; id: string | null; href: string; label?: string }
   /** Another page of this Hub (Today, Settings). */
   | { to: "page"; href: string; pathname: string }
@@ -29,6 +29,11 @@ export type EnsembleLink =
 
 const SENTINEL = "ensemble-link-id";
 const HUB_BASE = "https://hub.invalid";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A plot tile's own id inside its plot space (`plots-workspace.ts` allows 1 to 40 characters; Ensemble makes them from these). */
+const TILE = /^[\w.~-]{1,40}$/;
+// eslint-disable-next-line no-control-regex
+const UNSAFE = /[\\\s\u0000-\u001f\u007f]/;
 
 type Matcher = { kind: LinkKind; pathname: string; param: string | null };
 
@@ -45,7 +50,7 @@ const MATCHERS: Matcher[] = (["task", "project", "page", "file", "repo", "delive
   return param ? [{ kind, pathname: url.pathname, param }] : [];
 });
 
-/** Addresses the Hub also reads for one record (the context graph's paths, a side peek, boards). */
+/** Addresses the Hub also reads for one record (the context graph's paths, boards). */
 const EXTRA_PARAMS: Matcher[] = [
   { kind: "people", pathname: "/context", param: "person" },
   { kind: "repo", pathname: "/context", param: "repo" },
@@ -56,98 +61,166 @@ const EXTRA_PARAMS: Matcher[] = [
 
 const PEEK_KINDS: Record<string, LinkKind> = { task: "task", project: "project", page: "page", deliverable: "deliverable", person: "people" };
 
-const segment = (value: string): string | null => {
+const decoded = (value: string): string | null => {
   try {
-    const id = decodeURIComponent(value);
-    return id && !/[\s/]/.test(id) ? id : null;
+    return decodeURIComponent(value);
   } catch {
     return null;
   }
 };
 
-/** An id in a Hub address has a digit: `/pages/new` and other words are screens, not records. */
-const addressId = (value: string): string | null => {
-  const id = segment(value);
-  return id && /\d/.test(id) ? id : null;
-};
-
-/** Where a record opens in this Hub, or null when it has no page of its own. */
-export function recordHref(kind: LinkKind, id: string, label = ""): string | null {
-  if (kind === "board") return boardHref(id);
-  if (kind === "room") return `/nodes/r/${encodeURIComponent(id)}`;
-  // A person opens by id in the side peek (`app/(hub)/context/screen.tsx`); the name filters the list too.
-  if (kind === "people") return `/context?tab=people&person=${encodeURIComponent(id)}${label ? `&search=${encodeURIComponent(label)}` : ""}`;
-  // A repository opens marked in Context's Repos (the context graph's path); the mention link only searches its name.
-  if (kind === "repo") return `/context?tab=repos&repo=${encodeURIComponent(id)}`;
-  return refPath({ kind, id, label });
+/**
+ * A record id of the shape Ensemble's records have, lower-cased: a uuid, and for a plot tile
+ * `<plot uuid>/<tile id>`. Anything else (a word, a path, an encoded slash or backslash) is no id.
+ */
+export function recordId(kind: LinkKind, value: string | null | undefined): string | null {
+  if (!value) return null;
+  if (kind === "plot" && value.includes("/")) {
+    const [space, tile, ...rest] = value.split("/");
+    return !rest.length && UUID.test(space!) && TILE.test(tile!) ? `${space!.toLowerCase()}/${tile}` : null;
+  }
+  return UUID.test(value) ? value.toLowerCase() : null;
 }
 
-/** The record a Hub address opens, or null. */
-export function recordAt(url: URL): { kind: LinkKind; id: string | null; label?: string } | null {
-  const params = url.searchParams;
-  const peek = params.get("peek");
-  if (peek) {
-    const kind = PEEK_KINDS[params.get("kind") ?? "task"];
-    const id = addressId(encodeURIComponent(peek));
-    if (kind && id) return { kind, id };
+/**
+ * A path on this Hub's own origin, or null: one leading `/` (never `//` or `/\`), no backslash, white
+ * space or control character, and still on the same origin once resolved. Every chip's in-app href
+ * passes this, after it is built.
+ */
+export function hubHref(href: string | null | undefined): string | null {
+  if (!href || !href.startsWith("/") || href.startsWith("//") || UNSAFE.test(href)) return null;
+  try {
+    const url = new URL(href, HUB_BASE);
+    return url.origin === HUB_BASE && !url.pathname.startsWith("//") ? href : null;
+  } catch {
+    return null;
   }
+}
+
+/**
+ * Where a record opens in this Hub: built only from its kind and a checked id, never from the address
+ * it was written as, so a chip opens the record it shows. Null when the id is not one or the record has
+ * no page of its own.
+ */
+export function recordHref(kind: LinkKind, rawId: string): string | null {
+  const id = recordId(kind, rawId);
+  if (!id) return null;
+  const encoded = encodeURIComponent(id);
+  let href: string | null;
+  if (kind === "board") href = boardHref(id);
+  else if (kind === "room") href = `/nodes/r/${encoded}`;
+  // A person opens by id in the side peek (`app/(hub)/context/screen.tsx`).
+  else if (kind === "people") href = `/context?tab=people&person=${encoded}`;
+  // A repository opens marked in Context's Repos (the context graph's path); the mention link only searches its name.
+  else if (kind === "repo") href = `/context?tab=repos&repo=${encoded}`;
+  else if (kind === "plot" && id.includes("/")) {
+    const [space, tile] = id.split("/");
+    href = `/plots?space=${encodeURIComponent(space!)}&tile=${encodeURIComponent(tile!)}`;
+  } else href = refPath({ kind, id, label: "" });
+  return hubHref(href);
+}
+
+/**
+ * The record a Hub address opens, or null. A side peek (`?peek=<id>&kind=`) counts only on a page
+ * of the Hub that shows one.
+ */
+export function recordAt(url: URL): { kind: LinkKind; id: string } | null {
+  const params = url.searchParams;
   for (const matcher of [...MATCHERS, ...EXTRA_PARAMS]) {
     if (matcher.param) {
       if (url.pathname !== matcher.pathname) continue;
-      const value = params.get(matcher.param);
-      const id = value ? addressId(encodeURIComponent(value)) : null;
+      const id = recordId(matcher.kind, params.get(matcher.param));
       if (id) return { kind: matcher.kind, id };
       continue;
     }
     const prefix = `${matcher.pathname}/`;
     if (!url.pathname.startsWith(prefix)) continue;
-    const id = addressId(url.pathname.slice(prefix.length));
+    const id = recordId(matcher.kind, decoded(url.pathname.slice(prefix.length)));
     if (id) return { kind: matcher.kind, id };
   }
   // A plot tile (`/plots?space=<id>&tile=<id>`) is one record with a two-part id.
-  if (url.pathname === "/plots" && params.get("space") && params.get("tile")) return { kind: "plot", id: `${params.get("space")}/${params.get("tile")}` };
-  // A person named only by name (`/context?tab=people&search=Mira Chen`, the mention link).
-  if (url.pathname === "/context" && params.get("tab") === "people" && params.get("search")?.trim()) return { kind: "people", id: null, label: params.get("search")!.trim() };
+  if (url.pathname === "/plots") {
+    const id = recordId("plot", `${params.get("space") ?? ""}/${params.get("tile") ?? ""}`);
+    if (id) return { kind: "plot", id };
+  }
+  const peek = params.get("peek");
+  if (peek && OPEN_EXACT.has(url.pathname)) {
+    const kind = PEEK_KINDS[params.get("kind") ?? "task"];
+    const id = kind ? recordId(kind, peek) : null;
+    if (kind && id) return { kind, id };
+  }
   return null;
 }
 
-/** A path of this Hub (relative to its origin) as a link, or null when it is not one the Hub opens in place. */
-function inHub(url: URL, origin: string): EnsembleLink | null {
-  const href = `${url.pathname}${url.search}${url.hash}`;
-  if (isNodesPath(url.pathname)) return { to: "node", target: href };
+/** A person named only by name (`/context?tab=people&search=Mira Chen`, the mention link): the name, or null. */
+function personByName(url: URL): string | null {
+  if (url.pathname !== "/context" || url.searchParams.get("tab") !== "people" || url.searchParams.get("person")) return null;
+  const name = url.searchParams.get("search")?.replace(/\s+/g, " ").trim();
+  return name && name.length <= 200 ? name : null;
+}
+
+/** A path of this Hub as a link, or null when it is not one the Hub opens in place. */
+function inHub(url: URL): EnsembleLink | null {
+  if (isNodesPath(url.pathname)) {
+    const page = guestPathFor(url.pathname, url.search, url.hash);
+    const target = page ? hubHref(hubPathFor(page)) : null;
+    return target ? { to: "node", target } : null;
+  }
   const record = recordAt(url);
-  if (record) return { to: "record", ...record, href };
+  if (record) {
+    const href = recordHref(record.kind, record.id);
+    return href ? { to: "record", ...record, href } : null;
+  }
+  const name = personByName(url);
+  if (name) {
+    const href = hubHref(`/context?tab=people&search=${encodeURIComponent(name)}`);
+    return href ? { to: "record", kind: "people", id: null, label: name, href } : null;
+  }
+  // Another signed-in page of the Hub, without the keys the Hub acts on anywhere (a space to open, a peek).
   // Sign-in, setup, public links and the not-found pages stay ordinary links.
-  const target = openTarget(href, origin);
-  return target?.in === "hub" ? { to: "page", href: target.path, pathname: url.pathname } : null;
+  const target = openTarget(`${url.pathname}${url.search}`, HUB_BASE);
+  if (target?.in !== "hub") return null;
+  const page = new URL(target.path, HUB_BASE);
+  for (const key of HUB_RESERVED_PARAMS) page.searchParams.delete(key);
+  const href = hubHref(`${page.pathname}${page.search}`);
+  return href ? { to: "page", href, pathname: page.pathname } : null;
 }
 
 const HANDLE = /^ensemble:\/\/([a-z_]+)\/([^\s/?#]+)\/?$/i;
 
-/** An `ensemble://<kind>/<id>` handle as a link, or null when its kind is not one that opens. */
+/** An `ensemble://<kind>/<id>` handle as a link, or null when its kind is not one that opens or its id is not an id. */
 export function handleLink(href: string): EnsembleLink | null {
   const match = HANDLE.exec(href.trim());
   if (!match) return null;
-  const id = segment(match[2]!);
-  if (!id) return null;
   const word = match[1]!.toLowerCase();
-  if (word === "room" || word === "rooms") return { to: "node", target: `/nodes/r/${encodeURIComponent(id)}` };
-  const kind = word === "board" || word === "boards" ? "board" : (refKind(word) as LinkKind | null);
+  const kind: LinkKind | null = word === "room" || word === "rooms" ? "room" : word === "board" || word === "boards" ? "board" : (refKind(word) as LinkKind | null);
   if (!kind) return null;
-  const path = recordHref(kind, id);
-  return path ? { to: "record", kind, id, href: path } : null;
+  const id = recordId(kind, decoded(match[2]!));
+  const path = id ? recordHref(kind, id) : null;
+  if (!id || !path) return null;
+  return kind === "room" ? { to: "node", target: path } : { to: "record", kind, id, href: path };
+}
+
+/** This environment's Ensemble Node site when the Hub is one of Ensemble's hosted ones (app → node, test → node-test). */
+export function pairedNodeOrigin(origin: string | null): string | null {
+  const at = origin ? HUB_ORIGINS.indexOf(origin) : -1;
+  return at >= 0 ? NODE_ORIGINS[at] ?? null : null;
 }
 
 /**
  * The Ensemble link `href` is, or null for any other address. A Hub or Node address counts as this
  * Hub's only on this environment's exact origin; Ensemble's other hosted environments open there.
+ * In-app hrefs are rebuilt from the record or page they name and checked with `hubHref`.
  */
 export function ensembleLink(href: string, env: LinkEnv): EnsembleLink | null {
   const text = href.trim();
+  if (!text || UNSAFE.test(text)) return null;
   if (/^ensemble:\/\//i.test(text)) return handleLink(text);
-  if (text.startsWith("/") && !text.startsWith("//") && !text.startsWith("/\\")) {
+  if (text.startsWith("/")) {
+    if (text.startsWith("//")) return null;
     try {
-      return inHub(new URL(text, HUB_BASE), HUB_BASE);
+      const url = new URL(text, HUB_BASE);
+      return url.origin === HUB_BASE ? inHub(url) : null;
     } catch {
       return null;
     }
@@ -160,8 +233,9 @@ export function ensembleLink(href: string, env: LinkEnv): EnsembleLink | null {
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
   if (url.username || url.password) return null;
-  if (env.origin && url.origin === env.origin) return inHub(url, env.origin);
-  if (env.nodeOrigin && url.origin === env.nodeOrigin) return { to: "node", target: url.toString() };
+  if (env.origin && url.origin === env.origin) return inHub(url);
+  const nodeOrigin = env.nodeOrigin ?? pairedNodeOrigin(env.origin);
+  if (nodeOrigin && url.origin === nodeOrigin) return nodePath(`${url.pathname}${url.search}${url.hash}`) ? { to: "node", target: url.toString() } : null;
   if (HUB_ORIGINS.includes(url.origin)) {
     const record = recordAt(url);
     return { to: "elsewhere", url: url.toString(), host: url.host, kind: record?.kind ?? null };
@@ -172,7 +246,6 @@ export function ensembleLink(href: string, env: LinkEnv): EnsembleLink | null {
 
 /** Words a writer puts on a link that say nothing about the record: the chip shows its title instead. */
 const GENERIC = /^(?:here|link|this|that|it|open|open it|view|view it|see|see it|click here|details|record|this one|ensemble|ensemble link|go|go there)$/i;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Whether a link's own words name the record, or the chip should show the record's title. */
 export function meaningfulLabel(label: string | null | undefined, href: string, kindWords: readonly string[] = []): boolean {

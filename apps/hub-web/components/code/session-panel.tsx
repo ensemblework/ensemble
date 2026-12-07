@@ -17,7 +17,7 @@ import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { Spinner, cx } from "@/components/ui";
 import { api, type CodeTurn, type TurnCompletion } from "@/lib/api";
 import { compactCount, elapsed, isLive, linkedTasks, recordLinks, splitMentions, turnMs, type RecordLink } from "@/lib/code-agent";
-import { meaningfulLabel, shortId } from "@/lib/ensemble-links";
+import { meaningfulLabel } from "@/lib/ensemble-links";
 import { useRecordLook } from "@/lib/link-records";
 import { SKILL_LIST_KEY } from "@/components/skills/skill-data";
 import { skillFolderHref } from "@/components/skills/skills-page";
@@ -321,19 +321,21 @@ export function Section({ title, count, action, children }: { title: string; cou
 function LinkedRecord({ record }: { record: RecordLink }) {
   const look = useRecordLook(record.kind, record.id);
   const named = meaningfulLabel(record.label, record.href, [record.kind]) ? record.label : null;
-  const title = named ?? look.title ?? shortId(record.id);
   if (look.state === "missing") {
     return (
       <span className="code-panel-row is-static text-muted" title="Not in this space. It may be in Trash, in another space, or not shared with you.">
         <span className="code-panel-kind">{record.kind}</span>
-        <span className="min-w-0 flex-1 truncate">{named ?? "Unavailable"}</span>
+        <span className="min-w-0 flex-1 truncate">{named ? `${named} · Unavailable` : "Unavailable"}</span>
       </span>
     );
   }
+  const title = named ?? look.title ?? (look.state === "loading" ? "Loading…" : RECORD_NAME[record.kind]);
   return (
     <Link href={record.href} prefetch={false} className="code-panel-row" title={look.title ?? undefined}>
       <span className="code-panel-kind">{record.kind}</span>
-      <span className={cx("min-w-0 flex-1 truncate", look.state === "loading" && "text-faint")}>{title}</span>
+      <span className={cx("min-w-0 flex-1 truncate", look.state === "loading" && !named && "text-faint")}>{title}</span>
     </Link>
   );
 }
+
+const RECORD_NAME: Record<RecordLink["kind"], string> = { file: "File", page: "Page", task: "Task", diagram: "Diagram", plot: "Plot", project: "Project", meeting: "Meeting notes", dataset: "Data file" };

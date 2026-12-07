@@ -3,7 +3,8 @@
 /** @jsxImportSource react */
 
 import type { PageMention } from "@ensemble/shared-types";
-import { Fragment, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useContext, type MouseEvent, type ReactNode } from "react";
+import { LookupScopeContext, useLookupScope } from "@/lib/link-records";
 import { linkPieces } from "@/lib/linkify";
 import { mentionRanges, splitAtRanges } from "@/lib/mentions/text";
 import { PlainLink, SmartLink } from "./ensemble-link";
@@ -33,7 +34,7 @@ export function TextLink({ href, children, className }: { href: string; children
 export function AddressLink({ href, text, plain = false }: { href: string; text: string; plain?: boolean }) {
   const fallback = /^ensemble:/i.test(href) ? text : <TextLink href={href}>{text}</TextLink>;
   if (plain) return <PlainLink href={href} fallback={fallback}>{text}</PlainLink>;
-  return <SmartLink href={href} fallback={fallback} />;
+  return <SmartLink href={href} fallback={fallback} fallbackKey={text} />;
 }
 
 /** The addresses in `text` as links; the rest stays text. With `plain`, every character stays as written. */
@@ -49,11 +50,14 @@ export function linkify(text: string, plain = false): ReactNode[] {
  */
 export function LinkifiedText({ text, mentions, plain = false }: { text: string; mentions?: PageMention[] | null; plain?: boolean }) {
   const ranges = mentions?.length ? mentionRanges(text, mentions) : [];
+  // Inside a Markdown message the message's share of record lookups applies; on its own, this text has its own.
+  const parent = useContext(LookupScopeContext);
+  const own = useLookupScope();
   return (
-    <>
+    <LookupScopeContext.Provider value={parent ?? own}>
       {splitAtRanges(text, ranges).map((piece, index) =>
         piece.range?.mention ? <MentionChip key={index} mention={piece.range.mention} /> : <Fragment key={index}>{linkify(piece.text, plain)}</Fragment>,
       )}
-    </>
+    </LookupScopeContext.Provider>
   );
 }

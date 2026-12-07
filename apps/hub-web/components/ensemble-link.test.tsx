@@ -104,16 +104,23 @@ test("every form of Ensemble link becomes a chip with the record's title; other 
     ["A", "task", "ready", "the launch brief", `/tasks/${TASK}`, null],
     ["A", "page", "ready", "Launch notes", `/pages/${PAGE}`, null],
     ["A", "page", "ready", "Field study, 2025", `/pages/${OLD}`, null],
-    ["SPAN", "task", "missing", "Task unavailable", null, null],
+    ["BUTTON", "task", "missing", "Task unavailable", null, null],
     ["A", "task", "ready", "Task on app.ensemblework.com", `https://app.ensemblework.com/tasks/${TASK}`, "_blank"],
     ["A", "ensemble", "ready", "Settings", "/settings?tab=connections", null],
   ]);
   const task = chips(mounted.host)[0]!;
   assert.equal(task.dataset.status, "in_progress", "a task shows its status");
-  assert.equal(task.getAttribute("aria-label"), "Task, In progress: Draft the launch brief");
+  assert.equal(task.getAttribute("aria-label"), "Draft the launch brief, Task, In progress");
   assert.match(task.title, /Draft the launch brief\nTask, In progress/);
   const words = chips(mounted.host)[2]!;
   assert.match(words.title, /^Draft the launch brief/, "the tooltip has the record's own title when the words differ");
+  assert.equal(words.getAttribute("aria-label"), "the launch brief, Draft the launch brief, Task, In progress", "the name starts with the words on the chip");
+  const gone = chips(mounted.host)[5]!;
+  const reason = document.getElementById(gone.getAttribute("aria-describedby")!);
+  assert.match(reason?.textContent ?? "", /Not in this space/, "why it is unavailable is the chip's description");
+  await act(async () => gone.focus());
+  assert.match(document.querySelector(".record-link-tip")?.textContent ?? "", /in Trash, in another space, or not shared/, "and on screen when it has focus");
+  await act(async () => gone.blur());
   const external = mounted.host.querySelector<HTMLAnchorElement>('a[href="https://example.com/guide"]')!;
   assert.equal(external.className.includes("record-link"), false, "an outside link is not a chip");
   assert.equal(external.getAttribute("target"), "_blank");
@@ -197,6 +204,89 @@ test("log text keeps its exact characters; an in-app address still opens in this
   ]);
   assert.equal(chips(mounted.host).length, 0);
   assert.equal(api.seen.urls.length, 0, "a log looks nothing up");
+  await unmount(mounted);
+  api.restore();
+});
+
+test("while a message is written, links wait for the record list and are never called unavailable", async () => {
+  const api = mockApi();
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  const draw = (streaming: boolean) => root.render(<QueryClientProvider client={client}><MarkdownText text={`Skipped ensemble://task/${GONE} and ensemble://task/${TASK}`} streaming={streaming} /></QueryClientProvider>);
+  await act(async () => draw(true));
+  await settle();
+  assert.deepEqual(chips(host).map((chip) => [chip.dataset.state, chip.querySelector(".record-link-title")?.textContent]), [["loading", "Task 333333"], ["ready", "Draft the launch brief"]]);
+  assert.equal(api.seen.urls.filter((url) => url.includes("/api/context/item")).length, 0, "no lookup while streaming");
+  await act(async () => draw(false));
+  await settle();
+  assert.deepEqual(chips(host).map((chip) => chip.dataset.state), ["missing", "ready"]);
+  assert.equal(api.seen.urls.filter((url) => url.includes("/api/context/item")).length, 1);
+  await act(async () => root.unmount());
+  host.remove();
+  api.restore();
+});
+
+test("one message asks for at most twelve records by themselves", async () => {
+  const api = mockApi();
+  const ids = Array.from({ length: 15 }, (_, index) => `66666666-6666-4666-8666-${String(index).padStart(12, "0")}`);
+  const mounted = await render(<MarkdownText text={ids.map((id) => `ensemble://task/${id}`).join(" ")} />);
+  await settle(40);
+  assert.equal(api.seen.urls.filter((url) => url.includes("/api/context/item")).length, 12);
+  assert.deepEqual(chips(mounted.host).map((chip) => chip.dataset.state).filter((state) => state === "ready").length, 3, "the rest show the kind and the start of the id");
+  await unmount(mounted);
+  api.restore();
+});
+
+test("a plain web link asks nothing, and an odd id is never sent to the API", async () => {
+  const api = mockApi();
+  const mounted = await render(<MarkdownText text={"See https://example.com/a and ensemble://skill/..%5C..%5Centities and ensemble://diagram/x1%3Fformat%3Dsvg"} />);
+  await settle();
+  assert.deepEqual(api.seen.urls, [], "no shell, Node or record request for these");
+  assert.equal(chips(mounted.host).length, 0);
+  await unmount(mounted);
+  api.restore();
+});
+
+test("a plot tile past the record list is found through its plot space", async () => {
+  const original = globalThis.fetch;
+  const space = "77777777-7777-4777-8777-777777777777";
+  const urls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.includes("/api/entities")) return json({ entities: [] });
+    if (url.includes(`/api/plots/${space}`)) return json({ plot: { id: space, title: "Growth", datasetId: null, config: { tiles: [{ id: "t1", title: "Weekly signups" }] }, code: "" }, spark: [] });
+    return json({ error: "Not here" }, 404);
+  }) as typeof fetch;
+  const mounted = await render(<MarkdownText text={`Chart: ${window.location.origin}/plots?space=${space}&tile=t1`} />);
+  await settle();
+  const chip = chips(mounted.host)[0]!;
+  assert.deepEqual([chip.dataset.state, chip.textContent, chip.getAttribute("href")], ["ready", "Weekly signups", `/plots?space=${space}&tile=t1`]);
+  assert.ok(urls.some((url) => url.endsWith(`/api/plots/${space}`)));
+  await unmount(mounted);
+  globalThis.fetch = original;
+});
+
+test("an address that leads off this Hub never becomes a chip, and no link points at another site's root", async () => {
+  const api = mockApi();
+  const text = [
+    `[Q3 budget](/x/..//evil.com/?peek=${TASK})`,
+    `Bare ${window.location.origin}//evil.com/?peek=${TASK}&kind=page and ${window.location.origin}/x/..//evil.com/?peek=${TASK}`,
+    `[here](/tasks/..//evil.com?peek=1) and ensemble://task/..%2F..%2F%2Fevil.com`,
+  ].join("\n\n");
+  const mounted = await render(<MarkdownText text={text} />);
+  await settle();
+  assert.equal(chips(mounted.host).length, 0);
+  for (const anchor of mounted.host.querySelectorAll("a")) {
+    const href = anchor.getAttribute("href") ?? "";
+    assert.ok(!href.startsWith("//") && !href.startsWith("/\\"), href);
+    assert.equal(new URL(href, window.location.origin).origin, window.location.origin, href);
+  }
+  const plain = await render(<pre><LinkifiedText text={`GET ${window.location.origin}//evil.com/?peek=${TASK}`} plain /></pre>);
+  assert.equal(plain.host.querySelector("a")?.getAttribute("target"), "_blank", "a log keeps it as an ordinary address");
+  await unmount(plain);
   await unmount(mounted);
   api.restore();
 });

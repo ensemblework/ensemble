@@ -6,6 +6,7 @@ import { INLINE_MATH_SOURCE, inlineMathMatch, inlineMathPattern, mathBlockAt, st
 import Link from "next/link";
 import { Fragment, createContext, useContext, useState, type ReactNode } from "react";
 import { ADDRESS_SOURCE, addressLink } from "@/lib/linkify";
+import { LookupScopeContext, useLookupScope } from "@/lib/link-records";
 import { SmartLink } from "./ensemble-link";
 import { LINK_CLASS, LinkifiedText, AddressLink, TextLink } from "./linkified-text";
 import { MathText } from "./math-text";
@@ -19,15 +20,19 @@ const LinkCards = createContext(true);
  * (`$…$`, `$$…$$`, shared-types page-math.ts). No raw HTML.
  * Bare addresses become links, and links to Ensemble's own records chips (`ensemble-link.tsx`); a
  * paragraph that is only such a link is a one-line card, unless `linkCards` is off (a reply that
- * shows its records as cards of its own). With `mentions`, `@kind:Label` for those exact mentions
- * shows as a chip.
+ * shows its records as cards of its own). `streaming`: the text is still being written, so its links
+ * are not looked up one by one. With `mentions`, `@kind:Label` for those exact mentions shows as a chip.
  */
-export function MarkdownText({ text, className, mentions, linkCards = true }: { text: string; className?: string; mentions?: PageMention[] | null; linkCards?: boolean }) {
+export function MarkdownText({ text, className, mentions, linkCards = true, streaming = false }: { text: string; className?: string; mentions?: PageMention[] | null; linkCards?: boolean; streaming?: boolean }) {
+  // One message's share of record lookups; none while it is still being written (`lib/link-records.ts`).
+  const scope = useLookupScope(streaming);
   return (
     <div className={className ?? "space-y-2 text-[13.5px] leading-[1.6]"}>
       <Mentions.Provider value={mentions?.length ? mentions : null}>
         <LinkCards.Provider value={linkCards}>
-          <Blocks blocks={parseBlocks(text)} />
+          <LookupScopeContext.Provider value={scope}>
+            <Blocks blocks={parseBlocks(text)} />
+          </LookupScopeContext.Provider>
         </LinkCards.Provider>
       </Mentions.Provider>
     </div>
@@ -39,7 +44,7 @@ function Paragraph({ lines }: { lines: string[] }) {
   const cards = useContext(LinkCards);
   const paragraph = <p>{lineBreaks(lines)}</p>;
   const solo = cards && lines.length === 1 ? soloLink(lines[0]!) : null;
-  return solo ? <SmartLink href={solo.href} label={solo.label} card fallback={paragraph} /> : paragraph;
+  return solo ? <SmartLink href={solo.href} label={solo.label} card fallback={paragraph} fallbackKey={lines[0]} /> : paragraph;
 }
 
 function Plain({ text }: { text: string }) {

@@ -1204,6 +1204,28 @@ a.record-link:hover {
 :is(.record-link, .record-card)[data-status="blocked"] :is(.record-link-icon, .record-card-glyph) {
   color: var(--danger);
 }
+/* The unavailable chip is a button: it takes focus, and shows why on hover, focus or tap. */
+button:is(.record-link, .record-card) {
+  font: inherit;
+  text-align: left;
+  border-width: 0;
+  appearance: none;
+}
+button.record-card {
+  border-width: 1px;
+}
+.record-link-tip {
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+  box-shadow: var(--elev-2);
+  pointer-events: none;
+}
 /* A paragraph that is only one such link: a one-line card. */
 .record-card {
   display: flex;

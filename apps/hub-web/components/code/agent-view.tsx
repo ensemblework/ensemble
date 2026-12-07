@@ -26,7 +26,6 @@ import {
   ArrowUpRight,
   Check,
   CheckCheck,
-  CheckSquare,
   ChevronDown,
   ChevronRight,
   CircleAlert,
@@ -34,25 +33,18 @@ import {
   Copy,
   CornerDownRight,
   MessageCircleQuestion,
-  File,
   FilePen,
-  FileText,
-  Flag,
   Folder,
   GitBranch,
   GitFork,
   Hand,
   Laptop,
-  ChartLine,
   NotebookPen,
   Search,
   Square,
   SquareTerminal,
-  Table,
-  Users,
   UsersRound,
   WifiOff,
-  Workflow,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -70,12 +62,13 @@ import { MarkdownText } from "@/components/markdown-text";
 import { taskStatusLabel } from "@/components/ensemble-link";
 import { meaningfulLabel } from "@/lib/ensemble-links";
 import { useRecordLook } from "@/lib/link-records";
+import { kindIcon } from "@/components/mentions/mention-icons";
 import { LoadError } from "@/components/load-error";
 import { MentionTextarea } from "@/components/mentions/mention-field";
 import { MentionPopover, useMentionMenu } from "@/components/mentions/mention-menu";
 import { useToast } from "@/components/toast";
 import { InfoTip, Popover, Spinner, Tag, cx } from "@/components/ui";
-import { api, readableApiError, type AgentDecisionRecord, type AssignInput, type CodeThread, type CodeThreadPlace, type CodeTurn, type KeptPage, type TeamAsk } from "@/lib/api";
+import { api, readableApiError, type AgentDecisionRecord, type AssignInput, type CodeThread, type CodeThreadPlace, type CodeTurn, type TeamAsk } from "@/lib/api";
 import { desktopShell } from "@/lib/desktop-param";
 import { useAutoGrow } from "@/lib/auto-grow";
 import {
@@ -697,7 +690,7 @@ function Turn({
       ))}
       {reply ? (
         <div className="agent-reply text-[13.5px]" data-testid="agent-reply">
-          <MarkdownText text={reply} linkCards={false} />
+          <MarkdownText text={reply} linkCards={false} streaming={live} />
         </div>
       ) : null}
       {records.length && !live ? <RecordCards records={records} /> : null}
@@ -867,7 +860,6 @@ function ToolDetail({ row, command, output }: { row: Extract<WorkRow, { type: "t
   );
 }
 
-const RECORD_ICON: Record<RecordLink["kind"], LucideIcon> = { file: File, page: FileText, task: CheckSquare, diagram: Workflow, plot: ChartLine, project: Flag, meeting: Users, dataset: Table };
 const RECORD_KIND: Record<RecordLink["kind"], string> = { file: "File", page: "Page", task: "Task", diagram: "Diagram", plot: "Plot", project: "Project", meeting: "Meeting notes", dataset: "Dataset" };
 
 /** The Ensemble records a reply links to, as cards that open them in this window. */
@@ -884,11 +876,12 @@ function RecordCards({ records }: { records: RecordLink[] }) {
 /** One record's card: its title (looked up when the reply only had its address), a task's status, or that it is gone. */
 function RecordCard({ record }: { record: RecordLink }) {
   const look = useRecordLook(record.kind, record.id);
-  const Icon = RECORD_ICON[record.kind];
   const named = meaningfulLabel(record.label, record.href, [record.kind, RECORD_KIND[record.kind]]) ? record.label : null;
   const title = named ?? look.title ?? RECORD_KIND[record.kind];
   const name = look.title ?? named;
   const extension = record.kind === "file" && name ? /\.([a-z0-9]{1,5})$/i.exec(name)?.[1]?.toUpperCase() : null;
+  // The same icon for a kind as its chip in text and its @ mention.
+  const Icon = kindIcon(record.kind, name ?? "");
   const status = record.kind === "task" && look.state === "found" ? taskStatusLabel(look.status) : null;
   const body = (
     <>
@@ -1048,7 +1041,6 @@ function AskCard({ decision, threadId, viewOnly, asker }: { decision: AgentDecis
   );
 }
 
-const KEPT_ICON: Record<KeptPage["kind"], LucideIcon> = { page: FileText, task: CheckSquare, meeting: Users, deliverable: Flag };
 
 /**
  * What to do with a finished reply without a model: copy it, keep it in Ensemble (a page, a task, meeting
@@ -1126,7 +1118,7 @@ function ReplyActions({ turn, threadId, title, reply, tasks, viewOnly }: { turn:
           })
         : null}
       {kept.map((row) => {
-        const Icon = KEPT_ICON[row.kind] ?? FileText;
+        const Icon = kindIcon(row.kind);
         return (
           <Link key={`${row.kind}:${row.id}`} href={row.href} className="agent-kept" title="Open where this reply was kept">
             <Icon size={11} aria-hidden /> <span className="max-w-[14rem] truncate">On {row.title}</span>
