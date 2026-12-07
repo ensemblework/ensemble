@@ -60,7 +60,7 @@ function MobileNavigation({ onClose }: { onClose: () => void }) {
   useModalFocus(ref, true, onClose);
   return createPortal(
     <ModalScope.Provider value="mobile-navigation">
-    <div ref={ref} data-modal-layer="mobile-navigation" role="dialog" aria-modal="true" aria-label="Navigation" tabIndex={-1}
+    <div ref={ref} data-modal-layer="mobile-navigation" data-window-layer role="dialog" aria-modal="true" aria-label="Navigation" tabIndex={-1}
       className="fixed inset-0 z-[70] bg-black/45" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="relative h-full w-fit shadow-pop" onClick={(event) => { if ((event.target as HTMLElement).closest("a[href]")) onClose(); }}>
         <button type="button" className="icon-btn absolute right-2 top-4 z-10" aria-label="Close menu" onClick={onClose}><X size={16} /></button>

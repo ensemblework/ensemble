@@ -191,9 +191,10 @@ const WINDOW_LAYERS: Record<string, string[]> = {
   "components/context/graph.tsx": ["components/context/graph.tsx"],
   "components/active-place-gate.tsx": ["components/active-place-gate.tsx"],
   ".diagram-stage.is-focus": ["components/diagrams/editor.tsx"],
+  // The navigation drawer: a phone's, and the desktop app's when the zoom makes the page narrow.
+  "app/(hub)/layout.tsx": ["app/(hub)/layout.tsx"],
 };
 const NOT_LAYERS: Record<string, string> = {
-  "app/(hub)/layout.tsx": "the phone navigation drawer: narrower than any desktop window",
   "components/code/ide-chrome.tsx#Keyboard shortcuts": "a dialog centred on a backdrop; the window's buttons stay above the backdrop",
   "components/features/tour.tsx": "a dialog centred on a backdrop",
   "components/files/files-screen.tsx": "the drop overlay takes no pointer",
