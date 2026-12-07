@@ -914,11 +914,12 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
       return { card: null, lead: false };
     });
     const card = asked.card;
-    // A Code tab thread's ask waits in the thread while its owner is there, then Needs me with an alert that
-    // opens the thread; a question Ensemble may answer gets its deadline there (workspace/ask-timers.ts).
+    // An ask waits in its chat while its owner is there (a Code tab thread, or the Node room with its card), then
+    // Needs me with an alert that opens it; a question Ensemble may answer gets its deadline there (workspace/ask-timers.ts).
     const own = held.job.userId === device.userId;
     await placeAsk(prisma, row, {
       ownSpace: own,
+      card,
       alertFor: (threadUrl) =>
         asked.lead ? null : { userId: device.userId, body: held.job.task.title, url: (card && cardUrl(card)) ?? threadUrl ?? (own ? "/needs-me" : `/needs-me?openSpace=${held.job.userId}`) },
     });

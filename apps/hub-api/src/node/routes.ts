@@ -69,6 +69,9 @@ import { dropStewardNodes } from "./steward.js";
 import { followPresence } from "./status-cards.js";
 import { assignable, registerTaskAssignment, taskNodeWork } from "./task-assignment.js";
 import { nodeNeedsInEnsemble, sessionCard, sessionOrigins, type SessionOrigin } from "./needs-me.js";
+import { nodeCardUrl, unwatchRoom, watchRoom } from "../lib/node-watch.js";
+import { CLIENT_ID, DEFAULT_CLIENT } from "../lib/code-watch.js";
+import { leftAskPlace } from "../workspace/ask-timers.js";
 import { answerFromChat } from "./chat-answers.js";
 import { FileQuote, registerFileWorkspace, validateFileQuotes } from "./file-workspace.js";
 import { registerTraceRoutes } from "./trace-routes.js";
@@ -272,33 +275,57 @@ export function listedOutsideNode(row: { data: unknown }): boolean {
   return !NODE_CHAT_ONLY.has(String((row.data as { type?: unknown } | null)?.type ?? ""));
 }
 
+/** The most node cards the Hub's Needs me reads: its list and its count read the same rows. */
+const HUB_CARD_LIMIT = 50;
+
 /**
- * Pending approval cards with the node that asks and the conversation they are in. `hub`: only the
- * cards a node's runs raise for their agents, each with the run's origin (node/needs-me.ts), for the
- * Hub's Needs me; otherwise the cards the CLI's Node tab lists.
+ * The owner's waiting cards the Hub's Needs me lists, newest first, as `pendingApprovals` reads them: every card but
+ * `computer` and `run_decision` ones (their decision is listed instead) and those still held in their chat
+ * (`data.holdUntil` ahead, not yet `data.surfacedAt`: workspace/ask-timers.ts). Left out in the query, before its
+ * limit, so no number of them pushes a card out. None when the account keeps its nodes' requests on Node.
+ */
+async function hubApprovalRows(prisma: PrismaClient, accountId: string) {
+  if (!(await nodeNeedsInEnsemble(prisma, accountId))) return [];
+  const now = new Date().toISOString();
+  const ids = await prisma.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM "node_messages"
+    WHERE "user_id" = ${accountId} AND "kind" = 'approval' AND "visible_to" = ARRAY[${accountId}]::text[]
+      AND (("data"->>'status') = 'pending'
+        OR (("data"->>'type') = 'secret' AND ("data"->>'status') = 'saving')
+        OR (("data"->>'type') = 'login' AND ("data"->>'status') IN ('working', 'needs_code')))
+      AND COALESCE("data"->>'type', '') NOT IN ('computer', 'run_decision')
+      AND NOT (("data"->>'holdUntil') IS NOT NULL AND ("data"->>'surfacedAt') IS NULL AND ("data"->>'holdUntil') > ${now})
+    ORDER BY "created_at" DESC LIMIT ${HUB_CARD_LIMIT}`;
+  if (!ids.length) return [];
+  const rows = await prisma.nodeMessage.findMany({ where: { id: { in: ids.map((row) => row.id) } }, orderBy: { createdAt: "desc" } });
+  // A secret is listed while saving only once its save is stuck, as in `pendingApprovals`.
+  return rows.filter((row) => (row.data as { status?: unknown }).status !== "saving" || secretStuck(row.data)).map(wireMessage);
+}
+
+/**
+ * Pending approval cards with the node that asks and the conversation they are in. `hub`: the cards the Hub's
+ * Needs me lists (`hubApprovalRows`), each with its `url` in the Node chat and, for a card a run raises for its
+ * agent, the run's origin (node/needs-me.ts); otherwise the cards the CLI's Node tab lists.
  */
 export async function approvalCards(prisma: PrismaClient, accountId: string, options: { hub?: boolean } = {}) {
-  // The account keeps its nodes' requests on Node: the Hub lists none of them (node/needs-me.ts).
-  if (options.hub && !(await nodeNeedsInEnsemble(prisma, accountId))) return [];
-  const rows = (await pendingApprovals(prisma, accountId)).filter((row) => (options.hub ? sessionCard(row.data) : listedOutsideNode(row)));
+  const rows = options.hub ? await hubApprovalRows(prisma, accountId) : (await pendingApprovals(prisma, accountId)).filter(listedOutsideNode);
   const [nodes, rooms, origins] = await Promise.all([
     prisma.nodeAgent.findMany({ where: { id: { in: rows.map((row) => row.authorNodeId).filter((id): id is string => Boolean(id)) } } }),
     prisma.nodeRoom.findMany({ where: { id: { in: rows.map((row) => row.roomId) } }, select: { id: true, title: true, kind: true } }),
-    options.hub ? sessionOrigins(prisma, accountId, rows.map((row) => String((row.data as { jobId?: unknown } | null)?.jobId ?? ""))) : Promise.resolve(new Map<string, SessionOrigin>()),
+    options.hub ? sessionOrigins(prisma, accountId, rows.filter((row) => sessionCard(row.data)).map((row) => String((row.data as { jobId?: unknown } | null)?.jobId ?? ""))) : Promise.resolve(new Map<string, SessionOrigin>()),
   ]);
   const nodeById = new Map(nodes.map((row) => [row.id, row]));
   const roomById = new Map(rooms.map((row) => [row.id, row]));
   return rows.map((row) => {
     const node = row.authorNodeId ? nodeById.get(row.authorNodeId) : undefined;
-    const origin = options.hub ? (origins.get(String((row.data as { jobId?: unknown } | null)?.jobId ?? "")) ?? null) : undefined;
-    return { ...row, node: node ? publicNode(node) : null, room: roomById.get(row.roomId) ?? null, ...(origin !== undefined ? { origin } : {}) };
+    const origin = options.hub ? (sessionCard(row.data) ? (origins.get(String((row.data as { jobId?: unknown } | null)?.jobId ?? "")) ?? null) : null) : undefined;
+    return { ...row, node: node ? publicNode(node) : null, room: roomById.get(row.roomId) ?? null, ...(origin !== undefined ? { origin, url: nodeCardUrl(row) } : {}) };
   });
 }
 
 /** How many node cards wait in the Hub's Needs me (`GET /api/shell`): the same rows as `GET /api/node/approvals`. */
 export async function hubApprovalCount(prisma: PrismaClient, accountId: string): Promise<number> {
-  if (!(await nodeNeedsInEnsemble(prisma, accountId))) return 0;
-  return (await pendingApprovals(prisma, accountId)).filter((row) => sessionCard(row.data)).length;
+  return (await hubApprovalRows(prisma, accountId)).length;
 }
 
 /** Board tasks blocked or waiting for an approval: the same list as the Hub's Needs me. */
@@ -1136,6 +1163,25 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send();
   });
 
+  /**
+   * This room is in front of the person now on this screen (`open: true`, sent at once and every 15 s while its page
+   * is visible or its phone screen is focused), or no longer (`open: false`). `client` names the screen (a browser
+   * window, an app launch): its close clears only its own mark (lib/node-watch.ts). An ask whose card is here waits in
+   * the chat first while any screen has it open (workspace/ask-timers.ts); leaving moves held asks of rooms the person
+   * no longer watches to Needs me after `LEFT_GRACE_MS`. A person in the room only.
+   */
+  app.post("/api/node/rooms/:id/watch", async (request) => {
+    const accountId = nodeAccount(request);
+    const { id } = request.params as { id: string };
+    const { open, client } = z.object({ open: z.boolean().default(true), client: z.string().regex(CLIENT_ID).default(DEFAULT_CLIENT) }).strict().parse(request.body ?? {});
+    const room = await prisma.nodeRoom.findUnique({ where: { id }, select: { id: true } });
+    if (!room || !(await personIn(prisma, room.id, accountId))) throw fail(404, "That room is not available.");
+    if (open) return { watching: await watchRoom(accountId, room.id, client).then(() => true, () => false) };
+    await unwatchRoom(accountId, room.id, client).catch(() => false);
+    leftAskPlace(prisma, accountId);
+    return { watching: false };
+  });
+
   /** Stops one of my plans: its steps that have not ended and the agent runs they started (node/plans.ts). */
   /** One of my plans (or a routine's run) with its steps' run cards, which are not in the timeline. */
   app.get("/api/node/plans/:id", async (request) => {
@@ -1362,7 +1408,7 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  /** The Hub's Needs me (“From your nodes' sessions”): cards my nodes' runs raise for their agents, with the node, conversation and run (node/needs-me.ts). */
+  /** The Hub's Needs me: my nodes' cards no longer held in their chat, with the node, conversation, a link to the card and, for a run's card, the run (node/needs-me.ts). */
   // The account's own cards, in its own space only: another space's Needs me never lists them, as its count does not (node/needs-me.ts).
   app.get("/api/node/approvals", async (request) => {
     const accountId = nodeAccount(request);

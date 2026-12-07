@@ -1,13 +1,17 @@
 /**
  * When a run's question or permission reaches the person, and when Ensemble answers a question nobody
- * answered (docs/16 §9, docs/02 §3.3). Both runs' asks (`askPerson` in workspace/tools.ts) and a paired
- * computer's (`POST /api/devices/self/jobs/:id/ask`) come through `placeAsk`.
+ * answered (docs/16 §9, docs/35 §8.6, docs/02 §3.3). Both runs' asks (`askPerson` in workspace/tools.ts) and a
+ * paired computer's (`POST /api/devices/self/jobs/:id/ask`) come through `placeAsk`, as do a node's questions
+ * about its computer tools (node/device-tool-decisions.ts `noticeAsked`); a node's other cards for its owner
+ * alone through `placeCard` when they are posted (node/store.ts).
  *
- * - **Agents tab first.** An ask of a Code tab thread made while the person has that thread (or, for a role's
- *   thread of a team, its lead's) open or is on the Agents tab waits there for `AGENTS_TAB_HOLD_MS`
- *   (`holdUntil`): no alert, not in Needs me. Still unanswered then, at once when the person is elsewhere,
- *   or soon after they leave (`leftCode`), it goes to Needs me with an urgent alert (`surfacedAt`) that
- *   opens the thread, a role's its lead's. `watchingAsk` is the one check of where the person is.
+ * - **The chat first.** An ask waits where it shows for `ASK_HOLD_MS` while the person is there
+ *   (`holdUntil`, a card's `data.holdUntil`): no alert, not in Needs me. Where it shows: a Code tab thread
+ *   (for a role's thread of a team, its lead's) open on a screen or the Agents tab (`watchingAsk`), or the
+ *   Ensemble Node room where its card is, open on a screen (lib/node-watch.ts). Still unanswered then, at once
+ *   when the person is elsewhere, or soon after they leave (`leftAskPlace`), it goes to Needs me with an
+ *   urgent alert (`surfacedAt`, a card's `data.surfacedAt`) that opens the thread, a role's its lead's, or
+ *   the card in its Node chat. It stays in the chat meanwhile, and an answer anywhere settles it once.
  * - **Decide timer.** A question of the agent's with options gets `decideAt` when it reaches Needs me:
  *   Settings › Agents' wait (`orchestration.decisionWaitMinutes`), and at the latest
  *   `DECIDE_BEFORE_EXPIRY_MS` before the card expires (the agents wait as long as the card lives).
@@ -19,13 +23,16 @@
  *   amount to consent (`consentRefusal`, lib/question-topics.ts) are never answered.
  *
  * A timer per ask keeps both on time; the scheduler's minute sweep (`sweepAskTimers`) covers a restart.
- * Ensemble Node's runs keep their own path: never held, never answered. A run a computer took from the
+ * Ensemble never answers for the person what Ensemble Node's runs ask. A run a computer took from the
  * web is answered on the web, which tells the computer as for any other answer (remote/loop.ts).
  */
-import type { AgentDecision, PrismaClient } from "@prisma/client";
+import { Prisma, type AgentDecision, type NodeMessage, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { hasModule } from "@ensemble/shared-types";
 import { decisionTaskId, isWatched, onAgentsTab, threadUrl } from "../lib/code-watch.js";
+import { decisionCards, nodeCardUrl, watchingRoom } from "../lib/node-watch.js";
+import { truncateText } from "../lib/text.js";
+import { updateMessageDataIf } from "../node/store.js";
 import { canAnswerDecision } from "../lib/decisions.js";
 import { CODE_THREAD_PREFIX } from "../lib/node-tasks.js";
 import { consentRefusal } from "../lib/question-topics.js";
@@ -34,11 +41,11 @@ import { sseHub } from "../lib/sse.js";
 import { jobOrigin } from "../remote/origin.js";
 import { outsideScope } from "../sharing/context.js";
 
-/** How long an ask waits in its thread while the person is there, before Needs me and an alert. */
-export const AGENTS_TAB_HOLD_MS = 2 * 60_000;
+/** How long an ask waits in its chat (a Code tab thread, a Node room) while the person is there, before Needs me and an alert. */
+export const ASK_HOLD_MS = 60_000;
 /** Ensemble answers a question at least this long before its card expires and the agent stops waiting. */
 export const DECIDE_BEFORE_EXPIRY_MS = 2 * 60_000;
-/** How long after the person leaves a thread or the Agents tab its held asks go to Needs me: a page moving between views is back by then. */
+/** How long after the person leaves a thread, the Agents tab or a Node room its held asks go to Needs me: a page moving between views is back by then. */
 export const LEFT_GRACE_MS = 5_000;
 /** The agent's own question tools: Ensemble's `ask_user` ("Question") and the engines' questions ("question"). */
 const DECISION_TOOLS = new Set(["question", "Question"]);
@@ -62,18 +69,29 @@ export function recommendedOf(row: Pick<AgentDecision, "detail">): string | null
 
 const jobOf = (row: Pick<AgentDecision, "detail" | "sessionId">) => text(record(row.detail).jobId) ?? row.sessionId;
 
-/** An Ensemble Node run: its asks keep Node's own path (node/run-decisions.ts). */
+/** An Ensemble Node run: Ensemble never answers its asks for the person (node/run-decisions.ts). */
 const nodeRun = async (prisma: Db, jobId: string) => Boolean(await prisma.nodeRun.findUnique({ where: { jobId }, select: { id: true } }));
 
 /**
  * Whether the person is where a Code tab thread's ask shows: that thread open on a screen now (on the Agents tab or
  * in a folder's editor window), its lead's thread for a role's thread of a team (the lead's thread shows its roles'
- * asks), or the Agents tab itself. The one check that holds an ask.
+ * asks), or the Agents tab itself. The one check that holds a thread's ask.
  */
 export async function watchingAsk(prisma: Pick<Db, "task">, userId: string, threadId: string): Promise<boolean> {
   if ((await onAgentsTab(userId)) || (await isWatched(userId, threadId))) return true;
   const thread = await prisma.task.findFirst({ where: { id: threadId, userId }, select: { parentTaskId: true } }).catch(() => null);
   return isWatched(userId, thread?.parentTaskId);
+}
+
+/**
+ * Whether the person is still where a held ask shows: its Code tab thread (`watchingAsk`), or else a Node room
+ * with one of its waiting cards open on a screen (lib/node-watch.ts).
+ */
+async function stillWatched(prisma: Db, row: Pick<AgentDecision, "id" | "userId" | "detail">): Promise<boolean> {
+  const threadId = decisionTaskId(row);
+  if (threadId && (await threadUrl(prisma, row.userId, threadId))) return watchingAsk(prisma, row.userId, threadId);
+  for (const card of await decisionCards(prisma, row)) if (await watchingRoom(row.userId, card.roomId)) return true;
+  return false;
 }
 
 /**
@@ -171,7 +189,8 @@ function armDecide(id: string, at: Date): void {
 
 // ── placing an ask ─────────────────────────────────────────────────────
 
-export type AskAlert = { userId: string; body: string; url: string };
+/** An ask's alert: to whom, its words (`title`, else "Agent needs you: " and the ask's title) and the link it opens. */
+export type AskAlert = { userId: string; title?: string; body: string; url: string };
 
 function publish(row: Row, status: "held" | "pending"): void {
   sseHub.publish(row.userId, { event: "decision", data: { id: row.id, status, title: row.title, source: row.source, runnerAccountId: text(record(row.detail).runnerAccountId) } });
@@ -179,25 +198,44 @@ function publish(row: Row, status: "held" | "pending"): void {
 
 async function alert(prisma: Db, row: Row, to: AskAlert): Promise<void> {
   await prisma.notification.create({
-    data: { userId: to.userId, kind: "decision", title: `Agent needs you: ${row.title}`.slice(0, 200), body: to.body, subject: `decision:${row.id}`, urgent: true, url: to.url },
+    data: { userId: to.userId, kind: "decision", title: (to.title ?? `Agent needs you: ${row.title}`).slice(0, 200), body: to.body, subject: `decision:${row.id}`, urgent: true, url: to.url },
   });
 }
 
+/** A node's question about its computer tools (node/device-tool-decisions.ts): its alert says what the node wants. */
+const nodeToolOf = (row: Pick<AgentDecision, "detail">): Record<string, unknown> | null => {
+  const tool = record(record(row.detail).nodeTool);
+  return Object.keys(tool).length ? tool : null;
+};
+
+/** The alert of an ask that waited in its chat: it opens the thread (a role's, its lead's), else its card in the Node chat, else Needs me. */
+async function heldAlert(prisma: Db, row: AgentDecision): Promise<AskAlert> {
+  const thread = await threadUrl(prisma, row.userId, decisionTaskId(row));
+  const card = thread ? null : ((await decisionCards(prisma, row))[0] ?? null);
+  const url = thread ?? (card && nodeCardUrl(card)) ?? "/needs-me";
+  const tool = nodeToolOf(row);
+  return tool ? { userId: row.userId, title: row.title, body: text(tool.label) ?? "", url } : { userId: row.userId, body: text(record(row.detail).taskTitle) ?? "", url };
+}
+
 /**
- * Puts a new ask where the person is. A Code tab thread's ask waits in its thread while they are there;
- * any other goes to Needs me at once with the alert `alertFor` makes from the thread's link (null: none,
- * as for a question a plan's lead takes first). `ownSpace: false`: asked in a space shared with the person
- * whose computer runs it, which is never held. The live stream says `held` or `pending`.
+ * Puts a new ask where the person is. It waits in its chat while they are there: a Code tab thread's ask in its
+ * thread, an ask with a card in a Node chat (`card`) in that room. Any other goes to Needs me at once with the
+ * alert `alertFor` makes from the thread's link (null: none, as for a question a plan's lead takes first).
+ * `ownSpace: false`: asked in a space shared with the person whose computer runs it, which is never held. The
+ * live stream says `held` or `pending`.
  */
 export async function placeAsk(
   prisma: Db,
   row: Row,
-  input: { alertFor: (threadUrl: string | null) => AskAlert | null; ownSpace?: boolean },
+  input: { alertFor: (threadUrl: string | null) => AskAlert | null; ownSpace?: boolean; card?: Pick<NodeMessage, "id" | "roomId"> | null },
 ): Promise<"held" | "surfaced"> {
   const taskId = decisionTaskId(row);
-  const thread = input.ownSpace === false ? null : await threadUrl(prisma, row.userId, taskId);
-  if (thread && taskId && (await watchingAsk(prisma, row.userId, taskId))) {
-    const holdUntil = new Date(Date.now() + AGENTS_TAB_HOLD_MS);
+  const own = input.ownSpace !== false;
+  const thread = own ? await threadUrl(prisma, row.userId, taskId) : null;
+  const inThread = Boolean(thread && taskId && (await watchingAsk(prisma, row.userId, taskId)));
+  const inRoom = !inThread && own && input.card ? await watchingRoom(row.userId, input.card.roomId) : false;
+  if (inThread || inRoom) {
+    const holdUntil = new Date(Date.now() + ASK_HOLD_MS);
     await prisma.agentDecision.updateMany({ where: { id: row.id, status: "pending" }, data: { holdUntil } });
     arm(`hold:${row.id}`, holdUntil, () => surfaceAsk(prisma, row.id));
     publish(row, "held");
@@ -215,7 +253,7 @@ export async function placeAsk(
 
 /**
  * A held ask whose hold ended unanswered goes to Needs me with its alert, whether or not the person is
- * still on the thread; `early`: before its hold ends, as the person left (`releaseHeldAsks`). Once: a
+ * still in its chat; `early`: before its hold ends, as the person left (`releaseHeldAsks`). Once: a
  * compare-and-set on `surfacedAt`. True when this call surfaced it.
  */
 export async function surfaceAsk(prisma: Db, id: string, options: { early?: boolean } = {}): Promise<boolean> {
@@ -231,32 +269,155 @@ export async function surfaceAsk(prisma: Db, id: string, options: { early?: bool
   // Early, its hold ends now: Needs me lists what is no longer held (node/needs-me.ts `hubDecisionRows`).
   const won = await prisma.agentDecision.updateMany({ where: { id, status: "pending", surfacedAt: null }, data: { surfacedAt: now, decideAt, ...(options.early ? { holdUntil: now } : {}) } });
   if (won.count !== 1) return false;
-  const thread = await threadUrl(prisma, row.userId, decisionTaskId(row));
-  await alert(prisma, row, { userId: row.userId, body: text(record(row.detail).taskTitle) ?? "", url: thread ?? "/needs-me" });
+  await alert(prisma, row, await heldAlert(prisma, row));
   publish(row, "pending");
   if (decideAt) armDecide(id, decideAt);
   return true;
 }
 
 /**
- * The person left a thread or the Agents tab (`POST /api/agent/threads/:id/watch` with `open: false`,
- * `POST /api/agent/code-presence` with `present: false`). After `LEFT_GRACE_MS`, each of their asks still
- * held where they no longer are goes to Needs me with its alert, without waiting for the rest of its hold.
+ * The person left a thread, the Agents tab or a Node room (`POST /api/agent/threads/:id/watch` or
+ * `POST /api/node/rooms/:id/watch` with `open: false`, `POST /api/agent/code-presence` with `present: false`).
+ * After `LEFT_GRACE_MS`, each of their asks and cards still held where they no longer are goes to Needs me
+ * with its alert, without waiting for the rest of its hold.
  */
-export function leftCode(prisma: Db, userId: string): void {
+export function leftAskPlace(prisma: Db, userId: string): void {
   arm(`left:${userId}`, new Date(Date.now() + LEFT_GRACE_MS), () => releaseHeldAsks(prisma, userId));
 }
 
-/** Moves the person's held asks that they are no longer watching to Needs me now. How many it moved. */
+/** Moves the person's held asks and Node cards that they are no longer watching to Needs me now. How many it moved. */
 export async function releaseHeldAsks(prisma: Db, userId: string): Promise<number> {
-  const held = await prisma.agentDecision.findMany({ where: { userId, status: "pending", surfacedAt: null, holdUntil: { gt: new Date() } }, select: { id: true, detail: true }, take: 200 });
+  const held = await prisma.agentDecision.findMany({ where: { userId, status: "pending", surfacedAt: null, holdUntil: { gt: new Date() } }, select: { id: true, userId: true, detail: true }, take: 200 });
   let surfaced = 0;
   for (const row of held) {
-    const threadId = decisionTaskId(row);
-    if (threadId && (await watchingAsk(prisma, userId, threadId))) continue;
+    if (await stillWatched(prisma, row)) continue;
     if (await surfaceAsk(prisma, row.id, { early: true })) surfaced += 1;
   }
+  for (const card of await heldCards(prisma, { userId, until: "later" })) {
+    if (await watchingRoom(card.userId, card.roomId)) continue;
+    if (await surfaceCard(prisma, card.id, { early: true })) surfaced += 1;
+  }
   return surfaced;
+}
+
+// ── Ensemble Node's cards ────────────────────────────────────────────────
+
+type CardInput = { kind?: string; userId: string; roomId: string; visibleTo?: readonly string[]; data?: Record<string, unknown> };
+
+/** A card's statuses that wait on its owner: when its hold ends it goes to Needs me. */
+const ASKING = new Set(["pending", "needs_code"]);
+/** Ensemble or the computer acts on the owner's answer: the hold neither ends nor stops; a failed attempt asks again. */
+const ACTING = new Set(["applying", "working", "saving"]);
+
+/**
+ * Whether a new Node card waits on its owner like an ask: a pending approval card for its owner alone. A card with a
+ * decision of its own (`decisionId`: a computer card, a run's question card) waits through that decision.
+ */
+export function holdableCard(card: CardInput): boolean {
+  const data = record(card.data);
+  return card.kind === "approval" && card.visibleTo?.length === 1 && card.visibleTo[0] === card.userId && data.status === "pending" && !data.decisionId && !data.holdUntil && !data.surfacedAt;
+}
+
+/**
+ * Where a new Node card waits, as node/store.ts `postMessage` writes it: in its chat until `holdUntil` (ISO) while
+ * its owner has that room open, else in Needs me at once (`surfacedAt`). Null: not an ask.
+ */
+export async function placeCard(card: CardInput): Promise<{ holdUntil: string } | { surfacedAt: string } | null> {
+  if (!holdableCard(card)) return null;
+  return (await watchingRoom(card.userId, card.roomId)) ? { holdUntil: new Date(Date.now() + ASK_HOLD_MS).toISOString() } : { surfacedAt: new Date().toISOString() };
+}
+
+/** A card `placeCard` placed is posted: a held one's timer starts, one in Needs me alerts its owner. */
+export async function cardPosted(prisma: Db, card: NodeMessage): Promise<void> {
+  if (record(card.data).surfacedAt) await alertCard(prisma, card);
+  else armCardHold(prisma, card);
+}
+
+/** A held card's timer: at the end of its hold it goes to Needs me unless answered. A hold already over ends at once. */
+export function armCardHold(prisma: Db, card: Pick<NodeMessage, "id" | "data">): void {
+  const until = text(record(card.data).holdUntil);
+  if (until) arm(`card:${card.id}`, new Date(until), () => surfaceCard(prisma, card.id));
+}
+
+/**
+ * A held card's status changed (node/store.ts): answered or closed, its timer stops, so it never reaches Needs me
+ * late; asking again after a failed attempt, its timer is back (at once when its hold is over).
+ */
+export function heldCardChanged(prisma: Db, card: Pick<NodeMessage, "id" | "data">): void {
+  const data = record(card.data);
+  if (!text(data.holdUntil) || data.surfacedAt) return;
+  const status = String(data.status ?? "");
+  if (ASKING.has(status)) armCardHold(prisma, card);
+  else if (!ACTING.has(status)) forget(`card:${card.id}`);
+}
+
+/** How far back the minute sweep looks for a held card whose hold ended unseen (a restart): a hold lasts `ASK_HOLD_MS`. */
+const SWEEP_WINDOW_MS = 86_400_000;
+
+/**
+ * Held Node cards that still ask: a person's still in their hold (`later`, to release when they leave), or anyone's
+ * whose hold ended in the last `SWEEP_WINDOW_MS` (`ended`, the sweep). Read by recent time through the index on
+ * (`kind`, `created_at`), so the minute sweep reads only the last day's cards, never every message.
+ */
+async function heldCards(prisma: Db, where: { userId?: string; until: "later" | "ended" }): Promise<Array<Pick<NodeMessage, "id" | "userId" | "roomId">>> {
+  const now = Date.now();
+  const since = new Date(now - ASK_HOLD_MS - (where.until === "ended" ? SWEEP_WINDOW_MS : 60_000));
+  const rows = await prisma.$queryRaw<Array<{ id: string; user_id: string; room_id: string; hold_until: string }>>`
+    SELECT "id", "user_id", "room_id", "data"->>'holdUntil' AS "hold_until" FROM "node_messages"
+    WHERE "kind" = 'approval' AND "created_at" >= ${since}
+      AND ("data"->>'holdUntil') IS NOT NULL AND ("data"->>'surfacedAt') IS NULL AND ("data"->>'status') IN ('pending', 'needs_code')
+      ${where.userId ? Prisma.sql`AND "user_id" = ${where.userId}` : Prisma.empty}
+    ORDER BY "created_at" ASC LIMIT 500`;
+  return rows
+    .filter((row) => {
+      const until = Date.parse(row.hold_until);
+      return Number.isFinite(until) && (where.until === "later" ? until > now : until <= now);
+    })
+    .map((row) => ({ id: row.id, userId: row.user_id, roomId: row.room_id }));
+}
+
+/** A card's urgent alert, opening it in its Node chat: the node's own words, named by it. */
+async function alertCard(prisma: Db, card: NodeMessage): Promise<void> {
+  const [node, room] = await Promise.all([
+    card.authorNodeId ? prisma.nodeAgent.findUnique({ where: { id: card.authorNodeId }, select: { slug: true } }) : null,
+    prisma.nodeRoom.findUnique({ where: { id: card.roomId }, select: { title: true } }),
+  ]);
+  const said = (card.body.split("\n").find((line) => line.trim()) ?? "").trim() || "A request waits for your answer";
+  const title = said.startsWith("@") ? said : `${node ? `@${node.slug}` : "Your node"} needs you: ${said}`;
+  await prisma.notification.create({ data: { userId: card.userId, kind: "decision", title: truncateText(title, 200), body: room?.title ?? "", subject: `node-card:${card.id}`, urgent: true, url: nodeCardUrl(card) ?? "/needs-me" } });
+}
+
+/**
+ * A held Node card whose hold ended while it still asks goes to Needs me: `data.surfacedAt`, an urgent alert that
+ * opens it in its Node chat, and `approval` on the person's stream. `early`: before its hold ends, as the person left.
+ * Once: a compare-and-set on the card. True when this call surfaced it.
+ */
+export async function surfaceCard(prisma: Db, id: string, options: { early?: boolean } = {}): Promise<boolean> {
+  for (let tries = 0; tries < 5; tries += 1) {
+    const card = await prisma.nodeMessage.findUnique({ where: { id } });
+    const data = record(card?.data);
+    const until = Date.parse(text(data.holdUntil) ?? "");
+    const status = String(data.status ?? "");
+    // While Ensemble acts on an answer the card waits; it asks again only after a failed attempt (`heldCardChanged`).
+    if (card && ACTING.has(status)) return false;
+    if (!card || card.kind !== "approval" || !ASKING.has(status) || data.surfacedAt || !Number.isFinite(until)) {
+      forget(`card:${id}`);
+      return false;
+    }
+    if (!options.early && until > Date.now()) {
+      arm(`card:${id}`, new Date(until), () => surfaceCard(prisma, id));
+      return false;
+    }
+    const now = new Date().toISOString();
+    // Early, its hold ends now: the Hub lists what is no longer held (node/routes.ts `hubApprovalRows`).
+    const next = await updateMessageDataIf(prisma, card, { data: { equals: card.data as Prisma.InputJsonValue } }, { surfacedAt: now, ...(options.early ? { holdUntil: now } : {}) });
+    if (!next) continue;
+    forget(`card:${id}`);
+    await alertCard(prisma, card);
+    sseHub.publish(card.userId, { event: "approval", data: { source: "node", id } });
+    return true;
+  }
+  return false;
 }
 
 // ── the deadline ─────────────────────────────────────────────────────────
@@ -331,8 +492,8 @@ export async function autoDecide(app: FastifyInstance, id: string): Promise<Agen
 }
 
 /**
- * The scheduler's minute (jobs/scheduler.ts): held asks whose hold ended and questions past their
- * deadline that the per-ask timers missed, say after a restart.
+ * The scheduler's minute (jobs/scheduler.ts): held asks and Node cards whose hold ended and questions past
+ * their deadline that the per-ask timers missed, say after a restart.
  */
 export async function sweepAskTimers(app: FastifyInstance): Promise<{ surfaced: number; decided: number }> {
   const now = new Date();
@@ -340,6 +501,7 @@ export async function sweepAskTimers(app: FastifyInstance): Promise<{ surfaced: 
   let decided = 0;
   const held = await app.prisma.agentDecision.findMany({ where: { status: "pending", surfacedAt: null, holdUntil: { lte: now } }, select: { id: true }, orderBy: { holdUntil: "asc" }, take: 200 });
   for (const row of held) if (await surfaceAsk(app.prisma, row.id).catch((error: unknown) => (app.log.warn({ err: error, decisionId: row.id }, "could not move a held ask to Needs me"), false))) surfaced += 1;
+  for (const card of await heldCards(app.prisma, { until: "ended" })) if (await surfaceCard(app.prisma, card.id).catch((error: unknown) => (app.log.warn({ err: error, messageId: card.id }, "could not move a held Node card to Needs me"), false))) surfaced += 1;
   const due = await app.prisma.agentDecision.findMany({ where: { status: "pending", decideAt: { lte: now }, autoDecidedAt: null }, select: { id: true }, orderBy: { decideAt: "asc" }, take: 200 });
   for (const row of due) if (await autoDecide(app, row.id).catch((error: unknown) => (app.log.warn({ err: error, decisionId: row.id }, "could not answer a question nobody answered"), null))) decided += 1;
   return { surfaced, decided };

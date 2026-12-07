@@ -20,7 +20,8 @@ import { actorFor } from "../sharing/context.js";
 import { ownsOpenSpace } from "../lib/auth.js";
 import { takesRunAnswer } from "../remote/policy.js";
 import { ownerAnswering, recoverRunDecisions, settleRunDecisionCards } from "../node/run-decisions.js";
-import { decisionOrigins, hubDecisionRows, hubDecisionsWhere, withoutHiddenNodeRequests } from "../node/needs-me.js";
+import { NODE_TOOL_DECISION, settleComputerCards } from "../node/device-tool-decisions.js";
+import { decisionOrigins, hubDecisionRows, ownerOnlyDecisionsWhere, withoutHiddenNodeRequests } from "../node/needs-me.js";
 import { decidedForYou, forgetAsk, startAskTimers } from "../workspace/ask-timers.js";
 
 // In the repository, or copied into the packaged sidecar (scripts/assemble-desktop-sidecar.mjs).
@@ -138,6 +139,8 @@ export async function applyAnswer(
       return { updated, trusted };
     });
     if (decided) await settleRunDecisionCards(app, decided.updated, "owner").catch((error: unknown) => app.log.warn({ err: error, decisionId: id }, "could not update a run's question in the chat"));
+    // A node's computer card says the answer at once, wherever it was given (its node hears it as before).
+    if (decided && decided.updated.toolName === NODE_TOOL_DECISION) await settleComputerCards(app, decided.updated).catch((error: unknown) => app.log.warn({ err: error, decisionId: id }, "could not update a computer card in the chat"));
   } finally {
     answering();
   }
@@ -312,8 +315,9 @@ export async function decisionRoutes(app: FastifyInstance): Promise<void> {
   });
 
   /**
-   * Requests waiting for this person. `surface=hub` (the Hub's Needs me): a node's own computer-tool
-   * questions are left out, and each run's request names its session (`origin`, node/needs-me.ts).
+   * Requests waiting for this person. `surface=hub` (the Hub's Needs me): no ask still held in its chat, and
+   * each run's request names its session, each node's computer-tool question its node and computer, with a link
+   * to its card in the Node chat (`origin`, node/needs-me.ts).
    * `status=auto`: Needs me's Decided for you, the questions Ensemble answered because nobody did, each
    * with a `link` to its thread, run or task, among the screens this person has (workspace/ask-timers.ts).
    */
@@ -334,13 +338,13 @@ export async function decisionRoutes(app: FastifyInstance): Promise<void> {
         // People a space is shared with see its runs' questions, not the owner's own editors.
         ...(ownsOpenSpace(request) ? {} : { source: "ensemble" }),
         ...(status === "pending" ? { status: "pending" } : { requestedAt: { gte: new Date(Date.now() - 7 * 86_400_000) } }),
-        // The Hub's Needs me: a node's own requests stay on Node (node/needs-me.ts).
-        ...(hub ? hubDecisionsWhere() : {}),
+        // A node's computer-tool questions are its owner's alone (node/needs-me.ts).
+        ...ownerOnlyDecisionsWhere(request.userId),
       },
       orderBy: { requestedAt: status === "pending" ? "asc" : "desc" },
       take: 100,
     });
-    // A node's runs' requests stay in the Node chat when the account turned that on (node/needs-me.ts).
+    // A node's requests stay in the Node chat when the account turned that on (node/needs-me.ts).
     const shown = hub && status !== "pending" ? await withoutHiddenNodeRequests(prisma, request.userId, rows) : rows;
     // The Hub names the session that asks: its agent, folder and computer, and the node it works for.
     const origins = hub && ownsOpenSpace(request) ? await decisionOrigins(prisma, request.userId, shown) : null;
