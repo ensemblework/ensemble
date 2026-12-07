@@ -173,9 +173,17 @@ test("tool calls read as what they did: commands with their reason, Ensemble's t
 
 test("a reply's links to Ensemble records become cards, once each, with their names", () => {
   const id = "3f0c2a9e-1b2c-4d5e-8f90-123456789abc";
-  const links = recordLinks(`Created [BFS-in-Cpp.docx](https://app.ensemble.work/files/${id}) and saved it. See /files/${id} and [the plan](/pages/${id.replace("3f", "4f")}), ensemble://task/${id.replace("3f", "5f")}. Not [GitHub](https://github.com/a/b/pull/12) or /pages/new.`);
+  const links = recordLinks(`Created [BFS-in-Cpp.docx](/files/${id}) and saved it. See /files/${id} and [the plan](/pages/${id.replace("3f", "4f")}), ensemble://task/${id.replace("3f", "5f")}. Not [GitHub](https://github.com/a/b/pull/12) or /pages/new.`);
   assert.deepEqual(links.map((row) => [row.kind, row.label]), [["file", "BFS-in-Cpp.docx"], ["page", "the plan"], ["task", null]]);
   assert.equal(links[0]!.href, `/files/${id}`);
+  // Another site's path, or another Ensemble environment's address, is not a record of this Hub.
+  assert.deepEqual(recordLinks(`See https://example.com/tasks/${id} and [prod](https://app.ensemblework.com/pages/${id}).`), []);
+  // A card opens the address rebuilt from the record's kind and id, as a chip in text does, never the address as written.
+  const rebuilt = recordLinks(`Open /tasks/${id.toUpperCase()}/?peek=x#top, /tasks/abc12345 and [notes](/meetings?note=${id.replace("3f", "6f")}).`);
+  assert.deepEqual(rebuilt.map((row) => [row.kind, row.id, row.href]), [
+    ["meeting", id.replace("3f", "6f"), `/meetings?note=${id.replace("3f", "6f")}`],
+    ["task", id, `/tasks/${id}`],
+  ]);
 });
 
 test("a message's mentions of pages and meeting notes go as handles, and what the server attached stays out of the thread", () => {

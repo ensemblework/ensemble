@@ -2083,7 +2083,7 @@ export const api = bindClient({
    * `record`. The daily check runs while the person opens skills (links): the save is not cancelled by that.
    */
   recordSkillUpstream: (id: string, upstream: SkillUpstream) => request<{ skill: SkillSummary }>(`/api/skills/${id}/upstream`, { method: "PATCH", json: { upstream }, surviveNavigation: true }),
-  skill: (id: string) => get<{ skill: SkillRecord }>(`/api/skills/${id}`),
+  skill: (id: string) => get<{ skill: SkillRecord }>(`/api/skills/${encodeURIComponent(id)}`),
   /** Skills whose name, description or text has the words (`/api/context/search`: enabled skills, ranked, at most 30). */
   searchSkills: (q: string, signal?: AbortSignal) => request<{ terms: string[]; hits: Array<{ kind: string; id: string; why: string[] }> }>(`/api/context/search?${new URLSearchParams({ q, kinds: "skill", limit: "50" })}`, { signal }),
   morningBrief: () => get<{ routine: Routine | null; enabled: boolean; brief: string | null }>("/api/brief/today"),
@@ -2596,7 +2596,7 @@ export const api = bindClient({
   syncDiagramLinks: (body: { targetKind: string; targetId: string; diagramIds: string[] }) =>
     put<{ ok: boolean }>("/api/diagrams/links", body),
   diagrams: () => get<{ diagrams: DiagramSummary[] }>("/api/diagrams"),
-  diagram: (id: string) => get<{ diagram: DiagramDetail }>(`/api/diagrams/${id}`),
+  diagram: (id: string) => get<{ diagram: DiagramDetail }>(`/api/diagrams/${encodeURIComponent(id)}`),
   createDiagram: (source?: string) => post<{ diagram: DiagramDetail }>("/api/diagrams", source ? { source } : {}),
   updateDiagram: (id: string, body: { source?: string; title?: string; version: number }) =>
     patch<{ diagram: DiagramDetail }>(`/api/diagrams/${id}`, body),
@@ -2616,7 +2616,7 @@ export const api = bindClient({
   restoreDiagram: (id: string, version: number) => post<{ diagram: DiagramDetail }>(`/api/diagrams/${id}/restore`, { version }),
   duplicateDiagram: (id: string) => post<{ diagram: DiagramDetail }>(`/api/diagrams/${id}/duplicate`),
   plots: () => get<{ plots: Array<{ id: string; title: string; datasetId: string | null; datasetName: string | null; config: unknown; updatedAt: string }> }>("/api/plots"),
-  plot: (id: string) => get<{ plot: { id: string; title: string; datasetId: string | null; config: unknown; code: string }; spark: number[] }>(`/api/plots/${id}`),
+  plot: (id: string) => get<{ plot: { id: string; title: string; datasetId: string | null; config: unknown; code: string }; spark: number[] }>(`/api/plots/${encodeURIComponent(id)}`),
   createPlot: (body?: { title?: string; datasetId?: string }) => post<{ plot: { id: string; title: string } }>("/api/plots", body ?? {}),
   createPlotSpace: () => post<{ plot: { id: string; title: string } }>("/api/plots", { title: "Untitled space", config: emptyWorkspace() }),
   updatePlot: (id: string, body: { title?: string; datasetId?: string | null; config?: unknown; code?: string }, options: { keepalive?: boolean } = {}) =>

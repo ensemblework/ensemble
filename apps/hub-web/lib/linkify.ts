@@ -1,6 +1,7 @@
 /**
- * Addresses written as plain text: http(s) URLs, `www.` hosts and email
- * addresses. Only these become links, so `javascript:` or `data:` text stays text.
+ * Addresses written as plain text: http(s) URLs, `www.` hosts, email addresses and
+ * Ensemble's record handles (`ensemble://task/<id>`, which agents get from Ensemble's
+ * tools). Only these become links, so `javascript:` or `data:` text stays text.
  */
 
 export type TextPiece = { kind: "text"; text: string } | { kind: "link"; text: string; href: string };
@@ -13,7 +14,7 @@ const EMAIL = String.raw`[\w.%+-]+@${HOST}`;
  * One address. The lookbehind keeps it to the start of a word, so `x@y.com` is
  * one email and not a `y.com` inside it. Needs the `u` flag.
  */
-export const ADDRESS_SOURCE = String.raw`(?<![\p{L}\p{N}_/@.+%-])(?:https?:\/\/${URL_CHAR}+|www\.[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+${URL_CHAR}*|mailto:${EMAIL}|${EMAIL})`;
+export const ADDRESS_SOURCE = String.raw`(?<![\p{L}\p{N}_/@.+%-])(?:https?:\/\/${URL_CHAR}+|ensemble:\/\/[a-z_]+\/${URL_CHAR}+|www\.[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+${URL_CHAR}*|mailto:${EMAIL}|${EMAIL})`;
 
 const TRAILING = /[.,;:!?'"”’»…。，、*_~]/;
 const OPENER: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
@@ -45,6 +46,7 @@ export function addressLink(raw: string): { text: string; href: string } | null 
   if (/^https?:\/\//i.test(text)) return /^https?:\/\/[\p{L}\p{N}[]/iu.test(text) ? { text, href: text } : null;
   if (/^www\./i.test(text)) return /^www\.[\p{L}\p{N}-]+\.[\p{L}\p{N}]/iu.test(text) ? { text, href: `https://${text}` } : null;
   if (/^mailto:/i.test(text)) return text.includes("@") ? { text, href: text } : null;
+  if (/^ensemble:\/\//i.test(text)) return /^ensemble:\/\/[a-z_]+\/[^\s/?#]+/i.test(text) ? { text, href: text } : null;
   return new RegExp(`^${EMAIL}$`, "u").test(text) ? { text, href: `mailto:${text}` } : null;
 }
 

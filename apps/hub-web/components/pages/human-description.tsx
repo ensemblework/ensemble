@@ -12,6 +12,9 @@ import { MarkdownText } from "../markdown-text";
  * project summary) shows formatted while it is not being edited. The empty field is revealed only
  * by an explicit human action.
  */
+/** A link or a chip in the text (a record chip that is a button included) works on its own and never starts an edit. */
+const fromControl = (target: EventTarget | null): boolean => target instanceof Element && Boolean(target.closest("a, button, .record-link, .record-card"));
+
 export function HumanDescription({ value, editing, onEditing, onSave, readOnly = false }: { value: string; editing: boolean; onEditing: (editing: boolean) => void; onSave: (value: string) => void; readOnly?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const cancelled = useRef(false);
@@ -31,6 +34,6 @@ export function HumanDescription({ value, editing, onEditing, onSave, readOnly =
     }} onKeyDown={(event) => {
       if (event.key === "Escape") { event.preventDefault(); cancelled.current = true; onEditing(false); }
       else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); event.currentTarget.blur(); }
-    }} /> : <div className={markdown ? "break-words" : "whitespace-pre-wrap break-words"} tabIndex={readOnly ? undefined : 0} role={readOnly ? undefined : "button"} aria-label={readOnly ? undefined : "Edit short description"} onClick={() => { if (!readOnly) onEditing(true); }} onKeyDown={(event) => { if (!readOnly && (event.key === "Enter" || event.key === " ") && !(event.target as HTMLElement).closest("a")) { event.preventDefault(); onEditing(true); } }}>{markdown ? <MarkdownText text={value} className="space-y-2" /> : <LinkifiedText text={value} />}</div>}
+    }} /> : <div className={markdown ? "break-words" : "whitespace-pre-wrap break-words"} tabIndex={readOnly ? undefined : 0} role={readOnly ? undefined : "button"} aria-label={readOnly ? undefined : "Edit short description"} onClick={(event) => { if (!readOnly && !fromControl(event.target)) onEditing(true); }} onKeyDown={(event) => { if (!readOnly && (event.key === "Enter" || event.key === " ") && !fromControl(event.target)) { event.preventDefault(); onEditing(true); } }}>{markdown ? <MarkdownText text={value} className="space-y-2" /> : <LinkifiedText text={value} />}</div>}
   </div>;
 }

@@ -360,7 +360,7 @@ export function TaskAgentPanel({ taskId }: { taskId: string }) {
       {!live && job.summary && job.summary !== job.error ? <AgentOutput key={job.id} job={job} /> : null}
       {live && detail.data?.log ? (
         <pre data-testid="job-live-log" className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap rounded border border-line bg-panel p-2 font-mono text-[11px] leading-4 text-muted">
-          <LinkifiedText text={detail.data.log.slice(-4000)} />
+          <LinkifiedText text={detail.data.log.slice(-4000)} plain />
         </pre>
       ) : null}
       <JobResults job={job} events={detail.data?.events} />

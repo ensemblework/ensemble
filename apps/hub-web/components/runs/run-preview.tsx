@@ -575,7 +575,7 @@ function CodeView({ label, text, output = false, danger }: { label: string; text
       </div>
       {readable.incomplete && !raw ? <p className="bg-bg px-2 pt-2 text-[12px] text-muted">Stored JSON is incomplete. Showing recovered content; use Raw for the full stored text.</p> : null}
       {copyError ? <p role="alert" className="bg-bg px-2 pt-2 text-[12px] text-danger">{copyError}</p> : null}
-      <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words bg-bg p-2 font-mono text-[11.5px] leading-[1.5]"><LinkifiedText text={raw ? text : readable.text} /></pre>
+      <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words bg-bg p-2 font-mono text-[11.5px] leading-[1.5]"><LinkifiedText text={raw ? text : readable.text} plain /></pre>
     </div>
   );
 }
