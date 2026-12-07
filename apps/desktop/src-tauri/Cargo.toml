@@ -39,6 +39,12 @@ tauri = { version = "2", features = ["linux-libxdo"] }
 # this is the same version.
 webkit2gtk = "2.0"
 
+# macOS: the traffic lights follow the window's zoom (src/lights.rs). Both are already in the tree
+# through tao and wry; these are the same versions.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"
 

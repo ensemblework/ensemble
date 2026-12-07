@@ -70,3 +70,9 @@ test("Jump to offers Nodes only where the Hub has the Nodes tab, and never to a 
   assert.equal(nodes({}),false,"the desktop app and servers without Node");
   assert.equal(nodes({nodes:true,guest:true}),false);
 });
+
+test("the desktop app's Zoom is listed only where the app can zoom", () => {
+  const zoom = (zoomable?: boolean) => navigationDestinations("zoom", { zoom: zoomable }).some((row) => row.href.endsWith("#jump-appearance-zoom"));
+  assert.equal(zoom(), false, "a browser, or an app without zoom");
+  assert.equal(zoom(true), true);
+});

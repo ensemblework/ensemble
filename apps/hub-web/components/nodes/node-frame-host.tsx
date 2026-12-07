@@ -29,6 +29,7 @@ import {
   type ThemeMode,
 } from "@/lib/node-bridge";
 import { inAccountApp } from "@/lib/native-app";
+import { changeAppZoom } from "@/lib/app-zoom";
 import { setNodesTitle } from "@/lib/node-title";
 import { setNodeAttention, useNodesTab } from "./node-shelf";
 import { NodesFailed, NodesSkeleton } from "./nodes-states";
@@ -152,6 +153,10 @@ export default function NodeFrameHost({ active, style }: { active: boolean; styl
       case "signed-out":
         // The Hub's own session check: a 401 there signs this window out too (app/(hub)/layout.tsx).
         void client.refetchQueries({ queryKey: ["shell"] });
+        return;
+      case "zoom":
+        // The desktop app's window zooms as a whole; outside it this does nothing.
+        void changeAppZoom(message.change);
         return;
     }
   };

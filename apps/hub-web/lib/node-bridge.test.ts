@@ -56,6 +56,9 @@ test("messages count only from Node's exact origin and frame, in contract v1's s
   assert.equal(from(guest("attention", { needsYou: -1, working: 1, unread: 0 })), null);
   assert.equal(from(guest("attention", { needsYou: "2", working: 1, unread: 0 })), null);
   assert.deepEqual(from(guest("signed-out")), { type: "signed-out" });
+  assert.deepEqual(from(guest("zoom", { change: "in" })), { type: "zoom", change: "in" });
+  assert.deepEqual(from(guest("zoom", { change: "reset" })), { type: "zoom", change: "reset" });
+  for (const change of ["150", 150, "current", null]) assert.equal(from(guest("zoom", { change })), null, String(change));
 });
 
 test("open: signed-in pages in this tab, other Hub pages in a new tab, sign-in and consent nowhere", () => {

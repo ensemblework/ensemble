@@ -8,15 +8,19 @@
 
 mod assets;
 mod diagnostics;
+#[cfg(target_os = "macos")]
+mod lights;
 mod mode;
 mod sidecar;
 mod site;
+mod zoom;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop;
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use tauri::webview::NewWindowResponse;
@@ -25,6 +29,7 @@ use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
 use mode::Mode;
+use zoom::{fallback_indicator_script, next_zoom, read_zoom, same_press, start_state_script, title_room, window_state_call, write_zoom, WindowState, ZoomChange, ZoomSource, DEFAULT_ZOOM, ZOOM_FILE};
 use site::{
     blank_target_script, decide, desktop_init_script, framed, hub_url_for, is_shell, local_app_url,
     motion_probe_script, motion_report_prefix, node_origin, node_page_path, parse_motion_theme,
@@ -46,14 +51,6 @@ const TITLE_BAR: Option<&str> = Some("custom");
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 const TITLE_BAR: Option<&str> = None;
 
-/// Where the traffic lights sit: centred on the page's 44px top bar (above its 1px bottom
-/// border). The runtime grows the title bar container to the button height plus `y` and leaves
-/// the buttons at its foot, so their centre lands 1.5pt below `y` (measured on macOS 15 and 26),
-/// and they run from 17 to about 69pt across. The Hub (`components/shell/window-frame.css`) and
-/// the start page (`ui/app.css`) leave 80px free on the left for them.
-#[cfg(target_os = "macos")]
-const TRAFFIC_LIGHTS: (f64, f64) = (16.0, 20.0);
-
 /// What the site in the window may do: be the window's title bar, show a file the app saved for
 /// it, show the app's sign-in screen and open its own or its Node's pages in the browser. The list
 /// `capabilities/updates.json` grants the official site (but `install_update`), and on Windows and
@@ -62,6 +59,7 @@ fn frame_permissions() -> Vec<&'static str> {
     let mut list = vec![
         "page-frame",
         "downloads",
+        "zoom",
         "account-screen",
         "core:window:allow-start-dragging",
         "core:window:allow-internal-toggle-maximize",
@@ -151,6 +149,19 @@ pub fn run() {
                 .expect("empty motion response")
         })
         .on_window_event(|window, event| {
+            // The page learns the window's state after anything that may change it: maximised or
+            // restored, full screen, focus, theme (and on macOS the traffic lights go back in place).
+            if window.label() == MAIN_WINDOW
+                && matches!(event, tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_) | tauri::WindowEvent::ThemeChanged(_) | tauri::WindowEvent::ScaleFactorChanged { .. })
+            {
+                // Window events come on the main thread.
+                push_window_state(window.app_handle(), false);
+            }
+            // The window's notifications end with it (`lights.rs`).
+            #[cfg(target_os = "macos")]
+            if window.label() == MAIN_WINDOW && matches!(event, tauri::WindowEvent::Destroyed) {
+                lights::stop_keeping();
+            }
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             desktop::on_window_event(window, event);
         })
@@ -207,7 +218,23 @@ pub fn run() {
                 }
             }
             app.manage(Mutex::new(state));
-            let window = build_window(app, start, local.as_ref(), chosen.mode)?;
+            let level = load_zoom(app.handle());
+            ZOOM_LEVEL.store(level, Ordering::SeqCst);
+            let window = build_window(app, start, local.as_ref(), chosen.mode, level)?;
+            // Before the window shows, so a page never flashes at 100% first.
+            if level != DEFAULT_ZOOM {
+                let _ = window.set_zoom(f64::from(level) / 100.0);
+            }
+            let _ = APP.set(app.handle().clone());
+            // The traffic lights in the middle of the top bar at this level, and kept there.
+            #[cfg(target_os = "macos")]
+            if let Ok(ns_window) = window.ns_window() {
+                // `setup` runs on the main thread; the observers go with the window (`stop_keeping`).
+                unsafe {
+                    lights::place(ns_window, level);
+                    lights::keep_placed(ns_window, current_zoom, window_changed);
+                }
+            }
             if let Ok(current) = window.url() {
                 if is_shell(&current) {
                     if let Ok(mut guard) = app.state::<Mutex<AppState>>().lock() {
@@ -228,6 +255,8 @@ pub fn run() {
                 if maximize {
                     let _ = window.maximize();
                 }
+                // Showing the window lays its title bar out once more, and may maximise it.
+                push_window_state(app.handle(), true);
                 desktop::mark_ready();
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -240,7 +269,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![shell_state, connect_to, install_update, open_sign_in, open_app, open_local, show_account, open_in_browser, app_menu, page_frame, reveal_download])
+        .invoke_handler(tauri::generate_handler![shell_state, connect_to, install_update, open_sign_in, open_app, open_local, show_account, open_in_browser, app_menu, page_frame, reveal_download, zoom])
         .build(tauri::generate_context!())
         .expect("Ensemble desktop failed to start")
         .run(|app, event| {
@@ -343,6 +372,8 @@ fn show_os_frame(window: &tauri::WebviewWindow, on: bool) {
 /// where it was.
 fn on_page_load(window: tauri::WebviewWindow, payload: tauri::webview::PageLoadPayload<'_>) {
     if payload.event() != tauri::webview::PageLoadEvent::Started {
+        // Loaded: the page has its own document now, and hears the window's state from the app.
+        push_window_state(window.app_handle(), true);
         return;
     }
     let url = payload.url();
@@ -355,6 +386,128 @@ fn on_page_load(window: tauri::WebviewWindow, payload: tauri::webview::PageLoadP
     if url.scheme() == "blob" || (matches!(url.scheme(), "http" | "https") && !may_draw_frame(url)) {
         show_os_frame(&window, true);
     }
+    // The zoom stays with the window across pages (WebView2 may reset it for another origin), and the
+    // new page learns the window's state before it draws much (and again once it has loaded).
+    let level = current_zoom();
+    if level != DEFAULT_ZOOM {
+        let _ = window.set_zoom(f64::from(level) / 100.0);
+    }
+    push_window_state(window.app_handle(), true);
+}
+
+/// The window's zoom in percent: one of `zoom::ZOOM_STEPS`, remembered in `zoom.json`.
+static ZOOM_LEVEL: AtomicU16 = AtomicU16::new(DEFAULT_ZOOM);
+
+fn current_zoom() -> u16 {
+    ZOOM_LEVEL.load(Ordering::SeqCst)
+}
+
+/// The app, for what the window's own notifications start (`lights.rs`).
+static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+/// What the page was last told (`push_window_state`).
+static TOLD: Mutex<Option<WindowState>> = Mutex::new(None);
+
+#[cfg(target_os = "macos")]
+fn window_changed() {
+    if let Some(app) = APP.get() {
+        push_window_state(app, false);
+    }
+}
+
+/// Tells the window's page the window's state (`window-state.js`): the zoom, whether the window is
+/// full screen or maximised, and the room the macOS traffic lights take, which it measures after
+/// putting them back in place. The page derives its title row from this alone, and never asks the
+/// window. `always` also tells a page that heard the same before (a new page, a new level). Main
+/// thread only (window events, the window's notifications, page loads); `change_zoom` hops there.
+pub(crate) fn push_window_state(app: &tauri::AppHandle, always: bool) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else { return };
+    let zoom = current_zoom();
+    #[cfg(target_os = "macos")]
+    let (fullscreen, room) = match window.ns_window() {
+        // On the main thread, for the window that lives as long as the app.
+        Ok(ns_window) => unsafe {
+            let fullscreen = lights::is_fullscreen(ns_window);
+            let right = if fullscreen { None } else { lights::place(ns_window, zoom) };
+            (fullscreen, right.map_or_else(|| title_room(zoom), |right| zoom::room_for(right, zoom)))
+        },
+        Err(_) => (false, title_room(zoom)),
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (fullscreen, room) = (window.is_fullscreen().unwrap_or(false), title_room(zoom));
+    let state = WindowState { zoom, fullscreen, maximized: window.is_maximized().unwrap_or(false), room };
+    if let Ok(mut told) = TOLD.lock() {
+        if !always && *told == Some(state) {
+            return;
+        }
+        *told = Some(state);
+    }
+    let _ = window.eval(window_state_call(state));
+}
+
+fn zoom_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|dir| dir.join(ZOOM_FILE))
+}
+
+fn load_zoom(app: &tauri::AppHandle) -> u16 {
+    read_zoom(zoom_path(app).and_then(|path| std::fs::read_to_string(path).ok()).as_deref())
+}
+
+fn save_zoom(app: &tauri::AppHandle, level: u16) {
+    let Some(path) = zoom_path(app) else { return };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(error) = std::fs::write(&path, write_zoom(level)) {
+        eprintln!("ensemble desktop: could not remember the zoom ({error})");
+    }
+}
+
+/// One step in or out, or back to 100% (a shortcut, the View menu, or the page's own control):
+/// applies it to the window, remembers it and shows the level. At 50% or 200% the level stays and
+/// still shows, so the limit is visible. `source` says where it was asked for: one key press that
+/// both the menu and the page answer is one step (`same_press`).
+pub(crate) fn change_zoom(app: &tauri::AppHandle, change: ZoomChange, source: ZoomSource) -> u16 {
+    let before = current_zoom();
+    if change == ZoomChange::Current {
+        return before;
+    }
+    // One key press is one step, though the menu and the page may both answer it (`same_press`).
+    if let Ok(mut last) = LAST_STEP.lock() {
+        let previous = (*last).map(|(from, asked, at)| ((from, asked), at.elapsed().as_millis()));
+        if same_press(previous.map(|(step, _)| step), previous.map_or(u128::MAX, |(_, ms)| ms), source, change) {
+            return before;
+        }
+        *last = Some((source, change, Instant::now()));
+    }
+    let after = next_zoom(before, change);
+    ZOOM_LEVEL.store(after, Ordering::SeqCst);
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else { return after };
+    if after != before {
+        let _ = window.set_zoom(f64::from(after) / 100.0);
+        let handle = app.clone();
+        let _ = window.run_on_main_thread(move || push_window_state(&handle, true));
+        save_zoom(app, after);
+    }
+    if window.url().is_ok_and(|url| is_own_page(app, &url)) {
+        let shown = window.clone();
+        let script = format!("(function(){{try{{var hub=window.__ENSEMBLE_HUB__;return !!(hub&&hub.zoomed&&hub.zoomed({after}));}}catch(e){{return false;}}}})()");
+        let _ = window.eval_with_callback(script, move |result| {
+            if result.trim() != "true" {
+                let _ = shown.eval(fallback_indicator_script(after));
+            }
+        });
+    }
+    after
+}
+
+/// The last step asked for, where from and when (`change_zoom`).
+static LAST_STEP: Mutex<Option<(ZoomSource, ZoomChange, Instant)>> = Mutex::new(None);
+
+/// The window's zoom, for a page's own control: `in`, `out` or `reset` (never a level), or
+/// `current` to read it. Returns the level in percent.
+#[tauri::command]
+fn zoom(app: tauri::AppHandle, change: ZoomChange) -> u16 {
+    change_zoom(&app, change, ZoomSource::Page)
 }
 
 /// More corrections than this within `LOOP_WINDOW` mean a page keeps sending the window back.
@@ -478,6 +631,7 @@ fn build_window(
     start: WebviewUrl,
     local: Option<&(u16, String)>,
     mode: Mode,
+    zoom: u16,
 ) -> Result<tauri::WebviewWindow, String> {
     let navigation = app.handle().clone();
     let popups = app.handle().clone();
@@ -494,14 +648,13 @@ fn build_window(
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(TRAFFIC_LIGHTS.0, TRAFFIC_LIGHTS.1));
+        .hidden_title(true);
     // Undecorated windows still resize from their edges; the shadow keeps the
     // window's outline (and Windows 11's rounded corners).
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     let builder = builder.decorations(false).shadow(true);
     let builder = builder
-        .initialization_script(initialization_script(local, mode))
+        .initialization_script(initialization_script(local, mode, zoom))
         .on_navigation(move |url| on_navigation(&navigation, url))
         .on_new_window(move |url, _features| on_new_window(&popups, url))
         .on_page_load(on_page_load);
@@ -624,13 +777,17 @@ fn reveal_download(app: tauri::AppHandle, id: u32) -> Result<(), String> {
     app.opener().reveal_item_in_dir(path).map_err(|error| error.to_string())
 }
 
-fn initialization_script(local: Option<&(u16, String)>, mode: Mode) -> String {
+fn initialization_script(local: Option<&(u16, String)>, mode: Mode, zoom: u16) -> String {
     let mut parts = Vec::new();
     // Guarded inside: it only acts on the bundled Hub's own origin (site.rs).
     if let Some((port, token)) = local {
         parts.push(desktop_init_script(&format!("http://127.0.0.1:{port}"), token));
     }
-    parts.push(format!("window.__ENSEMBLE_DESKTOP__=Object.assign({{}},window.__ENSEMBLE_DESKTOP__||{{}},{{version:{},platform:{},arch:{},mode:{},titleBar:{}}});", serde_json::to_string(env!("ENSEMBLE_VERSION")).unwrap(), serde_json::to_string(std::env::consts::OS).unwrap(), serde_json::to_string(std::env::consts::ARCH).unwrap(), serde_json::to_string(&mode).unwrap(), serde_json::to_string(&TITLE_BAR).unwrap()));
+    parts.push(format!("window.__ENSEMBLE_DESKTOP__=Object.assign({{}},window.__ENSEMBLE_DESKTOP__||{{}},{{version:{},platform:{},arch:{},mode:{},titleBar:{},zoom:{zoom}}});", serde_json::to_string(env!("ENSEMBLE_VERSION")).unwrap(), serde_json::to_string(std::env::consts::OS).unwrap(), serde_json::to_string(std::env::consts::ARCH).unwrap(), serde_json::to_string(&mode).unwrap(), serde_json::to_string(&TITLE_BAR).unwrap()));
+    // The level for the title row's first paint (read off the page: a level chosen after the window
+    // opened is not in this script); `on_page_load` and `change_zoom` then give the exact one.
+    parts.push(include_str!("window-state.js").to_string());
+    parts.push(start_state_script(zoom));
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     parts.push(desktop::frame_script().to_string());
     parts.push(blank_target_script().to_string());
@@ -960,6 +1117,9 @@ fn app_menu(window: tauri::WebviewWindow, x: f64, y: f64) -> Result<(), String> 
 fn popup_app_menu(window: &tauri::WebviewWindow, x: f64, y: f64) -> Result<(), String> {
     let scale = window.scale_factor().map_err(|error| error.to_string())?;
     let size = window.inner_size().map_err(|error| error.to_string())?.to_logical::<f64>(scale);
+    // The page measures in its own pixels, which the zoom makes larger or smaller than the window's.
+    let zoom = f64::from(current_zoom()) / 100.0;
+    let (x, y) = (x * zoom, y * zoom);
     let point = tauri::LogicalPosition::new(x.clamp(0.0, size.width.max(0.0)), y.clamp(0.0, size.height.max(0.0)));
     let menu = window.app_handle().menu().ok_or("The menu is not ready.")?;
     window.popup_menu_at(&menu, point).map_err(|error| error.to_string())

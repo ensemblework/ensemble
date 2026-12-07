@@ -12,7 +12,7 @@ export type WindowFrame = { titleBar: TitleBar; os: FrameOs };
 
 type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 type FrameWindow = Window & {
-  __ENSEMBLE_DESKTOP__?: { titleBar?: unknown; platform?: unknown };
+  __ENSEMBLE_DESKTOP__?: { titleBar?: unknown; platform?: unknown; fullscreen?: unknown; maximized?: unknown };
   __TAURI__?: { core?: { invoke?: Invoke } };
 };
 
@@ -43,6 +43,22 @@ export function windowFrame(): WindowFrame | null {
  * for the traffic lights and the window buttons (window-frame.css) is there from the start.
  */
 export const TITLE_BAR_BOOT = `try{(function(){var w=window,t=w.__TAURI__,f=(${frameOf.toString()})(w.__ENSEMBLE_DESKTOP__,Boolean(t&&t.core&&typeof t.core.invoke==="function"));if(!f)return;var r=document.documentElement;r.setAttribute("data-title-bar",f.titleBar);r.setAttribute("data-title-bar-os",f.os);})()}catch(e){}`;
+
+/** The event the desktop app's page script fires when it hears the window's state (`window-state.js` in src-tauri). */
+export const WINDOW_STATE_EVENT = "ensemble:window";
+export type WindowState = { fullscreen: boolean; maximized: boolean };
+
+/**
+ * The window's state as the desktop app last told the page (desktop 0.9.19 and later): it tells the page on load and
+ * whenever the window goes full screen, is maximised or restored, and marks `<html>` with `data-window-fullscreen`
+ * itself. Null in older builds, which leave the page to ask the window.
+ */
+export function pushedWindowState(): WindowState | null {
+  if (typeof window === "undefined") return null;
+  const desktop = (window as FrameWindow).__ENSEMBLE_DESKTOP__;
+  if (!desktop || typeof desktop.fullscreen !== "boolean") return null;
+  return { fullscreen: desktop.fullscreen, maximized: desktop.maximized === true };
+}
 
 export type WindowCommand = "minimize" | "toggle_maximize" | "close" | "is_maximized" | "is_fullscreen";
 

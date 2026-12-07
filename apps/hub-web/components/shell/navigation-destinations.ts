@@ -40,13 +40,14 @@ export function navigationScore(query:string, label:string, hint:string, keyword
   return name===needle ? 100 : name.startsWith(needle) ? 80 : name.includes(needle) ? 60 : words.every(word=>name.includes(word)) ? 50 : 20;
 }
 
-export function navigationDestinations(query:string, options:{modules?:string|null; guest?:boolean; template?:string|null; boardLabel?:string; profile?:string|null; nodes?:boolean}): NavigationDestination[] {
+export function navigationDestinations(query:string, options:{modules?:string|null; guest?:boolean; template?:string|null; boardLabel?:string; profile?:string|null; nodes?:boolean; zoom?:boolean}): NavigationDestination[] {
   const desk=deskIdFromTemplate(options.template) ?? "default";
   // The same role the Context lens works out: the signup profile, else the desk's.
   const role=options.profile && options.profile in PROFILE_CONTEXT ? options.profile as Role : deskRole(desk);
   const contextual=selectedContextTabs(role,[]).map(label=>({href:`/context?tab=${tabKey(label)}`,label,hint:`Context › ${label}`,keywords:label==="People"?"contacts team directory":label==="Graph"?"relationships knowledge graph network":""}));
   const sections=SETTINGS_TABS.map(tab=>({href:`/settings?tab=${tab.id}`,label:tab.label,hint:`Settings › ${tab.label}`,keywords:tab.hint,ownerOnly:tab.id==="connections"||tab.id==="data"}));
-  const settings=SETTINGS_DESTINATIONS.map(row=>({href:settingsDestinationHref(row),label:row.label,hint:`Settings › ${SETTINGS_TABS.find(tab=>tab.id===row.tab)!.label}${row.heading === SETTINGS_TABS.find(tab=>tab.id===row.tab)!.label ? "" : ` › ${row.heading ?? row.section.replace(/-/g," ")}`}`,keywords:row.keywords,ownerOnly:row.ownerOnly}));
+  // The desktop app's zoom is listed only where Settings shows it (lib/app-zoom.ts).
+  const settings=SETTINGS_DESTINATIONS.filter(row=>row.requires!=="zoom"||options.zoom).map(row=>({href:settingsDestinationHref(row),label:row.label,hint:`Settings › ${SETTINGS_TABS.find(tab=>tab.id===row.tab)!.label}${row.heading === SETTINGS_TABS.find(tab=>tab.id===row.tab)!.label ? "" : ` › ${row.heading ?? row.section.replace(/-/g," ")}`}`,keywords:row.keywords,ownerOnly:row.ownerOnly}));
   const connectors: NavigationDestination[] = CONNECTOR_CATALOG.flatMap(entry=>[
     {href:`/settings?tab=connections&connector=${entry.id}`,label:entry.name,hint:`Settings › Connections › ${entry.name}`,keywords:`${entry.vendor} ${entry.tagline} ${entry.reads.join(" ")} ${entry.writes.join(" ")}`,ownerOnly:true},
     ...(entry.products??[]).map(product=>({href:`/settings?tab=connections&connector=${entry.id}`,label:product.name,hint:`Settings › Connections › ${entry.name}`,keywords:`${entry.name} ${product.access} integration products`,ownerOnly:true})),

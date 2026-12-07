@@ -4,7 +4,7 @@ import type { SettingsTab } from "./url-state";
  * What a section needs before Settings draws it: the desktop app, a watcher, an import, or meeting
  * automations switched on. Search leaves out what the page would not show.
  */
-export type SettingsCondition = "desktop" | "watchers" | "imports" | "meetings";
+export type SettingsCondition = "desktop" | "watchers" | "imports" | "meetings" | "zoom";
 export type SettingsDestination = { id: string; tab: SettingsTab; section: string; heading?: string; label: string; target: string; keywords: string; ownerOnly?: boolean; dialog?: "keys" | "changes"; requires?: SettingsCondition };
 const groups: Array<[SettingsTab, string, string, Array<string | [string, string, string?]>]> = [
   ["account", "account", "Account", ["Profile", ["Sign out", "logout log out signout"], ["Full name", "name identity"], ["Gender", "identity optional"], ["Profession", "job role occupation"], "Organization", "How did you hear about Ensemble?", ["Change password", "add password security login", "Change password"], ["Linked login methods", "login google github microsoft oauth authentication"], ["Export account data (JSON)", "download export backup gdpr json", "Export account data"]]],
@@ -72,6 +72,8 @@ for (const tier of ["Low model", "Medium model", "High model", "Max model"]) {
   SETTINGS_DESTINATIONS.push({ id:`jump-${slug(tier)}-thinking`, tab:"assistant", section:"models", heading:"Models", label:`${tier} thinking`, target:`${tier}: thinking and context`, keywords:`model tier preset reasoning thinking effort context ${tier}` });
 }
 for (const label of ["Code", "Runs", "Metrics", "Skills", "Diagrams", "Plots", "Deadlines", "Learning"]) SETTINGS_DESTINATIONS.push({ id:`jump-feature-${slug(label)}`, tab:"account", section:"features", heading:"Features", label:`${label} feature`, target:label, keywords:`enable disable toggle module tiles ${label}${label === "Runs" ? " agent queue workspace" : ""}`, ownerOnly:true });
+// Appearance › Window › Zoom: only in a desktop app that can zoom its window (zoom-setting.tsx).
+SETTINGS_DESTINATIONS.push({ id: "jump-appearance-zoom", tab: "appearance", section: "appearance", heading: "Window", label: "Zoom", target: "Zoom", keywords: "Window zoom bigger smaller larger scale magnify display size", requires: "zoom" });
 export const SETTINGS_DESTINATION_BY_ID = new Map(SETTINGS_DESTINATIONS.map((row) => [row.id, row]));
 /** Ids that links already carry, for controls that were renamed or moved: each still lands. */
 const ALIASES: Record<string, string> = {

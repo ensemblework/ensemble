@@ -27,22 +27,16 @@ function setUpTitleBar() {
   const windowCommand = (command) => invoke("plugin:window|" + command);
   const controls = document.querySelector(".ub-window");
   const maximize = controls.querySelector('[data-control="maximize"]');
-  const readState = () => {
-    if (kind === "custom") {
-      windowCommand("is_maximized").then((maximized) => {
-        controls.toggleAttribute("data-maximized", maximized === true);
-        maximize.setAttribute("aria-label", maximized ? "Restore" : "Maximize");
-        maximize.title = maximized ? "Restore" : "Maximize";
-      }).catch(() => undefined);
-    } else {
-      // Full screen hides the traffic lights, and the room kept for them goes too.
-      windowCommand("is_fullscreen").then((full) => root.toggleAttribute("data-window-fullscreen", full === true)).catch(() => undefined);
-    }
+  const showMaximized = (maximized) => {
+    controls.toggleAttribute("data-maximized", maximized === true);
+    maximize.setAttribute("aria-label", maximized ? "Restore" : "Maximize");
+    maximize.title = maximized ? "Restore" : "Maximize";
   };
-  readState();
-  // Once a resize settles, not on every step of a drag along the edge.
-  let settling;
-  window.addEventListener("resize", () => { clearTimeout(settling); settling = setTimeout(readState, 120); });
+  // The app tells the page the window's state and marks full screen itself (src-tauri/src/window-state.js).
+  if (kind === "custom") {
+    showMaximized((window.__ENSEMBLE_DESKTOP__ || {}).maximized === true);
+    window.addEventListener("ensemble:window", (event) => showMaximized(event.detail && event.detail.maximized === true));
+  }
   if (kind !== "custom") return;
   controls.querySelector('[data-control="menu"]').addEventListener("click", (event) => {
     const box = event.currentTarget.getBoundingClientRect();

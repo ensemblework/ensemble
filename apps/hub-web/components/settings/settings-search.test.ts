@@ -56,8 +56,8 @@ test("search leads only to what Settings draws: no morning brief, real tier pick
   assert.equal(searchSettings("default model preset")[0]?.label, "Default chat model");
   assert.equal(searchSettings("model tiers")[0]?.anchor, "jump-models-which-model-each-tier-uses");
   assert.equal(searchSettings("tools for agents")[0]?.tab, "connections");
-  const missing = new Set(["desktop", "watchers", "imports", "meetings"] as const);
-  for (const [query, label] of [["remote tasks", "Allow remote tasks"], ["watching for you", "Watching for you"], ["recent imports", "Recent imports"], ["brief before a meeting", "Brief before a meeting"]] as const) {
+  const missing = new Set(["desktop", "watchers", "imports", "meetings", "zoom"] as const);
+  for (const [query, label] of [["remote tasks", "Allow remote tasks"], ["watching for you", "Watching for you"], ["recent imports", "Recent imports"], ["brief before a meeting", "Brief before a meeting"], ["zoom", "Zoom"]] as const) {
     assert.ok(searchSettings(query).some((hit) => hit.label === label), `${label} when it is drawn`);
     assert.ok(!searchSettings(query, { missing }).some((hit) => hit.label === label), `${label} left out when it is not`);
   }

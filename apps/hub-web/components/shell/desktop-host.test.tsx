@@ -1,15 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ToastOptions } from "@/lib/toast-bus";
-import { desktopHub } from "./desktop-host";
+import React, { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { desktopHub, ZoomLevel } from "./desktop-host";
+
+(globalThis as { React?: typeof React }).React = React;
 
 function setup(where = { pathname: "/today", search: "", hash: "" }, nodes = true, platform: string | null = "macos") {
   const pushed: string[] = [];
   const toasts: Array<[string, ToastOptions | undefined]> = [];
   const revealed: number[] = [];
   let reveal: "shown" | "missing" | "failed" = "shown";
-  const hub = desktopHub({ push: (href) => pushed.push(href), where: () => where, nodes, toast: (text, options) => toasts.push([text, options]), reveal: async (id) => { revealed.push(id); return reveal; }, platform });
-  return { hub, pushed, toasts, revealed, revealWith: (next: typeof reveal) => { reveal = next; } };
+  const zoomed: number[] = [];
+  const hub = desktopHub({ push: (href) => pushed.push(href), where: () => where, nodes, toast: (text, options) => toasts.push([text, options]), reveal: async (id) => { revealed.push(id); return reveal; }, platform, zoom: (level) => zoomed.push(level) });
+  return { hub, pushed, toasts, revealed, zoomed, revealWith: (next: typeof reveal) => { reveal = next; } };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -73,4 +78,20 @@ test("downloaded: no button without a valid number, and the name is plain text",
   hub.downloaded({ id: 2, name: "c.txt", ok: true });
   assert.equal(toasts[1][1]?.action?.label, "Show in folder");
   assert.equal(toasts[1][0], "Saved c.txt to Downloads");
+});
+
+test("zoomed: the window's level shows, and the Settings control hears it; anything else is refused", () => {
+  const { hub, zoomed } = setup();
+  assert.equal(hub.zoomed(125), true);
+  assert.equal(hub.zoomed(200), true, "at the bound the level still shows");
+  assert.equal(hub.zoomed(200), true);
+  assert.deepEqual(zoomed, [125, 200, 200]);
+  for (const bad of [300, 10, 124.5, "125", null]) assert.equal(hub.zoomed(bad), false, String(bad));
+  assert.deepEqual(zoomed, [125, 200, 200]);
+});
+
+test("the zoom label keeps one size at every level", () => {
+  assert.match(renderToStaticMarkup(createElement(ZoomLevel, { level: 200 })), /scale\(0\.5000\)/);
+  assert.match(renderToStaticMarkup(createElement(ZoomLevel, { level: 50 })), /scale\(2\.0000\)/);
+  assert.match(renderToStaticMarkup(createElement(ZoomLevel, { level: 125 })), />125%</);
 });

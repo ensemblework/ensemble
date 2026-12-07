@@ -40,6 +40,10 @@ pub fn focus_main(app: &AppHandle) {
     }
 }
 
+const ZOOM_IN_ID: &str = "zoom-in";
+const ZOOM_OUT_ID: &str = "zoom-out";
+const ZOOM_RESET_ID: &str = "zoom-reset";
+
 pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
     let diagnostics = MenuItem::with_id(app, "diagnostics", "Export diagnostics", true, None::<&str>)?;
     let updates = MenuItem::with_id(app, "updates", "Check for updates", true, None::<&str>)?;
@@ -70,7 +74,21 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
             &PredefinedMenuItem::select_all(app, None)?,
         ],
     )?;
-    let menu = Menu::with_items(app, &[&submenu, &edit])?;
+    // View: the window's zoom (`change_zoom`, lib.rs), 50% to 200%. On macOS these accelerators answer
+    // Cmd =, - and 0 whenever the page (or a frame in it) leaves them alone; `frame_script` answers the
+    // rest. Windows and Linux have no menu bar: `frame_script` answers the keys there, and the items are
+    // in the title bar's menu.
+    let view = Submenu::with_items(
+        app,
+        "View",
+        true,
+        &[
+            &MenuItem::with_id(app, ZOOM_RESET_ID, "Actual Size", true, Some("CmdOrCtrl+0"))?,
+            &MenuItem::with_id(app, ZOOM_IN_ID, "Zoom In", true, Some("CmdOrCtrl+="))?,
+            &MenuItem::with_id(app, ZOOM_OUT_ID, "Zoom Out", true, Some("CmdOrCtrl+-"))?,
+        ],
+    )?;
+    let menu = Menu::with_items(app, &[&submenu, &edit, &view])?;
     app.set_menu(menu)?;
     app.on_menu_event(|app, event| match event.id.as_ref() {
         "diagnostics" => {
@@ -87,6 +105,15 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
             });
         }
         "reload" => reload(app),
+        ZOOM_IN_ID => {
+            crate::change_zoom(app, crate::zoom::ZoomChange::In, crate::zoom::ZoomSource::Menu);
+        }
+        ZOOM_OUT_ID => {
+            crate::change_zoom(app, crate::zoom::ZoomChange::Out, crate::zoom::ZoomSource::Menu);
+        }
+        ZOOM_RESET_ID => {
+            crate::change_zoom(app, crate::zoom::ZoomChange::Reset, crate::zoom::ZoomSource::Menu);
+        }
         #[cfg(target_os = "linux")]
         linux_edit::CUT_ID => linux_edit::cut(app),
         "quit" => app.exit(0),
@@ -103,8 +130,20 @@ pub fn install_menu(app: &tauri::App) -> tauri::Result<()> {
 ///   nothing to answer them. Ctrl+R reloads (on the start page it connects again, as the menu
 ///   does) and Ctrl+Q closes the window, which quits. The key is read as typed, and by its
 ///   position when the layout types a letter of another alphabet there, as GTK's accelerators did.
+/// - Zoom (`zoom`, lib.rs): Cmd on macOS, Ctrl elsewhere, with = or + (the keypad's too) zooms in,
+///   - zooms out and 0 goes back to 100%, wherever the focus is in this page, text fields included.
+///   The key is read as typed, so Ctrl+Insert (the keypad's 0 with Num Lock off) stays Copy. The
+///   page's own listeners come first, as in a browser: the script decides only once they have run,
+///   and leaves a key one of them took (Code's font size, a diagram's own zoom). On macOS the View
+///   menu answers Cmd =, - and 0 (AppKit offers them to it only when the page leaves them alone), in
+///   a frame too; the script takes + and the Shift forms (= is Shift+0 on a German keyboard), and
+///   should both answer one press the app counts one step (`same_press`). On Windows and Linux Node's
+///   frame passes the keys to the Hub (`zoom` on the embed bridge). Ctrl with the mouse wheel zooms a
+///   step at a time, after the page's own elements; over Node's frame the wheel is the frame's.
+///
+/// Kept in `frame.js`, which `apps/hub-web/components/shell/frame-script.test.ts` runs in a page.
 pub fn frame_script() -> &'static str {
-    r#"(function(){if(window.top!==window||window.__ensembleFrame)return;window.__ensembleFrame=true;function core(){return window.__TAURI__&&window.__TAURI__.core;}var desktop=window.__ENSEMBLE_DESKTOP__||{};if(desktop.titleBar==="custom")document.addEventListener("keydown",function(e){if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||e.repeat)return;var k=String(e.key||"").toLowerCase();if(!/^[a-z]$/.test(k)&&/^\p{L}$/u.test(k))k=e.code==="KeyR"?"r":e.code==="KeyQ"?"q":k;if(k!=="r"&&k!=="q")return;e.preventDefault();if(k==="q"){var t=core();if(t)t.invoke("plugin:window|close").catch(function(){});return;}var shell=location.protocol==="tauri:"||location.hostname==="tauri.localhost";var connect=shell&&document.getElementById("connect");if(connect)connect.click();else location.reload();},true);function report(){var t=core();if(t)t.invoke("page_frame",{drawn:document.documentElement.hasAttribute("data-title-bar")}).catch(function(){});}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",report,{once:true});else report();})();"#
+    include_str!("frame.js")
 }
 
 /// Edit → Cut on Linux.
@@ -368,4 +407,20 @@ fn write_placement(path: &std::path::Path, placement: &Placement) -> Result<(), 
     }
     let body = serde_json::to_vec_pretty(placement).map_err(|error| error.to_string())?;
     std::fs::write(path, body).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frame_script;
+
+    #[test]
+    fn the_frame_script_zooms_only_by_steps_and_after_the_page() {
+        let script = frame_script();
+        assert!(script.contains(r#"t.invoke("zoom", { change: change })"#));
+        assert!(script.contains(r#"return "in";"#) && script.contains(r#"return "out";"#) && script.contains(r#"return "reset";"#));
+        assert!(script.contains("if (!e.defaultPrevented) zoom(change);"), "decided after the page's own listeners");
+        assert!(!script.contains("Numpad") && !script.contains("e.code === \"Equal\""), "the key as typed, not its position");
+        assert!(script.contains("{ passive: false }"));
+        assert!(!script.contains("set_zoom") && !script.contains("zoom:1") && !script.contains("percent"), "never a level");
+    }
 }

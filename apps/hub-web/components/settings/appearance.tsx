@@ -6,6 +6,7 @@ import type { AppearanceSettings } from "@ensemble/shared-types";
 import { colorThemeSurfaces } from "@/lib/color-themes";
 import { ColorThemePicker } from "./color-theme-picker";
 import { DoodlePicker } from "./doodle-picker";
+import { ZoomSetting } from "./zoom-setting";
 import { ACCENT_PRESETS, resolveAccent } from "@/lib/accent";
 import { APPEARANCE_KEY, DEFAULT_APPEARANCE, markAccentWrite, publishAppearance, readAppearance, usePersistentState } from "@/lib/prefs";
 import { radioKeyTarget } from "@/lib/radio-keys";
@@ -106,6 +107,8 @@ export function AppearanceSection({ patch }: { patch: Patch }) {
           {adjusted && custom && adjusted.hex.toLowerCase() !== custom.toLowerCase() ? <p className="mt-2 text-[12px] text-muted">Adjusted so text on it stays readable.</p> : null}
         </div>
       </SectionCard>
+
+      <ZoomSetting />
 
       <SectionCard title="Text">
         <div className="divide-y divide-[var(--line)]">

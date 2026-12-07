@@ -32,3 +32,8 @@ commands.allow = ["app_menu"]
 identifier = "page-frame"
 description = "Ensemble's pages may say whether they draw the window's title bar. On Windows and Linux a page that does not gets the OS title bar back; nothing else changes."
 commands.allow = ["page_frame"]
+
+[[permission]]
+identifier = "zoom"
+description = "Ensemble's pages may zoom the window in or out one step, or back to 100%, and read the level. The app picks the level (50% to 200%); the page never names one."
+commands.allow = ["zoom"]

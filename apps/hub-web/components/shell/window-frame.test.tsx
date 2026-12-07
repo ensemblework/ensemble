@@ -51,6 +51,21 @@ function reset() {
   desktop(null);
   const root = document.documentElement;
   for (const name of ["data-title-bar", "data-title-bar-os", "data-window-fullscreen"]) root.removeAttribute(name);
+  for (const name of ["--title-room", "--window-zoom"]) root.style.removeProperty(name);
+  delete (window as TestWindow & { __ensembleWindowState?: unknown }).__ensembleWindowState;
+}
+
+// The app's script in every page (src-tauri/src/window-state.js), and what the app tells it.
+const stateScript = readFileSync(join(web, "../desktop/src-tauri/src/window-state.js"), "utf8");
+function runStateScript() {
+  new Function("window", "document", "MutationObserver", "CustomEvent", stateScript)(window, document, window.MutationObserver, window.CustomEvent);
+}
+type Told = { zoom: number; fullscreen: boolean; maximized: boolean; room: number };
+async function tell(state: Told) {
+  await act(async () => { (window as unknown as { __ensembleWindowState: (state: Told) => void }).__ensembleWindowState(state); });
+}
+async function settle(ms = 200) {
+  await act(async () => { await new Promise((done) => setTimeout(done, ms)); });
 }
 
 async function render(node: Parameters<ReturnType<typeof createRoot>["render"]>[0]) {
@@ -114,6 +129,7 @@ test("in a browser and an older desktop build, nothing changes", async () => {
 
 test("Windows: the top bar moves the window and the window's buttons call the app", async () => {
   reset();
+  // An older desktop build tells the page nothing: it asks the window.
   const calls = desktop({ titleBar: "custom", platform: "windows" }, { "plugin:window|is_maximized": true });
   const { host, unmount } = await render(createElement("div", null, createElement(Bar), createElement(WindowFrameChrome)));
   assert.equal(host.querySelector("header")!.getAttribute("data-tauri-drag-region"), "deep");
@@ -134,21 +150,77 @@ test("Windows: the top bar moves the window and the window's buttons call the ap
   reset();
 });
 
+test("macOS at 150%: in and out of full screen, the page takes the app's word, and gives the lights their room back", async () => {
+  reset();
+  // The window would still say "full screen" while macOS animates out of it: the page never asks.
+  const calls = desktop({ titleBar: "overlay", platform: "macos" }, { "plugin:window|is_fullscreen": true });
+  document.documentElement.setAttribute("data-title-bar", "overlay");
+  runStateScript();
+  const root = document.documentElement;
+  await tell({ zoom: 150, fullscreen: false, maximized: false, room: 62 });
+  const { unmount } = await render(createElement("div", null, createElement(Bar), createElement(WindowFrameChrome)));
+  assert.equal(root.style.getPropertyValue("--title-room"), "62px");
+  assert.equal(root.style.getPropertyValue("--window-zoom"), "1.5");
+  assert.equal(root.hasAttribute("data-window-fullscreen"), false);
+  await tell({ zoom: 150, fullscreen: true, maximized: false, room: 62 });
+  assert.ok(root.hasAttribute("data-window-fullscreen"), "full screen: no lights, no room for them");
+  await tell({ zoom: 150, fullscreen: false, maximized: false, room: 62 });
+  // The resize that ends the way out of full screen comes late; it changes nothing now.
+  await act(async () => { window.dispatchEvent(new window.Event("resize")); });
+  await settle();
+  assert.equal(root.hasAttribute("data-window-fullscreen"), false, "out of full screen: the top bar starts after the lights again");
+  assert.equal(root.style.getPropertyValue("--title-room"), "62px");
+  assert.deepEqual(calls.filter(([command]) => command.startsWith("plugin:window|is_")), [], "the page asks the window nothing");
+  await unmount();
+  assert.equal(root.hasAttribute("data-window-fullscreen"), false);
+  reset();
+});
+
+test("Windows at 150%: maximised, restored and full screen as the app says", async () => {
+  reset();
+  const calls = desktop({ titleBar: "custom", platform: "windows" }, { "plugin:window|is_maximized": false });
+  runStateScript();
+  await tell({ zoom: 150, fullscreen: false, maximized: true, room: 62 });
+  const { host, unmount } = await render(createElement("div", null, createElement(Bar), createElement(WindowFrameChrome)));
+  const labels = () => [...host.querySelectorAll(".window-controls button")].map((button) => button.getAttribute("aria-label"));
+  assert.deepEqual(labels(), ["Ensemble menu", "Minimize", "Restore", "Close"]);
+  await tell({ zoom: 150, fullscreen: false, maximized: false, room: 62 });
+  assert.deepEqual(labels(), ["Ensemble menu", "Minimize", "Maximize", "Close"]);
+  await tell({ zoom: 150, fullscreen: true, maximized: false, room: 62 });
+  assert.equal(document.documentElement.hasAttribute("data-window-fullscreen"), false, "the window's buttons stay over the top: so does the title row");
+  await act(async () => { window.dispatchEvent(new window.Event("resize")); });
+  await settle();
+  assert.deepEqual(calls.filter(([command]) => command.startsWith("plugin:window|is_")), []);
+  await unmount();
+  reset();
+});
+
 test("a screen without a top row still moves the window; macOS draws no buttons of its own", async () => {
   reset();
-  desktop({ titleBar: "overlay", platform: "macos" }, { "plugin:window|is_fullscreen": true });
+  // An older desktop build tells the page nothing: it asks the window, and again when the window gets the focus.
+  const answers: Record<string, unknown> = { "plugin:window|is_fullscreen": true };
+  desktop({ titleBar: "overlay", platform: "macos" }, answers);
   document.documentElement.setAttribute("data-title-bar", "overlay");
   const { host, unmount } = await render(createElement(WindowFrameChrome));
   assert.ok(host.querySelector(".window-drag-strip[data-tauri-drag-region]"));
   assert.equal(host.querySelector(".window-controls"), null);
   assert.ok(document.documentElement.hasAttribute("data-window-fullscreen"), "full screen hides the traffic lights and their room");
+  answers["plugin:window|is_fullscreen"] = false;
+  await act(async () => { window.dispatchEvent(new window.Event("focus")); });
+  await settle(10);
+  assert.equal(document.documentElement.hasAttribute("data-window-fullscreen"), false, "out of full screen by the time it has the focus");
+  answers["plugin:window|is_fullscreen"] = true;
+  await act(async () => { window.dispatchEvent(new window.Event("focus")); });
+  await settle(10);
+  assert.ok(document.documentElement.hasAttribute("data-window-fullscreen"));
   await unmount();
   assert.equal(document.documentElement.hasAttribute("data-window-fullscreen"), false);
   reset();
 });
 
 test("every layout rule waits for the frameless window", () => {
-  const rules = css.replace(/\/\*[\s\S]*?\*\//g, "").split("}").map((rule) => rule.split("{")[0]!.trim()).filter(Boolean);
+  // A media query only narrows its rules: its own selectors are the ones checked.
+  const rules = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@media[^{]*\{/g, "").split("}").map((rule) => rule.split("{")[0]!.trim()).filter(Boolean);
   for (const rule of rules) {
     for (const selector of rule.split(/,(?![^(]*\))/).map((part) => part.trim())) {
       if (selector.startsWith("html[data-title-bar")) continue;
@@ -157,6 +229,21 @@ test("every layout rule waits for the frameless window", () => {
     }
   }
   assert.match(css, /:root \{ --titlebar-h: 44px; --window-controls-w: 0px; \}/);
+});
+
+test("macOS: the title row zooms with the page, and the room for the traffic lights is the app's", () => {
+  // The app moves the lights with the zoom (src-tauri/src/lights.rs) and says how much room they take.
+  assert.doesNotMatch(css, /--title-zoom|--title-scale|transform/, "nothing scales the title row back");
+  assert.match(css, /html\[data-title-bar="overlay"\]:not\(\[data-window-fullscreen\]\) \.topbar \{ padding-left: var\(--title-room, 80px\); \}/);
+  assert.match(css, /\.app-sidebar:not\(\.sidebar-mobile\) \{ width: max\(56px, var\(--title-room, 80px\)\); \}/);
+  assert.doesNotMatch(css, /:root[^}]*--titlebar-h: calc/, "the row is 44px of the page at every level");
+});
+
+test("Windows and Linux: zoomed out, the title row and the window's buttons keep 32px on screen", () => {
+  assert.match(css, /html\[data-title-bar="custom"\] \{ --titlebar-h: max\(44px, calc\(32px \/ var\(--window-zoom, 1\)\)\); --window-control: max\(32px, calc\(32px \/ var\(--window-zoom, 1\)\)\); \}/);
+  assert.match(css, /html\[data-title-bar="custom"\] \.topbar \{ height: var\(--titlebar-h\); \}/);
+  assert.match(css, /\.window-controls\[data-os="windows"\] \.window-control \{ width: max\(46px, var\(--window-control, 46px\)\);/);
+  assert.match(css, /\.window-controls\[data-os="linux"\] \.window-control \{ width: var\(--window-control, 32px\); height: var\(--window-control, 32px\);/);
 });
 
 /*
@@ -175,9 +262,10 @@ const WINDOW_LAYERS: Record<string, string[]> = {
   "components/context/graph.tsx": ["components/context/graph.tsx"],
   "components/active-place-gate.tsx": ["components/active-place-gate.tsx"],
   ".diagram-stage.is-focus": ["components/diagrams/editor.tsx"],
+  // The navigation drawer: a phone's, and the desktop app's when the zoom makes the page narrow.
+  "app/(hub)/layout.tsx": ["app/(hub)/layout.tsx"],
 };
 const NOT_LAYERS: Record<string, string> = {
-  "app/(hub)/layout.tsx": "the phone navigation drawer: narrower than any desktop window",
   "components/code/ide-chrome.tsx#Keyboard shortcuts": "a dialog centred on a backdrop; the window's buttons stay above the backdrop",
   "components/features/tour.tsx": "a dialog centred on a backdrop",
   "components/files/files-screen.tsx": "the drop overlay takes no pointer",

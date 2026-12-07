@@ -25,7 +25,9 @@ export type GuestMessage =
   | { type: "open"; path: string }
   | { type: "attention"; needsYou: number; working: number; unread: number }
   | { type: "assistant-conversation"; id: string }
-  | { type: "signed-out" };
+  | { type: "signed-out" }
+  /** Ensemble's desktop app only: a zoom shortcut pressed inside the frame, for the window (`lib/app-zoom.ts`). */
+  | { type: "zoom"; change: "in" | "out" | "reset" };
 
 export type HostMessage =
   | { type: "init"; mode: ThemeMode; sharedSurfaces?: boolean; host?: "desktop" }
@@ -228,6 +230,8 @@ export function readGuestMessage(event: { origin: string; data: unknown; source?
     }
     case "signed-out":
       return { type: "signed-out" };
+    case "zoom":
+      return message.change === "in" || message.change === "out" || message.change === "reset" ? { type: "zoom", change: message.change } : null;
     case "assistant-conversation":
       return typeof message.id === "string" && /^[a-zA-Z0-9-]{1,128}$/.test(message.id) ? { type: "assistant-conversation", id: message.id } : null;
     default:
