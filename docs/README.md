@@ -62,6 +62,12 @@ Read these guides at [docs.ensemblework.com](https://docs.ensemblework.com). Sea
 
 Operator-specific hosting, accounts and credentials are in the git-ignored `private/` folder.
 
+## Plans
+
+| Guide | Contents |
+| --- | --- |
+| [Stylus drawing](stylus-drawing-feature-plan.md) | Plan for a stylus-first drawing surface: notes, hand-drawn diagrams, a board, and annotation of a PDF or image. Not built. |
+
 ## In the code
 
 The root [README](../README.md) has development setup. [AGENTS](../AGENTS.md) maps code changes to the docs that describe them. [Public documentation](40_PUBLIC_DOCUMENTATION.md) explains the site build, hosting, helper and Context Bridge lookup.
