@@ -609,3 +609,109 @@ describe("DrawingSync: refused and cleaned elements", () => {
     assert.deepEqual(await outbox.list("acct:space", "task:task-1:0"), []);
   });
 });
+
+describe("DrawingSync: refusals racing other changes", () => {
+  it("keeps a newer copy that arrived while a refused write was answered late (R2)", async () => {
+    const server = new FakeServer();
+    const api = server.api();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((done) => (release = done));
+    let hold = false;
+    const slow: typeof api = {
+      ...api,
+      write: async (...args) => {
+        const answer = await api.write(...args);
+        if (hold) await gate;
+        return answer;
+      },
+    };
+    const clock = manualTimers();
+    const remote: StoredElement[][] = [];
+    const sync = new DrawingSync({ target: TARGET, scope: "acct:space", api: slow, outbox: memoryOutbox(), clientId: "tab-a", timers: clock.timers, onRemote: (elements) => remote.push(elements) });
+    await sync.load();
+    const mark = stroke("mark");
+    sync.update([mark]);
+    await clock.runAll();
+    // This tab's edit is refused, and its answer is held back.
+    server.refuse.add("mark");
+    hold = true;
+    sync.update([touch(mark, { strokeWidth: 9 })]);
+    clock.timers.set(() => {}, 0);
+    const sending = clock.runAll();
+    await settle();
+    // Meanwhile another tab's v5 lands and this tab catches up to it.
+    server.refuse.clear();
+    server.rows.set("mark", { element: { ...stroke("mark", 5, 7), strokeWidth: 4 }, seq: 2 });
+    server.seq = 2;
+    sync.notice(server.notice("tab-b"));
+    await settle();
+    release();
+    await sending;
+    await settle();
+    const shown = sync.getSnapshot().elements.find((element) => element.id === "mark")!;
+    assert.equal(shown.version, 5, "the late refusal does not put v1 back over v5");
+    assert.equal(remote.flat().at(-1)?.version, 5);
+  });
+
+  it("does not resend a refused copy the canvas passes back (R3)", async () => {
+    const server = new FakeServer();
+    const { sync, clock } = client(server);
+    await sync.load();
+    const mark = stroke("mark");
+    sync.update([mark]);
+    await clock.runAll();
+    server.refuse.add("mark");
+    const refused = touch(mark, { strokeWidth: 9 });
+    sync.update([refused]);
+    await clock.runAll();
+    const writes = server.writes.length;
+    sync.update([refused]);
+    sync.update([refused]);
+    await clock.runAll();
+    assert.equal(server.writes.length, writes);
+    server.refuse.clear();
+    sync.update([touch(refused)]);
+    await clock.runAll();
+    assert.equal(server.writes.length, writes + 1, "a new edit still goes");
+  });
+
+  it("does not remove a never-stored mark while a newer edit of it waits", async () => {
+    const server = new FakeServer();
+    const api = server.api();
+    let edited = false;
+    const clock = manualTimers();
+    const refusals: string[] = [];
+    let sync: DrawingSync;
+    const racing: typeof api = {
+      ...api,
+      write: async (...args) => {
+        const answer = await api.write(...args);
+        if (!edited) {
+          edited = true;
+          server.refuse.clear();
+          sync.update([touch(stroke("new"), { strokeColor: "#e03131" })]);
+        }
+        return answer;
+      },
+    };
+    sync = new DrawingSync({ target: TARGET, scope: "acct:space", api: racing, outbox: memoryOutbox(), timers: clock.timers, onRefused: (rows) => refusals.push(...rows.map((row) => row.id)) });
+    await sync.load();
+    server.refuse.add("new");
+    sync.update([stroke("new")]);
+    await clock.runAll();
+    assert.deepEqual(refusals, [], "the waiting edit decides");
+    assert.equal(server.rows.get("new")?.element.version, 2, "and it is saved");
+  });
+
+  it("hands back cleaned copies of live elements only", async () => {
+    const server = new FakeServer();
+    const { sync, clock, remote } = client(server);
+    await sync.load();
+    const linked = { ...stroke("linked"), link: "https://example.com" } as StoredElement;
+    sync.update([linked]);
+    await clock.runAll();
+    sync.update([{ ...touch(linked), isDeleted: true } as StoredElement]);
+    await clock.runAll();
+    assert.deepEqual(remote, [], "erasing a linked mark hands nothing back");
+  });
+});

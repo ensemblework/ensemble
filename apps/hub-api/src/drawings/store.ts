@@ -537,6 +537,12 @@ export async function writeElements(
           accepted.push(element.id);
           continue;
         }
+        // A delete of a mark the page never had (drawn and erased before it was sent): nothing exists to delete
+        // anywhere, so it is accepted without writing a row.
+        if (element.isDeleted && !row) {
+          accepted.push(element.id);
+          continue;
+        }
         if (!wins(element, stored)) {
           losers.push(element.id);
           continue;
@@ -553,7 +559,7 @@ export async function writeElements(
           continue;
         }
         // Bytes: a live change that grows the page past its size or the space past its total is refused; shrinking,
-        // and erasing (a tombstone, which the sweep removes), go through.
+        // and erasing a stored mark (its tombstone replaces its row, and the sweep removes it), go through.
         const growth = sizeOf(element) - (row?.size ?? 0);
         if (!element.isDeleted && growth > 0 && pageBytes + growth > INK_PAGE_BYTES) {
           refused.push({ id: element.id, code: "budget", reason: "This page holds as much ink as it can. Erase some to add more." });
@@ -629,6 +635,7 @@ export async function writeElements(
                 FROM drawing_elements WHERE page_id = ${input.pageId} AND NOT is_deleted AND data->>'type' = 'text'
               ) texts
               WHERE through - own < ${SEARCH_TEXT_CHARS}::int
+              ORDER BY through
               LIMIT ${SEARCH_TEXTS_MAX}::int`;
             searchText = pageText(texts.map((row) => row.data as unknown as StoredElement)).slice(0, SEARCH_TEXT_CHARS);
           }
@@ -643,7 +650,6 @@ export async function writeElements(
               ...(input.lastInput ? { lastInput: input.lastInput } : {}),
             },
           });
-          await tx.drawingDocument.update({ where: { id: input.documentId }, data: { updatedBy: input.account } });
           written = bytes;
         }
       }
@@ -665,7 +671,12 @@ export async function writeElements(
     },
     { timeout: 30_000 },
   );
-  if (result.written) addSpaceBytes(input.space, result.written);
+  if (result.result.wrote) {
+    addSpaceBytes(input.space, result.written);
+    // After the commit and outside the page lock: a purge deletes the document before its pages, so the write
+    // must not take the document's row while it holds a page's.
+    await db.drawingDocument.updateMany({ where: { id: input.documentId }, data: { updatedBy: input.account, updatedAt: new Date() } });
+  }
   return result.result;
 }
 

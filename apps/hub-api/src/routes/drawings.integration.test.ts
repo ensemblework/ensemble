@@ -597,6 +597,7 @@ test("a page and a space hold bounded bytes: growth past either is refused, shri
     toTombstone(stroke("never-sent", 3, 5, "a4")),
   ]);
   assert.deepEqual(full.accepted.sort(), ["never-sent", "s1", "s2"], "erasing, a stroke drawn and erased before it was sent included, always goes through");
+  assert.equal(await h.prisma.drawingElement.count({ where: { pageId, elementId: "never-sent" } }), 0, "a never-sent stroke's delete writes no row");
   assert.deepEqual(full.refused.map((row) => [row.id, row.code]), [["s3", "budget"]]);
   assert.ok(full.refused[0]!.reason.includes("page"));
   await h.prisma.drawingPage.update({ where: { id: pageId }, data: { approxBytes: before } });
@@ -708,4 +709,25 @@ test("sizes are UTF-8 bytes, and a page's search text reads a bounded amount", a
   await write(mira, url, many);
   const page = await h.prisma.drawingPage.findUniqueOrThrow({ where: { id: document.pages[0]!.id } });
   assert.ok(page.searchText.length <= 100_000, `search text is capped: ${page.searchText.length}`);
+});
+
+test("a delete of a mark the page never had is accepted without writing a row, at any size (R1)", async () => {
+  const mira = await person();
+  const { url, document } = await pageInk(mira);
+  const pageId = document.pages[0]!.id;
+  await write(mira, url, [stroke("kept")]);
+  await h.prisma.drawingPage.update({ where: { id: pageId }, data: { approxBytes: INK_PAGE_BYTES - 10 } });
+  const before = await h.prisma.drawingPage.findUniqueOrThrow({ where: { id: pageId } });
+  const ghosts = Array.from({ length: 1_000 }, (_, i) => toTombstone(stroke(`ghost-${i}`, 3, 5, "a1")));
+  const answer = await write(mira, url, ghosts);
+  assert.equal(answer.accepted.length, 1_000);
+  assert.equal(answer.wrote, false, "nothing was written");
+  assert.equal(await h.prisma.drawingElement.count({ where: { pageId, elementId: { startsWith: "ghost-" } } }), 0);
+  const after = await h.prisma.drawingPage.findUniqueOrThrow({ where: { id: pageId } });
+  assert.deepEqual([after.approxBytes, after.seq], [before.approxBytes, before.seq]);
+  // Erasing a mark the page has still goes through at the cap, and replaces its row.
+  const erased = await write(mira, url, [toTombstone(touch(stroke("kept")))]);
+  assert.deepEqual([erased.accepted, erased.wrote], [["kept"], true]);
+  const doc = await h.prisma.drawingDocument.findUniqueOrThrow({ where: { id: document.id } });
+  assert.equal(doc.updatedBy, mira.id, "the document is stamped after the write commits");
 });

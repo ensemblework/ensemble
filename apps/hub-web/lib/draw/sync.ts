@@ -44,7 +44,7 @@ export type SyncSnapshot = {
   seq: number;
   document: DrawingDocument | null;
   page: DrawingPageView | null;
-  /** Elements that can never be saved, with why. They are taken off the canvas. */
+  /** The latest refusals, with why: each refused edit of a stored element was reverted, each never-stored element removed. */
   refused: readonly Refusal[];
   /** This device's changes that lost to newer edits made elsewhere. */
   replaced: number;
@@ -326,7 +326,7 @@ export class DrawingSync {
       // Saving cleaned it (a dropped unsafe link, an older arrow's `elbowed`): the canvas shows what is stored.
       const cleaned = checked.element as Partial<Record<"link" | "elbowed", unknown>>;
       const given = element as Partial<Record<"link" | "elbowed", unknown>>;
-      if (cleaned.link !== given.link || cleaned.elbowed !== given.elbowed) tidied.push(checked.element);
+      if (!checked.element.isDeleted && (cleaned.link !== given.link || cleaned.elbowed !== given.elbowed)) tidied.push(checked.element);
     }
     if (refused.length) this.refuse(refused, "local");
     if (tidied.length) this.tell(this.options.onRemote, tidied);
@@ -357,11 +357,13 @@ export class DrawingSync {
   }
 
   /**
-   * Refusals are kept for the page to show. An element the page already has is put back as its stored copy:
-   * from the server, its `kept` copy (unless a newer edit of it is already waiting); before sending, the copy
-   * known here. Only an element that was never stored goes to `onRefused`, and leaves this store too.
+   * Refusals are kept for the page to show. A refused copy is remembered, so a canvas passing it again does not
+   * resend it. An element the page already has is put back as its stored copy: from the server, its `kept` copy,
+   * but only while the copy known here is still the refused one or older than `kept` (a newer copy from elsewhere,
+   * or a newer edit waiting to be sent, stays); before sending, the copy known here. An element that was never
+   * stored goes to `onRefused` and leaves this store, unless a newer edit of it is waiting.
    */
-  private refuse(refusals: Refusal[], from: { kept: StoredElement[] } | "local"): void {
+  private refuse(refusals: Refusal[], from: { kept: StoredElement[]; sent: Map<string, StoredElement> } | "local"): void {
     this.refused = [...this.refused, ...refusals].slice(-50);
     const back = new Map<string, StoredElement>();
     const gone: Refusal[] = [];
@@ -372,12 +374,17 @@ export class DrawingSync {
         else gone.push(refusal);
         continue;
       }
+      const mine = from.sent.get(refusal.id);
+      if (mine) this.rejected.set(refusal.id, mine);
+      const local = this.elements.get(refusal.id);
+      const stillMine = !local || (mine !== undefined && sameVersion(local, mine));
       const kept = from.kept.find((element) => element.id === refusal.id);
       if (kept) {
-        if (!this.unsent.has(refusal.id)) back.set(refusal.id, kept);
+        if (stillMine || (local && wins(kept, local))) back.set(refusal.id, kept);
         continue;
       }
-      if (!this.unsent.has(refusal.id)) this.elements.delete(refusal.id);
+      if (!stillMine) continue;
+      this.elements.delete(refusal.id);
       gone.push(refusal);
     }
     if (back.size) {
@@ -479,7 +486,7 @@ export class DrawingSync {
           settled.push(mine);
           if (sameVersion(this.unsent.get(refusal.id), mine)) this.unsent.delete(refusal.id);
         }
-        this.refuse(result.refused, { kept: result.kept ?? [] });
+        this.refuse(result.refused, { kept: result.kept ?? [], sent });
       }
       if (outbox && settled.length) for (const key of this.outboxKeys) await outbox.settle(scope, key, settled).catch(() => undefined);
       this.error = null;
