@@ -4,6 +4,7 @@
  */
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
+import type { InjectOptions } from "fastify";
 import { newFreedraw, type StoredElement } from "@ensemble/drawing";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
 
@@ -78,8 +79,7 @@ test("a public link to a diagram reads its ink and cannot write it", async () =>
   const made = await mira.inject({ method: "POST", url: "/api/links", payload: { kind: "diagram", resourceId: diagram.id, role: "edit" } });
   assert.equal(made.statusCode, 201, made.body);
   const token = made.json().link.token as string;
-  const anon = (request: { method: "GET" | "POST"; url: string; payload?: unknown }) =>
-    h.app.inject({ ...request, headers: { "x-ensemble-link": token, "x-ensemble-visitor": "visitor-diagram-ink" } });
+  const anon = (request: InjectOptions) => h.app.inject({ ...request, headers: { "x-ensemble-link": token, "x-ensemble-visitor": "visitor-diagram-ink" } });
 
   const document = await anon({ method: "GET", url: `/api/drawings/diagram/${diagram.id}` });
   assert.equal(document.statusCode, 200, document.body);
