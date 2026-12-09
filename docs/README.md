@@ -67,6 +67,7 @@ Operator-specific hosting, accounts and credentials are in the git-ignored `priv
 | Guide | Contents |
 | --- | --- |
 | [Stylus drawing](stylus-drawing-feature-plan.md) | Plan for a stylus-first drawing surface: notes, hand-drawn diagrams, a board, and annotation of a PDF or image. Not built. |
+| [Stylus drawing: build decisions](stylus-drawing-build.md) | The decisions the drawing build follows (ink in pages and diagrams, the whiteboard, annotation, AI in the person's style) and the work split. Wins over the plan where they differ. |
 
 ## In the code
 
