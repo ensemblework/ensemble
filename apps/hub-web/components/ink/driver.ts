@@ -100,6 +100,7 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
       const point = host?.toFrame(event.clientX, event.clientY);
       const mayMove = decision.action === "draw" || (event.pointerType === "touch" && !store.sense.palmGuard(event.timeStamp));
       if (host && point && mayMove && containsPoint(padBounds(selected, 4), point.x, point.y)) {
+        store.setActiveFrame(selected.frameId);
         return new MoveGesture(store, selected.frameId, host, input, first);
       }
     }
@@ -107,6 +108,7 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
     const frameId = store.frameAt(event.clientX, event.clientY);
     const host = frameId ? store.host(frameId) : null;
     if (!frameId || !host) return null;
+    store.setActiveFrame(frameId);
     const tool = decision.erase ? "eraser" : ui.tool;
     if (tool === "eraser") {
       store.clearSelection();

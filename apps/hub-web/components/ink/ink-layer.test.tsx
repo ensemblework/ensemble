@@ -212,3 +212,30 @@ test("every stroke in view is drawn, past the path cache's 3,000, and ink appear
     mounted.host.remove();
   }
 });
+
+test("in a dark app the tool row shows a light page's swatches as that page draws them", async () => {
+  const before = document.documentElement.dataset.theme;
+  document.documentElement.dataset.theme = "dark";
+  const changes: Change[] = [];
+  const mounted = await mount(
+    <InkLayer.Root defaultMode="draw">
+      <InkLayer.ToolRow />
+      <InkLayer.Surface>
+        <InkLayer.Frame id="pdf-1" scheme="light" elements={[]} onChange={(changed, meta) => changes.push({ changed, meta })} />
+      </InkLayer.Surface>
+    </InkLayer.Root>,
+  );
+  try {
+    const black = () => document.querySelector('[aria-label="Black"] .ink-dot')?.getAttribute("style") ?? "";
+    assert.match(black(), /rgb\(30, 30, 30\)|#1e1e1e/i, "black stays black on a light page, not the dark theme's grey");
+    await stroke(document.querySelector(".ink-surface")!, "mouse", [[10, 10], [60, 12]]);
+    assert.equal(changes.length, 1);
+    assert.equal((changes[0]!.changed[0] as FreedrawElement).strokeColor, "#1e1e1e");
+    assert.match(black(), /rgb\(30, 30, 30\)|#1e1e1e/i);
+  } finally {
+    await act(async () => mounted.root.unmount());
+    mounted.host.remove();
+    if (before === undefined) delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = before;
+  }
+});

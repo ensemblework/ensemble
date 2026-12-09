@@ -461,3 +461,19 @@ test("a lasso of pens and highlighters restyles only the pens with the pen palet
   assert.deepEqual([nextPen.strokeColor, nextPen.strokeWidth], ["#e03131", 0.9]);
   assert.deepEqual([nextMarker.strokeColor, nextMarker.strokeWidth], ["#ffec99", 2.5], "the highlighter keeps its style");
 });
+
+test("the tool row's swatches follow the frame drawn on, or the scheme every frame shares", () => {
+  const store = new InkStore();
+  const page = { ...host(), scheme: () => "dark" as const };
+  const pdf = { ...host(), scheme: () => "light" as const };
+  store.attach("pdf-1", pdf);
+  assert.equal(store.toolScheme("dark"), "light", "only light pages on screen: light swatches in a dark app");
+  store.attach("page", page);
+  assert.equal(store.toolScheme("dark"), "dark", "frames disagree and none was used: the app's scheme");
+  store.setActiveFrame("pdf-1");
+  assert.equal(store.ui().activeFrame, "pdf-1");
+  assert.equal(store.toolScheme("dark"), "light", "the page drawn on decides");
+  store.detach("pdf-1", pdf);
+  assert.equal(store.ui().activeFrame, null);
+  assert.equal(store.toolScheme("light"), "dark", "the one frame left");
+});

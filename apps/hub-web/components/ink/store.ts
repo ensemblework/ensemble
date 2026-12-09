@@ -73,6 +73,8 @@ export type InkUiState = {
   canUndo: boolean;
   canRedo: boolean;
   selection: InkSelection | null;
+  /** The frame last drawn, erased, or selected on: the tool row shows its swatches in this frame's scheme. */
+  activeFrame: string | null;
 };
 
 type FrameRecord = {
@@ -138,6 +140,7 @@ export class InkStore {
       canUndo: false,
       canRedo: false,
       selection: null,
+      activeFrame: null,
     };
   }
 
@@ -215,6 +218,29 @@ export class InkStore {
     if (!record || record.host !== host) return;
     record.host = null;
     if (this.uiState.selection?.frameId === frameId) this.clearSelection();
+    if (this.uiState.activeFrame === frameId) this.setUi({ activeFrame: null });
+  }
+
+  /** The frame a gesture starts on. */
+  setActiveFrame(frameId: string): void {
+    if (this.uiState.activeFrame !== frameId) this.setUi({ activeFrame: frameId });
+  }
+
+  /**
+   * The scheme the tool row shows its swatches in, so they look like the ink they draw: the active frame's,
+   * else the one every attached frame shares (a file's light pages in a dark app), else the app's.
+   */
+  toolScheme(app: InkScheme): InkScheme {
+    const active = this.uiState.activeFrame ? this.host(this.uiState.activeFrame) : null;
+    if (active) return active.scheme();
+    let shared: InkScheme | null = null;
+    for (const record of this.frames.values()) {
+      if (!record.host) continue;
+      const scheme = record.host.scheme();
+      if (shared && shared !== scheme) return app;
+      shared = scheme;
+    }
+    return shared ?? app;
   }
 
   host(frameId: string): InkFrameHost | null {

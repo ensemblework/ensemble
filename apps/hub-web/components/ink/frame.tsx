@@ -25,8 +25,12 @@ export type InkFrameProps = {
    * frame's parent. Without it, one frame unit is one CSS pixel of the parent, and ink may draw anywhere.
    */
   size?: { width: number; height: number };
-  /** `light` for content that stays light in a dark theme (a PDF page, a photo). */
-  scheme?: "auto" | "light";
+  /**
+   * The colours ink is shown in: `app` (default; `auto` is the same) follows the Hub's theme; `light` or `dark`
+   * for content that keeps its own whatever the theme (a PDF page, a photo, a slide stays light). The tool row's
+   * swatches follow the frame last drawn on, or the scheme every frame shares.
+   */
+  scheme?: "app" | "auto" | "light" | "dark";
   /**
    * Where an unbounded frame takes ink. Default: its nearest ancestor with a size (the editor column, the
    * React Flow viewport). When areas overlap, the smallest one under the pointer wins.
@@ -349,7 +353,7 @@ export function InkFrame(props: InkFrameProps) {
   const boxRef = useRef<SVGRectElement>(null);
   const latest = useRef(props);
   const hubScheme = useHubScheme();
-  const scheme: InkScheme = props.scheme === "light" ? "light" : hubScheme;
+  const scheme: InkScheme = props.scheme === "light" || props.scheme === "dark" ? props.scheme : hubScheme;
   const schemeRef = useRef(scheme);
 
   useLayoutEffect(() => {

@@ -3,7 +3,7 @@
 import { Check, Eraser, Lasso, Pointer, Redo2, Undo2 } from "lucide-react";
 import { strokeSvgPath } from "@ensemble/drawing";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useHubScheme, useInk, useSelectedStrokes } from "./context";
+import { useHubScheme, useInk, useInkContext, useSelectedStrokes } from "./context";
 import { isHighlighter } from "./element";
 import { useRovingFocus } from "./roving";
 import { type DrawingTool, type InkScheme, type InkTool, type Swatch, type WidthChoice, colorsFor, displayColor, isLightColor, widthsFor } from "./theme";
@@ -131,7 +131,10 @@ export type InkToolRowProps = { className?: string };
  */
 export function InkToolRow({ className }: InkToolRowProps) {
   const ink = useInk();
-  const scheme = useHubScheme();
+  const { store } = useInkContext();
+  // Swatches look like the ink they draw: in the active frame's scheme (a PDF page stays light in a dark app).
+  const app = useHubScheme();
+  const scheme = store.toolScheme(app);
   const selected = useSelectedStrokes();
   const [styleOpen, setStyleOpen] = useState(false);
   const popoverId = useId();
