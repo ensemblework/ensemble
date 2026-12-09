@@ -32,6 +32,7 @@ import {
   Shapes,
   UsersRound,
   Workflow,
+  PenLine,
 } from "lucide-react";
 import { formatChord, type ShortcutBinding } from "@ensemble/shared-types";
 
@@ -79,6 +80,7 @@ const ROUTE_ICON: Array<[string, LucideIcon]> = [
   // Nodes draw as faces; the list's nearest is their shapes.
   ["/nodes", Shapes],
   ["/diagrams", Workflow],
+  ["/whiteboard", PenLine],
   ["/plots", ChartSpline],
   ["/files", FolderOpen],
   ["/metrics", BarChart3],

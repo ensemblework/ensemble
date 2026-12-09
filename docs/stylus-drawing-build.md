@@ -157,7 +157,8 @@ Routes carry the target's kind and id in the path, because a single-item share c
 | `POST /api/drawings/:kind/:id` | Find or create the document (a `file` with its page count and page sizes) |
 | `GET /api/drawings/:kind/:id/pages/:pageId` and `…/elements?since=` | Page read and catch-up. The page must belong to that target's document |
 | `POST /api/drawings/:kind/:id/pages/:pageId/elements` | The element write |
-| `GET` / `POST /api/whiteboards`, `PATCH /api/whiteboards/:id` | List, create, rename, archive whiteboards (W6) |
+| `GET` / `POST /api/whiteboards`, `GET` / `PATCH /api/whiteboards/:id` | List, create, rename, archive and restore whiteboards, set the shared background (W6) |
+| `PUT` / `GET /api/whiteboards/:id/files/:fileId`, `PUT` / `GET /api/whiteboards/:id/thumbnail` | A whiteboard's inserted pictures and its list thumbnail, as drawing blobs (W6) |
 
 ## Access and lifecycle
 

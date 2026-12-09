@@ -459,8 +459,21 @@ export const drawingRouteCoverage: Readonly<Record<string, readonly RouteCheck[]
   }),
 );
 
+/** Whiteboards (routes/whiteboards.ts): `routes/whiteboards.integration.test.ts`. */
+export const whiteboardRouteCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
+  "GET /api/whiteboards": ["happy-path", "isolation"],
+  "POST /api/whiteboards": ["happy-path", "isolation"],
+  "GET /api/whiteboards/:id": ["happy-path", "isolation", "invalid-input"],
+  "PATCH /api/whiteboards/:id": ["happy-path", "isolation", "unknown-id", "invalid-input"],
+  "PUT /api/whiteboards/:id/thumbnail": ["happy-path", "isolation", "invalid-input"],
+  "GET /api/whiteboards/:id/thumbnail": ["happy-path", "isolation"],
+  "PUT /api/whiteboards/:id/files/:fileId": ["happy-path", "isolation", "invalid-input"],
+  "GET /api/whiteboards/:id/files/:fileId": ["happy-path", "isolation", "unknown-id"],
+};
+
 export const routeCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
   ...drawingRouteCoverage,
+  ...whiteboardRouteCoverage,
   "POST /api/email/inbound": ["happy-path", "invalid-input"],
   "GET /api/docs/session": ["happy-path", "isolation"],
   "GET /api/docs/chats": ["happy-path", "isolation", "invalid-input"],

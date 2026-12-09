@@ -39,6 +39,7 @@ const EXACT = new Set([
   "/welcome",
   "/unavailable",
   "/diagrams",
+  "/whiteboard",
   "/plots",
   "/files",
   "/pages",
@@ -49,7 +50,7 @@ const EXACT = new Set([
 ]);
 
 /** One dynamic segment under a real page, such as /tasks/:id. */
-const ONE_SEGMENT = ["/tasks/", "/pages/", "/files/", "/projects/", "/plots/", "/diagrams/", "/connect/", "/marketplace/", "/shared/", "/p/"];
+const ONE_SEGMENT = ["/tasks/", "/pages/", "/files/", "/projects/", "/plots/", "/diagrams/", "/whiteboard/", "/connect/", "/marketplace/", "/shared/", "/p/"];
 
 /** Any path under a page that hands it on: the Nodes tab shows Ensemble Node's page of that path. */
 const ANY_DEPTH = ["/nodes/"];

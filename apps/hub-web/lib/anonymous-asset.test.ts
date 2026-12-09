@@ -58,6 +58,9 @@ test("the middleware matcher skips brand files and still runs for the hub", () =
   for (const path of ASSETS) assert.equal(pattern.test(path), false, path);
   assert.equal(pattern.test("/templates/semester-desk.svg"), false);
   assert.equal(pattern.test("/fonts/figtree.woff2"), false);
+  // The whiteboard's fonts are public files with no session (the desktop app serves them offline).
+  assert.equal(pattern.test("/excalidraw-assets/fonts/Excalifont/Excalifont-Regular-349fac6ca4700ffec595a7150a0d1e1d.woff2"), false);
+  assert.equal(pattern.test("/whiteboard"), true);
   assert.equal(pattern.test("/api/plots/datasets"), false);
   assert.equal(pattern.test("/api/context/documents"), false);
   assert.equal(pattern.test("/health"), false);

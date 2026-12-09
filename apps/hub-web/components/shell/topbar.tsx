@@ -39,6 +39,7 @@ const SECTION_TITLES: Record<string, string> = {
   code: "Agents",
   nodes: "Nodes",
   diagrams: "Diagrams",
+  whiteboard: "Whiteboard",
   plots: "Plots",
   files: "Files",
   metrics: "Metrics",
@@ -60,6 +61,7 @@ const SECTION_TITLES: Record<string, string> = {
 const DETAIL_PARENTS: Record<string, Crumb> = {
   files: { href: "/files", label: "Files" },
   diagrams: { href: "/diagrams", label: "Diagrams" },
+  whiteboard: { href: "/whiteboard", label: "Whiteboard" },
   plots: { href: "/plots", label: "Plots" },
   projects: { href: "/context?tab=projects", label: "Projects" },
   connect: { href: "/connect", label: "All apps" },

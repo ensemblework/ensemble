@@ -24,6 +24,7 @@ import {
   Settings,
   Users,
   UsersRound,
+  PenLine,
 } from "lucide-react";
 import { HomeLogoLink } from "../motion/brand-morph";
 import Link from "next/link";
@@ -71,6 +72,7 @@ const TABS: Record<string, { label: string; icon: typeof CirclePlay }> = {
   "/skills": { label: "Skills", icon: BookOpen },
   "/metrics": { label: "Metrics", icon: BarChart3 },
   "/diagrams": { label: "Diagrams", icon: Workflow },
+  "/whiteboard": { label: "Whiteboard", icon: PenLine },
   "/plots": { label: "Plots", icon: ChartSpline },
   "/recap": { label: "Weekly recap", icon: ListChecks },
 };

@@ -40,15 +40,18 @@ export function AskLauncher({ onOpen, title, hidden = false, working = false }: 
 
   useLayoutEffect(() => {
     measure();
-    const area = ref.current?.parentElement;
-    if (!area || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(area);
-    const main = document.getElementById("main-content");
-    if (main) observer.observe(main);
+    // A bar pinned to the bottom of the work area (a whiteboard's tool bar on a phone) says when it comes or goes.
+    // Listened for before the button first renders, which is after this effect.
     window.addEventListener(LAUNCHER_FLOOR_EVENT, measure);
+    const area = ref.current?.parentElement;
+    const observer = area && typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    if (observer && area) {
+      observer.observe(area);
+      const main = document.getElementById("main-content");
+      if (main) observer.observe(main);
+    }
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       window.removeEventListener(LAUNCHER_FLOOR_EVENT, measure);
     };
   }, [measure]);

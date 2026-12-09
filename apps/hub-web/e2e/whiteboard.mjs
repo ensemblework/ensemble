@@ -1,0 +1,230 @@
+/**
+ * The whiteboard on a running Hub: the list, a board drawn with the mouse and with a pen (Chromium's synthetic
+ * pen events), its thumbnail on the list, the shared background, fonts served by Ensemble with every other host
+ * blocked, and screenshots of the list and the editor in light and dark on a desktop, an iPad and a phone.
+ *
+ *   HUB_API=http://127.0.0.1:4000 HUB_WEB=http://localhost:3000 node apps/hub-web/e2e/whiteboard.mjs
+ *
+ * The new account needs the `drawings` preview module: by default this runs the operator script against the
+ * dev database (`pnpm --filter @ensemble/hub-api module:preview drawings on <email>`); ENABLE_DRAWINGS_URL
+ * instead POSTs `{ email }` with the account's session to a local test server. Pictures go to SHOTS
+ * (default /tmp/whiteboard-shots). Hand-run, like the other scripts here; not in CI.
+ */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+
+const API = process.env.HUB_API ?? "http://127.0.0.1:4000";
+const WEB = process.env.HUB_WEB ?? "http://localhost:3000";
+const CHROME = process.env.CHROME ?? "/usr/bin/google-chrome";
+const SHOTS = process.env.SHOTS ?? "/tmp/whiteboard-shots";
+mkdirSync(SHOTS, { recursive: true });
+
+export function sessionOf(response) {
+  const list = typeof response.headers.getSetCookie === "function" ? response.headers.getSetCookie() : [response.headers.get("set-cookie") ?? ""];
+  const pair = list.join(",").match(/ensemble_session=([^;]+)/);
+  if (!pair) throw new Error("no session");
+  return pair[1];
+}
+
+/** A new account with the drawings module on; returns its session and a fetch bound to it. */
+export async function account(name) {
+  const email = `${name.toLowerCase()}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}@ensemble.test`;
+  const signup = await fetch(`${API}/api/auth/signup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, password: "whiteboard-pass-1", name }) });
+  if (!signup.ok) throw new Error(await signup.text());
+  const session = sessionOf(signup);
+  const call = async (path, init = {}) => {
+    const response = await fetch(`${API}${path}`, { ...init, headers: { "content-type": "application/json", cookie: `ensemble_session=${session}`, ...(init.headers ?? {}) } });
+    if (!response.ok) throw new Error(`${init.method ?? "GET"} ${path}: ${response.status} ${await response.text()}`);
+    return response.status === 204 ? null : response.json();
+  };
+  await call("/api/onboarding", { method: "POST", body: JSON.stringify({ role: "engineer", templateId: "branch-desk" }) });
+  if (process.env.ENABLE_DRAWINGS_URL) await call(process.env.ENABLE_DRAWINGS_URL.replace(API, ""), { method: "POST", body: JSON.stringify({ email }) });
+  else execFileSync("pnpm", ["--filter", "@ensemble/hub-api", "module:preview", "drawings", "on", email], { stdio: "inherit" });
+  const me = await call("/api/auth/me");
+  return { email, name, session, call, id: me.user?.id ?? me.id };
+}
+
+export async function launch() {
+  return chromium.launch({ executablePath: CHROME, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+}
+
+/** A browser context signed in as `who`, in `theme`, that may reach only this computer. */
+export async function contextFor(browser, who, { theme = "light", viewport = { width: 1440, height: 900 }, touch = false, scale = 1 } = {}) {
+  const context = await browser.newContext({ viewport, deviceScaleFactor: scale, hasTouch: touch, isMobile: touch && viewport.width < 600, colorScheme: theme });
+  await context.addCookies([{ name: "ensemble_session", value: who.session, url: WEB }, { name: "ensemble_session", value: who.session, url: API }]);
+  await context.addInitScript((value) => {
+    localStorage.setItem("ensemble.appearance", JSON.stringify({ theme: value }));
+    localStorage.setItem("ensemble.tour.dismissed", "1");
+  }, theme);
+  const blocked = [];
+  await context.route("**/*", (route) => {
+    const host = new URL(route.request().url()).hostname;
+    if (host === "localhost" || host === "127.0.0.1") return route.continue();
+    blocked.push(route.request().url());
+    return route.abort();
+  });
+  return { context, blocked };
+}
+
+/**
+ * Opens a Hub page and waits for `ready`. An account keeps three Hub places open at once: a run that opens many
+ * browser contexts meets the "Choose where to continue" gate, and continues here.
+ */
+export async function goto(page, path, ready) {
+  await page.goto(`${WEB}${path}`, { waitUntil: "domcontentloaded" });
+  const gate = page.getByRole("button", { name: "Continue here", exact: true });
+  const shown = await Promise.race([page.locator(ready).first().waitFor({ timeout: 60_000 }).then(() => "ready"), gate.waitFor({ timeout: 60_000 }).then(() => "gate")]);
+  if (shown === "gate") {
+    await gate.click();
+    await page.locator(ready).first().waitFor({ timeout: 60_000 });
+  }
+}
+
+export async function openBoard(page, id) {
+  await goto(page, `/whiteboard/${id}`, ".excalidraw .excalidraw__canvas.interactive");
+  await page.waitForTimeout(400);
+}
+
+/** The canvas's box on the page. */
+export async function stage(page) {
+  const box = await page.locator(".wb-stage").boundingBox();
+  if (!box) throw new Error("no canvas");
+  return box;
+}
+
+/** A freehand path with the mouse, through points given in the stage's 0..1 coordinates. */
+export async function stroke(page, points, steps = 4) {
+  const box = await stage(page);
+  const at = ([x, y]) => [box.x + x * box.width, box.y + y * box.height];
+  const [sx, sy] = at(points[0]);
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  for (const point of points.slice(1)) {
+    const [x, y] = at(point);
+    await page.mouse.move(x, y, { steps });
+  }
+  await page.mouse.up();
+}
+
+export function scribble(cx, cy, w, h, turns = 3) {
+  const points = [];
+  for (let index = 0; index <= turns * 16; index += 1) {
+    const t = index / (turns * 16);
+    points.push([cx - w / 2 + t * w, cy + Math.sin(t * Math.PI * 2 * turns) * h * 0.5 + Math.sin(t * 17) * h * 0.08]);
+  }
+  return points;
+}
+
+/** Waits until the editor says everything is saved. */
+export async function saved(page) {
+  await page.waitForFunction(() => document.querySelector(".wb-save")?.getAttribute("data-state") === "saved", null, { timeout: 30_000 });
+}
+
+async function drawBoard(page, variant) {
+  const box = await stage(page);
+  await page.keyboard.press("r");
+  await page.mouse.move(box.x + box.width * 0.18, box.y + box.height * 0.22);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.42, box.y + box.height * 0.44, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.press("o");
+  await page.mouse.move(box.x + box.width * 0.58, box.y + box.height * 0.24);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.46, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.press("a");
+  await page.mouse.move(box.x + box.width * 0.43, box.y + box.height * 0.33);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.57, box.y + box.height * 0.35, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.press("t");
+  await page.mouse.click(box.x + box.width * 0.2, box.y + box.height * 0.6);
+  await page.keyboard.type(variant === 0 ? "Launch plan" : variant === 1 ? "Retro: what went well" : "Ideas for Q3");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("p");
+  await stroke(page, scribble(0.5, 0.75, 0.5, 0.08, 4));
+  await stroke(page, scribble(0.3, 0.86, 0.2, 0.05, 2));
+  await page.keyboard.press("v");
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const mira = await account("Mira");
+  const titles = ["Launch plan", "Sprint retro", "Q3 ideas"];
+  const boards = [];
+  for (const title of titles) boards.push((await mira.call("/api/whiteboards", { method: "POST", body: JSON.stringify({ title }) })).whiteboard);
+  await mira.call(`/api/whiteboards/${boards[1].id}`, { method: "PATCH", body: JSON.stringify({ background: "#fff9db" }) });
+
+  const browser = await launch();
+  try {
+    const { context, blocked } = await contextFor(browser, mira, { theme: "light" });
+    const page = await context.newPage();
+    const fontRequests = [];
+    page.on("response", (response) => {
+      if (response.url().includes("/excalidraw-assets/fonts/")) fontRequests.push([response.url(), response.status()]);
+    });
+    for (const [index, board] of boards.entries()) {
+      await openBoard(page, board.id);
+      await drawBoard(page, index);
+      await saved(page);
+      // The thumbnail is made a few seconds after the board is saved, on idle.
+      await page.waitForResponse((response) => response.url().endsWith(`/api/whiteboards/${board.id}/thumbnail`) && response.request().method() === "PUT", { timeout: 30_000 });
+    }
+    const first = await mira.call(`/api/drawings/whiteboard/${boards[0].id}/pages/${boards[0].pageId}`);
+    assert.ok(first.elements.some((element) => element.type === "freedraw"), "the freehand strokes are saved");
+    assert.ok(first.elements.some((element) => element.type === "text" && /Launch plan/.test(element.text)), "the typed text is saved");
+    assert.ok(fontRequests.some(([url, status]) => /Excalifont/.test(url) && status === 200), "Excalifont came from Ensemble");
+    assert.deepEqual(blocked.filter((url) => /esm\.sh|unpkg|jsdelivr|excalidraw\.com/.test(url)), [], "nothing went to a CDN");
+    console.log(`fonts served locally: ${fontRequests.length}; other hosts blocked: ${blocked.length}`);
+
+    // A pen: the first pen touch on the selection tool draws, and the save says so.
+    await openBoard(page, boards[2].id);
+    const cdp = await context.newCDPSession(page);
+    const box = await stage(page);
+    const pen = async (type, x, y, force = 0.5) =>
+      cdp.send("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, pointerType: "pen", force });
+    await page.keyboard.press("v");
+    await pen("mousePressed", box.x + box.width * 0.7, box.y + box.height * 0.62, 0.3);
+    for (let step = 1; step <= 24; step += 1) await pen("mouseMoved", box.x + box.width * (0.7 + step * 0.008), box.y + box.height * (0.62 + Math.sin(step / 3) * 0.03), 0.3 + step * 0.02);
+    const wrote = page.waitForResponse((response) => response.url().endsWith("/elements") && response.request().method() === "POST", { timeout: 30_000 });
+    await pen("mouseReleased", box.x + box.width * 0.9, box.y + box.height * 0.64, 0);
+    await wrote;
+    await saved(page);
+    const penned = await mira.call(`/api/drawings/whiteboard/${boards[2].id}/pages/${boards[2].pageId}`);
+    assert.equal(penned.page.lastInput, "pen", "the pen's stroke is saved as pen input");
+    assert.equal(await page.evaluate(() => localStorage.getItem("ensemble.whiteboard.pen")), "1", "this device remembers the pen");
+    await context.close();
+
+    for (const theme of ["light", "dark"]) {
+      for (const [device, viewport, touch, scale] of [["desktop", { width: 1440, height: 900 }, false, 1], ["ipad", { width: 820, height: 1180 }, true, 2], ["ipad-landscape", { width: 1180, height: 820 }, true, 2], ["phone", { width: 390, height: 844 }, true, 3]]) {
+        const { context: shotContext } = await contextFor(browser, mira, { theme, viewport, touch, scale });
+        const shot = await shotContext.newPage();
+        await goto(shot, "/whiteboard", ".wb-card");
+        const pictures = await shot
+          .waitForFunction((count) => document.querySelectorAll(".wb-thumb[data-state=ready] img").length >= count, boards.length, { timeout: 30_000 })
+          .then(() => null)
+          .catch(() => shot.evaluate(() => [...document.querySelectorAll(".wb-thumb")].map((node) => node.getAttribute("data-state")).join(",")));
+        assert.equal(pictures, null, `${device} ${theme}: every card shows its picture`);
+        await shot.waitForTimeout(800);
+        await shot.screenshot({ path: join(SHOTS, `list-${device}-${theme}.png`) });
+        await openBoard(shot, boards[0].id);
+        await shot.waitForTimeout(800);
+        await shot.screenshot({ path: join(SHOTS, `editor-${device}-${theme}.png`) });
+        await shotContext.close();
+      }
+    }
+    const empty = await account("Ezra");
+    for (const theme of ["light", "dark"]) {
+      const { context: emptyContext } = await contextFor(browser, empty, { theme });
+      const shot = await emptyContext.newPage();
+      await goto(shot, "/whiteboard", ".wb-empty");
+      await shot.screenshot({ path: join(SHOTS, `list-empty-${theme}.png`) });
+      await emptyContext.close();
+    }
+    console.log(`whiteboard ok; screenshots in ${SHOTS}`);
+  } finally {
+    await browser.close();
+  }
+}

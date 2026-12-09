@@ -1,0 +1,16 @@
+{
+  "package": "@excalidraw/excalidraw",
+  "version": "0.18.1",
+  "families": {
+    "Assistant": "OFL-1.1",
+    "Cascadia": "OFL-1.1",
+    "ComicShanns": "MIT",
+    "Excalifont": "OFL-1.1",
+    "Liberation": "GPL-2.0-with-font-exception",
+    "Lilita": "OFL-1.1",
+    "Nunito": "OFL-1.1",
+    "Virgil": "OFL-1.1",
+    "Xiaolai": "OFL-1.1"
+  },
+  "files": 234
+}

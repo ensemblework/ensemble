@@ -1,0 +1,353 @@
+"use client";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Archive, ArchiveRestore, ArrowLeft, Check, CloudOff, Download } from "lucide-react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Refusal, StoredElement } from "@ensemble/drawing";
+import { Spinner, cx } from "@/components/ui";
+import { useToast } from "@/components/toast";
+import { useSpaceAccess } from "@/lib/access";
+import { ApiError } from "@/lib/api";
+import { WHITEBOARD_QUERY, whiteboardsApi, type Whiteboard } from "@/lib/api-whiteboards";
+import { SAVE_LABELS, type SaveStatus } from "@/lib/draw/sync";
+import { useDrawingSync } from "@/lib/draw/use-drawing";
+import { PEN_KEY, readyToSave, thumbnailWait, type CanvasFile, type CanvasHandle, type CanvasMenuEntry } from "./canvas-types";
+import { blobToDataUrl, missingPictures, preparePicture } from "./images";
+import { loadAdapter } from "./load";
+import { WhiteboardTitle } from "./title";
+
+// The whiteboard editor (docs/stylus-drawing-build.md, D4): Excalidraw (Engine B) behind its adapter, the
+// elements kept by `DrawingSync` for kind `whiteboard`, pictures and the list thumbnail stored as drawing blobs.
+
+const ExcalidrawCanvas = dynamic(() => loadAdapter(), {
+  ssr: false,
+  loading: () => <CanvasLoading />,
+});
+
+function CanvasLoading() {
+  return (
+    <div className="wb-loading" role="status" aria-label="Opening the whiteboard">
+      <Spinner size={18} />
+    </div>
+  );
+}
+
+/** Light or dark, as the Hub shows it now. */
+function useHubTheme(): "light" | "dark" {
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+  useEffect(() => {
+    const read = () => setTheme(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
+  }, []);
+  return theme;
+}
+
+function SaveState({ status, reason }: { status: SaveStatus; reason: string | null }) {
+  const trouble = status === "failed" || status === "off" || status === "device";
+  return (
+    <span className="wb-save" data-state={status} role="status" title={reason ?? "Changes save as you draw"}>
+      {trouble ? <CloudOff size={13} aria-hidden /> : status === "saving" ? <span className="wb-save-dot" aria-hidden /> : <Check size={13} aria-hidden />}
+      <span className="wb-save-text">{SAVE_LABELS[status]}</span>
+    </span>
+  );
+}
+
+function download(name: string, data: unknown) {
+  const blob = new Blob([JSON.stringify(data)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "Whiteboard"}.excalidraw`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+export function WhiteboardEditor({ id }: { id: string }) {
+  const router = useRouter();
+  const client = useQueryClient();
+  const toast = useToast();
+  const access = useSpaceAccess();
+  const theme = useHubTheme();
+  const meta = useQuery({ queryKey: WHITEBOARD_QUERY.one(id), queryFn: () => whiteboardsApi.one(id), retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2 });
+  const board = meta.data?.whiteboard ?? null;
+
+  const handle = useRef<CanvasHandle | null>(null);
+  /** Pictures the server holds for this board. */
+  const stored = useRef(new Set<string>());
+  const uploading = useRef(new Map<string, Promise<void>>());
+  const fetching = useRef(new Set<string>());
+  const lastInput = useRef<"pen" | "pointer" | undefined>(undefined);
+  const [penFirst, setPenFirst] = useState<boolean | null>(null);
+
+  /** Fetches the pictures image elements show that this canvas does not hold yet. */
+  const fetchPictures = useCallback(
+    (elements: readonly StoredElement[]) => {
+      const canvas = handle.current;
+      if (!canvas) return;
+      const wanted = missingPictures(elements as never, canvas.files()).filter((fileId) => !fetching.current.has(fileId));
+      for (const fileId of wanted) {
+        fetching.current.add(fileId);
+        void whiteboardsApi
+          .image(id, fileId)
+          .then(async (blob) => {
+            stored.current.add(fileId);
+            handle.current?.addFiles([{ id: fileId, mimeType: blob.type, dataURL: await blobToDataUrl(blob), created: Date.now() }]);
+          })
+          .catch(() => fetching.current.delete(fileId));
+      }
+    },
+    [id],
+  );
+
+  // Only elements the server never stored are refused here (an edit of a stored one comes back through onRemote
+  // as the server's copy): they leave the canvas, and the person is told why.
+  const onRefused = (refusals: Refusal[]) => {
+    handle.current?.remove(refusals.map((refusal) => refusal.id));
+    const reason = refusals[0]?.reason;
+    if (reason) toast(refusals.length === 1 ? `A change could not be saved. ${reason}` : `${refusals.length} changes could not be saved. ${reason}`, { tone: "error" });
+  };
+
+  const { sync, snapshot } = useDrawingSync("whiteboard", id, {
+    onRemote: (elements) => {
+      handle.current?.applyRemote(elements);
+      fetchPictures(elements);
+    },
+    onReset: (elements) => {
+      handle.current?.reset(elements);
+      fetchPictures(elements);
+    },
+    onRefused,
+    lastInput: () => lastInput.current,
+  });
+
+  useEffect(() => {
+    try {
+      setPenFirst(window.localStorage.getItem(PEN_KEY) === "1");
+    } catch {
+      setPenFirst(false);
+    }
+  }, []);
+
+  const archived = Boolean(board?.archivedAt);
+  const readOnly = !access.canEdit || archived || snapshot.stopped || snapshot.status === "off";
+
+  /** Stores pictures the person inserted, then lets their image elements be saved. */
+  const storePictures = (files: CanvasFile[]) => {
+    for (const file of files) {
+      if (stored.current.has(file.id) || uploading.current.has(file.id)) continue;
+      const job = (async () => {
+        try {
+          const picture = await preparePicture(file);
+          const canvas = handle.current;
+          if (picture.from) {
+            canvas?.addFiles([picture.file]);
+            canvas?.setImageFile(picture.from, { fileId: picture.fileId, status: "pending" });
+          }
+          if (!stored.current.has(picture.fileId)) await whiteboardsApi.saveImage(id, picture.fileId, picture.bytes);
+          stored.current.add(picture.fileId);
+          handle.current?.setImageFile(picture.fileId, { fileId: picture.fileId, status: "saved" });
+        } catch (error) {
+          const canvas = handle.current;
+          const ids = (canvas?.scene() ?? []).filter((element) => element.type === "image" && (element as { fileId?: string }).fileId === file.id).map((element) => element.id);
+          canvas?.remove(ids);
+          toast(`That picture could not be added. ${error instanceof Error ? error.message : ""}`.trim(), { tone: "error" });
+        } finally {
+          uploading.current.delete(file.id);
+        }
+      })();
+      uploading.current.set(file.id, job);
+    }
+  };
+
+  const onSettle = (elements: readonly StoredElement[]) => {
+    if (readOnly || !sync) return;
+    sync.update(readyToSave(elements, stored.current));
+  };
+
+  const onReady = (canvas: CanvasHandle) => {
+    handle.current = canvas;
+    // Whatever arrived while the editor loaded; merged by version, so nothing newer is lost.
+    const elements = sync?.getSnapshot().elements ?? [];
+    canvas.applyRemote(elements.filter((element) => !element.isDeleted));
+    fetchPictures(canvas.scene());
+  };
+
+  // Seed the server's copies once the page is read.
+  const seeded = useRef(false);
+  useEffect(() => {
+    if (!snapshot.loaded || seeded.current) return;
+    seeded.current = true;
+    for (const element of snapshot.elements) {
+      const fileId = element.type === "image" ? (element as { fileId?: string | null }).fileId : null;
+      if (fileId) stored.current.add(fileId);
+    }
+  }, [snapshot.loaded, snapshot.elements]);
+
+  // The list's thumbnail: made on idle once the board is saved, at most every 30 seconds.
+  const made = useRef<{ seq: number | null; at: number | null }>({ seq: null, at: null });
+  useEffect(() => {
+    if (!board || readOnly) return;
+    const wait = thumbnailWait({
+      seq: snapshot.seq,
+      saved: snapshot.status === "saved",
+      thumbnailSeq: board.thumbnailSeq,
+      madeSeq: made.current.seq,
+      madeAt: made.current.at,
+      now: Date.now(),
+      empty: (handle.current?.scene() ?? snapshot.elements).every((element) => element.isDeleted),
+    });
+    if (wait === null) return;
+    const seq = snapshot.seq;
+    let cancelIdle: (() => void) | null = null;
+    const timer = window.setTimeout(() => {
+      const run = () => {
+        const canvas = handle.current;
+        if (!canvas || sync?.getSnapshot().seq !== seq || sync.getSnapshot().status !== "saved") return;
+        made.current = { seq, at: Date.now() };
+        void canvas
+          .thumbnail()
+          .then((picture) => (picture ? whiteboardsApi.saveThumbnail(id, seq, picture) : null))
+          .catch(() => undefined);
+      };
+      // Safari has no requestIdleCallback.
+      if (typeof window.requestIdleCallback === "function") {
+        const idle = window.requestIdleCallback(run, { timeout: 5_000 });
+        cancelIdle = () => window.cancelIdleCallback(idle);
+      } else {
+        const later = window.setTimeout(run, 0);
+        cancelIdle = () => window.clearTimeout(later);
+      }
+    }, wait);
+    return () => {
+      window.clearTimeout(timer);
+      cancelIdle?.();
+    };
+  }, [board, readOnly, snapshot.seq, snapshot.status, snapshot.elements, id, sync]);
+
+  // The background is shared: a pick here is saved for everyone, a pick elsewhere arrives through the list's notice.
+  const backgroundTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onBackground = (color: string) => {
+    if (readOnly) return;
+    if (backgroundTimer.current) clearTimeout(backgroundTimer.current);
+    backgroundTimer.current = setTimeout(() => {
+      void whiteboardsApi
+        .update(id, { background: color })
+        .then((result) => client.setQueryData(WHITEBOARD_QUERY.one(id), result))
+        .catch((error: unknown) => toast(error instanceof Error ? error.message : "Couldn't change the background.", { tone: "error" }));
+    }, 400);
+  };
+
+  const setArchived = async (value: boolean) => {
+    try {
+      const result = await whiteboardsApi.update(id, { archived: value });
+      client.setQueryData(WHITEBOARD_QUERY.one(id), result);
+      void client.invalidateQueries({ queryKey: ["whiteboards"] });
+      if (value) {
+        router.push("/whiteboard");
+        toast("Whiteboard archived", { action: { label: "Undo", run: () => void whiteboardsApi.update(id, { archived: false }).then(() => client.invalidateQueries({ queryKey: ["whiteboards"] })) } });
+      }
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Couldn't change that whiteboard.", { tone: "error" });
+    }
+  };
+
+  const menu = useMemo<CanvasMenuEntry[]>(
+    () => (access.canEdit && !archived ? [{ id: "archive", label: "Archive whiteboard", icon: <Archive size={14} aria-hidden />, onSelect: () => void setArchived(true) }] : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [access.canEdit, archived, id],
+  );
+
+  const onLink = (link: string) => {
+    let url: URL;
+    try {
+      url = new URL(link, window.location.origin);
+    } catch {
+      return false;
+    }
+    if (url.origin !== window.location.origin) return false;
+    router.push(`${url.pathname}${url.search}${url.hash}`);
+    return true;
+  };
+
+  const onPen = () => {
+    try {
+      window.localStorage.setItem(PEN_KEY, "1");
+    } catch {
+      // A private window: the pen is found again next time.
+    }
+  };
+
+  if (meta.error && !board) {
+    const gone = meta.error instanceof ApiError && meta.error.status === 404;
+    return (
+      <div className="wb-missing">
+        <h1 className="wb-missing-title">{gone ? "Whiteboard not available" : "Couldn't open this whiteboard"}</h1>
+        <p className="wb-missing-text">{gone ? "It may have been removed, or it is in another space." : meta.error instanceof Error ? meta.error.message : "Try again in a moment."}</p>
+        <Link href="/whiteboard" className="btn mt-5">
+          Back to whiteboards
+        </Link>
+      </div>
+    );
+  }
+
+  const ready = Boolean(board && snapshot.loaded && penFirst !== null);
+  return (
+    <div className="wb-editor">
+      <header className="wb-bar">
+        <Link href="/whiteboard" className="wb-back" aria-label="All whiteboards" title="All whiteboards">
+          <ArrowLeft size={16} aria-hidden />
+        </Link>
+        {board ? <WhiteboardTitle board={board} canEdit={access.canEdit && !archived} /> : <span className="wb-title-skeleton" aria-hidden />}
+        <div className="wb-bar-end">
+          {snapshot.loaded ? <SaveState status={snapshot.status} reason={snapshot.reason} /> : null}
+          {snapshot.status === "failed" ? (
+            <button type="button" className="btn wb-bar-btn" onClick={() => download(board?.title || "Whiteboard", sync?.exportFile())}>
+              <Download size={14} aria-hidden />
+              <span>Download my version</span>
+            </button>
+          ) : null}
+        </div>
+      </header>
+      {archived ? (
+        <div className="wb-notice" role="note">
+          <span>This whiteboard is archived. It can be read but not changed.</span>
+          {access.canEdit ? (
+            <button type="button" className="btn wb-bar-btn" onClick={() => void setArchived(false)}>
+              <ArchiveRestore size={14} aria-hidden />
+              Restore
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      <div className={cx("wb-stage", readOnly && "is-read-only")} onPointerDownCapture={(event) => (lastInput.current = event.pointerType === "pen" ? "pen" : "pointer")}>
+        {ready && board ? (
+          <ExcalidrawCanvas
+            key={id}
+            initialElements={snapshot.elements}
+            background={board.background}
+            theme={theme}
+            readOnly={readOnly}
+            penFirst={Boolean(penFirst)}
+            onReady={onReady}
+            onSettle={onSettle}
+            onFiles={storePictures}
+            onBackground={onBackground}
+            onPen={onPen}
+            onLink={onLink}
+            menu={menu}
+          />
+        ) : (
+          <CanvasLoading />
+        )}
+      </div>
+    </div>
+  );
+}
+
+export type { Whiteboard };
