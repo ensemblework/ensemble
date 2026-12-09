@@ -5,7 +5,7 @@ import { type InkActions, InkContext } from "./context";
 import type { InkMode } from "./input";
 import { InkSelectionBar } from "./selection-bar";
 import { InkStore } from "./store";
-import { bodyUndoClaim, claimBodyUndo } from "../../lib/undo-ui";
+import { INK_CHROME, bodyUndoClaim, claimBodyUndo, inkOwnsUndo } from "../../lib/undo-ui";
 import "./ink.css";
 
 export type InkRootProps = {
@@ -90,21 +90,22 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
       nudge = { x: 0, y: 0 };
       store.commitDrag("pointer");
     };
-    // Ink used last: with focus on the page (a pen stroke never moves it), ⌘Z is ink's while it has a step,
-    // not the app's global undo (components/shell/topbar.tsx). A pointer-down anywhere else lets go.
-    const wants = () => {
+    // Ink used last: with focus on the page (a pen stroke never moves it), ⌘Z is ink's while it has a step that
+    // way, not the app's global undo (components/shell/topbar.tsx). An ink gesture or a press in the tool row or
+    // selection bar claims it; every other pointer-down lets go, a press the layer passes to the host included.
+    const wants = (redo: boolean) => {
       const ui = store.ui();
-      return ui.mode !== "off" && (ui.penSeen || ui.mode === "draw") && (ui.canUndo || ui.canRedo);
+      return ui.mode !== "off" && (ui.penSeen || ui.mode === "draw") && (redo ? ui.canRedo : ui.canUndo);
     };
+    store.onGesture = () => claimBodyUndo(wants);
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || editable(event.target) || !ours(event.target)) return;
       const ui = store.ui();
       if (ui.mode === "off" || (!ui.penSeen && ui.mode !== "draw")) return;
       const key = event.key.toLowerCase();
       const command = event.metaKey || event.ctrlKey;
-      // With focus on the page, undo is ink's only when ink was the last thing used.
-      const onPage = !(event.target instanceof Element) || !event.target.closest("[data-ink-keys]");
-      if (command && (key === "z" || key === "y") && onPage && bodyUndoClaim() !== wants) return;
+      // Undo is ink's in its controls, or on the page when ink was used last; a host control keeps the app's.
+      if (command && (key === "z" || key === "y") && !inkOwnsUndo(event.target, event.shiftKey || key === "y")) return;
       if (command && key === "z" && !event.altKey) {
         flushNudge();
         const done = event.shiftKey ? store.redo() : store.undo();
@@ -138,8 +139,9 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.key.toLowerCase().startsWith("arrow")) flushNudge();
     };
+    // Runs before the surface's own listener, which claims again when this press starts an ink gesture.
     const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Element && event.target.closest("[data-ink-keys]")) claimBodyUndo(wants);
+      if (event.target instanceof Element && event.target.closest(INK_CHROME)) claimBodyUndo(wants);
       else if (bodyUndoClaim() === wants) claimBodyUndo(null);
     };
     window.addEventListener("keydown", onKey);
@@ -152,6 +154,7 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", flushNudge);
       window.removeEventListener("pointerdown", onPointerDown, true);
+      store.onGesture = null;
       if (bodyUndoClaim() === wants) claimBodyUndo(null);
     };
   }, [actions, shortcuts, store]);

@@ -196,6 +196,7 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
     const next = startGesture(event);
     if (!next) return;
     gesture = next;
+    store.onGesture?.();
     pointerId = event.pointerId;
     pointerType = event.pointerType;
     const target = event.target instanceof Element ? event.target.closest<HTMLElement>(TAPPABLE) : null;

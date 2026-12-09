@@ -203,7 +203,7 @@ export function InkToolRow({ className }: InkToolRowProps) {
 
   return (
     <div className={className ? `ink-dock ${className}` : "ink-dock"}>
-      <div ref={rowRef} className="ink-row" role="toolbar" aria-label="Drawing tools" data-ink-keys="" onKeyDown={onRowKey}>
+      <div ref={rowRef} className="ink-row" role="toolbar" aria-label="Drawing tools" data-ink-keys="" data-ink-chrome="" onKeyDown={onRowKey}>
         <div className="ink-group ink-tray" role="radiogroup" aria-label="Tool">
           <RowButton label="Pen" checked={ink.tool === "pen"} onClick={() => pick("pen")} className="ink-tool">
             <PenGlyph ink={penInk} />

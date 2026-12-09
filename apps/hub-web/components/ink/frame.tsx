@@ -316,7 +316,15 @@ const FrameStrokes = memo(function FrameStrokes({ frameId, snapshot, region, sch
   // The cache keeps room for every stroke this frame draws (the count from its last render).
   const token = useRef({}).current;
   drawing.set(token, region ? inView + selectedBounds.length : strokes.length);
-  useEffect(() => () => void drawing.delete(token), [token]);
+  useEffect(
+    () => () => {
+      drawing.delete(token);
+      // A dense frame leaving (a closed document) gives its room back.
+      const limit = pathLimit();
+      while (pathCache.size > limit) pathCache.delete(pathCache.keys().next().value!);
+    },
+    [token],
+  );
   useDeferredPaths(urgent, soon, ahead, store.busy, drew);
   const union = unionBounds(selectedBounds);
   const box = union ? padBounds(union, 2) : null;
@@ -379,10 +387,10 @@ export function InkFrame(props: InkFrameProps) {
         const own = latest.current.toFrame;
         return own ? own(x, y) : clientToSvg(svgRef.current, x, y);
       },
-      // A host callback that throws makes the stroke free ink (anchorFor) or hides it (frameFor), and never
-      // stops the pen or a render.
+      // A host callback that throws makes the stroke free ink (anchorFor) or hides it (frameFor: "hidden", so
+      // it is not listed as lost), and never stops the pen or a render.
       anchorFor: (stroke) => guarded("anchorFor", () => latest.current.anchorFor?.(stroke) ?? null, null),
-      frameFor: (anchor, element) => guarded("frameFor", () => latest.current.frameFor?.(anchor, element) ?? null, null),
+      frameFor: (anchor, element) => guarded<InkAnchorFrame>("frameFor", () => latest.current.frameFor?.(anchor, element) ?? null, "hidden"),
       onChange: (changed, meta) => latest.current.onChange?.(changed, meta),
       scheme: () => schemeRef.current,
       livePath: () => liveRef.current,

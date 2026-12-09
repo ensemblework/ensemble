@@ -69,6 +69,7 @@ export function InkSelectionBar() {
       ref={barRef}
       className="ink-row ink-selection-bar"
       data-ink-keys=""
+      data-ink-chrome=""
       role="toolbar"
       aria-label={count === 1 ? "Selected stroke" : `${count} selected strokes`}
       style={place ? { left: place.left, top: place.top } : { visibility: "hidden" }}

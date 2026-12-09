@@ -81,7 +81,7 @@ export async function drawingRoutes(app: FastifyInstance): Promise<void> {
     app.get(`${base}/pages/:pageId`, async (request) => {
       const { target, document, page } = await openPage(request, kind);
       const read = await readPage(db, page.id);
-      return { document: documentView(document, await documentPages(db, document.id), target), page: pageView(read.page), seq: read.page.seq, elements: read.elements };
+      return { document: documentView(document, await documentPages(db, document.id), target), page: pageView(read.page, target.kind), seq: read.page.seq, elements: read.elements };
     });
 
     app.get(`${base}/pages/:pageId/elements`, async (request) => {

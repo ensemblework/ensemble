@@ -1,7 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   INK_PAGE_BUDGET,
-  INK_PAGE_LIMIT,
   VERSION_JUMP_MAX,
   pageLimit,
   anchorOf,
@@ -201,13 +200,14 @@ export function pageSummary(page: PageRow) {
   };
 }
 
-export function pageView(page: PageRow) {
+/** A page as the client reads it; `kind` is its target's, for the page limit (a whiteboard's is its own). */
+export function pageView(page: PageRow, kind: TargetKind) {
   return {
     ...pageSummary(page),
     settings: (page.settings ?? {}) as PageSettings,
     approxBytes: page.approxBytes,
     sweptThroughSeq: page.sweptThroughSeq,
-    budget: { elements: INK_PAGE_BUDGET, limit: INK_PAGE_LIMIT },
+    budget: { elements: INK_PAGE_BUDGET, limit: pageLimit(kind) },
   };
 }
 

@@ -251,6 +251,10 @@ test("each target takes only its own anchor kinds, and a full page refuses only 
   const boardUrl = `/api/drawings/whiteboard/${board.document.id}/pages/${boardDoc.pages[0]!.id}`;
   await h.prisma.drawingPage.update({ where: { id: boardDoc.pages[0]!.id }, data: { elementCount: INK_PAGE_LIMIT } });
   assert.deepEqual((await write(mira, boardUrl, [stroke("wb1", 1, 1, "a0")])).accepted, ["wb1"]);
+  const boardRead = (await mira.inject({ method: "GET", url: boardUrl })).json() as { page: { budget: { limit: number } } };
+  assert.equal(boardRead.page.budget.limit, WHITEBOARD_PAGE_LIMIT, "a whiteboard page reports its own limit");
+  const pageRead = (await mira.inject({ method: "GET", url: page.url })).json() as { page: { budget: { limit: number } } };
+  assert.equal(pageRead.page.budget.limit, INK_PAGE_LIMIT);
   await h.prisma.drawingPage.update({ where: { id: boardDoc.pages[0]!.id }, data: { elementCount: WHITEBOARD_PAGE_LIMIT } });
   assert.deepEqual((await write(mira, boardUrl, [stroke("wb2", 1, 1, "a1")])).refused.map((row) => row.code), ["budget"]);
 });
