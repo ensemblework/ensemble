@@ -144,6 +144,29 @@ export const label = (id, index, containerId, text, x, y, version = 1) => ({
   text, originalText: text, fontSize: 20, fontFamily: 5, textAlign: "center", verticalAlign: "middle", containerId, autoResize: true, lineHeight: 1.25,
 });
 
+/**
+ * How wide the ink on the canvas is, in CSS pixels, when wider than `least` (else 0): dark pixels on Excalidraw's
+ * static canvas, so a text cut off at its stored width shows as narrow ink.
+ */
+function inkWider(least) {
+  const canvas = document.querySelector("canvas.excalidraw__canvas:not(.interactive)");
+  const context = canvas?.getContext("2d");
+  if (!canvas || !context) return 0;
+  const { data, width, height } = context.getImageData(0, 0, canvas.width, canvas.height);
+  let min = width;
+  let max = -1;
+  for (let y = 0; y < height; y += 2)
+    for (let x = 0; x < width; x += 1) {
+      const at = (y * width + x) * 4;
+      if (data[at + 3] > 0 && data[at] < 110 && data[at + 1] < 110 && data[at + 2] < 110) {
+        if (x < min) min = x;
+        if (x > max) max = x;
+      }
+    }
+  const ink = max < 0 ? 0 : (max - min) / devicePixelRatio;
+  return ink > least ? ink : 0;
+}
+
 async function drawBoard(page, variant) {
   const box = await stage(page);
   await page.keyboard.press("r");
@@ -217,6 +240,37 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     assert.equal(penned.page.lastInput, "pen", "the pen's stroke is saved as pen input");
     assert.equal(await page.evaluate(() => localStorage.getItem("ensemble.whiteboard.pen")), "1", "this device remembers the pen");
     await context.close();
+
+    // Text is sized on the screen that shows it, once its font is in: a size stored too narrow (measured where it
+    // was typed, before Excalifont had loaded) still shows the whole text, on opening and when a new copy arrives,
+    // and nothing is written back for it.
+    const sizedBoard = (await mira.call("/api/whiteboards", { method: "POST", body: JSON.stringify({ title: "Sized here" }) })).whiteboard;
+    const sizedUrl = `/api/drawings/whiteboard/${sizedBoard.id}/pages/${sizedBoard.pageId}`;
+    const narrow = (text, version) => ({ ...label("note", "a0", null, text, 120, 140, version), width: 12, textAlign: "left", verticalAlign: "top" });
+    await mira.call(`${sizedUrl}/elements`, { method: "POST", body: JSON.stringify({ clientId: "other-screen", elements: [narrow("Launch plan for the quarter", 1)] }) });
+    const { context: sizedContext } = await contextFor(browser, mira);
+    const sizedPage = await sizedContext.newPage();
+    const sizedPosts = [];
+    sizedPage.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith("/elements")) sizedPosts.push(request.url());
+    });
+    await openBoard(sizedPage, sizedBoard.id);
+    // How wide each text is in Excalifont, measured apart from the canvas; the ink may fall short by the letters' side bearings.
+    const [quarter, wholeQuarter] = await sizedPage.evaluate(async (texts) => {
+      const measure = document.createElement("canvas").getContext("2d");
+      measure.font = "20px Excalifont";
+      for (const text of texts) await document.fonts.load(measure.font, text);
+      return texts.map((text) => measure.measureText(text).width);
+    }, ["Launch plan for the quarter", "Launch plan for the whole quarter"]);
+    const whole = await (await sizedPage.waitForFunction(inkWider, quarter - 8, { timeout: 15_000, polling: 250 })).jsonValue();
+    await mira.call(`${sizedUrl}/elements`, { method: "POST", body: JSON.stringify({ clientId: "other-screen", elements: [narrow("Launch plan for the whole quarter", 2)] }) });
+    const longer = await (await sizedPage.waitForFunction(inkWider, wholeQuarter - 8, { timeout: 15_000, polling: 250 })).jsonValue();
+    await sizedPage.waitForTimeout(2_000);
+    assert.deepEqual(sizedPosts, [], "sizing a text here writes nothing");
+    const sizedStored = (await mira.call(sizedUrl)).elements.find((element) => element.id === "note");
+    assert.deepEqual([sizedStored.version, sizedStored.width], [2, 12], "the stored copy is as it was written");
+    console.log(`text drawn whole: ${Math.round(whole)} of ${Math.round(quarter)} px, then ${Math.round(longer)} of ${Math.round(wholeQuarter)} px (stored width 12)`);
+    await sizedContext.close();
 
     // Another tab's changes arrive as given: a label changed alone stays bound to its box, and shapes moved
     // elsewhere are not written back by this tab.

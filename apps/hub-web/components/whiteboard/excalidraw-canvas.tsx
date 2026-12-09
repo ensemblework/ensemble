@@ -7,7 +7,7 @@
 
 import "@excalidraw/excalidraw/index.css";
 import { CaptureUpdateAction, Excalidraw, MainMenu, exportToBlob, getSceneVersion, newElementWith, restoreElements } from "@excalidraw/excalidraw";
-import type { ExcalidrawElement, ExcalidrawImageElement, FileId, OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+import type { ExcalidrawElement, ExcalidrawImageElement, ExcalidrawTextElement, FileId, OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFileData, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { orderElements, type StoredElement } from "@ensemble/drawing";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -75,6 +75,38 @@ function restoreAsGiven(elements: readonly StoredElement[]): ExcalidrawElement[]
   return restoreElements(asElements(withLocalFonts(orderElements(elements))) as never, null) as ExcalidrawElement[];
 }
 
+/**
+ * Text sized on this screen, with the fonts it has now. A text's stored size is the size it had where it was typed,
+ * perhaps measured there before Excalifont had loaded, and Excalidraw draws a text no wider than its size, so a size
+ * too narrow cuts the text off. Display only: versions stay as they are, so nothing is written back for it (the
+ * stored copy changes when someone edits the text). `only` limits it to some texts; `skip` leaves texts alone.
+ */
+function measured(elements: readonly ExcalidrawElement[], only?: ReadonlySet<string>, skip?: ReadonlySet<string>): readonly ExcalidrawElement[] {
+  const texts = elements.filter((element): element is ExcalidrawTextElement => element.type === "text" && !element.isDeleted && (!only || only.has(element.id)) && !skip?.has(element.id));
+  if (!texts.length) return elements;
+  const byId = new Map(elements.map((element) => [element.id, element]));
+  // Each text with its box, if it has one (a label wraps to its box's width). Wrapped again from the text as
+  // typed: its stored line breaks may come from a narrower measure.
+  const subset = new Map<string, ExcalidrawElement>();
+  for (const text of texts) {
+    subset.set(text.id, { ...text, text: text.originalText || text.text });
+    const container = text.containerId ? byId.get(text.containerId) : undefined;
+    if (container) subset.set(container.id, container);
+  }
+  const fresh = new Map(restoreElements([...subset.values()] as never, null, { repairBindings: true, refreshDimensions: true }).map((element) => [element.id, element]));
+  const ids = new Set(texts.map((text) => text.id));
+  let changed = false;
+  const next = elements.map((element) => {
+    if (!ids.has(element.id)) return element;
+    const text = element as ExcalidrawTextElement;
+    const copy = fresh.get(text.id) as ExcalidrawTextElement | undefined;
+    if (!copy || (copy.x === text.x && copy.y === text.y && copy.width === text.width && copy.height === text.height && copy.text === text.text)) return element;
+    changed = true;
+    return { ...text, x: copy.x, y: copy.y, width: copy.width, height: copy.height, text: copy.text };
+  });
+  return changed ? next : elements;
+}
+
 /** Elements the person is changing this moment: being drawn, typed into, placed point by point, or dragged, resized or rotated. */
 function inHand(state: AppState): Set<string> {
   const ids = new Set<string>();
@@ -109,7 +141,7 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
   // initialData applies once, on mount: elements, the board's background, and pen-first tools on a device that drew with a pen.
   const initialData = useMemo(
     () => ({
-      elements: restoreAsGiven(liveOnly(initialElements)),
+      elements: measured(restoreAsGiven(liveOnly(initialElements))),
       appState: {
         viewBackgroundColor: background ?? "#ffffff",
         theme,
@@ -166,11 +198,14 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
           merged.push(copy && !busy.has(element.id) ? copy : element);
         }
         merged.push(...copies.values());
-        api.updateScene({ elements: orderElements(asStored(merged)) as unknown as ExcalidrawElement[], captureUpdate: CaptureUpdateAction.NEVER });
+        // Texts that arrived are sized here (a copy from elsewhere carries the size measured there).
+        const texts = new Set(elements.filter((element) => element.type === "text").map((element) => element.id));
+        const sized = texts.size ? measured(merged, texts, busy) : merged;
+        api.updateScene({ elements: orderElements(asStored(sized)) as unknown as ExcalidrawElement[], captureUpdate: CaptureUpdateAction.NEVER });
         mark();
       },
       reset(elements) {
-        api.updateScene({ elements: restoreAsGiven(elements), captureUpdate: CaptureUpdateAction.NEVER });
+        api.updateScene({ elements: measured(restoreAsGiven(elements)) as ExcalidrawElement[], captureUpdate: CaptureUpdateAction.NEVER });
         mark();
       },
       remove(ids) {
@@ -227,6 +262,30 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
   useEffect(() => {
     if (handle) callbacks.current.onReady(handle);
   }, [handle]);
+
+  // Fonts load after the board opens: once one is in, its texts are sized again (after Excalidraw has dropped what
+  // it measured with the font that stood in). The same versions, so nothing to save.
+  useEffect(() => {
+    if (!api || typeof document === "undefined" || !document.fonts) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let open = true;
+    const resize = () => {
+      if (!open) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const scene = api.getSceneElementsIncludingDeleted();
+        const sized = measured(scene, undefined, inHand(api.getAppState()));
+        if (sized !== scene) api.updateScene({ elements: sized as ExcalidrawElement[], captureUpdate: CaptureUpdateAction.NEVER });
+      }, 0);
+    };
+    document.fonts.addEventListener("loadingdone", resize);
+    void document.fonts.ready.then(resize);
+    return () => {
+      open = false;
+      clearTimeout(timer);
+      document.fonts.removeEventListener("loadingdone", resize);
+    };
+  }, [api]);
 
   // The Hub's floating Ask button keeps above Excalidraw's footer (zoom, undo and help on a wide editor, the tool
   // bar pinned to the bottom on a narrow one): a floor as tall as the footer, at the bottom of the canvas.
