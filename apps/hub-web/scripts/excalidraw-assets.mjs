@@ -6,7 +6,8 @@
  *
  * The npm package ships no font licences, so each family's LICENSE.txt is written from the font's own name
  * table (its copyright and licence description, read from the WOFF2 file) and the licence text it names
- * (scripts/font-licenses). A family whose licence is not one of those stops the copy.
+ * (scripts/font-licenses). A family whose licence is not one of those stops the copy. Families the browser
+ * never fetches from here are left out (`LEFT_OUT`).
  *
  *   node scripts/excalidraw-assets.mjs           copy (after upgrading @excalidraw/excalidraw)
  *   node scripts/excalidraw-assets.mjs --check   exit 1 when the copy differs from the installed package
@@ -31,18 +32,16 @@ const source = join(packageRoot, "dist", "prod", "fonts");
 const LICENSE_TEXTS = {
   "OFL-1.1": readFileSync(join(here, "font-licenses", "OFL-1.1.txt"), "utf8"),
   MIT: readFileSync(join(here, "font-licenses", "MIT.txt"), "utf8"),
-  "GPL-2.0-with-font-exception": readFileSync(join(here, "font-licenses", "GPL-2.0.txt"), "utf8"),
 };
 
-/** The GPL font exception (FSF), which the Liberation 1.x fonts carry with GPL-2.0. */
-const FONT_EXCEPTION = [
-  "As a special exception, if you create a document which uses this font, and embed this font or unaltered",
-  "portions of this font into the document, this font does not by itself cause the resulting document to be",
-  "covered by the GNU General Public License. This exception does not however invalidate any other reasons why",
-  "the document might be covered by the GNU General Public License. If you modify this font, you may extend this",
-  "exception to your version of the font, but you are not obligated to do so. If you do not wish to do so, delete",
-  "this exception statement from your version.",
-].join("\n");
+/**
+ * Families not copied, and why. `--check` fails if one of them is in the copy.
+ * - Liberation: Liberation Sans 1.05 (GPL-2.0 with the font exception). In 0.18.1 it is fontFamily 9, marked
+ *   `serverSide` (exports only); the editor never makes it, and the canvas maps text that arrives with it to
+ *   Helvetica (2, a local font) so it is never fetched (components/whiteboard/excalidraw-canvas.tsx).
+ * - Assistant: Excalidraw's own interface font; webpack emits it from the package's index.css.
+ */
+const LEFT_OUT = new Set(["Liberation", "Assistant"]);
 
 /**
  * Families whose font file names no licence it is under: the licence upstream states, and where. Checked by hand
@@ -51,10 +50,6 @@ const FONT_EXCEPTION = [
 const STATED = {
   Excalifont: { license: "OFL-1.1", source: "As Excalidraw states in packages/excalidraw/fonts/Excalifont/index.ts and at https://plus.excalidraw.com/excalifont" },
   Xiaolai: { license: "OFL-1.1", source: "As Excalidraw states in packages/excalidraw/fonts/Xiaolai/index.ts, and LXGW at https://github.com/lxgw/kose-font" },
-  Liberation: {
-    license: "GPL-2.0-with-font-exception",
-    source: "This file is Liberation Sans 1.05 by Red Hat, Inc.; the Liberation 1.x fonts were released under the GNU GPL version 2 with the font exception (Liberation 2.x moved to the SIL Open Font License)",
-  },
 };
 
 /** WOFF2's known table tags, by their index in the table directory (WOFF2 spec, 5.1). */
@@ -146,7 +141,7 @@ function digest(path) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
-const LICENSE_NAMES = { "OFL-1.1": "the SIL Open Font License, Version 1.1", MIT: "the MIT License", "GPL-2.0-with-font-exception": "the GNU General Public License, version 2, with the font exception below" };
+const LICENSE_NAMES = { "OFL-1.1": "the SIL Open Font License, Version 1.1", MIT: "the MIT License" };
 
 function licenseText(family, names, license, stated) {
   const header = `${family}, from @excalidraw/excalidraw ${version} (dist/prod/fonts/${family}).`;
@@ -160,7 +155,6 @@ function licenseText(family, names, license, stated) {
     "",
     ...(stated ? [`Licensed under ${LICENSE_NAMES[license]}. ${stated}.`] : [names[13] || `Licensed under ${LICENSE_NAMES[license]}.`, ...(names[14] ? [names[14]] : [])]),
     "",
-    ...(license === "GPL-2.0-with-font-exception" ? [FONT_EXCEPTION, ""] : []),
     LICENSE_TEXTS[license].trimEnd(),
     "",
   ];
@@ -170,7 +164,7 @@ function licenseText(family, names, license, stated) {
 /** What the copy should hold: each font file's hash, and each family's licence text. */
 function plan() {
   if (version !== pinned) throw new Error(`hub-web pins @excalidraw/excalidraw ${pinned}, but ${version} is installed. Run pnpm install.`);
-  const families = readdirSync(source, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  const families = readdirSync(source, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !LEFT_OUT.has(entry.name)).map((entry) => entry.name).sort();
   const fonts = {};
   const licenses = {};
   for (const family of families) {
@@ -194,6 +188,7 @@ const manifest = {
   package: "@excalidraw/excalidraw",
   version,
   families: Object.fromEntries(Object.entries(licenses).map(([family, entry]) => [family, entry.license])),
+  leftOut: [...LEFT_OUT].sort(),
   files: Object.keys(fonts).length,
 };
 
@@ -211,6 +206,7 @@ if (process.argv.includes("--check")) {
     have.delete(file);
   }
   for (const extra of have) problems.push(`extra ${extra}`);
+  for (const family of LEFT_OUT) if (existsSync(join(target, family))) problems.push(`${family} must not be copied`);
   if (!existsSync(manifestPath) || readFileSync(manifestPath, "utf8") !== `${JSON.stringify(manifest, null, 2)}\n`) problems.push("manifest.json out of date");
   if (problems.length) {
     console.error(`public/excalidraw-assets differs from @excalidraw/excalidraw ${version}:\n  ${problems.slice(0, 20).join("\n  ")}\nRun: node apps/hub-web/scripts/excalidraw-assets.mjs`);

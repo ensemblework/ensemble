@@ -18,22 +18,6 @@
   border-bottom: 1px solid var(--line);
   background: var(--bg);
 }
-.wb-back {
-  display: grid;
-  width: 34px;
-  height: 34px;
-  flex: none;
-  place-items: center;
-  border-radius: 8px;
-  color: var(--muted);
-  transition:
-    background-color 150ms var(--ease),
-    color 150ms var(--ease);
-}
-.wb-back:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
 .wb-title {
   min-width: 0;
   max-width: min(520px, 100%);
@@ -153,13 +137,25 @@ input.wb-title:focus {
 .wb-canvas .excalidraw {
   --ui-font: var(--font-app);
 }
-/* Where Excalidraw's bottom tool bar sits on a narrow editor: the Hub's Ask button stays above it. */
+/* In the dark theme the tool bars and menus sit on the Hub's own surfaces instead of Excalidraw's greys. */
+.wb-canvas .excalidraw.theme--dark {
+  --island-bg-color: var(--raised);
+  --sidebar-bg-color: var(--panel);
+  --popup-bg-color: var(--raised);
+  --color-surface-low: var(--panel);
+  --color-surface-lowest: var(--bg);
+}
+/* The Library offers libraries.excalidraw.com, whose "Add" nothing here receives, and keeps nothing: hidden by its
+   class name (check it on an Excalidraw upgrade) until a library is wired to Ensemble. */
+.wb-canvas .default-sidebar-trigger {
+  display: none !important;
+}
+/* Excalidraw's footer (its height measured): the Hub's Ask button stays above it. */
 .wb-floor {
   position: absolute;
   right: 0;
   bottom: 0;
   left: 0;
-  height: 76px;
   pointer-events: none;
 }
 .wb-loading {
@@ -465,7 +461,14 @@ input.wb-title:focus {
     box-shadow 180ms var(--ease);
 }
 [data-theme="dark"] .wb-empty-board {
-  filter: invert(93%) hue-rotate(180deg);
+  border-color: var(--line-strong);
+  background-color: var(--panel);
+  background-image: radial-gradient(circle, var(--line-strong) 1px, transparent 1.3px);
+  box-shadow: none;
+}
+[data-theme="dark"] .wb-empty-mark {
+  border-color: var(--muted);
+  color: var(--ink);
 }
 @media (hover: hover) {
   .wb-empty-board:hover:not(:disabled) {

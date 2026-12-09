@@ -3,8 +3,11 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
 import { newFreedraw, type StoredElement } from "@ensemble/drawing";
-import { CANVAS_ACTIONS, THUMBNAIL_EVERY_MS, THUMBNAIL_SETTLE_MS, isBusy, readyToSave, sha256Hex, thumbnailWait } from "./canvas-types.js";
+import { CANVAS_ACTIONS, FIRST_THUMBNAIL_MS, THUMBNAIL_EVERY_MS, THUMBNAIL_SETTLE_MS, isBusy, readyToSave, sha256Hex, thumbnailWait } from "./canvas-types.js";
 import { dataUrlBytes, missingPictures, preparePicture } from "./images.js";
+import { QueryClient } from "@tanstack/react-query";
+import { WHITEBOARD_QUERY } from "../../lib/api-whiteboards.js";
+import { prefetchQueryKeys } from "../../lib/prefetch.js";
 
 const APP = join(import.meta.dirname, "../..");
 const SKIP = new Set(["node_modules", ".next", ".next-prod", ".next-e2e", ".next-rename-check", "out", "public", "e2e"]);
@@ -74,6 +77,7 @@ test("a thumbnail is made after a save settles, at most every 30 seconds, and ne
   assert.equal(thumbnailWait({ ...base, madeSeq: 4, madeAt: 95_000 }), THUMBNAIL_EVERY_MS - 5_000);
   assert.equal(thumbnailWait({ ...base, seq: 0, thumbnailSeq: null }), null, "a new board has nothing to show");
   assert.equal(thumbnailWait({ ...base, thumbnailSeq: null, empty: true }), null);
+  assert.equal(thumbnailWait({ ...base, thumbnailSeq: null }), FIRST_THUMBNAIL_MS, "a board's first picture comes at once");
 });
 
 test("pictures are stored under the SHA-256 of their bytes, and a picture pasted with another id gets its hash", async () => {
@@ -93,4 +97,8 @@ test("pictures are stored under the SHA-256 of their bytes, and a picture pasted
 test("the editor fetches only the pictures it does not hold", () => {
   const elements = [image("a", "f1"), image("b", "f2"), image("c", "f2"), image("d", "f3", true), image("e", null)];
   assert.deepEqual(missingPictures(elements as never, { f1: {} }), ["f2"]);
+});
+
+test("hovering the Whiteboard link warms the list's own query", () => {
+  assert.deepEqual(prefetchQueryKeys(new QueryClient(), "/whiteboard"), [[...WHITEBOARD_QUERY.list(false)]]);
 });

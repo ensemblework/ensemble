@@ -80,8 +80,8 @@ const TABS: Record<string, { label: string; icon: typeof CirclePlay }> = {
 const DRAG_START = 5;
 const SHELF_TOOLS = { "/today": { label: "Today", icon: CalendarDays }, "/files": { label: "Files", icon: FolderOpen },
   ...TABS, "/shared": { label: "Shared with you", icon: UsersRound }, "/connect": { label: "Editors", icon: PanelsTopLeft } } as Record<string, (typeof TABS)[string]>;
-// Code is Agents, at the top of the shelf: one way in, not a tool of its own.
-const PINNABLE = Object.keys(SHELF_TOOLS).filter(href => href !== "/board" && href !== "/code");
+// Code is Agents, at the top of the shelf: one way in, not a tool of its own. Boards and Whiteboard sit beside Pages.
+const PINNABLE = Object.keys(SHELF_TOOLS).filter(href => href !== "/board" && href !== "/code" && href !== "/whiteboard");
 type Drop = { group: number; before: string | null; y: number };
 type Reorder = { start: (event: React.PointerEvent) => void; dragging: boolean; up?: () => void; down?: () => void; reset?: () => void };
 
@@ -372,7 +372,7 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
         {shell.data && canAgents && <NavItem href="/code?view=agent" label="Agents" icon={Route} current={agentMode} mark={guest ? undefined : <ShelfAgents spaceId={shell.data.space?.id ?? shell.data.user.id} />} onNavigate={openCode} />}
         {nodes.offered && <NavItem href={NODES_PATH} label="Nodes" icon={Route} current={isNodesPath(pathname)} mark={<NodeStack shelf={nodes.shelf.data} />} hint={nodeStackHint(nodes.shelf.data)} />}
         <button type="button" className="nav-link shelf-link row-tile" title={`Search and jump (${mod}K)`} aria-label="Search and jump" onClick={() => window.dispatchEvent(new CustomEvent("ensemble:palette"))}><Search size={16} className="text-muted" /><span className="sidebar-label flex-1 text-left">Search</span><kbd className="sidebar-label kbd">{mod}K</kbd></button>
-        <div className="shelf-libraries"><NavItem href="/pages" label="Pages" icon={FileText} onNavigate={() => window.dispatchEvent(new CustomEvent("ensemble:pages-open"))} /><NavItem href="/board" label={shell.data?.labels?.board?.replace(/^board$/i, "Boards") || "Boards"} icon={Columns3} /></div>
+        <div className="shelf-libraries"><NavItem href="/pages" label="Pages" icon={FileText} onNavigate={() => window.dispatchEvent(new CustomEvent("ensemble:pages-open"))} /><NavItem href="/board" label={shell.data?.labels?.board?.replace(/^board$/i, "Boards") || "Boards"} icon={Columns3} />{visible("/whiteboard") ? <div className="shelf-library-wide"><NavItem href="/whiteboard" label="Whiteboard" icon={PenLine} /></div> : null}</div>
       </nav>
       <div className="shelf-pins" ref={tabsArea} data-sidebar-tabs><nav data-nav-group={0} aria-label="Pinned tools">
         {pins.map(href => { const tool = tools.find(t => t.href === href); return tool ? <div className="shelf-tool-row" key={href}>

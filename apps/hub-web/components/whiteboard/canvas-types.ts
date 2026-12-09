@@ -111,13 +111,15 @@ export function thumbnailWait(input: {
   if (empty && thumbnailSeq === null) return null;
   if (thumbnailSeq !== null && thumbnailSeq >= seq) return null;
   if (madeSeq !== null && madeSeq >= seq) return null;
-  // At most one every 30 seconds per tab; the first a few seconds after the change settles.
+  // At most one every 30 seconds per tab; the first a few seconds after the change settles, a board's very first
+  // one at once (its card shows nothing until then).
   const sinceLast = madeAt === null ? Number.POSITIVE_INFINITY : now - madeAt;
-  return Math.max(THUMBNAIL_SETTLE_MS, THUMBNAIL_EVERY_MS - sinceLast);
+  return Math.max(thumbnailSeq === null ? FIRST_THUMBNAIL_MS : THUMBNAIL_SETTLE_MS, THUMBNAIL_EVERY_MS - sinceLast);
 }
 
 export const THUMBNAIL_EVERY_MS = 30_000;
 export const THUMBNAIL_SETTLE_MS = 4_000;
+export const FIRST_THUMBNAIL_MS = 1_000;
 
 /** The pen tool on this device, remembered: a person who drew with a pen starts the next board with it. */
 export const PEN_KEY = "ensemble.whiteboard.pen";

@@ -1,16 +1,17 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, ArrowLeft, Check, CloudOff, Download } from "lucide-react";
+import { Archive, ArchiveRestore, Check, CloudOff, Download } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Refusal, StoredElement } from "@ensemble/drawing";
 import { Spinner, cx } from "@/components/ui";
 import { useToast } from "@/components/toast";
 import { useSpaceAccess } from "@/lib/access";
 import { ApiError } from "@/lib/api";
+import { ensembleLink, hubHref, pairedNodeOrigin } from "@/lib/ensemble-links";
 import { WHITEBOARD_QUERY, whiteboardsApi, type Whiteboard } from "@/lib/api-whiteboards";
 import { SAVE_LABELS, type SaveStatus } from "@/lib/draw/sync";
 import { useDrawingSync } from "@/lib/draw/use-drawing";
@@ -82,6 +83,11 @@ export function WhiteboardEditor({ id }: { id: string }) {
   const stored = useRef(new Set<string>());
   const uploading = useRef(new Map<string, Promise<void>>());
   const fetching = useRef(new Set<string>());
+  /**
+   * A picture's id as Excalidraw gave it (the file it was inserted from) to the id it is stored under (an SVG made
+   * a PNG, a large photo Excalidraw downscaled). Inserting the same file again reuses the first id: re-pointed on settle.
+   */
+  const aliases = useRef(new Map<string, string>());
   const lastInput = useRef<"pen" | "pointer" | undefined>(undefined);
   const [penFirst, setPenFirst] = useState<boolean | null>(null);
 
@@ -142,10 +148,13 @@ export function WhiteboardEditor({ id }: { id: string }) {
     for (const file of files) {
       if (stored.current.has(file.id) || uploading.current.has(file.id)) continue;
       const job = (async () => {
+        let storedAs: string | null = null;
         try {
           const picture = await preparePicture(file);
+          storedAs = picture.fileId;
           const canvas = handle.current;
           if (picture.from) {
+            aliases.current.set(picture.from, picture.fileId);
             canvas?.addFiles([picture.file]);
             canvas?.setImageFile(picture.from, { fileId: picture.fileId, status: "pending" });
           }
@@ -154,7 +163,9 @@ export function WhiteboardEditor({ id }: { id: string }) {
           handle.current?.setImageFile(picture.fileId, { fileId: picture.fileId, status: "saved" });
         } catch (error) {
           const canvas = handle.current;
-          const ids = (canvas?.scene() ?? []).filter((element) => element.type === "image" && (element as { fileId?: string }).fileId === file.id).map((element) => element.id);
+          const gone = new Set([file.id, ...(storedAs ? [storedAs] : [])]);
+          aliases.current.delete(file.id);
+          const ids = (canvas?.scene() ?? []).filter((element) => element.type === "image" && gone.has((element as { fileId?: string }).fileId ?? "")).map((element) => element.id);
           canvas?.remove(ids);
           toast(`That picture could not be added. ${error instanceof Error ? error.message : ""}`.trim(), { tone: "error" });
         } finally {
@@ -167,14 +178,25 @@ export function WhiteboardEditor({ id }: { id: string }) {
 
   const onSettle = (elements: readonly StoredElement[]) => {
     if (readOnly || !sync) return;
+    // An image inserted again from a file stored under another id: point it at the stored picture first (that
+    // change settles on its own and comes back here).
+    for (const element of elements) {
+      const fileId = element.type === "image" && !element.isDeleted ? (element as { fileId?: string | null }).fileId : null;
+      const storedAs = fileId ? aliases.current.get(fileId) : undefined;
+      if (fileId && storedAs) {
+        handle.current?.setImageFile(fileId, { fileId: storedAs, status: stored.current.has(storedAs) ? "saved" : "pending" });
+        return;
+      }
+    }
     sync.update(readyToSave(elements, stored.current));
   };
 
   const onReady = (canvas: CanvasHandle) => {
     handle.current = canvas;
-    // Whatever arrived while the editor loaded; merged by version, so nothing newer is lost.
+    // Whatever arrived while the editor loaded, deletions of what the canvas holds included.
     const elements = sync?.getSnapshot().elements ?? [];
-    canvas.applyRemote(elements.filter((element) => !element.isDeleted));
+    const onCanvas = new Set(canvas.scene().map((element) => element.id));
+    canvas.applyRemote(elements.filter((element) => !element.isDeleted || onCanvas.has(element.id)));
     fetchPictures(canvas.scene());
   };
 
@@ -189,8 +211,41 @@ export function WhiteboardEditor({ id }: { id: string }) {
     }
   }, [snapshot.loaded, snapshot.elements]);
 
-  // The list's thumbnail: made on idle once the board is saved, at most every 30 seconds.
+  // The list's thumbnail: made on idle once the board is saved, at most every 30 seconds, and on leaving a board
+  // whose picture is older than its page.
   const made = useRef<{ seq: number | null; at: number | null }>({ seq: null, at: null });
+  const latest = useRef({ seq: snapshot.seq, thumbnailSeq: board?.thumbnailSeq ?? null, readOnly: true });
+  latest.current = { seq: snapshot.seq, thumbnailSeq: board?.thumbnailSeq ?? null, readOnly };
+
+  // Leaving the board (in the Hub, or the tab going away): the last change reaches DrawingSync before it flushes.
+  // Layout cleanups run before the sync's own; the capture listeners run before its pagehide and visibility ones.
+  useLayoutEffect(
+    () => () => {
+      const canvas = handle.current;
+      if (!canvas) return;
+      canvas.settle();
+      const { seq, thumbnailSeq, readOnly: viewOnly } = latest.current;
+      if (viewOnly || seq === 0 || (thumbnailSeq !== null && thumbnailSeq >= seq) || (made.current.seq ?? -1) >= seq) return;
+      // The scene is read now, before the canvas goes; the picture is made and sent after.
+      void canvas
+        .thumbnail()
+        .then((picture) => (picture ? whiteboardsApi.saveThumbnail(id, seq, picture) : null))
+        .catch(() => undefined);
+    },
+    [id],
+  );
+  useEffect(() => {
+    const settleNow = () => handle.current?.settle();
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") settleNow();
+    };
+    window.addEventListener("pagehide", settleNow, true);
+    document.addEventListener("visibilitychange", onVisibility, true);
+    return () => {
+      window.removeEventListener("pagehide", settleNow, true);
+      document.removeEventListener("visibilitychange", onVisibility, true);
+    };
+  }, []);
   useEffect(() => {
     if (!board || readOnly) return;
     const wait = thumbnailWait({
@@ -245,6 +300,11 @@ export function WhiteboardEditor({ id }: { id: string }) {
 
   const setArchived = async (value: boolean) => {
     try {
+      if (value) {
+        // The last marks are saved before the board stops taking them.
+        handle.current?.settle();
+        await sync?.flush();
+      }
       const result = await whiteboardsApi.update(id, { archived: value });
       client.setQueryData(WHITEBOARD_QUERY.one(id), result);
       void client.invalidateQueries({ queryKey: ["whiteboards"] });
@@ -263,15 +323,14 @@ export function WhiteboardEditor({ id }: { id: string }) {
     [access.canEdit, archived, id],
   );
 
+  // A record, a Hub page or an `ensemble://` handle opens in the Hub, as links in pages do; anything else keeps
+  // Excalidraw's own handling (a new tab).
   const onLink = (link: string) => {
-    let url: URL;
-    try {
-      url = new URL(link, window.location.origin);
-    } catch {
-      return false;
-    }
-    if (url.origin !== window.location.origin) return false;
-    router.push(`${url.pathname}${url.search}${url.hash}`);
+    const origin = window.location.origin;
+    const target = ensembleLink(link, { origin, nodeOrigin: pairedNodeOrigin(origin) });
+    const href = hubHref(target?.to === "record" || target?.to === "page" ? target.href : null);
+    if (!href) return false;
+    router.push(href);
     return true;
   };
 
@@ -300,14 +359,11 @@ export function WhiteboardEditor({ id }: { id: string }) {
   return (
     <div className="wb-editor">
       <header className="wb-bar">
-        <Link href="/whiteboard" className="wb-back" aria-label="All whiteboards" title="All whiteboards">
-          <ArrowLeft size={16} aria-hidden />
-        </Link>
         {board ? <WhiteboardTitle board={board} canEdit={access.canEdit && !archived} /> : <span className="wb-title-skeleton" aria-hidden />}
         <div className="wb-bar-end">
           {snapshot.loaded ? <SaveState status={snapshot.status} reason={snapshot.reason} /> : null}
           {snapshot.status === "failed" ? (
-            <button type="button" className="btn wb-bar-btn" onClick={() => download(board?.title || "Whiteboard", sync?.exportFile())}>
+            <button type="button" className="btn wb-bar-btn" onClick={() => download(board?.title || "Whiteboard", sync ? { ...sync.exportFile(), files: handle.current?.files() ?? {} } : null)}>
               <Download size={14} aria-hidden />
               <span>Download my version</span>
             </button>

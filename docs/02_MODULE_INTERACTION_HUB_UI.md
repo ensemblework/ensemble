@@ -89,7 +89,7 @@ Views and settings stay listed while your work is still being searched; Enter pr
 
 ### Customize the web shelf
 
-**Pages** and the board are fixed destinations, not lists. The Pages tree stays in its own browser. **All tools** lists existing destinations available to this profile and space. **Shared with you** appears when an item or space is shared with the account ([29](29_SHARING.md)). Settings stays at the foot of the shelf.
+**Pages** and the board are fixed destinations, not lists; with the `drawings` module **Whiteboard** joins them as a full row underneath. The Pages tree stays in its own browser. **All tools** lists existing destinations available to this profile and space. **Shared with you** appears when an item or space is shared with the account ([29](29_SHARING.md)). Settings stays at the foot of the shelf.
 
 Hover or focus a tool row to pin or unpin it. On touch, use **All tools › Edit pins**. Today, Needs me and Files start pinned. Drag pinned links or use the right-click menu’s **Move up** and **Move down**; the shelf can also be empty. Pins and their order are saved per account in this browser (`components/shell/sidebar.tsx`, `shelf-tools.tsx`, `lib/shelf-pins.ts`). Resizing, keyboard nudges and double-click reset use the sidebar’s existing width preference.
 

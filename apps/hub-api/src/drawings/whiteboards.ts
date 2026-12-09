@@ -139,12 +139,14 @@ export async function changeWhiteboard(
   input: { space: string; account: string; id: string; title?: string; archived?: boolean; background?: string | null },
 ): Promise<WhiteboardView> {
   const { document, page } = await requireWhiteboard(db, input.space, input.id);
+  // Checked before anything is written: an archived board's background changes only with its restore.
+  const archivedAfter = input.archived ?? Boolean(document.archivedAt);
+  if (input.background !== undefined && archivedAfter) throw new DrawingError(404, "This whiteboard was archived.", "archived");
   const data: { title?: string; archivedAt?: Date | null; updatedBy?: string } = {};
   if (input.title !== undefined) data.title = cleanTitle(input.title);
   if (input.archived !== undefined) data.archivedAt = input.archived ? (document.archivedAt ?? new Date()) : null;
   if (Object.keys(data).length) await db.drawingDocument.update({ where: { id: document.id }, data: { ...data, updatedBy: input.account } });
   if (input.background !== undefined && page) {
-    if (document.archivedAt && input.archived !== false) throw new DrawingError(404, "This whiteboard was archived.", "archived");
     const settings = { ...((page.settings ?? {}) as PageSettings) };
     if (input.background === null) delete settings.viewBackgroundColor;
     else settings.viewBackgroundColor = input.background;
@@ -254,6 +256,7 @@ function thumbnailType(bytes: Uint8Array): "image/webp" | "image/jpeg" | null {
 export async function putThumbnail(db: Db, input: { space: string; account: string; id: string; seq: number; bytes: Buffer<ArrayBuffer> }): Promise<{ thumbnailSeq: number; stored: boolean }> {
   const { document, page } = await requireWhiteboard(db, input.space, input.id);
   if (!page) throw new DrawingError(404, NOT_FOUND);
+  if (document.archivedAt) throw new DrawingError(404, "This whiteboard was archived.", "archived");
   if (input.bytes.byteLength === 0 || input.bytes.byteLength > THUMBNAIL_MAX_BYTES) throw new DrawingError(413, "A thumbnail can be up to 256 KB.", "too_large");
   const mime = thumbnailType(input.bytes);
   if (!mime) throw new DrawingError(415, "A thumbnail is a WebP or JPEG picture.", "file_type");
@@ -266,13 +269,23 @@ export async function putThumbnail(db: Db, input: { space: string; account: stri
   }
   const stored = await storeBytes(input.space, document.id, `thumbnail-${sha}`, input.bytes, mime);
   const data = { mime, size: input.bytes.byteLength, sha256: sha, createdBy: input.account, ...stored };
-  await db.$transaction(async (tx) => {
-    if (old) await tx.drawingBlob.update({ where: { id: old.id }, data });
+  // Under the page's row lock (as the element write takes it), checked again: two tabs sending thumbnails of seq 5
+  // and, late, seq 4 leave the seq-5 picture.
+  const replaced = await db.$transaction(async (tx) => {
+    const [locked] = await tx.$queryRaw<Array<{ thumbnail_seq: number | null }>>`SELECT thumbnail_seq FROM drawing_pages WHERE id = ${page.id} FOR UPDATE`;
+    if (locked?.thumbnail_seq != null && input.seq < locked.thumbnail_seq) return { stored: false, thumbnailSeq: locked.thumbnail_seq, old: null };
+    const current = await tx.drawingBlob.findFirst({ where: { documentId: document.id, pageId: page.id, role: "thumbnail" }, select: { id: true, blobKey: true } });
+    if (current) await tx.drawingBlob.update({ where: { id: current.id }, data });
     else await tx.drawingBlob.create({ data: { userId: input.space, documentId: document.id, pageId: page.id, role: "thumbnail", fileId: null, ...data } });
     // The thumbnail never moves the page's own updatedAt: it is not an edit.
-    await tx.$executeRaw`UPDATE drawing_pages SET thumbnail_seq = ${input.seq} WHERE id = ${page.id} AND (thumbnail_seq IS NULL OR thumbnail_seq <= ${input.seq})`;
+    await tx.$executeRaw`UPDATE drawing_pages SET thumbnail_seq = ${input.seq} WHERE id = ${page.id}`;
+    return { stored: true, thumbnailSeq: input.seq, old: current };
   });
-  if (old?.blobKey && old.blobKey !== stored.blobKey) await discard(old.blobKey);
+  if (!replaced.stored) {
+    if (stored.blobKey && stored.blobKey !== old?.blobKey) await discard(stored.blobKey);
+    return { thumbnailSeq: replaced.thumbnailSeq, stored: false };
+  }
+  if (replaced.old?.blobKey && replaced.old.blobKey !== stored.blobKey) await discard(replaced.old.blobKey);
   publishWhiteboard(input.space, document.id);
   return { thumbnailSeq: input.seq, stored: true };
 }

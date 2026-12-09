@@ -57,6 +57,24 @@ function liveOnly(elements: readonly StoredElement[]): StoredElement[] {
   return elements.filter((element) => !element.isDeleted);
 }
 
+/**
+ * Liberation Sans (fontFamily 9) is a server-side export font in 0.18.1 and is not shipped with Ensemble (scripts/
+ * excalidraw-assets.mjs): text that arrives with it shows in Helvetica (2, a local font), so the browser never
+ * fetches it from Excalidraw's CDN fallback. Display only; the stored copy changes when someone edits it.
+ */
+const SERVER_SIDE_FONT = 9;
+const LOCAL_FONT = 2;
+function withLocalFonts(elements: readonly StoredElement[]): StoredElement[] {
+  return elements.map((element) =>
+    element.type === "text" && (element as { fontFamily?: number }).fontFamily === SERVER_SIDE_FONT ? ({ ...element, fontFamily: LOCAL_FONT } as StoredElement) : element,
+  );
+}
+
+/** Restores copies from elsewhere as given: sorted by z-order first (restoring re-indexes what it sees out of order), bindings untouched (a batch holds only what changed). */
+function restoreAsGiven(elements: readonly StoredElement[]): ExcalidrawElement[] {
+  return restoreElements(asElements(withLocalFonts(orderElements(elements))) as never, null) as ExcalidrawElement[];
+}
+
 /** Elements the person is changing this moment: being drawn, typed into, placed point by point, or dragged, resized or rotated. */
 function inHand(state: AppState): Set<string> {
   const ids = new Set<string>();
@@ -64,6 +82,13 @@ function inHand(state: AppState): Set<string> {
   if (state.selectedElementsAreBeingDragged || state.isResizing || state.isRotating) for (const id of Object.keys(state.selectedElementIds)) ids.add(id);
   return ids;
 }
+
+/**
+ * Excalidraw's footer: the bar pinned to the bottom on a narrow editor (its `.App-bottom-bar` wrapper spans the whole
+ * editor, so the bar inside it), zoom, undo and help on a wide one.
+ */
+const FOOTER_PARTS = ".App-bottom-bar .App-toolbar, .layer-ui__wrapper__footer-left, .layer-ui__wrapper__footer-right";
+const FLOOR_GAP = 8;
 
 const generateIdForFile = async (file: File): Promise<string> => sha256Hex(new Uint8Array(await file.arrayBuffer()));
 
@@ -78,14 +103,13 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
   const seenFiles = useRef(new Set<string>());
   const penReported = useRef(false);
   const lastBackground = useRef(background);
-  const drawing = useRef<string | null>(null);
   /** Open on the whole board once its elements are in: zoomed out to fit, never zoomed in past 100%. */
   const fitPending = useRef(liveOnly(initialElements).length > 0);
 
   // initialData applies once, on mount: elements, the board's background, and pen-first tools on a device that drew with a pen.
   const initialData = useMemo(
     () => ({
-      elements: restoreElements(asElements(liveOnly(initialElements)) as never, null),
+      elements: restoreAsGiven(liveOnly(initialElements)),
       appState: {
         viewBackgroundColor: background ?? "#ffffff",
         theme,
@@ -101,7 +125,17 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
   const settle = (excalidraw: ExcalidrawImperativeAPI) => {
     if (settleTimer.current) clearTimeout(settleTimer.current);
     settleTimer.current = null;
-    const elements = excalidraw.getSceneElementsIncludingDeleted();
+    let elements = excalidraw.getSceneElementsIncludingDeleted();
+    // Text pasted with the server-side font is saved in Helvetica, so nobody's browser looks for that font.
+    const serverFont = elements.filter((element) => element.type === "text" && !element.isDeleted && (element as { fontFamily?: number }).fontFamily === SERVER_SIDE_FONT);
+    if (serverFont.length) {
+      const ids = new Set(serverFont.map((element) => element.id));
+      excalidraw.updateScene({
+        elements: elements.map((element) => (ids.has(element.id) ? newElementWith(element as never, { fontFamily: LOCAL_FONT } as never) : element)),
+        captureUpdate: CaptureUpdateAction.EVENTUALLY,
+      });
+      elements = excalidraw.getSceneElementsIncludingDeleted();
+    }
     const version = getSceneVersion(elements);
     if (version === sceneVersion.current) return;
     sceneVersion.current = version;
@@ -112,8 +146,10 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
     if (!api) return null;
     const scene = () => api.getSceneElementsIncludingDeleted();
     const mark = () => {
-      // What was applied from elsewhere is not a change of this tab's: the next settle starts from it.
-      sceneVersion.current = getSceneVersion(scene());
+      // What was applied from elsewhere is not a change of this tab's: the next settle starts from it. Not while a
+      // settle waits: the scene then also holds this tab's own change, which must still reach DrawingSync (it skips
+      // the copies it already has, by version).
+      if (settleTimer.current === null) sceneVersion.current = getSceneVersion(scene());
     };
     return {
       applyRemote(elements) {
@@ -121,7 +157,7 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
         // DrawingSync has merged already: its copies replace the canvas's by id, as given, even an older copy (an
         // edit the server kept its own copy over). Only the element under the person's hands right now stays as
         // it is: its next settle sends it, and the server's merge decides.
-        const copies = new Map(restoreElements(asElements(elements) as never, null, { refreshDimensions: false, repairBindings: true }).map((element) => [element.id, element]));
+        const copies = new Map(restoreAsGiven(elements).map((element) => [element.id, element]));
         const busy = inHand(api.getAppState());
         const merged: ExcalidrawElement[] = [];
         for (const element of scene()) {
@@ -134,7 +170,7 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
         mark();
       },
       reset(elements) {
-        api.updateScene({ elements: restoreElements(asElements(elements) as never, null), captureUpdate: CaptureUpdateAction.NEVER });
+        api.updateScene({ elements: restoreAsGiven(elements), captureUpdate: CaptureUpdateAction.NEVER });
         mark();
       },
       remove(ids) {
@@ -192,21 +228,42 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
     if (handle) callbacks.current.onReady(handle);
   }, [handle]);
 
-  // On a narrow editor Excalidraw pins its tool bar to the bottom (`excalidraw--mobile`): the Hub's floating Ask
-  // button keeps above it.
-  const [compact, setCompact] = useState(false);
+  // The Hub's floating Ask button keeps above Excalidraw's footer (zoom, undo and help on a wide editor, the tool
+  // bar pinned to the bottom on a narrow one): a floor as tall as the footer, at the bottom of the canvas.
+  const [floor, setFloor] = useState(0);
   useEffect(() => {
     const node = frame.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
-    const check = () => setCompact(Boolean(node.querySelector(".excalidraw--mobile")));
-    check();
-    const observer = new ResizeObserver(() => requestAnimationFrame(check));
-    observer.observe(node);
-    return () => observer.disconnect();
+    if (!node) return;
+    let frameId = 0;
+    const measure = () => {
+      cancelAnimationFrame(frameId);
+      frameId = requestAnimationFrame(() => {
+        const bottom = node.getBoundingClientRect().bottom;
+        let top = bottom;
+        for (const part of node.querySelectorAll<HTMLElement>(FOOTER_PARTS)) {
+          const box = part.getBoundingClientRect();
+          if (box.height > 0 && box.width > 0 && box.top < top) top = box.top;
+        }
+        setFloor(top < bottom ? Math.ceil(bottom - top + FLOOR_GAP) : 0);
+      });
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(node);
+    // The footer mounts after the canvas, and changes with the tools shown.
+    const changes = typeof MutationObserver === "undefined" ? null : new MutationObserver(measure);
+    changes?.observe(node, { childList: true, subtree: true });
+    return () => {
+      cancelAnimationFrame(frameId);
+      observer?.disconnect();
+      changes?.disconnect();
+    };
   }, [api]);
   useEffect(() => {
     window.dispatchEvent(new Event(LAUNCHER_FLOOR_EVENT));
-  }, [compact]);
+  }, [floor]);
+  // Gone with the canvas: the button goes back down.
+  useEffect(() => () => void requestAnimationFrame(() => window.dispatchEvent(new Event(LAUNCHER_FLOOR_EVENT))), []);
 
   useEffect(() => {
     if (!api || background === lastBackground.current) return;
@@ -224,6 +281,33 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
     return () => {
       offUp();
       if (settleTimer.current) clearTimeout(settleTimer.current);
+    };
+  }, [api]);
+
+  // A stroke in progress: Excalidraw grows its freedraw element in place (`appState.newElement`) without telling
+  // `onChange` on each point, so the pointer's own moves say when to look. The host reads its points as they grow.
+  useEffect(() => {
+    const node = frame.current;
+    if (!node || !api) return;
+    let active = false;
+    const move = () => {
+      const element = api.getAppState().newElement;
+      if (!element || element.type !== "freedraw" || element.isDeleted) return;
+      active = true;
+      callbacks.current.onDrawing?.(element as unknown as StoredElement);
+    };
+    const end = () => {
+      if (!active) return;
+      active = false;
+      callbacks.current.onDrawing?.(null);
+    };
+    node.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", end, true);
+    window.addEventListener("pointercancel", end, true);
+    return () => {
+      node.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", end, true);
+      window.removeEventListener("pointercancel", end, true);
     };
   }, [api]);
 
@@ -261,11 +345,6 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
     if (appState.viewBackgroundColor !== (lastBackground.current ?? "#ffffff")) {
       lastBackground.current = appState.viewBackgroundColor;
       callbacks.current.onBackground?.(appState.viewBackgroundColor);
-    }
-    const inProgress = appState.newElement && !appState.newElement.isDeleted ? appState.newElement : null;
-    if (inProgress || drawing.current) {
-      drawing.current = inProgress?.id ?? null;
-      callbacks.current.onDrawing?.(inProgress as unknown as StoredElement | null);
     }
     if (readOnly) return;
     if (isBusy(appState)) {
@@ -312,7 +391,7 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
           {readOnly ? null : <MainMenu.DefaultItems.ChangeCanvasBackground />}
         </MainMenu>
       </Excalidraw>
-      {compact ? <div className="wb-floor" data-launcher-floor aria-hidden /> : null}
+      {floor > 0 ? <div className="wb-floor" data-launcher-floor style={{ height: floor }} aria-hidden /> : null}
       {props.children}
     </div>
   );

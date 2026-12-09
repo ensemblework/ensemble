@@ -14,7 +14,7 @@ import { createHttpHarness, type HttpUser } from "../test/http.js";
 const h = await createHttpHarness();
 const { sseHub } = await import("../lib/sse.js");
 const { setBlobStoreForTests } = await import("../lib/blob-store.js");
-const { sweepOrphanDrawingBlobs } = await import("../drawings/whiteboards.js");
+const { sweepOrphanDrawingBlobs, IMAGE_MAX_BYTES, WHITEBOARD_IMAGE_BYTES, SPACE_DRAWING_BLOB_BYTES } = await import("../drawings/whiteboards.js");
 after(() => h.close());
 
 type Board = { id: string; title: string; archivedAt: string | null; pageId: string; seq: number; elementCount: number; thumbnailSeq: number | null; background: string | null; createdBy: { name: string } | null };
@@ -112,6 +112,12 @@ test("the background colour is shared through the page's settings", async () => 
   const page = (await mira.inject({ method: "GET", url: `/api/drawings/whiteboard/${made.id}/pages/${made.pageId}` })).json().page;
   assert.equal(page.settings.viewBackgroundColor, "#fff9db");
   assert.equal((await mira.inject({ method: "PATCH", url: `/api/whiteboards/${made.id}`, payload: { background: "url(javascript:alert(1))" } })).statusCode, 400);
+  await mira.inject({ method: "PATCH", url: `/api/whiteboards/${made.id}`, payload: { archived: true } });
+  const refused = await mira.inject({ method: "PATCH", url: `/api/whiteboards/${made.id}`, payload: { title: "Renamed", background: "#ffffff" } });
+  assert.equal(refused.statusCode, 404, "an archived board's background changes only with its restore");
+  assert.equal((await mira.inject({ method: "GET", url: `/api/whiteboards/${made.id}` })).json().whiteboard.title, "Ideas", "and nothing of the refused change is written");
+  const restored = await mira.inject({ method: "PATCH", url: `/api/whiteboards/${made.id}`, payload: { archived: false, background: "#e7f5ff" } });
+  assert.equal(restored.json().whiteboard.background, "#e7f5ff");
   const cleared = await mira.inject({ method: "PATCH", url: `/api/whiteboards/${made.id}`, payload: { background: null } });
   assert.equal(cleared.json().whiteboard.background, null);
 });
@@ -145,6 +151,28 @@ test("pictures are sniffed, hashed and stored once; SVG and mismatched ids are r
 
   const other = await board(mira, "Other");
   assert.equal((await mira.inject({ method: "GET", url: `/api/whiteboards/${other.id}/files/${id}` })).statusCode, 404, "a picture belongs to its own whiteboard");
+  const borrowed = await mira.inject({ method: "POST", url: `/api/drawings/whiteboard/${other.id}/pages/${other.pageId}/elements`, payload: { clientId: "a", elements: [element] } });
+  assert.deepEqual(borrowed.json().refused.map((row: { code: string }) => row.code), ["file"], "an image element cannot point at another board's picture");
+});
+
+test("pictures over 4 MB, past a board's 64 MB or past a space's drawing pictures are refused with 413", async () => {
+  const mira = await person();
+  const made = await board(mira);
+  const big = Buffer.concat([PNG, Buffer.alloc(IMAGE_MAX_BYTES)]);
+  const tooBig = await mira.inject({ method: "PUT", url: `/api/whiteboards/${made.id}/files/${sha(big)}`, payload: { data: big.toString("base64") } });
+  assert.equal(tooBig.statusCode, 413, tooBig.body);
+  // Space taken by pictures already stored (rows standing in for them).
+  const filler = (documentId: string, size: number, n: number) =>
+    h.prisma.drawingBlob.create({ data: { userId: mira.id, documentId, role: "image", fileId: `${"0".repeat(63)}${n}`, mime: "image/png", size, sha256: "x", bytes: Buffer.from("x") } });
+  await filler(made.id, WHITEBOARD_IMAGE_BYTES - 10, 1);
+  const full = await mira.inject({ method: "PUT", url: `/api/whiteboards/${made.id}/files/${sha(PNG)}`, payload: { data: PNG.toString("base64") } });
+  assert.deepEqual([full.statusCode, full.json().code], [413, "budget"]);
+  // Seven more boards nearly full: the space's total is reached while a new board has room of its own.
+  const boards = Math.ceil(SPACE_DRAWING_BLOB_BYTES / WHITEBOARD_IMAGE_BYTES) - 1;
+  for (let n = 0; n < boards; n += 1) await filler((await board(mira, `Full ${n}`)).id, WHITEBOARD_IMAGE_BYTES - 1, n + 2);
+  const fresh = await board(mira, "Fresh");
+  const space = await mira.inject({ method: "PUT", url: `/api/whiteboards/${fresh.id}/files/${sha(PNG)}`, payload: { data: PNG.toString("base64") } });
+  assert.deepEqual([space.statusCode, space.json().code], [413, "budget"], "the space's total counts every board");
 });
 
 test("a thumbnail is WebP or JPEG, one per page, never older than the stored one, and not of a future seq", async () => {
@@ -170,6 +198,8 @@ test("a thumbnail is WebP or JPEG, one per page, never older than the stored one
   const listed = ((await mira.inject({ method: "GET", url: "/api/whiteboards" })).json().whiteboards as Board[])[0]!;
   assert.equal(listed.thumbnailSeq, 1);
   assert.equal(await h.prisma.document.count({ where: { userId: mira.id } }), 0, "no Files rows");
+  await mira.inject({ method: "PATCH", url: `/api/whiteboards/${made.id}`, payload: { archived: true } });
+  assert.equal((await thumb(1, newer)).statusCode, 404, "an archived board takes no thumbnail");
 });
 
 test("pictures go to the blob store when it is on, and the sweep removes the ones no row holds", async () => {
@@ -209,6 +239,7 @@ test("a viewer of the space sees whiteboards, an editor makes and changes them, 
   assert.equal((await as(vic, { method: "POST", url: "/api/whiteboards", payload: {} }, mira.id)).statusCode, 403);
   assert.equal((await as(vic, { method: "PATCH", url: `/api/whiteboards/${made.id}`, payload: { title: "Mine" } }, mira.id)).statusCode, 403);
   assert.equal((await as(vic, { method: "PUT", url: `/api/whiteboards/${made.id}/thumbnail`, payload: { seq: 0, data: WEBP.toString("base64") } }, mira.id)).statusCode, 403);
+  assert.equal((await as(vic, { method: "PUT", url: `/api/whiteboards/${made.id}/files/${sha(PNG)}`, payload: { data: PNG.toString("base64") } }, mira.id)).statusCode, 403, "a viewer stores no pictures");
   const renamed = await as(eda, { method: "PATCH", url: `/api/whiteboards/${made.id}`, payload: { title: "Ours" } }, mira.id);
   assert.equal(renamed.statusCode, 200, renamed.body);
   const created = await as(eda, { method: "POST", url: "/api/whiteboards", payload: { title: "Eda's" } }, mira.id);

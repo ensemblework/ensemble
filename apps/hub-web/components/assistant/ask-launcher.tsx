@@ -43,13 +43,10 @@ export function AskLauncher({ onOpen, title, hidden = false, working = false }: 
     // A bar pinned to the bottom of the work area (a whiteboard's tool bar on a phone) says when it comes or goes.
     // Listened for before the button first renders, which is after this effect.
     window.addEventListener(LAUNCHER_FLOOR_EVENT, measure);
-    const area = ref.current?.parentElement;
-    const observer = area && typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
-    if (observer && area) {
-      observer.observe(area);
-      const main = document.getElementById("main-content");
-      if (main) observer.observe(main);
-    }
+    // The work area is watched from the start (the button itself renders only once it is measured).
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    const main = document.getElementById("main-content");
+    if (observer && main) observer.observe(main);
     return () => {
       observer?.disconnect();
       window.removeEventListener(LAUNCHER_FLOOR_EVENT, measure);

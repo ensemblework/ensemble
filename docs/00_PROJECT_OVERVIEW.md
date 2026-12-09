@@ -100,7 +100,7 @@ What each part of Ensemble does today, and its limits.
 
 | Surface | What works | Limits | Guide |
 | --- | --- | --- | --- |
-| Web navigation | Resizable shelf, paired Pages and board shortcuts, pinnable All tools, a profile-gated Agents shortcut and the Nodes tab | Pins stay in this browser; the packaged desktop shell keeps its own layout | [Hub](02_MODULE_INTERACTION_HUB_UI.md#customize-the-web-shelf) |
+| Web navigation | Resizable shelf, paired Pages and board shortcuts (and Whiteboard under them with the `drawings` module), pinnable All tools, a profile-gated Agents shortcut and the Nodes tab | Pins stay in this browser; the packaged desktop shell keeps its own layout | [Hub](02_MODULE_INTERACTION_HUB_UI.md#customize-the-web-shelf) |
 | Nodes tab | Ensemble Node inside the Hub, below Agents: chats with deep links (`/nodes/r/<room>`), Node settings in Settings › Nodes, shared Routines, links to Ensemble records and the Hub's light or dark mode; one frame kept alive across these surfaces | Hosted web and the desktop app with an account: not local-only nor in a space shared with you; Node is live in one window at a time, here or on its own site | [02](02_MODULE_INTERACTION_HUB_UI.md#the-nodes-tab) |
 | Search and navigation | Compact search, Jump to, shortcuts, phone navigation | Bounded, access-scoped results | [02](02_MODULE_INTERACTION_HUB_UI.md) |
 | Landing site | Product pages, downloads and hosted policies with a support contact | Public, no sign-in | [ensemblework.com](https://ensemblework.com) |

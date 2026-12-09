@@ -1,6 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { api } from "./api";
-import { WHITEBOARD_QUERY, whiteboardsApi } from "./api-whiteboards";
 import { isoDate } from "./format";
 import { loadToday, seedToday, workWeek } from "./home";
 import { hostCodeFrom } from "./use-module";
@@ -87,7 +86,8 @@ function jobsFor(client: QueryClient, href: string): Array<[unknown[], () => Pro
                   : href === "/diagrams"
                     ? [[["diagrams"], api.diagrams]]
                   : href === "/whiteboard"
-                    ? [[[...WHITEBOARD_QUERY.list(false)], () => whiteboardsApi.list()]]
+                    ? // `WHITEBOARD_QUERY.list(false)`; the client loads on demand so the shell does not carry it.
+                      [[["whiteboards", "active"], () => import("./api-whiteboards").then((module) => module.whiteboardsApi.list())]]
                   : href === "/metrics"
                     ? [[["metrics", "all", 14], () => api.metrics("all", 14)]]
                     : href === "/meetings"

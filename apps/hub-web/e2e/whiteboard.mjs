@@ -123,6 +123,27 @@ export async function saved(page) {
   await page.waitForFunction(() => document.querySelector(".wb-save")?.getAttribute("data-state") === "saved", null, { timeout: 30_000 });
 }
 
+/** Excalidraw's footer and the Hub's Ask button must not overlap (the button keeps above the footer). */
+export async function launcherClear(page) {
+  return page.evaluate(() => {
+    const button = document.querySelector(".ask-launcher:not([hidden])")?.getBoundingClientRect();
+    if (!button || !button.width) return true;
+    const parts = [...document.querySelectorAll(".App-bottom-bar .App-toolbar, .layer-ui__wrapper__footer-left, .layer-ui__wrapper__footer-right, .help-icon")];
+    return parts.every((part) => {
+      const box = part.getBoundingClientRect();
+      if (!box.width || !box.height) return true;
+      return box.right <= button.left || box.left >= button.right || box.bottom <= button.top || box.top >= button.bottom;
+    });
+  });
+}
+
+const BASE = { angle: 0, strokeColor: "#1e1e1e", backgroundColor: "transparent", fillStyle: "solid", strokeWidth: 2, strokeStyle: "solid", roughness: 1, opacity: 100, groupIds: [], frameId: null, roundness: null, isDeleted: false, link: null, locked: false, updated: 1 };
+export const rectangle = (id, index, x, y, version = 1, extra = {}) => ({ ...BASE, id, type: "rectangle", index, x, y, width: 200, height: 100, seed: 1, version, versionNonce: version * 7, boundElements: null, ...extra });
+export const label = (id, index, containerId, text, x, y, version = 1) => ({
+  ...BASE, id, type: "text", index, x, y, width: 80, height: 25, seed: 2, version, versionNonce: version * 11, boundElements: null,
+  text, originalText: text, fontSize: 20, fontFamily: 5, textAlign: "center", verticalAlign: "middle", containerId, autoResize: true, lineHeight: 1.25,
+});
+
 async function drawBoard(page, variant) {
   const box = await stage(page);
   await page.keyboard.press("r");
@@ -197,6 +218,62 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     assert.equal(await page.evaluate(() => localStorage.getItem("ensemble.whiteboard.pen")), "1", "this device remembers the pen");
     await context.close();
 
+    // Another tab's changes arrive as given: a label changed alone stays bound to its box, and shapes moved
+    // elsewhere are not written back by this tab.
+    const two = (await mira.call("/api/whiteboards", { method: "POST", body: JSON.stringify({ title: "Two tabs" }) })).whiteboard;
+    const elementsUrl = `/api/drawings/whiteboard/${two.id}/pages/${two.pageId}/elements`;
+    const write = (elements) => mira.call(elementsUrl, { method: "POST", body: JSON.stringify({ clientId: "other-tab", elements }) });
+    await write([rectangle("box", "a0", 100, 100, 1, { boundElements: [{ id: "lab", type: "text" }] }), label("lab", "a1", "box", "Before", 160, 137), rectangle("b1", "a2", 400, 100), rectangle("b2", "a3", 400, 300)]);
+    const { context: tabContext } = await contextFor(browser, mira);
+    const tab = await tabContext.newPage();
+    await openBoard(tab, two.id);
+    const posts = [];
+    tab.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith("/elements")) posts.push(request.url());
+    });
+    await write([label("lab", "a1", "box", "After", 160, 137, 2)]);
+    // Two shapes moved elsewhere, in a batch whose order is not their z-order.
+    await write([rectangle("b2", "a3", 420, 320, 2), rectangle("b1", "a2", 420, 120, 2)]);
+    await tab.waitForTimeout(3_000);
+    assert.deepEqual(posts, [], "nothing that arrived is written back");
+    const stored = await mira.call(`/api/drawings/whiteboard/${two.id}/pages/${two.pageId}`);
+    assert.deepEqual(stored.elements.map((element) => [element.id, element.version, element.index]), [["box", 1, "a0"], ["lab", 2, "a1"], ["b1", 2, "a2"], ["b2", 2, "a3"]]);
+    // This tab writes the label and its box (everything nudged): the binding it received is the one it saves.
+    const area = await stage(tab);
+    await tab.keyboard.press("v");
+    await tab.mouse.click(area.x + 24, area.y + area.height * 0.55);
+    await tab.keyboard.press("Control+a");
+    await tab.keyboard.press("ArrowRight");
+    await saved(tab);
+    await tab.waitForTimeout(1_500);
+    const moved = await mira.call(`/api/drawings/whiteboard/${two.id}/pages/${two.pageId}`);
+    const at = (id, rows) => rows.find((element) => element.id === id);
+    assert.equal(at("lab", moved.elements).text, "After");
+    assert.equal(at("lab", moved.elements).containerId, "box", "the label it got alone is still bound to its box");
+    assert.ok(at("box", moved.elements).boundElements?.some((bound) => bound.id === "lab"), "and the box still holds it");
+    assert.ok(at("box", moved.elements).version > 1, "this tab did write them");
+
+    // Leaving within the settle wait keeps the last change: in the Hub, and when the tab closes.
+    await tab.keyboard.press("t");
+    await tab.mouse.click(area.x + area.width * 0.3, area.y + area.height * 0.8);
+    await tab.keyboard.type("Left in a hurry");
+    await tab.keyboard.press("Escape");
+    await tab.locator("a[href='/whiteboard']").first().click();
+    await tab.waitForURL(/\/whiteboard$/);
+    await tab.waitForTimeout(2_000);
+    const afterLeave = await mira.call(`/api/drawings/whiteboard/${two.id}/pages/${two.pageId}`);
+    assert.ok(afterLeave.elements.some((element) => element.type === "text" && element.text === "Left in a hurry"), "a label typed just before leaving is saved");
+    await openBoard(tab, two.id);
+    await tab.keyboard.press("t");
+    await tab.mouse.click(area.x + area.width * 0.6, area.y + area.height * 0.85);
+    await tab.keyboard.type("Closed in a hurry");
+    await tab.keyboard.press("Escape");
+    await tab.close({ runBeforeUnload: true });
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    const afterClose = await mira.call(`/api/drawings/whiteboard/${two.id}/pages/${two.pageId}`);
+    assert.ok(afterClose.elements.some((element) => element.type === "text" && element.text === "Closed in a hurry"), "a label typed just before the tab closes is saved");
+    await tabContext.close();
+
     for (const theme of ["light", "dark"]) {
       for (const [device, viewport, touch, scale] of [["desktop", { width: 1440, height: 900 }, false, 1], ["ipad", { width: 820, height: 1180 }, true, 2], ["ipad-landscape", { width: 1180, height: 820 }, true, 2], ["phone", { width: 390, height: 844 }, true, 3]]) {
         const { context: shotContext } = await contextFor(browser, mira, { theme, viewport, touch, scale });
@@ -211,6 +288,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         await shot.screenshot({ path: join(SHOTS, `list-${device}-${theme}.png`) });
         await openBoard(shot, boards[0].id);
         await shot.waitForTimeout(800);
+        assert.ok(await launcherClear(shot), `${device} ${theme}: the Ask button keeps clear of Excalidraw's footer`);
         await shot.screenshot({ path: join(SHOTS, `editor-${device}-${theme}.png`) });
         await shotContext.close();
       }
