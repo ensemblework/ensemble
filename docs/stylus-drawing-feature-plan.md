@@ -1,6 +1,6 @@
 # Stylus-first drawing
 
-Status: plan for review. Nothing in this document is built. It says where the feature sits in this repository, what each surface must do, what `@excalidraw/excalidraw` already provides, and what Ensemble has to build around it.
+Status: plan for review. Nothing in this document is built. The build follows [stylus-drawing-build.md](stylus-drawing-build.md), which changes several surfaces below (ink inside pages and the `/diagrams` canvas, a Whiteboard tab, annotation over the existing viewers) and wins where the two differ. It says where the feature sits in this repository, what each surface must do, what `@excalidraw/excalidraw` already provides, and what Ensemble has to build around it.
 
 The client is the Ensemble Hub (`@ensemble/hub-web`, `apps/hub-web`) at [https://app.ensemblework.com](https://app.ensemblework.com). The Ensemble Node website (`https://node.ensemblework.com`, the separate `ensemblework/ensemble-node` repository) is framed in the Hub at `/nodes` by `apps/hub-web/components/nodes/node-frame-host.tsx`. This plan does not add the canvas to that site. There is no `apps/node-web` package and no `@ensemble-node/web` package here. What Node and the phone app (`ensemblework/ensemble-app`) need is in [Other repositories](#other-repositories-ensemble-node-and-ensemble-app).
 
