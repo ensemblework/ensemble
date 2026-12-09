@@ -15,11 +15,21 @@ Ensemble's own fields live in `customData.ensemble` (`EnsembleData`). Every fiel
 
 | Field | Meaning |
 | --- | --- |
-| `anchor` | `{ kind: "block", id }`: `x`, `y` are offsets from a page's top-level block. `{ kind: "node", id, w, h }`: offsets from a React Flow node, which was `w` × `h` when the ink was attached. Absent: free ink in the host's coordinates |
-| `at` | `{ x, y }`, the element's last absolute position, so ink whose anchor disappears stays where it was |
+| `anchor` | What the geometry is relative to (below). Absent: free ink in the host's coordinates |
+| `at` | `{ x, y }`, the last absolute position, written when ink is drawn or edited and never on layout. Exports, AI views, and Show use it |
+| `w` | For a block anchor: the column width when the ink was drawn |
 | `role` | `"highlighter"` |
 | `by` | `"agent"` for agent-made elements |
+| `change` | The agent change that made the element, so Undo of the change deletes it |
 | `attached` | `true` on whiteboard ink attached to one text element through a shared group |
+
+Anchors ([build decision D1](../../docs/stylus-drawing-build.md#anchors)):
+
+| Anchor | Geometry is relative to |
+| --- | --- |
+| `{ kind: "text", block, quote, prefix?, suffix?, start, end, lines, w, h }` | The top-left of the marked words' union box when drawn; `w`, `h` are that box's size and `lines` how many lines it spanned. `start` / `end` are character offsets in the block, `quote` with `prefix` / `suffix` finds the words again |
+| `{ kind: "block", id }` | The block's top-left; scales uniformly with the column (`w` above) |
+| `{ kind: "node", id, w, h }` | The diagram node's position; `w`, `h` are its size when attached, so resizing it scales the ink |
 
 ## Validation
 
@@ -32,7 +42,7 @@ Ensemble's own fields live in `customData.ensemble` (`EnsembleData`). Every fiel
 - Coordinates, sizes and points finite and within `COORD_LIMIT`; `angle` within `ANGLE_LIMIT`; colours are hex, a name, or an `rgb()`/`hsl()` form.
 - At most `POINTS_MAX` (10,000) points per freedraw, line or arrow; `pressures` absent, empty, or one value from 0 to 1 per point.
 - At most `TEXT_MAX` (20,000) characters of `text` and `originalText`.
-- `customData` holds only `ensemble` with the fields above, at most 4 KB.
+- `customData` holds only `ensemble` with the fields above, at most 4 KB; a text anchor's `quote` is at most 2,000 characters and `prefix` / `suffix` 200.
 - `link` is `https:`, `http:`, `mailto:` or a Hub path (`/…`, not `//…`), with no control characters or surrounding spaces (`isSafeLink`).
 - At most `ELEMENT_MAX_BYTES` of JSON per element.
 
@@ -40,7 +50,7 @@ Ensemble's own fields live in `customData.ensemble` (`EnsembleData`). Every fiel
 
 `sanitizeForSave(element)` is what a client runs before an element enters the outbox: it keeps only the stored fields and the known `customData.ensemble` fields, then validates. A refusal there means the element can never be saved.
 
-Checks that need the store are the server's: the page budget (`PAGE_ELEMENT_LIMIT` live elements, refusing new elements only), and image `fileId`s.
+Checks that need the store are the server's: the page budget (`INK_PAGE_LIMIT`, twice `INK_PAGE_BUDGET`, live elements; new elements are refused past it, edits and erasing still go through), and image `fileId`s.
 
 ## Merge and order
 
@@ -51,9 +61,9 @@ Checks that need the store are the server's: the page budget (`PAGE_ELEMENT_LIMI
 
 ## Anchors
 
-- `placeElement(element, frameFor)` gives where to draw an element in host coordinates and the scale for its points: block ink is offset from its block, node ink is offset and scaled by the node's size now over its size when attached, and ink whose anchor `frameFor` cannot find is drawn at `at`.
-- `anchorElement(element, anchor, frame, absolute)` and `freeElement(element, absolute?)` convert between free and anchored ink. Neither bumps the version; use `touch`.
-- `blockAnchorFor(box, blocks)`: the block a page stroke anchors to (most vertical overlap, else the nearest block at that height, ink below the last block to the last block). `nodeAnchorFor(box, nodes)`: the smallest node that holds the whole stroke, or null for free ink. `elementBox(element)` is the box of a stroke's points or a shape.
+- `placeElement(element, frameFor)` gives where to draw an element and the scale for its points, with `state` `free`, `anchored`, or `lost`. `frameFor` returns where the anchor is now (a block's top-left and the column width, a node's box, or the box the host found the marked words in), or nothing when it is gone. Block ink scales with the column, node ink with the node, and a text mark stretches to the words' box (a host that wants a circle to keep its proportions uses the smaller scale). Lost ink keeps its anchor and is hidden by the host; its placement is its last position (`at`) for exports and Show.
+- `anchorElement(element, anchor, frame, absolute)` and `freeElement(element, absolute?)` convert between free and anchored ink (`freeElement` is Show on a lost mark). Neither bumps the version; use `touch`.
+- `blockAnchorFor(box, blocks)`: the block that ink which is not a text mark anchors to (most vertical overlap, else the nearest block at that height, ink below the last block to the last block). `nodeAnchorFor(box, nodes)`: the smallest node that holds the whole stroke, or null for free ink. `elementBox(element)` is the box of a stroke's points or a shape. `anchorBlock` and `anchorIds` name the block or node an element depends on, for the server's lost-ink sweep.
 
 ## Making elements
 

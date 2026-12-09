@@ -1,47 +1,62 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { anchorElement, anchorOf, blockAnchorFor, elementBox, freeElement, nodeAnchorFor, placeElement } from "./anchor.js";
+import { anchorBlock, anchorElement, anchorIds, anchorOf, blockAnchorFor, elementBox, freeElement, nodeAnchorFor, placeElement } from "./anchor.js";
 import { freedraw, rectangle } from "./fixtures.js";
 import type { Anchor } from "./types.js";
 import { validateElement } from "./validate.js";
 
-const frames = (map: Record<string, { x: number; y: number; w?: number; h?: number }>) => (anchor: Anchor) => map[anchor.id] ?? null;
+const frames = (map: Record<string, { x: number; y: number; w?: number; h?: number }>) => (anchor: Anchor) => map[anchor.kind === "text" ? anchor.block : anchor.id] ?? null;
+
+const words = { kind: "text", block: "b1", quote: "revenue", prefix: "Q3 ", suffix: " grew", start: 3, end: 10, lines: 1, w: 70, h: 20 } as const;
 
 describe("placeElement", () => {
   it("leaves free ink where it is", () => {
-    assert.deepEqual(placeElement(freedraw(), frames({})), { x: 100, y: 200, scaleX: 1, scaleY: 1, anchored: false });
+    assert.deepEqual(placeElement(freedraw(), frames({})), { x: 100, y: 200, scaleX: 1, scaleY: 1, state: "free" });
   });
 
   it("offsets block ink from its block, so text added above moves it without a rewrite", () => {
-    const ink = freedraw("i", { x: 12, y: 4, customData: { ensemble: { anchor: { kind: "block", id: "b1" }, at: { x: 52, y: 304 } } } });
-    assert.deepEqual(placeElement(ink, frames({ b1: { x: 40, y: 300 } })), { x: 52, y: 304, scaleX: 1, scaleY: 1, anchored: true });
-    assert.deepEqual(placeElement(ink, frames({ b1: { x: 40, y: 420 } })), { x: 52, y: 424, scaleX: 1, scaleY: 1, anchored: true });
+    const ink = freedraw("i", { x: 12, y: 4, customData: { ensemble: { anchor: { kind: "block", id: "b1" }, w: 700, at: { x: 52, y: 304 } } } });
+    assert.deepEqual(placeElement(ink, frames({ b1: { x: 40, y: 300, w: 700 } })), { x: 52, y: 304, scaleX: 1, scaleY: 1, state: "anchored" });
+    assert.deepEqual(placeElement(ink, frames({ b1: { x: 40, y: 420, w: 700 } })), { x: 52, y: 424, scaleX: 1, scaleY: 1, state: "anchored" });
+  });
+
+  it("scales block ink uniformly with the column width", () => {
+    const ink = freedraw("i", { x: 100, y: 40, customData: { ensemble: { anchor: { kind: "block", id: "b1" }, w: 800 } } });
+    assert.deepEqual(placeElement(ink, frames({ b1: { x: 0, y: 1000, w: 400 } })), { x: 50, y: 1020, scaleX: 0.5, scaleY: 0.5, state: "anchored" });
+    const unknownWidth = freedraw("j", { x: 100, y: 40, customData: { ensemble: { anchor: { kind: "block", id: "b1" } } } });
+    assert.equal(placeElement(unknownWidth, frames({ b1: { x: 0, y: 0, w: 400 } })).scaleX, 1);
   });
 
   it("moves and scales node ink with its node", () => {
     const ink = freedraw("i", { x: 10, y: 5, customData: { ensemble: { anchor: { kind: "node", id: "n1", w: 100, h: 50 } } } });
-    assert.deepEqual(placeElement(ink, frames({ n1: { x: 0, y: 0, w: 100, h: 50 } })), { x: 10, y: 5, scaleX: 1, scaleY: 1, anchored: true });
-    assert.deepEqual(placeElement(ink, frames({ n1: { x: 300, y: 100, w: 200, h: 25 } })), { x: 320, y: 102.5, scaleX: 2, scaleY: 0.5, anchored: true });
+    assert.deepEqual(placeElement(ink, frames({ n1: { x: 0, y: 0, w: 100, h: 50 } })), { x: 10, y: 5, scaleX: 1, scaleY: 1, state: "anchored" });
+    assert.deepEqual(placeElement(ink, frames({ n1: { x: 300, y: 100, w: 200, h: 25 } })), { x: 320, y: 102.5, scaleX: 2, scaleY: 0.5, state: "anchored" });
   });
 
-  it("draws ink whose anchor is gone at its last position", () => {
+  it("fits a text mark to the box the words are in now", () => {
+    const mark = freedraw("m", { x: -4, y: -3, customData: { ensemble: { anchor: words, role: "highlighter" } } });
+    assert.deepEqual(placeElement(mark, frames({ b1: { x: 200, y: 80, w: 140, h: 20 } })), { x: 192, y: 77, scaleX: 2, scaleY: 1, state: "anchored" });
+  });
+
+  it("reports ink whose anchor is gone as lost, at its last position, without moving it", () => {
     const withAt = freedraw("i", { x: 12, y: 4, customData: { ensemble: { anchor: { kind: "block", id: "gone" }, at: { x: 52, y: 304 } } } });
-    assert.deepEqual(placeElement(withAt, frames({})), { x: 52, y: 304, scaleX: 1, scaleY: 1, anchored: false });
+    assert.deepEqual(placeElement(withAt, frames({})), { x: 52, y: 304, scaleX: 1, scaleY: 1, state: "lost" });
     const withoutAt = freedraw("i", { x: 12, y: 4, customData: { ensemble: { anchor: { kind: "block", id: "gone" } } } });
-    assert.deepEqual(placeElement(withoutAt, frames({})), { x: 12, y: 4, scaleX: 1, scaleY: 1, anchored: false });
+    assert.deepEqual(placeElement(withoutAt, frames({})), { x: 12, y: 4, scaleX: 1, scaleY: 1, state: "lost" });
+    assert.equal(anchorOf(withAt)?.kind, "block", "a lost element keeps its anchor, so its block coming back restores it");
   });
 });
 
 describe("anchorElement and freeElement", () => {
   it("round-trips: anchored ink is placed where it was drawn", () => {
     const drawn = freedraw("i", { x: 250, y: 610, customData: { ensemble: { role: "highlighter" } } });
-    const anchored = anchorElement(drawn, { kind: "block", id: "b9" }, { x: 40, y: 600 }, { x: 250, y: 610 });
+    const anchored = anchorElement(drawn, { kind: "block", id: "b9" }, { x: 40, y: 600, w: 680 }, { x: 250, y: 610 });
     assert.equal(anchored.x, 210);
     assert.equal(anchored.y, 10);
     assert.deepEqual(anchorOf(anchored), { kind: "block", id: "b9" });
-    assert.deepEqual(anchored.customData?.ensemble, { role: "highlighter", anchor: { kind: "block", id: "b9" }, at: { x: 250, y: 610 } });
-    assert.deepEqual(placeElement(anchored, frames({ b9: { x: 40, y: 600 } })), { x: 250, y: 610, scaleX: 1, scaleY: 1, anchored: true });
+    assert.deepEqual(anchored.customData?.ensemble, { role: "highlighter", w: 680, anchor: { kind: "block", id: "b9" }, at: { x: 250, y: 610 } });
+    assert.deepEqual(placeElement(anchored, frames({ b9: { x: 40, y: 600, w: 680 } })), { x: 250, y: 610, scaleX: 1, scaleY: 1, state: "anchored" });
     assert.ok(validateElement(anchored).ok);
     assert.equal(drawn.x, 250, "the input is not changed");
   });
@@ -49,10 +64,18 @@ describe("anchorElement and freeElement", () => {
   it("records a node's size when ink is attached", () => {
     const anchored = anchorElement(freedraw("i"), { kind: "node", id: "n1", w: 1, h: 1 }, { x: 0, y: 0, w: 160, h: 80 }, { x: 20, y: 30 });
     assert.deepEqual(anchorOf(anchored), { kind: "node", id: "n1", w: 160, h: 80 });
+    assert.equal(anchored.customData?.ensemble?.w, undefined);
+  });
+
+  it("keeps a text anchor as measured", () => {
+    const anchored = anchorElement(freedraw("i"), words, { x: 200, y: 80, w: 70, h: 20 }, { x: 196, y: 77 });
+    assert.deepEqual(anchorOf(anchored), words);
+    assert.deepEqual([anchored.x, anchored.y], [-4, -3]);
+    assert.ok(validateElement(anchored).ok);
   });
 
   it("frees ink at its last position and keeps its other fields", () => {
-    const anchored = freedraw("i", { x: 3, y: 4, customData: { ensemble: { anchor: { kind: "block", id: "b" }, at: { x: 70, y: 80 }, role: "highlighter" } } });
+    const anchored = freedraw("i", { x: 3, y: 4, customData: { ensemble: { anchor: { kind: "block", id: "b" }, w: 700, at: { x: 70, y: 80 }, role: "highlighter" } } });
     const freed = freeElement(anchored);
     assert.equal(freed.x, 70);
     assert.equal(freed.y, 80);
@@ -60,6 +83,14 @@ describe("anchorElement and freeElement", () => {
     const plain = freeElement(freedraw("p", { customData: { ensemble: { anchor: { kind: "block", id: "b" } } } }), { x: 1, y: 2 });
     assert.equal("customData" in plain, false);
     assert.deepEqual([plain.x, plain.y], [1, 2]);
+  });
+
+  it("names the block or node an element depends on", () => {
+    assert.deepEqual(anchorIds(freedraw("a", { customData: { ensemble: { anchor: words } } })), { block: "b1" });
+    assert.deepEqual(anchorIds(freedraw("b", { customData: { ensemble: { anchor: { kind: "block", id: "b2" } } } })), { block: "b2" });
+    assert.deepEqual(anchorIds(freedraw("c", { customData: { ensemble: { anchor: { kind: "node", id: "n", w: 1, h: 1 } } } })), { node: "n" });
+    assert.deepEqual(anchorIds(freedraw("d")), {});
+    assert.equal(anchorBlock({ kind: "node", id: "n", w: 1, h: 1 }), null);
   });
 });
 

@@ -26,13 +26,37 @@ export type Arrowhead =
 /** `[x, y]`, relative to the element's `x`, `y`. */
 export type Point = readonly [number, number];
 
-/** A top-level block of a page (TipTap `blockId`). Element `x`, `y` are offsets from its top-left corner. */
+/**
+ * A mark on typed words in a page: a circle, box, underline, strike-through or highlight. Geometry is
+ * relative to the top-left of the union box of the marked words' line boxes when drawn; `w`, `h` are that
+ * box's size and `lines` how many lines it spanned. `start` / `end` are character offsets in the block (a
+ * hint); `quote` with `prefix` / `suffix` finds the words again when the offsets no longer match (the
+ * W3C Web Annotation text-quote method).
+ */
+export interface TextAnchor {
+  kind: "text";
+  block: string;
+  quote: string;
+  prefix?: string;
+  suffix?: string;
+  start: number;
+  end: number;
+  lines: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Other ink in a page (handwriting in a writing space, margin notes, drawings beside a paragraph): an
+ * offset from the block's top-left. `customData.ensemble.w` is the column width when it was drawn, and the
+ * ink scales uniformly with the column.
+ */
 export interface BlockAnchor {
   kind: "block";
   id: string;
 }
 
-/** A React Flow node. Element `x`, `y` are offsets from the node's position; `w`, `h` are its size when the ink was attached. */
+/** Ink inside a diagram block: an offset from the node's position; `w`, `h` are its size when attached. */
 export interface NodeAnchor {
   kind: "node";
   id: string;
@@ -40,16 +64,23 @@ export interface NodeAnchor {
   h: number;
 }
 
-export type Anchor = BlockAnchor | NodeAnchor;
+export type Anchor = TextAnchor | BlockAnchor | NodeAnchor;
 
 /** Ensemble's own fields, kept in `customData.ensemble`. Every field is optional. */
 export interface EnsembleData {
-  /** What the element's `x`, `y` are relative to. Absent: free ink in the host's coordinates. */
+  /** What the element's geometry is relative to. Absent: free ink in the host's coordinates. */
   anchor?: Anchor;
-  /** The element's last absolute position, so ink whose anchor disappears stays where it was. */
+  /**
+   * The last absolute position, written when ink is drawn or edited and never on layout. Exports, AI views,
+   * and Show (turning lost ink into free ink) use it.
+   */
   at?: { x: number; y: number };
+  /** For a block anchor: the column width when the ink was drawn. */
+  w?: number;
   role?: "highlighter";
   by?: "agent";
+  /** The agent change that made the element: Undo of the change deletes the elements carrying its id. */
+  change?: string;
   /** Whiteboard text-ink attachment: the stroke shares an innermost group with exactly one text element. */
   attached?: true;
 }

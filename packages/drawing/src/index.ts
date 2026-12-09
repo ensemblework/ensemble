@@ -16,7 +16,9 @@ export {
   type ValidationResult,
 } from "./validate.js";
 export {
+  anchorBlock,
   anchorElement,
+  anchorIds,
   anchorOf,
   blockAnchorFor,
   elementBox,
@@ -27,6 +29,7 @@ export {
   type AnchorFrame,
   type Box,
   type Placement,
+  type PlacementState,
   type Rect,
 } from "./anchor.js";
 export { newFreedraw, randomId, randomInteger, touch, type BaseOptions } from "./factory.js";

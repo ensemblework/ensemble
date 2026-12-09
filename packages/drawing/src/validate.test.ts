@@ -152,6 +152,22 @@ describe("validateElement: customData", () => {
     refused(freedraw("i", { customData: "x" as never }), "custom_data");
   });
 
+  it("accepts text anchors, the column width and an agent change id", () => {
+    const text = { kind: "text", block: "blk_1", quote: "revenue", prefix: "Q3 ", suffix: " grew", start: 3, end: 10, lines: 1, w: 70, h: 20 };
+    accepted(freedraw("i", { customData: { ensemble: { anchor: text, at: { x: 1, y: 2 }, role: "highlighter" } } as never }));
+    accepted(freedraw("i", { customData: { ensemble: { anchor: { ...text, prefix: undefined, suffix: undefined } } } as never }));
+    accepted(freedraw("i", { customData: { ensemble: { anchor: { kind: "block", id: "b" }, w: 720, by: "agent", change: "chg_1" } } }));
+    refused(freedraw("i", { customData: { ensemble: { anchor: { ...text, quote: "x".repeat(2_001) } } } as never }), "custom_data");
+    refused(freedraw("i", { customData: { ensemble: { anchor: { ...text, prefix: "x".repeat(201) } } } as never }), "custom_data");
+    refused(freedraw("i", { customData: { ensemble: { anchor: { ...text, end: 2 } } } as never }), "bounds");
+    refused(freedraw("i", { customData: { ensemble: { anchor: { ...text, lines: 0 } } } as never }), "bounds");
+    refused(freedraw("i", { customData: { ensemble: { anchor: { ...text, h: 0 } } } as never }), "bounds");
+    refused(freedraw("i", { customData: { ensemble: { anchor: { ...text, block: "not an id" } } } as never }), "id");
+    refused(freedraw("i", { customData: { ensemble: { anchor: { ...text, color: "red" } } } as never }), "custom_data");
+    refused(freedraw("i", { customData: { ensemble: { w: 0 } } as never }), "bounds");
+    refused(freedraw("i", { customData: { ensemble: { change: "a b" } } as never }), "id");
+  });
+
   it("refuses bad anchors", () => {
     const anchored = (anchor: unknown) => freedraw("i", { customData: { ensemble: { anchor } } as never });
     refused(anchored({ kind: "file", id: "f" }), "custom_data");

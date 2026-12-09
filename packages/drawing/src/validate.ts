@@ -13,6 +13,8 @@ import {
   INDEX_MAX,
   LINK_MAX,
   POINTS_MAX,
+  QUOTE_CONTEXT_MAX,
+  QUOTE_MAX,
   TEXT_MAX,
   VERSION_MAX,
 } from "./limits.js";
@@ -143,7 +145,7 @@ export const ELEMENT_KEYS: Readonly<Record<ElementType, ReadonlySet<string>>> = 
   image: new Set([...BASE_KEYS, "fileId", "status", "scale", "crop"]),
 };
 
-const ENSEMBLE_KEYS = new Set(["anchor", "at", "role", "by", "attached"]);
+const ENSEMBLE_KEYS = new Set(["anchor", "at", "w", "role", "by", "change", "attached"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -261,8 +263,27 @@ export function isSafeLink(link: string): boolean {
   return scheme === "https" || scheme === "http" || scheme === "mailto";
 }
 
+const TEXT_ANCHOR_KEYS = new Set(["kind", "block", "quote", "prefix", "suffix", "start", "end", "lines", "w", "h"]);
+
+function quoteText(value: unknown, name: string, max: number): void {
+  if (typeof value !== "string" || value.length > max) fail("custom_data", `${name} must be text of at most ${max.toLocaleString("en-US")} characters.`);
+}
+
 function anchor(value: unknown): void {
   if (!isRecord(value)) fail("custom_data", "anchor must be an object.");
+  if (value.kind === "text") {
+    for (const key of Object.keys(value)) if (!TEXT_ANCHOR_KEYS.has(key)) fail("custom_data", `anchor.${key} is not a field drawings keep.`);
+    idString(value.block, "anchor.block");
+    quoteText(value.quote, "anchor.quote", QUOTE_MAX);
+    optional(value, "prefix", (prefix) => quoteText(prefix, "anchor.prefix", QUOTE_CONTEXT_MAX));
+    optional(value, "suffix", (suffix) => quoteText(suffix, "anchor.suffix", QUOTE_CONTEXT_MAX));
+    const start = integer(value.start, "anchor.start", 0, Number.MAX_SAFE_INTEGER);
+    integer(value.end, "anchor.end", start, Number.MAX_SAFE_INTEGER);
+    integer(value.lines, "anchor.lines", 1, 10_000);
+    positive(value.w, "anchor.w", COORD_LIMIT);
+    positive(value.h, "anchor.h", COORD_LIMIT);
+    return;
+  }
   if (value.kind === "block") {
     for (const key of Object.keys(value)) if (key !== "kind" && key !== "id") fail("custom_data", `anchor.${key} is not a field drawings keep.`);
     idString(value.id, "anchor.id");
@@ -277,7 +298,7 @@ function anchor(value: unknown): void {
     positive(value.h, "anchor.h", COORD_LIMIT);
     return;
   }
-  fail("custom_data", "anchor.kind must be block or node.");
+  fail("custom_data", "anchor.kind must be text, block or node.");
 }
 
 function customData(value: unknown): void {
@@ -294,6 +315,8 @@ function customData(value: unknown): void {
     finite(at.x, "at.x", -COORD_LIMIT, COORD_LIMIT);
     finite(at.y, "at.y", -COORD_LIMIT, COORD_LIMIT);
   });
+  optional(ensemble, "w", (width) => positive(width, "w", COORD_LIMIT));
+  optional(ensemble, "change", (change) => idString(change, "change"));
   optional(ensemble, "role", (role) => {
     if (role !== "highlighter") fail("custom_data", "role must be highlighter.");
   });

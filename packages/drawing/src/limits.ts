@@ -9,12 +9,12 @@ export const BATCH_MAX_BYTES = 2 * 1024 * 1024;
 export const ELEMENT_MAX_BYTES = 1024 * 1024;
 
 /**
- * Live elements a page is meant to hold before it says it is getting full. Provisional until the device
- * passes measure where an iPad stops keeping up.
+ * Live elements a page with ink is meant to hold: near it the page says it is getting heavy. Provisional
+ * until the ink layer's stroke budget is measured (session W2).
  */
-export const PAGE_ELEMENT_BUDGET = 5_000;
-/** Past this many live elements a page refuses new elements. Edits and deletes still go through. */
-export const PAGE_ELEMENT_LIMIT = 2 * PAGE_ELEMENT_BUDGET;
+export const INK_PAGE_BUDGET = 5_000;
+/** Past this many live elements a page refuses new elements. Edits and deletes, erasing included, still go through. */
+export const INK_PAGE_LIMIT = 2 * INK_PAGE_BUDGET;
 
 /** Points in one freedraw, line or arrow element. */
 export const POINTS_MAX = 10_000;
@@ -36,3 +36,6 @@ export const FIXED_SEGMENTS_MAX = 1_000;
 /** Characters of a fractional `index`. Keys grow by about one character per six inserts at one spot. */
 export const INDEX_MAX = 1_024;
 export const FRAME_NAME_MAX = 1_000;
+/** Characters of a text anchor's `quote`, and of its `prefix` and `suffix`. */
+export const QUOTE_MAX = 2_000;
+export const QUOTE_CONTEXT_MAX = 200;
