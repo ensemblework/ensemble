@@ -320,11 +320,11 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
           document: current.document as object,
         },
       });
-      // The diagram's ink comes along, anchored to the same node ids (docs/stylus-drawing-build.md).
-      await copyInk(tx, { space: request.userId, account: accountIdOf(request), from: { kind: "diagram", id: current.id }, to: { kind: "diagram", id: copy.id } });
-      return copy;
+      // The diagram's ink comes along, anchored to the same node ids (docs/stylus-drawing-build.md), unless the space's ink is full.
+      const ink = await copyInk(tx, { space: request.userId, account: accountIdOf(request), from: { kind: "diagram", id: current.id }, to: { kind: "diagram", id: copy.id } });
+      return { copy, ink };
     });
-    return reply.code(201).send({ diagram: present(created) });
+    return reply.code(201).send({ diagram: present(created.copy), ...(created.ink === "full" ? { inkLeftBehind: true } : {}) });
   });
 
   app.get("/api/diagrams/:id/freshness", async (request, reply) => {

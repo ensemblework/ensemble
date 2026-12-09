@@ -17,6 +17,7 @@ import {
   pageView,
   publishInkChange,
   readPage,
+  targetView,
   writeElements,
   type RouteKind,
 } from "../drawings/store.js";
@@ -67,14 +68,14 @@ export async function drawingRoutes(app: FastifyInstance): Promise<void> {
     app.get(base, async (request) => {
       const { target } = await open(request, kind);
       const document = await documentOf(db, request.userId, target);
-      return { document: document ? documentView(document, await documentPages(db, document.id), target) : null };
+      return { document: document ? documentView(document, await documentPages(db, document.id), target) : null, target: targetView(target) };
     });
 
     app.post(base, async (request, reply) => {
       const { target } = await open(request, kind);
       const body = openBody.parse(request.body ?? {});
       const { document, pages, created } = await documentForTarget(db, { space: request.userId, account: accountIdOf(request), target, pages: body.pages });
-      return reply.code(created ? 201 : 200).send({ document: documentView(document, pages, target) });
+      return reply.code(created ? 201 : 200).send({ document: documentView(document, pages, target), target: targetView(target) });
     });
 
     app.get(`${base}/pages/:pageId`, async (request) => {
@@ -114,7 +115,8 @@ export async function drawingRoutes(app: FastifyInstance): Promise<void> {
       });
       if (result.wrote) publishInkChange(request.userId, target, { documentId: document.id, pageId: page.id, seq: result.seq, clientId: body.clientId });
       // `wrote`: whether `seq` is this batch's own; when false it is just the page's current seq.
-      return { seq: result.seq, wrote: result.wrote, accepted: result.accepted, superseded: result.superseded, refused: result.refused };
+      // `kept`: the stored copy of each refused element the page already has, for the sender to put back.
+      return { seq: result.seq, wrote: result.wrote, accepted: result.accepted, superseded: result.superseded, refused: result.refused, kept: result.kept };
     });
   }
 }

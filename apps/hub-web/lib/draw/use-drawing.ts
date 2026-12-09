@@ -15,11 +15,15 @@ export type DrawingSyncOptions = {
   pageIndex?: number;
   /** A file's page sizes, sent when its drawing document is made on the first stroke. */
   pageSizes?: Array<{ width: number; height: number }>;
-  /** Elements from elsewhere: apply them to the canvas without an undo step. */
+  /**
+   * Replace the canvas's copies by id with these, as given, without an undo step: changes from elsewhere, the
+   * server's winning copies, a refused edit's stored copy (the edit is reverted, the mark stays), and this tab's
+   * elements after saving cleaned them. The store has already merged them.
+   */
   onRemote?: (elements: StoredElement[]) => void;
   /** The page was read again whole: replace what the canvas shows. */
   onReset?: (elements: StoredElement[]) => void;
-  /** Elements that can never be saved: take them off the canvas and say why. */
+  /** Elements that were never stored and can never be: take them off the canvas and say why. */
   onRefused?: (refusals: Refusal[]) => void;
   /** The input of the last stroke, sent with the next save. */
   lastInput?: () => "pen" | "pointer" | undefined;

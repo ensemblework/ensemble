@@ -5,7 +5,7 @@ import { MODULE_DENIED } from "@ensemble/shared-types/modules";
 import { ApiError } from "../api";
 import type { DrawApi, DrawingChangedNotice, DrawingDocument, DrawingPageRead, DrawingTarget, DrawingWrite } from "../api-draw";
 import { memoryOutbox, OUTBOX_MAX_AGE_MS, type Outbox } from "./outbox";
-import { DrawingSync, SAVE_LABELS, canvasKey, storedCanvasKey } from "./sync";
+import { DrawingSync, SAVE_LABELS, canvasKey, storedCanvasKeys } from "./sync";
 
 const TARGET: DrawingTarget = { kind: "page", id: "note-1" };
 const KEY = canvasKey(TARGET);
@@ -20,6 +20,10 @@ class FakeServer {
   fail: ApiError | null = null;
   /** Fails reads of the whole page only. */
   failPage: ApiError | null = null;
+  /** Ids the write refuses for size, answering the stored copy when there is one. */
+  refuse = new Set<string>();
+  /** The stored target behind TARGET: a task's page. */
+  info = { kind: "page" as const, id: TARGET.id, taskId: "task-1", title: "Notes" };
   swept = 0;
 
   doc(): DrawingDocument {
@@ -48,13 +52,13 @@ class FakeServer {
     return {
       document: async () => {
         guard();
-        return { document: this.made ? this.doc() : null };
+        return { document: this.made ? this.doc() : null, target: this.info };
       },
       open: async () => {
         guard();
         this.opens += 1;
         this.made = true;
-        return { document: this.doc() };
+        return { document: this.doc(), target: this.info };
       },
       page: async () => {
         guard();
@@ -72,11 +76,16 @@ class FakeServer {
         guard();
         this.writes.push({ clientId: body.clientId, ids: body.elements.map((element) => element.id), keepalive: Boolean(options.keepalive) });
         const batch = validateBatch(body.elements);
-        const result: DrawingWrite = { seq: this.seq, wrote: false, accepted: [], superseded: [], refused: batch.refused };
+        const result: DrawingWrite = { seq: this.seq, wrote: false, accepted: [], superseded: [], refused: batch.refused, kept: [] };
         const next = this.seq + 1;
         let wrote = false;
         for (const element of batch.elements) {
           const row = this.rows.get(element.id);
+          if (this.refuse.has(element.id)) {
+            result.refused.push({ id: element.id, code: "budget", reason: "This page holds as much ink as it can. Erase some to add more." });
+            if (row) result.kept.push(row.element);
+            continue;
+          }
           if (row && row.element.version === element.version && row.element.versionNonce === element.versionNonce) result.accepted.push(element.id);
           else if (wins(element, row?.element)) {
             this.rows.set(element.id, { element, seq: next });
@@ -513,11 +522,90 @@ describe("DrawingSync: review repros", () => {
     await settle();
     asTask.dispose();
     server.fail = null;
-    assert.equal(storedCanvasKey({ id: "doc-1", kind: "page", targetId: TARGET.id }), KEY, "the stored key is the page's");
+    assert.deepEqual(storedCanvasKeys({ kind: "page", id: TARGET.id, taskId: "task-1" }), [KEY, "task:task-1:0"], "the stored key is the page's, then its task's");
     const clock = manualTimers();
     const asPage = new DrawingSync({ target: TARGET, scope: "acct:space", api: server.api(), outbox, timers: clock.timers });
     await asPage.load();
     await clock.runAll();
     assert.deepEqual(server.writes.map((write) => write.ids), [["offline"]]);
+  });
+});
+
+describe("DrawingSync: refused and cleaned elements", () => {
+  it("puts a refused edit of a stored mark back as the stored copy, never removing it", async () => {
+    const server = new FakeServer();
+    const { sync, clock, remote, refusals } = client(server);
+    await sync.load();
+    const mark = stroke("mark");
+    sync.update([mark]);
+    await clock.runAll();
+    server.refuse.add("mark");
+    const grown = touch(mark, { strokeWidth: 8 });
+    sync.update([grown]);
+    await clock.runAll();
+    assert.deepEqual(refusals, [], "a stored mark is not handed to onRefused");
+    assert.deepEqual(remote.at(-1)?.map((element) => [element.id, element.version]), [["mark", 1]], "the host gets the stored copy back");
+    const snapshot = sync.getSnapshot();
+    assert.deepEqual(snapshot.elements.map((element) => [element.id, element.version]), [["mark", 1]]);
+    assert.equal(snapshot.unsent, 0);
+    assert.equal(snapshot.refused.at(-1)?.code, "budget");
+    // A later edit from the stored copy goes through once there is room.
+    server.refuse.clear();
+    sync.update([touch(mark, { strokeWidth: 3 })]);
+    await clock.runAll();
+    assert.equal(server.rows.get("mark")?.element.version, 2);
+  });
+
+  it("removes a refused element that was never stored", async () => {
+    const server = new FakeServer();
+    const { sync, clock, refusals } = client(server);
+    await sync.load();
+    server.refuse.add("new");
+    sync.update([stroke("new")]);
+    await clock.runAll();
+    assert.deepEqual(refusals, ["new"]);
+    assert.deepEqual(sync.getSnapshot().elements, []);
+  });
+
+  it("puts back the known copy when an edit can never be saved", async () => {
+    const server = new FakeServer();
+    const { sync, clock, remote, refusals } = client(server);
+    await sync.load();
+    const mark = stroke("mark");
+    sync.update([mark]);
+    await clock.runAll();
+    sync.update([{ ...touch(mark), x: Number.NaN }]);
+    assert.deepEqual(refusals, []);
+    assert.deepEqual(remote.at(-1), [mark]);
+  });
+
+  it("hands the host the cleaned copy when saving dropped a link", async () => {
+    const server = new FakeServer();
+    const { sync, clock, remote } = client(server);
+    await sync.load();
+    sync.update([{ ...stroke("linked"), link: "about:blank" } as StoredElement]);
+    await clock.runAll();
+    assert.equal((remote.at(0)?.[0] as { link: string | null }).link, null);
+    assert.equal((server.rows.get("linked")?.element as { link: string | null }).link, null);
+  });
+
+  it("replays a task page's first strokes made offline from the page's own host", async () => {
+    const server = new FakeServer();
+    const outbox = memoryOutbox();
+    const asTask = new DrawingSync({ target: { kind: "task", id: "task-1" }, scope: "acct:space", api: server.api(), outbox, timers: manualTimers().timers });
+    // Offline from the start: the page cannot be read, the drawing does not exist yet, and the strokes wait under the task's key.
+    server.fail = new ApiError("Ensemble could not be reached.", 0);
+    await asTask.load();
+    asTask.update([stroke("early")]);
+    await settle();
+    asTask.dispose();
+    server.fail = null;
+    assert.equal((await outbox.list("acct:space", "task:task-1:0")).length, 1);
+    const clock = manualTimers();
+    const asPage = new DrawingSync({ target: TARGET, scope: "acct:space", api: server.api(), outbox, timers: clock.timers });
+    await asPage.load();
+    await clock.runAll();
+    assert.deepEqual(server.writes.map((write) => write.ids), [["early"]]);
+    assert.deepEqual(await outbox.list("acct:space", "task:task-1:0"), []);
   });
 });

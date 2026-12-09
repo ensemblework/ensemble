@@ -65,12 +65,13 @@ export async function pageVersionRoutes(app: FastifyInstance) {
       // The copy is on no board, so its labels join the Ensemble board's list in their colours.
       const labels = source.labels.length ? await carryLabels(new LabelBook(tx, request.userId), source.boardId ?? ENSEMBLE_KEY, ENSEMBLE_KEY, source.labels) : [];
       if (source.parentId || labels.length) await tx.taskPage.update({ where: { id: copied.id }, data: { ...(source.parentId ? { parentId: source.parentId } : {}), ...(labels.length ? { labels } : {}) } });
-      // The page's ink comes along (docs/stylus-drawing-build.md, "Access and lifecycle").
-      await copyInk(tx, { space: request.userId, account: accountIdOf(request), from: { kind: "page", id: source.id }, to: { kind: "page", id: copied.id } });
-      return copied;
+      // The page's ink comes along (docs/stylus-drawing-build.md, "Access and lifecycle"), unless the space's ink is full.
+      const ink = await copyInk(tx, { space: request.userId, account: accountIdOf(request), from: { kind: "page", id: source.id }, to: { kind: "page", id: copied.id } });
+      return { ...copied, ink };
     });
-    sseHub.publish(request.userId, { event: "page", data: { id: page.id, action: "create" } });
-    return reply.code(201).send({ page });
+    const { ink, ...copy } = page;
+    sseHub.publish(request.userId, { event: "page", data: { id: copy.id, action: "create" } });
+    return reply.code(201).send({ page: copy, ...(ink === "full" ? { inkLeftBehind: true } : {}) });
   });
   const profile = async (userId: string) => (await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { onboardingRole: true } })).onboardingRole ?? "general";
   app.get("/api/page-templates", async request => {
@@ -89,10 +90,11 @@ export async function pageVersionRoutes(app: FastifyInstance) {
       const { page } = await editablePage(tx, request.userId, { pageId: id }, true);
       if (!page || page.taskId) throw problem("Choose a standalone page to save as a template.", 400);
       const saved = await tx.pageTemplate.create({ data: { userId: request.userId, profile: key, title, content: await copyPageDocument(tx, request.userId, page.content ? PageDocument.parse(page.content) : null) as Prisma.InputJsonValue }, select: { id: true, title: true } });
-      await copyInk(tx, { space: request.userId, account: accountIdOf(request), from: { kind: "page", id: page.id }, to: { kind: "template", id: saved.id } });
-      return saved;
+      const ink = await copyInk(tx, { space: request.userId, account: accountIdOf(request), from: { kind: "page", id: page.id }, to: { kind: "template", id: saved.id } });
+      return { ...saved, ink };
     });
-    return reply.code(201).send({ template });
+    const { ink, ...saved } = template;
+    return reply.code(201).send({ template: saved, ...(ink === "full" ? { inkLeftBehind: true } : {}) });
   });
   app.post("/api/page-templates/:id/create", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
@@ -100,11 +102,12 @@ export async function pageVersionRoutes(app: FastifyInstance) {
     if (!template) throw problem("That template is not available for your profile in this space.", 404);
     const page = await prisma.$transaction(async (tx) => {
       const made = await createStandalonePage(tx, request.userId, { title: template.title, content: PageDocument.parse(template.content), sourceFileId: null });
-      await copyInk(tx, { space: request.userId, account: accountIdOf(request), from: { kind: "template", id: template.id }, to: { kind: "page", id: made.id } });
-      return made;
+      const ink = await copyInk(tx, { space: request.userId, account: accountIdOf(request), from: { kind: "template", id: template.id }, to: { kind: "page", id: made.id } });
+      return { ...made, ink };
     });
-    sseHub.publish(request.userId, { event: "page", data: { id: page.id, action: "create" } });
-    return reply.code(201).send({ page });
+    const { ink, ...made } = page;
+    sseHub.publish(request.userId, { event: "page", data: { id: made.id, action: "create" } });
+    return reply.code(201).send({ page: made, ...(ink === "full" ? { inkLeftBehind: true } : {}) });
   });
   app.delete("/api/page-templates/:id", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);

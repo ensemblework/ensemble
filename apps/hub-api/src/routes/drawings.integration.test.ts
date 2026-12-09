@@ -8,18 +8,18 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 import type { InjectOptions } from "fastify";
-import { INK_PAGE_LIMIT, VERSION_JUMP_MAX, newFreedraw, reconcile, toTombstone, touch, type StoredElement } from "@ensemble/drawing";
+import { INK_PAGE_LIMIT, VERSION_JUMP_MAX, keysBetween, newFreedraw, reconcile, toTombstone, touch, type StoredElement } from "@ensemble/drawing";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
 
 const h = await createHttpHarness();
 const { sseHub, delivers } = await import("../lib/sse.js");
-const { INK_PAGE_BYTES, INK_SPACE_BYTES, createWhiteboard, sweepLostInk, sweepTombstones } = await import("../drawings/store.js");
+const { INK_PAGE_BYTES, INK_SPACE_BYTES, createWhiteboard, forgetSpaceInkBytes, sweepLostInk, sweepTombstones } = await import("../drawings/store.js");
 const { exportAccountData, deleteAccountData } = await import("../lib/account-data.js");
 const { diagramTools } = await import("../assistant/tools/diagrams.js");
 after(() => h.close());
 
 type Doc = { id: string; kind: string; targetId: string | null; title: string; sourceChanged: boolean; pages: Array<{ id: string; seq: number; sourcePageIndex: number | null; pageWidth: number | null }> };
-type Write = { seq: number; wrote: boolean; accepted: string[]; superseded: StoredElement[]; refused: Array<{ id: string; code: string; reason: string }> };
+type Write = { seq: number; wrote: boolean; accepted: string[]; superseded: StoredElement[]; refused: Array<{ id: string; code: string; reason: string }>; kept: StoredElement[] };
 
 const stroke = (id: string, version = 1, nonce = 5, index = "a0", changes: Partial<ReturnType<typeof newFreedraw>> = {}) =>
   newFreedraw({ id, version, versionNonce: nonce, index, x: 10, y: 20, points: [[0, 0], [4, 6], [9, 2]], pressures: [0.3, 0.5, 0.4], ...changes });
@@ -85,7 +85,7 @@ test("drawings is a preview module: off without it, not switchable by its owner"
 test("each kind of target has one drawing document, found or made on first use", async () => {
   const mira = await person();
   const noteId = await note(mira);
-  assert.deepEqual((await mira.inject({ method: "GET", url: `/api/drawings/page/${noteId}` })).json(), { document: null });
+  assert.deepEqual((await mira.inject({ method: "GET", url: `/api/drawings/page/${noteId}` })).json(), { document: null, target: { kind: "page", id: noteId, taskId: null, title: "Notes" } });
   const [first, second] = await Promise.all([ink(mira, "page", noteId), ink(mira, "page", noteId)]);
   assert.equal(first.id, second.id, "two tabs drawing on one page at once get one document");
   assert.deepEqual([first.kind, first.targetId, first.title, first.pages.length], ["page", noteId, "Notes", 1]);
@@ -95,7 +95,7 @@ test("each kind of target has one drawing document, found or made on first use",
 
   // A task reaches its page's ink by the task's id; a task whose page was never written has nothing to draw on yet.
   const task = await h.prisma.task.create({ data: { userId: mira.id, title: "Ship it" } });
-  assert.deepEqual((await mira.inject({ method: "GET", url: `/api/drawings/task/${task.id}` })).json(), { document: null });
+  assert.deepEqual((await mira.inject({ method: "GET", url: `/api/drawings/task/${task.id}` })).json(), { document: null, target: { kind: "page", id: null, taskId: task.id, title: "Ship it" } });
   const early = await mira.inject({ method: "POST", url: `/api/drawings/task/${task.id}`, payload: {} });
   assert.equal(early.statusCode, 409);
   assert.equal(early.json().code, "no_page");
@@ -140,14 +140,14 @@ test("the element write merges per element, refuses what is unsafe, and only cou
   });
   try {
     const first = await write(mira, url, [stroke("s1"), stroke("s2", 1, 5, "a1")], "tab-a", { lastInput: "pen" });
-    assert.deepEqual(first, { seq: 1, wrote: true, accepted: ["s1", "s2"], superseded: [], refused: [] });
+    assert.deepEqual(first, { seq: 1, wrote: true, accepted: ["s1", "s2"], superseded: [], refused: [], kept: [] });
     assert.equal(frames.length, 1);
     assert.deepEqual(frames[0]!.data, { kind: "page", id: targetId, taskId: null, documentId: document.id, pageId, seq: 1, clientId: "tab-a" });
     assert.deepEqual(frames[0]!.about, { kind: "page", id: targetId });
     assert.equal(frames[0]!.ownerOnly, undefined);
 
     // The same request again: nothing new is written, no notice goes out.
-    assert.deepEqual(await write(mira, url, [stroke("s1")]), { seq: 1, wrote: false, accepted: ["s1"], superseded: [], refused: [] });
+    assert.deepEqual(await write(mira, url, [stroke("s1")]), { seq: 1, wrote: false, accepted: ["s1"], superseded: [], refused: [], kept: [] });
     assert.equal(frames.length, 1);
 
     // An older copy loses and gets the stored one back; a newer one wins; a version tie goes to the lower nonce.
@@ -590,13 +590,19 @@ test("a page and a space hold bounded bytes: growth past either is refused, shri
   const pageId = document.pages[0]!.id;
   const before = (await h.prisma.drawingPage.findUniqueOrThrow({ where: { id: pageId } })).approxBytes;
   await h.prisma.drawingPage.update({ where: { id: pageId }, data: { approxBytes: INK_PAGE_BYTES - 10 } });
-  const full = await write(mira, url, [stroke("s3", 1, 5, "a2"), touch(stroke("s1"), { points: [[0, 0]], pressures: [0.5] }), touch(stroke("s2", 1, 5, "a1"), { isDeleted: true })]);
-  assert.deepEqual(full.accepted.sort(), ["s1", "s2"]);
+  const full = await write(mira, url, [
+    stroke("s3", 1, 5, "a2"),
+    touch(stroke("s1"), { points: [[0, 0]], pressures: [0.5] }),
+    touch(stroke("s2", 1, 5, "a1"), { isDeleted: true }),
+    toTombstone(stroke("never-sent", 3, 5, "a4")),
+  ]);
+  assert.deepEqual(full.accepted.sort(), ["never-sent", "s1", "s2"], "erasing, a stroke drawn and erased before it was sent included, always goes through");
   assert.deepEqual(full.refused.map((row) => [row.id, row.code]), [["s3", "budget"]]);
   assert.ok(full.refused[0]!.reason.includes("page"));
   await h.prisma.drawingPage.update({ where: { id: pageId }, data: { approxBytes: before } });
   const other = await pageInk(mira);
   await h.prisma.drawingPage.update({ where: { id: other.document.pages[0]!.id }, data: { approxBytes: INK_SPACE_BYTES } });
+  forgetSpaceInkBytes();
   const space = await write(mira, url, [stroke("s4", 1, 5, "a3")]);
   assert.deepEqual(space.refused.map((row) => [row.id, row.code]), [["s4", "budget"]]);
   assert.ok(space.refused[0]!.reason.includes("space"));
@@ -653,4 +659,53 @@ test("the assistant's diagram edits mark ink on a removed block lost, in the sam
   assert.ok(row.anchorLostAt, "removing the block through the assistant marks its ink lost");
   await tool("hub_update_diagram").run(ctx, { diagramId: created.id, text: "node a \"A\"\nnode b \"B\"\n" });
   assert.equal((await h.prisma.drawingElement.findFirstOrThrow({ where: { pageId: document.pages[0]!.id, elementId: "ib" } })).anchorLostAt, null);
+});
+
+test("a refused edit of a stored mark answers its stored copy, so the sender puts it back", async () => {
+  const mira = await person();
+  const { url, document } = await pageInk(mira);
+  const mark = stroke("mark");
+  await write(mira, url, [mark]);
+  await h.prisma.drawingPage.update({ where: { id: document.pages[0]!.id }, data: { approxBytes: INK_PAGE_BYTES - 10 } });
+  const grown = touch(mark, { points: Array.from({ length: 50 }, (_, i) => [i, i] as const), pressures: [] });
+  const answer = await write(mira, url, [grown, stroke("fresh", 1, 5, "a1"), { ...touch(mark), type: "iframe" }]);
+  assert.deepEqual(answer.refused.map((row) => [row.id, row.code]), [["mark", "type"], ["mark", "budget"], ["fresh", "budget"]]);
+  assert.deepEqual(answer.kept.map((element) => [element.id, element.version]), [["mark", 1]], "only a mark the page has comes back");
+});
+
+test("copying ink stops at the space's total: the copy is made without its ink, and says so", async () => {
+  const mira = await person();
+  const page = (await mira.inject({ method: "POST", url: "/api/pages" })).json().page as { id: string };
+  const { url } = await pageInk(mira, "page", page.id);
+  await write(mira, url, [stroke("s1")]);
+  const other = await pageInk(mira);
+  await h.prisma.drawingPage.update({ where: { id: other.document.pages[0]!.id }, data: { approxBytes: INK_SPACE_BYTES } });
+  forgetSpaceInkBytes();
+  const copied = await mira.inject({ method: "POST", url: `/api/pages/${page.id}/duplicate` });
+  assert.equal(copied.statusCode, 201, copied.body);
+  assert.equal(copied.json().inkLeftBehind, true);
+  assert.deepEqual((await mira.inject({ method: "GET", url: `/api/drawings/page/${copied.json().page.id}` })).json().document, null);
+  await h.prisma.drawingPage.update({ where: { id: other.document.pages[0]!.id }, data: { approxBytes: 0 } });
+  forgetSpaceInkBytes();
+  const again = await mira.inject({ method: "POST", url: `/api/pages/${page.id}/duplicate` });
+  assert.equal(again.json().inkLeftBehind, undefined);
+});
+
+test("sizes are UTF-8 bytes, and a page's search text reads a bounded amount", async () => {
+  const mira = await person();
+  const board = await createWhiteboard(h.prisma, { space: mira.id, account: mira.id, title: "Wide" });
+  const { url, document } = await pageInk(mira, "whiteboard", board.document.id);
+  const words = "\u6587".repeat(10_000);
+  const result = await write(mira, url, [shaped("cjk", "text", { text: words, originalText: words, fontSize: 20, fontFamily: 5, textAlign: "left", verticalAlign: "top", containerId: null, autoResize: true, lineHeight: 1.25 })]);
+  assert.deepEqual(result.accepted, ["cjk"]);
+  const row = await h.prisma.drawingElement.findFirstOrThrow({ where: { pageId: document.pages[0]!.id, elementId: "cjk" } });
+  assert.ok(row.size > 60_000, `three bytes a character: ${row.size}`);
+  const keys = keysBetween("a1", null, 12);
+  const many = keys.map((key, i) => {
+    const text = `${String.fromCharCode(65 + i)}${"x".repeat(19_999)}`;
+    return shaped(`t${i}`, "text", { text, originalText: text, fontSize: 20, fontFamily: 5, textAlign: "left", verticalAlign: "top", containerId: null, autoResize: true, lineHeight: 1.25 }, key);
+  });
+  await write(mira, url, many);
+  const page = await h.prisma.drawingPage.findUniqueOrThrow({ where: { id: document.pages[0]!.id } });
+  assert.ok(page.searchText.length <= 100_000, `search text is capped: ${page.searchText.length}`);
 });
