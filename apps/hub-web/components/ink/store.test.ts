@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { type DrawingElement, type FreedrawElement, type InkAnchor, type InkElement, bump, createFreedraw, ensembleData, incomingWins, indexAbove } from "./element";
-import { toTombstone } from "@ensemble/drawing";
+import { sanitizeForSave, toTombstone, validateElement } from "@ensemble/drawing";
 import { fractionInside, framePoints, pointInPolygon } from "./geometry";
 import { MAX_POINTS, StrokeGesture } from "./gestures";
 import { type InkAnchorFrame, type InkChangeMeta, type InkFrameHost, type InkStrokeShape, InkStore } from "./store";
@@ -367,4 +367,35 @@ test("a held arrow key's nudges collect into one write", () => {
   assert.equal((store.element("p", a.id) as FreedrawElement).x, a.x + 3);
   store.undo();
   assert.equal((store.element("p", a.id) as FreedrawElement).x, a.x, "one undo step");
+});
+
+test("every element the layer writes passes the store's own validation", () => {
+  const out: Emitted[] = [];
+  const blocks = new Map([["b1", { x: 0, y: 0 }]]);
+  const store = new InkStore();
+  const page = host({
+    out,
+    anchorFor: ({ shape }) =>
+      shape === "line" ? { kind: "text", block: "b1", quote: "two words", prefix: "Some ", suffix: " here", start: 5, end: 14, lines: 1, w: 80, h: 20 } : { kind: "block", id: "b1" },
+    frameFor: (anchor) => (anchor.kind === "text" ? { x: 10, y: 0, w: 80, h: 20 } : blocks.has(anchor.kind === "block" ? anchor.id : "") ? { x: 0, y: 0, w: 600 } : null),
+  });
+  store.attach("p", page);
+  const pen = stroke([[0, 40], [30, 52], [60, 41]]);
+  const underline = stroke([[10, 24], [50, 25], [90, 24]]);
+  const marker = createFreedraw({ points: [{ x: 0, y: 10 }, { x: 80, y: 10 }], pressures: [0.5, 0.5], simulatePressure: false, strokeColor: "#ffd43b", strokeWidth: 2.5, opacity: 40, role: "highlighter", index: "a2" });
+  const dot = createFreedraw({ points: [{ x: 5, y: 5 }, { x: 5, y: 5 }], pressures: [0.4, 0], simulatePressure: false, strokeColor: "#1e1e1e", strokeWidth: 0.5, opacity: 100, index: "a3" });
+  const written = [pen, underline, marker, dot].map((element) => store.anchored(page, element, { x: element.x, y: element.y, scaleX: 1, scaleY: 1 }));
+  store.commit("p", written, { input: "pen" });
+  store.select("p", [written[0]!.id]);
+  store.nudgeSelection(3, 4);
+  store.recolourSelection("#e03131");
+  store.deleteSelection();
+  store.undo();
+  const all = out.flatMap((entry) => entry.changed);
+  assert.ok(all.length >= 7);
+  for (const element of all) {
+    const checked = validateElement(element);
+    assert.ok(checked.ok, checked.ok ? "" : `${element.id}: ${checked.code} ${checked.reason}`);
+    assert.ok(sanitizeForSave(element).ok);
+  }
 });
