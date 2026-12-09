@@ -22,6 +22,9 @@ import "@/components/motion/search-query.css";
 import "@/components/motion/morph.css";
 import "@/components/motion/board-drag/board-drag.css";
 import "@/components/motion/board-drag/board-drag.app.css";
+// The ink layer's styles load with the app: the page editor that hosts it comes in a chunk of its own, and a
+// stylesheet that arrives with such a chunk is dropped by the next hot update in development.
+import "@/components/ink/ink.css";
 import { Providers } from "./providers";
 
 const sans = Figtree({

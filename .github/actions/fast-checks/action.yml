@@ -131,7 +131,7 @@ runs:
         pnpm --filter @ensemble/drawing test
         pnpm --filter @ensemble/shared-types exec tsx --test src/page-blocks.test.ts
         pnpm --filter @ensemble/hub-api exec tsx --test --test-concurrency=1 src/routes/drawings.integration.test.ts src/pages/blocks.integration.test.ts src/pages/collab.test.ts
-        pnpm --filter @ensemble/hub-web exec node --import tsx --test lib/draw/sync.test.ts lib/draw/outbox.test.ts components/editor/block-ids.test.ts components/editor/writing-space.test.ts components/editor/schema-spec.test.ts
+        pnpm --filter @ensemble/hub-web exec node --import tsx --test lib/draw/sync.test.ts lib/draw/outbox.test.ts components/editor/block-ids.test.ts components/editor/writing-space.test.ts components/editor/page-ink/anchors.test.ts components/editor/schema-spec.test.ts
     - name: Skill catalog, skill shapes and library skills
       if: inputs.part == 'all' || inputs.part == 'rest'
       shell: bash

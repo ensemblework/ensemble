@@ -681,6 +681,16 @@ select:focus-visible {
 .ProseMirror > p[data-space] { aspect-ratio: 1 / var(--space); border-radius: 4px; }
 .ProseMirror[contenteditable="true"] > p[data-space]:hover,
 .ProseMirror > p[data-space].is-current-space { outline: 1px dashed var(--line-strong); outline-offset: 6px; }
+/* Ink on a page (components/editor/page-ink): room below the last block to write in, once a pen is seen or
+   Draw is on; a page without ink keeps its layout. The status line says when marks lost their place. */
+.block-editor-body[data-ink-room] { padding-bottom: 40vh; }
+/* The ink tool row over a page (components/ink/tool-row.tsx), sticky at the top: a row of its own once it shows,
+   across the page's side padding as the surface has it (page-ink.tsx), so eight 44 px tools fit a phone. */
+.ink-dock.page-ink-dock { height: 64px; width: calc(100% + 2 * var(--page-ink-gutter, 0px)); margin-inline: calc(-1 * var(--page-ink-gutter, 0px)); }
+/* Above the surface, which reaches 24 px over it so a mark can start on the first line, and above its ink. */
+.page-ink-status { position: relative; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 8px; font-size: 12.5px; color: var(--muted); }
+.page-ink-action { border-radius: 6px; padding: 1px 6px; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.page-ink-action:hover, .page-ink-action:focus-visible { background: var(--hover); }
 .block-editor-body { position: relative; }
 /* --controls-indent: a nested block's handle sits beside it (a list item's beside its bullet). */
 .block-controls { position: absolute; left: calc(-50px + var(--controls-indent, 0px)); display: flex; gap: 1px; padding-top: 3px; transition: left 120ms ease; }
@@ -1438,6 +1448,8 @@ a.record-card:hover {
 }
 .comment-margin {
   position: absolute;
+  /* Above the page's ink (components/ink/ink.css: frames at 3 and 4). */
+  z-index: 5;
   top: 0;
   right: -32px;
   width: 28px;

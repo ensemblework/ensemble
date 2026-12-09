@@ -1,0 +1,253 @@
+import type { Node as PMNode } from "@tiptap/pm/model";
+import type { EditorView } from "@tiptap/pm/view";
+import { QUOTE_CONTEXT_MAX, QUOTE_MAX, type AnchorFrame, type StrokeClass, type TextAnchor, type WordBox } from "@ensemble/drawing";
+import { BLOCK_ID_ATTR, isBlockId } from "@ensemble/shared-types/page-blocks";
+
+/**
+ * Where ink sits on a page (docs/stylus-drawing-build.md, D1 "Anchors"), measured from the editor's DOM.
+ * Coordinates are frame units: CSS pixels from the top-left of the editor body, where the page's ink frame
+ * is. Blocks are found by their `blockId` (`page-blocks.ts`), at the top of the page or, for a block that
+ * kept its id when it was wrapped in a list or a toggle, below it.
+ */
+
+export type Box = { x: number; y: number; w: number; h: number };
+export type PageBlock = {
+  id: string | null;
+  pos: number;
+  node: PMNode;
+  dom: HTMLElement;
+  /** Its index at the top of the page, or -1 below it. */
+  index: number;
+};
+export type PageWord = WordBox & { block: string; start: number; end: number };
+
+/** A top-level block's id, or `#<index>` for one of a page saved before ids (the ink host names it when a stroke needs it). */
+export const keyOf = (block: PageBlock) => block.id ?? `#${block.index}`;
+
+/** How much of a mark's words before and after it are kept to find them again. */
+const CONTEXT = Math.min(32, QUOTE_CONTEXT_MAX);
+
+/** The top-level blocks, then the blocks below the top that have an id, in document order. */
+export function pageBlocks(view: EditorView): PageBlock[] {
+  const blocks: PageBlock[] = [];
+  view.state.doc.forEach((node, pos, index) => {
+    const dom = view.nodeDOM(pos);
+    if (dom instanceof HTMLElement) blocks.push({ id: isBlockId(node.attrs[BLOCK_ID_ATTR]) ? (node.attrs[BLOCK_ID_ATTR] as string) : null, pos, node, dom, index });
+    node.descendants((child, offset) => {
+      const id = child.attrs[BLOCK_ID_ATTR];
+      if (!isBlockId(id)) return true;
+      const at = pos + 1 + offset;
+      const inner = view.nodeDOM(at);
+      if (inner instanceof HTMLElement) blocks.push({ id, pos: at, node: child, dom: inner, index: -1 });
+      return true;
+    });
+  });
+  return blocks;
+}
+
+/** The box of an element's client rects, relative to `origin`; null when it has no layout (a closed toggle's body). */
+export function boxOf(element: Element, origin: DOMRect): Box | null {
+  const rects = Array.from(element.getClientRects()).filter((rect) => rect.width > 0 || rect.height > 0);
+  if (!rects.length) return null;
+  const left = Math.min(...rects.map((rect) => rect.left));
+  const top = Math.min(...rects.map((rect) => rect.top));
+  const right = Math.max(...rects.map((rect) => rect.right));
+  const bottom = Math.max(...rects.map((rect) => rect.bottom));
+  return { x: left - origin.left, y: top - origin.top, w: right - left, h: bottom - top };
+}
+
+type TextRun = { node: Text; start: number };
+
+/**
+ * A block's text as it reads, and its text nodes with where each starts: the words of mentions count;
+ * widgets the editor draws (a code block's Copy button, a card) do not.
+ */
+export function blockText(block: Element): { text: string; runs: TextRun[] } {
+  const runs: TextRun[] = [];
+  let text = "";
+  const filter = block.ownerDocument.defaultView?.NodeFilter ?? NodeFilter;
+  const walker = block.ownerDocument.createTreeWalker(block, filter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      const shut = parent?.closest("[contenteditable='false']");
+      if (shut && shut !== block && !shut.closest(".mention") && block.contains(shut)) return filter.FILTER_REJECT;
+      return filter.FILTER_ACCEPT;
+    },
+  });
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    runs.push({ node, start: text.length });
+    text += node.data;
+  }
+  return { text, runs };
+}
+
+function rangeFor(block: Element, runs: TextRun[], start: number, end: number): Range | null {
+  const from = runs.find((run) => start >= run.start && start <= run.start + run.node.data.length);
+  const to = runs.find((run) => end >= run.start && end <= run.start + run.node.data.length);
+  if (!from || !to) return null;
+  const range = block.ownerDocument.createRange();
+  range.setStart(from.node, start - from.start);
+  range.setEnd(to.node, end - to.start);
+  return range;
+}
+
+/** A range's line boxes relative to `origin`, one per visual line, top to bottom. */
+export function lineBoxes(range: Range, origin: DOMRect): Box[] {
+  const lines: Array<{ minX: number; minY: number; maxX: number; maxY: number }> = [];
+  for (const rect of Array.from(range.getClientRects())) {
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    const middle = rect.top + rect.height / 2;
+    let line = lines.find((item) => Math.abs((item.minY + item.maxY) / 2 - middle) < rect.height / 2);
+    if (!line) {
+      line = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+      lines.push(line);
+    }
+    line.minX = Math.min(line.minX, rect.left);
+    line.minY = Math.min(line.minY, rect.top);
+    line.maxX = Math.max(line.maxX, rect.right);
+    line.maxY = Math.max(line.maxY, rect.bottom);
+  }
+  return lines.sort((a, b) => a.minY - b.minY).map((line) => ({ x: line.minX - origin.left, y: line.minY - origin.top, w: line.maxX - line.minX, h: line.maxY - line.minY }));
+}
+
+const WORD = /\S+/g;
+
+/**
+ * The words of the top-level blocks within `pad` of a stroke's box, each with its block, its place in the
+ * block's text, and its line (lines numbered across the blocks, for `classifyStroke`). Measuring only the
+ * blocks near the stroke keeps a long page cheap.
+ */
+export function wordsNear(blocks: readonly PageBlock[], origin: DOMRect, bounds: { minY: number; maxY: number }, pad = 48): PageWord[] {
+  const words: PageWord[] = [];
+  const lines: number[] = [];
+  for (const block of blocks) {
+    if (block.index < 0 || (!block.node.isTextblock && !block.node.textContent)) continue;
+    const box = boxOf(block.dom, origin);
+    if (!box || box.y > bounds.maxY + pad || box.y + box.h < bounds.minY - pad) continue;
+    const { text, runs } = blockText(block.dom);
+    for (const match of text.matchAll(WORD)) {
+      const start = match.index;
+      const range = rangeFor(block.dom, runs, start, start + match[0].length);
+      const first = range ? lineBoxes(range, origin)[0] : undefined;
+      if (!first) continue;
+      const centre = first.y + first.h / 2;
+      let line = lines.findIndex((at) => Math.abs(at - centre) < first.h / 2);
+      if (line < 0) line = lines.push(centre) - 1;
+      words.push({ ...first, line, block: keyOf(block), start, end: start + match[0].length });
+    }
+  }
+  return words;
+}
+
+/** A `text` anchor for the words a mark covers, in the block of its first word. */
+export function textAnchorFor(words: readonly PageWord[], verdict: Extract<StrokeClass, { kind: "mark" }>, blocks: readonly PageBlock[]): TextAnchor | null {
+  const first = words[verdict.words[0]!];
+  if (!first) return null;
+  const marked = verdict.words.map((index) => words[index]!).filter((word) => word.block === first.block);
+  const block = blocks.find((item) => keyOf(item) === first.block);
+  if (!block) return null;
+  const { text } = blockText(block.dom);
+  const start = Math.min(...marked.map((word) => word.start));
+  const end = Math.min(Math.max(...marked.map((word) => word.end)), start + QUOTE_MAX);
+  const minX = Math.min(...marked.map((word) => word.x));
+  const minY = Math.min(...marked.map((word) => word.y));
+  const maxX = Math.max(...marked.map((word) => word.x + word.w));
+  const maxY = Math.max(...marked.map((word) => word.y + word.h));
+  return {
+    kind: "text",
+    block: first.block,
+    quote: text.slice(start, end),
+    prefix: text.slice(Math.max(0, start - CONTEXT), start),
+    suffix: text.slice(end, end + CONTEXT),
+    start,
+    end,
+    lines: new Set(marked.map((word) => word.line)).size,
+    w: Math.max(1, maxX - minX),
+    h: Math.max(1, maxY - minY),
+  };
+}
+
+/**
+ * Where a mark's words start in a block's text: at their offsets when they are still there, else after their
+ * prefix, else before their suffix, else the occurrence nearest their old offset (the W3C text-quote method).
+ * -1 when the words are not in the text.
+ */
+export function findQuote(text: string, anchor: Pick<TextAnchor, "quote" | "prefix" | "suffix" | "start">): number {
+  const { quote } = anchor;
+  if (!quote) return -1;
+  if (text.slice(anchor.start, anchor.start + quote.length) === quote) return anchor.start;
+  if (anchor.prefix) {
+    const at = text.indexOf(anchor.prefix + quote);
+    if (at >= 0) return at + anchor.prefix.length;
+  }
+  if (anchor.suffix) {
+    const at = text.indexOf(quote + anchor.suffix);
+    if (at >= 0) return at;
+  }
+  let best = -1;
+  for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) {
+    if (best < 0 || Math.abs(at - anchor.start) < Math.abs(best - anchor.start)) best = at;
+  }
+  return best;
+}
+
+/** The top-level blocks to look in for a mark's words: its own block's top-level block, then the ones beside it. */
+export function searchOrder(blocks: readonly PageBlock[], anchor: TextAnchor, at: { y: number } | null, origin: DOMRect): PageBlock[] {
+  const tops = blocks.filter((block) => block.index >= 0);
+  const own = blocks.find((block) => block.id === anchor.block);
+  let index = -1;
+  if (own) {
+    // A block below the top searches within itself first, then its top-level block's neighbours.
+    const top = own.index >= 0 ? own : tops.find((block) => block.pos < own.pos && own.pos < block.pos + block.node.nodeSize);
+    index = top ? tops.indexOf(top) : -1;
+    const order = [own, ...(top && top !== own ? [top] : []), tops[index - 1], tops[index + 1]];
+    return order.filter((block): block is PageBlock => Boolean(block));
+  }
+  // The block is gone (two paragraphs joined, the second's id went): look where the mark last was.
+  if (!at) return [];
+  let nearest = -1;
+  let distance = Infinity;
+  tops.forEach((block, i) => {
+    const box = boxOf(block.dom, origin);
+    if (!box) return;
+    const gap = at.y < box.y ? box.y - at.y : at.y > box.y + box.h ? at.y - box.y - box.h : 0;
+    if (gap < distance) {
+      distance = gap;
+      nearest = i;
+    }
+  });
+  if (nearest < 0) return [];
+  return [tops[nearest], tops[nearest - 1], tops[nearest + 1]].filter((block): block is PageBlock => Boolean(block));
+}
+
+export type TextPlace = {
+  frame: AnchorFrame | "hidden" | null;
+  /** The words were found in another block than the anchor names (a split or a join): the mark moves there. */
+  moved?: { block: string; start: number; end: number };
+};
+
+/**
+ * The box a mark's words are in now: their union box when they span as many lines as when drawn, otherwise
+ * the first line's box (build doc D1). Words whose block is shut (a closed toggle) are hidden, not lost.
+ */
+export function textPlace(blocks: readonly PageBlock[], anchor: TextAnchor, at: { y: number } | null, origin: DOMRect): TextPlace {
+  let shut = false;
+  for (const block of searchOrder(blocks, anchor, at, origin)) {
+    const { text, runs } = blockText(block.dom);
+    const start = findQuote(text, anchor);
+    if (start < 0) continue;
+    const range = rangeFor(block.dom, runs, start, start + anchor.quote.length);
+    const lines = range ? lineBoxes(range, origin) : [];
+    if (!lines.length) {
+      shut = true;
+      continue;
+    }
+    const moved = block.id && block.id !== anchor.block ? { block: block.id, start, end: start + anchor.quote.length } : undefined;
+    if (lines.length !== anchor.lines) return { frame: lines[0]!, moved };
+    const left = Math.min(...lines.map((line) => line.x));
+    const right = Math.max(...lines.map((line) => line.x + line.w));
+    const last = lines[lines.length - 1]!;
+    return { frame: { x: left, y: lines[0]!.y, w: right - left, h: last.y + last.h - lines[0]!.y }, moved };
+  }
+  return { frame: shut ? "hidden" : null };
+}
