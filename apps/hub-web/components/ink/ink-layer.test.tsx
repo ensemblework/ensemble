@@ -296,3 +296,44 @@ test("a frameFor that throws hides its ink without listing it as lost", async ()
     console.error = quiet;
   }
 });
+
+test("over a light page in a dark app, width samples use the row's own foreground and black gets a ring", async () => {
+  const before = document.documentElement.dataset.theme;
+  document.documentElement.dataset.theme = "dark";
+  const mounted = await mount(
+    <InkLayer.Root defaultMode="draw">
+      <InkLayer.ToolRow />
+      <InkLayer.Surface>
+        <InkLayer.Frame id="pdf-1" scheme="light" elements={[]} />
+      </InkLayer.Surface>
+    </InkLayer.Root>,
+  );
+  try {
+    const fills = [...document.querySelectorAll(".ink-width .ink-sample path")].map((path) => path.getAttribute("fill"));
+    assert.ok(fills.length > 0);
+    assert.ok(fills.every((fill) => fill === "currentColor"), `black ink on the dark row is drawn in the row's foreground (${fills.join(", ")})`);
+    assert.ok(document.querySelector('[aria-label="Black"] .ink-dot')!.hasAttribute("data-faint"), "the black swatch gets the stronger ring");
+    assert.ok(!document.querySelector('[aria-label="Blue"] .ink-dot')!.hasAttribute("data-faint"));
+  } finally {
+    await act(async () => mounted.root.unmount());
+    mounted.host.remove();
+    if (before === undefined) delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = before;
+  }
+  // In a light app with a light page, the samples keep the ink's colour.
+  const light = await mount(
+    <InkLayer.Root defaultMode="draw">
+      <InkLayer.ToolRow />
+      <InkLayer.Surface>
+        <InkLayer.Frame id="pdf-1" scheme="light" elements={[]} />
+      </InkLayer.Surface>
+    </InkLayer.Root>,
+  );
+  try {
+    const fills = [...document.querySelectorAll(".ink-width .ink-sample path")].map((path) => path.getAttribute("fill"));
+    assert.ok(fills.every((fill) => fill === "#1e1e1e"), fills.join(", "));
+  } finally {
+    await act(async () => light.root.unmount());
+    light.host.remove();
+  }
+});

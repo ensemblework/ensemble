@@ -101,10 +101,20 @@ export function displayColor(color: string, scheme: InkScheme, highlighter: bool
   return darkInk(color);
 }
 
-/** True for a colour light enough to need a darker ring to stand out on a light panel. */
-export function isLightColor(color: string): boolean {
+function luminance(color: string): number | null {
   const rgb = parseHex(color);
-  if (!rgb) return false;
+  if (!rgb) return null;
   const [r, g, b] = rgb.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)) as [number, number, number];
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/**
+ * Too close to the tool row's own background to see on its own (black ink for a PDF page in a dark app, a
+ * pale highlighter in a light one). The row follows the app's theme, whatever scheme its swatches show.
+ */
+export function faintOn(color: string, row: InkScheme): boolean {
+  const l = luminance(color);
+  if (l === null) return false;
+  const background = row === "dark" ? 0.015 : 0.9;
+  return (Math.max(l, background) + 0.05) / (Math.min(l, background) + 0.05) < 2.2;
 }
