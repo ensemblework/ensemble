@@ -57,6 +57,8 @@ ensemble/
 │   ├── brand/             Woven Chorus artwork, motion controller, CLI identity (docs/BRAND.md)
 │   ├── shared-types/      Zod domain types, settings, modules, plots, connectors, files, shortcuts
 │   ├── block-diagrams/    Diagram DSL: parse, layout, SVG, Mermaid (docs/21)
+│   ├── drawing/           Stored drawing elements (Excalidraw element JSON): types, validation, merge,
+│                          z-order keys, anchors (packages/drawing/README.md)
 │   ├── ide-theme/         VS Code theme conversion and built-in Code-tab themes
 │   ├── skill-library/     The curated skills catalog (catalog.json: skills, categories, template roles)
 │                          and its typed lookups; reading skills from GitHub and links (docs/04 §9)

@@ -1,0 +1,222 @@
+import type { Anchor, BlockAnchor, DrawingElement, EnsembleData, NodeAnchor, Point, StoredElement, TextAnchor } from "./types.js";
+
+// Anchored ink stores geometry relative to what it is anchored to, so adding a paragraph above or dragging
+// a block rewrites no stroke. These helpers turn stored geometry into the host's coordinates and back.
+
+/**
+ * Where an anchor is now, in the host's coordinates:
+ * - block: the block's top-left, and `w` the column width now;
+ * - node: the node's position and size;
+ * - text: the box the host fits the mark to (the marked words' union box when they span as many lines as
+ *   when drawn, otherwise the first line's box).
+ */
+export interface AnchorFrame {
+  x: number;
+  y: number;
+  w?: number;
+  h?: number;
+}
+
+export type PlacementState = "free" | "anchored" | "lost";
+
+/**
+ * Where to draw an element: its origin in host coordinates and the scale for its points and size.
+ * `lost` ink (its block, node or words are gone) is hidden by the host; its position is its last absolute
+ * one (`customData.ensemble.at`), for exports, AI views, and Show.
+ */
+export interface Placement {
+  x: number;
+  y: number;
+  scaleX: number;
+  scaleY: number;
+  state: PlacementState;
+}
+
+/** An axis-aligned box in one coordinate space. */
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface Rect extends Box {
+  id: string;
+}
+
+export function ensembleData(element: StoredElement): EnsembleData | undefined {
+  return "customData" in element ? element.customData?.ensemble : undefined;
+}
+
+export function anchorOf(element: StoredElement): Anchor | undefined {
+  return ensembleData(element)?.anchor;
+}
+
+/** The block a page anchor sits in: a block anchor's id or a text anchor's block. Null for node anchors. */
+export function anchorBlock(anchor: Anchor): string | null {
+  if (anchor.kind === "block") return anchor.id;
+  if (anchor.kind === "text") return anchor.block;
+  return null;
+}
+
+function ratio(now: number | undefined, then: number | undefined): number {
+  if (now === undefined || then === undefined || !Number.isFinite(now) || !Number.isFinite(then) || now <= 0 || then <= 0) return 1;
+  return now / then;
+}
+
+/**
+ * Places an element in the host's coordinates. `frameFor` returns where the anchor is now, or nothing when
+ * it is gone. Block ink scales uniformly with the column (`frame.w` over the width it was drawn at); node ink
+ * scales with the node; a text mark stretches to the box the host found the words in (a host that wants a
+ * circle to keep its proportions takes the smaller of the two scales).
+ */
+export function placeElement(
+  element: Pick<DrawingElement, "x" | "y" | "customData">,
+  frameFor: (anchor: Anchor) => AnchorFrame | null | undefined,
+): Placement {
+  const data = element.customData?.ensemble;
+  const anchor = data?.anchor;
+  if (!anchor) return { x: element.x, y: element.y, scaleX: 1, scaleY: 1, state: "free" };
+  const frame = frameFor(anchor);
+  if (!frame) {
+    const at = data?.at ?? { x: element.x, y: element.y };
+    return { x: at.x, y: at.y, scaleX: 1, scaleY: 1, state: "lost" };
+  }
+  let scaleX: number;
+  let scaleY: number;
+  if (anchor.kind === "block") {
+    scaleX = scaleY = ratio(frame.w, data?.w);
+  } else {
+    scaleX = ratio(frame.w, anchor.w);
+    scaleY = ratio(frame.h, anchor.h);
+  }
+  return { x: frame.x + element.x * scaleX, y: frame.y + element.y * scaleY, scaleX, scaleY, state: "anchored" };
+}
+
+function withEnsemble<T extends DrawingElement>(element: T, data: EnsembleData | undefined): T {
+  const rest = { ...(element.customData ?? {}) };
+  if (data && Object.keys(data).length > 0) rest.ensemble = data;
+  else delete rest.ensemble;
+  const next = { ...element } as T;
+  if (Object.keys(rest).length > 0) next.customData = rest;
+  else delete next.customData;
+  return next;
+}
+
+/**
+ * Anchors an element drawn at `absolute` (host coordinates) to `anchor`, which is at `frame` now. Returns a
+ * copy with geometry relative to the frame and `customData.ensemble.anchor` and `at` set; a block anchor also
+ * records the column width (`frame.w`) as `w`, and a node anchor the node's size. A text anchor is stored as
+ * given: its `w`, `h` are the words' box the caller measured. The caller bumps the version (see `touch`).
+ */
+export function anchorElement<T extends DrawingElement>(element: T, anchor: Anchor, frame: AnchorFrame, absolute: { x: number; y: number }): T {
+  const { anchor: _old, w: _width, ...rest } = element.customData?.ensemble ?? {};
+  let stored: Anchor;
+  const extra: Pick<EnsembleData, "w"> = {};
+  if (anchor.kind === "node") stored = { kind: "node", id: anchor.id, w: frame.w ?? anchor.w, h: frame.h ?? anchor.h } satisfies NodeAnchor;
+  else if (anchor.kind === "block") {
+    stored = { kind: "block", id: anchor.id } satisfies BlockAnchor;
+    if (frame.w !== undefined && frame.w > 0) extra.w = frame.w;
+  } else stored = { ...anchor } satisfies TextAnchor;
+  const next = withEnsemble(element, { ...rest, ...extra, anchor: stored, at: { x: absolute.x, y: absolute.y } });
+  next.x = absolute.x - frame.x;
+  next.y = absolute.y - frame.y;
+  return next;
+}
+
+/**
+ * Makes an element free ink at `absolute`, or at its last absolute position (`at`) when not given: Show on a
+ * lost mark, a deleted writing space's ink. Points keep their scale; a caller that wants the size the ink had
+ * on screen applies the placement's scale first.
+ */
+export function freeElement<T extends DrawingElement>(element: T, absolute?: { x: number; y: number }): T {
+  const data = element.customData?.ensemble;
+  const position = absolute ?? data?.at ?? { x: element.x, y: element.y };
+  const { anchor: _anchor, at: _at, w: _width, ...rest } = data ?? {};
+  const next = withEnsemble(element, rest);
+  next.x = position.x;
+  next.y = position.y;
+  return next;
+}
+
+function pointsBox(x: number, y: number, points: readonly Point[]): Box {
+  if (points.length === 0) return { x, y, w: 0, h: 0 };
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [px, py] of points) {
+    if (px < minX) minX = px;
+    if (py < minY) minY = py;
+    if (px > maxX) maxX = px;
+    if (py > maxY) maxY = py;
+  }
+  return { x: x + minX, y: y + minY, w: maxX - minX, h: maxY - minY };
+}
+
+/** The element's box in its own stored coordinates, ignoring rotation. Strokes and lines use their points. */
+export function elementBox(element: DrawingElement): Box {
+  if (element.type === "freedraw" || element.type === "line" || element.type === "arrow") return pointsBox(element.x, element.y, element.points);
+  return { x: element.x, y: element.y, w: element.width, h: element.height };
+}
+
+function overlap(a0: number, a1: number, b0: number, b1: number): number {
+  return Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
+}
+
+/**
+ * The page block that ink which is not a text mark anchors to (build decision D1): the block its box overlaps
+ * most in height; margin or gap ink goes to the nearest block at that height; ink below the last block goes
+ * to the last block. `blocks` are top-level blocks in page coordinates, in any order. Null when the page has
+ * no blocks.
+ */
+export function blockAnchorFor(box: Box, blocks: readonly Rect[]): string | null {
+  if (blocks.length === 0) return null;
+  let best: Rect | null = null;
+  let bestOverlap = 0;
+  for (const block of blocks) {
+    const amount = overlap(box.y, box.y + box.h, block.y, block.y + block.h);
+    if (amount > bestOverlap) {
+      best = block;
+      bestOverlap = amount;
+    }
+  }
+  if (best) return best.id;
+  const last = blocks.reduce((low, block) => (block.y + block.h > low.y + low.h ? block : low));
+  if (box.y >= last.y + last.h) return last.id;
+  const middle = box.y + box.h / 2;
+  let nearest = blocks[0]!;
+  let distance = Infinity;
+  for (const block of blocks) {
+    const gap = middle < block.y ? block.y - middle : middle > block.y + block.h ? middle - (block.y + block.h) : 0;
+    if (gap < distance) {
+      nearest = block;
+      distance = gap;
+    }
+  }
+  return nearest.id;
+}
+
+/**
+ * The diagram node a stroke anchors to (build decision D3): a node whose box holds the stroke's whole box,
+ * the smallest when nodes nest. Null for ink outside every node, which stays free.
+ */
+export function nodeAnchorFor(box: Box, nodes: readonly Rect[]): Rect | null {
+  let best: Rect | null = null;
+  for (const node of nodes) {
+    const inside = box.x >= node.x && box.y >= node.y && box.x + box.w <= node.x + node.w && box.y + box.h <= node.y + node.h;
+    if (inside && (!best || node.w * node.h < best.w * best.h)) best = node;
+  }
+  return best;
+}
+
+/**
+ * Anchor ids an element depends on, for the server's lost-ink sweep: a page's block ids, or a diagram's
+ * node ids. Empty for free ink.
+ */
+export function anchorIds(element: StoredElement): { block?: string; node?: string } {
+  const anchor = anchorOf(element);
+  if (!anchor) return {};
+  if (anchor.kind === "node") return { node: anchor.id };
+  return { block: anchorBlock(anchor)! };
+}

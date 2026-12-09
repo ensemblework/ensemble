@@ -19,7 +19,7 @@ The **fast checks** are one composite action, `.github/actions/fast-checks`. `ci
 
 | Step | Part | Covers |
 | --- | --- | --- |
-| Versions and types | `types` | `pnpm version:check`, typechecks of `shared-types`, `skill-library`, `prompts`, `hub-api`, `hub-web` and the CLI |
+| Versions and types | `types` | `pnpm version:check`, typechecks of `shared-types`, `skill-library`, `drawing`, `prompts`, `hub-api`, `hub-web` and the CLI |
 | CLI channel boundaries | `rest` | The testing CLI's isolation (channel, paths, sign-in, editor MCP setup, launcher and updates) and the API's client channel |
 | Published docs and read-only lookup | `rest` | Builds `apps/docs` and tests its theme assets, reader coverage, links, extracts, explicit misses and docs helper (grounding, medium effort, scope guards, guest non-persistence, signed-in history isolation and clear races), plus shared launcher/resize contracts, and `ensemble_docs` through the bridge and hosted MCP ([40](40_PUBLIC_DOCUMENTATION.md)) |
 | Focused web and API regressions | `regressions` | Run previews, board drag and insights, Pages, comments, the connector store, the morning brief and its prompt, Settings forms and the open tab scrolled into a narrow tab row, sign-in and session cookies, page boards, cookie namespaces, production guards, Node's file workspace and file changes, run checkout folder names, confirmed session deletion, starting the runner's login service |
@@ -28,6 +28,7 @@ The **fast checks** are one composite action, `.github/actions/fast-checks`. `ci
 | Sandbox beta, off by default | `rest` | The sandbox's defaults (Sandbox by default, run profiles, Quick, the assign request), the one-time switch-off of saved settings on PGlite, a computer's sandbox rule for web tasks, Antigravity assigned from the assistant without the sandbox, the Beta tag in Settings ([24 §1](24_DESKTOP_SANDBOXING.md#1-the-os-sandbox-is-in-beta)) |
 | MCP OAuth, named tools and consent | `rest` | The bridge's typecheck and catalog, OAuth discovery, consent, PKCE, client and resource binding, refresh and revocation, named and legacy tools, the consent and sign-in forms and their routes ([Context Bridge](CONTEXT_BRIDGE.md)) |
 | Included model defaults and credit-safe search | `rest` | Included model defaults, pricing, the credit budget, the included runtime, web search and Node's model choice ([33](33_INCLUDED_AI.md)) |
+| Drawing elements | `rest` | The `drawing` package: element validation, the per-element merge, fractional z-order keys, anchors and the `.excalidraw` export ([README](../packages/drawing/README.md)) |
 | Skill catalog, skill shapes and library skills | `rest` | The `skill-library` package (the catalog, reading skills from sources on recorded repositories), the skill, role, team and manifest schemas in `shared-types`, the library skill routes and the learned-only rule in `hub-api` (`skills/library.integration.test.ts`, `lib/skill-kinds.test.ts`, `routes/skills-library.integration.test.ts`, `engines/skill-folders.test.ts`) and the Skills page tests in `hub-web` |
 | Deployment guards, release scripts, route and test inventories and prompt sections | `rest` | The testing deploy guard, the desktop release, version and target scripts, Prisma's Rust-free client on PGlite (the Windows arm64 sidecar, [DESKTOP §6](DESKTOP.md#6-build-and-package)), `route:inventory:check`, `test:inventory:check` (every `hub-api` test file is named in a package script, by path or glob, or is on the skip list in `apps/hub-api/scripts/test-inventory.ts` with the reason it runs nowhere), and the `prompts` tests (the generated module matches the section files, [README](../packages/prompts/README.md)) |
 
@@ -39,7 +40,7 @@ Actions → **full-checks** → *Run workflow* runs all of these on any branch.
 
 | Manual check | Covers | Typical time |
 | --- | --- | --- |
-| *Full typecheck and all unit tests* | `pnpm typecheck` across every package (landing, desktop, context bridge, quick capture included), brand, logo and icon checks, the `brand`, `shared-types`, `prompts`, `block-diagrams`, `skill-library` and `ide-theme` tests, every `hub-web` test (plot tests with matplotlib) | ~4 min |
+| *Full typecheck and all unit tests* | `pnpm typecheck` across every package (landing, desktop, context bridge, quick capture included), brand, logo and icon checks, the `brand`, `shared-types`, `prompts`, `block-diagrams`, `drawing`, `skill-library` and `ide-theme` tests, every `hub-web` test (plot tests with matplotlib) | ~4 min |
 | *hub-api tests (Postgres + Redis)* | The whole `hub-api` suite against real Postgres and Redis (remote, desktop and engine end-to-end runs, sandboxed with Landlock), `pnpm bridge:verify` | ~8 min |
 | *Sandbox escapes* (macOS Seatbelt, Linux Landlock, Linux bubblewrap, Windows) | Live escape attempts against each OS sandbox | ~1–2 min each, on four runners |
 | *CLI tests and package smoke* | The CLI suite and a Linux package smoke | <1 min |

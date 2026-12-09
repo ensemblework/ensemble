@@ -1,0 +1,76 @@
+# @ensemble/drawing
+
+The stored drawing format shared by the Hub and hub-api: Excalidraw 0.18.1 element JSON (a validated subset), one row per element, merged per element. Pure TypeScript with no dependency on `@excalidraw/excalidraw`, so hub-api, tests and the ink layer never load the editor. Design: [`docs/stylus-drawing-build.md`](../../docs/stylus-drawing-build.md), which wins over [`docs/stylus-drawing-feature-plan.md`](../../docs/stylus-drawing-feature-plan.md) where they differ.
+
+```bash
+pnpm --filter @ensemble/drawing test
+pnpm --filter @ensemble/drawing typecheck
+```
+
+## Elements
+
+`src/types.ts` declares the element shapes Excalidraw 0.18.1 writes for the allowed types: `rectangle`, `ellipse`, `diamond`, `arrow`, `line`, `freedraw`, `text`, `image`, `frame` (`ELEMENT_TYPES`). `DrawingElement` is a live element; `Tombstone` is what a deleted element keeps (`id`, `type`, `version`, `versionNonce`, `index`, `isDeleted: true`); `StoredElement` is either. `DRAWING_TARGET_KINDS` lists what ink is drawn on: `page`, `project`, `meeting`, `diagram`, `file`, `whiteboard` (`TargetKind`).
+
+Ensemble's own fields live in `customData.ensemble` (`EnsembleData`). Every field is optional:
+
+| Field | Meaning |
+| --- | --- |
+| `anchor` | What the geometry is relative to (below). Absent: free ink in the host's coordinates |
+| `at` | `{ x, y }`, the last absolute position, written when ink is drawn or edited and never on layout. Exports, AI views, and Show use it |
+| `w` | For a block anchor: the column width when the ink was drawn |
+| `role` | `"highlighter"` |
+| `by` | `"agent"` for agent-made elements |
+| `change` | The agent change that made the element, so Undo of the change deletes it |
+| `attached` | `true` on whiteboard ink attached to one text element through a shared group |
+
+Anchors ([build decision D1](../../docs/stylus-drawing-build.md#anchors)):
+
+| Anchor | Geometry is relative to |
+| --- | --- |
+| `{ kind: "text", block, quote, prefix?, suffix?, start, end, lines, w, h }` | The top-left of the marked words' union box when drawn; `w`, `h` are that box's size and `lines` how many lines it spanned. `start` / `end` are character offsets in the block, `quote` with `prefix` / `suffix` finds the words again |
+| `{ kind: "block", id }` | The block's top-left; scales uniformly with the column (`w` above) |
+| `{ kind: "node", id, w, h }` | The diagram node's position; `w`, `h` are its size when attached, so resizing it scales the ink |
+
+## Validation
+
+`validateElement(input)` returns `{ ok: true, element }` (a shallow copy) or `{ ok: false, code, reason }`. `reason` is one sentence a person can read. A deleted element comes back as its tombstone whatever else it carried. The rules, with every bound in `src/limits.ts`:
+
+- Only the allowed types; `embeddable`, `iframe`, `magicframe` and unknown types are refused.
+- Exactly the fields each type has in 0.18.1 (`ELEMENT_KEYS`): anything else is refused, and so is a missing one, except `customData` and an elbow arrow's `fixedSegments`, `startIsSpecial`, `endIsSpecial`, which 0.18.1 writes on some elements only.
+- `id`, group, frame, container and binding ids: up to 100 of `A-Z a-z 0-9 . _ : -`.
+- `version` a whole number from 1 to `VERSION_MAX` (a tombstone up to `TOMBSTONE_VERSION_MAX`, so an element stored at the cap can still be deleted); `versionNonce` a 32-bit whole number; `index` null or a well-formed fractional key of up to 1,024 characters (`isIndexKey`), since a malformed one would make every other client's `keyBetween` throw.
+- Free text (`text`, `originalText`, a frame's `name`, `link`, a text anchor's `quote`, `prefix`, `suffix`) has no U+0000 and no unpaired surrogate (`isStorableString`): Postgres jsonb refuses both, which would fail a whole batch.
+- Coordinates, sizes and points finite and within `COORD_LIMIT`; `angle` within `ANGLE_LIMIT`; colours are hex, a name, or an `rgb()`/`hsl()` form.
+- At most `POINTS_MAX` (10,000) points per freedraw, line or arrow; `pressures` absent, empty, or one value from 0 to 1 per point.
+- At most `TEXT_MAX` (20,000) characters of `text` and `originalText`.
+- `customData` holds only `ensemble` with the fields above, at most 4 KB; a text anchor's `quote` is at most 2,000 characters and `prefix` / `suffix` 200.
+- `link` is `https:`, `http:`, `mailto:` or a Hub path (`/…`, not `//…`), with no C0 or C1 controls, invisible or bidirectional marks, or surrounding spaces (`isSafeLink`).
+- At most `ELEMENT_MAX_BYTES` of UTF-8 JSON per element (`jsonBytes`), measured after every field is checked.
+- An image's `fileId` is only checked for its characters here; the server accepts it only when the picture is stored with the drawing.
+
+`validateBatch(elements, { bytes })` checks a write: a list of at most `BATCH_MAX_ELEMENTS` (1,000) and `BATCH_MAX_BYTES` (2 MiB of UTF-8, measured here when `bytes` is not given), throwing `BatchError` (`not_array`, `too_many`, `too_large`) for the batch as a whole. Single elements that fail are reported in `refused: [{ id, code, reason }]` and the rest go on; an id that repeats keeps the copy that wins the merge.
+
+`sanitizeForSave(element)` is what a client runs before an element enters the outbox: it keeps only the stored fields and the known `customData.ensemble` fields, then validates. A refusal there means the element can never be saved.
+
+Checks that need the store are the server's: the page budget (`INK_PAGE_LIMIT`, twice `INK_PAGE_BUDGET`, live elements; new elements are refused past it, edits and erasing still go through), image `fileId`s, and how far one write may move a stored element's version (`VERSION_JUMP_MAX`).
+
+## Merge and order
+
+- `wins(incoming, current)`: the higher `version` wins; a tie goes to the lower `versionNonce`; the same version and nonce is the same edit and does not win. The server's conditional upsert uses the same rule.
+- `reconcile(local, remote, { keepLocal })` applies remote copies that win and returns `{ elements, applied }`, elements in z-order. `keepLocal(id)` protects an element the person is in the middle of changing.
+- `dedupeById`, `toTombstone`, `isTombstone`, `liveElements`.
+- `compareIndex` compares fractional keys byte by byte, the way Excalidraw does (`a0` sorts after `Zz`), with null last. `orderElements` sorts by `index`, then `id`. `keyBetween(before, after)` and `keysBetween` make new keys with `fractional-indexing` 3.2.0, the version Excalidraw 0.18.1 uses; ink placed on top is `keyBetween(lastIndex, null)`.
+
+## Anchors
+
+- `placeElement(element, frameFor)` gives where to draw an element and the scale for its points, with `state` `free`, `anchored`, or `lost`. `frameFor` returns where the anchor is now (a block's top-left and the column width, a node's box, or the box the host found the marked words in), or nothing when it is gone. Block ink scales with the column, node ink with the node, and a text mark stretches to the words' box (a host that wants a circle to keep its proportions uses the smaller scale). Lost ink keeps its anchor and is hidden by the host; its placement is its last position (`at`) for exports and Show.
+- `anchorElement(element, anchor, frame, absolute)` and `freeElement(element, absolute?)` convert between free and anchored ink (`freeElement` is Show on a lost mark). Neither bumps the version; use `touch`.
+- `blockAnchorFor(box, blocks)`: the block that ink which is not a text mark anchors to (most vertical overlap, else the nearest block at that height, ink below the last block to the last block). `nodeAnchorFor(box, nodes)`: the smallest node that holds the whole stroke, or null for free ink. `elementBox(element)` is the box of a stroke's points or a shape. `anchorBlock` and `anchorIds` name the block or node an element depends on, for the server's lost-ink sweep.
+
+## Making elements
+
+`newFreedraw({ points, pressures?, … })` makes a stroke with Excalidraw's defaults (no `pressures` means `simulatePressure`); its width and height are its points' box. `touch(element, changes)` is an edit: the version rises by one with a new nonce, as Excalidraw's `mutateElement` does. An edit of anchored ink also writes its new absolute position into `customData.ensemble.at`. `randomId()` and `randomInteger()` match Excalidraw's id alphabet and nonce range.
+
+## Files and text
+
+`toExcalidrawFile(elements, { settings, files, frameFor })` builds an `.excalidraw` file (`type: "excalidraw"`, `version: 2`, `source: "https://app.ensemblework.com"`) of the live elements in z-order, anchored ink moved to absolute coordinates without its anchor (so reading the file back does not offset it again; `at` stays). `pageText(elements)` is a page's typed text in reading order, for search.
