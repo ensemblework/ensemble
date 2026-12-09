@@ -813,7 +813,7 @@ The local browser regression `e2e/mobile-layout.mjs` covers 320, 390, 640, 768, 
 
 `e2e/clean-surfaces.mjs` uses that fixture for help dismissal, compact task actions, persisted Today pins, project peek/full-page editing, blank-page creation and account-deletion guards on phones and desktop.
 
-`e2e/draw-pen.mjs` drives the stylus ink layer (`components/ink`, [build doc](stylus-drawing-build.md#ink-layer-api)) with synthesised pen and touch input on the development-only harness `/dev/ink` (`app/dev/ink`, a 404 in production builds); `SHOTS=<dir>` saves screenshots. `e2e/ink-budget.mjs` measures its stroke budget on the same harness, served by a production build made with `ENSEMBLE_INK_HARNESS=1` (which keeps the harness; a normal build answers `/dev/ink` with 404 and ships none of it).
+`e2e/draw-pen.mjs` drives the stylus ink layer (`components/ink`, [build doc](stylus-drawing-build.md#ink-layer-api)) with synthesised pen and touch input on the development-only harness `/dev/ink` (`app/dev/ink`, a 404 in production builds); `SHOTS=<dir>` saves screenshots. `e2e/ink-budget.mjs` measures its stroke budget on the same harness, served by a production build made with `ENSEMBLE_INK_HARNESS=1` (which keeps the harness; a normal build answers `/dev/ink` with 404 and ships none of it). `e2e/annotate-pen.mjs` drives annotation on a file's screen ([32](32_FILES.md#annotate-a-pdf-a-picture-or-a-slide-deck)) on the development-only harness `/dev/annotate` (`app/dev/annotate`, a 404 in production builds).
 
 ### Read or dismiss a notice
 

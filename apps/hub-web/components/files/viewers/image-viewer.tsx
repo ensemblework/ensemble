@@ -5,6 +5,7 @@
 import { Minus, Plus, Scan } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { stepZoom } from "@/lib/files/zoom";
+import { FileInkDock, FileInkSurface, FilePageInk, useFileInk } from "../annotate";
 import { useBlobUrl } from "../use-file";
 import { Toolbar, ViewerNote, type ViewerProps } from "./shared";
 import "./image-viewer.css";
@@ -18,6 +19,13 @@ export default function ImageViewer({ file, format, bytes, compact }: ViewerProp
   const [look, setLook] = useState<Look | null>(null);
   const picture = useRef<HTMLImageElement>(null);
   const shown = useShownScale(picture, natural?.width ?? 0);
+  // Annotation: one page, in the picture's own pixels.
+  const setInkSizes = useFileInk()?.setSizes;
+  useEffect(() => {
+    if (!setInkSizes || !natural || compact) return;
+    setInkSizes([natural]);
+    return () => setInkSizes(null);
+  }, [setInkSizes, natural, compact]);
   if (failed) {
     return (
       <ViewerNote title="This picture could not be shown" file={file} bytes={bytes} compact={compact}>
@@ -64,7 +72,35 @@ export default function ImageViewer({ file, format, bytes, compact }: ViewerProp
         </button>
         {natural ? <span className="ml-auto pr-1 text-faint">{natural.width} × {natural.height}</span> : null}
       </Toolbar>
-      <Stage url={url} look={look} fit={fit}>{image}</Stage>
+      <Stage url={url} look={look} fit={fit} ink>
+        {image}
+        {natural ? <PictureInk picture={picture} natural={natural} zoom={zoom} /> : null}
+      </Stage>
+    </div>
+  );
+}
+
+/**
+ * The picture's ink frame, laid exactly over the picture as it is drawn (fitted or zoomed): its parent is the
+ * stage's frame, which the ink surface positions, so the frame scrolls with a zoomed picture.
+ */
+function PictureInk({ picture, natural, zoom }: { picture: React.RefObject<HTMLImageElement | null>; natural: { width: number; height: number }; zoom: number | "fit" }) {
+  const [box, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  useEffect(() => {
+    const element = picture.current;
+    if (!element) return;
+    const measure = () => setBox({ left: element.offsetLeft, top: element.offsetTop, width: element.offsetWidth, height: element.offsetHeight });
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    if (element.parentElement) observer.observe(element.parentElement);
+    return () => observer.disconnect();
+  }, [picture, zoom]);
+  if (!box || !box.width || !box.height) return null;
+  return (
+    <div className="pointer-events-none absolute" style={box} data-file-page={0}>
+      <FilePageInk page={0} size={natural} />
     </div>
   );
 }
@@ -125,8 +161,10 @@ function readLook(element: HTMLImageElement): Look | null {
  * different shape leaves around it looks like part of the picture rather than an empty grid. A
  * picture with see-through parts sits on the plain surface with a soft glow of its colour instead.
  */
-function Stage({ url, look, fit, compact, children }: { url: string | null; look: Look | null; fit: boolean; compact?: boolean; children: ReactNode }) {
+function Stage({ url, look, fit, compact, ink, children }: { url: string | null; look: Look | null; fit: boolean; compact?: boolean; ink?: boolean; children: ReactNode }) {
   const ambient = Boolean(url && look && !look.clear);
+  const frame = fit ? "image-stage-frame" : "image-stage-frame image-stage-scroll";
+  const annotated = Boolean(useFileInk()) && ink;
   return (
     <div
       className="image-stage"
@@ -136,7 +174,14 @@ function Stage({ url, look, fit, compact, children }: { url: string | null; look
       style={look ? ({ "--image-tone": look.tone } as CSSProperties) : undefined}
     >
       {ambient ? <img src={url!} alt="" aria-hidden draggable={false} className="image-stage-glow" /> : null}
-      <div className={fit ? "image-stage-frame" : "image-stage-frame image-stage-scroll"}>{children}</div>
+      {annotated ? (
+        <>
+          <FileInkDock />
+          <FileInkSurface className={frame}>{children}</FileInkSurface>
+        </>
+      ) : (
+        <div className={frame}>{children}</div>
+      )}
     </div>
   );
 }

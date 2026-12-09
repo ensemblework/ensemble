@@ -7,6 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { loadPdfjs } from "@/lib/files/pdfjs";
 import { Spinner } from "../../ui";
+import { FileInkSurface, FilePageInk, useFileInk } from "../annotate";
 import { Toolbar, ViewerNote, type ViewerProps } from "./shared";
 
 type Size = { width: number; height: number };
@@ -64,7 +65,23 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
   return [ref, width];
 }
 
-/** One page drawn on a canvas when it comes near the visible area, and released when it leaves. */
+/** Pages a PDF's ink can be stored for (the drawing routes' FILE_PAGES_MAX); a longer PDF shows no ink. */
+const INK_PAGES_MAX = 2_000;
+
+/** Every page's size in points, read once from the document (pdf.js reads each page's box, not its content). */
+async function pageSizes(doc: PDFDocumentProxy): Promise<Size[]> {
+  const sizes: Size[] = [];
+  for (let number = 1; number <= doc.numPages; number += 1) {
+    const viewport = (await doc.getPage(number)).getViewport({ scale: 1 });
+    sizes.push({ width: viewport.width, height: viewport.height });
+  }
+  return sizes;
+}
+
+/**
+ * One page drawn on a canvas when it comes near the visible area, and released when it leaves. With
+ * annotation, its ink frame (in points, stretched over the page) is mounted only while it is near too.
+ */
 function PdfPage({ doc, number, scale, size, root, onSize }: { doc: PDFDocumentProxy; number: number; scale: number; size: Size; root: HTMLElement | null; onSize?: (number: number, size: Size) => void }) {
   const holder = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -121,6 +138,7 @@ function PdfPage({ doc, number, scale, size, root, onSize }: { doc: PDFDocumentP
           <Spinner size={14} />
         </span>
       ) : null}
+      {near ? <FilePageInk page={number - 1} size={size} /> : null}
     </div>
   );
 }
@@ -193,6 +211,25 @@ export default function PdfViewer({ file, bytes, compact }: ViewerProps) {
   const [current, setCurrent] = useState(1);
   const [draft, setDraft] = useState<string | null>(null);
   const onSize = useCallback((number: number, size: Size) => setSizes((all) => (all[number] ? all : { ...all, [number]: size })), []);
+  const ink = useFileInk();
+  const setInkSizes = ink?.setSizes;
+  const inkDoc = state && "doc" in state ? state.doc : null;
+  // Annotation: every page's size, for the file's drawing (made on the first stroke) and for the layout.
+  useEffect(() => {
+    if (!setInkSizes || !inkDoc || compact || inkDoc.numPages > INK_PAGES_MAX) return;
+    let live = true;
+    void pageSizes(inkDoc)
+      .then((all) => {
+        if (!live) return;
+        setSizes(Object.fromEntries(all.map((size, index) => [index + 1, size])));
+        setInkSizes(all);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+      setInkSizes(null);
+    };
+  }, [setInkSizes, inkDoc, compact]);
 
   if (state && "error" in state) return <ViewerNote title={state.error} file={file} bytes={bytes} compact={compact} />;
   const doc = state?.doc;
@@ -280,11 +317,13 @@ export default function PdfViewer({ file, bytes, compact }: ViewerProps) {
       <div ref={frame} className="min-h-0 flex-1">
         <div ref={setScroller} onScroll={onScroll} className="h-full overflow-auto bg-raised" tabIndex={0} aria-label={`${file.filename}, ${pages} pages`}>
           {doc && first && width ? (
-            <div className="flex min-w-max flex-col items-center sm:min-w-0" style={{ gap, padding: gap }}>
-              {Array.from({ length: pages }, (_, index) => (
-                <PdfPage key={index + 1} doc={doc} number={index + 1} scale={scale} size={sizeOf(index + 1)} root={scroller} onSize={onSize} />
-              ))}
-            </div>
+            <FileInkSurface dock>
+              <div className="flex min-w-max flex-col items-center sm:min-w-0" style={{ gap, padding: gap }}>
+                {Array.from({ length: pages }, (_, index) => (
+                  <PdfPage key={index + 1} doc={doc} number={index + 1} scale={scale} size={sizeOf(index + 1)} root={scroller} onSize={onSize} />
+                ))}
+              </div>
+            </FileInkSurface>
           ) : (
             <div className="flex h-full items-center justify-center">
               <Spinner />

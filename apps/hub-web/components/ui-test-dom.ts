@@ -1,4 +1,9 @@
+import Module from "node:module";
 import { JSDOM } from "jsdom";
+
+// Components import their stylesheets (the ink layer, the image viewer); a test has no use for them.
+const loaders = (Module as unknown as { _extensions: Record<string, unknown> })._extensions;
+loaders[".css"] ??= () => undefined;
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost/",

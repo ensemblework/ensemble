@@ -6,6 +6,7 @@ import { BarChart3, ChevronLeft, ChevronRight, EyeOff } from "lucide-react";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parsePptx, type PptxDeck, type PptxFill, type PptxParagraph, type PptxShape, type PptxSlide, type PptxText } from "@/lib/files/pptx";
 import { Spinner, cx } from "../../ui";
+import { FileInkDock, FileInkSurface, FilePageInk, useFileInk } from "../annotate";
 import { Presenter } from "./present";
 import { PresentContext, Toolbar, ViewerNote, type ViewerProps } from "./shared";
 
@@ -177,8 +178,8 @@ function Shape({ shape, urls }: { shape: PptxShape; urls: Urls }) {
   }
 }
 
-/** One slide at its own size, scaled into `width` pixels. */
-export const SlideView = memo(function SlideView({ deck, slide, urls, width }: { deck: PptxDeck; slide: PptxSlide; urls: Urls; width: number }) {
+/** One slide at its own size, scaled into `width` pixels. `children` lie over it (the slide's ink). */
+export const SlideView = memo(function SlideView({ deck, slide, urls, width, children }: { deck: PptxDeck; slide: PptxSlide; urls: Urls; width: number; children?: React.ReactNode }) {
   const scale = width / deck.width;
   return (
     <div className="relative overflow-hidden bg-white shadow-sm" style={{ width, height: deck.height * scale }} data-slide={slide.number}>
@@ -187,6 +188,7 @@ export const SlideView = memo(function SlideView({ deck, slide, urls, width }: {
           <Shape key={index} shape={shape} urls={urls} />
         ))}
       </div>
+      {children}
     </div>
   );
 });
@@ -266,6 +268,14 @@ export default function PptxViewer({ file, bytes, compact }: ViewerProps) {
     return Math.max(80, Math.min(size.width - pad, ((height - pad) * deck.width) / deck.height));
   }, [deck, size, compact, narrow, bodySize.height]);
 
+  // Annotation: one page per slide, in the deck's own units (every slide is the same size).
+  const setInkSizes = useFileInk()?.setSizes;
+  useEffect(() => {
+    if (!setInkSizes || !deck || compact) return;
+    setInkSizes(deck.slides.map(() => ({ width: deck.width, height: deck.height })));
+    return () => setInkSizes(null);
+  }, [setInkSizes, deck, compact]);
+
   const context = useContext(PresentContext);
   const present = compact ? null : context;
   const setReady = present?.setReady;
@@ -316,7 +326,20 @@ export default function PptxViewer({ file, bytes, compact }: ViewerProps) {
       style={{ touchAction: "pan-y pinch-zoom" }}
       className={cx("relative flex min-h-0 min-w-0 justify-center overflow-hidden bg-raised", narrow ? "flex-none items-start p-3" : "flex-1 items-center", compact ? null : narrow ? null : "p-4")}
     >
-      {deck && slide && slideWidth ? <SlideView deck={deck} slide={slide} urls={urls} width={slideWidth} /> : <Spinner />}
+      {compact ? null : <FileInkDock />}
+      {deck && slide && slideWidth ? (
+        compact ? (
+          <SlideView deck={deck} slide={slide} urls={urls} width={slideWidth} />
+        ) : (
+          <FileInkSurface>
+            <SlideView deck={deck} slide={slide} urls={urls} width={slideWidth}>
+              <FilePageInk key={index} page={Math.min(index, count - 1)} size={{ width: deck.width, height: deck.height }} />
+            </SlideView>
+          </FileInkSurface>
+        )
+      ) : (
+        <Spinner />
+      )}
     </div>
   );
   const arrows = (

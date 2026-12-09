@@ -10,12 +10,12 @@ A completed upload refreshes the Files list even when the live connection is off
 
 | File | Preview and actions |
 | --- | --- |
-| PDF | Read pages, use Full screen, or convert to a page and export back |
+| PDF | Read pages, use Full screen, annotate, or convert to a page and export back |
 | Word (.docx) | Reading or page view; precise assistant text edits; page conversion and export back |
-| PowerPoint (.pptx) | Preview or Present; precise assistant text edits |
+| PowerPoint (.pptx) | Preview or Present; annotate slides; precise assistant text edits |
 | Excel (.xlsx, .xlsm), CSV and TSV | Grid with sheets where applicable; supported cell and row edits |
 | Older spreadsheets (.xls, .ods, .numbers) | Preview; choose **Make an editable .xlsx copy** before editing |
-| Images | Preview common formats; SVG stays an image rather than active page content |
+| Images | Preview common formats; annotate PNG, JPEG, GIF, WebP, AVIF and BMP; SVG stays an image rather than active page content |
 | Text and code | Read or convert to a page; the assistant can make exact text edits |
 | Audio and video | Use the browser's player |
 | Other documents | Read details and download; follow the format suggestion when preview is unavailable |
@@ -25,6 +25,12 @@ A completed upload refreshes the Files list even when the live connection is off
 Choose **Present** on a slide deck to start at the selected slide. Hidden PowerPoint slides are skipped. Arrow keys, Space, PageDown, Enter or N move forward; left/up, PageUp, Backspace or P move back. Home and End jump to the ends. On touch screens, swipe sideways. F toggles browser fullscreen; Esc ends the presentation.
 
 Other supported viewers offer **Full screen** with their current zoom and unsaved edits. Esc or the close button returns to the file. If browser fullscreen is unavailable, the viewer uses an in-page layer.
+
+### Annotate a PDF, a picture or a slide deck
+
+With drawing on in your space, a pen (Apple Pencil, S Pen, a laptop pen) writes and highlights on the pages of a PDF, a picture or a PowerPoint deck as soon as it touches them; a finger and a mouse still scroll and select. **Annotate** on the file's bar lets a mouse or a finger draw too; press it again or Esc to stop. The tools (pen, highlighter, eraser, lasso, colours, undo) float over the top of the preview once a pen is seen or Annotate is on.
+
+Marks stay on their page when you zoom, scroll, or the window changes size. They are kept with the file in Ensemble, not in the file: the original downloads unchanged and no new file appears in Files. Anyone who can open the file sees its marks; anyone who can edit it draws. When the original changes after marks were made, the preview says so, since they may no longer line up.
 
 ### Edit a spreadsheet
 
@@ -123,6 +129,7 @@ With `ensemble evidence off`, only the description reaches the web. A held captu
 - Sheets over 50,000 rows show their first 50,000 rows and cannot be edited. New rows append at the end. Typing into a formula cell saves the typed value; dependent values refresh when Excel opens the file.
 - **Make an editable .xlsx copy** replaces the stored older-format spreadsheet. Values, formulas and sheets transfer, but some formatting, charts and pictures may not.
 - Legacy Word and PowerPoint files, Apple Keynote and other unsupported formats need conversion for preview.
+- Annotation is for PDFs, raster pictures and .pptx decks. Word, spreadsheets, audio, video, archives, code and text, SVG, HEIC and TIFF have none. Marks show on the file's own screen, not in a file card inside a page or while presenting. A PDF over 2,000 pages shows no marks.
 - Audio and video play as they stream, but Ensemble does not understand their content or redesign slides.
 - Picture thumbnails in the grid are made small in your browser, which still reads each picture once; the list itself comes whole.
 
@@ -169,6 +176,8 @@ A file's own screen (`components/files/file-screen.tsx`) keeps Back to Files in 
 On a narrow screen the viewer's controls take a second row; on a phone Full screen or Present stays an icon and the other actions share a ⋯ menu, and on touch screens the bar's controls are 40 px. A PDF keeps an 8 px margin around its pages when the viewer is under 640 px wide.
 
 Slides in a viewer under 640 px wide fill its width at the top with the slides in a row below; on a touch screen a sideways swipe on the slide moves to the next or previous one. Opening a file and its preview exposes a named loading status. Preview, conversion and export controls use the shared delayed local activity indicator; file transfers keep their measured byte progress.
+
+**Annotation** (`components/files/annotate.tsx`, [build doc D5](stylus-drawing-build.md#d5-annotation)): `annotatable(format)` is true for a previewable PDF, `.pptx`, and the raster images png, jpg, jpeg, gif, webp, avif and bmp. `FileScreen` wraps the preview in `FileAnnotation` when the space has the `drawings` module: the ink layer's root (mode `pen` by default, `draw` while **Annotate** is pressed, `off` for view-only access), the file's drawing document (`GET /api/drawings/file/:id`, for the pages that already have ink and `sourceChanged`), and every page's size. Each viewer reports the sizes (`setSizes`): pdf.js reads each page's box in points once, a picture gives its pixel size, a deck its slide size for every slide; the file's drawing is made with them on the first stroke (`POST /api/drawings/file/:id`), one drawing page per source page. `FilePageInk` puts one bounded frame (`size`, `scheme="light"`) over a rendered page with its own `useDrawingSync("file", id, { pageIndex })`: in the PDF viewer inside each page while it is near the scroll position (the same 1200 px margin as its canvas), over the picture as it is drawn (fitted or zoomed, measured from the `<img>`), and on the slide on screen. With mode `off`, a page mounts a frame only when it already has ink. `FileInkSurface` wraps the viewer's content for input, with the tool row docked at the top of the PDF scroller; `FileInkDock` floats it over a picture or a slide. `FileInkNotice` says when the original's hash differs from the drawing's. Nothing goes through the Files routes.
 
 **Present and Full screen** (on a file's own screen):
 
@@ -435,7 +444,8 @@ Previews, PDF and Word conversion, export back, and reading old spreadsheet form
 | `apps/hub-api/src/files/extract.test.ts` | Extraction per format and its limits |
 | `apps/hub-api/src/files/import.integration.test.ts`, `attached.integration.test.ts`, `connectors/items/downloads.test.ts` | Import sources and states, downloads per app, attached files for agents, `view_attachment` / `save_attachment`, no extracted text to models |
 | `apps/hub-api/src/routes/artifacts.integration.test.ts` | §7: the list, reader, Remove and suppression, re-attach, the 409 for uploads, isolation, members refused |
-| `apps/hub-web/components/files/*.test.tsx`, `components/editor/file-attach.test.tsx`, `lib/files/*.test.ts` | Duplicates (Skip, Replace), refusals on rows, search and Retry, Present and Full screen (keys, clicks, hidden slides, the in-page layer), attaching in the editor |
+| `apps/hub-web/components/files/*.test.tsx`, `components/editor/file-attach.test.tsx`, `lib/files/*.test.ts` | Duplicates (Skip, Replace), refusals on rows, search and Retry, Present and Full screen (keys, clicks, hidden slides, the in-page layer), attaching in the editor; which files offer Annotate (format, the `drawings` module, view-only access) |
+| `apps/hub-web/e2e/annotate-pen.mjs` | Annotation with synthesised pen input on the development harness `/dev/annotate` (`components/files/annotate-harness`: sample PDF, PNG and deck made in the browser, the drawing routes in memory): ink in each page's own units, staying on its page through zoom, scroll and resizing, the drawing made with every page's size, Annotate letting a mouse draw, the changed-file notice, no Files request and the original's bytes unchanged; `SHOTS=<dir>` saves light and dark, desktop and iPad screenshots |
 | `apps/hub-web/components/editor/page-image.test.tsx` | `/image`, drop and paste, progress, refusals before sending and Attach as file, pasted `data:` images, attributes through save and HTML, the controls by keyboard and button, read-only, loading with share headers and the unavailable state |
 | `apps/hub-web/lib/export/*.test.ts`, `lib/files/export-back.test.ts` | Markdown table parsing and tables in every Download format; embeds split out of paragraphs, linked names in lists, pictures and their linked captions in PDF, Word, Markdown, the web page and export back, an unreadable bitmap named instead |
 | `apps/hub-web/lib/scroll-handoff.test.ts` | A wheel over a card stays with it; a page scroll running over it stays with the page until the wheel rests; pinch-zoom and sideways scrolling |
