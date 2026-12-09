@@ -54,7 +54,7 @@ A refusal repeats only printable ASCII of the input (an odd key or type shows as
 
 `sanitizeForSave(element)` is what a client runs before an element enters the outbox: it keeps only the stored fields and the known `customData.ensemble` fields, gives an arrow from an older scene without `elbowed` the value `false`, takes direction marks (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) out of a link and sets a link that is still unsafe (Excalidraw's `about:blank` among them) to `null`, then validates. A refusal there means the element can never be saved. The server does none of this cleaning: it refuses.
 
-Checks that need the store are the server's: the page budget (`INK_PAGE_LIMIT`, twice `INK_PAGE_BUDGET`, live elements; new elements are refused past it, edits and erasing still go through), image `fileId`s, and how far one write may move an element's version past the stored one, deletes included, counting from 0 for an id the page does not have (`VERSION_JUMP_MAX`).
+Checks that need the store are the server's: the page budget (`INK_PAGE_LIMIT`, twice `INK_PAGE_BUDGET`, live elements, or `WHITEBOARD_PAGE_LIMIT` (10,000) on a whiteboard until W6 measures its own: `pageLimit(kind)`; new elements are refused past it, edits and erasing still go through), image `fileId`s, and how far one write may move an element's version past the stored one, deletes included, counting from 0 for an id the page does not have (`VERSION_JUMP_MAX`).
 
 ## Merge and order
 
@@ -76,3 +76,12 @@ Checks that need the store are the server's: the page budget (`INK_PAGE_LIMIT`, 
 ## Files and text
 
 `toExcalidrawFile(elements, { settings, files, frameFor })` builds an `.excalidraw` file (`type: "excalidraw"`, `version: 2`, `source: "https://app.ensemblework.com"`) of the live elements in z-order, anchored ink moved to absolute coordinates without its anchor (so reading the file back does not offset it again; `at` stays). `pageText(elements)` is a page's typed text in reading order, for search.
+
+## Strokes
+
+`src/stroke.ts` is the freedraw geometry the ink layer (`apps/hub-web/components/ink`), the server's pictures and exports share ([Ink layer API](../../docs/stylus-drawing-build.md#ink-layer-api)):
+
+- `strokeSvgPath(element)`: the outline as SVG path data, byte for byte what Excalidraw 0.18.1's `getFreeDrawSvgPath` makes (`perfect-freehand` 1.2.0, size `strokeWidth × 4.25`, thinning 0.6, smoothing 0.5, streamline 0.5, ease-out sine, `last` from `lastCommittedPoint`, coordinates cut to two decimals). `strokeOptions`, `strokeOutline` and `svgPathFromOutline` are its parts; `strokeTransform(element, place)` moves, scales and rotates it as Excalidraw's SVG export does.
+- `placeStroke(element, frameFor)`: `placeElement` for strokes; a text mark that is a closed loop keeps its proportions (the smaller scale, centred in the words' box). `framePoints`, `frameBounds`, and `rescaleStroke` work in the placed coordinates.
+- `strokeShape(points)`: `loop`, `line`, or `other`, without looking at words. `classifyStroke(stroke, words)`: a `mark` (`loop`, `line`, or `highlight` and the indices of the words it marks) or `ink`, by build decision D1's rule. `markFit(element)`: whether a mark keeps its proportions or stretches.
+- `inkToSvg(elements, options)`: an SVG document of the freedraw strokes, placed at their last absolute position (`at`) unless `placement` says otherwise; colours are checked before they reach the markup.

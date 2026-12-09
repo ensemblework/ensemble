@@ -1,0 +1,241 @@
+import "../ui-test-dom";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import test from "node:test";
+import React, { act, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import type { FreedrawElement, InkChangeMeta, InkElement, InkMode } from "./index";
+
+const load = createRequire(import.meta.url);
+load.extensions[".css"] = () => undefined;
+const { InkLayer, useInk } = load("./index") as typeof import("./index");
+
+(globalThis as { React?: typeof React }).React = React;
+// jsdom lays nothing out. Give elements a box so frames have a hit area.
+window.HTMLElement.prototype.getBoundingClientRect = function box() {
+  return { x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}) } as DOMRect;
+};
+
+type Change = { changed: InkElement[]; meta: InkChangeMeta };
+
+function pointer(type: string, init: { x: number; y: number; pointerType: string; pointerId?: number; pressure?: number; buttons?: number; button?: number }) {
+  const event = new window.MouseEvent(type, { bubbles: true, cancelable: true, clientX: init.x, clientY: init.y, button: init.button ?? 0, buttons: init.buttons ?? (type === "pointerup" ? 0 : 1) });
+  Object.defineProperty(event, "pointerType", { value: init.pointerType });
+  Object.defineProperty(event, "pointerId", { value: init.pointerId ?? 1 });
+  Object.defineProperty(event, "pressure", { value: init.pressure ?? (type === "pointerup" ? 0 : 0.4) });
+  return event;
+}
+
+function Host({ changes, mode }: { changes: Change[]; mode?: InkMode }) {
+  const [elements, setElements] = useState<InkElement[]>([]);
+  const [current, setMode] = useState<InkMode>(mode ?? "pen");
+  return (
+    <InkLayer.Root mode={current} onModeChange={setMode}>
+      <InkLayer.ToolRow />
+      <DrawToggle />
+      <InkLayer.Surface data-testid="surface">
+        <a href="#linked" id="link">
+          A link under the ink
+        </a>
+        <InkLayer.Frame
+          id="page"
+          elements={elements}
+          onChange={(changed, meta) => {
+            changes.push({ changed, meta });
+            setElements((list) => [...list.filter((element) => !changed.some((next) => next.id === element.id)), ...changed]);
+          }}
+        />
+      </InkLayer.Surface>
+    </InkLayer.Root>
+  );
+}
+
+function DrawToggle() {
+  const { mode, setMode } = useInk();
+  return (
+    <button type="button" id="draw" onClick={() => setMode(mode === "draw" ? "pen" : "draw")}>
+      Draw
+    </button>
+  );
+}
+
+async function mount(node: React.ReactNode): Promise<{ root: Root; host: HTMLDivElement }> {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => root.render(node));
+  return { root, host };
+}
+
+async function stroke(surface: Element, pointerType: string, points: Array<[number, number]>, pointerId = 1) {
+  const [first, ...rest] = points;
+  await act(async () => {
+    surface.dispatchEvent(pointer("pointerdown", { x: first![0], y: first![1], pointerType, pointerId }));
+  });
+  for (const [x, y] of rest) {
+    await act(async () => {
+      surface.dispatchEvent(pointer("pointermove", { x, y, pointerType, pointerId }));
+    });
+  }
+  const last = points[points.length - 1]!;
+  await act(async () => {
+    surface.dispatchEvent(pointer("pointerup", { x: last[0], y: last[1], pointerType, pointerId }));
+  });
+}
+
+test("no stylus chrome until a pen touches; then the pen draws, and touch and mouse are left to the page", async () => {
+  const changes: Change[] = [];
+  const mounted = await mount(<Host changes={changes} />);
+  try {
+    const surface = document.querySelector(".ink-surface")!;
+    assert.equal(document.querySelector('[role="toolbar"][aria-label="Drawing tools"]'), null, "no tool row before a pen");
+
+    await stroke(surface, "mouse", [[10, 10], [40, 40]]);
+    await stroke(surface, "touch", [[10, 10], [40, 40]], 2);
+    assert.equal(changes.length, 0, "mouse and finger do not draw without Draw");
+
+    await stroke(surface, "pen", [[20, 20], [30, 24], [45, 30], [60, 32]], 3);
+    assert.ok(document.querySelector('[role="toolbar"][aria-label="Drawing tools"]'), "the tool row appears after a pen");
+    assert.equal(changes.length, 1);
+    const element = changes[0]!.changed[0] as FreedrawElement;
+    assert.equal(element.type, "freedraw");
+    assert.deepEqual(changes[0]!.meta, { input: "pen" });
+    assert.equal(element.pressures.length, 5, "down, three moves, and the pointer-up point");
+    assert.equal(element.simulatePressure, false);
+    assert.ok(document.querySelector(`[data-ink-id="${element.id}"]`), "the committed stroke is drawn");
+
+    await stroke(surface, "touch", [[100, 100], [150, 150]], 4);
+    assert.equal(changes.length, 1, "after a pen, a finger never draws");
+
+    const link = document.getElementById("link")!;
+    let clicks = 0;
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      clicks += 1;
+    });
+    await stroke(link, "pen", [[5, 5], [40, 9], [80, 12]], 5);
+    await act(async () => {
+      link.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    });
+    assert.equal(clicks, 0, "the click after a pen stroke does not follow the link under it");
+    assert.equal(changes.length, 2);
+
+    await stroke(link, "pen", [[5, 5], [6, 6]], 6);
+    assert.equal(clicks, 1, "a pen tap on a link clicks it");
+    assert.equal(changes.length, 2, "and leaves no dot");
+
+    const text = document.createElement("span");
+    text.textContent = "plain words";
+    surface.appendChild(text);
+    await stroke(text, "pen", [[300, 300], [300, 300]], 7);
+    assert.equal(changes.length, 3, "a pen tap on plain text is a dot");
+    assert.equal((changes[2]!.changed[0] as FreedrawElement).points.length, 2);
+  } finally {
+    await act(async () => mounted.root.unmount());
+    mounted.host.remove();
+  }
+});
+
+test("Draw mode lets a mouse draw; eraser, undo and redo work from the tool row", async () => {
+  const changes: Change[] = [];
+  const mounted = await mount(<Host changes={changes} />);
+  try {
+    const surface = document.querySelector(".ink-surface")!;
+    await act(async () => (document.getElementById("draw") as HTMLButtonElement).click());
+    assert.ok(document.querySelector('[aria-label="Drawing tools"]'), "Draw shows the tool row without a pen");
+    assert.ok(Array.from(document.querySelectorAll("button")).some((button) => button.textContent === "Done"));
+    assert.equal(document.querySelector('[aria-label="Draw with finger"]'), null, "the finger switch is pen chrome");
+
+    await stroke(surface, "mouse", [[10, 50], [60, 50], [110, 52]]);
+    assert.equal(changes.length, 1);
+    assert.deepEqual(changes[0]!.meta, { input: "pointer" });
+    const drawn = changes[0]!.changed[0] as FreedrawElement;
+    assert.equal(drawn.simulatePressure, true, "a mouse has no pressure");
+
+    await act(async () => (document.querySelector('[aria-label="Highlighter"]') as HTMLButtonElement).click());
+    await stroke(surface, "mouse", [[10, 120], [120, 120]]);
+    const highlight = changes[1]!.changed[0] as FreedrawElement;
+    assert.equal(highlight.opacity, 40);
+    assert.equal(highlight.customData?.ensemble?.role, "highlighter");
+    assert.ok(highlight.pressures.every((pressure) => pressure === 0.5), "constant pressure");
+
+    await act(async () => (document.querySelector('[aria-label="Eraser"]') as HTMLButtonElement).click());
+    await stroke(surface, "mouse", [[60, 40], [60, 60]]);
+    assert.equal(changes.length, 3);
+    assert.equal(changes[2]!.changed[0]!.id, drawn.id);
+    assert.equal(changes[2]!.changed[0]!.isDeleted, true);
+    assert.equal(document.querySelector(`[data-ink-id="${drawn.id}"]`), null);
+
+    await act(async () => (document.querySelector('[aria-label="Undo"]') as HTMLButtonElement).click());
+    assert.equal(changes[3]!.changed[0]!.isDeleted, false);
+    assert.ok(document.querySelector(`[data-ink-id="${drawn.id}"]`), "undo brings the erased stroke back");
+    await act(async () => (document.querySelector('[aria-label="Redo"]') as HTMLButtonElement).click());
+    assert.equal(changes[4]!.changed[0]!.isDeleted, true);
+
+    await act(async () => window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" })));
+    assert.equal(document.querySelector('[aria-label="Drawing tools"]'), null, "Escape leaves Draw mode; no pen, so no tool row");
+  } finally {
+    await act(async () => mounted.root.unmount());
+    mounted.host.remove();
+  }
+});
+
+test("every stroke in view is drawn, past the path cache's 3,000, and ink appears in batches as paths are made", async () => {
+  const { keysBetween, newFreedraw } = await import("@ensemble/drawing");
+  const count = 3_300;
+  const keys = keysBetween(null, null, count);
+  // Small strokes on a 60 × 55 grid inside the 1024 × 768 window: all of them in the draw region.
+  const elements = keys.map((index, i) =>
+    newFreedraw({ id: `s${i}`, index, x: (i % 60) * 16 + 4, y: Math.floor(i / 60) * 12 + 4, points: [[0, 0], [6, 2], [10, 1]], pressures: [0.3, 0.5, 0.4], strokeWidth: 0.5 }),
+  );
+  const mounted = await mount(
+    <InkLayer.Root>
+      <InkLayer.Surface>
+        <InkLayer.Frame id="dense" elements={elements} />
+      </InkLayer.Surface>
+    </InkLayer.Root>,
+  );
+  try {
+    const drawn = () => document.querySelectorAll("path[data-ink-id]").length;
+    const seen = new Set<number>();
+    const deadline = Date.now() + 15_000;
+    while (drawn() < count && Date.now() < deadline) {
+      seen.add(drawn());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    }
+    assert.equal(drawn(), count, "every stroke in view drawn; none pushed out of the cache by the next");
+    assert.ok([...seen].filter((n) => n > 0 && n < count).length >= 2, `drawn in batches as paths are ready (${[...seen].join(", ")})`);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 200)));
+    assert.equal(drawn(), count, "and they stay drawn");
+  } finally {
+    await act(async () => mounted.root.unmount());
+    mounted.host.remove();
+  }
+});
+
+test("in a dark app the tool row shows a light page's swatches as that page draws them", async () => {
+  const before = document.documentElement.dataset.theme;
+  document.documentElement.dataset.theme = "dark";
+  const changes: Change[] = [];
+  const mounted = await mount(
+    <InkLayer.Root defaultMode="draw">
+      <InkLayer.ToolRow />
+      <InkLayer.Surface>
+        <InkLayer.Frame id="pdf-1" scheme="light" elements={[]} onChange={(changed, meta) => changes.push({ changed, meta })} />
+      </InkLayer.Surface>
+    </InkLayer.Root>,
+  );
+  try {
+    const black = () => document.querySelector('[aria-label="Black"] .ink-dot')?.getAttribute("style") ?? "";
+    assert.match(black(), /rgb\(30, 30, 30\)|#1e1e1e/i, "black stays black on a light page, not the dark theme's grey");
+    await stroke(document.querySelector(".ink-surface")!, "mouse", [[10, 10], [60, 12]]);
+    assert.equal(changes.length, 1);
+    assert.equal((changes[0]!.changed[0] as FreedrawElement).strokeColor, "#1e1e1e");
+    assert.match(black(), /rgb\(30, 30, 30\)|#1e1e1e/i);
+  } finally {
+    await act(async () => mounted.root.unmount());
+    mounted.host.remove();
+    if (before === undefined) delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = before;
+  }
+});

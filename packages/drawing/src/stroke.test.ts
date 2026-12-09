@@ -1,0 +1,247 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { getStroke } from "perfect-freehand";
+import { anchorElement } from "./anchor.js";
+import { newFreedraw } from "./factory.js";
+import {
+  classifyStroke,
+  distanceToSegment,
+  framePoints,
+  inkToSvg,
+  markFit,
+  placeStroke,
+  polylineWithin,
+  rescaleStroke,
+  strokeOptions,
+  strokeRadius,
+  strokeShape,
+  strokeSvgPath,
+  strokeTransform,
+} from "./stroke.js";
+
+/**
+ * Excalidraw 0.18.1's freedraw path, copied from the published package
+ * (`dist/dev/chunk-*.js`, `getFreeDrawSvgPath` and `getSvgPathFromStroke`, MIT). The ink layer must
+ * produce the same `d` for the same element, so a stroke looks identical in both engines.
+ */
+function excalidrawFreeDrawSvgPath(element: {
+  simulatePressure: boolean;
+  points: (readonly [number, number])[];
+  pressures: number[];
+  strokeWidth: number;
+  lastCommittedPoint: readonly [number, number] | null;
+}): string {
+  const inputPoints = element.simulatePressure
+    ? element.points
+    : element.points.length
+      ? element.points.map(([x, y], i) => [x, y, element.pressures[i]])
+      : [[0, 0, 0.5]];
+  const options = {
+    simulatePressure: element.simulatePressure,
+    size: element.strokeWidth * 4.25,
+    thinning: 0.6,
+    smoothing: 0.5,
+    streamline: 0.5,
+    easing: (t: number) => Math.sin((t * Math.PI) / 2),
+    last: !!element.lastCommittedPoint,
+  };
+  return getSvgPathFromStroke(getStroke(inputPoints as number[][], options));
+}
+function med(A: number[], B: number[]) {
+  return [(A[0]! + B[0]!) / 2, (A[1]! + B[1]!) / 2];
+}
+const TO_FIXED_PRECISION = /(\s?[A-Z]?,?-?[0-9]*\.[0-9]{0,2})(([0-9]|e|-)*)/g;
+function getSvgPathFromStroke(points: number[][]): string {
+  if (!points.length) return "";
+  const max = points.length - 1;
+  return points
+    .reduce(
+      (acc: unknown[], point, i, arr) => {
+        if (i === max) acc.push(point, med(point, arr[0]!), "L", arr[0], "Z");
+        else acc.push(point, med(point, arr[i + 1]!));
+        return acc;
+      },
+      ["M", points[0], "Q"],
+    )
+    .join(" ")
+    .replace(TO_FIXED_PRECISION, "$1");
+}
+
+function wave(count: number, pressure: (i: number) => number) {
+  const points: (readonly [number, number])[] = [];
+  const pressures: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    points.push([i * 3.7, Math.sin(i / 3) * 14 + i * 0.4]);
+    pressures.push(pressure(i));
+  }
+  return { points, pressures };
+}
+
+test("a stroke's path is byte for byte Excalidraw 0.18.1's", () => {
+  const cases = [
+    { ...wave(40, (i) => 0.2 + (i % 7) / 10), simulatePressure: false, strokeWidth: 0.5, lastCommittedPoint: null },
+    { ...wave(40, () => 0.5), simulatePressure: true, strokeWidth: 2, lastCommittedPoint: null },
+    { ...wave(25, (i) => 0.6 - i / 60), simulatePressure: false, strokeWidth: 0.9, lastCommittedPoint: [10, 10] as const },
+    { ...wave(60, () => 0.5), simulatePressure: false, strokeWidth: 4, lastCommittedPoint: null },
+    { points: [[0, 0] as const, [1e-4, 1e-4] as const], pressures: [0.4, 0], simulatePressure: false, strokeWidth: 0.5, lastCommittedPoint: null },
+    { points: [], pressures: [], simulatePressure: false, strokeWidth: 1, lastCommittedPoint: null },
+  ];
+  for (const element of cases) {
+    const ours = strokeSvgPath(element);
+    assert.ok(ours.length > 0);
+    assert.equal(ours, excalidrawFreeDrawSvgPath(element));
+  }
+  // Random strokes: negative and tiny coordinates, every width the tool row offers, both pressure modes.
+  let seed = 7;
+  const random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  for (let k = 0; k < 300; k += 1) {
+    const count = 1 + Math.floor(random() * 80);
+    const points: (readonly [number, number])[] = [];
+    const pressures: number[] = [];
+    for (let i = 0; i < count; i += 1) {
+      points.push([(random() - 0.5) * (k % 5 === 0 ? 0.001 : 600), (random() - 0.5) * 400]);
+      pressures.push(random());
+    }
+    const element = { points, pressures, simulatePressure: k % 3 === 0, strokeWidth: [0.3, 0.5, 0.9, 2.5, 4, 1, 2][k % 7]!, lastCommittedPoint: k % 4 === 0 ? ([1, 1] as const) : null };
+    assert.equal(strokeSvgPath(element), excalidrawFreeDrawSvgPath(element), `random stroke ${k}`);
+  }
+});
+
+test("the options are Excalidraw's: size is strokeWidth × 4.25 and easing is ease-out sine", () => {
+  const options = strokeOptions({ strokeWidth: 2, simulatePressure: true, lastCommittedPoint: null });
+  assert.equal(options.size, 8.5);
+  assert.equal(options.thinning, 0.6);
+  assert.equal(options.smoothing, 0.5);
+  assert.equal(options.streamline, 0.5);
+  assert.equal(options.simulatePressure, true);
+  assert.equal(options.last, false);
+  assert.equal(options.easing?.(1), 1);
+  assert.ok(Math.abs(options.easing!(0.5) - Math.SQRT1_2) < 1e-12);
+  assert.equal(strokeOptions({ strokeWidth: 1, simulatePressure: false, lastCommittedPoint: [1, 1] }).last, true);
+});
+
+test("the element transform translates to x/y and rotates about the points' centre, as Excalidraw's SVG export does", () => {
+  assert.equal(strokeTransform({ x: 5, y: 7, angle: 0, points: [[0, 0], [10, 4]] }), "translate(5 7)");
+  assert.equal(strokeTransform({ x: 0, y: 0, angle: Math.PI / 2, points: [[-10, 0], [10, 20]] }), "translate(0 0) rotate(90 0 10)");
+});
+
+test("hit geometry: segment distance, and a circle touching a stroke's centre line", () => {
+  assert.equal(distanceToSegment(5, 3, 0, 0, 10, 0), 3);
+  assert.equal(distanceToSegment(-4, 3, 0, 0, 10, 0), 5);
+  const line = [[0, 0], [100, 0]] as const;
+  assert.equal(polylineWithin(line, 50, 4, 5), true);
+  assert.equal(polylineWithin(line, 50, 9, 5), false);
+  assert.equal(polylineWithin([[3, 4]], 0, 0, 5), true);
+  assert.ok(strokeRadius(1) > 3.5 && strokeRadius(1) < 4.25);
+});
+
+// ---------------------------------------------------------------- classifyStroke, markFit, inkToSvg
+
+const WORDS = [
+  { x: 0, y: 0, w: 60, h: 20, line: 0 },
+  { x: 70, y: 0, w: 50, h: 20, line: 0 },
+  { x: 130, y: 0, w: 80, h: 20, line: 0 },
+  { x: 0, y: 30, w: 70, h: 20, line: 1 },
+  { x: 80, y: 30, w: 40, h: 20, line: 1 },
+];
+
+function oval(cx: number, cy: number, rx: number, ry: number, turn = 1.05, n = 40) {
+  return Array.from({ length: n }, (_, i) => {
+    const t = -Math.PI / 2 + (i / (n - 1)) * Math.PI * 2 * turn;
+    return { x: cx + rx * Math.cos(t), y: cy + ry * Math.sin(t) };
+  });
+}
+const straight = (x0: number, y0: number, x1: number, y1: number, n = 12) =>
+  Array.from({ length: n }, (_, i) => ({ x: x0 + ((x1 - x0) * i) / (n - 1), y: y0 + ((y1 - y0) * i) / (n - 1) }));
+
+test("a loop around words marks them; a gap that still closes with an overshoot counts", () => {
+  assert.deepEqual(classifyStroke({ points: oval(95, 10, 35, 16), highlighter: false }, WORDS), { kind: "mark", shape: "loop", words: [1] });
+  assert.deepEqual(classifyStroke({ points: oval(65, 10, 75, 18, 0.93), highlighter: false }, WORDS), { kind: "mark", shape: "loop", words: [0, 1] });
+});
+
+test("an underline or strike-through along one line marks that line's words", () => {
+  assert.deepEqual(classifyStroke({ points: straight(-2, 23, 122, 22), highlighter: false }, WORDS), { kind: "mark", shape: "line", words: [0, 1] });
+  assert.deepEqual(classifyStroke({ points: straight(2, 41, 118, 40), highlighter: false }, WORDS), { kind: "mark", shape: "line", words: [3, 4] }, "a strike-through on the second line");
+});
+
+test("any highlighter stroke over words marks them", () => {
+  assert.deepEqual(classifyStroke({ points: straight(5, 12, 200, 9), highlighter: true }, WORDS), { kind: "mark", shape: "highlight", words: [0, 1, 2] });
+  assert.deepEqual(classifyStroke({ points: straight(5, 200, 200, 200), highlighter: true }, WORDS), { kind: "ink" });
+});
+
+test("handwriting, arrows, a small o, and marks away from words are ink", () => {
+  const zigzag = Array.from({ length: 30 }, (_, i) => ({ x: 10 + i * 4, y: 8 + (i % 2 ? 10 : 0) }));
+  assert.deepEqual(classifyStroke({ points: zigzag, highlighter: false }, WORDS), { kind: "ink" }, "writing over text");
+  const arrow = [...straight(0, 60, 100, 25), ...straight(100, 25, 85, 24, 4), ...straight(85, 24, 100, 25, 4), ...straight(100, 25, 95, 38, 4)];
+  assert.deepEqual(classifyStroke({ points: arrow, highlighter: false }, WORDS), { kind: "ink" }, "an arrow");
+  assert.deepEqual(classifyStroke({ points: oval(95, 10, 5, 5), highlighter: false }, WORDS), { kind: "ink" }, "a handwritten o over a word");
+  assert.deepEqual(classifyStroke({ points: oval(400, 200, 30, 20), highlighter: false }, WORDS), { kind: "ink" }, "a loop around nothing");
+  assert.deepEqual(classifyStroke({ points: straight(0, 120, 120, 121), highlighter: false }, WORDS), { kind: "ink" }, "a line far below the words");
+  assert.deepEqual(classifyStroke({ points: straight(0, 0, 60, 60), highlighter: false }, WORDS), { kind: "ink" }, "a diagonal");
+});
+
+test("a loop mark keeps its proportions when its words move; a line or highlight stretches", () => {
+  const loop = { points: oval(0, 0, 30, 12).map((p) => [p.x, p.y] as const) };
+  assert.equal(markFit(loop), "keep");
+  assert.equal(markFit({ points: straight(0, 0, 100, 2).map((p) => [p.x, p.y] as const) }), "stretch");
+  assert.equal(markFit({ ...loop, customData: { ensemble: { role: "highlighter" } } }), "stretch");
+});
+
+test("inkToSvg draws strokes exactly as the layer does, placed by `at` when there is no layout", () => {
+  const element = { ...newFreedraw({ x: 10, y: 20, points: [[0, 0], [30, 4], [60, 2]], pressures: [0.4, 0.6, 0.3], strokeColor: "#1971c2", strokeWidth: 0.5 }), opacity: 40 };
+  const anchored = anchorElement({ ...element, id: "anchored" }, { kind: "block", id: "b1" }, { x: 100, y: 200, w: 600 }, { x: 104, y: 206 });
+  const deleted = { ...element, id: "gone", isDeleted: true };
+  const { svg, bounds } = inkToSvg([element, anchored, deleted, { id: "t", type: "freedraw", version: 2, versionNonce: 1, index: null, isDeleted: true }], { padding: 4 });
+  assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="/);
+  assert.equal((svg.match(/<path /g) ?? []).length, 2, "deleted strokes and tombstones are left out");
+  assert.ok(svg.includes(`d="${strokeSvgPath(element)}"`));
+  assert.ok(svg.includes('transform="translate(10 20)"'));
+  assert.ok(svg.includes('transform="translate(104 206)"'), "anchored ink drawn at `at`");
+  assert.ok(svg.includes('fill="#1971c2" fill-opacity="0.4"'));
+  assert.ok(bounds && bounds.minX < 10 && bounds.maxY > 206);
+  const dark = inkToSvg([element], { color: () => "#d3d3d3", background: "#121212" }).svg;
+  assert.ok(dark.includes('fill="#d3d3d3"') && dark.includes("<rect"));
+  const evil = inkToSvg([{ ...element, strokeColor: '"/><script>' }]).svg;
+  assert.ok(!evil.includes("<script>"), "colours are checked before they reach the markup");
+  assert.equal(inkToSvg([]).bounds, null);
+  const placed = inkToSvg([anchored], { placement: () => ({ x: 50, y: 60, scaleX: 2, scaleY: 2 }) }).svg;
+  assert.ok(placed.includes('transform="translate(50 60) scale(2 2)"'), "a host with a layout places the ink itself");
+});
+
+test("placeStroke: a circle around words keeps its proportions, an underline stretches, lost ink goes to `at`", () => {
+  const words = { x: 100, y: 40, w: 80, h: 20 };
+  const anchor = { kind: "text" as const, block: "b1", quote: "two words", start: 0, end: 9, lines: 1, w: 80, h: 20 };
+  const ring = anchorElement(newFreedraw({ x: 95, y: 35, points: oval(45, 15, 45, 14).map((p) => [p.x, p.y] as const), pressures: [] }), anchor, words, { x: 95, y: 35 });
+  const line = anchorElement(newFreedraw({ x: 100, y: 62, points: straight(0, 0, 80, 1).map((p) => [p.x, p.y] as const), pressures: [] }), anchor, words, { x: 100, y: 62 });
+  const wider = { x: 100, y: 40, w: 160, h: 20 };
+  const ringed = placeStroke(ring, () => wider);
+  assert.equal(ringed.scaleX, ringed.scaleY, "a loop scales evenly");
+  assert.equal(ringed.scaleX, 1, "by the smaller ratio");
+  assert.equal(ringed.x, 100 + (160 - 80) / 2 - 5, "centred in the words' box");
+  const stretched = placeStroke(line, () => wider);
+  assert.equal(stretched.scaleX, 2);
+  assert.equal(stretched.scaleY, 1);
+  const lost = placeStroke(line, () => null);
+  assert.equal(lost.state, "lost");
+  assert.deepEqual([lost.x, lost.y], [100, 62]);
+  assert.equal(placeStroke(newFreedraw({ x: 3, y: 4, points: [[0, 0], [1, 1]] }), () => null).state, "free");
+});
+
+test("rescaleStroke keeps a stroke's on-screen size when it is re-anchored at scale 1", () => {
+  const stroke = newFreedraw({ x: 0, y: 0, points: [[0, 0], [10, 20]] });
+  const half = rescaleStroke(stroke, 0.5, 0.5);
+  assert.deepEqual(half.points, [[0, 0], [5, 10]]);
+  assert.equal(half.height, 10);
+  assert.equal(half.strokeWidth, stroke.strokeWidth * 0.5, "the line keeps the weight it had on screen");
+  assert.equal(rescaleStroke(stroke, 2, 0.5).strokeWidth, stroke.strokeWidth, "an uneven stretch keeps its weight");
+  assert.deepEqual(framePoints(stroke, { x: 7, y: 8, scaleX: 0.5, scaleY: 0.5 }), framePoints(half, { x: 7, y: 8, scaleX: 1, scaleY: 1 }));
+  assert.equal(rescaleStroke(stroke, 1, 1), stroke);
+});
+
+test("strokeShape tells a loop, an underline-like line, and other ink apart without words", () => {
+  assert.equal(strokeShape(oval(50, 50, 40, 15)), "loop");
+  assert.equal(strokeShape(straight(0, 10, 120, 12)), "line");
+  assert.equal(strokeShape(Array.from({ length: 30 }, (_, i) => ({ x: i * 4, y: i % 2 ? 10 : 0 }))), "other", "writing");
+  assert.equal(strokeShape(straight(0, 0, 60, 60)), "other", "a diagonal");
+  assert.equal(strokeShape([{ x: 1, y: 1 }]), "other");
+});

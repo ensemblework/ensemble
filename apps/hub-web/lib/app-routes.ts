@@ -54,8 +54,15 @@ const ONE_SEGMENT = ["/tasks/", "/pages/", "/files/", "/projects/", "/plots/", "
 /** Any path under a page that hands it on: the Nodes tab shows Ensemble Node's page of that path. */
 const ANY_DEPTH = ["/nodes/"];
 
+/** Development-only pages (`app/dev`). They answer 404 in production builds and need no account. */
+const DEV_ONLY = new Set(["/dev/ink"]);
+
+export function isDevRoute(pathname: string): boolean {
+  return (process.env.NODE_ENV !== "production" || process.env.ENSEMBLE_INK_HARNESS === "1") && DEV_ONLY.has(pathname);
+}
+
 export function isAppRoute(pathname: string): boolean {
-  if (EXACT.has(pathname)) return true;
+  if (EXACT.has(pathname) || isDevRoute(pathname)) return true;
   if (ANY_DEPTH.some((prefix) => pathname.startsWith(prefix) && pathname.length > prefix.length)) return true;
   for (const prefix of ONE_SEGMENT) {
     if (!pathname.startsWith(prefix)) continue;

@@ -812,6 +812,8 @@ The local browser regression `e2e/mobile-layout.mjs` covers 320, 390, 640, 768, 
 
 `e2e/clean-surfaces.mjs` uses that fixture for help dismissal, compact task actions, persisted Today pins, project peek/full-page editing, blank-page creation and account-deletion guards on phones and desktop.
 
+`e2e/draw-pen.mjs` drives the stylus ink layer (`components/ink`, [build doc](stylus-drawing-build.md#ink-layer-api)) with synthesised pen and touch input on the development-only harness `/dev/ink` (`app/dev/ink`, a 404 in production builds); `SHOTS=<dir>` saves screenshots. `e2e/ink-budget.mjs` measures its stroke budget on the same harness, served by a production build made with `ENSEMBLE_INK_HARNESS=1` (which keeps the harness; a normal build answers `/dev/ink` with 404 and ships none of it).
+
 ### Read or dismiss a notice
 
 Notices (`components/toast.tsx`) appear bottom centre, at most two at a time (a third pushes out the oldest; the same notice again replaces the earlier one), and close after 3 seconds, or 8 seconds when they carry an action such as Undo (`TOAST_MS`, `ACTION_TOAST_MS` in `lib/toast-bus.ts`); the accent bar runs down over that time.

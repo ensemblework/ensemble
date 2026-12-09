@@ -1,0 +1,346 @@
+/* Ensemble ink layer: the frame SVGs, the input surface, the tool row, and the selection bar.
+   The bar follows the canvas bars in components/diagrams/diagrams.css at pen size: 4px padding
+   around 44px targets, so a 16px bar radius and 12px button radius stay concentric. */
+
+/* ── input surface ─────────────────────────────────────────────────── */
+
+.ink-surface {
+  position: relative;
+}
+/* Draw mode: the content is paper, not text to select. */
+.ink-surface[data-ink-mode="draw"] {
+  cursor: crosshair;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.ink-surface[data-ink-mode="draw"][data-ink-tool="eraser"],
+.ink-surface[data-ink-mode="draw"][data-ink-tool="lasso"] {
+  cursor: default;
+}
+/* Fingers draw: the browser must not scroll or zoom under them. */
+.ink-surface[data-ink-fingers] {
+  touch-action: none;
+}
+/* While a stroke is drawn nothing under it reacts: no text selection, no iOS callout or loupe. Both apply
+   to the whole subtree from here, so no descendant selector restyles the host at each pen-down. */
+.ink-surface[data-ink-busy] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* ── frames ────────────────────────────────────────────────────────── */
+
+.ink-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+  -webkit-touch-callout: none;
+}
+.ink-frame[data-bounded] {
+  width: 100%;
+  height: 100%;
+}
+.ink-frame-live {
+  z-index: 4;
+}
+/* The frame being drawn on: the stroke in progress repaints its own layer, not every finished stroke. */
+.ink-frame-live[data-active] {
+  will-change: transform;
+}
+.ink-live {
+  pointer-events: none;
+}
+.ink-selection {
+  fill: rgb(var(--accent-rgb) / 0.06);
+  stroke: rgb(var(--accent-rgb));
+  stroke-width: 1.25px;
+  stroke-dasharray: 5 4;
+  rx: 6px;
+}
+.ink-guide {
+  fill: none;
+  stroke: none;
+}
+.ink-guide[data-kind="lasso"] {
+  fill: rgb(var(--accent-rgb) / 0.08);
+  stroke: rgb(var(--accent-rgb));
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 4;
+  stroke-linejoin: round;
+}
+.ink-guide[data-kind="eraser"] {
+  fill: color-mix(in srgb, var(--ink) 6%, transparent);
+  stroke: color-mix(in srgb, var(--ink) 55%, transparent);
+  stroke-width: 1.25px;
+}
+
+/* ── tool row ──────────────────────────────────────────────────────── */
+
+/* The row floats over the top of the host's content and takes no layout space, so nothing on the page
+   moves when it appears under a pen. Hosts may move it with --ink-dock-top or their own class. */
+.ink-dock {
+  container: ink-dock / inline-size;
+  position: sticky;
+  top: var(--ink-dock-top, 10px);
+  z-index: 30;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  width: 100%;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.ink-row {
+  --ink-shadow: 0 1px 2px rgb(0 0 0 / 0.16), 0 12px 32px -12px rgb(0 0 0 / 0.55);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--panel) 97%, transparent);
+  box-shadow: var(--ink-shadow);
+  color: var(--muted);
+  pointer-events: auto;
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+  animation: ink-row-in 180ms var(--ease) both;
+}
+[data-theme="light"] .ink-row {
+  --ink-shadow: 0 1px 2px rgb(28 25 21 / 0.06), 0 12px 32px -14px rgb(28 25 21 / 0.28);
+}
+@keyframes ink-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.ink-group,
+.ink-inline-style {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.ink-sep {
+  flex: none;
+  width: 1px;
+  height: 24px;
+  margin: 0 4px;
+  background: var(--line-strong);
+}
+
+.ink-btn {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 140ms var(--ease),
+    color 140ms var(--ease);
+}
+/* Hover only where there is hover: on an iPad a tapped button would otherwise keep a hover look. */
+@media (hover: hover) {
+  .ink-btn:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--ink);
+  }
+}
+.ink-btn:active:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+}
+.ink-btn:disabled {
+  color: color-mix(in srgb, var(--muted) 40%, transparent);
+  cursor: default;
+}
+.ink-btn:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb));
+  outline-offset: -2px;
+}
+
+/* Instruments sit in a tray; the one in hand lifts out of it. */
+.ink-tool .ink-glyph {
+  transition: transform 160ms var(--ease);
+}
+.ink-btn[aria-checked="true"]:is(.ink-tool, .ink-width),
+.ink-finger[aria-pressed="true"] {
+  background: rgb(var(--accent-rgb) / 0.16);
+  color: var(--ink);
+}
+@media (hover: hover) {
+  .ink-btn[aria-checked="true"]:is(.ink-tool, .ink-width):hover,
+  .ink-finger[aria-pressed="true"]:hover {
+    background: rgb(var(--accent-rgb) / 0.24);
+  }
+}
+/* On a light panel the faint fill needs an edge to read as chosen. */
+[data-theme="light"] .ink-btn[aria-checked="true"]:is(.ink-tool, .ink-width),
+[data-theme="light"] .ink-finger[aria-pressed="true"] {
+  background: rgb(var(--accent-rgb) / 0.2);
+  box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.55);
+}
+.ink-tool[aria-checked="true"] .ink-glyph {
+  transform: translateY(-4px);
+}
+
+.ink-dot {
+  display: block;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent);
+}
+/* A pale swatch (yellow on a light panel) gets a firmer ring. */
+.ink-dot[data-light] {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 40%, transparent);
+}
+.ink-swatch[aria-checked="true"] .ink-dot {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent),
+    0 0 0 2px var(--panel),
+    0 0 0 4px var(--ink);
+}
+.ink-done {
+  width: auto;
+  padding: 0 14px;
+  margin-left: 2px;
+  background: rgb(var(--accent-rgb));
+  color: var(--accent-fg);
+  font-size: 14px;
+  font-weight: 600;
+}
+@media (hover: hover) {
+  .ink-done:hover:not(:disabled) {
+    background: var(--accent-hover);
+    color: var(--accent-fg);
+  }
+}
+
+/* Narrow rows fold colour and width into one button with a popover. */
+.ink-style-menu {
+  position: relative;
+  display: none;
+}
+.ink-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 50%;
+  z-index: 70;
+  display: grid;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: var(--ink-shadow);
+  translate: -50% 0;
+}
+.ink-done-icon {
+  display: none;
+}
+@container ink-dock (max-width: 660px) {
+  .ink-inline-style {
+    display: none;
+  }
+  .ink-style-menu {
+    display: block;
+  }
+}
+/* A phone: no dividers, and Done becomes a tick, so eight 44px targets fit in 390px. */
+@container ink-dock (max-width: 440px) {
+  .ink-row > .ink-sep {
+    display: none;
+  }
+  .ink-done {
+    width: 44px;
+    padding: 0;
+  }
+  .ink-done-text {
+    display: none;
+  }
+  .ink-done-icon {
+    display: block;
+  }
+}
+
+/* Names on hover, where there is hover. */
+.ink-tip {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  z-index: 80;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--ink);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.22);
+  color: var(--bg);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  translate: -50% 0;
+  transition: opacity 120ms var(--ease);
+}
+@media (hover: hover) {
+  .ink-btn:hover .ink-tip {
+    opacity: 1;
+    transition-delay: 450ms;
+  }
+}
+.ink-btn:focus-visible .ink-tip {
+  opacity: 1;
+}
+
+/* ── selection bar ─────────────────────────────────────────────────── */
+
+.ink-selection-bar {
+  position: fixed;
+  z-index: 75;
+  animation-duration: 140ms;
+}
+@media (hover: hover) {
+  .ink-delete:hover:not(:disabled) {
+    color: var(--danger);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ink-row,
+  .ink-tool .ink-glyph,
+  .ink-btn,
+  .ink-tip {
+    animation: none;
+    transition: none;
+  }
+}
+:root[data-reduce-motion="true"] .ink-row,
+:root[data-reduce-motion="true"] .ink-tool .ink-glyph,
+:root[data-reduce-motion="true"] .ink-btn,
+:root[data-reduce-motion="true"] .ink-tip {
+  animation: none;
+  transition: none;
+}

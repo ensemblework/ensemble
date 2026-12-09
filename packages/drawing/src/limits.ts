@@ -9,12 +9,23 @@ export const BATCH_MAX_BYTES = 2 * 1024 * 1024;
 export const ELEMENT_MAX_BYTES = 1024 * 1024;
 
 /**
- * Live elements a page with ink is meant to hold: near it the page says it is getting heavy. Provisional
- * until the ink layer's stroke budget is measured (session W2).
+ * Live elements a page with ink is meant to hold: near it the page says it is getting heavy. Set from the
+ * ink layer's measured stroke budget (docs/stylus-drawing-build.md, "Stroke budget"): about two to four
+ * handwritten pages, 6 MB of strokes to load. The owner's iPad run confirms or moves it.
  */
-export const INK_PAGE_BUDGET = 5_000;
+export const INK_PAGE_BUDGET = 2_000;
 /** Past this many live elements a page refuses new elements. Edits and deletes, erasing included, still go through. */
 export const INK_PAGE_LIMIT = 2 * INK_PAGE_BUDGET;
+/**
+ * A whiteboard page's limit instead: Excalidraw draws it, not the ink layer, so the ink budget does not apply.
+ * The plan's 10,000 until the whiteboard (W6) measures its own.
+ */
+export const WHITEBOARD_PAGE_LIMIT = 10_000;
+
+/** Live elements a page of this kind of target may hold. */
+export function pageLimit(kind: string): number {
+  return kind === "whiteboard" ? WHITEBOARD_PAGE_LIMIT : INK_PAGE_LIMIT;
+}
 
 /** Points in one freedraw, line or arrow element. */
 export const POINTS_MAX = 10_000;

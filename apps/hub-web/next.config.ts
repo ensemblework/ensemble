@@ -22,7 +22,9 @@ const API_ORIGIN = resolveHubApi({
 });
 
 const nextConfig: NextConfig = {
-  env: { ENSEMBLE_DESKTOP_EXPORT: desktopExport ? "1" : "0" },
+  // Always defined, so a build folds the checks on them and drops the code they guard.
+  // ENSEMBLE_INK_HARNESS=1 keeps the ink harness (/dev/ink) in a production build, only to measure the stroke budget.
+  env: { ENSEMBLE_DESKTOP_EXPORT: desktopExport ? "1" : "0", ENSEMBLE_INK_HARNESS: process.env.ENSEMBLE_INK_HARNESS === "1" ? "1" : "0" },
   ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   ...(desktopExport
     ? {
