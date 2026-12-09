@@ -239,3 +239,60 @@ test("in a dark app the tool row shows a light page's swatches as that page draw
     else document.documentElement.dataset.theme = before;
   }
 });
+
+test("the tool row's swatches follow a light frame that mounts after it", async () => {
+  const before = document.documentElement.dataset.theme;
+  document.documentElement.dataset.theme = "dark";
+  const tree = (pdf: boolean) => (
+    <InkLayer.Root defaultMode="draw">
+      <InkLayer.ToolRow />
+      <InkLayer.Surface>{pdf ? <InkLayer.Frame id="pdf-1" scheme="light" elements={[]} /> : null}</InkLayer.Surface>
+    </InkLayer.Root>
+  );
+  const mounted = await mount(tree(false));
+  try {
+    const black = () => document.querySelector('[aria-label="Black"] .ink-dot')?.getAttribute("style") ?? "";
+    assert.doesNotMatch(black(), /rgb\(30, 30, 30\)|#1e1e1e/i, "no frame yet: the dark app's colours");
+    await act(async () => mounted.root.render(tree(true)));
+    assert.match(black(), /rgb\(30, 30, 30\)|#1e1e1e/i, "the light page mounted: its colours");
+  } finally {
+    await act(async () => mounted.root.unmount());
+    mounted.host.remove();
+    if (before === undefined) delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = before;
+  }
+});
+
+test("a frameFor that throws hides its ink without listing it as lost", async () => {
+  const { anchorElement, newFreedraw } = await import("@ensemble/drawing");
+  const quiet = console.error;
+  console.error = () => undefined;
+  const element = anchorElement(newFreedraw({ id: "on-node", x: 0, y: 0, points: [[0, 0], [20, 4]], pressures: [] }), { kind: "node", id: "n1", w: 100, h: 50 }, { x: 0, y: 0, w: 100, h: 50 }, { x: 5, y: 5 });
+  let lost: (frameId: string) => readonly InkElement[] = () => [];
+  function Bridge() {
+    lost = useInk().lostElements;
+    return null;
+  }
+  const mounted = await mount(
+    <InkLayer.Root>
+      <Bridge />
+      <InkLayer.Surface>
+        <InkLayer.Frame
+          id="d"
+          elements={[element]}
+          frameFor={() => {
+            throw new Error("host failed");
+          }}
+        />
+      </InkLayer.Surface>
+    </InkLayer.Root>,
+  );
+  try {
+    assert.equal(document.querySelector('[data-ink-id="on-node"]'), null, "not drawn");
+    assert.equal(lost("d").length, 0, "and not called lost");
+  } finally {
+    await act(async () => mounted.root.unmount());
+    mounted.host.remove();
+    console.error = quiet;
+  }
+});

@@ -10,6 +10,7 @@ import type { FreedrawElement, InkChangeMeta, InkElement } from "./index";
 const load = createRequire(import.meta.url);
 load.extensions[".css"] = () => undefined;
 const { InkLayer } = load("./index") as typeof import("./index");
+const undoUi = load("../../lib/undo-ui") as typeof import("../../lib/undo-ui");
 
 (globalThis as { React?: typeof React }).React = React;
 window.HTMLElement.prototype.getBoundingClientRect = function box() {
@@ -380,4 +381,72 @@ test("only the surface's own lost capture ends a stroke, and a Pencil tap right 
   } finally {
     await unmount(mounted);
   }
+});
+
+test("⌘Z: a host button inside the surface keeps the app's undo; ink claims only for its own gestures and controls, and by direction", async () => {
+  const changes: Change[] = [];
+  function Page() {
+    const [elements, setElements] = useState<InkElement[]>([]);
+    return (
+      <InkLayer.Root>
+        <InkLayer.ToolRow />
+        <InkLayer.Surface>
+          <button type="button" id="inside">
+            Host button
+          </button>
+          <InkLayer.Frame
+            id="page"
+            elements={elements}
+            onChange={(changed, meta) => {
+              changes.push({ changed, meta });
+              setElements((list) => [...list.filter((element) => !changed.some((next) => next.id === element.id)), ...changed]);
+            }}
+          />
+        </InkLayer.Surface>
+      </InkLayer.Root>
+    );
+  }
+  const mounted = await mount(<Page />);
+  const key = (target: EventTarget, init: KeyboardEventInit) => fire(target, new window.KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true, ...init }));
+  try {
+    await fire(surface(), pointer("pointerdown", { x: 10, y: 10 }));
+    await fire(surface(), pointer("pointermove", { x: 60, y: 14 }));
+    await fire(surface(), pointer("pointerup", { x: 60, y: 14 }));
+    assert.equal(changes.length, 1);
+    assert.equal(undoUi.undoBelongsElsewhere(document.body, false), true, "a pen stroke claims ⌘Z for ink");
+    assert.equal(undoUi.undoBelongsElsewhere(document.body, true), false, "but not ⇧⌘Z: ink has nothing to redo");
+    await key(document.body, { shiftKey: true });
+    assert.equal(changes.length, 1, "⇧⌘Z with nothing to redo in ink is left to the app");
+
+    // (1) A host's button inside the ink surface: the app's undo, not ink's, even right after drawing.
+    const inside = document.getElementById("inside")!;
+    assert.equal(undoUi.editingText(inside), false);
+    inside.focus();
+    await key(inside, {});
+    assert.equal(changes.length, 1, "ink did not undo from a host control");
+    inside.blur();
+
+    // (2) A press the layer passes to the host (a mouse in pen mode) lets go of the claim.
+    await fire(inside, pointer("pointerdown", { x: 5, y: 5, pointerType: "mouse", pointerId: 30 }));
+    await fire(inside, pointer("pointerup", { x: 5, y: 5, pointerType: "mouse", pointerId: 30 }));
+    assert.equal(undoUi.bodyUndoClaim(), null, "the host was used last");
+    await key(document.body, {});
+    assert.equal(changes.length, 1, "⌘Z on the page is the app's now");
+
+    // A press in the tool row claims it again.
+    const undoButton = document.querySelector('[aria-label="Undo"]')!;
+    await fire(undoButton, pointer("pointerdown", { x: 5, y: 5, pointerType: "mouse", pointerId: 31 }));
+    await fire(undoButton, pointer("pointerup", { x: 5, y: 5, pointerType: "mouse", pointerId: 31 }));
+    await key(document.body, {});
+    assert.equal(changes.length, 2, "ink undoes once its controls were used");
+    assert.equal(changes[1]!.changed[0]!.isDeleted, true);
+    // (3) Direction: now ink has a redo and nothing to undo.
+    assert.equal(undoUi.undoBelongsElsewhere(document.body, false), false);
+    assert.equal(undoUi.undoBelongsElsewhere(document.body, true), true);
+    await key(document.body, { ctrlKey: true, metaKey: false, key: "y" });
+    assert.equal(changes.length, 3, "Ctrl+Y redoes the ink");
+  } finally {
+    await unmount(mounted);
+  }
+  assert.equal(undoUi.bodyUndoClaim(), null, "unmounting lets go");
 });

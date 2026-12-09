@@ -75,6 +75,8 @@ export type InkUiState = {
   selection: InkSelection | null;
   /** The frame last drawn, erased, or selected on: the tool row shows its swatches in this frame's scheme. */
   activeFrame: string | null;
+  /** How many frames are on screen. It changes when one mounts or unmounts, so the tool row's scheme follows. */
+  frameCount: number;
 };
 
 type FrameRecord = {
@@ -123,6 +125,8 @@ export class InkStore {
   private readonly busyListeners = new Set<() => void>();
   private readonly placements = new WeakMap<InkElement, { layout: number; placement: Placement | null; lost: boolean }>();
   private readonly boundsCache = new WeakMap<FreedrawElement, { placement: Placement; bounds: Bounds }>();
+  /** Called when an ink gesture starts (a stroke, an erase, a lasso, a move): the Root claims ⌘Z for ink. */
+  onGesture: (() => void) | null = null;
 
   /**
    * Starts from the same state on the server and in the browser, so hydration matches; the browser's
@@ -141,6 +145,7 @@ export class InkStore {
       canRedo: false,
       selection: null,
       activeFrame: null,
+      frameCount: 0,
     };
   }
 
@@ -211,6 +216,13 @@ export class InkStore {
     record.host = host;
     record.layout += 1;
     this.publish(frameId);
+    this.countFrames();
+  }
+
+  private countFrames(): void {
+    let count = 0;
+    for (const record of this.frames.values()) if (record.host) count += 1;
+    this.setUi({ frameCount: count });
   }
 
   detach(frameId: string, host: InkFrameHost): void {
@@ -219,6 +231,7 @@ export class InkStore {
     record.host = null;
     if (this.uiState.selection?.frameId === frameId) this.clearSelection();
     if (this.uiState.activeFrame === frameId) this.setUi({ activeFrame: null });
+    this.countFrames();
   }
 
   /** The frame a gesture starts on. */
