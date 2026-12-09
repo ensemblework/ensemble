@@ -6,6 +6,8 @@ export {
   BatchError,
   ELEMENT_KEYS,
   isSafeLink,
+  isStorableString,
+  jsonBytes,
   sanitizeForSave,
   validateBatch,
   validateElement,

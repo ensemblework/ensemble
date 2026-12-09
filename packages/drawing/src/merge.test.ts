@@ -55,6 +55,15 @@ describe("tombstones", () => {
     assert.equal(elements[0]?.isDeleted, true);
   });
 
+  it("at the same version, the lower nonce wins between a tombstone and an edit (Excalidraw's rule)", () => {
+    const stone = { ...toTombstone(rectangle("r", { version: 5 })), versionNonce: 100 };
+    const edit = rectangle("r", { version: 5, versionNonce: 50 });
+    assert.equal(reconcile<StoredElement>([stone], [edit]).elements[0]?.isDeleted, false, "the edit's lower nonce resurrects it");
+    assert.equal(reconcile<StoredElement>([edit], [stone]).elements[0]?.isDeleted, false);
+    const lowStone = { ...stone, versionNonce: 10 };
+    assert.equal(reconcile<StoredElement>([edit], [lowStone]).elements[0]?.isDeleted, true);
+  });
+
   it("lose to a newer edit made after the delete (Excalidraw's rule, accepted by the plan)", () => {
     const deleted = toTombstone(rectangle("r", { version: 5 }));
     const editedOffline = rectangle("r", { version: 6 });
@@ -94,7 +103,7 @@ describe("reconcile", () => {
   });
 
   it("keeps elements the person is changing", () => {
-    const { elements, applied } = reconcile([text1(3)], [text1(9)], { keepLocal: (id) => id === "t" });
+    const { elements, applied } = reconcile([shape(3)], [shape(9)], { keepLocal: (id) => id === "t" });
     assert.equal(applied.length, 0);
     assert.equal(elements[0]?.version, 3);
   });
@@ -110,13 +119,49 @@ describe("reconcile", () => {
   });
 });
 
-function text1(version: number): StoredElement {
-  return { ...rectangle("t", { version }), type: "rectangle" };
+function shape(version: number): StoredElement {
+  return rectangle("t", { version });
 }
 
 describe("dedupeById", () => {
   it("keeps the winning copy of each id", () => {
     const out = dedupeById([v(2, 5), v(3, 9), v(3, 4), { id: "f", version: 1, versionNonce: 1 }]);
     assert.deepEqual(out, [v(3, 4), { id: "f", version: 1, versionNonce: 1 }]);
+  });
+});
+
+describe("convergence", () => {
+  /** A small deterministic generator, so a failure names its seed. */
+  function random(seed: number) {
+    let state = seed >>> 0;
+    return () => {
+      state = (state * 1_664_525 + 1_013_904_223) >>> 0;
+      return state / 2 ** 32;
+    };
+  }
+
+  function permutations<T>(items: T[]): T[][] {
+    if (items.length <= 1) return [items];
+    return items.flatMap((item, i) => permutations([...items.slice(0, i), ...items.slice(i + 1)]).map((rest) => [item, ...rest]));
+  }
+
+  it("three replicas reach the same state in every order, and the server's dedupe-then-wins agrees", () => {
+    for (let seed = 1; seed <= 60; seed += 1) {
+      const next = random(seed);
+      const ids = ["a", "b", "c"];
+      const replicas = [0, 1, 2].map(() =>
+        ids.flatMap((id): StoredElement[] => {
+          if (next() < 0.25) return [];
+          // Same version and nonce means the same edit, as with Excalidraw's random 31-bit nonces; versions still tie often.
+          const element = rectangle(id, { version: 1 + Math.floor(next() * 3), versionNonce: Math.floor(next() * 2 ** 31), index: `a${ids.indexOf(id)}` });
+          return [next() < 0.3 ? toTombstone(element) : element];
+        }),
+      );
+      const results = permutations(replicas).map((order) => order.reduce<StoredElement[]>((state, batch) => reconcile(state, batch).elements, []));
+      for (const result of results) assert.deepEqual(result, results[0], `seed ${seed}`);
+      const server = dedupeById(replicas.flat());
+      const sorted = (list: StoredElement[]) => [...list].sort((x, y) => x.id.localeCompare(y.id));
+      assert.deepEqual(sorted(server), sorted(results[0]!), `seed ${seed}: server`);
+    }
   });
 });

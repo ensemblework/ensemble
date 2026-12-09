@@ -9,7 +9,7 @@ import type { StoredElement } from "./types.js";
  * use `COLLATE "C"` for the same reason. A null key sorts last.
  */
 export function compareIndex(a: string | null | undefined, b: string | null | undefined): number {
-  if (a === b) return 0;
+  if (a === b || (a == null && b == null)) return 0;
   if (a == null) return 1;
   if (b == null) return -1;
   return a < b ? -1 : 1;

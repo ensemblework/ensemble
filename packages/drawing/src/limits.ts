@@ -26,8 +26,12 @@ export const CUSTOM_DATA_MAX_BYTES = 4 * 1024;
 export const COORD_LIMIT = 10_000_000;
 /** Absolute value of `angle`, in radians. Excalidraw keeps it in [0, 2π). */
 export const ANGLE_LIMIT = 10;
-/** Highest element `version` accepted, leaving room for the server to supersede above it. */
+/** Highest `version` of a live element: room is left above it to delete one stored at the cap. */
 export const VERSION_MAX = 1_000_000_000;
+/** Highest `version` of a tombstone, the largest the database's integer column holds. */
+export const TOMBSTONE_VERSION_MAX = 2_147_483_647;
+/** How far one write may move an element's version past the stored one (the server checks it). */
+export const VERSION_JUMP_MAX = 1_000_000;
 export const ID_MAX = 100;
 export const LINK_MAX = 2_048;
 export const GROUPS_MAX = 64;

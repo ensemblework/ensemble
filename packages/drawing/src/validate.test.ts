@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { ALL_TYPES, arrow, freedraw, image, line, rectangle, text } from "./fixtures.js";
-import { BATCH_MAX_ELEMENTS, BATCH_MAX_BYTES, COORD_LIMIT, POINTS_MAX, TEXT_MAX, VERSION_MAX } from "./limits.js";
-import { BatchError, isSafeLink, sanitizeForSave, validateBatch, validateElement, type RefusalCode } from "./validate.js";
+import { BATCH_MAX_ELEMENTS, BATCH_MAX_BYTES, COORD_LIMIT, POINTS_MAX, TEXT_MAX, TOMBSTONE_VERSION_MAX, VERSION_MAX } from "./limits.js";
+import { BatchError, isSafeLink, isStorableString, jsonBytes, sanitizeForSave, validateBatch, validateElement, type RefusalCode } from "./validate.js";
 
 function refused(input: unknown, code: RefusalCode): void {
   const result = validateElement(input);
@@ -114,14 +114,14 @@ describe("validateElement: points and pressures", () => {
     refused(freedraw("ink", { points: [[0, Number.NaN]], pressures: [] }), "points");
     refused(freedraw("ink", { points: [[COORD_LIMIT + 1, 0]], pressures: [] }), "points");
     refused(freedraw("ink", { points: "0,0" as never }), "points");
-    refused({ ...freedraw(), points: undefined }, "points");
+    refused({ ...freedraw(), points: undefined }, "field");
     refused(line("l", { points: [["0", 0]] as never }), "points");
   });
 
-  it("needs one pressure per point, none, or no pressures field at all", () => {
+  it("needs one pressure per point, or none", () => {
     accepted(freedraw("ink", { pressures: [], simulatePressure: true }));
     const { pressures: _pressures, ...noPressures } = freedraw();
-    accepted(noPressures);
+    refused(noPressures, "field");
     refused(freedraw("ink", { pressures: [0.5] }), "points");
     refused(freedraw("ink", { pressures: [0.2, 0.4, 1.5] }), "points");
     refused(freedraw("ink", { pressures: [0.2, 0.4, -0.1] }), "points");
@@ -133,7 +133,7 @@ describe("validateElement: text", () => {
     accepted(text("t", { text: "x".repeat(TEXT_MAX), originalText: "x".repeat(TEXT_MAX) }));
     refused(text("t", { text: "x".repeat(TEXT_MAX + 1) }), "text");
     refused(text("t", { originalText: "x".repeat(TEXT_MAX + 1) }), "text");
-    refused({ ...text(), text: undefined }, "text");
+    refused({ ...text(), text: undefined }, "field");
     refused({ ...rectangle("f"), type: "frame", name: "x".repeat(1_001) }, "text");
   });
 });
@@ -179,9 +179,12 @@ describe("validateElement: customData", () => {
   });
 
   it("refuses customData over 4 KB", () => {
-    const big = { ensemble: { anchor: { kind: "block", id: "b" } }, pad: "x".repeat(5_000) };
+    // 1,400 CJK characters fit the quote cap but are about 4.2 KB of UTF-8.
+    const quote = "\u6587".repeat(1_400);
+    const big = { ensemble: { anchor: { kind: "text", block: "b", quote, start: 0, end: 1_400, lines: 3, w: 600, h: 60 } } };
     const result = validateElement(freedraw("i", { customData: big as never }));
-    assert.ok(!result.ok && result.code === "custom_data" && /4 KB/.test(result.reason));
+    assert.ok(!result.ok && result.code === "custom_data" && /4 KB/.test(result.reason), result.ok ? "" : result.reason);
+    accepted(freedraw("i", { customData: { ensemble: { anchor: { ...big.ensemble.anchor, quote: "x".repeat(1_400) } } } as never }));
   });
 });
 
@@ -287,5 +290,83 @@ describe("sanitizeForSave", () => {
     const result = sanitizeForSave({ ...rectangle(), type: "embeddable" });
     assert.equal(result.ok, false);
     assert.equal(sanitizeForSave({ ...rectangle(), link: "javascript:alert(1)" }).ok, false);
+  });
+});
+
+describe("review fixes", () => {
+  it("refuses malformed fractional keys that would break every other client's keyBetween", () => {
+    for (const index of ["a", "a00", "0", "A", "Z", "b0", "A00000000000000000000000000"]) refused({ ...rectangle(), index }, "shape");
+    for (const index of ["a0", "Zz", "a0V", "b00", null]) accepted({ ...rectangle(), index });
+    refused({ ...rectangle(), index: undefined }, "field");
+  });
+
+  it("refuses strings the database cannot store: U+0000 and unpaired surrogates", () => {
+    assert.equal(isStorableString("a\u0000b"), false);
+    assert.equal(isStorableString("a\ud800b"), false);
+    assert.equal(isStorableString("a\udc00b"), false);
+    assert.equal(isStorableString("\ud83d\ude00 fine"), true);
+    for (const bad of ["a\u0000b", "a\ud800b"]) {
+      refused(text("t", { text: bad }), "text");
+      refused(text("t", { originalText: bad }), "text");
+      refused({ ...rectangle("f"), type: "frame", name: bad }, "text");
+      refused({ ...rectangle(), link: `https://example.com/${bad}` }, "link");
+      const quote = { kind: "text", block: "b", quote: "words", start: 0, end: 5, lines: 1, w: 10, h: 10 };
+      refused(freedraw("i", { customData: { ensemble: { anchor: { ...quote, quote: bad } } } as never }), "custom_data");
+      refused(freedraw("i", { customData: { ensemble: { anchor: { ...quote, prefix: bad } } } as never }), "custom_data");
+      refused(freedraw("i", { customData: { ensemble: { anchor: { ...quote, suffix: bad } } } as never }), "custom_data");
+    }
+    refused(freedraw("i", { customData: { ensemble: { anchor: { kind: "text", block: "b", quote: "", start: 0, end: 0, lines: 1, w: 1, h: 1 } } } as never }), "custom_data");
+  });
+
+  it("lets an element stored at the version cap still be deleted", () => {
+    refused({ ...rectangle(), version: VERSION_MAX + 1 }, "version");
+    accepted({ ...rectangle(), version: VERSION_MAX + 1, isDeleted: true });
+    accepted({ id: "x", type: "rectangle", version: TOMBSTONE_VERSION_MAX, versionNonce: 1, index: null, isDeleted: true });
+    refused({ id: "x", type: "rectangle", version: TOMBSTONE_VERSION_MAX + 1, versionNonce: 1, index: null, isDeleted: true }, "version");
+  });
+
+  it("gives every refused type a readable reason, prototype names included", () => {
+    for (const type of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"]) {
+      const result = validateElement({ ...rectangle(), type });
+      assert.ok(!result.ok && result.code === "type" && typeof result.reason === "string" && result.reason.includes("can't be saved"), type);
+    }
+  });
+
+  it("needs every field Excalidraw 0.18.1 always writes", () => {
+    for (const key of ["strokeWidth", "strokeColor", "opacity", "groupIds", "updated", "locked", "seed", "isDeleted", "width"]) {
+      const element: Record<string, unknown> = { ...freedraw() };
+      delete element[key];
+      refused(element, key === "isDeleted" ? "field" : "field");
+    }
+    refused({ id: "f", type: "freedraw", version: 1, versionNonce: 0, index: null, x: 0, y: 0, points: [] }, "field");
+    const elbow = { ...arrow(), elbowed: true, fixedSegments: null, startIsSpecial: null, endIsSpecial: null };
+    accepted(elbow);
+    const { fixedSegments: _segments, startIsSpecial: _start, endIsSpecial: _end, ...plainArrow } = elbow;
+    accepted({ ...plainArrow, elbowed: false });
+    const { customData: _none, ...noCustomData } = freedraw("c", { customData: { ensemble: { role: "highlighter" } } });
+    accepted(noCustomData);
+  });
+
+  it("refuses control, invisible and reordering characters in links", () => {
+    for (const link of ["https://example.com/\u0085x", "https://example.com/\u202egnp.exe", "https://exa\u200bmple.com", "https://example.com/\u2066x", "\ufeffhttps://example.com"]) {
+      assert.equal(isSafeLink(link), false, JSON.stringify(link));
+    }
+    assert.equal(isSafeLink("https://example.com/caf\u00e9"), true);
+  });
+
+  it("returns a copy of a live element, not the caller's object", () => {
+    const input = freedraw();
+    const result = validateElement(input);
+    assert.ok(result.ok);
+    if (result.ok) {
+      assert.notEqual(result.element, input);
+      assert.deepEqual(result.element, input);
+    }
+  });
+
+  it("caps a batch's bytes whether or not the caller measured them", () => {
+    const heavy = Array.from({ length: 300 }, (_, i) => text(`t${i}`, { text: "\u6587".repeat(3_000), originalText: "\u6587".repeat(3_000) }));
+    assert.ok(jsonBytes(heavy) > BATCH_MAX_BYTES);
+    assert.throws(() => validateBatch(heavy), (error: unknown) => error instanceof BatchError && error.code === "too_large");
   });
 });

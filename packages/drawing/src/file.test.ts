@@ -32,7 +32,9 @@ describe("toExcalidrawFile", () => {
     });
     const atLastPosition = toExcalidrawFile([ink]).elements[0]!;
     assert.deepEqual([atLastPosition.x, atLastPosition.y], [510, 105]);
+    assert.deepEqual(atLastPosition.customData, { ensemble: { at: { x: 510, y: 105 } } }, "the anchor goes; `at` stays");
     const scaled = toExcalidrawFile([ink], { frameFor: () => ({ x: 0, y: 0, w: 200, h: 100 }) }).elements[0]!;
+    assert.equal(scaled.customData?.ensemble?.anchor, undefined);
     assert.deepEqual([scaled.x, scaled.y, scaled.width, scaled.height], [20, 10, 160, 80]);
     assert.deepEqual((scaled as typeof ink).points[2], [20, 24]);
     assert.equal(ink.x, 10, "the input is not changed");
@@ -69,6 +71,11 @@ describe("factory", () => {
     assert.ok(validateElement(pen).ok);
     assert.equal(pen.simulatePressure, false);
     assert.deepEqual([pen.width, pen.height], [9, 5]);
+    assert.deepEqual(
+      [newFreedraw({ points: [[5, 5], [10, 10]] }).width, newFreedraw({ points: [[5, 5], [10, 10]] }).height],
+      [5, 5],
+      "the box is the points' own, not from the origin",
+    );
     const mouse = newFreedraw({ points: [[0, 0]] });
     assert.equal(mouse.simulatePressure, true);
     assert.ok(validateElement(mouse).ok);

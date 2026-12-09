@@ -12,7 +12,9 @@ describe("compareIndex", () => {
     assert.equal(compareIndex("a0", "Zz") > 0, true);
   });
 
-  it("puts null keys last", () => {
+  it("puts null keys last, and treats null and undefined alike", () => {
+    assert.equal(compareIndex(undefined, null), 0);
+    assert.equal(compareIndex(null, undefined), 0);
     assert.equal(compareIndex(null, "a0"), 1);
     assert.equal(compareIndex("a0", null), -1);
     assert.equal(compareIndex(null, null), 0);
