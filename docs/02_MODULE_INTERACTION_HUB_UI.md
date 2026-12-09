@@ -543,6 +543,8 @@ When there is no room beside the page (a side peek, a small window, or a bordere
 
 Where document comments are enabled, blocks with comments retain their existing thread marker on hover. Other blocks offer the new-comment button. Select text to start another comment on a passage.
 
+**Writing spaces** (`components/editor/writing-space.ts`) are room to write by hand: a paragraph with a `space` height, shown as blank room that many column widths tall (it scales with the column, as ink does), with a dashed outline on hover and while the caret is in it, and "Writing space" as its hint when empty. While the drawings module is on, `/space` (Writing space) turns an empty line into one or adds one after the caret's block, and the handle menu offers **Insert space below**; a space's menu offers **Remove space** (an empty space goes, one with text becomes an ordinary line). Typing into a space keeps its height as the least it takes, with the text at its top; Enter at its end starts an ordinary line. Backspace at a space's start, or Delete at the end of the line above it, selects the space first, so a second press removes it. Spaces already on a page show as room whether drawings is on or not, and view-only copies show them without the outline.
+
 
 #### Select and edit several blocks
 

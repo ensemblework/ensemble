@@ -674,6 +674,14 @@ select:focus-visible {
 .ProseMirror > * + * {
   margin-top: 0.35em;
 }
+/* A writing space (components/editor/writing-space.ts): blank room for the pen, `--space` column widths
+   tall (a `cqw` is a hundredth of the page column). The page is a size container only while it holds a
+   space, so every other page lays out exactly as before. Its outline shows on hover and while the caret
+   is in it, outside its box so the text never moves. */
+.ProseMirror:has(> p[data-space]) { container-type: inline-size; }
+.ProseMirror > p[data-space] { min-height: calc(var(--space) * 100cqw); border-radius: 4px; }
+.ProseMirror[contenteditable="true"] > p[data-space]:hover,
+.ProseMirror > p[data-space].is-current-space { outline: 1px dashed var(--line-strong); outline-offset: 6px; }
 .block-editor-body { position: relative; }
 /* --controls-indent: a nested block's handle sits beside it (a list item's beside its bullet). */
 .block-controls { position: absolute; left: calc(-50px + var(--controls-indent, 0px)); display: flex; gap: 1px; padding-top: 3px; transition: left 120ms ease; }
