@@ -47,6 +47,7 @@ Where a change usually needs a doc update:
 | Context Bridge (`apps/context-bridge`, `apps/hub-api/src/bridge`) | [`docs/CONTEXT_BRIDGE.md`](docs/CONTEXT_BRIDGE.md) |
 | Plots (`app/(hub)/plots`, `src/plots`, `ensemble_agent/plots`) | [`docs/20_PLOTS_DESIGN.md`](docs/20_PLOTS_DESIGN.md) |
 | Block diagrams (`packages/block-diagrams`) | [`docs/21`](docs/21_BLOCK_DIAGRAMS_DSL.md), [`docs/21` cheat sheet](docs/21_BLOCK_DIAGRAMS_CHEATSHEET.md), [`docs/22`](docs/22_BLOCK_DIAGRAMS_FOR_AGENTS.md) and `.github/skills/block-diagrams/SKILL.md` (22 and the skill are the same text) |
+| Drawing elements (`packages/drawing`) | [`packages/drawing/README.md`](packages/drawing/README.md), [`docs/stylus-drawing-feature-plan.md`](docs/stylus-drawing-feature-plan.md) |
 | Quick capture (`apps/quick-capture`) | [`docs/20_QUICK_CAPTURE.md`](docs/20_QUICK_CAPTURE.md) |
 | Desktop app (`apps/desktop`, `src/desktop`, `src/transfer`, `scripts/*desktop*`, `scripts/build-mac-dmg.sh`) | [`docs/DESKTOP.md`](docs/DESKTOP.md), [`docs/desktop/MAC_CHECKLIST.md`](docs/desktop/MAC_CHECKLIST.md), [`docs/desktop/WINDOWS_CHECKLIST.md`](docs/desktop/WINDOWS_CHECKLIST.md) |
 | Remote tasks and devices (`src/remote`, `src/devices`) | [`docs/25`](docs/25_REMOTE_TASKS_ON_YOUR_COMPUTER.md) |
@@ -82,7 +83,7 @@ New docs go in `docs/` and get a row in [`docs/README.md`](docs/README.md). Plan
 | `apps/desktop` | Tauri desktop app (local sidecar + PGlite) |
 | `apps/quick-capture` | Tauri tray app with a global shortcut |
 | `apps/skill-forge` | Skill Forge package (stub) |
-| `packages/*` | `shared-types` (Zod), `block-diagrams`, `ide-theme`, `skill-library`, `prompts` |
+| `packages/*` | `shared-types` (Zod), `block-diagrams`, `drawing`, `ide-theme`, `skill-library`, `prompts` |
 | `packaging/` | CLI release metadata: Homebrew, Scoop, winget, nfpm, AUR |
 | `infra/` | Local docker-compose (Postgres + Redis) and `deploy/` for a VM |
 | `docs/` | Design and operating docs; start at `docs/README.md` |
@@ -130,6 +131,7 @@ pnpm --filter @ensemble/docs test                 # docs links, headings, extrac
 pnpm --filter @ensemble/shared-types test
 pnpm --filter @ensemble/prompts test              # instruction sections: assemble, budgets, generated module up to date
 pnpm --filter @ensemble/block-diagrams test
+pnpm --filter @ensemble/drawing test
 pnpm --filter @ensemble/skill-library test
 pnpm --filter @ensemble/ide-theme test
 pnpm bridge:verify                              # context bridge

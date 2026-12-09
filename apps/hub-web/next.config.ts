@@ -31,7 +31,7 @@ const nextConfig: NextConfig = {
         images: { unoptimized: true },
       }
     : {}),
-  transpilePackages: ["@ensemble/brand", "@ensemble/shared-types", "@ensemble/ide-theme", "@ensemble/block-diagrams", "@ensemble/skill-library"],
+  transpilePackages: ["@ensemble/brand", "@ensemble/shared-types", "@ensemble/ide-theme", "@ensemble/block-diagrams", "@ensemble/drawing", "@ensemble/skill-library"],
   // Every corner of the hub holds a control (Settings, the Ask launcher, the avatar menu, the
   // home link), so the dev badge would cover one. Build and runtime errors still open the overlay.
   devIndicators: false,

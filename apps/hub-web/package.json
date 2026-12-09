@@ -28,6 +28,7 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@ensemble/block-diagrams": "workspace:*",
+    "@ensemble/drawing": "workspace:*",
     "@ensemble/brand": "workspace:*",
     "@ensemble/ide-theme": "workspace:*",
     "@ensemble/shared-types": "workspace:*",
