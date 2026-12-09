@@ -1,6 +1,7 @@
 import type { ArrowElement, DrawingElement, FrameElement, FreedrawElement, GenericElement, ImageElement, LinearElement, TextElement } from "./types.js";
 
-// Elements shaped exactly as Excalidraw 0.18.1 writes them, for tests.
+// Elements with every field Excalidraw 0.18.1's element factories write (`element/newElement.ts` and its
+// types), for tests.
 
 function base(id: string) {
   return {

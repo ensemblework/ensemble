@@ -137,8 +137,8 @@ jobs:
           token: ${{ secrets.VERCEL_TOKEN }}
           org-id: ${{ secrets.VERCEL_ORG_ID }}
           project-id: ${{ secrets.VERCEL_PROJECT_ID_APP }}
-          # What the Hub is built from (the same list as test-web.yml).
-          paths: apps/hub-web packages/block-diagrams packages/brand packages/ide-theme packages/shared-types packages/skill-library package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json turbo.json .vercelignore .github/actions/vercel-deploy
+          # What the Hub is built from (test-web.yml keeps the testing site's own copy of this list).
+          paths: apps/hub-web packages/block-diagrams packages/brand packages/drawing packages/ide-theme packages/shared-types packages/skill-library package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json turbo.json .vercelignore .github/actions/vercel-deploy
           force: ${{ github.event_name == 'workflow_dispatch' }}
 
   landing:

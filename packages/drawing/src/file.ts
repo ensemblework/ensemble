@@ -32,9 +32,18 @@ export interface ExcalidrawFileOptions {
   frameFor?: (anchor: Anchor) => { x: number; y: number; w?: number; h?: number } | null | undefined;
 }
 
+/** The element at absolute coordinates, without its anchor (so reading the file back does not offset it twice); `at` stays. */
 function absolute(element: DrawingElement, placement: Placement): DrawingElement {
-  if (placement.x === element.x && placement.y === element.y && placement.scaleX === 1 && placement.scaleY === 1) return element;
+  const data = element.customData?.ensemble;
+  if (!data?.anchor && data?.w === undefined && placement.scaleX === 1 && placement.scaleY === 1 && placement.x === element.x && placement.y === element.y) return element;
   const moved = { ...element, x: placement.x, y: placement.y } as DrawingElement;
+  if (data) {
+    const { anchor: _anchor, w: _width, ...rest } = data;
+    const { ensemble: _ensemble, ...others } = element.customData ?? {};
+    const next = Object.keys(rest).length ? { ...others, ensemble: rest } : others;
+    if (Object.keys(next).length) moved.customData = next;
+    else delete moved.customData;
+  }
   if (placement.scaleX === 1 && placement.scaleY === 1) return moved;
   moved.width = element.width * placement.scaleX;
   moved.height = element.height * placement.scaleY;

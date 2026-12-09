@@ -2,6 +2,13 @@
 // `@excalidraw/excalidraw`'s `element/types.d.ts` without importing the package, so hub-api, tests
 // and the ink layer never load Excalidraw.
 
+/**
+ * What ink is drawn on (`drawing_documents.target_kind`): a page (TaskPage, task pages included), a project
+ * page, a meeting's notes, a diagram, a file, or a whiteboard (its document is the whiteboard).
+ */
+export const DRAWING_TARGET_KINDS = ["page", "project", "meeting", "diagram", "file", "whiteboard"] as const;
+export type TargetKind = (typeof DRAWING_TARGET_KINDS)[number];
+
 /** Element types the store accepts. `embeddable`, `iframe`, `magicframe` and anything else are refused. */
 export const ELEMENT_TYPES = ["rectangle", "ellipse", "diamond", "arrow", "line", "freedraw", "text", "image", "frame"] as const;
 export type ElementType = (typeof ELEMENT_TYPES)[number];

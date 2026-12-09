@@ -16,9 +16,11 @@ import {
   QUOTE_CONTEXT_MAX,
   QUOTE_MAX,
   TEXT_MAX,
+  TOMBSTONE_VERSION_MAX,
   VERSION_MAX,
 } from "./limits.js";
 import { dedupeById, toTombstone } from "./merge.js";
+import { isIndexKey } from "./order.js";
 import { ELEMENT_TYPES, type ElementType, type StoredElement } from "./types.js";
 
 // The rules in the plan's Security section. Every element from a client, an agent or another person
@@ -59,10 +61,11 @@ class Refused extends Error {
 
 const ID_RE = /^[A-Za-z0-9_.:-]+$/;
 const FILE_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
-const INDEX_RE = /^[0-9A-Za-z]+$/;
 // Hex, a named colour, `transparent`, or an rgb()/hsl() form. Nothing that could close an SVG attribute.
 const COLOR_RE = /^(?:#[0-9a-fA-F]{3,8}|[a-zA-Z]{1,32}|(?:rgb|rgba|hsl|hsla)\([0-9.,%\s/deg+-]{1,64}\))$/;
-const CONTROL_RE = /[\u0000-\u001f\u007f]/;
+// C0 and C1 controls, and the marks that reorder or hide text: a link is shown outside Excalidraw too.
+const LINK_HIDDEN_RE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
+const UTF8 = new TextEncoder();
 
 const FILL_STYLES = new Set(["hachure", "cross-hatch", "solid", "zigzag"]);
 const STROKE_STYLES = new Set(["solid", "dashed", "dotted"]);
@@ -84,11 +87,11 @@ const ARROWHEADS = new Set([
   "crowfoot_one_or_many",
 ]);
 const ALLOWED_TYPES = new Set<string>(ELEMENT_TYPES);
-const REFUSED_TYPE_REASONS: Record<string, string> = {
-  embeddable: "Embedded web pages can't be saved in a drawing.",
-  iframe: "Embedded web pages can't be saved in a drawing.",
-  magicframe: "AI frames can't be saved in a drawing.",
-};
+const REFUSED_TYPE_REASONS = new Map<string, string>([
+  ["embeddable", "Embedded web pages can't be saved in a drawing."],
+  ["iframe", "Embedded web pages can't be saved in a drawing."],
+  ["magicframe", "AI frames can't be saved in a drawing."],
+]);
 
 const BASE_KEYS = [
   "id",
@@ -120,6 +123,11 @@ const BASE_KEYS = [
   "customData",
 ] as const;
 const LINEAR_KEYS = ["points", "lastCommittedPoint", "startBinding", "endBinding", "startArrowhead", "endArrowhead"] as const;
+const TEXT_KEYS = ["fontSize", "fontFamily", "text", "textAlign", "verticalAlign", "containerId", "originalText", "autoResize", "lineHeight"] as const;
+const FREEDRAW_KEYS = ["points", "pressures", "simulatePressure", "lastCommittedPoint"] as const;
+const IMAGE_KEYS = ["fileId", "status", "scale", "crop"] as const;
+/** Keys Excalidraw 0.18.1 writes on some elements only: an elbow arrow's segments, and `customData`. */
+const OPTIONAL_KEYS = ["customData", "fixedSegments", "startIsSpecial", "endIsSpecial"] as const;
 
 /** The fields each element type may carry, as Excalidraw 0.18.1 writes them. */
 export const ELEMENT_KEYS: Readonly<Record<ElementType, ReadonlySet<string>>> = {
@@ -127,25 +135,20 @@ export const ELEMENT_KEYS: Readonly<Record<ElementType, ReadonlySet<string>>> = 
   ellipse: new Set(BASE_KEYS),
   diamond: new Set(BASE_KEYS),
   frame: new Set([...BASE_KEYS, "name"]),
-  text: new Set([
-    ...BASE_KEYS,
-    "fontSize",
-    "fontFamily",
-    "text",
-    "textAlign",
-    "verticalAlign",
-    "containerId",
-    "originalText",
-    "autoResize",
-    "lineHeight",
-  ]),
+  text: new Set([...BASE_KEYS, ...TEXT_KEYS]),
   line: new Set([...BASE_KEYS, ...LINEAR_KEYS]),
   arrow: new Set([...BASE_KEYS, ...LINEAR_KEYS, "elbowed", "fixedSegments", "startIsSpecial", "endIsSpecial"]),
-  freedraw: new Set([...BASE_KEYS, "points", "pressures", "simulatePressure", "lastCommittedPoint"]),
-  image: new Set([...BASE_KEYS, "fileId", "status", "scale", "crop"]),
+  freedraw: new Set([...BASE_KEYS, ...FREEDRAW_KEYS]),
+  image: new Set([...BASE_KEYS, ...IMAGE_KEYS]),
 };
 
 const ENSEMBLE_KEYS = new Set(["anchor", "at", "w", "role", "by", "change", "attached"]);
+const TEXT_ANCHOR_KEYS = new Set(["kind", "block", "quote", "prefix", "suffix", "start", "end", "lines", "w", "h"]);
+
+/** Bytes of a value as UTF-8 JSON, which is what the body limit and the database count. */
+export function jsonBytes(value: unknown): number {
+  return UTF8.encode(JSON.stringify(value)).length;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -178,6 +181,30 @@ function integer(value: unknown, name: string, min: number, max: number): number
 
 function optional(record: Record<string, unknown>, key: string, check: (value: unknown) => void): void {
   if (record[key] !== undefined) check(record[key]);
+}
+
+/** True when Postgres jsonb can store the string: no U+0000 and no unpaired surrogate. */
+export function isStorableString(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code === 0) return false;
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) return false;
+  }
+  return true;
+}
+
+/**
+ * A free string a person or agent typed. One the database cannot store would fail the whole batch's
+ * statement and come back from the outbox forever, so it is refused here.
+ */
+function storableString(value: unknown, name: string, max: number, code: RefusalCode = "text"): string {
+  if (typeof value !== "string" || value.length > max) fail(code, `${name} must be text of at most ${max.toLocaleString("en-US")} characters.`);
+  if (!isStorableString(value)) fail(code, `${name} has characters that can't be saved.`);
+  return value;
 }
 
 function idString(value: unknown, name: string): string {
@@ -250,23 +277,16 @@ function binding(value: unknown, name: string): void {
 }
 
 /**
- * True for links a drawing may hold: `https:`, `http:`, `mailto:`, or a Hub path (`/…`, not `//…`).
- * Node and the phone app show drawing text outside Excalidraw, so other schemes are refused here
- * rather than left to one renderer's sanitising.
+ * True for links a drawing may hold: `https:`, `http:`, `mailto:`, or a Hub path (`/…`, not `//…`), with no
+ * control, invisible or reordering characters and no surrounding spaces. Node and the phone app show drawing
+ * text outside Excalidraw, so other schemes are refused here rather than left to one renderer's sanitising.
  */
 export function isSafeLink(link: string): boolean {
-  if (link.length === 0 || link.length > LINK_MAX || CONTROL_RE.test(link)) return false;
-  const trimmed = link.trim();
-  if (trimmed !== link) return false;
+  if (link.length === 0 || link.length > LINK_MAX || LINK_HIDDEN_RE.test(link) || !isStorableString(link)) return false;
+  if (link.trim() !== link) return false;
   if (link.startsWith("/")) return !link.startsWith("//") && !link.startsWith("/\\");
   const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(link)?.[1]?.toLowerCase();
   return scheme === "https" || scheme === "http" || scheme === "mailto";
-}
-
-const TEXT_ANCHOR_KEYS = new Set(["kind", "block", "quote", "prefix", "suffix", "start", "end", "lines", "w", "h"]);
-
-function quoteText(value: unknown, name: string, max: number): void {
-  if (typeof value !== "string" || value.length > max) fail("custom_data", `${name} must be text of at most ${max.toLocaleString("en-US")} characters.`);
 }
 
 function anchor(value: unknown): void {
@@ -274,9 +294,9 @@ function anchor(value: unknown): void {
   if (value.kind === "text") {
     for (const key of Object.keys(value)) if (!TEXT_ANCHOR_KEYS.has(key)) fail("custom_data", `anchor.${key} is not a field drawings keep.`);
     idString(value.block, "anchor.block");
-    quoteText(value.quote, "anchor.quote", QUOTE_MAX);
-    optional(value, "prefix", (prefix) => quoteText(prefix, "anchor.prefix", QUOTE_CONTEXT_MAX));
-    optional(value, "suffix", (suffix) => quoteText(suffix, "anchor.suffix", QUOTE_CONTEXT_MAX));
+    if (storableString(value.quote, "anchor.quote", QUOTE_MAX, "custom_data").length === 0) fail("custom_data", "anchor.quote must name the marked words.");
+    optional(value, "prefix", (prefix) => storableString(prefix, "anchor.prefix", QUOTE_CONTEXT_MAX, "custom_data"));
+    optional(value, "suffix", (suffix) => storableString(suffix, "anchor.suffix", QUOTE_CONTEXT_MAX, "custom_data"));
     const start = integer(value.start, "anchor.start", 0, Number.MAX_SAFE_INTEGER);
     integer(value.end, "anchor.end", start, Number.MAX_SAFE_INTEGER);
     integer(value.lines, "anchor.lines", 1, 10_000);
@@ -303,34 +323,38 @@ function anchor(value: unknown): void {
 
 function customData(value: unknown): void {
   if (!isRecord(value)) fail("custom_data", "customData must be an object.");
-  if (JSON.stringify(value).length > CUSTOM_DATA_MAX_BYTES) fail("custom_data", "customData is over 4 KB.");
   for (const key of Object.keys(value)) if (key !== "ensemble") fail("custom_data", `customData.${key} is not kept in drawings.`);
   const ensemble = value.ensemble;
-  if (ensemble === undefined) return;
-  if (!isRecord(ensemble)) fail("custom_data", "customData.ensemble must be an object.");
-  for (const key of Object.keys(ensemble)) if (!ENSEMBLE_KEYS.has(key)) fail("custom_data", `customData.ensemble.${key} is not a field drawings keep.`);
-  optional(ensemble, "anchor", anchor);
-  optional(ensemble, "at", (at) => {
-    if (!isRecord(at) || Object.keys(at).some((key) => key !== "x" && key !== "y")) fail("custom_data", "at must be { x, y }.");
-    finite(at.x, "at.x", -COORD_LIMIT, COORD_LIMIT);
-    finite(at.y, "at.y", -COORD_LIMIT, COORD_LIMIT);
-  });
-  optional(ensemble, "w", (width) => positive(width, "w", COORD_LIMIT));
-  optional(ensemble, "change", (change) => idString(change, "change"));
-  optional(ensemble, "role", (role) => {
-    if (role !== "highlighter") fail("custom_data", "role must be highlighter.");
-  });
-  optional(ensemble, "by", (by) => {
-    if (by !== "agent") fail("custom_data", "by must be agent.");
-  });
-  optional(ensemble, "attached", (attached) => {
-    if (attached !== true) fail("custom_data", "attached must be true.");
-  });
+  if (ensemble !== undefined) {
+    if (!isRecord(ensemble)) fail("custom_data", "customData.ensemble must be an object.");
+    for (const key of Object.keys(ensemble)) if (!ENSEMBLE_KEYS.has(key)) fail("custom_data", `customData.ensemble.${key} is not a field drawings keep.`);
+    optional(ensemble, "anchor", anchor);
+    optional(ensemble, "at", (at) => {
+      if (!isRecord(at) || Object.keys(at).some((key) => key !== "x" && key !== "y")) fail("custom_data", "at must be { x, y }.");
+      finite(at.x, "at.x", -COORD_LIMIT, COORD_LIMIT);
+      finite(at.y, "at.y", -COORD_LIMIT, COORD_LIMIT);
+    });
+    optional(ensemble, "w", (width) => positive(width, "w", COORD_LIMIT));
+    optional(ensemble, "change", (change) => idString(change, "change"));
+    optional(ensemble, "role", (role) => {
+      if (role !== "highlighter") fail("custom_data", "role must be highlighter.");
+    });
+    optional(ensemble, "by", (by) => {
+      if (by !== "agent") fail("custom_data", "by must be agent.");
+    });
+    optional(ensemble, "attached", (attached) => {
+      if (attached !== true) fail("custom_data", "attached must be true.");
+    });
+  }
+  // Measured once every field is known to be plain data.
+  if (jsonBytes(value) > CUSTOM_DATA_MAX_BYTES) fail("custom_data", "customData is over 4 KB.");
 }
 
-function versionFields(record: Record<string, unknown>): void {
-  if (typeof record.version !== "number" || !Number.isInteger(record.version) || record.version < 1 || record.version > VERSION_MAX) {
-    fail("version", `version must be a whole number from 1 to ${VERSION_MAX}.`);
+function versionFields(record: Record<string, unknown>, deleted: boolean): void {
+  // A tombstone may go one past the live cap, so an element stored at the cap can still be deleted.
+  const max = deleted ? TOMBSTONE_VERSION_MAX : VERSION_MAX;
+  if (typeof record.version !== "number" || !Number.isInteger(record.version) || record.version < 1 || record.version > max) {
+    fail("version", `version must be a whole number from 1 to ${max}.`);
   }
   if (
     typeof record.versionNonce !== "number" ||
@@ -343,60 +367,64 @@ function versionFields(record: Record<string, unknown>): void {
 }
 
 function indexField(value: unknown): void {
-  if (value === null || value === undefined) return;
-  if (typeof value !== "string" || value.length === 0 || value.length > INDEX_MAX || !INDEX_RE.test(value)) {
-    fail("shape", "index must be a fractional key of letters and digits.");
+  if (value === null) return;
+  // A malformed key would make every other client's next `keyBetween` throw.
+  if (typeof value !== "string" || value.length === 0 || value.length > INDEX_MAX || !isIndexKey(value)) {
+    fail("shape", "index must be a fractional key.");
   }
 }
 
 function typeOf(record: Record<string, unknown>): ElementType {
   const type = record.type;
   if (typeof type !== "string") fail("type", "type is missing.");
-  if (!ALLOWED_TYPES.has(type)) fail("type", REFUSED_TYPE_REASONS[type] ?? `Elements of type ${type.slice(0, 40)} can't be saved in a drawing.`);
+  if (!ALLOWED_TYPES.has(type)) fail("type", REFUSED_TYPE_REASONS.get(type) ?? `Elements of type ${type.slice(0, 40)} can't be saved in a drawing.`);
   return type as ElementType;
+}
+
+function requireKeys(record: Record<string, unknown>, type: ElementType): void {
+  for (const key of ELEMENT_KEYS[type]) {
+    if (record[key] === undefined && !(OPTIONAL_KEYS as readonly string[]).includes(key)) fail("field", `A ${type} needs ${key}.`);
+  }
 }
 
 function base(record: Record<string, unknown>): void {
   finite(record.x, "x", -COORD_LIMIT, COORD_LIMIT);
   finite(record.y, "y", -COORD_LIMIT, COORD_LIMIT);
-  optional(record, "width", (value) => finite(value, "width", 0, COORD_LIMIT));
-  optional(record, "height", (value) => finite(value, "height", 0, COORD_LIMIT));
-  optional(record, "angle", (value) => finite(value, "angle", -ANGLE_LIMIT, ANGLE_LIMIT));
-  optional(record, "strokeColor", (value) => color(value, "strokeColor"));
-  optional(record, "backgroundColor", (value) => color(value, "backgroundColor"));
-  optional(record, "fillStyle", (value) => oneOf(value, "fillStyle", FILL_STYLES));
-  optional(record, "strokeWidth", (value) => finite(value, "strokeWidth", 0, 1_000));
-  optional(record, "strokeStyle", (value) => oneOf(value, "strokeStyle", STROKE_STYLES));
-  optional(record, "roundness", (value) => {
-    if (value === null) return;
-    if (!isRecord(value) || Object.keys(value).some((key) => key !== "type" && key !== "value")) fail("shape", "roundness must be { type, value } or null.");
-    integer(value.type, "roundness.type", 1, 3);
-    optional(value, "value", (radius) => finite(radius, "roundness.value", 0, COORD_LIMIT));
-  });
-  optional(record, "roughness", (value) => finite(value, "roughness", 0, 10));
-  optional(record, "opacity", (value) => finite(value, "opacity", 0, 100));
-  optional(record, "seed", (value) => integer(value, "seed", Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER));
-  optional(record, "isDeleted", (value) => bool(value, "isDeleted"));
-  optional(record, "groupIds", (value) => {
-    if (!Array.isArray(value) || value.length > GROUPS_MAX) fail("shape", `groupIds must be a list of at most ${GROUPS_MAX} ids.`);
-    for (const group of value) idString(group, "groupIds");
-  });
-  optional(record, "frameId", (value) => nullableId(value, "frameId"));
-  optional(record, "boundElements", (value) => {
-    if (value === null) return;
-    if (!Array.isArray(value) || value.length > BOUND_ELEMENTS_MAX) fail("shape", `boundElements must be a list of at most ${BOUND_ELEMENTS_MAX}.`);
-    for (const bound of value) {
-      if (!isRecord(bound) || Object.keys(bound).some((key) => key !== "id" && key !== "type")) fail("shape", "boundElements entries are { id, type }.");
-      idString(bound.id, "boundElements.id");
-      if (bound.type !== "arrow" && bound.type !== "text") fail("shape", "boundElements.type must be arrow or text.");
+  finite(record.width, "width", 0, COORD_LIMIT);
+  finite(record.height, "height", 0, COORD_LIMIT);
+  finite(record.angle, "angle", -ANGLE_LIMIT, ANGLE_LIMIT);
+  color(record.strokeColor, "strokeColor");
+  color(record.backgroundColor, "backgroundColor");
+  oneOf(record.fillStyle, "fillStyle", FILL_STYLES);
+  finite(record.strokeWidth, "strokeWidth", 0, 1_000);
+  oneOf(record.strokeStyle, "strokeStyle", STROKE_STYLES);
+  const roundness = record.roundness;
+  if (roundness !== null) {
+    if (!isRecord(roundness) || Object.keys(roundness).some((key) => key !== "type" && key !== "value")) fail("shape", "roundness must be { type, value } or null.");
+    integer(roundness.type, "roundness.type", 1, 3);
+    optional(roundness, "value", (radius) => finite(radius, "roundness.value", 0, COORD_LIMIT));
+  }
+  finite(record.roughness, "roughness", 0, 10);
+  finite(record.opacity, "opacity", 0, 100);
+  integer(record.seed, "seed", Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+  bool(record.isDeleted, "isDeleted");
+  if (!Array.isArray(record.groupIds) || record.groupIds.length > GROUPS_MAX) fail("shape", `groupIds must be a list of at most ${GROUPS_MAX} ids.`);
+  for (const group of record.groupIds) idString(group, "groupIds");
+  nullableId(record.frameId, "frameId");
+  const bound = record.boundElements;
+  if (bound !== null) {
+    if (!Array.isArray(bound) || bound.length > BOUND_ELEMENTS_MAX) fail("shape", `boundElements must be a list of at most ${BOUND_ELEMENTS_MAX}.`);
+    for (const entry of bound) {
+      if (!isRecord(entry) || Object.keys(entry).some((key) => key !== "id" && key !== "type")) fail("shape", "boundElements entries are { id, type }.");
+      idString(entry.id, "boundElements.id");
+      if (entry.type !== "arrow" && entry.type !== "text") fail("shape", "boundElements.type must be arrow or text.");
     }
-  });
-  optional(record, "updated", (value) => finite(value, "updated", 0, Number.MAX_SAFE_INTEGER));
-  optional(record, "link", (value) => {
-    if (value === null) return;
-    if (typeof value !== "string" || !isSafeLink(value)) fail("link", "Links must start with https:, http:, mailto:, or be a Hub path.");
-  });
-  optional(record, "locked", (value) => bool(value, "locked"));
+  }
+  finite(record.updated, "updated", 0, Number.MAX_SAFE_INTEGER);
+  if (record.link !== null && (typeof record.link !== "string" || !isSafeLink(record.link))) {
+    fail("link", "Links must start with https:, http:, mailto:, or be a Hub path.");
+  }
+  bool(record.locked, "locked");
   optional(record, "customData", customData);
 }
 
@@ -407,38 +435,29 @@ function byType(type: ElementType, record: Record<string, unknown>): void {
     case "diamond":
       return;
     case "frame":
-      optional(record, "name", (value) => {
-        if (value !== null && (typeof value !== "string" || value.length > FRAME_NAME_MAX)) fail("text", `A frame name can have at most ${FRAME_NAME_MAX} characters.`);
-      });
+      if (record.name !== null) storableString(record.name, "A frame name", FRAME_NAME_MAX);
       return;
     case "text":
-      if (typeof record.text !== "string") fail("text", "A text element needs text.");
-      if (record.text.length > TEXT_MAX) fail("text", `Text can have at most ${TEXT_MAX.toLocaleString("en-US")} characters.`);
-      optional(record, "originalText", (value) => {
-        if (typeof value !== "string" || value.length > TEXT_MAX) fail("text", `Text can have at most ${TEXT_MAX.toLocaleString("en-US")} characters.`);
-      });
-      optional(record, "fontSize", (value) => positive(value, "fontSize", 10_000));
-      optional(record, "fontFamily", (value) => integer(value, "fontFamily", 1, 1_000));
-      optional(record, "textAlign", (value) => oneOf(value, "textAlign", TEXT_ALIGNS));
-      optional(record, "verticalAlign", (value) => oneOf(value, "verticalAlign", VERTICAL_ALIGNS));
-      optional(record, "containerId", (value) => nullableId(value, "containerId"));
-      optional(record, "autoResize", (value) => bool(value, "autoResize"));
-      optional(record, "lineHeight", (value) => positive(value, "lineHeight", 100));
+      storableString(record.text, "Text", TEXT_MAX);
+      storableString(record.originalText, "Text", TEXT_MAX);
+      positive(record.fontSize, "fontSize", 10_000);
+      integer(record.fontFamily, "fontFamily", 1, 1_000);
+      oneOf(record.textAlign, "textAlign", TEXT_ALIGNS);
+      oneOf(record.verticalAlign, "verticalAlign", VERTICAL_ALIGNS);
+      nullableId(record.containerId, "containerId");
+      bool(record.autoResize, "autoResize");
+      positive(record.lineHeight, "lineHeight", 100);
       return;
     case "line":
     case "arrow":
       points(record.points);
-      optional(record, "lastCommittedPoint", (value) => nullablePoint(value, "lastCommittedPoint"));
-      optional(record, "startBinding", (value) => binding(value, "startBinding"));
-      optional(record, "endBinding", (value) => binding(value, "endBinding"));
-      optional(record, "startArrowhead", (value) => {
-        if (value !== null) oneOf(value, "startArrowhead", ARROWHEADS);
-      });
-      optional(record, "endArrowhead", (value) => {
-        if (value !== null) oneOf(value, "endArrowhead", ARROWHEADS);
-      });
+      nullablePoint(record.lastCommittedPoint, "lastCommittedPoint");
+      binding(record.startBinding, "startBinding");
+      binding(record.endBinding, "endBinding");
+      if (record.startArrowhead !== null) oneOf(record.startArrowhead, "startArrowhead", ARROWHEADS);
+      if (record.endArrowhead !== null) oneOf(record.endArrowhead, "endArrowhead", ARROWHEADS);
       if (type === "arrow") {
-        optional(record, "elbowed", (value) => bool(value, "elbowed"));
+        bool(record.elbowed, "elbowed");
         optional(record, "startIsSpecial", (value) => nullableBool(value, "startIsSpecial"));
         optional(record, "endIsSpecial", (value) => nullableBool(value, "endIsSpecial"));
         optional(record, "fixedSegments", (value) => {
@@ -457,35 +476,29 @@ function byType(type: ElementType, record: Record<string, unknown>): void {
       return;
     case "freedraw": {
       const count = points(record.points);
-      optional(record, "pressures", (value) => {
-        if (!Array.isArray(value)) fail("points", "pressures must be a list.");
-        if (value.length !== 0 && value.length !== count) fail("points", "pressures must have one value per point, or none.");
-        for (const pressure of value) {
-          if (typeof pressure !== "number" || !Number.isFinite(pressure) || pressure < 0 || pressure > 1) fail("points", "Every pressure must be from 0 to 1.");
-        }
-      });
-      optional(record, "simulatePressure", (value) => bool(value, "simulatePressure"));
-      optional(record, "lastCommittedPoint", (value) => nullablePoint(value, "lastCommittedPoint"));
+      const pressures = record.pressures;
+      if (!Array.isArray(pressures)) fail("points", "pressures must be a list.");
+      if (pressures.length !== 0 && pressures.length !== count) fail("points", "pressures must have one value per point, or none.");
+      for (const pressure of pressures) {
+        if (typeof pressure !== "number" || !Number.isFinite(pressure) || pressure < 0 || pressure > 1) fail("points", "Every pressure must be from 0 to 1.");
+      }
+      bool(record.simulatePressure, "simulatePressure");
+      nullablePoint(record.lastCommittedPoint, "lastCommittedPoint");
       return;
     }
     case "image":
-      optional(record, "fileId", (value) => {
-        if (value !== null && (typeof value !== "string" || !FILE_ID_RE.test(value))) fail("file", "fileId is not a picture id.");
-      });
-      optional(record, "status", (value) => oneOf(value, "status", IMAGE_STATUSES));
-      optional(record, "scale", (value) => {
-        if (!Array.isArray(value) || value.length !== 2) fail("shape", "scale must be a pair of numbers.");
-        finite(value[0], "scale", -1, 1);
-        finite(value[1], "scale", -1, 1);
-      });
-      optional(record, "crop", (value) => {
-        if (value === null) return;
-        if (!isRecord(value)) fail("shape", "crop must be an object or null.");
-        for (const key of Object.keys(value)) {
+      if (record.fileId !== null && (typeof record.fileId !== "string" || !FILE_ID_RE.test(record.fileId))) fail("file", "fileId is not a picture id.");
+      oneOf(record.status, "status", IMAGE_STATUSES);
+      if (!Array.isArray(record.scale) || record.scale.length !== 2) fail("shape", "scale must be a pair of numbers.");
+      finite(record.scale[0], "scale", -1, 1);
+      finite(record.scale[1], "scale", -1, 1);
+      if (record.crop !== null) {
+        if (!isRecord(record.crop)) fail("shape", "crop must be an object or null.");
+        for (const key of ["x", "y", "width", "height", "naturalWidth", "naturalHeight"]) finite(record.crop[key], `crop.${key}`, 0, COORD_LIMIT);
+        for (const key of Object.keys(record.crop)) {
           if (!["x", "y", "width", "height", "naturalWidth", "naturalHeight"].includes(key)) fail("field", `crop.${key} is not a field drawings keep.`);
-          finite(value[key], `crop.${key}`, 0, COORD_LIMIT);
         }
-      });
+      }
       return;
   }
 }
@@ -494,23 +507,29 @@ function check(input: unknown): StoredElement {
   if (!isRecord(input)) fail("shape", "An element must be an object.");
   idString(input.id, "id");
   const type = typeOf(input);
-  versionFields(input);
+  const deleted = input.isDeleted === true;
+  versionFields(input, deleted);
+  if (input.index === undefined) fail("field", "An element needs index (null before it has one).");
   indexField(input.index);
-  if (input.isDeleted === true) return toTombstone(input as unknown as StoredElement);
+  if (deleted) return toTombstone(input as unknown as StoredElement);
   const allowed = ELEMENT_KEYS[type];
   for (const key of Object.keys(input)) {
     if (!allowed.has(key)) fail("field", `${key.slice(0, 60)} is not a field drawings keep on a ${type}.`);
   }
+  requireKeys(input, type);
   base(input);
   byType(type, input);
-  if (JSON.stringify(input).length > ELEMENT_MAX_BYTES) fail("too_large", "This element is over 1 MB.");
-  return input as unknown as StoredElement;
+  // Measured once every field is known to be plain data.
+  if (jsonBytes(input) > ELEMENT_MAX_BYTES) fail("too_large", "This element is over 1 MB.");
+  return { ...input } as unknown as StoredElement;
 }
 
 /**
- * Checks one element against every rule in the plan's Security section. A deleted element comes back as
- * its tombstone (id, type, version, versionNonce, index, isDeleted), whatever else it carried. Checks
- * that need the store (the page budget, image files) are the server's.
+ * Checks one element against every rule in the plan's Security section: the allowed types, every field
+ * Excalidraw 0.18.1 writes (and no other), bounds, well-formed fractional keys, strings the database can
+ * store, safe links, and `customData.ensemble`. A deleted element comes back as its tombstone (id, type,
+ * version, versionNonce, index, isDeleted), whatever else it carried; a live one as a shallow copy. Checks
+ * that need the store (the page budget, image files, version jumps) are the server's.
  */
 export function validateElement(input: unknown): ValidationResult {
   try {
@@ -545,13 +564,21 @@ function refusalId(input: unknown): string {
 }
 
 /**
- * Checks a write batch: at most `BATCH_MAX_ELEMENTS` elements and `BATCH_MAX_BYTES` of JSON (pass the
- * measured body size as `bytes`). A refused element is reported and the rest go on.
+ * Checks a write batch: at most `BATCH_MAX_ELEMENTS` elements and `BATCH_MAX_BYTES` of UTF-8 JSON (pass the
+ * measured body size as `bytes`, or it is measured here). A refused element is reported and the rest go on.
  */
 export function validateBatch(input: unknown, options: { bytes?: number } = {}): BatchResult {
   if (!Array.isArray(input)) throw new BatchError("not_array", "elements must be a list.");
   if (input.length > BATCH_MAX_ELEMENTS) throw new BatchError("too_many", `A save can carry at most ${BATCH_MAX_ELEMENTS} elements.`);
-  if (options.bytes !== undefined && options.bytes > BATCH_MAX_BYTES) throw new BatchError("too_large", "A save can carry at most 2 MB.");
+  let bytes = options.bytes;
+  if (bytes === undefined) {
+    try {
+      bytes = jsonBytes(input);
+    } catch {
+      throw new BatchError("not_array", "elements must be plain data.");
+    }
+  }
+  if (bytes > BATCH_MAX_BYTES) throw new BatchError("too_large", "A save can carry at most 2 MB.");
   const valid: StoredElement[] = [];
   const refused: Refusal[] = [];
   for (const item of input) {
@@ -563,10 +590,10 @@ export function validateBatch(input: unknown, options: { bytes?: number } = {}):
 }
 
 /**
- * What a client does before an element enters the outbox: keeps only the fields drawings store and only
- * the known `customData.ensemble` fields (library items carry other `customData`), turns a deleted
- * element into its tombstone, then validates. A refusal here means the element can never be saved, so
- * it should not wait in the outbox.
+ * What a client does before an element enters the outbox: keeps only the fields drawings store and only the
+ * known `customData.ensemble` fields (library items carry other `customData`), turns a deleted element into
+ * its tombstone, then validates. A refusal here means the element can never be saved, so it should not wait
+ * in the outbox.
  */
 export function sanitizeForSave(input: unknown): ValidationResult {
   if (!isRecord(input)) return validateElement(input);

@@ -23,7 +23,9 @@ export function randomInteger(): number {
 
 /**
  * A changed copy of an element with the version bumped, a new nonce and `updated` set, as Excalidraw's
- * `mutateElement` does. Every edit the store should keep goes through this.
+ * `mutateElement` does. Every edit the store should keep goes through this. An edit of anchored ink also
+ * writes its new absolute position into `customData.ensemble.at` (pass the new `customData` in `changes`):
+ * exports, AI views and Show read it.
  */
 export function touch<T extends { version: number; versionNonce: number; updated?: number }>(element: T, changes: Partial<T> = {}): T {
   return { ...element, ...changes, version: element.version + 1, versionNonce: randomInteger(), updated: Date.now() };
@@ -68,10 +70,10 @@ function base(options: BaseOptions): Omit<ElementBase, "type"> {
  * out to have the stroke taper by speed (`simulatePressure`).
  */
 export function newFreedraw(options: BaseOptions & { points: readonly Point[]; pressures?: readonly number[] }): FreedrawElement {
-  let maxX = 0;
-  let maxY = 0;
-  let minX = 0;
-  let minY = 0;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let minX = Infinity;
+  let minY = Infinity;
   for (const [px, py] of options.points) {
     if (px < minX) minX = px;
     if (py < minY) minY = py;
@@ -80,7 +82,7 @@ export function newFreedraw(options: BaseOptions & { points: readonly Point[]; p
   }
   const pressures = options.pressures ?? [];
   return {
-    ...base({ ...options, width: options.width ?? maxX - minX, height: options.height ?? maxY - minY }),
+    ...base({ ...options, width: options.width ?? (options.points.length ? maxX - minX : 0), height: options.height ?? (options.points.length ? maxY - minY : 0) }),
     type: "freedraw",
     points: options.points,
     pressures,
