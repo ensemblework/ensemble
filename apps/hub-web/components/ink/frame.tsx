@@ -196,6 +196,11 @@ type IdleWindow = Window & {
 const SLICE_MS = 6;
 /** Paths a render may make for strokes entering the viewport; the rest follow on the next frames. */
 const RENDER_SLICE_MS = 8;
+/**
+ * While a view catches up, made paths are drawn at most this often: each redraw walks every stroke, so one per
+ * slice made scrolling a dense page janky on a slow CPU.
+ */
+const BATCH_MS = 100;
 
 /**
  * Makes stroke paths outside render, in short slices and never while a stroke is drawn. `urgent` strokes are
@@ -218,6 +223,8 @@ function useDeferredPaths(urgent: readonly FreedrawElement[], soon: readonly Fre
     let frame = 0;
     let cancelled = false;
     let made = 0;
+    let shown = 0;
+    let lastDrew = performance.now();
     const make = (list: readonly FreedrawElement[], end: number, spare = false): boolean => {
       for (const element of list) {
         if (pathCache.has(element)) continue;
@@ -232,10 +239,14 @@ function useDeferredPaths(urgent: readonly FreedrawElement[], soon: readonly Fre
       if (cancelled) return;
       if (busy()) return later();
       const { urgent: now, soon: next, ahead: far } = queue.current;
-      made = 0;
       const done = make(now, sliceEnd) && make(next, sliceEnd);
-      // Draw what this slice made now, not when the whole view is ready.
-      if (made) drew();
+      // Draw what is made in batches as the view fills, and at once when it is complete.
+      const at = performance.now();
+      if (made > shown && (done || at - lastDrew >= BATCH_MS)) {
+        shown = made;
+        lastDrew = at;
+        drew();
+      }
       if (!done || !make(far, sliceEnd, true)) later();
     };
     const later = () => {
