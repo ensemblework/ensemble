@@ -1,0 +1,395 @@
+"use client";
+
+import { type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type Bounds, type FreedrawElement, type InkAnchor, type InkElement, type Point, isFreedraw, isHighlighter } from "./element";
+import { useHubScheme, useInkContext } from "./context";
+import { type Placement, intersects, padBounds, unionBounds } from "./geometry";
+import type { FrameSnapshot, InkAnchorFrame, InkChangeMeta, InkFrameHost, InkStrokeShape } from "./store";
+import { strokeSvgPath, strokeTransform } from "@ensemble/drawing";
+import { type InkScheme, displayColor } from "./theme";
+
+export type InkFrameProps = {
+  /** Stable id of this frame: the drawing page it shows. */
+  id: string;
+  /** The frame's elements as the host's sync layer has them. Newer local copies win. */
+  elements: readonly InkElement[];
+  /** The person's changes: whole elements with a new `version`, deletions as `isDeleted: true`. */
+  onChange?: (changed: InkElement[], meta: InkChangeMeta) => void;
+  /**
+   * A fixed-size frame (a PDF page in points, an image in pixels, a slide): frame units stretch to fill the
+   * frame's parent. Without it, one frame unit is one CSS pixel of the parent, and ink may draw anywhere.
+   */
+  size?: { width: number; height: number };
+  /** `light` for content that stays light in a dark theme (a PDF page, a photo). */
+  scheme?: "auto" | "light";
+  /**
+   * Where an unbounded frame takes ink. Default: its nearest ancestor with a size (the editor column, the
+   * React Flow viewport). When areas overlap, the smallest one under the pointer wins.
+   */
+  area?: () => Element | null;
+  /** Client pixels to frame units. Defaults to the inverse of the frame's own screen transform. */
+  toFrame?: (clientX: number, clientY: number) => Point;
+  /**
+   * The anchor for a finished or moved stroke (frame units), or null for free ink. A page host calls
+   * `classifyStroke` with its word boxes here to choose a `text` mark or a `block` anchor; a diagram uses
+   * `nodeAnchorFor`.
+   */
+  anchorFor?: (stroke: InkStrokeShape) => InkAnchor | null;
+  /**
+   * Where an anchor is now, as an `AnchorFrame` (frame units): a block's top-left and the column width, a
+   * node's box, or the box a mark's words are in. The layer places and scales the ink from it (`placeStroke`).
+   * `"hidden"` when the anchor is out of sight (a closed toggle): not drawn, not lost. Null when the block,
+   * node, or words are gone: the ink is hidden and listed as lost until they come back. Called once per
+   * stroke after each relayout, so read block positions once per pass.
+   */
+  frameFor?: (anchor: InkAnchor, element: FreedrawElement) => InkAnchorFrame;
+  /** Any change re-reads anchor positions, the same as `relayout(id)`. */
+  layoutKey?: unknown;
+  /** Skip strokes far outside the viewport when the frame holds many. On by default. */
+  cull?: boolean;
+  className?: string;
+};
+
+const CULL_FROM = 300;
+/**
+ * Stroke paths, most recently used last. Bounded: a long page's paths would otherwise all stay in memory
+ * once scrolled past (a word-sized stroke's path is about 10 KB of text).
+ */
+const pathCache = new Map<FreedrawElement, string>();
+const MAX_PATHS = 3000;
+const nodeCache = new WeakMap<FreedrawElement, { placement: Placement; scheme: InkScheme; offset: Point | null; node: ReactNode }>();
+
+function pathOf(element: FreedrawElement): string {
+  let d = pathCache.get(element);
+  if (d === undefined) d = strokeSvgPath(element);
+  else pathCache.delete(element);
+  pathCache.set(element, d);
+  if (pathCache.size > MAX_PATHS) pathCache.delete(pathCache.keys().next().value!);
+  return d;
+}
+
+function clientToSvg(svg: SVGSVGElement | null, x: number, y: number): Point {
+  const matrix = svg?.getScreenCTM?.();
+  if (!matrix) return { x, y };
+  const m = matrix.inverse();
+  return { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f };
+}
+
+type StrokeProps = { element: FreedrawElement; placement: Placement; scheme: InkScheme; offset: Point | null };
+
+const InkStroke = memo(function InkStroke({ element, placement, scheme, offset }: StrokeProps) {
+  const transform = strokeTransform(element, placement);
+  return (
+    <path
+      d={pathOf(element)}
+      transform={offset ? `translate(${offset.x} ${offset.y}) ${transform}` : transform}
+      fill={displayColor(element.strokeColor, scheme, isHighlighter(element))}
+      fillOpacity={element.opacity < 100 ? element.opacity / 100 : undefined}
+      data-ink-id={element.id}
+    />
+  );
+});
+
+type Region = { core: Bounds; full: Bounds; ahead: Bounds };
+
+/**
+ * The part of the frame worth drawing, in coarse steps so scrolling re-renders rarely: `core` is the
+ * viewport, `full` adds one screen on every side (drawn), `ahead` three (paths made in idle time).
+ */
+function useVisibleRegion(host: InkFrameHost, enabled: boolean, layout: number): Region | null | undefined {
+  // Undefined until measured: the first render draws nothing rather than every stroke, and the layout
+  // effect measures before the browser paints.
+  const [region, setRegion] = useState<Region | null | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    let raf = 0;
+    let key = "";
+    const update = () => {
+      raf = 0;
+      const a = host.toFrame(0, 0);
+      const b = host.toFrame(window.innerWidth, window.innerHeight);
+      const minX = Math.min(a.x, b.x);
+      const maxX = Math.max(a.x, b.x);
+      const minY = Math.min(a.y, b.y);
+      const maxY = Math.max(a.y, b.y);
+      const width = Math.max(maxX - minX, 1);
+      const height = Math.max(maxY - minY, 1);
+      const stepX = width / 2;
+      const stepY = height / 2;
+      const snap = (screens: number): Bounds => ({
+        minX: Math.floor((minX - width * screens) / stepX) * stepX,
+        minY: Math.floor((minY - height * screens) / stepY) * stepY,
+        maxX: Math.ceil((maxX + width * screens) / stepX) * stepX,
+        maxY: Math.ceil((maxY + height * screens) / stepY) * stepY,
+      });
+      const next = { core: snap(0), full: snap(1), ahead: snap(3) };
+      const nextKey = `${next.full.minX},${next.full.minY},${next.full.maxX},${next.full.maxY},${next.core.minY},${next.core.maxY}`;
+      if (nextKey !== key) {
+        key = nextKey;
+        setRegion(next);
+      }
+    };
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", schedule, { capture: true, passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", schedule, { capture: true });
+      window.removeEventListener("resize", schedule);
+    };
+  }, [enabled, host, layout]);
+  return enabled ? region : null;
+}
+
+type IdleWindow = Window & {
+  requestIdleCallback?: (callback: (deadline: { timeRemaining(): number }) => void, options?: { timeout: number }) => number;
+  cancelIdleCallback?: (handle: number) => void;
+};
+
+/** Path work stays well under a frame, so a pen touching down is answered at once. */
+const SLICE_MS = 6;
+/** Paths a render may make for strokes entering the viewport; the rest follow on the next frames. */
+const RENDER_SLICE_MS = 8;
+
+/**
+ * Makes stroke paths outside render, in short slices and never while a stroke is drawn. `urgent` strokes are
+ * in view and wait for their path: they are made on the next animation frames and drawn as soon as ready.
+ * `soon` strokes are around the view (drawn once made); `ahead` ones are a few screens away (made in idle
+ * time so scrolling finds them ready, not drawn).
+ */
+function useDeferredPaths(urgent: readonly FreedrawElement[], soon: readonly FreedrawElement[], ahead: readonly FreedrawElement[], busy: () => boolean, drew: () => void): void {
+  const queue = useRef({ urgent, soon, ahead });
+  useLayoutEffect(() => {
+    queue.current = { urgent, soon, ahead };
+  });
+  const hurry = urgent.length > 0;
+  const pending = hurry || soon.length > 0 || ahead.length > 0;
+  useEffect(() => {
+    if (!pending) return;
+    const w = window as IdleWindow;
+    let handle = 0;
+    let frame = 0;
+    let cancelled = false;
+    const make = (list: readonly FreedrawElement[], end: number): boolean => {
+      for (const element of list) {
+        if (pathCache.has(element)) continue;
+        if (performance.now() >= end) return false;
+        pathOf(element);
+      }
+      return true;
+    };
+    const run = (sliceEnd: number) => {
+      if (cancelled) return;
+      if (busy()) return later();
+      const { urgent: now, soon: next, ahead: far } = queue.current;
+      const shown = now.length + next.length > 0;
+      const done = make(now, sliceEnd) && make(next, sliceEnd);
+      if (done && shown) drew();
+      if (!done || !make(far, sliceEnd)) later();
+    };
+    const later = () => {
+      if (queue.current.urgent.some((element) => !pathCache.has(element))) {
+        frame = requestAnimationFrame(() => run(performance.now() + SLICE_MS));
+      } else if (w.requestIdleCallback) {
+        handle = w.requestIdleCallback((deadline) => run(performance.now() + Math.min(SLICE_MS, Math.max(1, deadline.timeRemaining() - 1))));
+      } else {
+        handle = window.setTimeout(() => run(performance.now() + SLICE_MS), 16);
+      }
+    };
+    later();
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      if (w.cancelIdleCallback) w.cancelIdleCallback(handle);
+      else window.clearTimeout(handle);
+    };
+  }, [busy, pending, hurry, drew]);
+}
+
+type StrokesProps = {
+  frameId: string;
+  snapshot: FrameSnapshot;
+  region: Region | null | undefined;
+  scheme: InkScheme;
+  boxRef: RefObject<SVGRectElement | null>;
+};
+
+/**
+ * The frame's strokes and selection box. Memoised on the frame's snapshot, so a host that re-renders for
+ * its own reasons does not walk every stroke again.
+ */
+const FrameStrokes = memo(function FrameStrokes({ frameId, snapshot, region, scheme, boxRef }: StrokesProps) {
+  const { store } = useInkContext();
+  const [, redraw] = useState(0);
+  const drew = useCallback(() => redraw((n) => n + 1), []);
+  const strokes: ReactNode[] = [];
+  const selectedBounds: Bounds[] = [];
+  // Many strokes: draw what is in view now (up to a slice of path work per render, the rest on the next
+  // frames), the screen around it once its paths are made, and make paths a few screens ahead in idle time.
+  const urgent: FreedrawElement[] = [];
+  const soon: FreedrawElement[] = [];
+  const ahead: FreedrawElement[] = [];
+  const sliceEnd = performance.now() + RENDER_SLICE_MS;
+  for (const element of region === undefined ? [] : snapshot.ordered) {
+    if (!isFreedraw(element) || snapshot.hidden.has(element.id)) continue;
+    const placement = store.placement(frameId, element);
+    // Lost anchor: hidden until its block comes back or the host shows it as free ink.
+    if (!placement) continue;
+    const selected = snapshot.selected?.has(element.id) ?? false;
+    const bounds = store.bounds(frameId, element)!;
+    if (selected) selectedBounds.push(bounds);
+    else if (region) {
+      if (!intersects(bounds, region.full)) {
+        if (!pathCache.has(element) && intersects(bounds, region.ahead)) ahead.push(element);
+        continue;
+      }
+      if (!pathCache.has(element)) {
+        if (!intersects(bounds, region.core)) {
+          soon.push(element);
+          continue;
+        }
+        if (performance.now() >= sliceEnd) {
+          urgent.push(element);
+          continue;
+        }
+        pathOf(element);
+      }
+    }
+    const offset = selected ? snapshot.drag : null;
+    // Reuse the same React element for an unchanged stroke, so a commit only diffs what changed.
+    const cached = nodeCache.get(element);
+    if (cached && cached.placement === placement && cached.scheme === scheme && cached.offset === offset) strokes.push(cached.node);
+    else {
+      const node = <InkStroke key={element.id} element={element} placement={placement} scheme={scheme} offset={offset} />;
+      nodeCache.set(element, { placement, scheme, offset, node });
+      strokes.push(node);
+    }
+  }
+  useDeferredPaths(urgent, soon, ahead, store.busy, drew);
+  const union = unionBounds(selectedBounds);
+  const box = union ? padBounds(union, 2) : null;
+  const drag = snapshot.drag;
+  return (
+    <>
+      {strokes}
+      {box ? (
+        <rect
+          ref={boxRef}
+          className="ink-selection"
+          x={box.minX + (drag?.x ?? 0)}
+          y={box.minY + (drag?.y ?? 0)}
+          width={box.maxX - box.minX}
+          height={box.maxY - box.minY}
+          vectorEffect="non-scaling-stroke"
+        />
+      ) : null}
+    </>
+  );
+});
+
+/**
+ * One drawing page on the host: an SVG placed where the host renders it (inside a PDF page's box, the
+ * React Flow viewport, the editor column). Its parent must be positioned. It draws the frame's strokes,
+ * the stroke in progress, and the lasso selection.
+ */
+export function InkFrame(props: InkFrameProps) {
+  const { id, elements, size, layoutKey, cull = true, className } = props;
+  const { store } = useInkContext();
+  const svgRef = useRef<SVGSVGElement>(null);
+  const liveRef = useRef<SVGPathElement>(null);
+  const guideRef = useRef<SVGPathElement>(null);
+  const boxRef = useRef<SVGRectElement>(null);
+  const latest = useRef(props);
+  const hubScheme = useHubScheme();
+  const scheme: InkScheme = props.scheme === "light" ? "light" : hubScheme;
+  const schemeRef = useRef(scheme);
+
+  useLayoutEffect(() => {
+    latest.current = props;
+    schemeRef.current = scheme;
+  });
+
+  const host = useMemo<InkFrameHost>(
+    () => ({
+      hitArea() {
+        const svg = svgRef.current;
+        if (!svg) return null;
+        if (latest.current.size) return svg.getBoundingClientRect();
+        const own = latest.current.area?.();
+        if (own) return own.getBoundingClientRect();
+        for (let node = svg.parentElement; node; node = node.parentElement) {
+          const rect = node.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) return rect;
+        }
+        return null;
+      },
+      toFrame(x, y) {
+        const own = latest.current.toFrame;
+        return own ? own(x, y) : clientToSvg(svgRef.current, x, y);
+      },
+      anchorFor: (stroke) => latest.current.anchorFor?.(stroke) ?? null,
+      frameFor: (anchor, element) => latest.current.frameFor?.(anchor, element) ?? null,
+      onChange: (changed, meta) => latest.current.onChange?.(changed, meta),
+      scheme: () => schemeRef.current,
+      livePath: () => liveRef.current,
+      guidePath: () => guideRef.current,
+      selectionBox: () => boxRef.current,
+    }),
+    [],
+  );
+
+  useLayoutEffect(() => {
+    store.attach(id, host);
+    return () => store.detach(id, host);
+  }, [host, id, store]);
+
+  useLayoutEffect(() => {
+    store.sync(id, elements);
+  }, [elements, id, store]);
+
+  const firstLayout = useRef(true);
+  useLayoutEffect(() => {
+    if (firstLayout.current) {
+      firstLayout.current = false;
+      return;
+    }
+    store.relayout(id);
+  }, [id, layoutKey, store]);
+
+  const subscribe = useCallback((listener: () => void) => store.subscribeFrame(id, listener), [id, store]);
+  const read = useCallback(() => store.frameSnapshot(id), [id, store]);
+  const snapshot = useSyncExternalStore(subscribe, read, read);
+  const region = useVisibleRegion(host, cull && snapshot.ordered.length >= CULL_FROM, snapshot.layout);
+  useLayoutEffect(() => {
+    const live = liveRef.current;
+    const pending = live?.dataset.pending;
+    if (live && pending && store.element(id, pending)) {
+      live.removeAttribute("d");
+      delete live.dataset.pending;
+    }
+  }, [id, snapshot, store]);
+
+  const box = {
+    "data-bounded": size ? "" : undefined,
+    viewBox: size ? `0 0 ${size.width} ${size.height}` : undefined,
+    preserveAspectRatio: size ? "none" : undefined,
+    "aria-hidden": true,
+    focusable: false,
+  } as const;
+  // The stroke being drawn and the lasso and eraser guides are a second SVG on its own compositing layer:
+  // redrawing them every frame then repaints that layer only, not every finished stroke on the page.
+  return (
+    <>
+      <svg ref={svgRef} className={className ? `ink-frame ${className}` : "ink-frame"} data-ink-frame={id} {...box}>
+        <FrameStrokes frameId={id} snapshot={snapshot} region={region} scheme={scheme} boxRef={boxRef} />
+      </svg>
+      <svg className="ink-frame ink-frame-live" {...box}>
+        <path ref={liveRef} className="ink-live" />
+        <path ref={guideRef} className="ink-guide" vectorEffect="non-scaling-stroke" />
+      </svg>
+    </>
+  );
+}

@@ -1,0 +1,81 @@
+import { isTombstone } from "@ensemble/drawing";
+import type { DrawingElement, InkElement } from "./element";
+
+export type FieldPatch = Readonly<Record<string, unknown>>;
+
+/**
+ * One element's change inside an undo step: only the fields the step changed, before and after (a move:
+ * `x`, `y`, `points`, `width`, `height`, `customData`; a recolour: `strokeColor`; drawing or erasing:
+ * `isDeleted`). `live` is the element as it was while it existed, to rebuild it from a tombstone.
+ */
+export type InkChange = { frameId: string; id: string; before: FieldPatch; after: FieldPatch; live: DrawingElement };
+export type InkStep = readonly InkChange[];
+
+const UNTRACKED = new Set(["version", "versionNonce", "updated"]);
+
+function same(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** The change one write makes to one element, or null when it changes nothing undo cares about. */
+export function changeOf(frameId: string, previous: InkElement | undefined, next: InkElement): InkChange | null {
+  const live = (isTombstone(next) ? previous : next) as DrawingElement | undefined;
+  if (!live || isTombstone(live)) return null;
+  if (!previous) return { frameId, id: next.id, before: { isDeleted: true }, after: { isDeleted: next.isDeleted }, live };
+  if (previous.isDeleted !== next.isDeleted) return { frameId, id: next.id, before: { isDeleted: previous.isDeleted }, after: { isDeleted: next.isDeleted }, live };
+  const before: Record<string, unknown> = {};
+  const after: Record<string, unknown> = {};
+  const a = previous as unknown as Record<string, unknown>;
+  const b = next as unknown as Record<string, unknown>;
+  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (UNTRACKED.has(key) || same(a[key], b[key])) continue;
+    before[key] = a[key];
+    after[key] = b[key];
+  }
+  return Object.keys(after).length ? { frameId, id: next.id, before, after, live } : null;
+}
+
+const LIMIT = 200;
+
+/**
+ * Undo and redo for the person's own ink edits. Remote edits never enter it. Undoing applies the step's
+ * old field values to the element as it is now, as a new version: a collaborator's later change to other
+ * fields stays, and ink someone else erased stays erased.
+ */
+export class InkHistory {
+  private done: InkStep[] = [];
+  private undone: InkStep[] = [];
+
+  get canUndo(): boolean {
+    return this.done.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.undone.length > 0;
+  }
+
+  record(step: InkStep): void {
+    if (!step.length) return;
+    this.done.push(step);
+    if (this.done.length > LIMIT) this.done.shift();
+    this.undone = [];
+  }
+
+  /** The step to reverse, moved to the redo list. Apply each change's `before` (or delete when null). */
+  undo(): InkStep | null {
+    const step = this.done.pop();
+    if (!step) return null;
+    this.undone.push(step);
+    return step;
+  }
+
+  /** The step to apply again, moved back to the undo list. Apply each change's `after`. */
+  redo(): InkStep | null {
+    const step = this.undone.pop();
+    if (!step) return null;
+    this.done.push(step);
+    return step;
+  }
+}

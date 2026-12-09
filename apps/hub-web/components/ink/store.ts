@@ -1,0 +1,585 @@
+import { type AnchorFrame, type Placement, anchorElement, freeElement, isTombstone, pointsBounds, strokeShape } from "@ensemble/drawing";
+import {
+  type Bounds,
+  type FreedrawElement,
+  type InkAnchor,
+  type InkElement,
+  type Point,
+  bump,
+  ensembleData,
+  incomingWins,
+  isFreedraw,
+  isHighlighter,
+  ordered,
+} from "./element";
+import { framePoints, frameBounds, placeStroke, rescaleStroke, samePlace } from "./geometry";
+import { InkHistory, type InkChange, changeOf } from "./history";
+import { type InkMode, PenSense, penRemembered, rememberPen } from "./input";
+import { DEFAULT_STYLES, type DrawingTool, type InkScheme, type InkTool, type ToolStyle } from "./theme";
+
+export type InkChangeMeta = { input: "pen" | "pointer" };
+
+/** A finished (or moved) stroke as the host's `anchorFor` sees it, in frame units. */
+export type InkStrokeShape = {
+  /** Box of the centre line. */
+  bounds: Bounds;
+  /** The centre line. */
+  points: readonly Point[];
+  highlighter: boolean;
+  /** Its shape alone (`strokeShape`): a loop, an underline-like line, or other ink such as writing. */
+  shape: "loop" | "line" | "other";
+};
+
+/**
+ * What `frameFor` answers: where the anchor is now (`AnchorFrame` from `@ensemble/drawing`: a block's
+ * top-left and the column width, a node's box, or the box a mark's words are in); `"hidden"` when it exists
+ * but is out of sight (inside a closed toggle), so its ink is neither drawn nor lost; or null when it is
+ * gone, so the ink is lost.
+ */
+export type InkAnchorFrame = AnchorFrame | "hidden" | null;
+
+/** What a mounted `InkLayer.Frame` tells the store. Built by the frame from its props and DOM. */
+export type InkFrameHost = {
+  /** The client box where this frame takes ink: a page's own box, or the area around an unbounded frame. */
+  hitArea(): DOMRect | null;
+  toFrame(clientX: number, clientY: number): Point;
+  anchorFor?(stroke: InkStrokeShape): InkAnchor | null;
+  frameFor?(anchor: InkAnchor, element: FreedrawElement): InkAnchorFrame;
+  onChange?(changed: InkElement[], meta: InkChangeMeta): void;
+  scheme(): InkScheme;
+  livePath(): SVGPathElement | null;
+  guidePath(): SVGPathElement | null;
+  selectionBox(): SVGGraphicsElement | null;
+};
+
+export type FrameSnapshot = {
+  ordered: readonly InkElement[];
+  hidden: ReadonlySet<string>;
+  layout: number;
+  selected: ReadonlySet<string> | null;
+  drag: Point | null;
+};
+
+export type InkSelection = { frameId: string; ids: readonly string[] };
+
+export type InkUiState = {
+  mode: InkMode;
+  tool: InkTool;
+  /** The pen or highlighter last in hand: the eraser and lasso go back to it. */
+  drawingTool: DrawingTool;
+  styles: Readonly<Record<DrawingTool, ToolStyle>>;
+  penSeen: boolean;
+  fingerDraws: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  selection: InkSelection | null;
+};
+
+type FrameRecord = {
+  host: InkFrameHost | null;
+  elements: Map<string, InkElement>;
+  ordered: InkElement[];
+  hidden: ReadonlySet<string>;
+  layout: number;
+  snapshot: FrameSnapshot;
+  listeners: Set<() => void>;
+};
+
+const EMPTY: ReadonlySet<string> = new Set();
+const STYLES_KEY = "ensemble.ink.styles";
+
+function loadStyles(): Record<DrawingTool, ToolStyle> {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(STYLES_KEY) : null;
+    if (!raw) return { ...DEFAULT_STYLES };
+    const parsed = JSON.parse(raw) as Partial<Record<DrawingTool, Partial<ToolStyle>>>;
+    const pick = (tool: DrawingTool): ToolStyle => {
+      const style = parsed[tool];
+      const color = typeof style?.color === "string" && /^#[0-9a-f]{6}$/i.test(style.color) ? style.color : DEFAULT_STYLES[tool].color;
+      const width = typeof style?.width === "number" && style.width > 0 && style.width <= 64 ? style.width : DEFAULT_STYLES[tool].width;
+      return { color, width };
+    };
+    return { pen: pick("pen"), highlighter: pick("highlighter") };
+  } catch {
+    return { ...DEFAULT_STYLES };
+  }
+}
+
+/**
+ * The ink layer's state outside React: elements per frame, tool choices, selection, and undo.
+ * Frames subscribe to their own snapshot, so a stroke on one PDF page re-renders that page only, and a
+ * stroke in progress re-renders nothing (the surface draws it straight into the frame's live path).
+ */
+export class InkStore {
+  readonly sense: PenSense;
+  private readonly history = new InkHistory();
+  private readonly frames = new Map<string, FrameRecord>();
+  private readonly uiListeners = new Set<() => void>();
+  private uiState: InkUiState;
+  private drag: Point | null = null;
+  private busyNow = false;
+  private readonly busyListeners = new Set<() => void>();
+  private readonly placements = new WeakMap<InkElement, { layout: number; placement: Placement | null; lost: boolean }>();
+  private readonly boundsCache = new WeakMap<FreedrawElement, { placement: Placement; bounds: Bounds }>();
+
+  /**
+   * Starts from the same state on the server and in the browser, so hydration matches; the browser's
+   * remembered pen and tool choices arrive with `restorePreferences` after mount.
+   */
+  constructor(mode: InkMode = "pen") {
+    this.sense = new PenSense(false);
+    this.uiState = {
+      mode,
+      tool: "pen",
+      drawingTool: "pen",
+      styles: { ...DEFAULT_STYLES },
+      penSeen: false,
+      fingerDraws: false,
+      canUndo: false,
+      canRedo: false,
+      selection: null,
+    };
+  }
+
+  /** Reads the pen seen this browser session and the saved colours and widths. Call after mount. */
+  restorePreferences(): void {
+    const penSeen = this.uiState.penSeen || penRemembered();
+    this.sense.penSeen = this.sense.penSeen || penSeen;
+    this.setUi({ penSeen, styles: loadStyles() });
+  }
+
+  // ---------------------------------------------------------------- subscriptions
+
+  ui = (): InkUiState => this.uiState;
+
+  subscribeUi = (listener: () => void): (() => void) => {
+    this.uiListeners.add(listener);
+    return () => this.uiListeners.delete(listener);
+  };
+
+  frameSnapshot(frameId: string): FrameSnapshot {
+    return this.record(frameId).snapshot;
+  }
+
+  subscribeFrame(frameId: string, listener: () => void): () => void {
+    const record = this.record(frameId);
+    record.listeners.add(listener);
+    return () => record.listeners.delete(listener);
+  }
+
+  private setUi(patch: Partial<InkUiState>): void {
+    const next = { ...this.uiState, ...patch };
+    const changed = (Object.keys(patch) as (keyof InkUiState)[]).some((key) => next[key] !== this.uiState[key]);
+    if (!changed) return;
+    this.uiState = next;
+    for (const listener of [...this.uiListeners]) listener();
+  }
+
+  private record(frameId: string): FrameRecord {
+    let record = this.frames.get(frameId);
+    if (!record) {
+      record = {
+        host: null,
+        elements: new Map(),
+        ordered: [],
+        hidden: EMPTY,
+        layout: 0,
+        snapshot: { ordered: [], hidden: EMPTY, layout: 0, selected: null, drag: null },
+        listeners: new Set(),
+      };
+      this.frames.set(frameId, record);
+    }
+    return record;
+  }
+
+  private publish(frameId: string): void {
+    const record = this.frames.get(frameId);
+    if (!record) return;
+    const selection = this.uiState.selection;
+    const selected = selection?.frameId === frameId ? new Set(selection.ids) : null;
+    record.snapshot = { ordered: record.ordered, hidden: record.hidden, layout: record.layout, selected, drag: selected ? this.drag : null };
+    for (const listener of [...record.listeners]) listener();
+  }
+
+  // ---------------------------------------------------------------- frames
+
+  attach(frameId: string, host: InkFrameHost): void {
+    const record = this.record(frameId);
+    record.host = host;
+    record.layout += 1;
+    this.publish(frameId);
+  }
+
+  detach(frameId: string, host: InkFrameHost): void {
+    const record = this.frames.get(frameId);
+    if (!record || record.host !== host) return;
+    record.host = null;
+    if (this.uiState.selection?.frameId === frameId) this.clearSelection();
+  }
+
+  host(frameId: string): InkFrameHost | null {
+    return this.frames.get(frameId)?.host ?? null;
+  }
+
+  /** The frame under a client point: of the frames whose hit area holds it, the one with the smallest area. */
+  frameAt(clientX: number, clientY: number): string | null {
+    let best: string | null = null;
+    let bestArea = Infinity;
+    for (const [id, record] of this.frames) {
+      const rect = record.host?.hitArea();
+      if (!rect || clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) continue;
+      const area = rect.width * rect.height;
+      if (area < bestArea) {
+        best = id;
+        bestArea = area;
+      }
+    }
+    return best;
+  }
+
+  elements(frameId: string): readonly InkElement[] {
+    return this.frames.get(frameId)?.ordered ?? [];
+  }
+
+  element(frameId: string, id: string): InkElement | undefined {
+    return this.frames.get(frameId)?.elements.get(id);
+  }
+
+  /** Merges the host's copy of a frame's elements. Newer local copies win; nothing is recorded or emitted. */
+  sync(frameId: string, incoming: readonly InkElement[]): void {
+    const record = this.record(frameId);
+    let changed = false;
+    for (const element of incoming) {
+      if (incomingWins(record.elements.get(element.id), element)) {
+        record.elements.set(element.id, element);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    this.rebuild(record);
+    this.pruneSelection(frameId);
+    this.publish(frameId);
+  }
+
+  private rebuild(record: FrameRecord): void {
+    record.ordered = ordered(record.elements.values());
+  }
+
+  /** Throws away cached anchor positions after the host's layout changed (text added above, a node moved). */
+  relayout(frameId?: string): void {
+    const ids = frameId ? [frameId] : [...this.frames.keys()];
+    for (const id of ids) {
+      const record = this.frames.get(id);
+      if (!record) continue;
+      record.layout += 1;
+      this.publish(id);
+    }
+  }
+
+  /**
+   * Where an element sits in its frame now (`placeStroke`): free ink where it is stored, anchored ink where
+   * the host's `frameFor` puts its anchor. Cached until the next relayout, and the same object while it does
+   * not change (so strokes do not re-render). Null when the anchor is gone or out of sight: that ink is
+   * hidden, not moved or deleted.
+   */
+  placement(frameId: string, element: InkElement): Placement | null {
+    return this.resolve(frameId, element).placement;
+  }
+
+  private resolve(frameId: string, element: InkElement): { placement: Placement | null; lost: boolean } {
+    if (!isFreedraw(element)) return { placement: null, lost: false };
+    const record = this.record(frameId);
+    const cached = this.placements.get(element);
+    const anchored = !!ensembleData(element)?.anchor;
+    if (cached && (!anchored || cached.layout === record.layout)) return cached;
+    let hidden = false;
+    const placed = placeStroke(element, (anchor) => {
+      const answer = record.host?.frameFor?.(anchor, element) ?? null;
+      if (answer === "hidden") hidden = true;
+      return answer === "hidden" ? null : answer;
+    });
+    let placement: Placement | null = placed.state === "lost" ? null : placed;
+    if (cached && cached.placement && placement && samePlace(cached.placement, placement)) placement = cached.placement;
+    const next = { layout: record.layout, placement, lost: placed.state === "lost" && !hidden };
+    this.placements.set(element, next);
+    return next;
+  }
+
+  /**
+   * The stroke's padded box in frame coordinates, cached per element and placement (culling reads it for
+   * every stroke on every render). Null when the stroke is not drawn.
+   */
+  bounds(frameId: string, element: FreedrawElement): Bounds | null {
+    const placement = this.placement(frameId, element);
+    if (!placement) return null;
+    const cached = this.boundsCache.get(element);
+    if (cached && cached.placement === placement) return cached.bounds;
+    const bounds = frameBounds(element, placement);
+    this.boundsCache.set(element, { placement, bounds });
+    return bounds;
+  }
+
+  /** The stroke's centre line in frame coordinates, made when asked (the eraser and lasso, near the pen). */
+  points(frameId: string, element: FreedrawElement): Array<[number, number]> | null {
+    const placement = this.placement(frameId, element);
+    return placement ? framePoints(element, placement) : null;
+  }
+
+  // ---------------------------------------------------------------- edits
+
+  /**
+   * Applies the person's own changed elements to a frame, emits them to the host, and records one undo
+   * step unless `record` is false.
+   */
+  commit(frameId: string, changed: readonly InkElement[], options: { input: InkChangeMeta["input"]; record?: boolean }): void {
+    if (!changed.length) return;
+    const record = this.record(frameId);
+    const step: InkChange[] = [];
+    for (const element of changed) {
+      const change = changeOf(frameId, record.elements.get(element.id), element);
+      if (change) step.push(change);
+      record.elements.set(element.id, element);
+    }
+    this.rebuild(record);
+    if (options.record !== false) {
+      this.history.record(step);
+      this.syncHistory();
+    }
+    this.pruneSelection(frameId);
+    this.publish(frameId);
+    record.host?.onChange?.([...changed], { input: options.input });
+  }
+
+  private syncHistory(): void {
+    this.setUi({ canUndo: this.history.canUndo, canRedo: this.history.canRedo });
+  }
+
+  undo(): boolean {
+    const step = this.history.undo();
+    if (!step) return false;
+    this.applyStep([...step].reverse(), "before");
+    this.syncHistory();
+    return true;
+  }
+
+  redo(): boolean {
+    const step = this.history.redo();
+    if (!step) return false;
+    this.applyStep(step, "after");
+    this.syncHistory();
+    return true;
+  }
+
+  /**
+   * Applies one side of a step to the elements as they are now. An element deleted since the step is left
+   * alone unless the step itself drew or erased it; one that comes back from a tombstone is rebuilt from the
+   * step's copy of it.
+   */
+  private applyStep(changes: readonly InkChange[], side: "before" | "after"): void {
+    const byFrame = new Map<string, InkElement[]>();
+    for (const change of changes) {
+      const record = this.frames.get(change.frameId);
+      if (!record?.host) continue;
+      const patch = side === "before" ? change.before : change.after;
+      const current = record.elements.get(change.id);
+      const toggles = "isDeleted" in patch;
+      if (!toggles && (!current || current.isDeleted)) continue;
+      const base = !current || isTombstone(current) ? { ...change.live, version: current?.version ?? change.live.version, versionNonce: current?.versionNonce ?? change.live.versionNonce } : current;
+      const next = bump(base, patch as Partial<InkElement>);
+      const list = byFrame.get(change.frameId) ?? [];
+      list.push(next);
+      byFrame.set(change.frameId, list);
+    }
+    this.clearSelection();
+    for (const [frameId, list] of byFrame) this.commit(frameId, list, { input: "pointer", record: false });
+  }
+
+  /** Hides strokes under the eraser until the erase ends or is cancelled. */
+  hide(frameId: string, ids: ReadonlySet<string>): void {
+    const record = this.record(frameId);
+    record.hidden = ids.size ? new Set(ids) : EMPTY;
+    this.publish(frameId);
+  }
+
+  // ---------------------------------------------------------------- tools and modes
+
+  setMode(mode: InkMode): void {
+    if (mode === "off") this.clearSelection();
+    this.setUi({ mode });
+  }
+
+  setTool(tool: InkTool): void {
+    if (tool !== this.uiState.tool) this.clearSelection();
+    this.setUi(tool === "pen" || tool === "highlighter" ? { tool, drawingTool: tool } : { tool });
+  }
+
+  setStyle(tool: DrawingTool, patch: Partial<ToolStyle>): void {
+    const styles = { ...this.uiState.styles, [tool]: { ...this.uiState.styles[tool], ...patch } };
+    this.setUi({ styles });
+    try {
+      localStorage.setItem(STYLES_KEY, JSON.stringify(styles));
+    } catch {
+      // A preference; losing it is fine.
+    }
+  }
+
+  setFingerDraws(on: boolean): void {
+    this.sense.fingerDraws = on;
+    this.setUi({ fingerDraws: on });
+  }
+
+  markPenSeen(): void {
+    if (this.uiState.penSeen) return;
+    rememberPen();
+    this.setUi({ penSeen: true });
+  }
+
+  /**
+   * A stroke, erase, lasso, or move is in progress. Kept apart from the tool state so that hosts reading
+   * `useInk()` do not re-render twice per stroke.
+   */
+  setBusy(busy: boolean): void {
+    if (busy === this.busyNow) return;
+    this.busyNow = busy;
+    for (const listener of [...this.busyListeners]) listener();
+  }
+
+  busy = (): boolean => this.busyNow;
+
+  subscribeBusy = (listener: () => void): (() => void) => {
+    this.busyListeners.add(listener);
+    return () => this.busyListeners.delete(listener);
+  };
+
+  // ---------------------------------------------------------------- selection
+
+  select(frameId: string, ids: readonly string[]): void {
+    const previous = this.uiState.selection?.frameId;
+    this.drag = null;
+    this.setUi({ selection: ids.length ? { frameId, ids: [...ids] } : null });
+    if (previous && previous !== frameId) this.publish(previous);
+    this.publish(frameId);
+  }
+
+  clearSelection(): void {
+    const previous = this.uiState.selection?.frameId;
+    if (!previous) return;
+    this.drag = null;
+    this.setUi({ selection: null });
+    this.publish(previous);
+  }
+
+  private pruneSelection(frameId: string): void {
+    const selection = this.uiState.selection;
+    if (!selection || selection.frameId !== frameId) return;
+    const record = this.record(frameId);
+    const ids = selection.ids.filter((id) => {
+      const element = record.elements.get(id);
+      return element && !element.isDeleted;
+    });
+    if (ids.length !== selection.ids.length) this.setUi({ selection: ids.length ? { frameId, ids } : null });
+  }
+
+  /** Moves the selection on screen while it is dragged; `commitDrag` writes it. */
+  setDrag(offset: Point | null): void {
+    const frameId = this.uiState.selection?.frameId;
+    this.drag = offset;
+    if (frameId) this.publish(frameId);
+  }
+
+  selectedElements(): FreedrawElement[] {
+    const selection = this.uiState.selection;
+    if (!selection) return [];
+    const record = this.frames.get(selection.frameId);
+    if (!record) return [];
+    return selection.ids.map((id) => record.elements.get(id)).filter((element): element is FreedrawElement => !!element && isFreedraw(element) && !element.isDeleted);
+  }
+
+  commitDrag(input: InkChangeMeta["input"]): void {
+    const selection = this.uiState.selection;
+    const offset = this.drag;
+    this.drag = null;
+    if (!selection || !offset || (offset.x === 0 && offset.y === 0)) {
+      if (selection) this.publish(selection.frameId);
+      return;
+    }
+    const host = this.host(selection.frameId);
+    const moved = this.selectedElements().flatMap((element) => {
+      const placement = this.placement(selection.frameId, element);
+      if (!placement) return [];
+      const shifted = { ...placement, x: placement.x + offset.x, y: placement.y + offset.y };
+      // The whole re-anchored element is the change: a move to free ink drops its customData.
+      return [bump(this.anchored(host, element, shifted))];
+    });
+    this.commit(selection.frameId, moved, { input });
+  }
+
+  /** Moves the selection by a frame-unit offset in one undo step: the keyboard's way to move it. */
+  nudgeSelection(dx: number, dy: number): void {
+    if (!this.uiState.selection) return;
+    this.drag = { x: dx, y: dy };
+    this.commitDrag("pointer");
+  }
+
+  deleteSelection(): void {
+    const selection = this.uiState.selection;
+    if (!selection) return;
+    const removed = this.selectedElements().map((element) => bump(element, { isDeleted: true }));
+    this.clearSelection();
+    this.commit(selection.frameId, removed, { input: "pointer" });
+  }
+
+  recolourSelection(color: string): void {
+    this.restyleSelection({ strokeColor: color });
+  }
+
+  /** Sets the colour or width of every selected stroke, in one undo step. */
+  restyleSelection(patch: { strokeColor?: string; strokeWidth?: number }): void {
+    const selection = this.uiState.selection;
+    if (!selection) return;
+    const changed = this.selectedElements()
+      .filter((element) => (patch.strokeColor !== undefined && element.strokeColor !== patch.strokeColor) || (patch.strokeWidth !== undefined && element.strokeWidth !== patch.strokeWidth))
+      .map((element) => bump(element, patch));
+    this.commit(selection.frameId, changed, { input: "pointer" });
+  }
+
+  /**
+   * The element anchored to what the host says it now marks or sits beside (`anchorFor`), keeping where it
+   * is drawn (`place`) and the size it has on screen; free ink when the host has no anchor for it. Writes
+   * `customData.ensemble.at` (and a block anchor's column width) through `anchorElement`.
+   */
+  anchored(host: InkFrameHost | null, element: FreedrawElement, place: Pick<Placement, "x" | "y" | "scaleX" | "scaleY">): FreedrawElement {
+    const centre = framePoints(element, place).map(([x, y]) => ({ x, y }));
+    const bounds = pointsBounds(centre.map((p) => [p.x, p.y] as const));
+    const sized = rescaleStroke(element, place.scaleX, place.scaleY);
+    const origin = { x: place.x, y: place.y };
+    const anchor = host?.anchorFor?.({ bounds, points: centre, highlighter: isHighlighter(element), shape: strokeShape(centre) }) ?? null;
+    const frame = anchor ? host?.frameFor?.(anchor, sized) : null;
+    if (anchor && frame && frame !== "hidden") return anchorElement(sized, anchor, frame, origin);
+    if (!ensembleData(element)?.anchor && origin.x === element.x && origin.y === element.y && sized === element) return element;
+    return freeElement(sized, origin);
+  }
+
+  /** Anchored ink whose block, node, or words are gone, and so is hidden. Ink in a closed toggle is not lost. */
+  lostElements(frameId: string): FreedrawElement[] {
+    return this.elements(frameId).filter((element): element is FreedrawElement => isFreedraw(element) && this.resolve(frameId, element).lost);
+  }
+
+  /** "Show": turns lost ink into free ink at its last absolute position (`at`), in one undo step. */
+  releaseLost(frameId: string, ids?: readonly string[]): void {
+    const wanted = ids ? new Set(ids) : null;
+    const released = this.lostElements(frameId)
+      .filter((element) => !wanted || wanted.has(element.id))
+      .map((element) => bump(freeElement(element)));
+    this.commit(frameId, released, { input: "pointer" });
+  }
+
+  /** Deletes elements by id in one undo step (for example the lost ink a host lists). */
+  deleteElements(frameId: string, ids: readonly string[]): void {
+    const removed = ids
+      .map((id) => this.element(frameId, id))
+      .filter((element): element is InkElement => !!element && !element.isDeleted)
+      .map((element) => bump(element, { isDeleted: true }));
+    this.commit(frameId, removed, { input: "pointer" });
+  }
+}

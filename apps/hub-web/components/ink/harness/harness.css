@@ -1,0 +1,184 @@
+/* Development harness for the ink layer (components/ink/harness). Not shipped to production. */
+
+.ink-harness {
+  min-height: 100vh;
+  padding: 0 0 80px;
+  color: var(--ink);
+  font-family: var(--font-sans), system-ui, sans-serif;
+}
+.ink-harness-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  max-width: 880px;
+  margin: 0 auto;
+  /* Room for the floating tool row at the top of the window. */
+  padding: 76px 24px 12px;
+}
+.ink-harness-head h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.ink-harness-draw,
+.ink-harness-card-bar button {
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.ink-harness-draw[aria-pressed="true"] {
+  border-color: rgb(var(--accent-rgb));
+  background: rgb(var(--accent-rgb) / 0.16);
+}
+.ink-harness-surface {
+  display: grid;
+  gap: 28px;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+.ink-harness-card {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.ink-harness-card-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+.ink-harness-card-bar span {
+  margin-right: auto;
+  font-weight: 600;
+}
+.ink-harness-column {
+  position: relative;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 24px 32px 64px;
+  font-size: 16px;
+  line-height: 1.65;
+}
+.ink-harness-column h2 {
+  margin: 0 0 12px;
+  font-family: var(--font-display-face), serif;
+  font-size: 28px;
+  font-weight: 500;
+}
+.ink-harness-column p,
+.ink-harness-column ul {
+  margin: 0 0 14px;
+}
+.ink-harness-viewport {
+  position: relative;
+  height: 420px;
+  overflow: hidden;
+  background-color: var(--diagram-paper, var(--bg));
+  background-image: radial-gradient(var(--diagram-dot, var(--line-strong)) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.ink-harness-flow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+}
+.ink-harness-node {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--diagram-line, var(--line-strong));
+  border-radius: 10px;
+  background: var(--raised);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.ink-harness-pages {
+  display: grid;
+  gap: 20px;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 70%, #000);
+}
+.ink-harness-paper {
+  position: relative;
+  width: min(100%, 612px);
+  aspect-ratio: 612 / 792;
+  margin: 0 auto;
+  background: #fff;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.25);
+}
+.ink-harness-paper-text {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: #222;
+  font-family: Georgia, serif;
+}
+.ink-harness-column[data-narrow] {
+  max-width: 460px;
+}
+.ink-harness-tasks {
+  padding: 0;
+  list-style: none;
+}
+.ink-harness-tasks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.ink-harness-tasks input {
+  width: 18px;
+  height: 18px;
+  accent-color: rgb(var(--accent-rgb));
+}
+.ink-harness-column a {
+  color: rgb(var(--accent-rgb));
+  text-decoration: underline;
+}
+.ink-harness-lost {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 8px;
+  color: var(--ink);
+}
+.ink-harness-space {
+  margin: 0 0 14px;
+  border-radius: 6px;
+  background-image: repeating-linear-gradient(to bottom, transparent 0 33px, var(--line) 33px 34px);
+}
+.ink-harness-editable {
+  border-radius: 4px;
+  outline: none;
+}
+.ink-harness-editable .mention {
+  padding: 0 3px;
+  border-radius: 4px;
+  background: rgb(var(--accent-rgb) / 0.14);
+  color: var(--ink);
+  text-decoration: none;
+}
+.ink-harness-opened {
+  margin-left: 16px;
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 14px;
+}

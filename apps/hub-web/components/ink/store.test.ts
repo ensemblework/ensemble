@@ -1,0 +1,370 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { type DrawingElement, type FreedrawElement, type InkAnchor, type InkElement, bump, createFreedraw, ensembleData, incomingWins, indexAbove } from "./element";
+import { toTombstone } from "@ensemble/drawing";
+import { fractionInside, framePoints, pointInPolygon } from "./geometry";
+import { MAX_POINTS, StrokeGesture } from "./gestures";
+import { type InkAnchorFrame, type InkChangeMeta, type InkFrameHost, type InkStrokeShape, InkStore } from "./store";
+
+/** Where a freshly drawn stroke is: its own position, unscaled. */
+const own = (element: FreedrawElement) => ({ x: element.x, y: element.y, scaleX: 1, scaleY: 1 });
+const live = (element: InkElement | undefined) => element as DrawingElement;
+
+type Emitted = { changed: InkElement[]; meta: InkChangeMeta };
+
+function host(
+  options: { anchorFor?: (stroke: InkStrokeShape) => InkAnchor | null; frameFor?: (anchor: InkAnchor, element: FreedrawElement) => InkAnchorFrame; out?: Emitted[] } = {},
+): InkFrameHost {
+  return {
+    hitArea: () => null,
+    toFrame: (x, y) => ({ x, y }),
+    anchorFor: options.anchorFor,
+    frameFor: options.frameFor,
+    onChange: (changed, meta) => options.out?.push({ changed, meta }),
+    scheme: () => "light",
+    livePath: () => null,
+    guidePath: () => null,
+    selectionBox: () => null,
+  };
+}
+
+function stroke(points: Array<[number, number]>, index = "a0"): FreedrawElement {
+  return createFreedraw({
+    points: points.map(([x, y]) => ({ x, y })),
+    pressures: points.map(() => 0.5),
+    simulatePressure: false,
+    strokeColor: "#1e1e1e",
+    strokeWidth: 0.5,
+    opacity: 100,
+    index,
+  });
+}
+
+test("a new stroke is a whole Excalidraw freedraw element, relative to its first point", () => {
+  const element = stroke([[10, 20], [14, 26], [30, 22]]);
+  assert.equal(element.type, "freedraw");
+  assert.equal(element.x, 10);
+  assert.equal(element.y, 20);
+  assert.deepEqual(element.points, [[0, 0], [4, 6], [20, 2]]);
+  assert.equal(element.width, 20);
+  assert.equal(element.height, 6);
+  assert.equal(element.version, 1);
+  assert.equal(element.lastCommittedPoint, null);
+  assert.equal(element.pressures.length, 3);
+  assert.equal(element.id.length, 21);
+  const simulated = createFreedraw({ points: [{ x: 0, y: 0 }, { x: 1, y: 1 }], pressures: [0.5, 0.5], simulatePressure: true, strokeColor: "#000000", strokeWidth: 1, opacity: 100, index: "a0" });
+  assert.deepEqual(simulated.pressures, [], "Excalidraw keeps no pressures when it simulates them");
+});
+
+test("z-order indices rise for each new stroke", () => {
+  const a = stroke([[0, 0], [1, 1]], indexAbove([]));
+  const b = stroke([[0, 0], [1, 1]], indexAbove([a]));
+  const c = stroke([[0, 0], [1, 1]], indexAbove([a, b]));
+  assert.ok(a.index! < b.index! && b.index! < c.index!);
+});
+
+test("merge: a higher version wins, a tie goes to the lower nonce, older copies are ignored", () => {
+  const store = new InkStore();
+  const out: Emitted[] = [];
+  store.attach("p", host({ out }));
+  const base = stroke([[0, 0], [10, 0]]);
+  store.sync("p", [base]);
+  const newer = { ...bump(base, { strokeColor: "#e03131" }) };
+  store.sync("p", [newer, base]);
+  assert.equal(live(store.element("p", base.id)).strokeColor, "#e03131");
+  const tie = { ...newer, strokeColor: "#2f9e44", versionNonce: newer.versionNonce - 1 };
+  assert.equal(incomingWins(newer, tie), true);
+  store.sync("p", [tie]);
+  assert.equal(live(store.element("p", base.id)).strokeColor, "#2f9e44");
+  assert.equal(out.length, 0, "applying the host's copy emits nothing");
+});
+
+test("undo and redo write the old content back as new versions, and remote edits never enter history", () => {
+  const store = new InkStore();
+  const out: Emitted[] = [];
+  store.attach("p", host({ out }));
+  const remote = stroke([[0, 0], [5, 5]]);
+  store.sync("p", [remote]);
+  const mine = stroke([[0, 0], [10, 10]], "a1");
+  store.commit("p", [mine], { input: "pen" });
+  assert.deepEqual(out[0]!.meta, { input: "pen" });
+  assert.equal(store.ui().canUndo, true);
+
+  assert.equal(store.undo(), true);
+  const undone = out[1]!.changed[0]!;
+  assert.equal(undone.id, mine.id);
+  assert.equal(undone.isDeleted, true);
+  assert.equal(undone.version, mine.version + 1);
+  assert.equal(store.elements("p").length, 1);
+  assert.equal(store.ui().canRedo, true);
+
+  assert.equal(store.redo(), true);
+  const redone = out[2]!.changed[0]!;
+  assert.equal(redone.isDeleted, false);
+  assert.equal(redone.version, mine.version + 2);
+  assert.equal(store.elements("p").length, 2);
+
+  assert.equal(store.undo(), true);
+  assert.equal(store.undo(), false, "the remote stroke is not mine to undo");
+});
+
+test("an erase is one undo step that brings every erased stroke back", () => {
+  const store = new InkStore();
+  const out: Emitted[] = [];
+  store.attach("p", host({ out }));
+  const a = stroke([[0, 0], [5, 5]], "a0");
+  const b = stroke([[0, 0], [8, 8]], "a1");
+  store.sync("p", [a, b]);
+  store.commit("p", [bump(a, { isDeleted: true }), bump(b, { isDeleted: true })], { input: "pen" });
+  assert.equal(store.elements("p").length, 0);
+  store.undo();
+  assert.equal(store.elements("p").length, 2);
+  assert.ok(out[1]!.changed.every((element) => !element.isDeleted && element.version === 3));
+});
+
+test("block ink is stored relative to its block, scales with the column, follows it, and hides when the block is gone", () => {
+  const blocks = new Map([["b1", { x: 0, y: 100 }], ["b2", { x: 0, y: 300 }]]);
+  let column = 600;
+  const store = new InkStore();
+  const out: Emitted[] = [];
+  const anchorHost = host({
+    out,
+    anchorFor: ({ bounds }) => ({ kind: "block", id: bounds.minY >= 300 ? "b2" : "b1" }),
+    frameFor: (anchor) => {
+      const block = anchor.kind === "block" ? blocks.get(anchor.id) : undefined;
+      return block ? { ...block, w: column } : null;
+    },
+  });
+  store.attach("p", anchorHost);
+  const drawn = stroke([[40, 320], [80, 330]]);
+  const anchored = store.anchored(anchorHost, drawn, own(drawn));
+  assert.deepEqual(ensembleData(anchored)?.anchor, { kind: "block", id: "b2" });
+  assert.equal(ensembleData(anchored)?.w, 600, "the column width the ink is drawn at");
+  assert.equal(anchored.x, 40);
+  assert.equal(anchored.y, 20, "offset from the block's top-left");
+  assert.deepEqual(ensembleData(anchored)?.at, { x: 40, y: 320 });
+  store.commit("p", [anchored], { input: "pen" });
+
+  const before = store.placement("p", anchored)!;
+  assert.equal(before.y, 320);
+  blocks.set("b2", { x: 0, y: 360 });
+  store.relayout("p");
+  const after = store.placement("p", anchored)!;
+  assert.notEqual(before, after);
+  assert.equal(after.y, 380, "a paragraph added above moves the ink with its block");
+
+  blocks.set("b1", { x: 0, y: 100 });
+  store.relayout("p");
+  assert.equal(store.placement("p", anchored), after, "an unchanged anchor keeps its placement object, so strokes do not re-render");
+
+  column = 300;
+  store.relayout("p");
+  const half = store.placement("p", anchored)!;
+  assert.equal(half.scaleX, 0.5, "a narrower column scales the ink with it, evenly");
+  assert.equal(half.scaleY, 0.5);
+  assert.deepEqual(framePoints(anchored, half)[0], [20, 370]);
+
+  column = 600;
+  blocks.delete("b2");
+  store.relayout("p");
+  assert.equal(store.placement("p", anchored), null, "the block is gone: the ink is hidden, not moved");
+  assert.equal(store.bounds("p", anchored), null);
+  assert.deepEqual(store.lostElements("p").map((element) => element.id), [anchored.id]);
+  assert.equal(store.element("p", anchored.id)?.isDeleted, false, "nor deleted");
+
+  blocks.set("b2", { x: 0, y: 360 });
+  store.relayout("p");
+  assert.equal(store.lostElements("p").length, 0, "undo of the block delete brings the ink back with it");
+
+  blocks.delete("b2");
+  store.relayout("p");
+  store.releaseLost("p");
+  const shown = store.element("p", anchored.id) as FreedrawElement;
+  assert.equal(ensembleData(shown)?.anchor, undefined, "Show turns lost ink into free ink");
+  assert.deepEqual(framePoints(shown, store.placement("p", shown)!)[0], [40, 320], "where it last was");
+  assert.equal(store.lostElements("p").length, 0);
+  store.undo();
+  assert.equal(store.lostElements("p").length, 1, "Show is one undo step");
+});
+
+test("node ink scales with the node, and moving it keeps its on-screen size", () => {
+  const node = { x: 100, y: 50, w: 200, h: 80 };
+  const store = new InkStore();
+  const nodeHost = host({ anchorFor: () => ({ kind: "node", id: "n1", w: node.w, h: node.h }), frameFor: () => ({ ...node }) });
+  store.attach("d", nodeHost);
+  const drawn = stroke([[110, 60], [130, 70]]);
+  const anchored = store.anchored(nodeHost, drawn, own(drawn));
+  assert.deepEqual(ensembleData(anchored)?.anchor, { kind: "node", id: "n1", w: 200, h: 80 });
+  store.commit("d", [anchored], { input: "pen" });
+  node.w = 400;
+  store.relayout("d");
+  const wide = store.placement("d", anchored)!;
+  assert.deepEqual([wide.scaleX, wide.scaleY], [2, 1]);
+  assert.deepEqual(framePoints(anchored, wide), [[120, 60], [160, 70]]);
+  store.select("d", [anchored.id]);
+  store.nudgeSelection(0, 5);
+  const moved = store.element("d", anchored.id) as FreedrawElement;
+  assert.deepEqual(framePoints(moved, store.placement("d", moved)!), [[120, 65], [160, 75]], "re-anchored at the node's new size");
+  assert.equal((ensembleData(moved)?.anchor as { w: number }).w, 400);
+});
+
+test("lasso: select, move (re-anchoring on drop), recolour, delete", () => {
+  const out: Emitted[] = [];
+  const blocks = new Map([["top", 0], ["low", 200]]);
+  const lassoHost = host({
+    out,
+    anchorFor: ({ bounds }) => ({ kind: "block", id: bounds.minY >= 200 ? "low" : "top" }),
+    frameFor: (anchor) => (anchor.kind === "block" && blocks.has(anchor.id) ? { x: 0, y: blocks.get(anchor.id)!, w: 600 } : null),
+  });
+  const store = new InkStore();
+  store.attach("p", lassoHost);
+  const first = stroke([[10, 10], [30, 20]], "a0");
+  const second = stroke([[300, 10], [320, 20]], "a1");
+  const a = store.anchored(lassoHost, first, own(first));
+  const b = store.anchored(lassoHost, second, own(second));
+  store.sync("p", [a, b]);
+
+  const lasso = [{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 50 }, { x: 0, y: 50 }];
+  assert.equal(pointInPolygon(20, 20, lasso), true);
+  assert.equal(fractionInside(store.points("p", a)!, lasso), 1);
+  assert.equal(fractionInside(store.points("p", b)!, lasso), 0);
+  store.select("p", [a.id]);
+  assert.deepEqual(store.frameSnapshot("p").selected, new Set([a.id]));
+
+  store.setDrag({ x: 5, y: 210 });
+  assert.deepEqual(store.frameSnapshot("p").drag, { x: 5, y: 210 });
+  store.commitDrag("pen");
+  const moved = store.element("p", a.id) as FreedrawElement;
+  assert.deepEqual(ensembleData(moved)?.anchor, { kind: "block", id: "low" }, "dropped into another block, re-anchored there");
+  assert.deepEqual(framePoints(moved, store.placement("p", moved)!)[0], [15, 220]);
+  assert.deepEqual(ensembleData(moved)?.at, { x: 15, y: 220 });
+
+  store.nudgeSelection(10, 0);
+  assert.deepEqual(framePoints(store.element("p", a.id) as FreedrawElement, store.placement("p", store.element("p", a.id)!)!)[0], [25, 220], "arrow keys nudge the selection");
+
+  store.recolourSelection("#1971c2");
+  assert.equal(live(store.element("p", a.id)).strokeColor, "#1971c2");
+  store.deleteSelection();
+  assert.equal(store.element("p", a.id)?.isDeleted, true);
+  assert.equal(store.ui().selection, null);
+  assert.deepEqual(
+    out.map((entry) => entry.changed.length),
+    [1, 1, 1, 1],
+  );
+});
+
+test("the tool row's choices persist and the pen is remembered for the session", () => {
+  const store = new InkStore();
+  assert.equal(store.ui().penSeen, false);
+  store.markPenSeen();
+  assert.equal(store.ui().penSeen, true);
+  store.setStyle("pen", { color: "#e03131" });
+  assert.equal(store.ui().styles.pen.color, "#e03131");
+  store.setTool("lasso");
+  assert.equal(store.ui().tool, "lasso");
+});
+
+test("a stroke longer than the store's point limit goes on as a new stroke from where it reached", () => {
+  const store = new InkStore();
+  const out: Emitted[] = [];
+  const frame = host({ out });
+  store.attach("p", frame);
+  const samples = Array.from({ length: MAX_POINTS + 500 }, (_, i) => ({ clientX: i * 0.5, clientY: Math.sin(i / 50) * 20, pressure: 0.4 }));
+  const gesture = new StrokeGesture(store, "p", frame, "pen", { color: "#1e1e1e", width: 0.5 }, "pen", samples[0]!);
+  gesture.move(samples.slice(1), []);
+  gesture.end({ clientX: samples.at(-1)!.clientX, clientY: 0, pressure: 0 });
+  const strokes = store.elements("p") as FreedrawElement[];
+  assert.equal(strokes.length, 2);
+  assert.ok(strokes.every((element) => element.points.length <= MAX_POINTS && element.pressures.length === element.points.length));
+  const [first, second] = strokes;
+  const [sx, sy] = framePoints(second!)[0]!;
+  const [ex, ey] = framePoints(first!).at(-1)!;
+  assert.ok(Math.abs(sx - ex) <= 0.01 && Math.abs(sy - ey) <= 0.01, "the second stroke starts where the first ended");
+  assert.ok(second!.index! > first!.index!);
+});
+
+test("ink in a closed toggle is hidden but not lost; anchorFor learns the stroke's shape", () => {
+  let open = true;
+  const seen: InkStrokeShape[] = [];
+  const store = new InkStore();
+  const frame = host({
+    anchorFor: (stroke) => {
+      seen.push(stroke);
+      return { kind: "block", id: "toggle" };
+    },
+    frameFor: () => (open ? { x: 0, y: 100, w: 600 } : "hidden"),
+  });
+  store.attach("p", frame);
+  const line = stroke([[0, 120], [100, 121], [200, 122]]);
+  const anchored = store.anchored(frame, line, own(line));
+  assert.equal(seen[0]!.shape, "line");
+  assert.equal(seen[0]!.highlighter, false);
+  store.commit("p", [anchored], { input: "pen" });
+  open = false;
+  store.relayout("p");
+  assert.equal(store.placement("p", anchored), null, "not drawn while the toggle is closed");
+  assert.equal(store.lostElements("p").length, 0, "and not counted as lost");
+  open = true;
+  store.relayout("p");
+  assert.ok(store.placement("p", anchored));
+});
+
+test("undo after a collaborator's edit: their erase stays, their colour stays, only my fields go back", () => {
+  const store = new InkStore();
+  const out: Emitted[] = [];
+  store.attach("p", host({ out }));
+  const base = stroke([[0, 0], [40, 0]]);
+  store.sync("p", [base]);
+
+  store.commit("p", [bump(base, { strokeColor: "#1971c2" })], { input: "pen" });
+  const theirs = bump(store.element("p", base.id) as FreedrawElement, { isDeleted: true });
+  store.sync("p", [theirs]);
+  assert.equal(store.undo(), true);
+  assert.equal(store.element("p", base.id)?.isDeleted, true, "ink a collaborator erased does not come back");
+  assert.equal(out.length, 1, "nothing is written");
+
+  const other = stroke([[0, 50], [40, 50]], "a1");
+  store.sync("p", [other]);
+  store.commit("p", [bump(other, { x: other.x + 30, y: other.y + 10 })], { input: "pen" });
+  store.sync("p", [bump(store.element("p", other.id) as FreedrawElement, { strokeColor: "#e03131" })]);
+  store.undo();
+  const back = store.element("p", other.id) as FreedrawElement;
+  assert.deepEqual([back.x, back.y], [other.x, other.y], "my move is undone");
+  assert.equal(back.strokeColor, "#e03131", "their colour stays");
+  store.redo();
+  const again = store.element("p", other.id) as FreedrawElement;
+  assert.deepEqual([again.x, again.y, again.strokeColor], [other.x + 30, other.y + 10, "#e03131"]);
+});
+
+test("undoing an erase brings the stroke back even after the server answered with a tombstone", () => {
+  const store = new InkStore();
+  store.attach("p", host());
+  const drawn = stroke([[0, 0], [20, 20]]);
+  store.sync("p", [drawn]);
+  const erased = bump(drawn, { isDeleted: true });
+  store.commit("p", [erased], { input: "pen" });
+  store.sync("p", [{ ...toTombstone(erased), version: erased.version + 1 }]);
+  store.undo();
+  const back = store.element("p", drawn.id) as FreedrawElement;
+  assert.equal(back.isDeleted, false);
+  assert.deepEqual(back.points, drawn.points, "rebuilt from the step's copy");
+  assert.ok(back.version > erased.version + 1);
+});
+
+test("a held arrow key's nudges collect into one write", () => {
+  const store = new InkStore();
+  const out: Emitted[] = [];
+  store.attach("p", host({ out }));
+  const a = stroke([[0, 0], [10, 0]]);
+  store.sync("p", [a]);
+  store.select("p", [a.id]);
+  store.setDrag({ x: 1, y: 0 });
+  store.setDrag({ x: 2, y: 0 });
+  store.setDrag({ x: 3, y: 0 });
+  assert.equal(out.length, 0, "nothing is written while the key is held");
+  store.commitDrag("pointer");
+  assert.equal(out.length, 1);
+  assert.equal((store.element("p", a.id) as FreedrawElement).x, a.x + 3);
+  store.undo();
+  assert.equal((store.element("p", a.id) as FreedrawElement).x, a.x, "one undo step");
+});

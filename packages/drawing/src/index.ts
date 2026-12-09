@@ -36,3 +36,30 @@ export {
 } from "./anchor.js";
 export { newFreedraw, randomId, randomInteger, touch, type BaseOptions } from "./factory.js";
 export { EXCALIDRAW_SOURCE, pageText, toExcalidrawFile, type ExcalidrawFile, type ExcalidrawFileEntry, type ExcalidrawFileOptions } from "./file.js";
+export {
+  SIZE_PER_STROKE_WIDTH,
+  classifyStroke,
+  distanceToSegment,
+  frameBounds,
+  framePoints,
+  inkToSvg,
+  markFit,
+  placeStroke,
+  pointsBounds,
+  polylineWithin,
+  rescaleStroke,
+  samePlace,
+  strokeOptions,
+  strokeOutline,
+  strokeRadius,
+  strokeShape,
+  strokeSvgPath,
+  strokeTransform,
+  svgPathFromOutline,
+  type Extent,
+  type InkSvgOptions,
+  type StrokeClass,
+  type StrokeInput,
+  type StrokePlace,
+  type WordBox,
+} from "./stroke.js";

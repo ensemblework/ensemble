@@ -139,6 +139,72 @@ All three get ink. Deliverables have no page editor (only a `notes` string) and 
 - Incremental: only pages changed since the profile's recorded `seq` values are read.
 - The profile is versioned, exportable, and deletable; deleting it leaves the drawings.
 
+## Ink layer API
+
+Engine A lives in `apps/hub-web/components/ink/`. A host composes it around its own content; the layer has no camera.
+
+```tsx
+<InkLayer.Root mode={mode} onModeChange={setMode}>   {/* one per screen: tools, undo, selection */}
+  <InkLayer.ToolRow />                               {/* floats at the top edge; nothing until a pen is seen or mode is "draw" */}
+  <InkLayer.Surface>                                 {/* wraps the host content; takes input in the capture phase */}
+    …host content…
+      <InkLayer.Frame id={drawingPageId} elements={elements} onChange={write} anchorFor={…} frameFor={…} />
+  </InkLayer.Surface>
+</InkLayer.Root>
+```
+
+**Root.** `mode` is `pen` (default: a pen draws, mouse and touch belong to the host), `draw` (the host's Draw control: a mouse draws too, and a finger until a pen is seen), or `off` (read only). Uncontrolled with `defaultMode`, or controlled with `mode` and `onModeChange`; Escape and the row's Done ask for `pen`. `shortcuts` (default on): ⌘Z / Ctrl+Z, ⇧⌘Z / Ctrl+Y, Delete, Escape, and arrow nudges act only when focus is in the surface, the tool row, or the selection bar, or nowhere in particular; a host that routes its own keys (a diagram) turns them off and calls `useInk().undo`. The remembered pen and tool choices are read after mount, so server HTML hydrates unchanged.
+
+**Frame**, one per drawing page:
+
+| Prop | Meaning |
+| --- | --- |
+| `id`, `elements`, `onChange(changed, { input })` | The page's elements from the sync layer, and the person's changes back: whole elements with `version + 1` and a new `versionNonce`, deletions as `isDeleted: true`, one call per gesture, `input` `pen` or `pointer` for `lastInput`. Incoming elements merge by Excalidraw's rule |
+| `size` | A fixed-size frame (PDF points, image pixels, slide units): frame units stretch over the parent, and only pointers over it draw there. Without it one frame unit is one CSS pixel of the parent and ink may go anywhere |
+| `scheme` | `light` for content that stays light in the dark theme (PDF pages, pictures) |
+| `toFrame`, `area` | Optional: client pixels to frame units (default: the inverse of the frame's screen transform, which covers CSS transforms such as React Flow's viewport), and where an unbounded frame takes ink (default: its nearest ancestor with a size). The smallest frame under the pointer wins |
+| `anchorFor(stroke)` | Called with a finished or moved stroke's centre line (`bounds`, `points`, `highlighter`, and `shape`: `loop`, `line`, or `other` from `strokeShape`, frame units). Returns an `Anchor` from `@ensemble/drawing`, or null for free ink. A page calls `classifyStroke(stroke, wordBoxes)` and returns a `text` anchor for marks, else `{ kind: "block", id: blockAnchorFor(box, blocks) }`; a diagram returns a node anchor from `nodeAnchorFor` |
+| `frameFor(anchor, element)` | Where the anchor is now, as an `AnchorFrame`: a block's top-left and the column width now, a node's box, or the box a mark's words are in now (their union box when they span as many lines as when drawn, otherwise the first line's). The layer places and scales the ink from it (`placeStroke`: block ink scales evenly with the column over `customData.ensemble.w`, node ink with the node, a mark stretches to its words while a loop keeps its proportions). `"hidden"` when the anchor exists but is out of sight (a closed toggle): not drawn and not lost. Null when the block, node, or words are gone (after the host has looked in the neighbouring blocks for a split or joined paragraph): the ink is hidden and listed as lost. Called once per stroke after each relayout, so hosts read block positions once per pass. A host with no margin returns a frame that keeps margin ink at the column's edge |
+| `layoutKey` | Any change re-reads anchors, like `relayout(id)` from `useInk()` |
+
+The parent of a frame is positioned; the frame draws two SVGs into it, the finished strokes and, on its own compositing layer, the stroke in progress and the lasso and eraser guides. The ToolRow floats over the top of the host's scroller (`--ink-dock-top` moves it); while it shows, the host gives that scroller `scroll-padding-top` of about 64 px so keyboard focus is never hidden under it.
+
+**Renderer on its own.** `InkOverlay` draws freedraw elements through an SVG `transform` with no Root, context, or measuring (`inProgress` draws them without a finished end; `color` overrides the shown colour). The whiteboard (W6) uses it inside Excalidraw's scroll and zoom for other people's strokes in progress.
+
+**Hooks.** `useInk()` gives the tool state (`mode`, `tool`, `styles`, `penSeen`, `fingerDraws`, `canUndo`, `canRedo`, `selection`) and actions (`setMode`, `setTool`, `setStyle`, `setFingerDraws`, `undo`, `redo`, `deleteSelection`, `recolourSelection`, `restyleSelection`, `clearSelection`, `relayout`, `releaseLost`, `deleteElements`). `useLostInk(frameId)` lists hidden ink for "N marks lost their place"; `releaseLost` is Show (free ink at `at`), `deleteElements` is Delete. `useSelectedStrokes()` gives the lasso's strokes.
+
+**Surface.** `onTap(target)` receives a pen tap on a link, button, form control, or mention (default `defaultInkTap`: focus for a text field, a click otherwise); a page routes mentions to its own handler, since ProseMirror opens them from mouse events, not from a click.
+
+**Hosts.**
+
+| Host | Frame | Anchors |
+| --- | --- | --- |
+| Pages (W3) | One unbounded frame in the editor column; the Surface wraps the editor's scroller, the ToolRow sits at its top | `text` marks through `classifyStroke`, other ink through `blockAnchorFor`; `frameFor` gives the words' box or the block's top-left with the column width. `relayout` on every document change and column resize |
+| Diagrams (W4) | One unbounded frame in `ViewportPortal` (frame units are flow units); the Surface wraps the React Flow canvas so a pen is taken before React Flow pans or drags | `nodeAnchorFor` when the stroke's box sits inside a node; `frameFor` gives the node's box. `layoutKey` includes the nodes and the viewport |
+| Files (W5) | One bounded frame per rendered page or slide with `size` and `scheme="light"`; `mode="off"` until Annotate | None |
+
+**Input.** The first `pointerType === "pen"` contact marks a pen as seen for the browser session (`sessionStorage`). A pen draws in `pen` and `draw` mode; its eraser end erases; hover never draws. Once a pen is seen a finger never draws unless the person turns on Draw with finger (a row control shown only after a pen). A pen tap that moves at most 6 px within 350 ms on a link, button, form control, label, mention, or `[data-ink-tap]` goes to `onTap`; anywhere else it is a dot. While the layer owns a gesture, and for 300 ms after a pen stroke, touches on the surface are cancelled and stopped before host handlers (React Flow's d3-zoom), and touches anywhere on the page are cancelled while a stroke runs, so neither the Pencil nor a palm scrolls the content under the pen; iPad Safari sends `pointerdown` before `touchstart`. Touches the layer did not take pass untouched, so a Pencil tap on a host's button outside every frame still clicks. A gesture always ends: on its pointer-up or cancel, when its capture is lost, on a window-level up or cancel, on a move with no buttons pressed, and when a new pen or mouse pointer goes down; a cancel keeps the ink drawn so far without adding the cancel's position. The browser's click after a stroke is swallowed (the next pointer click, not a keyboard one), and so is a pen's press-and-hold context menu. Each gesture keeps the client-to-frame mapping it had at pen-down, so content shifting under the pen moves the whole stroke instead of kinking it.
+
+**Rendering.** Excalidraw 0.18.1's freedraw path: `perfect-freehand@1.2.0`, size `strokeWidth × 4.25`, thinning 0.6, smoothing 0.5, streamline 0.5, ease-out sine, `last` from `lastCommittedPoint`, two-decimal quadratic path; `stroke.test.ts` compares the output byte for byte with Excalidraw's own function. The layer writes `simulatePressure` when the pointer is not a pen or its first pressure is exactly 0.5, `lastCommittedPoint: null`, points to 0.01 and pressures to 0.001. The stroke in progress is drawn outside React at one animation frame per batch of coalesced (and predicted) pointer events. Past 300 strokes a frame draws the viewport first, the screen around it once idle time has made those paths, and makes the rest ahead of scrolling; only each stroke's box is cached, and the live layer is promoted only on the frame being drawn on. On a dark page pens use Excalidraw's dark-theme colours (the `invert(93%) hue-rotate(180deg)` filter, computed per stroke); highlighters keep their colour, because inverted a light highlight turns dark and vanishes.
+
+**Tools.** Pen widths are `strokeWidth` 0.3, 0.5, 0.9 (Excalidraw's own 1, 2, 4 draw 6 to 24 px lines), highlighter 2.5 and 4 at opacity 40 with constant pressure and `role: "highlighter"`. The eraser takes whole strokes within 10 screen pixels. The lasso selects strokes with at least half their points inside; the selection moves by drag or arrow keys (Shift for 10; held keys write one move), and with a selection the tool row's colours and widths restyle it, so one palette is on screen; the selection bar holds Delete. Moving or re-anchoring scales a stroke's width with its points (`rescaleStroke`). Undo and redo cover the person's own edits on this screen (200 steps): each step keeps only the fields it changed (a move's position, points, size, and anchor; a colour or width; drawn or erased), and undo applies the old values to the element as it is now, as a new version, so a collaborator's other changes stay and ink someone else erased stays erased. The tool row is one Tab stop with arrow keys between its controls; tool, colour, and width are radio groups. Colour and width choices persist in `localStorage`.
+
+**Stroke geometry** is plain JavaScript in `packages/drawing/src/stroke.ts` (`@ensemble/drawing`), shared with hub-api: `strokeSvgPath`, `strokeOptions`, `strokeTransform`, `placeStroke`, `framePoints`, `frameBounds`, `rescaleStroke`, `strokeShape(points)`, `classifyStroke(stroke, words)` (`mark` with `loop`, `line`, or `highlight` and the word indices, or `ink`), `markFit`, and `inkToSvg(elements, options)` (an SVG document of the strokes, placed at `at` when there is no layout, for server pictures and exports). The element types, anchors, `anchorElement`, `freeElement`, ordering, and merge are the package's own.
+
+**Proof.** Unit tests in hub-web's `test` script (`components/ink/*.test.ts(x)`) and the package's (`packages/drawing/src/stroke.test.ts`). `e2e/draw-pen.mjs` drives the development harness at `/dev/ink` (a page with text marks and block ink, a pan-and-zoom diagram, and two document pages; `app/dev/ink`, answered with 404 in production builds and open without an account in development) with synthesised pen and touch input through the DevTools protocol. `e2e/ink-budget.mjs` measures the stroke budget.
+
+**Stroke budget.** `e2e/ink-budget.mjs` on a production build that keeps the harness (`ENSEMBLE_INK_HARNESS=1`; normal builds answer `/dev/ink` with 404), headless Chromium, at full speed and with the CPU slowed 4×. Seeded handwriting: word-sized strokes of 90 to 150 points with real pressure (what a 240 Hz Pencil gives through coalesced events), 12 to a line. First paint is two frames after the strokes render; long frames are the browser's Long Animation Frames over 50 ms; memory is the JavaScript heap above an empty harness page after a forced garbage collection:
+
+| Strokes | First paint | Pen-up to finished stroke | Scrolling: 95th percentile frame, long frames | Memory | Stored JSON |
+| --- | --- | --- | --- | --- | --- |
+| 500 | 87 ms / 180 ms | 43 ms / 68 ms | 17 ms, none / 17 ms, 1 of 79 ms | 21 MB | 1.5 MB |
+| 1,000 | 91 ms / 239 ms | 43 ms / 111 ms | 17 ms, none / 67 ms, 5 up to 100 ms | 54 MB | 2.9 MB |
+| 2,000 | 152 ms / 311 ms | 46 ms / 83 ms | 33 ms, 1 of 66 ms / 33 ms, 1 of 65 ms | 114 MB | 5.9 MB |
+| 4,000 | 142 ms / 381 ms | 43 ms / 93 ms | 50 ms, 3 up to 74 ms / 33 ms, 2 up to 64 ms | 161 MB | 11.8 MB |
+| 8,000 | 278 ms / 726 ms | 73 ms / 197 ms | 50 ms, 4 up to 91 ms / 67 ms, 10 up to 87 ms | 150 MB | 23.5 MB |
+
+While a stroke is drawn, frames stay at 16.7 ms at every size and speed; the one long frame a drawing window shows is the first pen touch of a session mounting the tool row. Memory levels off because at most 3,000 stroke paths are kept. What grows without bound is the stored JSON (about 3 KB a stroke): 2,000 strokes are 6 MB to load and 4,000 are 12 MB. `INK_PAGE_BUDGET` in `packages/drawing/src/limits.ts` is 2,000 (two to four handwritten pages), so new strokes are refused past 4,000 (`INK_PAGE_LIMIT`); the owner's iPad run confirms or moves it. Headless Chromium is not WebKit: the iPad run is the proof.
+
 ## Data model and routes
 
 The plan's tables stay, with these changes:
