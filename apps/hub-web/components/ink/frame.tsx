@@ -197,8 +197,8 @@ const SLICE_MS = 6;
 /** Paths a render may make for strokes entering the viewport; the rest follow on the next frames. */
 const RENDER_SLICE_MS = 8;
 /**
- * While a view catches up, made paths are drawn at most this often: each redraw walks every stroke, so one per
- * slice made scrolling a dense page janky on a slow CPU.
+ * While a view catches up, partial batches of made paths are drawn at most this often: each redraw walks every
+ * stroke, so one per slice made scrolling a dense page janky on a slow CPU. A complete view is drawn at once.
  */
 const BATCH_MS = 100;
 
@@ -224,14 +224,16 @@ function useDeferredPaths(urgent: readonly FreedrawElement[], soon: readonly Fre
     let cancelled = false;
     let made = 0;
     let shown = 0;
+    let inView = 0;
     let lastDrew = performance.now();
-    const make = (list: readonly FreedrawElement[], end: number, spare = false): boolean => {
+    const make = (list: readonly FreedrawElement[], end: number, kind: "view" | "around" | "ahead"): boolean => {
       for (const element of list) {
         if (pathCache.has(element)) continue;
         if (performance.now() >= end) return false;
-        if (spare && pathCache.size >= pathLimit()) return true;
+        if (kind === "ahead" && pathCache.size >= pathLimit()) return true;
         pathOf(element);
-        if (!spare) made += 1;
+        if (kind !== "ahead") made += 1;
+        if (kind === "view") inView += 1;
       }
       return true;
     };
@@ -239,15 +241,18 @@ function useDeferredPaths(urgent: readonly FreedrawElement[], soon: readonly Fre
       if (cancelled) return;
       if (busy()) return later();
       const { urgent: now, soon: next, ahead: far } = queue.current;
-      const done = make(now, sliceEnd) && make(next, sliceEnd);
-      // Draw what is made in batches as the view fills, and at once when it is complete.
+      const viewDone = make(now, sliceEnd, "view");
+      const done = viewDone && make(next, sliceEnd, "around");
+      // Draw at once when the view is complete (a stroke just written, a screen scrolled to) and when everything
+      // around it is; partial batches at most every BATCH_MS, since each redraw walks every stroke.
       const at = performance.now();
-      if (made > shown && (done || at - lastDrew >= BATCH_MS)) {
+      if (made > shown && ((viewDone && inView > 0) || done || at - lastDrew >= BATCH_MS)) {
         shown = made;
+        inView = 0;
         lastDrew = at;
         drew();
       }
-      if (!done || !make(far, sliceEnd, true)) later();
+      if (!done || !make(far, sliceEnd, "ahead")) later();
     };
     const later = () => {
       if (queue.current.urgent.some((element) => !pathCache.has(element))) {
