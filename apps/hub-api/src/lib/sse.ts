@@ -8,7 +8,18 @@ import { currentScope } from "../sharing/context.js";
  * `to` limits a frame to one person (an account id). `about` names the one item a frame is
  * about, so a person with a single shared item hears only about that item.
  */
-export type Frame = { event: string; data: unknown; to?: string; about?: { kind: string; id: string }; ownerOnly?: boolean };
+export type Frame = {
+  event: string;
+  data: unknown;
+  to?: string;
+  about?: { kind: string; id: string };
+  ownerOnly?: boolean;
+  /**
+   * Only the screens watching one thing hear it, as `account:client` keys (a whiteboard's pointer and live-stroke
+   * frames, drawings/whiteboard-live.ts); a stream whose ticket named no client hears none.
+   */
+  watchers?: ReadonlySet<string>;
+};
 
 /** Who is listening. Without it (device streams, older callers) the listener is the owner. */
 export type Listener = {
@@ -20,6 +31,8 @@ export type Listener = {
   personalOnly?: boolean;
   /** A computer's runtime on its device stream: which runtime process (`INSTANCE_HEADER`), and when the stream opened. */
   runtime?: { instance: string; openedAt: number };
+  /** The screen (browser tab, app launch) this stream belongs to, named on its ticket: frames for watchers find it by it. */
+  client?: string;
 };
 
 type Subscriber = { reply: FastifyReply; listener: Listener };
@@ -83,6 +96,7 @@ function shareSees(share: NonNullable<Listener["share"]>, frame: Frame): boolean
 }
 
 export function delivers(listener: Listener, frame: Frame, actor: string | undefined): boolean {
+  if (frame.watchers && !(listener.client && listener.accountId && frame.watchers.has(`${listener.accountId}:${listener.client}`))) return false;
   if (listener.personalOnly) return PERSONAL_EVENTS.has(frame.event) && (!frame.to || frame.to === listener.accountId);
   const owner = listener.owner ?? true;
   if (frame.ownerOnly && !owner) return false;

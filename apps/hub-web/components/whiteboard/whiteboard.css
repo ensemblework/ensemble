@@ -150,6 +150,24 @@ input.wb-title:focus {
 .wb-canvas .default-sidebar-trigger {
   display: none !important;
 }
+/* Other people's strokes in progress, over the canvas in its scroll and zoom (excalidraw-canvas.tsx). */
+.wb-live-ink {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.wb-live-ink[data-theme="dark"] {
+  filter: invert(93%) hue-rotate(180deg);
+}
+/* Who is on the board shows in the editor bar (people.tsx). Excalidraw's own avatar row would say it twice and
+   offers following a view this board does not share. Hidden by its class name: check it on an Excalidraw upgrade. */
+.wb-canvas .UserList__wrapper {
+  display: none;
+}
 /* Excalidraw's footer (its height measured): the Hub's Ask button stays above it. */
 .wb-floor {
   position: absolute;
@@ -203,6 +221,108 @@ input.wb-title:focus {
     clip: rect(0 0 0 0);
     white-space: nowrap;
   }
+}
+
+/* Who is on the board (people.tsx). */
+.wb-people {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  border-radius: 999px;
+  transition: background-color 150ms var(--ease);
+}
+.wb-people:hover,
+.wb-people[aria-expanded="true"] {
+  background: var(--hover);
+}
+.wb-people:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb));
+  outline-offset: 1px;
+}
+.wb-people-stack {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+}
+.wb-people-stack > * + * {
+  margin-left: -6px;
+}
+.wb-people-more {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.wb-people-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 4px;
+}
+.wb-people-row {
+  display: flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px;
+  border-radius: 8px;
+}
+.wb-people-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-people-you {
+  color: var(--muted);
+}
+.wb-people-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.wb-people-state[data-state="drawing"] {
+  color: var(--ink);
+}
+.wb-people-note {
+  margin: 6px 10px 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--faint);
+  font-size: 11.5px;
+}
+/* People on a board, on its list card. */
+.wb-card-live {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 0 0 1px var(--line);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+.wb-card-live-dot {
+  width: 7px;
+  height: 7px;
+  margin-left: 4px;
+  border-radius: 999px;
+  background: var(--ok, #2f9e44);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok, #2f9e44) 25%, transparent);
 }
 
 /* ── list ───────────────────────────────────────────────────────────── */

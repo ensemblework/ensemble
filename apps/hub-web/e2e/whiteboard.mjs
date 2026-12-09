@@ -53,9 +53,11 @@ export async function launch() {
 }
 
 /** A browser context signed in as `who`, in `theme`, that may reach only this computer. */
-export async function contextFor(browser, who, { theme = "light", viewport = { width: 1440, height: 900 }, touch = false, scale = 1 } = {}) {
+export async function contextFor(browser, who, { theme = "light", viewport = { width: 1440, height: 900 }, touch = false, scale = 1, space = null } = {}) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: scale, hasTouch: touch, isMobile: touch && viewport.width < 600, colorScheme: theme });
   await context.addCookies([{ name: "ensemble_session", value: who.session, url: WEB }, { name: "ensemble_session", value: who.session, url: API }]);
+  // Working in someone else's space: the space cookie, as the space switcher sets it.
+  if (space) await context.addCookies([{ name: "ensemble_space", value: space, url: WEB }, { name: "ensemble_space", value: space, url: API }]);
   await context.addInitScript((value) => {
     localStorage.setItem("ensemble.appearance", JSON.stringify({ theme: value }));
     localStorage.setItem("ensemble.tour.dismissed", "1");
@@ -413,6 +415,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // elsewhere are not written back by this tab.
     const two = (await mira.call("/api/whiteboards", { method: "POST", body: JSON.stringify({ title: "Two tabs" }) })).whiteboard;
     const elementsUrl = `/api/drawings/whiteboard/${two.id}/pages/${two.pageId}/elements`;
+    // The other tab holds a place on the board, as an open screen does.
+    await mira.call(`/api/whiteboards/${two.id}/watch`, { method: "POST", body: JSON.stringify({ client: "other-tab", edit: true }) });
     const write = (elements) => mira.call(elementsUrl, { method: "POST", body: JSON.stringify({ clientId: "other-tab", elements }) });
     await write([rectangle("box", "a0", 100, 100, 1, { boundElements: [{ id: "lab", type: "text" }] }), label("lab", "a1", "box", "Before", 160, 137), rectangle("b1", "a2", 400, 100), rectangle("b2", "a3", 400, 300)]);
     const { context: tabContext } = await contextFor(browser, mira);

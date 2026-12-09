@@ -469,6 +469,10 @@ export const whiteboardRouteCoverage: Readonly<Record<string, readonly RouteChec
   "GET /api/whiteboards/:id/thumbnail": ["happy-path", "isolation"],
   "PUT /api/whiteboards/:id/files/:fileId": ["happy-path", "isolation", "invalid-input"],
   "GET /api/whiteboards/:id/files/:fileId": ["happy-path", "isolation", "unknown-id"],
+  // Live collaboration: `routes/whiteboard-live.integration.test.ts`.
+  "POST /api/whiteboards/:id/watch": ["happy-path", "isolation", "unknown-id"],
+  "POST /api/whiteboards/:id/pointer": ["happy-path", "isolation", "invalid-input"],
+  "POST /api/whiteboards/:id/live": ["happy-path", "isolation", "invalid-input"],
 };
 
 export const routeCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {

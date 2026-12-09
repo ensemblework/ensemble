@@ -8,6 +8,7 @@ import { emptyWorkspace, type AgentApp, type AssistantRef, type CodeEngine, type
 import type { LayoutDocument } from "@ensemble/shared-types/widgets";
 
 import { bindClient, currentExternalSignal, isRequestCancelled, RequestCancelledError, trackRequest, isPageUnloading } from "./fetch-cancel";
+import { liveClientId } from "./events";
 import { resolveHubApi } from "./hub-origin";
 import type { ApplyFailure } from "./assistant-apply";
 import type { CollabBatch, CollabJoin, CollabSend } from "@/components/editor/collab";
@@ -2002,7 +2003,7 @@ export const api = bindClient({
   unlinkIdentity: (provider: string, current?: string) => request<void>(`/api/auth/identities/${encodeURIComponent(provider)}`, { method: "DELETE", json: { current } }),
   exportAccount: () => get<Record<string, unknown>>("/api/auth/export"),
   deleteAccount: (current?: string) => request<void>("/api/auth/account", { method: "DELETE", json: { confirmation: "DELETE", current } }),
-  eventsTicket: () => post<{ ticket: string }>("/api/events/ticket"),
+  eventsTicket: () => post<{ ticket: string }>("/api/events/ticket", { client: liveClientId() }),
   tokens: () => get<{ tokens: ApiTokenRecord[] }>("/api/tokens"),
   createToken: (name: string) => post<{ id: string; token: string }>("/api/tokens", { name }),
   revokeToken: (id: string) => del<void>(`/api/tokens/${id}`),

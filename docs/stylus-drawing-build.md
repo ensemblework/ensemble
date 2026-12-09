@@ -89,7 +89,7 @@ All three get ink. Deliverables have no page editor (only a `notes` string) and 
 
 - New sidebar destination **Whiteboard**: `/whiteboard` (list) and `/whiteboard/[boardId]` (editor), one-segment routes with the desktop export placeholder layout the plan describes.
 - Excalidraw 0.18.1 (Engine B), one page per whiteboard in the first version (`target_kind = whiteboard`; the name `board` is already the task board's, in `SHARE_KINDS` and `/api/boards`). Whiteboards are class `shared` in `policy.ts`, like diagrams, and follow the space's sharing rules ([29](29_SHARING.md)).
-- **Up to 5 live editors** (`WHITEBOARD_LIVE_EDITORS = 5`, one constant). An editor is a person, not a tab: one account's tabs share its slot. The server enforces it: `POST …/watch { open, client, edit: true }` takes a slot, is renewed every 15 seconds while the board is open, and the slot is freed by `open: false` or after 45 seconds without a renewal. A sixth person opens read-only and sees who is on the whiteboard, and the element write refuses an account that does not hold a slot.
+- **Up to 5 live editors** (`WHITEBOARD_LIVE_EDITORS = 5`, one constant). An editor is a person, not a tab: one account's tabs share its slot. The server enforces it: `POST /api/whiteboards/:id/watch { open, client, edit: true }` takes a slot, is renewed every 15 seconds while the board is open, and the slot is freed by `open: false` or after 45 seconds without a renewal. A sixth person opens read-only and sees who is on the whiteboard, and the element write refuses an account that does not hold a slot.
 - **Live strokes.** An in-progress stroke goes out as ephemeral `drawing.live` frames (points appended since the last frame), sent directly to the API origin the way the event stream is reached, batched to about 10 frames a second per person, with their own rate limit. Receivers draw them on an overlay (the Engine A renderer in Excalidraw's scroll and zoom), never in the scene, so a receiving client never saves another person's unfinished stroke. When the finished element arrives through the ordinary element write, `drawing.changed` notice, and `?since=` fetch, the overlay stroke is dropped. Cursors go as `drawing.pointer` frames the same way.
 - Pointer and live frames reach only clients watching that whiteboard (`POST …/watch` with a client id on the stream ticket, a listener filter in `sseHub`), never the whole space.
 
@@ -246,6 +246,7 @@ Routes carry the target's kind and id in the path, because a single-item share c
 | `POST /api/drawings/:kind/:id/pages/:pageId/elements` | The element write |
 | `GET` / `POST /api/whiteboards`, `GET` / `PATCH /api/whiteboards/:id` | List, create, rename, archive and restore whiteboards, set the shared background (W6) |
 | `PUT` / `GET /api/whiteboards/:id/files/:fileId`, `PUT` / `GET /api/whiteboards/:id/thumbnail` | A whiteboard's inserted pictures and its list thumbnail, as drawing blobs (W6) |
+| `POST /api/whiteboards/:id/watch`, `…/pointer`, `…/live` | A screen on the board and its place, cursors, strokes in progress (W6, D4) |
 
 ## Access and lifecycle
 

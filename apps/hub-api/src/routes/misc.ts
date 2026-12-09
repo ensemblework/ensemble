@@ -10,6 +10,7 @@ import { useInProcessRuntime } from "../runtime/mode.js";
 import { prisma } from "../lib/prisma.js";
 import { redis } from "../lib/redis.js";
 import { sseHandler, type Listener } from "../lib/sse.js";
+import { CLIENT_ID } from "../lib/code-watch.js";
 import { redoLast, undoLast } from "../lib/undo.js";
 import { pendingApprovalsWhere } from "../lib/needs-me.js";
 
@@ -57,9 +58,10 @@ export async function miscRoutes(app: FastifyInstance): Promise<void> {
     if (listener.share?.shareId) return Boolean(await prisma.share.findFirst({ where: { id: listener.share.shareId, recipientId: listener.accountId }, select: { id: true } }));
     return Boolean(await prisma.spaceMember.findUnique({ where: { spaceId_accountId: { spaceId, accountId: listener.accountId } }, select: { id: true } }));
   };
-  const listenerOf = (request: FastifyRequest): Listener => {
+  const listenerOf = (request: FastifyRequest, client?: string): Listener => {
     const access = request.access ?? { kind: "owner" as const };
     return {
+      ...(client ? { client } : {}),
       accountId: request.accountId ?? request.userId,
       owner: access.kind === "owner",
       ...(access.kind === "share" ? { share: { kind: access.resource, resourceId: access.resourceId, shareId: access.shareId } } : {}),
@@ -74,8 +76,10 @@ export async function miscRoutes(app: FastifyInstance): Promise<void> {
       if (oldest === undefined) break;
       tickets.delete(oldest);
     }
+    // The screen this stream is for (a whiteboard names it when it watches), so frames for watchers find it.
+    const { client } = z.object({ client: z.string().regex(CLIENT_ID).optional() }).parse(request.body ?? {});
     const ticket = randomBytes(18).toString("base64url");
-    tickets.set(ticket, { userId: request.userId, listener: listenerOf(request), expires: Date.now() + 60_000 });
+    tickets.set(ticket, { userId: request.userId, listener: listenerOf(request, client), expires: Date.now() + 60_000 });
     return { ticket };
   });
 

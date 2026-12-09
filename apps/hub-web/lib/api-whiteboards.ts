@@ -1,5 +1,6 @@
 import { API, ApiError, get, patch, post, request } from "./api";
 import { toBase64 } from "./api-files";
+import type { LiveApi, LivePerson, WatchAnswer } from "@/components/whiteboard/live";
 
 /** Whiteboards (hub-api routes/whiteboards.ts). Their elements go through lib/api-draw.ts as kind `whiteboard`. */
 
@@ -20,6 +21,8 @@ export type Whiteboard = {
   thumbnailSeq: number | null;
   /** The shared background colour, or null for white. */
   background: string | null;
+  /** Who is on the board now (the list's answer only). */
+  live?: LivePerson[];
 };
 
 export const WHITEBOARD_QUERY = {
@@ -58,4 +61,10 @@ export const whiteboardsApi = {
   saveImage: (id: string, fileId: string, data: Uint8Array) =>
     request<{ fileId: string; mimeType: string }>(`${base(id)}/files/${encode(fileId)}`, { method: "PUT", json: { data: toBase64(data) }, surviveNavigation: true }),
   image: (id: string, fileId: string) => bytes(`${base(id)}/files/${encode(fileId)}`),
+  /** Live collaboration for one board: watch through the Hub's origin; pointer and stroke frames straight to the API, like the event stream. */
+  live: (id: string): LiveApi => ({
+    watch: (body, options = {}) => request<WatchAnswer>(`${base(id)}/watch`, { method: "POST", json: body, keepalive: options.keepalive, surviveNavigation: true }),
+    pointer: (body) => request(`${base(id)}/pointer`, { method: "POST", json: body, direct: true }),
+    live: (body) => request(`${base(id)}/live`, { method: "POST", json: body, direct: true }),
+  }),
 };

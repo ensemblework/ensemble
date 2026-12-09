@@ -23,3 +23,19 @@ export const LIVE_REOPENED_EVENT = "ensemble:live-reopened";
 export const LIVE_OPENED_EVENT = "ensemble:live-opened";
 /** `drawing.changed` from the stream (a page has new rows), re-dispatched on `window` for open drawing pages (lib/draw). */
 export const DRAWING_CHANGED_EVENT = "ensemble:drawing-changed";
+/** `drawing.pointer`, `drawing.live` and `drawing.watchers` from the stream (`{ event, data }`), re-dispatched on `window` for an open whiteboard. */
+export const WHITEBOARD_FRAME_EVENT = "ensemble:whiteboard-frame";
+
+let screen: string | null = null;
+
+/**
+ * This tab's screen id, named on the event stream's ticket. A whiteboard watches with it, so the frames only the
+ * board's screens hear reach this tab's stream. One per page load.
+ */
+export function liveClientId(): string {
+  if (screen) return screen;
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  screen = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return screen;
+}

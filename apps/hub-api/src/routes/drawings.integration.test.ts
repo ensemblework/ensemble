@@ -63,6 +63,12 @@ async function write(user: HttpUser, url: string, elements: unknown[], clientId 
   return response.json() as Write;
 }
 
+/** A whiteboard takes marks only from someone holding one of its places (routes/whiteboards.ts, watch). */
+async function takePlace(user: HttpUser, boardId: string) {
+  const watched = await user.inject({ method: "POST", url: `/api/whiteboards/${boardId}/watch`, payload: { client: "tab-a", edit: true } });
+  assert.equal(watched.json().editing, true, watched.body);
+}
+
 /** A page's routes: `/api/drawings/<kind>/<id>/pages/<pageId>`. */
 async function pageInk(user: HttpUser, kind = "page", id?: string) {
   const targetId = id ?? (await note(user));
@@ -209,6 +215,7 @@ test("a whiteboard takes every allowed type: z-order is byte order, typed text i
   const mira = await person();
   const board = await createWhiteboard(h.prisma, { space: mira.id, account: mira.id, title: "Ideas" });
   const { url, document } = await pageInk(mira, "whiteboard", board.document.id);
+  await takePlace(mira, board.document.id);
   await write(mira, url, [stroke("low", 1, 1, "Zz"), stroke("high", 1, 1, "a0"), stroke("mid", 1, 1, "a0V")]);
   const picture = shaped("pic", "image", { fileId: "f".repeat(64), status: "saved", scale: [1, 1], crop: null }, "a5");
   const box = shaped("box", "rectangle", {}, "a6");
@@ -311,6 +318,7 @@ test("another space cannot find, read or write any target's ink", async () => {
     const document = await ink(mira, kind, id, kind === "file" ? [{ width: 10, height: 10 }] : undefined);
     const base = `/api/drawings/${kind}/${id}`;
     const url = `${base}/pages/${document.pages[0]!.id}`;
+    if (kind === "whiteboard") await takePlace(mira, id);
     await write(mira, url, [stroke("s1")]);
     for (const request of [
       { method: "GET", url: base },
@@ -709,6 +717,7 @@ test("sizes are UTF-8 bytes, and a page's search text reads a bounded amount", a
   const mira = await person();
   const board = await createWhiteboard(h.prisma, { space: mira.id, account: mira.id, title: "Wide" });
   const { url, document } = await pageInk(mira, "whiteboard", board.document.id);
+  await takePlace(mira, board.document.id);
   const words = "\u6587".repeat(10_000);
   const result = await write(mira, url, [shaped("cjk", "text", { text: words, originalText: words, fontSize: 20, fontFamily: 5, textAlign: "left", verticalAlign: "top", containerId: null, autoResize: true, lineHeight: 1.25 })]);
   assert.deepEqual(result.accepted, ["cjk"]);

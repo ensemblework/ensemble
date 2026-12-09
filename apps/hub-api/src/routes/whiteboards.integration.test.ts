@@ -49,6 +49,12 @@ async function member(owner: HttpUser, role: "viewer" | "editor"): Promise<HttpU
   return someone;
 }
 
+/** Marks need one of the board's places (routes/whiteboards.ts, watch). */
+async function takePlace(user: HttpUser, boardId: string) {
+  const watched = await user.inject({ method: "POST", url: `/api/whiteboards/${boardId}/watch`, payload: { client: "tab-a", edit: true } });
+  assert.equal(watched.json().editing, true, watched.body);
+}
+
 const stroke = (id: string, index = "a0") => newFreedraw({ id, version: 1, versionNonce: 3, index, x: 0, y: 0, points: [[0, 0], [5, 5]], pressures: [0.5, 0.5] });
 
 test("whiteboards need the drawings module", async () => {
@@ -94,6 +100,7 @@ test("a whiteboard is made, listed newest first, renamed, archived and restored"
   assert.equal(write.json().code, "archived");
   assert.equal((await mira.inject({ method: "GET", url: `/api/drawings/whiteboard/${first.id}/pages/${first.pageId}` })).statusCode, 200, "but can still be read");
   await mira.inject({ method: "PATCH", url: `/api/whiteboards/${first.id}`, payload: { archived: false } });
+  await takePlace(mira, first.id);
   const back = await mira.inject({ method: "POST", url: `/api/drawings/whiteboard/${first.id}/pages/${first.pageId}/elements`, payload: { clientId: "a", elements: [stroke("s1")] } });
   assert.equal(back.statusCode, 200, back.body);
   const one = (await mira.inject({ method: "GET", url: `/api/whiteboards/${first.id}` })).json().whiteboard as Board;
@@ -144,6 +151,7 @@ test("pictures are sniffed, hashed and stored once; SVG and mismatched ids are r
   assert.equal((await mira.inject({ method: "GET", url: `/api/whiteboards/${made.id}/files/${sha(WEBP)}` })).statusCode, 404);
 
   const url = `/api/drawings/whiteboard/${made.id}/pages/${made.pageId}/elements`;
+  await takePlace(mira, made.id);
   const element = { ...stroke("pic", "a1"), type: "image", fileId: id, status: "saved", scale: [1, 1], crop: null } as Record<string, unknown>;
   for (const key of ["points", "pressures", "simulatePressure", "lastCommittedPoint"]) delete element[key];
   const write = await mira.inject({ method: "POST", url, payload: { clientId: "a", elements: [element] } });
@@ -151,6 +159,7 @@ test("pictures are sniffed, hashed and stored once; SVG and mismatched ids are r
 
   const other = await board(mira, "Other");
   assert.equal((await mira.inject({ method: "GET", url: `/api/whiteboards/${other.id}/files/${id}` })).statusCode, 404, "a picture belongs to its own whiteboard");
+  await takePlace(mira, other.id);
   const borrowed = await mira.inject({ method: "POST", url: `/api/drawings/whiteboard/${other.id}/pages/${other.pageId}/elements`, payload: { clientId: "a", elements: [element] } });
   assert.deepEqual(borrowed.json().refused.map((row: { code: string }) => row.code), ["file"], "an image element cannot point at another board's picture");
 });
@@ -185,6 +194,7 @@ test("a thumbnail is WebP or JPEG, one per page, never older than the stored one
   assert.equal((await thumb(0, PNG)).statusCode, 415);
   assert.equal((await thumb(0, Buffer.from("ffd8ffe000104a464946", "hex"))).statusCode, 200, "JPEG, where the browser cannot encode WebP");
   assert.equal((await thumb(0, Buffer.concat([WEBP, Buffer.alloc(300 * 1024)]))).statusCode, 413);
+  await takePlace(mira, made.id);
   await mira.inject({ method: "POST", url: `/api/drawings/whiteboard/${made.id}/pages/${made.pageId}/elements`, payload: { clientId: "a", elements: [stroke("s1")] } });
   const newer = Buffer.concat([WEBP, Buffer.from([2])]);
   assert.deepEqual((await thumb(1, newer)).json(), { thumbnailSeq: 1, stored: true });
