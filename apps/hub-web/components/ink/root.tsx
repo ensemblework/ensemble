@@ -1,7 +1,7 @@
 "use client";
 
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type InkActions, InkContext } from "./context";
+import { type InkActions, InkContext, type InkHostHistory } from "./context";
 import type { InkMode } from "./input";
 import { InkSelectionBar } from "./selection-bar";
 import { InkStore } from "./store";
@@ -19,9 +19,15 @@ export type InkRootProps = {
   onModeChange?: (mode: InkMode) => void;
   /**
    * Undo, redo, Delete, Escape, and arrow nudges from the keyboard, when focus is in the ink layer or
-   * nowhere in particular. Off for a host that routes its own keys (a diagram calls `useInk().undo`).
+   * nowhere in particular. Off for a host that routes all its keys itself.
    */
   shortcuts?: boolean;
+  /**
+   * The host's undo history, for one stack with its own edits (a diagram). Ink's steps are announced through
+   * `recorded()`; Undo and Redo on the tool row and from the keyboard call the host's, and the host calls
+   * `useInk().undoInk` / `redoInk` when ink's step is next.
+   */
+  history?: InkHostHistory;
 };
 
 /**
@@ -39,13 +45,21 @@ function editable(target: EventTarget | null): boolean {
 }
 
 /** Holds the ink store for one host screen: every frame, the tool row, and undo share it. */
-export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, shortcuts = true }: InkRootProps) {
+export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, shortcuts = true, history }: InkRootProps) {
   const [store] = useState(() => new InkStore(mode ?? defaultMode));
   const controlled = mode !== undefined;
   const modeChange = useRef(onModeChange);
+  const historyRef = useRef(history);
   useLayoutEffect(() => {
     modeChange.current = onModeChange;
+    historyRef.current = history;
   });
+  useLayoutEffect(() => {
+    store.onRecord = () => historyRef.current?.recorded();
+    return () => {
+      store.onRecord = null;
+    };
+  }, [store]);
 
   useEffect(() => {
     if (mode !== undefined) store.setMode(mode);
@@ -64,8 +78,10 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
       setTool: (tool) => store.setTool(tool),
       setStyle: (tool, patch) => store.setStyle(tool, patch),
       setFingerDraws: (on) => store.setFingerDraws(on),
-      undo: () => void store.undo(),
-      redo: () => void store.redo(),
+      undo: () => (historyRef.current ? historyRef.current.undo() : void store.undo()),
+      redo: () => (historyRef.current ? historyRef.current.redo() : void store.redo()),
+      undoInk: () => store.undo(),
+      redoInk: () => store.redo(),
       deleteSelection: () => store.deleteSelection(),
       recolourSelection: (color) => store.recolourSelection(color),
       restyleSelection: (patch, kind) => store.restyleSelection(patch, kind),
@@ -106,12 +122,24 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
       const command = event.metaKey || event.ctrlKey;
       // Undo is ink's in its controls, or on the page when ink was used last; a host control keeps the app's.
       if (command && (key === "z" || key === "y") && !inkOwnsUndo(event.target, event.shiftKey || key === "y")) return;
+      const host = historyRef.current;
       if (command && key === "z" && !event.altKey) {
         flushNudge();
+        if (host) {
+          event.preventDefault();
+          if (event.shiftKey) host.redo();
+          else host.undo();
+          return;
+        }
         const done = event.shiftKey ? store.redo() : store.undo();
         if (done) event.preventDefault();
       } else if (command && key === "y" && !event.metaKey) {
         flushNudge();
+        if (host) {
+          event.preventDefault();
+          host.redo();
+          return;
+        }
         if (store.redo()) event.preventDefault();
       } else if (ui.selection && !command && key.startsWith("arrow")) {
         event.preventDefault();
@@ -159,7 +187,7 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
     };
   }, [actions, shortcuts, store]);
 
-  const value = useMemo(() => ({ store, actions }), [actions, store]);
+  const value = useMemo(() => ({ store, actions, history: history ?? null }), [actions, history, store]);
   return (
     <InkContext.Provider value={value}>
       {children}

@@ -387,6 +387,8 @@ const LINK_RULES: Record<PublicKind, ShareRule[]> = {
     { method: "GET", url: "/api/diagrams/:id/svg", role: "view", bind: { param: "id" } },
     { method: "GET", url: "/api/diagrams/:id/freshness", role: "view", bind: { param: "id" } },
     { method: "PATCH", url: "/api/diagrams/:id", role: "edit", bind: { param: "id" } },
+    // Its ink, read only: a visitor without an account never writes ink.
+    ...inkRules("diagram", null),
   ],
   meeting: [
     { method: "GET", url: "/api/meetings/sessions/:id", role: "view", bind: { param: "id" } },

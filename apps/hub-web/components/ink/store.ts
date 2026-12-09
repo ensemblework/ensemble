@@ -132,6 +132,8 @@ export class InkStore {
   private readonly boundsCache = new WeakMap<FreedrawElement, { placement: Placement; bounds: Bounds }>();
   /** Called when an ink gesture starts (a stroke, an erase, a lasso, a move): the Root claims ⌘Z for ink. */
   onGesture: (() => void) | null = null;
+  /** Called after each undo step the layer records, for a host that keeps one history with its own edits. */
+  onRecord: (() => void) | null = null;
 
   /**
    * Starts from the same state on the server and in the browser, so hydration matches; the browser's
@@ -442,6 +444,7 @@ export class InkStore {
     if (options.record !== false) {
       this.history.record(step);
       this.syncHistory();
+      if (step.length) this.onRecord?.();
     }
     this.pruneSelection(frameId);
     this.publish(frameId);

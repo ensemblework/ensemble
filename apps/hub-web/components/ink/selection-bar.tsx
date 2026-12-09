@@ -62,6 +62,8 @@ export function InkSelectionBar() {
   }, [open, selection, store]);
 
   if (!open || typeof document === "undefined") return null;
+  // In the browser's full screen (a diagram's canvas only) only that element's subtree is drawn.
+  const layer = document.fullscreenElement ?? document.body;
   const count = store.selectedElements().length;
 
   return createPortal(
@@ -81,6 +83,6 @@ export function InkSelectionBar() {
         </span>
       </button>
     </div>,
-    document.body,
+    layer,
   );
 }

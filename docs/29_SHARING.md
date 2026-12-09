@@ -45,7 +45,7 @@ To end access, turn the link off. **New link** replaces its address and stops th
 ### Public link permissions and limits
 
 - **Kinds:** pages, tasks, diagrams and meeting notes (`PUBLIC_KINDS` in `sharing/context.ts`); meeting notes are view only. Never a space, the board, plots, skills, the workspace, code or runs.
-- **Roles:** *Can view* or *Can edit*. Edit covers the content (a page's text and title, a task's page, a diagram), never task properties, comments, history restore or the assistant (`LINK_RULES` in `policy.ts`).
+- **Roles:** *Can view* or *Can edit*. Edit covers the content (a page's text and title, a task's page, a diagram), never task properties, comments, history restore or the assistant (`LINK_RULES` in `policy.ts`). A diagram's ink is read only on every link: the visitor sees it (`GET /api/drawings/diagram/:id` and its page reads) and never writes it ([D3](stylus-drawing-build.md#d3-diagrams-ink-on-the-react-flow-canvas)).
 - **Limit:** 3 links per account, one per item, made only by the space's owner; allocation locks the account row so parallel requests cannot pass it. At the limit the Share dialog lists current links with **Revoke and continue**.
 - **Address:** `/p/<token>` (random, 32 characters), served `noindex, nofollow` (`app/p/[token]/layout.tsx`). *New link* rotates it and turning it off ends it; the old address stops at once. Settings › Sharing › Public links shows how often each was opened.
 - **Visitors** without an account get a creature name and emoji from the browser's visitor id (`sharing/visitors.ts`), e.g. "Curious Otter 🦦", shown in avatars and diagram cursors. Signed-in people appear under their own name; the owner opening their own link is simply in their space.

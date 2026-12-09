@@ -44,6 +44,7 @@ import { GroupNode, ShapeNode, TextNode, type GroupNodeData, type ShapeNodeData,
 import { SNAP_PX, snapResize, snapSelection, type Box, type Guide } from "./snap";
 import { LiveCursors, useCursorBroadcast } from "../sharing/live-cursors";
 import { ToolButton, ToolDivider, shortcutLabel } from "./toolbar";
+import { DiagramInkFrame, DiagramInkSurface } from "./diagram-ink";
 
 const nodeTypes = { shape: ShapeNode, text: TextNode, frame: GroupNode };
 const edgeTypes = { diagram: DiagramEdgeView };
@@ -590,6 +591,7 @@ function Surface(props: SurfaceProps) {
     [edges, editingEdge],
   );
   return (
+    <DiagramInkSurface>
     <ReactFlow
       onMouseMove={diagramId ? cursors.onMouseMove : undefined}
       onMouseLeave={diagramId ? cursors.onMouseLeave : undefined}
@@ -631,9 +633,11 @@ function Surface(props: SurfaceProps) {
     >
       <Fit tick={fitTick} readable={Boolean(props.readable)} />
       <Guides guides={guides} />
+      <DiagramInkFrame />
       {diagramId ? <LiveCursors diagramId={diagramId} /> : null}
       <Background variant={BackgroundVariant.Dots} gap={GRID} size={grid ? 1.6 : 1.15} color="var(--diagram-dot)" />
     </ReactFlow>
+    </DiagramInkSurface>
   );
 }
 

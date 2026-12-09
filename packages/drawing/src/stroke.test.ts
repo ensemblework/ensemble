@@ -7,6 +7,9 @@ import {
   classifyStroke,
   distanceToSegment,
   framePoints,
+  darkInk,
+  inkColor,
+  inkOnNodes,
   inkToSvg,
   markFit,
   placeStroke,
@@ -206,6 +209,32 @@ test("inkToSvg draws strokes exactly as the layer does, placed by `at` when ther
   assert.equal(inkToSvg([]).bounds, null);
   const placed = inkToSvg([anchored], { placement: () => ({ x: 50, y: 60, scaleX: 2, scaleY: 2 }) }).svg;
   assert.ok(placed.includes('transform="translate(50 60) scale(2 2)"'), "a host with a layout places the ink itself");
+});
+
+test("inkToSvg with frameFor: node ink moves and scales with its node, ink on a gone node is left out", () => {
+  const stroke = newFreedraw({ x: 0, y: 0, points: [[0, 0], [20, 10]], pressures: [], strokeWidth: 0.5 });
+  const onNode = anchorElement({ ...stroke, id: "on" }, { kind: "node", id: "n1", w: 100, h: 50 }, { x: 200, y: 100, w: 100, h: 50 }, { x: 210, y: 110 });
+  const orphan = anchorElement({ ...stroke, id: "orphan" }, { kind: "node", id: "gone", w: 100, h: 50 }, { x: 0, y: 0, w: 100, h: 50 }, { x: 5, y: 5 });
+  const free = { ...stroke, id: "free", x: 400, y: 300 };
+  const boxes: Record<string, { x: number; y: number; w: number; h: number }> = { n1: { x: 500, y: 600, w: 200, h: 50 } };
+  const { markup, bounds } = inkToSvg([onNode, orphan, free], { frameFor: (anchor) => (anchor.kind === "node" ? boxes[anchor.id] : null) });
+  assert.equal((markup.match(/<path /g) ?? []).length, 2, "the stroke on a deleted node is hidden, as on the canvas");
+  assert.ok(markup.includes('transform="translate(520 610) scale(2 1)"'), "moved with the node and stretched to its new width");
+  assert.ok(markup.includes('transform="translate(400 300)"'), "free ink stays in diagram coordinates");
+  assert.ok(bounds && bounds.minX < 400 && bounds.maxX > 520);
+  const dark = inkOnNodes([{ ...onNode, strokeColor: "#1e1e1e" }], boxes, "dark").markup;
+  assert.ok(dark.includes('fill="#d3d3d3"') && dark.includes("scale(2 1)"), "a diagram picture places node ink and colours it for the theme");
+});
+
+test("inkColor: pens take Excalidraw's dark-theme colour, highlighters keep theirs", () => {
+  assert.equal(darkInk("#1e1e1e"), "#d3d3d3");
+  assert.equal(darkInk("#ffffff"), "#121212");
+  assert.equal(darkInk("rgb(1, 2, 3)"), "rgb(1, 2, 3)");
+  const pen = newFreedraw({ x: 0, y: 0, points: [[0, 0]], pressures: [], strokeColor: "#1e1e1e" });
+  const marker = { ...pen, strokeColor: "#ffec99", customData: { ensemble: { role: "highlighter" as const } } };
+  assert.equal(inkColor(pen, "light"), "#1e1e1e");
+  assert.equal(inkColor(pen, "dark"), "#d3d3d3");
+  assert.equal(inkColor(marker, "dark"), "#ffec99");
 });
 
 test("placeStroke: a circle around words keeps its proportions, an underline stretches, lost ink goes to `at`", () => {

@@ -53,3 +53,40 @@ test("an edit made while a save is in flight is saved next", () => {
   const settled = afterSave({ text: "typed more", version: 1 }, { source: "typed", sentVersion: 1, version: 2 });
   assert.deepEqual(settled, { version: 2, caughtUp: false });
 });
+
+test("ink steps take their turn among text steps, and a step the ink layer lost is passed over", () => {
+  const history = new EditHistory();
+  const ink = { done: [] as string[], undone: [] as string[], live: 2 };
+  const undoInk = () => {
+    if (ink.live === 0) return false;
+    ink.live -= 1;
+    ink.done.push("undo");
+    return true;
+  };
+  const redoInk = () => {
+    ink.live += 1;
+    ink.undone.push("redo");
+    return true;
+  };
+  history.record("a", null, 0);
+  history.recordInk();
+  history.record("b", "typing", 100);
+  history.recordInk();
+  history.recordInk();
+  assert.equal(history.undo("c", undoInk), null, "the last stroke goes first");
+  assert.deepEqual(ink.done, ["undo"]);
+  assert.equal(history.undo("c", undoInk), null);
+  assert.equal(history.undo("c", undoInk), "b", "then the typing");
+  assert.equal(ink.live, 0);
+  assert.equal(history.undo("b", undoInk), "a", "the stroke the layer no longer has is passed over");
+  assert.equal(history.canUndo, false);
+  assert.equal(history.redo("a", redoInk), "b");
+  assert.equal(history.redo("b", redoInk), "c", "the lost ink step is gone from redo too");
+  assert.equal(history.redo("c", redoInk), null, "then the two strokes, in order");
+  assert.equal(history.redo("c", redoInk), null);
+  assert.deepEqual(ink.undone, ["redo", "redo"]);
+  assert.equal(history.canRedo, false);
+  history.recordInk();
+  history.record("c", "typing", 200);
+  assert.equal(history.undo("d", undoInk), "c", "typing after a stroke is its own step");
+});

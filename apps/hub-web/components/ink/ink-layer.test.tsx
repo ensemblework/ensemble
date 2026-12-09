@@ -370,5 +370,72 @@ test("over a light page in a dark app, width samples use the row's own foregroun
   } finally {
     await act(async () => light.root.unmount());
     light.host.remove();
+
+test("with a host history, ink announces each step and the tool row's Undo and the keys are the host's", async () => {
+  const changes: Change[] = [];
+  const calls: string[] = [];
+  let undoInk: (() => boolean) | null = null;
+  function Bridge() {
+    const ink = useInk();
+    undoInk = ink.undoInk;
+    return null;
+  }
+  function HostWithHistory() {
+    const [elements, setElements] = useState<InkElement[]>([]);
+    const [steps, setSteps] = useState(0);
+    const history = React.useMemo(
+      () => ({
+        canUndo: steps > 0,
+        canRedo: false,
+        undo: () => calls.push("host undo"),
+        redo: () => calls.push("host redo"),
+        recorded: () => {
+          calls.push("recorded");
+          setSteps((count) => count + 1);
+        },
+      }),
+      [steps],
+    );
+    return (
+      <InkLayer.Root defaultMode="draw" history={history}>
+        <InkLayer.ToolRow />
+        <Bridge />
+        <InkLayer.Surface>
+          <InkLayer.Frame
+            id="diagram"
+            elements={elements}
+            onChange={(changed, meta) => {
+              changes.push({ changed, meta });
+              setElements((list) => [...list.filter((element) => !changed.some((next) => next.id === element.id)), ...changed]);
+            }}
+          />
+        </InkLayer.Surface>
+      </InkLayer.Root>
+    );
+  }
+  const mounted = await mount(<HostWithHistory />);
+  try {
+    const surface = document.querySelector(".ink-surface")!;
+    const undo = () => document.querySelector('[aria-label="Undo"]') as HTMLButtonElement;
+    assert.equal(undo().disabled, true, "the host's history is empty");
+    await stroke(surface, "mouse", [[10, 50], [60, 50], [110, 52]]);
+    assert.deepEqual(calls, ["recorded"], "one stroke, one step on the host's stack");
+    assert.equal(undo().disabled, false);
+    await act(async () => undo().click());
+    assert.deepEqual(calls, ["recorded", "host undo"], "the row's Undo asks the host");
+    assert.equal(changes.length, 1, "the host decides whose step is next; the layer changed nothing yet");
+    await act(async () => window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "z", ctrlKey: true, shiftKey: true })));
+    assert.deepEqual(calls.at(-1), "host redo");
+    let undone = false;
+    await act(async () => {
+      undone = undoInk!();
+    });
+    assert.equal(undone, true);
+    assert.equal(changes[1]!.changed[0]!.isDeleted, true, "undoInk takes the stroke back");
+    assert.equal(calls.filter((call) => call === "recorded").length, 1, "an undo is not a new step");
+    assert.equal(undoInk!(), false, "nothing of ink's own is left");
+  } finally {
+    await act(async () => mounted.root.unmount());
+    mounted.host.remove();
   }
 });

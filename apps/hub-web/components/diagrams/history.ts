@@ -4,40 +4,73 @@ const LIMIT = 200;
 
 export type StepKind = "typing" | "title" | "nudge";
 
+/** Ink's place in the history: the ink layer keeps what its step changed (`useInk().undoInk`). */
+const INK: unique symbol = Symbol("ink");
+type Entry = string | typeof INK;
+
 /**
- * One undo history for the diagram text pane and the canvas. Each entry is the whole text before
- * a change, so undo restores exactly what was there, comments included.
+ * One undo history for the diagram text pane, the canvas, and the ink drawn on it. A text entry is the whole
+ * text before a change, so undo restores exactly what was there, comments included; an ink entry only marks
+ * where an ink step falls among them.
  */
 export class EditHistory {
-  private undos: string[] = [];
-  private redos: string[] = [];
+  private undos: Entry[] = [];
+  private redos: Entry[] = [];
   private last: { kind: StepKind | null; at: number } = { kind: null, at: 0 };
+
+  get canUndo(): boolean {
+    return this.undos.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.redos.length > 0;
+  }
 
   /** The text before a change. A change of the same kind soon after the last one joins its step. */
   record(previous: string, kind: StepKind | null, now = Date.now()): void {
     const last = this.last;
     this.last = { kind, at: now };
     if (kind && last.kind === kind && now - last.at < MERGE_MS) return;
-    this.undos.push(previous);
+    this.push(previous);
+  }
+
+  /** The ink layer recorded a step (a stroke, an erase, a move). */
+  recordInk(): void {
+    this.last = { kind: null, at: 0 };
+    this.push(INK);
+  }
+
+  private push(entry: Entry): void {
+    this.undos.push(entry);
     if (this.undos.length > LIMIT) this.undos.shift();
     this.redos = [];
   }
 
-  /** The text to go back to, or null when there is none. `current` becomes the redo. */
-  undo(current: string): string | null {
-    const source = this.undos.pop();
-    if (source == null) return null;
-    this.redos.push(current);
-    this.last = { kind: null, at: 0 };
-    return source;
+  /**
+   * The text to go back to, or null when there is none or the step was ink's: then `ink` undid it. `current`
+   * becomes the redo. An ink step the layer no longer has (its page was read again whole) is passed over.
+   */
+  undo(current: string, ink?: () => boolean): string | null {
+    return this.move(this.undos, this.redos, current, ink);
   }
 
-  redo(current: string): string | null {
-    const source = this.redos.pop();
-    if (source == null) return null;
-    this.undos.push(current);
+  redo(current: string, ink?: () => boolean): string | null {
+    return this.move(this.redos, this.undos, current, ink);
+  }
+
+  private move(from: Entry[], to: Entry[], current: string, ink?: () => boolean): string | null {
     this.last = { kind: null, at: 0 };
-    return source;
+    for (let entry = from.pop(); entry !== undefined; entry = from.pop()) {
+      if (entry !== INK) {
+        to.push(current);
+        return entry;
+      }
+      if (ink?.()) {
+        to.push(INK);
+        return null;
+      }
+    }
+    return null;
   }
 }
 

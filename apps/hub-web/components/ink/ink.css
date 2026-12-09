@@ -320,7 +320,8 @@
 
 .ink-selection-bar {
   position: fixed;
-  z-index: 75;
+  /* Over a host's own full-window layer, such as a diagram's canvas only (z-index 80). */
+  z-index: 85;
   animation-duration: 140ms;
 }
 @media (hover: hover) {

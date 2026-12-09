@@ -138,7 +138,10 @@ export function DiagramMoreMenu({
   });
   const duplicate = useMutation({
     mutationFn: () => api.duplicateDiagram(id),
-    onSuccess: (result) => router.push(`/diagrams/${result.diagram.id}`),
+    onSuccess: (result) => {
+      router.push(`/diagrams/${result.diagram.id}`);
+      if (result.inkLeftBehind) toast("Duplicated without its ink: this space is at its ink limit.", { durationMs: 8_000 });
+    },
     onError: (error) => toast(error instanceof Error ? error.message : "Couldn't duplicate that diagram.", { tone: "error" }),
   });
 

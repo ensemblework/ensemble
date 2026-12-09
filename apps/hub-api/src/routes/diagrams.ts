@@ -6,7 +6,9 @@ import { placeMissing } from "@ensemble/block-diagrams/layout";
 import { rememberRevision } from "../diagrams/history.js";
 import { declareModule } from "../lib/module-gate.js";
 import { sseHub } from "../lib/sse.js";
-import { copyInk, judgeDiagramInk } from "../drawings/store.js";
+import { copyInk, judgeDiagramInk, readPage } from "../drawings/store.js";
+import { inkOnNodes } from "@ensemble/drawing";
+import { hasModule } from "@ensemble/shared-types";
 import { accountIdOf } from "../lib/auth.js";
 
 const writeBody = z.object({
@@ -68,7 +70,7 @@ function present(row: {
   };
 }
 
-/** Drawn SVGs by diagram id, version, theme and title, the most recent 200. */
+/** Drawn SVGs by diagram id, version, ink page seq, theme and title, the most recent 200. */
 const svgCache = new Map<string, string>();
 
 export async function diagramRoutes(app: FastifyInstance): Promise<void> {
@@ -182,19 +184,29 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // The diagram as the editor draws it: blocks with no saved position are placed the way the
-  // editor places them, in the viewer's theme. `title=0` leaves the title out (a card shows it).
+  // editor places them, in the viewer's theme, with its ink over it. `title=0` leaves the title out (a card shows it).
   app.get("/api/diagrams/:id/svg", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const query = z.object({ theme: z.enum(["light", "dark"]).default("light"), title: z.enum(["0", "1"]).default("1") }).parse(request.query ?? {});
     const row = await db.blockDiagram.findFirst({ where: { id, userId: request.userId, deletedAt: null }, select: { document: true, version: true } });
     if (!row) return notFound(reply);
+    // Ink (build decision D3) is the diagram's drawing page. Ink writes leave the diagram's version alone, so the
+    // key has the page's seq too.
+    const inkPage = hasModule(request.modules, "drawings")
+      ? await db.drawingPage.findFirst({ where: { userId: request.userId, document: { targetKind: "diagram", targetId: id } }, select: { id: true, seq: true } })
+      : null;
     // Placing blocks and routing lines is the costly part, and a version never changes: draw it once.
-    const key = `${id}:${row.version}:${query.theme}:${query.title}`;
+    const key = `${id}:${row.version}:${inkPage?.seq ?? 0}:${query.theme}:${query.title}`;
     let svg = svgCache.get(key);
     if (!svg) {
       const saved = row.document as unknown as DiagramModel;
       const model = await placeMissing(saved).catch(() => saved);
-      svg = renderDiagramSvg(query.title === "0" ? { ...model, meta: { ...model.meta, title: "" } } : model, { theme: query.theme });
+      const ink = inkPage ? (await readPage(db, inkPage.id)).elements : [];
+      svg = renderDiagramSvg(query.title === "0" ? { ...model, meta: { ...model.meta, title: "" } } : model, {
+        theme: query.theme,
+        // Ink on a block is drawn on the block's box; ink on a deleted block is left out, as the editor hides it.
+        overlay: ink.length ? (boxes) => inkOnNodes(ink, boxes, query.theme) : undefined,
+      });
       svgCache.set(key, svg);
       if (svgCache.size > 200) svgCache.delete(svgCache.keys().next().value!);
     }
