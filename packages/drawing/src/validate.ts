@@ -64,7 +64,11 @@ const FILE_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 // Hex, a named colour, `transparent`, or an rgb()/hsl() form. Nothing that could close an SVG attribute.
 const COLOR_RE = /^(?:#[0-9a-fA-F]{3,8}|[a-zA-Z]{1,32}|(?:rgb|rgba|hsl|hsla)\([0-9.,%\s/deg+-]{1,64}\))$/;
 // C0 and C1 controls, and the marks that reorder or hide text: a link is shown outside Excalidraw too.
-const LINK_HIDDEN_RE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
+const LINK_HIDDEN_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
+/** The direction marks editors and pasted text add to links; the client takes them out before saving. */
+const LINK_DIRECTION_RE = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+/** What a refusal may repeat of the input: printable ASCII only, so a reason is always safe to store and show. */
+const SHOWN_RE = /[^\x20-\x7e]/g;
 const UTF8 = new TextEncoder();
 
 const FILL_STYLES = new Set(["hachure", "cross-hatch", "solid", "zigzag"]);
@@ -148,6 +152,10 @@ const TEXT_ANCHOR_KEYS = new Set(["kind", "block", "quote", "prefix", "suffix", 
 /** Bytes of a value as UTF-8 JSON, which is what the body limit and the database count. */
 export function jsonBytes(value: unknown): number {
   return UTF8.encode(JSON.stringify(value)).length;
+}
+
+function shown(value: string, max: number): string {
+  return value.slice(0, max).replace(SHOWN_RE, "?");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -268,7 +276,7 @@ function binding(value: unknown, name: string): void {
   if (value === null) return;
   if (!isRecord(value)) fail("shape", `${name} must be a binding or null.`);
   for (const key of Object.keys(value)) {
-    if (key !== "elementId" && key !== "focus" && key !== "gap" && key !== "fixedPoint") fail("field", `${name}.${key} is not a field drawings keep.`);
+    if (key !== "elementId" && key !== "focus" && key !== "gap" && key !== "fixedPoint") fail("field", `${name}.${shown(key, 60)} is not a field drawings keep.`);
   }
   idString(value.elementId, `${name}.elementId`);
   finite(value.focus, `${name}.focus`, -COORD_LIMIT, COORD_LIMIT);
@@ -292,7 +300,7 @@ export function isSafeLink(link: string): boolean {
 function anchor(value: unknown): void {
   if (!isRecord(value)) fail("custom_data", "anchor must be an object.");
   if (value.kind === "text") {
-    for (const key of Object.keys(value)) if (!TEXT_ANCHOR_KEYS.has(key)) fail("custom_data", `anchor.${key} is not a field drawings keep.`);
+    for (const key of Object.keys(value)) if (!TEXT_ANCHOR_KEYS.has(key)) fail("custom_data", `anchor.${shown(key, 60)} is not a field drawings keep.`);
     idString(value.block, "anchor.block");
     if (storableString(value.quote, "anchor.quote", QUOTE_MAX, "custom_data").length === 0) fail("custom_data", "anchor.quote must name the marked words.");
     optional(value, "prefix", (prefix) => storableString(prefix, "anchor.prefix", QUOTE_CONTEXT_MAX, "custom_data"));
@@ -305,13 +313,13 @@ function anchor(value: unknown): void {
     return;
   }
   if (value.kind === "block") {
-    for (const key of Object.keys(value)) if (key !== "kind" && key !== "id") fail("custom_data", `anchor.${key} is not a field drawings keep.`);
+    for (const key of Object.keys(value)) if (key !== "kind" && key !== "id") fail("custom_data", `anchor.${shown(key, 60)} is not a field drawings keep.`);
     idString(value.id, "anchor.id");
     return;
   }
   if (value.kind === "node") {
     for (const key of Object.keys(value)) {
-      if (key !== "kind" && key !== "id" && key !== "w" && key !== "h") fail("custom_data", `anchor.${key} is not a field drawings keep.`);
+      if (key !== "kind" && key !== "id" && key !== "w" && key !== "h") fail("custom_data", `anchor.${shown(key, 60)} is not a field drawings keep.`);
     }
     idString(value.id, "anchor.id");
     positive(value.w, "anchor.w", COORD_LIMIT);
@@ -323,11 +331,11 @@ function anchor(value: unknown): void {
 
 function customData(value: unknown): void {
   if (!isRecord(value)) fail("custom_data", "customData must be an object.");
-  for (const key of Object.keys(value)) if (key !== "ensemble") fail("custom_data", `customData.${key} is not kept in drawings.`);
+  for (const key of Object.keys(value)) if (key !== "ensemble") fail("custom_data", `customData.${shown(key, 60)} is not kept in drawings.`);
   const ensemble = value.ensemble;
   if (ensemble !== undefined) {
     if (!isRecord(ensemble)) fail("custom_data", "customData.ensemble must be an object.");
-    for (const key of Object.keys(ensemble)) if (!ENSEMBLE_KEYS.has(key)) fail("custom_data", `customData.ensemble.${key} is not a field drawings keep.`);
+    for (const key of Object.keys(ensemble)) if (!ENSEMBLE_KEYS.has(key)) fail("custom_data", `customData.ensemble.${shown(key, 60)} is not a field drawings keep.`);
     optional(ensemble, "anchor", anchor);
     optional(ensemble, "at", (at) => {
       if (!isRecord(at) || Object.keys(at).some((key) => key !== "x" && key !== "y")) fail("custom_data", "at must be { x, y }.");
@@ -377,7 +385,7 @@ function indexField(value: unknown): void {
 function typeOf(record: Record<string, unknown>): ElementType {
   const type = record.type;
   if (typeof type !== "string") fail("type", "type is missing.");
-  if (!ALLOWED_TYPES.has(type)) fail("type", REFUSED_TYPE_REASONS.get(type) ?? `Elements of type ${type.slice(0, 40)} can't be saved in a drawing.`);
+  if (!ALLOWED_TYPES.has(type)) fail("type", REFUSED_TYPE_REASONS.get(type) ?? `Elements of type ${shown(type, 40)} can't be saved in a drawing.`);
   return type as ElementType;
 }
 
@@ -496,7 +504,7 @@ function byType(type: ElementType, record: Record<string, unknown>): void {
         if (!isRecord(record.crop)) fail("shape", "crop must be an object or null.");
         for (const key of ["x", "y", "width", "height", "naturalWidth", "naturalHeight"]) finite(record.crop[key], `crop.${key}`, 0, COORD_LIMIT);
         for (const key of Object.keys(record.crop)) {
-          if (!["x", "y", "width", "height", "naturalWidth", "naturalHeight"].includes(key)) fail("field", `crop.${key} is not a field drawings keep.`);
+          if (!["x", "y", "width", "height", "naturalWidth", "naturalHeight"].includes(key)) fail("field", `crop.${shown(key, 60)} is not a field drawings keep.`);
         }
       }
       return;
@@ -514,7 +522,7 @@ function check(input: unknown): StoredElement {
   if (deleted) return toTombstone(input as unknown as StoredElement);
   const allowed = ELEMENT_KEYS[type];
   for (const key of Object.keys(input)) {
-    if (!allowed.has(key)) fail("field", `${key.slice(0, 60)} is not a field drawings keep on a ${type}.`);
+    if (!allowed.has(key)) fail("field", `${shown(key, 60)} is not a field drawings keep on a ${type}.`);
   }
   requireKeys(input, type);
   base(input);
@@ -558,8 +566,9 @@ export interface BatchResult {
   refused: Refusal[];
 }
 
+/** The element's id for a refusal: only a well-formed id is repeated, so a refusal is always storable. */
 function refusalId(input: unknown): string {
-  if (isRecord(input) && typeof input.id === "string") return input.id.slice(0, ID_MAX);
+  if (isRecord(input) && typeof input.id === "string" && input.id.length <= ID_MAX && ID_RE.test(input.id)) return input.id;
   return "";
 }
 
@@ -591,8 +600,9 @@ export function validateBatch(input: unknown, options: { bytes?: number } = {}):
 
 /**
  * What a client does before an element enters the outbox: keeps only the fields drawings store and only the
- * known `customData.ensemble` fields (library items carry other `customData`), turns a deleted element into
- * its tombstone, then validates. A refusal here means the element can never be saved, so it should not wait
+ * known `customData.ensemble` fields (library items carry other `customData`), gives an older arrow its
+ * `elbowed: false`, takes direction marks out of a link and drops a link that is still unsafe, turns a deleted
+ * element into its tombstone, then validates. A refusal here means the element can never be saved, so it should not wait
  * in the outbox.
  */
 export function sanitizeForSave(input: unknown): ValidationResult {
@@ -602,6 +612,14 @@ export function sanitizeForSave(input: unknown): ValidationResult {
   const allowed = ELEMENT_KEYS[type as ElementType];
   const copy: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(input)) if (allowed.has(key)) copy[key] = value;
+  // 0.18.1 restores arrows from older scenes without `elbowed`: they are straight arrows.
+  if (type === "arrow" && copy.elbowed === undefined) copy.elbowed = false;
+  // A link loses direction marks an editor added; one that is still not safe (Excalidraw's `about:blank`, other
+  // schemes) is dropped rather than losing the whole element. The server stays strict.
+  if (typeof copy.link === "string") {
+    const link = copy.link.replace(LINK_DIRECTION_RE, "").trim();
+    copy.link = link && isSafeLink(link) ? link : null;
+  }
   if (copy.customData !== undefined) {
     const ensemble = isRecord(copy.customData) && isRecord(copy.customData.ensemble) ? copy.customData.ensemble : undefined;
     const kept: Record<string, unknown> = {};

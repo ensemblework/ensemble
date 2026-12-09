@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { FULL_MODULE_SET, parseModules } from "@ensemble/shared-types/modules";
+import { FULL_MODULE_SET, keepPreviewModules, parseModules } from "@ensemble/shared-types/modules";
 import { templateByMarketId, type MarketTemplate } from "@ensemble/shared-types/marketplace";
 import { readOrder, ORDER_KEY } from "../context/order.js";
 import { loadSettings, saveSettings } from "../lib/settings.js";
@@ -93,24 +93,28 @@ async function remember(tx: Db, userId: string, snapshot: Snapshot) {
   if (oldest.length) await tx.templateApplication.deleteMany({ where: { id: { in: oldest.map((row) => row.id) } } });
 }
 
-async function restore(tx: Db, userId: string, snapshot: Snapshot) {
+async function restore(tx: Db, userId: string, snapshot: Snapshot): Promise<string> {
+  // Undo brings back the template's modules, not a preview module's state (shared-types `keepPreviewModules`).
+  const current = await tx.user.findUnique({ where: { id: userId }, select: { moduleSet: true } });
+  const modules = keepPreviewModules(snapshot.modules, current?.moduleSet);
   await writeLayouts(tx, userId, snapshot.layouts, snapshot.templateId);
   await tx.user.update({
     where: { id: userId },
     data: {
-      moduleSet: snapshot.modules,
+      moduleSet: modules,
       activeTemplateId: snapshot.templateId,
       appliedVersion: snapshot.version,
       chromeLabels: (snapshot.labels ?? {}) as object,
       templateExpiresAt: snapshot.expiresAt ? new Date(snapshot.expiresAt) : null,
     },
   });
-  await tx.session.updateMany({ where: { userId }, data: { modules: snapshot.modules } });
+  await tx.session.updateMany({ where: { userId }, data: { modules } });
   await saveSettings(tx as unknown as PrismaClient, userId, {
     assistant: { actAs: snapshot.actAs },
     appearance: { accent: snapshot.accent, accentCustom: snapshot.accentCustom },
   });
   await writeLens(tx, userId, snapshot.lens);
+  return modules;
 }
 
 async function writeLens(tx: Db, userId: string, lens: unknown) {
@@ -163,7 +167,7 @@ async function applyBody(tx: Db, userId: string, template: MarketTemplate, timeZ
     await tx.user.update({ where: { id: userId }, data: { layoutBaseline: baseline as object } });
   }
   await remember(tx, userId, before);
-  const modules = [...template.modules].sort().join(",");
+  const modules = keepPreviewModules([...template.modules].sort().join(","), before.modules);
   await writeLayouts(
     tx,
     userId,
@@ -222,18 +226,19 @@ async function applyDefault(tx: Db, userId: string) {
       });
     }
   }
+  const modules = keepPreviewModules(FULL_MODULE_SET, before.modules);
   await tx.user.update({
     where: { id: userId },
     data: {
-      moduleSet: FULL_MODULE_SET,
+      moduleSet: modules,
       activeTemplateId: "default",
       appliedVersion: 1,
       chromeLabels: {},
       templateExpiresAt: null,
     },
   });
-  await tx.session.updateMany({ where: { userId }, data: { modules: FULL_MODULE_SET } });
-  return FULL_MODULE_SET;
+  await tx.session.updateMany({ where: { userId }, data: { modules } });
+  return modules;
 }
 
 /** A desk that switched the Skills module tells the owner's computers once it is saved (skills/notify.ts). */
@@ -271,8 +276,8 @@ export async function revertMarketplace(prisma: PrismaClient, userId: string): P
     if (!latest) fail(400, "Nothing to revert.");
     const snapshot = latest.snapshot as Snapshot;
     await tx.templateApplication.delete({ where: { id: latest.id } });
-    await restore(tx, userId, snapshot);
-    return { id: snapshot.templateId ?? "default", modules: snapshot.modules };
+    const modules = await restore(tx, userId, snapshot);
+    return { id: snapshot.templateId ?? "default", modules };
   });
   toldSkills(userId, before, result.modules);
   return result;

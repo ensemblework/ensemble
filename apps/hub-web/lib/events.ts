@@ -21,3 +21,5 @@ export const PAGE_STEPS_EVENT = "ensemble:page-steps";
 export const LIVE_REOPENED_EVENT = "ensemble:live-reopened";
 /** The stream opened, the first time too: presence reads who is here, since frames sent while it was closed never arrive. */
 export const LIVE_OPENED_EVENT = "ensemble:live-opened";
+/** `drawing.changed` from the stream (a page has new rows), re-dispatched on `window` for open drawing pages (lib/draw). */
+export const DRAWING_CHANGED_EVENT = "ensemble:drawing-changed";

@@ -10,6 +10,8 @@ import { collabHub } from "./live.js";
 import { sseHub } from "../lib/sse.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
 import { carryLabels, ENSEMBLE_KEY, LabelBook } from "../labels/board-labels.js";
+import { copyInk } from "../drawings/store.js";
+import { accountIdOf } from "../lib/auth.js";
 
 const Target = z.object({ kind: z.enum(["page", "task"]).default("page"), id: z.string().uuid() });
 const targetOf = (input: z.infer<typeof Target>) => input.kind === "task" ? { taskId: input.id } : { pageId: input.id };
@@ -63,6 +65,8 @@ export async function pageVersionRoutes(app: FastifyInstance) {
       // The copy is on no board, so its labels join the Ensemble board's list in their colours.
       const labels = source.labels.length ? await carryLabels(new LabelBook(tx, request.userId), source.boardId ?? ENSEMBLE_KEY, ENSEMBLE_KEY, source.labels) : [];
       if (source.parentId || labels.length) await tx.taskPage.update({ where: { id: copied.id }, data: { ...(source.parentId ? { parentId: source.parentId } : {}), ...(labels.length ? { labels } : {}) } });
+      // The page's ink comes along (docs/stylus-drawing-build.md, "Access and lifecycle").
+      await copyInk(tx, { space: request.userId, account: accountIdOf(request), from: { kind: "page", id: source.id }, to: { kind: "page", id: copied.id } });
       return copied;
     });
     sseHub.publish(request.userId, { event: "page", data: { id: page.id, action: "create" } });
@@ -84,7 +88,9 @@ export async function pageVersionRoutes(app: FastifyInstance) {
       if (await tx.pageTemplate.count({ where: { userId: request.userId, profile: key } }) >= 50) throw problem("You have 50 page templates. Remove one from the new-page picker first.", 409);
       const { page } = await editablePage(tx, request.userId, { pageId: id }, true);
       if (!page || page.taskId) throw problem("Choose a standalone page to save as a template.", 400);
-      return tx.pageTemplate.create({ data: { userId: request.userId, profile: key, title, content: await copyPageDocument(tx, request.userId, page.content ? PageDocument.parse(page.content) : null) as Prisma.InputJsonValue }, select: { id: true, title: true } });
+      const saved = await tx.pageTemplate.create({ data: { userId: request.userId, profile: key, title, content: await copyPageDocument(tx, request.userId, page.content ? PageDocument.parse(page.content) : null) as Prisma.InputJsonValue }, select: { id: true, title: true } });
+      await copyInk(tx, { space: request.userId, account: accountIdOf(request), from: { kind: "page", id: page.id }, to: { kind: "template", id: saved.id } });
+      return saved;
     });
     return reply.code(201).send({ template });
   });
@@ -92,7 +98,11 @@ export async function pageVersionRoutes(app: FastifyInstance) {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const template = await prisma.pageTemplate.findFirst({ where: { id, userId: request.userId, profile: await profile(request.userId) } });
     if (!template) throw problem("That template is not available for your profile in this space.", 404);
-    const page = await createStandalonePage(prisma, request.userId, { title: template.title, content: PageDocument.parse(template.content), sourceFileId: null });
+    const page = await prisma.$transaction(async (tx) => {
+      const made = await createStandalonePage(tx, request.userId, { title: template.title, content: PageDocument.parse(template.content), sourceFileId: null });
+      await copyInk(tx, { space: request.userId, account: accountIdOf(request), from: { kind: "template", id: template.id }, to: { kind: "page", id: made.id } });
+      return made;
+    });
     sseHub.publish(request.userId, { event: "page", data: { id: page.id, action: "create" } });
     return reply.code(201).send({ page });
   });

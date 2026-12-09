@@ -6,6 +6,8 @@ import { placeMissing } from "@ensemble/block-diagrams/layout";
 import { rememberRevision } from "../diagrams/history.js";
 import { declareModule } from "../lib/module-gate.js";
 import { sseHub } from "../lib/sse.js";
+import { copyInk, judgeDiagramInk } from "../drawings/store.js";
+import { accountIdOf } from "../lib/auth.js";
 
 const writeBody = z.object({
   title: z.string().trim().max(200).optional(),
@@ -232,15 +234,20 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
       : normalized
         ? titleFor(undefined, normalized.model, current.title)
         : current.title;
-    const updated = await db.blockDiagram.updateMany({
-      where: { id, userId: request.userId, deletedAt: null, version: body.version },
-      data: {
-        title,
-        ...(normalized
-          ? { source: normalized.source, document: normalized.model as unknown as Prisma.InputJsonValue }
-          : {}),
-        version: { increment: 1 },
-      },
+    const updated = await db.$transaction(async (tx) => {
+      const result = await tx.blockDiagram.updateMany({
+        where: { id, userId: request.userId, deletedAt: null, version: body.version },
+        data: {
+          title,
+          ...(normalized
+            ? { source: normalized.source, document: normalized.model as unknown as Prisma.InputJsonValue }
+            : {}),
+          version: { increment: 1 },
+        },
+      });
+      // Ink on a block this save removed is marked lost (and found again when it returns), with the save.
+      if (result.count && normalized) await judgeDiagramInk(tx, { space: request.userId, diagramId: id, model: normalized.model });
+      return result;
     });
     if (!updated.count) {
       return reply.code(409).send({ error: "This diagram was updated somewhere else. Reload it and try again." });
@@ -283,14 +290,18 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
       source: current.source,
       document: current.document as object,
     });
-    const updated = await db.blockDiagram.update({
-      where: { id },
-      data: {
-        title: revision.title,
-        source: revision.source,
-        document: revision.document as object,
-        version: { increment: 1 },
-      },
+    const updated = await db.$transaction(async (tx) => {
+      const row = await tx.blockDiagram.update({
+        where: { id },
+        data: {
+          title: revision.title,
+          source: revision.source,
+          document: revision.document as object,
+          version: { increment: 1 },
+        },
+      });
+      await judgeDiagramInk(tx, { space: request.userId, diagramId: id, model: row.document });
+      return row;
     });
     sseHub.publish(request.userId, { event: "diagram", data: { id, version: updated.version }, about: { kind: "diagram", id } });
     return { diagram: present(updated) };
@@ -300,13 +311,18 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string };
     const current = await db.blockDiagram.findFirst({ where: { id, userId: request.userId, deletedAt: null } });
     if (!current) return notFound(reply);
-    const created = await db.blockDiagram.create({
-      data: {
-        userId: request.userId,
-        title: `Copy of ${current.title}`.slice(0, 200),
-        source: current.source,
-        document: current.document as object,
-      },
+    const created = await db.$transaction(async (tx) => {
+      const copy = await tx.blockDiagram.create({
+        data: {
+          userId: request.userId,
+          title: `Copy of ${current.title}`.slice(0, 200),
+          source: current.source,
+          document: current.document as object,
+        },
+      });
+      // The diagram's ink comes along, anchored to the same node ids (docs/stylus-drawing-build.md).
+      await copyInk(tx, { space: request.userId, account: accountIdOf(request), from: { kind: "diagram", id: current.id }, to: { kind: "diagram", id: copy.id } });
+      return copy;
     });
     return reply.code(201).send({ diagram: present(created) });
   });

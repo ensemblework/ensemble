@@ -1,7 +1,7 @@
-import type { OptionalModule } from "./modules.js";
+import type { OfferedModule } from "./modules.js";
 
 export type FeatureCopy = {
-  id: OptionalModule;
+  id: OfferedModule;
   /** Sidebar label and the Enable button. */
   label: string;
   /** One plain sentence: what the feature is for. */
@@ -10,7 +10,8 @@ export type FeatureCopy = {
   starters: readonly string[];
 };
 
-export const FEATURES: Record<OptionalModule, FeatureCopy> = {
+/** Copy for the modules a person can switch. A preview module gets its copy at launch. */
+export const FEATURES: Record<OfferedModule, FeatureCopy> = {
   code: {
     id: "code",
     label: "Code",

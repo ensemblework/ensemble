@@ -40,6 +40,9 @@ export const FIXED_SEGMENTS_MAX = 1_000;
 /** Characters of a fractional `index`. Keys grow by about one character per six inserts at one spot. */
 export const INDEX_MAX = 1_024;
 export const FRAME_NAME_MAX = 1_000;
-/** Characters of a text anchor's `quote`, and of its `prefix` and `suffix`. */
-export const QUOTE_MAX = 2_000;
-export const QUOTE_CONTEXT_MAX = 200;
+/**
+ * Characters of a text anchor's `quote`, and of its `prefix` and `suffix`: small enough that a full anchor of
+ * CJK text (three UTF-8 bytes a character) fits the 4 KB `customData` cap.
+ */
+export const QUOTE_MAX = 1_000;
+export const QUOTE_CONTEXT_MAX = 64;

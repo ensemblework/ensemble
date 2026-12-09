@@ -2018,6 +2018,10 @@ model User {
   devicePairings        DevicePairing[]
   diagrams              BlockDiagram[]
   diagramLinks          DiagramLink[]
+  drawingDocuments      DrawingDocument[]
+  drawingPages          DrawingPage[]
+  drawingElements       DrawingElement[]
+  drawingBlobs          DrawingBlob[]
   plotDatasets          PlotDataset[]
   plots                 Plot[]
   widgetLayouts         WidgetLayout[]
@@ -2147,6 +2151,128 @@ model BlockDiagramRevision {
   @@unique([diagramId, version])
   @@index([userId, diagramId])
   @@map("block_diagram_revisions")
+}
+
+/// Ink and whiteboards (packages/drawing, docs/stylus-drawing-build.md): one document per page, project,
+/// meeting, diagram or file that has ink, or per whiteboard. Removed with its target when the target is
+/// deleted for good (triggers in the drawings migration); hidden while the target is in Trash.
+model DrawingDocument {
+  id           String          @id @default(uuid())
+  userId       String          @map("user_id")
+  /// `page` (TaskPage), `project`, `meeting` (MeetingSession), `diagram` (BlockDiagram), `file` (Document),
+  /// `template` (PageTemplate, ink saved with a page template) or `whiteboard`.
+  targetKind   String          @map("target_kind")
+  /// The target's id; null for a whiteboard, whose id is the document's own.
+  targetId     String?         @map("target_id")
+  title        String          @default("")
+  /// A file's sha256 when its document was made, to notice the original changed under the marks.
+  sourceSha256 String?         @map("source_sha256")
+  createdBy    String?         @map("created_by")
+  updatedBy    String?         @map("updated_by")
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
+  archivedAt   DateTime?       @map("archived_at")
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pages        DrawingPage[]
+  blobs        DrawingBlob[]
+
+  @@unique([userId, targetKind, targetId])
+  @@index([userId, targetKind, updatedAt])
+  @@map("drawing_documents")
+}
+
+/// One canvas of a drawing document: the page, diagram or board, or one page or slide of a file.
+model DrawingPage {
+  id               String           @id @default(uuid())
+  userId           String           @map("user_id")
+  documentId       String           @map("document_id")
+  /// Fractional key, compared byte by byte (`COLLATE "C"` in SQL).
+  position         String
+  title            String           @default("")
+  /// Rises by one for each element batch that wrote at least one row.
+  seq              Int              @default(0)
+  /// Shared page settings (background colour, grid). The viewport is per person and not stored.
+  settings         Json             @default("{}")
+  sourcePageIndex  Int?             @map("source_page_index")
+  pageWidth        Float?           @map("page_width")
+  pageHeight       Float?           @map("page_height")
+  elementCount     Int              @default(0) @map("element_count")
+  approxBytes      Int              @default(0) @map("approx_bytes")
+  searchText       String           @default("") @map("search_text")
+  /// `pen` or `pointer`: the input of the last write that named one, for showing pen tools on reopen.
+  lastInput        String?          @map("last_input")
+  thumbnailSeq     Int?             @map("thumbnail_seq")
+  snapshotSeq      Int?             @map("snapshot_seq")
+  snapshotWantedAt DateTime?        @map("snapshot_wanted_at")
+  /// Tombstones written at or before this seq are gone; a catch-up from before it gets 410.
+  sweptThroughSeq  Int              @default(0) @map("swept_through_seq")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+  updatedBy        String?          @map("updated_by")
+  archivedAt       DateTime?        @map("archived_at")
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  document         DrawingDocument  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  elements         DrawingElement[]
+
+  @@unique([documentId, sourcePageIndex])
+  @@index([documentId, position])
+  @@index([userId, updatedAt])
+  @@map("drawing_pages")
+}
+
+/// One Excalidraw element, or its tombstone, on a page; merged by version and nonce.
+model DrawingElement {
+  pageId       String      @map("page_id")
+  elementId    String      @map("element_id")
+  userId       String      @map("user_id")
+  version      Int
+  versionNonce Int         @map("version_nonce")
+  /// Excalidraw's fractional `index` (`COLLATE "C"` in SQL).
+  zIndex       String?     @map("z_index")
+  isDeleted    Boolean     @default(false) @map("is_deleted")
+  data         Json
+  /// Characters of `data` as JSON, for the page's size.
+  size         Int         @default(0)
+  /// The page seq of the batch that last wrote this row.
+  seq          Int
+  updatedBy    String?     @map("updated_by")
+  updatedAt    DateTime    @default(now()) @map("updated_at")
+  /// When the block or node this element is anchored to was last seen gone. Lost ink is deleted 30 days later.
+  anchorLostAt DateTime?   @map("anchor_lost_at")
+  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  page         DrawingPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@id([pageId, elementId])
+  @@index([pageId, seq])
+  @@index([userId, anchorLostAt])
+  @@map("drawing_elements")
+}
+
+/// Pictures a drawing holds: inserted images, page thumbnails and reading-size snapshots. Not Files rows.
+model DrawingBlob {
+  id         String          @id @default(uuid())
+  userId     String          @map("user_id")
+  documentId String          @map("document_id")
+  /// Set for `thumbnail` and `snapshot`; null for an `image` any page of the document may use.
+  pageId     String?         @map("page_id")
+  /// `image`, `thumbnail` or `snapshot`.
+  role       String
+  /// For `image`: Excalidraw's file id, the SHA-256 of the bytes.
+  fileId     String?         @map("file_id")
+  mime       String
+  size       Int
+  sha256     String
+  bytes      Bytes?
+  /// Key in the ENSEMBLE_FILE_STORAGE blob container, under `drawings/`.
+  blobKey    String?         @map("blob_key")
+  createdAt  DateTime        @default(now()) @map("created_at")
+  createdBy  String?         @map("created_by")
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  document   DrawingDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, fileId])
+  @@index([userId, createdAt])
+  @@map("drawing_blobs")
 }
 
 /// A table the person imported. Bytes live on disk; this row never stores a path the client can see.

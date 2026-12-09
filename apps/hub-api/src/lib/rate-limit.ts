@@ -1,6 +1,6 @@
 import type { FastifyRequest } from "fastify";
 
-export type RateBucket = "login" | "signup" | "email" | "model" | "token" | "device" | "deviceFiles" | "deviceTerminal" | "deviceAssistant" | "browse" | "code" | "cliStart" | "cliToken" | "cliApprove" | "mcp" | "skills";
+export type RateBucket = "login" | "signup" | "email" | "model" | "token" | "device" | "deviceFiles" | "deviceTerminal" | "deviceAssistant" | "browse" | "code" | "cliStart" | "cliToken" | "cliApprove" | "mcp" | "skills" | "drawings";
 
 export type RateLimitConfig = Record<RateBucket, { limit: number; windowMs: number; error: string }>;
 
@@ -119,6 +119,11 @@ export function rateLimitConfig(env: NodeJS.ProcessEnv = process.env): RateLimit
       windowMs: intEnv(env, "ENSEMBLE_RATE_MCP_WINDOW_SEC", 60) * 1000,
       error: "Too many MCP requests. Wait a moment and try again.",
     },
+    drawings: {
+      limit: intEnv(env, "ENSEMBLE_RATE_DRAWINGS_LIMIT", 600),
+      windowMs: intEnv(env, "ENSEMBLE_RATE_DRAWINGS_WINDOW_SEC", 60) * 1000,
+      error: "Too many saves of this drawing. Wait a moment and try again.",
+    },
     skills: {
       limit: intEnv(env, "ENSEMBLE_RATE_SKILLS_LIMIT", 120),
       windowMs: intEnv(env, "ENSEMBLE_RATE_SKILLS_WINDOW_SEC", 60) * 1000,
@@ -165,6 +170,13 @@ export function isCodeRelay(path: string): boolean {
   return /^\/api\/devices\/[^/]+\/(code|terminal)(\/output)?$/.test(path);
 }
 
+const DRAWING_WRITE = /^\/api\/drawings\/[^/]+\/[^/]+\/pages\/([^/]+)\/elements$/;
+
+/** A drawing page's element writes: one every quarter second or so while a person draws. */
+export function isDrawingWrite(path: string): boolean {
+  return DRAWING_WRITE.test(path);
+}
+
 /** Library skills added, updated or replaced: each request reads every SKILL.md it carries. */
 export function isSkillLibraryWrite(path: string): boolean {
   return path === "/api/skills/library" || /^\/api\/skills\/[^/]+\/(update|replace)$/.test(path);
@@ -192,6 +204,7 @@ export function classifyRateLimit(method: string, path: string): RateBucket | nu
   // Editors calling the bridge directly (the CLI's MCP server): the same allowance as hosted MCP.
   if (method === "POST" && (path.startsWith("/api/bridge/act/") || path.startsWith("/api/bridge/write/"))) return "mcp";
   if (method === "POST" && isSkillLibraryWrite(path)) return "skills";
+  if (method === "POST" && isDrawingWrite(path)) return "drawings";
   if (method === "POST" && (path === "/api/assistant/turn" || path === "/api/models/test")) return "model";
   if (method === "GET" && path === "/api/models") return "model";
   if (method === "PUT" && /^\/api\/model-keys\/[^/]+$/.test(path)) return "model";
@@ -213,9 +226,12 @@ export function clientAddress(request: FastifyRequest): string {
   return ip || request.ip || "unknown";
 }
 
-export function rateLimitKey(bucket: RateBucket, request: FastifyRequest): string {
+export function rateLimitKey(bucket: RateBucket, request: FastifyRequest, path = ""): string {
   if ((bucket === "device" || bucket === "deviceFiles" || bucket === "deviceTerminal") && request.tokenId) return `${bucket}:${request.tokenId}`;
   if ((bucket === "mcp" || bucket === "cliApprove" || bucket === "skills") && request.userId) return `${bucket}:user:${request.userId}`;
+  // Per person and page: each person drawing on one page gets the full allowance, and a page reached through
+  // its task or its own id is one bucket.
+  if (bucket === "drawings" && request.userId) return `${bucket}:account:${request.accountId ?? request.userId}:page:${DRAWING_WRITE.exec(path)?.[1] ?? path}`;
   if ((bucket === "model" || bucket === "token" || bucket === "device" || bucket === "browse" || bucket === "code") && request.userId) return `${bucket}:user:${request.userId}`;
   return `${bucket}:ip:${clientAddress(request)}`;
 }
@@ -231,7 +247,7 @@ export function consumeRateLimit(
   const bucket = classifyRateLimit(request.method, path);
   if (!bucket) return null;
   const rule = config[bucket];
-  const wait = limiter.take(rateLimitKey(bucket, request), rule.limit, rule.windowMs);
+  const wait = limiter.take(rateLimitKey(bucket, request, path), rule.limit, rule.windowMs);
   if (wait === null) return null;
   return { error: rule.error, retryAfterSeconds: Math.max(1, Math.ceil(wait / 1000)) };
 }

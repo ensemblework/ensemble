@@ -9,7 +9,7 @@
  * sandbox, folders, retention and deletion. Appearance changes reach the active browser through an actor-only live event.
  */
 import { AppColorTheme, AccentPreset, AppDoodle, AppFont, ReasoningEffort } from "./assistant.js";
-import { OPTIONAL_MODULES, type OptionalModule } from "./modules.js";
+import { OFFERED_MODULES, type OfferedModule } from "./modules.js";
 import { FEATURES } from "./features.js";
 import { timeZoneName } from "./account.js";
 
@@ -105,7 +105,7 @@ export const SETTINGS_MAP: readonly SettingsMapEntry[] = [
   ...group(
     "account",
     "Features",
-    OPTIONAL_MODULES.map((id: OptionalModule) => ({
+    OFFERED_MODULES.map((id: OfferedModule) => ({
       id: `features.${id}`,
       label: `${FEATURES[id].label} feature`,
       keywords: `feature module enable disable ${id} ${FEATURES[id].label.toLowerCase()}`,

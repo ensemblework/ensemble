@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { FastifyInstance } from "fastify";
-import { OPTIONAL_MODULES, parseModules } from "@ensemble/shared-types/modules";
+import { OFFERED_MODULES, parseModules } from "@ensemble/shared-types/modules";
 import { modulesRemoved, type MarketTemplate } from "@ensemble/shared-types/marketplace";
 import { WIDGET_REGISTRY, type LayoutDocument, type WidgetId } from "@ensemble/shared-types/widgets";
 import { readOrder, ORDER_KEY } from "../context/order.js";
@@ -38,8 +38,8 @@ export function templateDiff(
   const labels = user.chromeLabels && typeof user.chromeLabels === "object" ? (user.chromeLabels as Record<string, string>) : {};
   const labelChanges = Object.entries(template.labels ?? {}).filter(([key, value]) => labels[key] !== value);
   return {
-    modulesOff: OPTIONAL_MODULES.filter((id) => current.has(id) && !next.has(id)),
-    modulesOn: OPTIONAL_MODULES.filter((id) => next.has(id) && !current.has(id)),
+    modulesOff: OFFERED_MODULES.filter((id) => current.has(id) && !next.has(id)),
+    modulesOn: OFFERED_MODULES.filter((id) => next.has(id) && !current.has(id)),
     labels: labelChanges.map(([key, value]) => ({ key, value })),
     widgets: {
       today: widgetDiff(layouts.today, template.layouts.today),
@@ -56,8 +56,8 @@ export function templateDiff(
         ? { groupBy: template.lens.groupBy, kinds: template.lens.kinds }
         : null,
     lines: diffLines(template, {
-      modulesOff: OPTIONAL_MODULES.filter((id) => current.has(id) && !next.has(id)),
-      modulesOn: OPTIONAL_MODULES.filter((id) => next.has(id) && !current.has(id)),
+      modulesOff: OFFERED_MODULES.filter((id) => current.has(id) && !next.has(id)),
+      modulesOn: OFFERED_MODULES.filter((id) => next.has(id) && !current.has(id)),
       labels: labelChanges.map(([key, value]) => ({ key, value })),
       today: widgetDiff(layouts.today, template.layouts.today),
       context: widgetDiff(layouts.context, template.layouts.context),

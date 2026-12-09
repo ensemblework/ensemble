@@ -12,6 +12,7 @@ import { unpinReviewSnapshots } from "../lib/code-commit.js";
 import { purgeDeletedStandalonePages } from "../pages/store.js";
 import { NOT_THREAD, purgeThreads } from "../workspace/thread-bin.js";
 import { AI_ACTIVITY_RETENTION_DAYS, deleteOldAiActivity } from "../lib/ai-activity.js";
+import { LOST_INK_DAYS, TOMBSTONE_DAYS, sweepLostInk, sweepTombstones } from "../drawings/store.js";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -25,6 +26,8 @@ export interface RetentionCounts {
   jobFilesPurged?: number;
   reviewsExpired?: number;
   contextPacksPurged?: number;
+  drawingTombstonesSwept?: number;
+  lostInkSwept?: number;
 }
 
 /** Remote-task log chunks. Fixed, not a per-user setting. See docs/07 §1.1. */
@@ -186,6 +189,10 @@ export async function runRetention(
   counts.logChunksPurged = await deleteOldLogChunks(app.prisma, userId, logCutoff, options.logChunkBatchSize);
   // The AI activity log (lib/ai-activity.ts, docs/07 §1.4) keeps 30 days.
   counts.aiActivityPurged = await deleteOldAiActivity(app.prisma, userId, new Date(now.getTime() - AI_ACTIVITY_RETENTION_DAYS * 86_400_000));
+  // Ink whose block or node has been gone for 30 days is deleted; deleted drawing elements are kept as
+  // tombstones as long as a client's outbox keeps unsent changes.
+  counts.lostInkSwept = await sweepLostInk(app.prisma, userId, new Date(now.getTime() - LOST_INK_DAYS * 86_400_000));
+  counts.drawingTombstonesSwept = await sweepTombstones(app.prisma, userId, new Date(now.getTime() - TOMBSTONE_DAYS * 86_400_000));
   // The text of files device runs changed (docs/25 §4.6) is kept as long as their logs.
   counts.jobFilesPurged = (await app.prisma.jobFile.deleteMany({ where: { createdAt: { lt: logCutoff }, job: { userId } } })).count;
   // Code reviews past their 14 days: their snapshots are unpinned and they move to "expired" (docs/16 §2).

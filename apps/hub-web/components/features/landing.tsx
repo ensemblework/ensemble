@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Activity, Boxes, ChartSpline, ChevronRight, Code2, FolderGit2, Gauge, Plus, Search, TerminalSquare, Workflow, type LucideIcon, BookOpen } from "lucide-react";
-import type { OptionalModule } from "@ensemble/shared-types/modules";
+import type { OfferedModule } from "@ensemble/shared-types/modules";
 import { featureCopy, setFeature } from "@/lib/features";
 
 function Head({ title, description, action }: { title: string; description: string; action?: string }) {
@@ -235,7 +235,7 @@ function SkillsPreview() {
   );
 }
 
-const POINTS: Record<OptionalModule, readonly string[]> = {
+const POINTS: Record<OfferedModule, readonly string[]> = {
   code: ["Review a change one file at a time", "Edit the files on this machine", "Open a terminal beside the diff"],
   workspace: ["Queue work for the agent", "Set how many jobs run at once", "See what is waiting on you"],
   runs: ["Every job keeps its plan and steps", "See the model and the cost", "Stop a run that goes too far"],
@@ -245,7 +245,7 @@ const POINTS: Record<OptionalModule, readonly string[]> = {
   plots: ["Drop a CSV, spreadsheet, or paste", "Plot any column against any other", "Export a figure the way a paper expects"],
 };
 
-const ICONS: Record<OptionalModule, LucideIcon> = {
+const ICONS: Record<OfferedModule, LucideIcon> = {
   code: Code2,
   workspace: Boxes,
   runs: Activity,
@@ -255,7 +255,7 @@ const ICONS: Record<OptionalModule, LucideIcon> = {
   plots: ChartSpline,
 };
 
-function Preview({ id }: { id: OptionalModule }) {
+function Preview({ id }: { id: OfferedModule }) {
   if (id === "code") return <CodePreview />;
   if (id === "workspace") return <WorkspacePreview />;
   if (id === "runs") return <RunsPreview />;
@@ -283,7 +283,7 @@ function PlotsPreview() {
   );
 }
 
-export function FeatureLanding({ id }: { id: OptionalModule }) {
+export function FeatureLanding({ id }: { id: OfferedModule }) {
   const feature = featureCopy(id);
   const Icon = ICONS[id];
   const client = useQueryClient();

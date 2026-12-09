@@ -124,10 +124,13 @@ runs:
       run: |
         pnpm --filter @ensemble/shared-types exec tsx --test src/included.test.ts
         pnpm --filter @ensemble/hub-api exec tsx --test --test-concurrency=1 src/included/pricing.test.ts src/included/budget.integration.test.ts src/runtime/included.test.ts src/runtime/web-search.test.ts src/node/model.test.ts
-    - name: Drawing elements
+    - name: Drawing elements, ink routes and sync
       if: inputs.part == 'all' || inputs.part == 'rest'
       shell: bash
-      run: pnpm --filter @ensemble/drawing test
+      run: |
+        pnpm --filter @ensemble/drawing test
+        pnpm --filter @ensemble/hub-api exec tsx --test src/routes/drawings.integration.test.ts
+        pnpm --filter @ensemble/hub-web exec node --import tsx --test lib/draw/sync.test.ts lib/draw/outbox.test.ts
     - name: Skill catalog, skill shapes and library skills
       if: inputs.part == 'all' || inputs.part == 'rest'
       shell: bash

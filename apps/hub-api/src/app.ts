@@ -69,6 +69,7 @@ import { connectRoutes } from "./routes/connect.js";
 import { coworkRoutes } from "./routes/cowork.js";
 import { themeRoutes } from "./routes/themes.js";
 import { diagramRoutes } from "./routes/diagrams.js";
+import { drawingRoutes } from "./routes/drawings.js";
 import { plotRoutes } from "./routes/plots.js";
 import { layoutsRoutes } from "./routes/layouts.js";
 import { spacesRoutes } from "./spaces/routes.js";
@@ -225,6 +226,8 @@ export async function buildApp(options: BuildAppOptions = {}) {
     if (who) {
       request.userId = who.userId;
       request.tokenId = who.tokenId;
+      // Some limits are per person (drawing writes), not per space.
+      request.accountId = who.accountId ?? who.userId;
     }
     const limited = consumeRateLimit(rateLimiter, request, path, rateLimitConfig()) ?? (who?.via === "link" ? linkRateLimit(rateLimiter, request) : null);
     if (limited) {
@@ -361,6 +364,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
     coworkRoutes,
     themeRoutes,
     diagramRoutes,
+    drawingRoutes,
     plotRoutes,
     layoutsRoutes,
     spacesRoutes,

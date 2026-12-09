@@ -1,0 +1,699 @@
+import { Prisma, type PrismaClient } from "@prisma/client";
+import {
+  INK_PAGE_BUDGET,
+  INK_PAGE_LIMIT,
+  VERSION_JUMP_MAX,
+  anchorOf,
+  keysBetween,
+  pageText,
+  wins,
+  type Anchor,
+  type PageSettings,
+  type Refusal,
+  type StoredElement,
+  type TargetKind as InkTargetKind,
+} from "@ensemble/drawing";
+import { allIds, type DiagramModel } from "@ensemble/block-diagrams";
+import { hasModule } from "@ensemble/shared-types";
+import { sseHub } from "../lib/sse.js";
+
+// The drawing store (docs/stylus-drawing-build.md, "Data model and routes"): one document per target that has
+// ink (a page, project, meeting, diagram or file) or per whiteboard, its pages, and one row per element,
+// written with the per-element merge. Who may read or write ink is decided by its target.
+
+/** The `:kind` segment of `/api/drawings/:kind/:id`. `task` reaches a task's page by the task's id. */
+export const ROUTE_KINDS = ["page", "task", "project", "meeting", "diagram", "file", "whiteboard"] as const;
+export type RouteKind = (typeof ROUTE_KINDS)[number];
+/** `drawing_documents.target_kind`: `DRAWING_TARGET_KINDS`, plus `template` for the ink saved with a page template (no routes). */
+export type TargetKind = InkTargetKind | "template";
+
+/** Anchor kinds each target's ink may use: words and blocks on pages, nodes on diagrams, none on files and whiteboards. */
+const ANCHOR_KINDS: Readonly<Record<TargetKind, readonly Anchor["kind"][]>> = {
+  page: ["text", "block"],
+  project: ["text", "block"],
+  meeting: ["text", "block"],
+  template: ["text", "block"],
+  diagram: ["node"],
+  file: [],
+  whiteboard: [],
+};
+
+/**
+ * Why an element does not belong on this kind of target, or null. Pages, projects, meetings, diagrams and
+ * files are drawn by the ink layer, which keeps pen and highlighter strokes only; a whiteboard takes every
+ * allowed type. Deletes always go through.
+ */
+export function refusalForTarget(kind: TargetKind, element: StoredElement): Refusal | null {
+  if (element.isDeleted) return null;
+  if (kind !== "whiteboard" && element.type !== "freedraw") return { id: element.id, code: "type", reason: "Only pen and highlighter ink can be saved here." };
+  const anchor = anchorOf(element);
+  if (anchor && !ANCHOR_KINDS[kind].includes(anchor.kind)) return { id: element.id, code: "custom_data", reason: `Ink anchored to a ${anchor.kind} can't be saved on a ${kind}.` };
+  return null;
+}
+
+/** Pages of one file's drawing document: one per source page or slide. */
+export const FILE_PAGES_MAX = 2_000;
+/** Rows a catch-up returns before it asks the client to read the page again instead. */
+export const CATCH_UP_MAX = 5_000;
+/** How long a tombstone is kept: as long as a client's outbox keeps an unsent change. */
+export const TOMBSTONE_DAYS = 30;
+/** How long ink whose block or node is gone is kept, so undo or a restore can bring it back. */
+export const LOST_INK_DAYS = 30;
+/** Bytes of live elements one page may hold: past it, new and growing elements are refused; shrinking and erasing still go through. */
+export const INK_PAGE_BYTES = 32 * 1024 * 1024;
+/** Bytes of live elements one space's drawings may hold in all. */
+export const INK_SPACE_BYTES = 512 * 1024 * 1024;
+/** Bytes a catch-up returns before it asks the client to read the page again instead. */
+export const CATCH_UP_BYTES = 16 * 1024 * 1024;
+/** Typed text elements read for a page's `search_text`. */
+const SEARCH_TEXTS_MAX = 2_000;
+
+type Db = PrismaClient | Prisma.TransactionClient;
+
+export class DrawingError extends Error {
+  constructor(
+    readonly statusCode: number,
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
+export const NOT_FOUND = "That drawing is not in this space.";
+export const NO_TARGET = "That is not in this space.";
+
+/**
+ * A target the caller can open: in this space and not in Trash. `id` is the stored target id (a task's page
+ * id for `task`), null when the record has nothing to draw on yet (a task whose page was never written) and
+ * for a whiteboard, whose document is `documentId`.
+ */
+export type Target = {
+  route: RouteKind;
+  kind: TargetKind;
+  id: string | null;
+  title: string;
+  sha256: string | null;
+  taskId: string | null;
+  documentId: string | null;
+};
+
+type DocumentRow = Prisma.DrawingDocumentGetPayload<object>;
+type PageRow = Prisma.DrawingPageGetPayload<object>;
+
+export async function findTarget(db: Db, space: string, route: RouteKind, id: string, modules: string | null): Promise<Target | null> {
+  const base = { route, sha256: null, taskId: null, documentId: null };
+  switch (route) {
+    case "page": {
+      const page = await db.taskPage.findFirst({
+        where: { id, userId: space, deletedAt: null, OR: [{ taskId: null }, { task: { deletedAt: null } }] },
+        select: { id: true, title: true, taskId: true, task: { select: { title: true } } },
+      });
+      return page ? { ...base, kind: "page", id: page.id, title: page.task?.title || page.title, taskId: page.taskId } : null;
+    }
+    case "task": {
+      const task = await db.task.findFirst({ where: { id, userId: space, deletedAt: null }, select: { id: true, title: true } });
+      if (!task) return null;
+      const page = await db.taskPage.findFirst({ where: { taskId: task.id, userId: space, deletedAt: null }, select: { id: true } });
+      return { ...base, kind: "page", id: page?.id ?? null, title: task.title, taskId: task.id };
+    }
+    case "project": {
+      const project = await db.project.findFirst({ where: { id, userId: space, deletedAt: null }, select: { id: true, name: true } });
+      return project ? { ...base, kind: "project", id: project.id, title: project.name } : null;
+    }
+    case "meeting": {
+      const meeting = await db.meetingSession.findFirst({ where: { id, userId: space, deletedAt: null }, select: { id: true, title: true } });
+      return meeting ? { ...base, kind: "meeting", id: meeting.id, title: meeting.title ?? "" } : null;
+    }
+    case "diagram": {
+      if (!hasModule(modules, "diagrams")) return null;
+      const diagram = await db.blockDiagram.findFirst({ where: { id, userId: space, deletedAt: null }, select: { id: true, title: true } });
+      return diagram ? { ...base, kind: "diagram", id: diagram.id, title: diagram.title } : null;
+    }
+    case "file": {
+      const file = await db.document.findFirst({ where: { id, userId: space, deletedAt: null }, select: { id: true, filename: true, sha256: true } });
+      return file ? { ...base, kind: "file", id: file.id, title: file.filename, sha256: file.sha256 } : null;
+    }
+    case "whiteboard": {
+      const board = await db.drawingDocument.findFirst({ where: { id, userId: space, targetKind: "whiteboard" }, select: { id: true, title: true } });
+      return board ? { ...base, kind: "whiteboard", id: null, title: board.title, documentId: board.id } : null;
+    }
+  }
+}
+
+/** The target's drawing document, or null when nothing is drawn there yet. */
+export async function documentOf(db: Db, space: string, target: Target): Promise<DocumentRow | null> {
+  if (target.kind === "whiteboard") return db.drawingDocument.findFirst({ where: { id: target.documentId!, userId: space } });
+  if (!target.id) return null;
+  return db.drawingDocument.findFirst({ where: { userId: space, targetKind: target.kind, targetId: target.id } });
+}
+
+/** One page of the target's document: a page of another document is not found. */
+export async function pageOf(db: Db, document: DocumentRow, pageId: string): Promise<PageRow | null> {
+  return db.drawingPage.findFirst({ where: { id: pageId, documentId: document.id, userId: document.userId } });
+}
+
+export function pageSummary(page: PageRow) {
+  return {
+    id: page.id,
+    documentId: page.documentId,
+    position: page.position,
+    title: page.title,
+    seq: page.seq,
+    sourcePageIndex: page.sourcePageIndex,
+    pageWidth: page.pageWidth,
+    pageHeight: page.pageHeight,
+    elementCount: page.elementCount,
+    lastInput: page.lastInput,
+    thumbnailSeq: page.thumbnailSeq,
+    updatedAt: page.updatedAt.toISOString(),
+    archivedAt: page.archivedAt?.toISOString() ?? null,
+  };
+}
+
+export function pageView(page: PageRow) {
+  return {
+    ...pageSummary(page),
+    settings: (page.settings ?? {}) as PageSettings,
+    approxBytes: page.approxBytes,
+    sweptThroughSeq: page.sweptThroughSeq,
+    budget: { elements: INK_PAGE_BUDGET, limit: INK_PAGE_LIMIT },
+  };
+}
+
+export function documentView(document: DocumentRow, pages: PageRow[], target: Target) {
+  return {
+    id: document.id,
+    kind: document.targetKind as TargetKind,
+    targetId: document.targetId,
+    title: document.title || target.title,
+    sourceSha256: document.sourceSha256,
+    /** A file whose original changed after these marks were made. */
+    sourceChanged: Boolean(target.sha256 && document.sourceSha256 && target.sha256 !== document.sourceSha256),
+    createdAt: document.createdAt.toISOString(),
+    updatedAt: document.updatedAt.toISOString(),
+    archivedAt: document.archivedAt?.toISOString() ?? null,
+    pages: pages.map(pageSummary),
+  };
+}
+
+/** Pages of a document in order: by source page for a file, otherwise by position, byte by byte. */
+export async function documentPages(db: Db, documentId: string): Promise<PageRow[]> {
+  const ids = await db.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM drawing_pages WHERE document_id = ${documentId}
+    ORDER BY source_page_index NULLS LAST, position COLLATE "C", id COLLATE "C"`;
+  if (!ids.length) return [];
+  const rows = await db.drawingPage.findMany({ where: { id: { in: ids.map((row) => row.id) } } });
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return ids.flatMap((row) => byId.get(row.id) ?? []);
+}
+
+/**
+ * `drawing.changed`: rows were written on a page of a target's ink. It carries no elements; clients with the
+ * target open fetch what changed. `about` names the target, and `taskId` the task when the target is a task's
+ * page, so single-item shares hear about their own item only (`shareSees` in lib/sse.ts). `clientId` is the
+ * writing tab, null for the server's own sweeps.
+ */
+export function publishInkChange(
+  space: string,
+  target: { kind: TargetKind; id: string | null; taskId: string | null },
+  change: { documentId: string; pageId: string; seq: number; clientId: string | null },
+): void {
+  if (target.kind === "template") return;
+  const id = target.id ?? change.documentId;
+  sseHub.publish(space, { event: "drawing.changed", data: { kind: target.kind, id, taskId: target.taskId, ...change }, about: { kind: target.kind, id } });
+}
+
+/** The notice for a page the server itself changed (a sweep), resolving its target. */
+async function publishPageChange(db: Db, pageId: string, seq: number): Promise<void> {
+  const page = await db.drawingPage.findUnique({ where: { id: pageId }, select: { documentId: true, userId: true, document: { select: { targetKind: true, targetId: true } } } });
+  if (!page) return;
+  const kind = page.document.targetKind as TargetKind;
+  const taskId = kind === "page" && page.document.targetId ? ((await db.taskPage.findUnique({ where: { id: page.document.targetId }, select: { taskId: true } }))?.taskId ?? null) : null;
+  publishInkChange(page.userId, { kind, id: page.document.targetId, taskId }, { documentId: page.documentId, pageId, seq, clientId: null });
+}
+
+export type PageSize = { width: number; height: number };
+
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
+}
+
+async function addPages(tx: Prisma.TransactionClient, document: DocumentRow, account: string, sizes: Array<PageSize | null>, firstIndex = 0) {
+  const positions = keysBetween(null, null, firstIndex + sizes.length).slice(firstIndex);
+  await tx.drawingPage.createMany({
+    data: sizes.map((size, offset) => ({
+      userId: document.userId,
+      documentId: document.id,
+      position: positions[offset]!,
+      sourcePageIndex: document.targetKind === "file" ? firstIndex + offset : null,
+      pageWidth: size?.width ?? null,
+      pageHeight: size?.height ?? null,
+      updatedBy: account,
+    })),
+  });
+}
+
+/**
+ * The target's drawing document, made on first use with its pages: one for most targets, one per source page
+ * for a file (`pages`, sizes in page coordinates). Two tabs making it at once get the same document. A file's
+ * document gains the pages it lacks when a longer `pages` arrives. A whiteboard is made by `createWhiteboard`.
+ */
+export async function documentForTarget(db: PrismaClient, input: { space: string; account: string; target: Target; pages?: PageSize[] }) {
+  const { space, account, target } = input;
+  if (target.kind === "whiteboard") {
+    const document = await documentOf(db, space, target);
+    if (!document) throw new DrawingError(404, NOT_FOUND);
+    return { document, pages: await documentPages(db, document.id), created: false };
+  }
+  if (!target.id) throw new DrawingError(409, "Write something on this page before drawing on it.", "no_page");
+  if (target.kind === "file" && (!input.pages || input.pages.length === 0)) throw new DrawingError(400, "Send the size of each page of the file.");
+  const targetId = target.id;
+  const find = () => db.drawingDocument.findFirst({ where: { userId: space, targetKind: target.kind, targetId } });
+  let document = await find();
+  let created = false;
+  if (!document) {
+    try {
+      document = await db.$transaction(async (tx) => {
+        const row = await tx.drawingDocument.create({
+          data: { userId: space, targetKind: target.kind, targetId, sourceSha256: target.sha256, createdBy: account, updatedBy: account },
+        });
+        await addPages(tx, row, account, target.kind === "file" ? input.pages! : [null]);
+        return row;
+      });
+      created = true;
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      document = await find();
+      if (!document) throw error;
+    }
+  } else if (target.kind === "file" && input.pages) {
+    const have = await db.drawingPage.count({ where: { documentId: document.id } });
+    if (input.pages.length > have) {
+      try {
+        await db.$transaction((tx) => addPages(tx, document!, account, input.pages!.slice(have), have));
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+      }
+    }
+  }
+  return { document, pages: await documentPages(db, document.id), created };
+}
+
+/** A new whiteboard: its document (the whiteboard's id) and its one page. */
+export async function createWhiteboard(db: PrismaClient, input: { space: string; account: string; title: string }) {
+  const document = await db.$transaction(async (tx) => {
+    const row = await tx.drawingDocument.create({
+      data: { userId: input.space, targetKind: "whiteboard", targetId: null, title: input.title, createdBy: input.account, updatedBy: input.account },
+    });
+    await addPages(tx, row, input.account, [null]);
+    return row;
+  });
+  return { document, pages: await documentPages(db, document.id) };
+}
+
+/**
+ * Copies a target's ink to another target: duplicating a page or diagram, saving a page as a template, and
+ * making a page from one. Live ink is copied with its element ids (rows are keyed by page and element), so
+ * anchors to the copied blocks or nodes still match. Ink that lost its anchor is left behind.
+ */
+export async function copyInk(
+  db: Prisma.TransactionClient,
+  input: { space: string; account: string; from: { kind: TargetKind; id: string }; to: { kind: TargetKind; id: string } },
+): Promise<boolean> {
+  const source = await db.drawingDocument.findFirst({ where: { userId: input.space, targetKind: input.from.kind, targetId: input.from.id } });
+  if (!source) return false;
+  const copy = await db.drawingDocument.create({
+    data: { userId: input.space, targetKind: input.to.kind, targetId: input.to.id, title: source.title, sourceSha256: source.sourceSha256, createdBy: input.account, updatedBy: input.account },
+  });
+  for (const page of await documentPages(db, source.id)) {
+    const next = await db.drawingPage.create({
+      data: {
+        userId: input.space,
+        documentId: copy.id,
+        position: page.position,
+        title: page.title,
+        settings: page.settings as Prisma.InputJsonValue,
+        sourcePageIndex: page.sourcePageIndex,
+        pageWidth: page.pageWidth,
+        pageHeight: page.pageHeight,
+        searchText: page.searchText,
+        lastInput: page.lastInput,
+        updatedBy: input.account,
+      },
+    });
+    const copied = await db.$queryRaw<Array<{ count: number; bytes: number }>>`
+      WITH rows AS (
+        INSERT INTO drawing_elements (page_id, element_id, user_id, version, version_nonce, z_index, is_deleted, data, size, seq, updated_by, updated_at)
+        SELECT ${next.id}, element_id, user_id, version, version_nonce, z_index, false, data, size, 1, ${input.account}, (NOW() AT TIME ZONE 'UTC')
+        FROM drawing_elements WHERE page_id = ${page.id} AND NOT is_deleted AND anchor_lost_at IS NULL
+        RETURNING size
+      )
+      SELECT COUNT(*)::int AS count, COALESCE(SUM(size), 0)::int AS bytes FROM rows`;
+    const { count, bytes } = copied[0] ?? { count: 0, bytes: 0 };
+    if (count) await db.drawingPage.update({ where: { id: next.id }, data: { seq: 1, elementCount: count, approxBytes: bytes } });
+  }
+  return true;
+}
+
+type StoredRow = { data: Prisma.JsonValue };
+
+/** A page's live elements in z-order and the `seq` they reflect, read as one snapshot. Lost ink is included: the host hides it. */
+export async function readPage(db: PrismaClient, pageId: string) {
+  return db.$transaction(
+    async (tx) => {
+      const page = await tx.drawingPage.findUniqueOrThrow({ where: { id: pageId } });
+      const rows = await tx.$queryRaw<StoredRow[]>`
+        SELECT data FROM drawing_elements WHERE page_id = ${pageId} AND NOT is_deleted
+        ORDER BY z_index COLLATE "C" NULLS LAST, element_id COLLATE "C"`;
+      return { page, elements: rows.map((row) => row.data as unknown as StoredElement) };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+  );
+}
+
+/**
+ * Every row written after `since`, tombstones included, for a client that missed notices or was offline. Null
+ * when the page cannot answer from rows (tombstones after `since` were swept, or there are more than
+ * `CATCH_UP_MAX`): the client reads the page again.
+ */
+export async function changesSince(db: PrismaClient, pageId: string, since: number) {
+  return db.$transaction(
+    async (tx) => {
+      const page = await tx.drawingPage.findUniqueOrThrow({ where: { id: pageId }, select: { seq: true, sweptThroughSeq: true } });
+      if (since < page.sweptThroughSeq) return null;
+      if (since >= page.seq) return { seq: page.seq, elements: [] as StoredElement[] };
+      const [size] = await tx.$queryRaw<Array<{ count: number; bytes: number }>>`
+        SELECT COUNT(*)::int AS count, COALESCE(SUM(size), 0)::bigint::float8 AS bytes FROM drawing_elements WHERE page_id = ${pageId} AND seq > ${since}`;
+      if (!size || size.count > CATCH_UP_MAX || size.bytes > CATCH_UP_BYTES) return null;
+      const rows = await tx.$queryRaw<StoredRow[]>`
+        SELECT data FROM drawing_elements WHERE page_id = ${pageId} AND seq > ${since}
+        ORDER BY seq, element_id COLLATE "C" LIMIT ${CATCH_UP_MAX + 1}`;
+      if (rows.length > CATCH_UP_MAX) return null;
+      return { seq: page.seq, elements: rows.map((row) => row.data as unknown as StoredElement) };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+  );
+}
+
+export type WriteResult = {
+  seq: number;
+  /** Ids now stored as sent: written by this request, or already identical. */
+  accepted: string[];
+  /** The stored copy of each element that lost the merge. */
+  superseded: StoredElement[];
+  refused: Refusal[];
+  /** True when at least one row was written, so a notice goes out. */
+  wrote: boolean;
+};
+
+type CurrentRow = { element_id: string; version: number; version_nonce: number; is_deleted: boolean; size: number; type: string | null };
+
+function sizeOf(element: StoredElement): number {
+  return JSON.stringify(element).length;
+}
+
+/**
+ * The element write: under the page's row lock, each element is upserted only when it wins the merge (`wins`
+ * from @ensemble/drawing, and the same condition in the statement). New elements past `INK_PAGE_LIMIT` are
+ * refused; edits and deletes of elements on the page always go through. `seq` rises by one when anything was
+ * written, and the rows written carry it.
+ */
+export async function writeElements(
+  db: PrismaClient,
+  input: {
+    space: string;
+    account: string;
+    pageId: string;
+    documentId: string;
+    targetKind: TargetKind;
+    elements: StoredElement[];
+    refused: Refusal[];
+    lastInput?: "pen" | "pointer";
+  },
+): Promise<WriteResult> {
+  const refused = [...input.refused];
+  const fitting = input.elements.filter((element) => {
+    const refusal = refusalForTarget(input.targetKind, element);
+    if (refusal) refused.push(refusal);
+    return !refusal;
+  });
+  const imageIds = [
+    ...new Set(fitting.flatMap((element) => (element.type === "image" && !element.isDeleted && "fileId" in element && element.fileId ? [element.fileId] : []))),
+  ];
+  const stored = imageIds.length
+    ? new Set(
+        (await db.drawingBlob.findMany({ where: { documentId: input.documentId, role: "image", fileId: { in: imageIds } }, select: { fileId: true } })).map(
+          (row) => row.fileId,
+        ),
+      )
+    : new Set<string | null>();
+  const candidates = fitting.filter((element) => {
+    if (element.type !== "image" || element.isDeleted || !("fileId" in element)) return true;
+    if (element.fileId && stored.has(element.fileId)) return true;
+    refused.push({ id: element.id, code: "file", reason: "This picture is not stored with the drawing yet." });
+    return false;
+  });
+
+  return db.$transaction(
+    async (tx) => {
+      const [locked] = await tx.$queryRaw<Array<{ seq: number; element_count: number; approx_bytes: number; archived_at: Date | null }>>`
+        SELECT seq, element_count, approx_bytes, archived_at FROM drawing_pages WHERE id = ${input.pageId} AND user_id = ${input.space} FOR UPDATE`;
+      if (!locked) throw new DrawingError(404, NOT_FOUND);
+      if (locked.archived_at) throw new DrawingError(404, "This page was archived.", "archived");
+      const [space] = await tx.$queryRaw<Array<{ bytes: number }>>`
+        SELECT COALESCE(SUM(approx_bytes), 0)::bigint::float8 AS bytes FROM drawing_pages WHERE user_id = ${input.space}`;
+      let pageBytes = locked.approx_bytes;
+      let spaceBytes = space?.bytes ?? 0;
+      const ids = candidates.map((element) => element.id);
+      const current = ids.length
+        ? await tx.$queryRaw<CurrentRow[]>`
+            SELECT element_id, version, version_nonce, is_deleted, size, data->>'type' AS type FROM drawing_elements
+            WHERE page_id = ${input.pageId} AND element_id = ANY(${ids}::text[])`
+        : [];
+      const byId = new Map(current.map((row) => [row.element_id, row]));
+      const accepted: string[] = [];
+      const losers: string[] = [];
+      const winners: StoredElement[] = [];
+      let live = locked.element_count;
+      for (const element of candidates) {
+        const row = byId.get(element.id);
+        const stored = row ? { id: row.element_id, version: row.version, versionNonce: row.version_nonce } : null;
+        if (stored && stored.version === element.version && stored.versionNonce === element.versionNonce) {
+          accepted.push(element.id);
+          continue;
+        }
+        if (!wins(element, stored)) {
+          losers.push(element.id);
+          continue;
+        }
+        // A change that leaps far past the stored version (0 for an id the page does not have) would leave everyone
+        // else unable to change it, or, for a delete, unable to bring it back.
+        if (element.version - (row?.version ?? 0) > VERSION_JUMP_MAX) {
+          refused.push({ id: element.id, code: "version", reason: "This change skips too many versions of the mark." });
+          continue;
+        }
+        const becomesLive = !element.isDeleted && (!row || row.is_deleted);
+        if (becomesLive && live >= INK_PAGE_LIMIT) {
+          refused.push({ id: element.id, code: "budget", reason: `This page is full: it holds ${INK_PAGE_LIMIT.toLocaleString("en-US")} marks. Erase some to add more.` });
+          continue;
+        }
+        // Bytes: a change that grows the page past its size or the space past its total is refused; shrinking and erasing go through.
+        const growth = sizeOf(element) - (row?.size ?? 0);
+        if (growth > 0 && pageBytes + growth > INK_PAGE_BYTES) {
+          refused.push({ id: element.id, code: "budget", reason: "This page holds as much ink as it can. Erase some to add more." });
+          continue;
+        }
+        if (growth > 0 && spaceBytes + growth > INK_SPACE_BYTES) {
+          refused.push({ id: element.id, code: "budget", reason: "This space holds as much ink as it can. Erase some to add more." });
+          continue;
+        }
+        pageBytes += growth;
+        spaceBytes += growth;
+        if (becomesLive) live += 1;
+        else if (element.isDeleted && row && !row.is_deleted) live -= 1;
+        winners.push(element);
+      }
+
+      let seq = locked.seq;
+      let wrote = false;
+      if (winners.length) {
+        const next = locked.seq + 1;
+        const records = winners.map((element) => ({
+          element_id: element.id,
+          version: element.version,
+          version_nonce: element.versionNonce,
+          z_index: element.index ?? null,
+          is_deleted: element.isDeleted === true,
+          data: element,
+          size: sizeOf(element),
+        }));
+        // An edited element is judged again on the target's next write, so it no longer counts as lost.
+        const written = await tx.$queryRaw<Array<{ element_id: string }>>`
+          INSERT INTO drawing_elements (page_id, element_id, user_id, version, version_nonce, z_index, is_deleted, data, size, seq, updated_by, updated_at)
+          SELECT ${input.pageId}, x.element_id, ${input.space}, x.version, x.version_nonce, x.z_index, x.is_deleted, x.data, x.size, ${next}, ${input.account}, (NOW() AT TIME ZONE 'UTC')
+          FROM jsonb_to_recordset(${JSON.stringify(records)}::jsonb)
+            AS x(element_id text, version int, version_nonce int, z_index text, is_deleted boolean, data jsonb, size int)
+          ON CONFLICT (page_id, element_id) DO UPDATE SET
+            version = EXCLUDED.version, version_nonce = EXCLUDED.version_nonce, z_index = EXCLUDED.z_index,
+            is_deleted = EXCLUDED.is_deleted, data = EXCLUDED.data, size = EXCLUDED.size, seq = EXCLUDED.seq,
+            updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at, anchor_lost_at = NULL
+          WHERE EXCLUDED.version > drawing_elements.version
+             OR (EXCLUDED.version = drawing_elements.version AND EXCLUDED.version_nonce < drawing_elements.version_nonce)
+          RETURNING element_id`;
+        const done = new Set(written.map((row) => row.element_id));
+        for (const element of winners) {
+          if (done.has(element.id)) accepted.push(element.id);
+          else losers.push(element.id);
+        }
+        if (done.size) {
+          wrote = true;
+          seq = next;
+          let bytes = 0;
+          let liveDelta = 0;
+          let textChanged = false;
+          for (const element of winners) {
+            if (!done.has(element.id)) continue;
+            const row = byId.get(element.id);
+            bytes += sizeOf(element) - (row?.size ?? 0);
+            if (!element.isDeleted && (!row || row.is_deleted)) liveDelta += 1;
+            if (element.isDeleted && row && !row.is_deleted) liveDelta -= 1;
+            if (element.type === "text" || row?.type === "text") textChanged = true;
+          }
+          let searchText: string | undefined;
+          if (textChanged) {
+            // Only the fields reading order needs, and a bounded number of text elements.
+            const texts = await tx.$queryRaw<StoredRow[]>`
+              SELECT jsonb_build_object('id', element_id, 'type', 'text', 'isDeleted', false, 'x', data->'x', 'y', data->'y',
+                'text', data->'text', 'originalText', data->'originalText', 'customData', data->'customData') AS data
+              FROM drawing_elements WHERE page_id = ${input.pageId} AND NOT is_deleted AND data->>'type' = 'text'
+              ORDER BY z_index COLLATE "C" NULLS LAST, element_id COLLATE "C" LIMIT ${SEARCH_TEXTS_MAX}`;
+            searchText = pageText(texts.map((row) => row.data as unknown as StoredElement)).slice(0, 100_000);
+          }
+          await tx.drawingPage.update({
+            where: { id: input.pageId },
+            data: {
+              seq: next,
+              elementCount: { increment: liveDelta },
+              approxBytes: { increment: bytes },
+              updatedBy: input.account,
+              ...(searchText !== undefined ? { searchText } : {}),
+              ...(input.lastInput ? { lastInput: input.lastInput } : {}),
+            },
+          });
+          await tx.drawingDocument.update({ where: { id: input.documentId }, data: { updatedBy: input.account } });
+        }
+      }
+
+      const superseded = losers.length
+        ? (
+            await tx.$queryRaw<StoredRow[]>`
+              SELECT data FROM drawing_elements WHERE page_id = ${input.pageId} AND element_id = ANY(${losers}::text[])`
+          ).map((row) => row.data as unknown as StoredElement)
+        : [];
+      return { seq, accepted, superseded, refused, wrote };
+    },
+    { timeout: 30_000 },
+  );
+}
+
+const ANCHOR_KIND = Prisma.sql`e.data #>> '{customData,ensemble,anchor,kind}'`;
+const ANCHOR_ID = Prisma.sql`CASE ${ANCHOR_KIND} WHEN 'text' THEN e.data #>> '{customData,ensemble,anchor,block}' ELSE e.data #>> '{customData,ensemble,anchor,id}' END`;
+
+/**
+ * Marks the target's anchored ink whose block (a page, project or meeting) or node (a diagram) is gone, and
+ * clears the mark on ink whose block or node is back. Called on every write to the target with the ids it
+ * holds now. A text mark is judged by its block. Lost ink is kept, and deleted `LOST_INK_DAYS` after it was
+ * first seen lost (`sweepLostInk`).
+ */
+export async function markLostInk(db: Db, input: { space: string; target: { kind: TargetKind; id: string }; ids: readonly string[] }): Promise<{ lost: number; found: number }> {
+  const kinds = input.target.kind === "diagram" ? ["node"] : ["text", "block"];
+  const rows = await db.$queryRaw<Array<{ lost: boolean }>>`
+    UPDATE drawing_elements e
+    SET anchor_lost_at = CASE WHEN ${ANCHOR_ID} = ANY(${[...input.ids]}::text[]) THEN NULL ELSE COALESCE(e.anchor_lost_at, (NOW() AT TIME ZONE 'UTC')) END
+    FROM drawing_pages p JOIN drawing_documents d ON d.id = p.document_id
+    WHERE e.page_id = p.id AND d.user_id = ${input.space} AND d.target_kind = ${input.target.kind} AND d.target_id = ${input.target.id}
+      AND NOT e.is_deleted AND ${ANCHOR_KIND} = ANY(${kinds}::text[])
+      AND ((${ANCHOR_ID} = ANY(${[...input.ids]}::text[])) = (e.anchor_lost_at IS NOT NULL))
+    RETURNING e.anchor_lost_at IS NOT NULL AS lost`;
+  return { lost: rows.filter((row) => row.lost).length, found: rows.filter((row) => !row.lost).length };
+}
+
+/** `markLostInk` for a diagram from its model's ids: every diagram write calls it in its own transaction. */
+export function judgeDiagramInk(db: Db, input: { space: string; diagramId: string; model: unknown }) {
+  const ids = input.model && typeof input.model === "object" && "nodes" in input.model ? allIds(input.model as DiagramModel) : [];
+  return markLostInk(db, { space: input.space, target: { kind: "diagram", id: input.diagramId }, ids });
+}
+
+/**
+ * Deletes this space's ink that has been lost for longer than `before` allows: each element becomes a tombstone
+ * one version up, in a new batch of its page, so open tabs and offline copies drop it too.
+ */
+export async function sweepLostInk(db: PrismaClient, userId: string, before: Date): Promise<number> {
+  const pages = await db.$queryRaw<Array<{ page_id: string }>>`
+    SELECT DISTINCT page_id FROM drawing_elements WHERE user_id = ${userId} AND NOT is_deleted AND anchor_lost_at < ${before}`;
+  let removed = 0;
+  for (const { page_id: pageId } of pages) {
+    const swept = await db.$transaction(async (tx) => {
+      const [page] = await tx.$queryRaw<Array<{ seq: number }>>`SELECT seq FROM drawing_pages WHERE id = ${pageId} FOR UPDATE`;
+      if (!page) return 0;
+      const [old] = await tx.$queryRaw<Array<{ bytes: number }>>`
+        SELECT COALESCE(SUM(size), 0)::int AS bytes FROM drawing_elements WHERE page_id = ${pageId} AND NOT is_deleted AND anchor_lost_at < ${before}`;
+      const next = page.seq + 1;
+      const rows = await tx.$queryRaw<Array<{ size: number }>>`
+        WITH stones AS (
+          SELECT page_id, element_id, jsonb_build_object(
+            'id', element_id, 'type', data->'type', 'version', version + 1, 'versionNonce', version_nonce,
+            'index', COALESCE(data->'index', 'null'::jsonb), 'isDeleted', true) AS stone
+          FROM drawing_elements WHERE page_id = ${pageId} AND NOT is_deleted AND anchor_lost_at < ${before}
+        )
+        UPDATE drawing_elements e
+        SET is_deleted = true, version = e.version + 1, data = stones.stone, size = length(stones.stone::text), seq = ${next},
+            anchor_lost_at = NULL, updated_by = NULL, updated_at = (NOW() AT TIME ZONE 'UTC')
+        FROM stones WHERE e.page_id = stones.page_id AND e.element_id = stones.element_id
+        RETURNING e.size`;
+      if (!rows.length) return 0;
+      const bytes = rows.reduce((sum, row) => sum + row.size, 0) - (old?.bytes ?? 0);
+      await tx.drawingPage.update({ where: { id: pageId }, data: { seq: next, elementCount: { decrement: rows.length }, approxBytes: { increment: bytes } } });
+      return rows.length;
+    });
+    if (swept) {
+      removed += swept;
+      // Open tabs drop the swept ink now rather than at their next catch-up.
+      const page = await db.drawingPage.findUnique({ where: { id: pageId }, select: { seq: true } });
+      if (page) await publishPageChange(db, pageId, page.seq);
+    }
+  }
+  return removed;
+}
+
+/**
+ * Removes this space's tombstones older than `before` and moves each page's `swept_through_seq` past them, so a
+ * catch-up from before the sweep gets 410 and reads the page again. Seq only rises, so the removed rows are the
+ * oldest of their page. One page at a time, page row locked first like the element write, so the two never
+ * deadlock.
+ */
+export async function sweepTombstones(db: PrismaClient, userId: string, before: Date): Promise<number> {
+  const pages = await db.$queryRaw<Array<{ page_id: string }>>`
+    SELECT DISTINCT page_id FROM drawing_elements WHERE user_id = ${userId} AND is_deleted AND updated_at < ${before} ORDER BY page_id`;
+  let removed = 0;
+  for (const { page_id: pageId } of pages) {
+    removed += await db.$transaction(async (tx) => {
+      const [page] = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM drawing_pages WHERE id = ${pageId} FOR UPDATE`;
+      if (!page) return 0;
+      const [gone] = await tx.$queryRaw<Array<{ removed: number; through: number | null; bytes: number }>>`
+        WITH gone AS (
+          DELETE FROM drawing_elements WHERE page_id = ${pageId} AND is_deleted AND updated_at < ${before}
+          RETURNING seq, size
+        )
+        SELECT COUNT(*)::int AS removed, MAX(seq) AS through, COALESCE(SUM(size), 0)::int AS bytes FROM gone`;
+      if (!gone?.removed) return 0;
+      await tx.$executeRaw`
+        UPDATE drawing_pages SET swept_through_seq = GREATEST(swept_through_seq, ${gone.through}::int),
+          approx_bytes = GREATEST(0, approx_bytes - ${gone.bytes}::int)
+        WHERE id = ${pageId}`;
+      return gone.removed;
+    });
+  }
+  return removed;
+}
