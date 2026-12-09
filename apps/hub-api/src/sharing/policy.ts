@@ -367,7 +367,8 @@ export const SHARE_RULE_TABLE = SHARE_RULES;
 
 /**
  * Public links: anyone with the link, no account. Narrower than a share: the item's content
- * only. No comments (they name people), no task properties, no history restore, no assistant.
+ * only, and its ink read only. No comments (they name people), no task properties, no history
+ * restore, no assistant.
  */
 const LINK_RULES: Record<PublicKind, ShareRule[]> = {
   page: [
@@ -376,6 +377,8 @@ const LINK_RULES: Record<PublicKind, ShareRule[]> = {
     { method: "PATCH", url: "/api/pages/:id", role: "edit", bind: { param: "id" } },
     { method: "GET", url: "/api/pages/:id/collab", role: "view", bind: { param: "id" } },
     { method: "POST", url: "/api/pages/:id/collab", role: "edit", bind: { param: "id" } },
+    // Its ink, read only, even on a link that can edit the text.
+    ...inkRules("page", null),
   ],
   task: [
     { method: "GET", url: "/api/tasks/:id", role: "view", bind: { param: "id" } },
@@ -383,6 +386,7 @@ const LINK_RULES: Record<PublicKind, ShareRule[]> = {
     { method: "PUT", url: "/api/tasks/:id/page", role: "edit", bind: { param: "id" } },
     { method: "GET", url: "/api/tasks/:id/page/collab", role: "view", bind: { param: "id" } },
     { method: "POST", url: "/api/tasks/:id/page/collab", role: "edit", bind: { param: "id" } },
+    ...inkRules("task", null),
   ],
   diagram: [
     { method: "GET", url: "/api/diagrams/:id", role: "view", bind: { param: "id" } },
@@ -395,6 +399,7 @@ const LINK_RULES: Record<PublicKind, ShareRule[]> = {
   meeting: [
     { method: "GET", url: "/api/meetings/sessions/:id", role: "view", bind: { param: "id" } },
     { method: "GET", url: "/api/meetings/notes/:id", role: "view", bind: { param: "id" } },
+    ...inkRules("meeting", null),
   ],
 };
 

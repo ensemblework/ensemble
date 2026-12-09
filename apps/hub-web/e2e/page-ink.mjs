@@ -471,6 +471,41 @@ try {
   console.log("typing at 4× CPU", { runs: Object.fromEntries(Object.entries(runs).map(([key, list]) => [key, list.map((cost) => Math.round(cost * 1000))])), withoutInk: `${Math.round(bare * 1000)} ms`, [`with ${MANY} strokes`]: `${Math.round(inked * 1000)} ms`, ratio: Math.round((inked / bare) * 100) / 100 });
   assert.ok(inked <= bare * 2, `typing beside ${MANY} strokes costs ${Math.round((inked / bare) * 100) / 100}× a page without ink`);
 
+  // ── A public link shows the ink, read only: no tool row, no Draw, and a pen writes nothing ──
+  for (const [kind, id, word] of [["page", pageId, "the north"], ["meeting", meetingId, "north site"]]) {
+    const made = await call(session, "/api/links", "POST", { kind, resourceId: id, role: "view" });
+    assert.equal(made.status, 201, made.text);
+    const saved = (await serverInk(kind, id)).length;
+    assert.ok(saved > 0, `${kind}: has ink`);
+    // A visitor: no session cookie.
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, hasTouch: true });
+    await context.route("**/*", (route) => {
+      const headers = route.request().headers();
+      if (headers["next-router-prefetch"] || headers.purpose === "prefetch") return route.fulfill({ status: 204 });
+      return route.continue();
+    });
+    await context.addInitScript(() => localStorage.setItem("ensemble.appearance", JSON.stringify({ theme: "light" })));
+    const visitor = await context.newPage();
+    visitor.setDefaultNavigationTimeout(240_000);
+    visitor.setDefaultTimeout(120_000);
+    const errors = [];
+    visitor.on("pageerror", (error) => errors.push(error.message));
+    await visitor.goto(`${WEB}/p/${made.body.link.token}`, { waitUntil: "domcontentloaded" });
+    await visitor.locator(".ProseMirror").filter({ hasText: word }).waitFor({ timeout: 120_000 });
+    await until(async () => (await strokes(visitor)) === saved, `${kind} link: all ${saved} strokes shown`);
+    await visitor.screenshot({ path: join(SHOTS, `light-desktop-link-${kind}.png`) });
+    const box = await wordBox(visitor, word);
+    const cdp = await context.newCDPSession(visitor);
+    await pen(cdp, scribble(box.x, box.y + box.h + 30, 120));
+    await visitor.waitForTimeout(1500);
+    assert.equal(await strokes(visitor), saved, `${kind} link: a pen draws nothing`);
+    assert.equal((await serverInk(kind, id)).length, saved, `${kind} link: nothing saved`);
+    assert.equal(await toolRow(visitor).count(), 0, `${kind} link: no tool row`);
+    assert.equal(await visitor.locator("[data-page-draw]").count(), 0, `${kind} link: no Draw control`);
+    assert.deepEqual(errors, [], errors.join("\n"));
+    await context.close();
+  }
+
   // ── Screenshots: light and dark, desktop, iPad and phone ──
   for (const theme of ["light", "dark"]) {
     for (const [name, viewport, touch] of [["desktop", { width: 1440, height: 900 }, false], ["ipad", { width: 834, height: 1194 }, true], ["phone", { width: 390, height: 844 }, true]]) {

@@ -2669,10 +2669,11 @@ export const api = bindClient({
   pageVersions: (kind: "page" | "task", id: string) => get<{ revision: number; updatedAt: string | null; title?: string; versions: Array<{ id: string; revision: number; title: string; createdAt: string; author: string }> }>(`/api/page-versions?kind=${kind}&id=${encodeURIComponent(id)}`),
   pageVersion: (id: string) => get<{ version: { id: string; title: string; content: PageDocument; markdown: string } }>(`/api/page-versions/${id}`),
   restorePageVersion: (id: string, revision: number, updatedAt: string) => post<{ restored: { id: string } }>(`/api/page-versions/${id}/restore`, { revision, updatedAt }),
-  duplicatePage: (id: string) => post<{ page: { id: string; title: string } }>(`/api/pages/${id}/duplicate`, {}),
-  savePageTemplate: (id: string, title: string) => post<{ template: { id: string; title: string } }>(`/api/pages/${id}/template`, { title }),
+  /** `inkLeftBehind`: the copy was made without the page's ink, which would pass the space's drawing total. */
+  duplicatePage: (id: string) => post<{ page: { id: string; title: string }; inkLeftBehind?: boolean }>(`/api/pages/${id}/duplicate`, {}),
+  savePageTemplate: (id: string, title: string) => post<{ template: { id: string; title: string }; inkLeftBehind?: boolean }>(`/api/pages/${id}/template`, { title }),
   pageTemplates: () => get<{ profile: string; templates: Array<{ id: string; title: string; createdAt: string }> }>("/api/page-templates"),
-  pageFromTemplate: (id: string) => post<{ page: { id: string; title: string } }>(`/api/page-templates/${id}/create`, {}),
+  pageFromTemplate: (id: string) => post<{ page: { id: string; title: string }; inkLeftBehind?: boolean }>(`/api/page-templates/${id}/create`, {}),
   deletePageTemplate: (id: string) => del<void>(`/api/page-templates/${id}`),
   diagramRevisions: (id: string) =>
     get<{ current: { version: number; title: string; updatedAt: string }; revisions: Array<{ version: number; title: string; createdAt: string }> }>(

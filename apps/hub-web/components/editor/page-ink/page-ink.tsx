@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Editor } from "@tiptap/core";
 import type { PageMention } from "@ensemble/shared-types";
-import { currentLink } from "@/lib/api";
+import { inItemView } from "@/lib/api";
 import type { DrawingRouteKind } from "@/lib/api-draw";
 import { useOpenModuleState } from "@/lib/module-flag";
 
@@ -35,8 +35,9 @@ const PageInkLayer = dynamic(() => import("./page-ink-layer").then((mod) => mod.
 export function PageInk({ page, editable, editor, onMention, navigate, children }: { page?: PageRef; editable: boolean; editor: Editor | null; children: ReactNode } & TapRoutes) {
   const drawings = useOpenModuleState("drawings") === true;
   const kind = page ? (ROUTE_KINDS[page.kind] ?? null) : null;
-  // Public links show ink read only once their read path exists; until then they show none.
-  const active = Boolean(page) && drawings && kind !== null && !currentLink();
+  // A shared item or a public link cannot read the owner's modules: its ink loads, and the API answers 404
+  // when drawings is off there. A public link only reads it (the layer's mode is off; the API refuses writes).
+  const active = Boolean(page) && kind !== null && (inItemView() || drawings);
   const wrapper = useRef<HTMLDivElement>(null);
   const dock = useRef<HTMLDivElement>(null);
   const status = useRef<HTMLDivElement>(null);
