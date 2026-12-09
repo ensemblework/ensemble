@@ -28,6 +28,11 @@ export type InkRootProps = {
    * `useInk().undoInk` / `redoInk` when ink's step is next.
    */
   history?: InkHostHistory;
+  /**
+   * The host's content the lasso's selection bar should not cover, on screen (a diagram's blocks, line labels,
+   * and floating bars). The bar tries above, below, beside, then the corners of the selection.
+   */
+  avoidRects?: () => readonly DOMRect[];
 };
 
 /**
@@ -45,7 +50,7 @@ function editable(target: EventTarget | null): boolean {
 }
 
 /** Holds the ink store for one host screen: every frame, the tool row, and undo share it. */
-export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, shortcuts = true, history }: InkRootProps) {
+export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, shortcuts = true, history, avoidRects }: InkRootProps) {
   const [store] = useState(() => new InkStore(mode ?? defaultMode));
   const controlled = mode !== undefined;
   const modeChange = useRef(onModeChange);
@@ -80,8 +85,9 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
       setFingerDraws: (on) => store.setFingerDraws(on),
       undo: () => (historyRef.current ? historyRef.current.undo() : void store.undo()),
       redo: () => (historyRef.current ? historyRef.current.redo() : void store.redo()),
-      undoInk: () => store.undo(),
-      redoInk: () => store.redo(),
+      undoInk: () => store.undoOne(),
+      redoInk: () => store.redoOne(),
+      moveElements: (frameId, moves) => store.moveElements(frameId, moves),
       deleteSelection: () => store.deleteSelection(),
       recolourSelection: (color) => store.recolourSelection(color),
       restyleSelection: (patch, kind) => store.restyleSelection(patch, kind),
@@ -193,7 +199,7 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
   return (
     <InkContext.Provider value={value}>
       {children}
-      <InkSelectionBar />
+      <InkSelectionBar avoid={avoidRects} />
     </InkContext.Provider>
   );
 }

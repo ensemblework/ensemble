@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parseDiagram } from "@ensemble/block-diagrams";
 import { anchorElement, newFreedraw } from "@ensemble/drawing";
-import { diagramSvg } from "./export-image";
+import { diagramSvg, exportScale } from "./export-image";
 
 test("exports draw the diagram's ink over it: on its block's box as drawn, left out when the block is gone", () => {
   const { model } = parseDiagram(`node a "Alpha"
@@ -24,4 +24,12 @@ layout
   assert.ok(x! < -200 && y! < -100, "the picture takes in ink beyond the blocks");
   assert.ok(diagramSvg(model, "dark", [onA]).includes('fill="#d3d3d3"'), "pens take the dark theme's colour");
   assert.equal(diagramSvg(model, "light", []), diagramSvg(model, "light"), "no ink, the same picture as before");
+});
+
+test("a picture widened by far-away ink stays inside the browser's canvas limits", () => {
+  assert.equal(exportScale(800, 600), 2);
+  const wide = exportScale(40_000, 600);
+  assert.ok(wide * 40_000 <= 16_384 && wide > 0, "no side past 16,384 px");
+  const big = exportScale(6_000, 6_000);
+  assert.ok(big * big * 36_000_000 <= 16_000_001, "no more than about 16 M pixels");
 });

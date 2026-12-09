@@ -14,9 +14,14 @@ export type InkActions = {
   /** Undo for the person: the host's history when Root has one (`history`), otherwise the layer's own. */
   undo(): void;
   redo(): void;
-  /** The layer's own last step, for a host that keeps one history with its edits. False when there was none. */
+  /**
+   * The layer's own last step only, for a host that keeps one history with its edits. False when there was none
+   * or it changes nothing now (it is then forgotten, so the host passes over it).
+   */
   undoInk(): boolean;
   redoInk(): boolean;
+  /** Moves elements by frame-unit offsets in one undo step (free ink carried by a host's own move). */
+  moveElements(frameId: string, moves: ReadonlyArray<{ id: string; dx: number; dy: number }>): void;
   deleteSelection(): void;
   recolourSelection(color: string): void;
   /** Sets the selected strokes' colour or width; with `kind`, only the pens or only the highlighters among them. */

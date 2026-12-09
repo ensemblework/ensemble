@@ -107,6 +107,13 @@ async function pen(cdp, points, { force = (i, n) => 0.2 + 0.4 * Math.sin((Math.P
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: x1, y: y1, button: "left", buttons: 0, clickCount: 1, pointerType: "pen", force: 0 });
 }
 
+async function fingerDrag(cdp, points) {
+  const [x0, y0] = points[0];
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x0, y: y0, id: 1 }] });
+  for (const [x, y] of points.slice(1)) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y, id: 1 }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
 async function mouseDrag(page, from, to, steps = 10) {
   await page.mouse.move(from[0], from[1]);
   await page.mouse.down();
@@ -135,14 +142,14 @@ const viewport = (page) => page.locator(".react-flow__viewport").evaluate((eleme
 const edges = (page) => page.locator(".react-flow__edge").count();
 const toolRow = (page) => page.locator('[role="toolbar"][aria-label="Drawing tools"]');
 
-/** The diagram's live ink as stored, once the editor has saved `count` strokes. */
-async function stored(count) {
+/** A diagram's live ink as stored, once the editor has saved `count` strokes. */
+async function stored(count, id = diagramId) {
   const deadline = Date.now() + 15_000;
   for (;;) {
-    const { json } = await call("GET", `/api/drawings/diagram/${diagramId}`);
+    const { json } = await call("GET", `/api/drawings/diagram/${id}`);
     const page = json?.document?.pages?.[0];
     if (page) {
-      const read = await call("GET", `/api/drawings/diagram/${diagramId}/pages/${page.id}`);
+      const read = await call("GET", `/api/drawings/diagram/${id}/pages/${page.id}`);
       const live = read.json.elements.filter((element) => !element.isDeleted);
       if (live.length === count) return live;
     }
@@ -307,9 +314,216 @@ try {
   await pen(visitor.cdp, line(visitorPane.x + 60, visitorPane.y + 60, visitorPane.x + 200, visitorPane.y + 80));
   await visitor.page.waitForTimeout(400);
   assert.equal(await inkPaths(visitor.page).count(), 3, "a pen draws nothing on a read-only link");
+  assert.deepEqual(visitor.errors, [], "no page errors on the link");
   await visitor.context.close();
   await call("DELETE", `/api/links/${link.json.link.id}`);
   console.log("public link shows the ink read only ok");
+
+  // ── An edit link: a visitor edits the diagram but never draws ink ──
+  {
+    const made = await call("POST", "/api/links", { kind: "diagram", resourceId: diagramId, role: "edit" });
+    assert.equal(made.status, 201, JSON.stringify(made.json));
+    const guest = await open(`/p/${made.json.link.token}`, { signedIn: false });
+    await inkPath(guest.page, onCart.id).waitFor({ timeout: 15_000 });
+    assert.equal(await guest.page.getByRole("button", { name: "Draw", exact: true }).count(), 0, "no Draw tool for a visitor");
+    const area = await box(guest.page.locator(".react-flow__pane"));
+    await pen(guest.cdp, line(area.x + 80, area.y + 80, area.x + 220, area.y + 96));
+    await guest.page.waitForTimeout(600);
+    assert.equal(await inkPaths(guest.page).count(), 3, "a pen draws nothing on an edit link");
+    assert.equal(await toolRow(guest.page).count(), 0, "and shows no drawing tools");
+    assert.equal((await stored(3)).length, 3, "nothing reaches the server");
+    assert.deepEqual(guest.errors, []);
+    await guest.context.close();
+    await call("DELETE", `/api/links/${made.json.link.id}`);
+    console.log("edit link: ink read only ok");
+  }
+
+  // ── Rings, group frames, the lasso and blocks, nudges, keys, lost ink ──
+  {
+    const extraSource = `title Extras
+node a "Cart" shape rounded
+node c "Receipt" shape rectangle
+group g "Team" {
+  node x "Left" shape rectangle
+  node y "Right" shape rectangle
+}
+edge a > c
+
+layout
+  a 40 60 200 90
+  c 40 320 200 90
+  x 420 100 140 70
+  y 700 100 140 70
+`;
+    const extraId = (await call("POST", "/api/diagrams", { source: extraSource })).json.diagram.id;
+    const work = await open(`/diagrams/${extraId}`);
+    const { page: wp, cdp: wc } = work;
+    const draw = () => wp.getByRole("button", { name: "Draw", exact: true });
+    await draw().waitFor();
+
+    // Alt+Shift+D turns Draw on and off.
+    const start = await emptyPane(wp);
+    await wp.mouse.click(start[0], start[1]);
+    await wp.keyboard.press("Alt+Shift+D");
+    assert.equal(await draw().getAttribute("aria-pressed"), "true", "Alt+Shift+D: Draw on");
+    await wp.keyboard.press("Alt+Shift+D");
+    assert.equal(await draw().getAttribute("aria-pressed"), "false", "and off");
+
+    // A ring around a block hangs on it and follows it.
+    const receipt = await box(node(wp, "c"));
+    await pen(wc, ellipse(receipt.x + receipt.width / 2, receipt.y + receipt.height / 2, receipt.width / 2 + 26, receipt.height / 2 + 24, 48));
+    let extra = await stored(1, extraId);
+    const ring = extra[0];
+    assert.deepEqual([anchorOf(ring)?.kind, anchorOf(ring)?.id], ["node", "c"], "the ring marks Receipt");
+    const ringBefore = await box(inkPath(wp, ring.id));
+    await mouseDrag(wp, [receipt.x + 20, receipt.y + 14], [receipt.x + 140, receipt.y + 14]);
+    await wp.waitForTimeout(400);
+    const moved = await box(node(wp, "c"));
+    assert.ok(near((await box(inkPath(wp, ring.id))).x - ringBefore.x, moved.x - receipt.x), "the ring moved with its block");
+
+    // Free ink inside a group's frame goes with the frame, as one undo step.
+    const left = await box(node(wp, "x"));
+    const right = await box(node(wp, "y"));
+    const gapX = (left.x + left.width + right.x) / 2;
+    await pen(wc, line(gapX - 20, left.y + 20, gapX + 20, left.y + left.height - 20, 10));
+    extra = await stored(2, extraId);
+    const inFrame = extra.find((element) => element.id !== ring.id);
+    assert.equal(anchorOf(inFrame), null, "free ink between the group's blocks");
+    const inkBefore = await box(inkPath(wp, inFrame.id));
+    const label = await box(wp.locator('.react-flow__node[data-id="g"] .diagram-group-label'));
+    await mouseDrag(wp, [label.x + 10, label.y + label.height / 2], [label.x + 70, label.y + label.height / 2 + 90]);
+    await wp.waitForTimeout(500);
+    const leftMoved = await box(node(wp, "x"));
+    const inkMoved = await box(inkPath(wp, inFrame.id));
+    assert.ok(near(inkMoved.x - inkBefore.x, leftMoved.x - left.x, 4) && near(inkMoved.y - inkBefore.y, leftMoved.y - left.y, 4), "the frame carried its ink");
+    await wp.mouse.click(start[0], start[1]);
+    await wp.keyboard.press(`${mod}+z`);
+    await wp.waitForTimeout(500);
+    const leftBack = await box(node(wp, "x"));
+    assert.ok(near(leftBack.x, left.x) && near((await box(inkPath(wp, inFrame.id))).x, inkBefore.x), "one undo puts back the frame and its ink");
+
+    // The lasso and the block selection exclude each other, and the selection bar covers no block.
+    await toolRow(wp).getByRole("radio", { name: "Lasso" }).click();
+    const target = await box(inkPath(wp, inFrame.id));
+    const lassoAround = () => pen(wc, ellipse(target.x + target.width / 2, target.y + target.height / 2, target.width / 2 + 24, target.height / 2 + 24, 48, 1.1));
+    await lassoAround();
+    const bar = wp.locator(".ink-selection-bar");
+    await bar.waitFor();
+    const barBox = await box(bar);
+    for (const block of await wp.locator(".react-flow__node-shape").all()) {
+      const b = await box(block);
+      const overlaps = barBox.x < b.x + b.width && b.x < barBox.x + barBox.width && barBox.y < b.y + b.height && b.y < barBox.y + barBox.height;
+      assert.ok(!overlaps, "the selection bar covers no block");
+    }
+    // Arrow keys nudge the strokes once focus is off the tool row (where they move between its controls).
+    await wp.evaluate(() => document.activeElement?.blur?.());
+    const nudgeFrom = await box(inkPath(wp, inFrame.id));
+    for (let i = 0; i < 4; i += 1) await wp.keyboard.press("ArrowRight");
+    await wp.waitForTimeout(300);
+    assert.ok((await box(inkPath(wp, inFrame.id))).x > nudgeFrom.x + 2, "arrow keys move the selected strokes");
+    const cart = await box(node(wp, "a"));
+    await wp.mouse.click(cart.x + 10, cart.y + 10);
+    await bar.waitFor({ state: "detached" });
+    assert.equal(await wp.locator('.react-flow__node[data-id="a"].selected').count(), 1, "picking a block lets go of the strokes");
+    await lassoAround();
+    await bar.waitFor();
+    assert.equal(await wp.locator(".react-flow__node.selected").count(), 0, "and the lasso lets go of the block");
+    await wp.keyboard.press("Escape");
+    await toolRow(wp).getByRole("radio", { name: "Pen" }).click();
+
+    // Esc in a dialog closes the dialog, not the Draw tool.
+    await draw().click();
+    await wp.getByRole("button", { name: "More actions" }).click();
+    await wp.getByRole("menuitem", { name: "Explain this diagram" }).click();
+    const dialog = wp.getByRole("dialog");
+    await dialog.waitFor();
+    await dialog.getByRole("button").first().focus();
+    await wp.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(await draw().getAttribute("aria-pressed"), "true", "Esc closed the dialog only");
+    await wp.keyboard.press("Escape");
+    assert.equal(await draw().getAttribute("aria-pressed"), "false", "then leaves Draw");
+
+    // Ink on a deleted block is listed in More, and Show brings it back as free ink.
+    const cartNow = await box(node(wp, "a"));
+    await pen(wc, scribble(cartNow.x + 24, cartNow.y + 24, cartNow.width - 48, cartNow.height - 48));
+    extra = await stored(3, extraId);
+    const onA = extra.find((element) => anchorOf(element)?.id === "a");
+    assert.ok(onA, "ink on Cart");
+    await wp.mouse.click(cartNow.x + 8, cartNow.y + 8);
+    await wp.keyboard.press("Delete");
+    await node(wp, "a").waitFor({ state: "detached" });
+    await inkPath(wp, onA.id).waitFor({ state: "detached" });
+    await wp.getByRole("button", { name: "More actions" }).click();
+    await wp.getByText("1 ink mark lost its block").waitFor();
+    await wp.getByRole("menuitem", { name: "Show where they were" }).click();
+    await inkPath(wp, onA.id).waitFor();
+    // Saved shortly after (writes are batched): free ink now, where it was.
+    let shown = null;
+    for (let tries = 0; tries < 50 && (!shown || anchorOf(shown)); tries += 1) {
+      shown = (await stored(3, extraId)).find((element) => element.id === onA.id);
+      if (anchorOf(shown)) await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    assert.equal(anchorOf(shown), null, "shown as free ink where it was");
+
+    // Canvas only: the drawing tools sit under the title row and the selection bar stays on screen.
+    await wp.getByRole("button", { name: "Canvas only" }).click();
+    await wp.waitForTimeout(400);
+    const stageTop = (await box(wp.locator(".diagram-stage"))).y;
+    assert.ok((await box(toolRow(wp))).y >= stageTop + 56, "the tools sit under the title pill");
+    await toolRow(wp).getByRole("radio", { name: "Lasso" }).click();
+    const freeNow = await box(inkPath(wp, inFrame.id));
+    await pen(wc, ellipse(freeNow.x + freeNow.width / 2, freeNow.y + freeNow.height / 2, freeNow.width / 2 + 24, freeNow.height / 2 + 24, 48, 1.1));
+    const focusBar = await box(wp.locator(".ink-selection-bar"));
+    assert.ok(focusBar.y >= 0 && focusBar.y + focusBar.height <= 900, "the selection bar is on screen in canvas only");
+    await wp.keyboard.press("Escape");
+    assert.deepEqual(work.errors, [], "no page errors");
+    await work.context.close();
+
+    // iPad portrait (blocks read only, the text pane hidden): a pen still writes, a finger still pans.
+    const portrait = await open(`/diagrams/${extraId}`, { width: 820, height: 1180, touch: true });
+    await portrait.page.getByRole("button", { name: "Draw", exact: true }).waitFor();
+    const before = (await stored(3, extraId)).length;
+    const tall = await emptyPane(portrait.page);
+    await pen(portrait.cdp, line(tall[0] - 60, tall[1], tall[0] + 40, tall[1] + 10, 12));
+    await stored(before + 1, extraId);
+    const panFrom = await viewport(portrait.page);
+    await portrait.page.waitForTimeout(400);
+    await fingerDrag(portrait.cdp, line(tall[0], tall[1] + 60, tall[0] - 120, tall[1] + 10, 10));
+    await portrait.page.waitForTimeout(300);
+    assert.notEqual(await viewport(portrait.page), panFrom, "a finger pans after a pen was seen");
+    assert.equal((await stored(before + 1, extraId)).length, before + 1, "and draws nothing");
+    assert.deepEqual(portrait.errors, []);
+    await portrait.context.close();
+
+    // A narrow window folds the palette: Esc closes that menu before it leaves Draw.
+    const narrow = await open(`/diagrams/${extraId}`, { width: 620, height: 900 });
+    await narrow.page.getByRole("button", { name: "Draw", exact: true }).click();
+    await narrow.page.locator(".ink-style-button").click();
+    await narrow.page.locator(".ink-popover").waitFor();
+    await narrow.page.keyboard.press("Escape");
+    await narrow.page.locator(".ink-popover").waitFor({ state: "detached" });
+    assert.equal(await narrow.page.getByRole("button", { name: "Draw", exact: true }).getAttribute("aria-pressed"), "true", "Esc closed the colour menu only");
+    assert.deepEqual(narrow.errors, []);
+    await narrow.context.close();
+    console.log("rings, frames, lasso and blocks, nudges, keys, lost ink, canvas only, iPad portrait ok");
+  }
+
+  // ── Drawing off in the space: no Draw tool, no ink layer ──
+  if (process.env.SESSION_NO_INK) {
+    const noInk = process.env.SESSION_NO_INK;
+    const plain = await fetch(`${API}/api/diagrams`, { method: "POST", headers: { "content-type": "application/json", cookie: `ensemble_session=${noInk}` }, body: JSON.stringify({ source: SOURCE }) }).then((r) => r.json());
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await context.addCookies([{ name: "ensemble_session", value: noInk, url: WEB }]);
+    const page = await context.newPage();
+    await page.goto(`${WEB}/diagrams/${plain.diagram.id}`, { waitUntil: "domcontentloaded", timeout: 180_000 });
+    await page.locator(".react-flow__node").first().waitFor({ timeout: 90_000 });
+    await page.waitForTimeout(800);
+    assert.equal(await page.getByRole("button", { name: "Draw", exact: true }).count(), 0, "no Draw tool");
+    assert.equal(await page.locator(".diagram-ink-frame").count(), 0, "no ink layer");
+    await context.close();
+    console.log("drawing off: no ink tools ok");
+  }
 
   // ── Screenshots: light and dark, desktop and iPad, of a diagram written on with the pen ──
   if (SHOTS) {
@@ -355,8 +569,15 @@ layout
         const ship = await box(node(shot.page, "ship"));
         await pen(shot.cdp, ellipse(ship.x + 45, ship.y + ship.height + 38, 100, 40, 48, 1.1));
         await shot.page.locator(".ink-selection-bar").waitFor();
+        const shotBar = await box(shot.page.locator(".ink-selection-bar"));
+        for (const block of await shot.page.locator(".react-flow__node-shape").all()) {
+          const b = await box(block);
+          const overlaps = shotBar.x < b.x + b.width && b.x < shotBar.x + shotBar.width && shotBar.y < b.y + b.height && b.y < shotBar.y + shotBar.height;
+          assert.ok(!overlaps, `the selection bar covers no block (${name} ${scheme})`);
+        }
         await shot.page.mouse.move(5, 5);
         await shot.page.screenshot({ path: join(SHOTS, `diagram-ink-${name}-${scheme}-draw.png`) });
+        assert.deepEqual(shot.errors, [], `no page errors (${name} ${scheme})`);
         await shot.context.close();
       }
     }

@@ -55,6 +55,9 @@ test("the diagram's SVG draws its ink over the blocks, on its block's box, and a
   const box = /viewBox="([^"]+)"/.exec(first.body)![1]!.split(" ").map(Number);
   assert.ok(box[0]! + box[2]! > 640, "the picture widens to take in ink beyond the blocks");
 
+  const untitled = await mira.inject({ method: "GET", url: `/api/diagrams/${diagram.id}/svg?title=0` });
+  assert.equal(inkPaths(untitled.body).length, 2, "the card's picture (no title) has the ink too");
+
   // Ink writes leave the diagram's version alone: the picture still changes.
   await write([stroke("later", "a3", { x: 100, y: 200 })]);
   const second = await mira.inject({ method: "GET", url: `/api/diagrams/${diagram.id}/svg` });
@@ -92,6 +95,10 @@ test("a public link to a diagram reads its ink and cannot write it", async () =>
   const writeAttempt = await anon({ method: "POST", url: `${url}/elements`, payload: { clientId: "visitor", elements: [stroke("visitor", "a1")] } });
   assert.equal(writeAttempt.statusCode, 403, "a visitor without an account never writes ink, even on an edit link");
   assert.equal((await anon({ method: "POST", url: `/api/drawings/diagram/${diagram.id}`, payload: {} })).statusCode, 403);
-  const other = (await mira.inject({ method: "POST", url: "/api/diagrams", payload: { source: 'node c "C"\n' } })).json().diagram as { id: string };
-  assert.equal((await anon({ method: "GET", url: `/api/drawings/diagram/${other.id}` })).statusCode, 403, "the link opens only its own diagram's ink");
+  const other = await diagramWithInk(mira);
+  await other.write([stroke("theirs", "a0")]);
+  assert.equal((await anon({ method: "GET", url: `/api/drawings/diagram/${other.diagram.id}` })).statusCode, 403, "the link opens only its own diagram's ink");
+  const otherPage = other.url.split("/pages/")[1]!;
+  const crossed = await anon({ method: "GET", url: `/api/drawings/diagram/${diagram.id}/pages/${otherPage}` });
+  assert.equal(crossed.statusCode, 404, "another diagram's page under the linked id is not found");
 });

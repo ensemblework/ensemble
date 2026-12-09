@@ -1,12 +1,12 @@
 "use client";
 
 import { ViewportPortal, useNodes, useStore, useStoreApi, type Node } from "@xyflow/react";
-import { nodeAnchorFor, type AnchorFrame, type StoredElement } from "@ensemble/drawing";
+import { frameBounds, nodeAnchorFor, type AnchorFrame, type StoredElement } from "@ensemble/drawing";
 import { useQuery } from "@tanstack/react-query";
 import { createContext, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
-import { InkLayer, useInk, type InkAnchor, type InkChangeMeta, type InkElement, type InkMode, type InkStrokeShape } from "@/components/ink";
+import { InkLayer, useInk, useLostInk, type InkAnchor, type InkChangeMeta, type InkElement, type InkMode, type InkStrokeShape } from "@/components/ink";
 import { useToast } from "@/components/toast";
-import type { SaveStatus } from "@/lib/draw/sync";
+import { canvasKey, type SaveStatus } from "@/lib/draw/sync";
 import { loadDiagramInk } from "./ink-data";
 import { useDrawingSync } from "@/lib/draw/use-drawing";
 
@@ -21,13 +21,18 @@ import { useDrawingSync } from "@/lib/draw/use-drawing";
 type DiagramInkValue = {
   frameId: string;
   elements: readonly InkElement[];
-  /** Null where the person cannot draw: a view-only share or a public link. */
+  /** Null where the person cannot draw: a view-only share, a public link, or before the ink has loaded. */
   onChange: ((changed: InkElement[], meta: InkChangeMeta) => void) | null;
+  /** Ink is shown at all: the drawings module is on (or may be, on a shared item). */
+  enabled: boolean;
 };
 
 const DiagramInkContext = createContext<DiagramInkValue | null>(null);
 
-/** What the editor reads and calls: ink for exports, the save state, and the layer's own undo and selection. */
+/** A box in diagram (flow) units. */
+export type FlowBox = { x: number; y: number; w: number; h: number };
+
+/** What the editor reads and calls: ink for exports, the layer's own undo and selection, lost ink. */
 export type DiagramInkHandle = {
   /** The diagram's ink as shown now, for exports. */
   elements(): readonly StoredElement[];
@@ -39,34 +44,52 @@ export type DiagramInkHandle = {
   deleteSelection(): void;
   undoInk(): boolean;
   redoInk(): boolean;
+  /** Sends what waits in the browser (before a duplicate copies the ink on the server). */
+  flush(): Promise<void>;
+  /**
+   * Moves the free ink wholly inside each box by its offset, in one ink step (groups' frames were dragged). A
+   * stroke inside several boxes (nested groups) goes with the first. False when there was none.
+   */
+  carryFree(moves: ReadonlyArray<{ box: FlowBox; dx: number; dy: number }>): boolean;
+  /** Ink whose block is gone (a block deleted, or its id changed in the text). */
+  lost: number;
+  /** Show: the lost ink becomes free ink where it last was. */
+  showLost(): void;
+  deleteLost(): void;
 };
 
 /**
- * Inside `InkLayer.Root`: loads and saves the diagram's ink and gives it to the canvas. `link` reads it once
- * through the public link, read only. `handle` is filled for the editor.
+ * Inside `InkLayer.Root`, always (so turning ink on or off never remounts the canvas): loads and saves the
+ * diagram's ink and gives it to the canvas when `enabled`. `link` reads it once through the public link, read
+ * only. `handle` is filled for the editor; `onStatus` gets the save state once the ink has loaded (null before,
+ * and on a link), and `onLost` how many marks lost their block.
  */
 export function DiagramInkProvider({
   diagramId,
+  enabled,
   readOnly,
   link = false,
   handle,
   onStatus,
+  onLost,
   children,
 }: {
   diagramId: string;
+  enabled: boolean;
   readOnly: boolean;
   link?: boolean;
   handle: RefObject<DiagramInkHandle | null>;
-  /** The ink's save state, null until it loads (and on a public link). */
   onStatus?: (status: SaveStatus | null) => void;
+  onLost?: (count: number) => void;
   children: ReactNode;
 }) {
   const ink = useInk();
   const toast = useToast();
-  const frameId = `diagram:${diagramId}`;
+  const frameId = canvasKey({ kind: "diagram", id: diagramId });
   const lastInput = useRef<"pen" | "pointer" | undefined>(undefined);
   const { replace, reset, drop } = ink;
-  const { sync, snapshot } = useDrawingSync(link ? null : "diagram", link ? null : diagramId, {
+  const syncing = enabled && !link;
+  const { sync, snapshot } = useDrawingSync(syncing ? "diagram" : null, syncing ? diagramId : null, {
     onRemote: (elements) => replace(frameId, elements),
     onReset: (elements) => reset(frameId, elements),
     onRefused: (refusals) => {
@@ -78,18 +101,24 @@ export function DiagramInkProvider({
     },
     lastInput: () => lastInput.current,
   });
-  const linked = useQuery({ queryKey: ["diagram-ink", diagramId], queryFn: () => loadDiagramInk(diagramId), enabled: link, staleTime: 15_000 });
-  const elements: readonly InkElement[] = link ? (linked.data ?? []) : snapshot.loaded ? snapshot.elements : [];
+  const linked = useQuery({ queryKey: ["diagram-ink", diagramId], queryFn: () => loadDiagramInk(diagramId), enabled: enabled && link, staleTime: 15_000 });
+  const elements: readonly InkElement[] = !enabled ? [] : link ? (linked.data ?? []) : snapshot.loaded ? snapshot.elements : [];
+  // A stroke drawn before the page's ink is known would never be sent: the canvas takes none until then.
+  const ready = syncing && sync !== null && snapshot.loaded;
 
   const syncRef = useRef(sync);
   syncRef.current = sync;
-  const editable = !readOnly && !link;
+  const editable = !readOnly && ready;
   const onChange = useCallback((changed: InkElement[], meta: InkChangeMeta) => {
     lastInput.current = meta.input;
     syncRef.current?.update(changed);
   }, []);
-  const value = useMemo<DiagramInkValue>(() => ({ frameId, elements, onChange: editable ? onChange : null }), [editable, elements, frameId, onChange]);
+  const value = useMemo<DiagramInkValue>(
+    () => ({ frameId, elements, onChange: editable ? onChange : null, enabled }),
+    [editable, elements, enabled, frameId, onChange],
+  );
 
+  const lost = useLostInk(frameId);
   const elementsRef = useRef(elements);
   elementsRef.current = elements;
   useLayoutEffect(() => {
@@ -102,6 +131,24 @@ export function DiagramInkProvider({
       deleteSelection: ink.deleteSelection,
       undoInk: ink.undoInk,
       redoInk: ink.redoInk,
+      flush: async () => {
+        await syncRef.current?.flush();
+      },
+      carryFree: (moves) => {
+        const carried = new Map<string, { id: string; dx: number; dy: number }>();
+        for (const { box, dx, dy } of moves) {
+          for (const id of freeInside(elementsRef.current, box)) if (!carried.has(id)) carried.set(id, { id, dx, dy });
+        }
+        if (carried.size) ink.moveElements(frameId, [...carried.values()]);
+        return carried.size > 0;
+      },
+      lost: lost.length,
+      showLost: () => ink.releaseLost(frameId),
+      deleteLost: () =>
+        ink.deleteElements(
+          frameId,
+          lost.map((element) => element.id),
+        ),
     };
   });
   useEffect(
@@ -110,18 +157,36 @@ export function DiagramInkProvider({
     },
     [handle],
   );
-  const status = link || !snapshot.loaded ? null : snapshot.status;
+  const status = ready ? snapshot.status : null;
   const statusRef = useRef(onStatus);
   statusRef.current = onStatus;
   useEffect(() => {
     statusRef.current?.(status);
   }, [status]);
+  const lostRef = useRef(onLost);
+  lostRef.current = onLost;
+  useEffect(() => {
+    lostRef.current?.(lost.length);
+  }, [lost.length]);
   return <DiagramInkContext.Provider value={value}>{children}</DiagramInkContext.Provider>;
+}
+
+/** Live free strokes whose inked box lies wholly inside `box`. */
+function freeInside(elements: readonly StoredElement[], box: FlowBox): string[] {
+  const ids: string[] = [];
+  for (const element of elements) {
+    if (element.isDeleted || element.type !== "freedraw" || !("points" in element)) continue;
+    if (element.customData?.ensemble?.anchor) continue;
+    const b = frameBounds(element);
+    if (b.minX >= box.x && b.minY >= box.y && b.maxX <= box.x + box.w && b.maxY <= box.y + box.h) ids.push(element.id);
+  }
+  return ids;
 }
 
 /** Wraps the React Flow canvas so a pen is taken before React Flow pans, drags, or connects. */
 export function DiagramInkSurface({ children }: { children: ReactNode }) {
   const ink = use(DiagramInkContext);
+  // Always the same tree inside the editor: with ink off the Root is `off` and the surface passes every pointer.
   if (!ink) return <>{children}</>;
   return <InkLayer.Surface className="diagram-ink-surface">{children}</InkLayer.Surface>;
 }
@@ -140,10 +205,19 @@ function inkTargets(nodes: readonly Node[]): Rect[] {
   return out;
 }
 
+/**
+ * A ring drawn around a block (a closed loop whose box holds exactly one block) marks that block: it hangs on
+ * it, at a negative offset, and follows it like ink drawn inside it.
+ */
+function ringedBlock(box: FlowBox, targets: readonly Rect[]): Rect | null {
+  const inside = targets.filter((rect) => rect.x >= box.x && rect.y >= box.y && rect.x + rect.w <= box.x + box.w && rect.y + rect.h <= box.y + box.h);
+  return inside.length === 1 ? inside[0]! : null;
+}
+
 /** The ink frame, in React Flow's viewport (flow units are frame units). Rendered inside `<ReactFlow>`. */
 export function DiagramInkFrame() {
   const ink = use(DiagramInkContext);
-  return ink ? <FlowInk ink={ink} /> : null;
+  return ink?.enabled ? <FlowInk ink={ink} /> : null;
 }
 
 function FlowInk({ ink }: { ink: DiagramInkValue }) {
@@ -161,8 +235,9 @@ function FlowInk({ ink }: { ink: DiagramInkValue }) {
   const targets = useMemo(() => inkTargets(nodes), [nodes]);
   const byId = useMemo(() => new Map(targets.map((rect) => [rect.id, rect])), [targets]);
   const anchorFor = useCallback(
-    ({ bounds }: InkStrokeShape): InkAnchor | null => {
-      const node = nodeAnchorFor({ x: bounds.minX, y: bounds.minY, w: bounds.maxX - bounds.minX, h: bounds.maxY - bounds.minY }, targets);
+    ({ bounds, shape }: InkStrokeShape): InkAnchor | null => {
+      const box = { x: bounds.minX, y: bounds.minY, w: bounds.maxX - bounds.minX, h: bounds.maxY - bounds.minY };
+      const node = nodeAnchorFor(box, targets) ?? (shape === "loop" ? ringedBlock(box, targets) : null);
       return node ? { kind: "node", id: node.id, w: node.w, h: node.h } : null;
     },
     [targets],

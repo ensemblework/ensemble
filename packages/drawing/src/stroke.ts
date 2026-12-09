@@ -390,6 +390,8 @@ export type InkSvgOptions = {
   color?: (color: string, element: FreedrawElement) => string;
   /** A background fill, or none. */
   background?: string;
+  /** Each stroke's path data, for a caller that caches it (a server keys it by id and version). Default `strokeSvgPath`. */
+  path?: (element: FreedrawElement) => string;
 };
 
 const SAFE_COLOR = /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i;
@@ -426,7 +428,7 @@ export function inkToSvg(elements: readonly StoredElement[], options: InkSvgOpti
     const color = safeColor(options.color ? options.color(element.strokeColor, element) : element.strokeColor);
     const opacity = Number.isFinite(element.opacity) && element.opacity < 100 ? ` fill-opacity="${round(Math.max(0, element.opacity) / 100)}"` : "";
     const transform = strokeTransform(element, { x: Number(round(place.x)), y: Number(round(place.y)), scaleX: Number(round(place.scaleX)), scaleY: Number(round(place.scaleY)) });
-    paths.push(`<path d="${strokeSvgPath(element)}" transform="${transform}" fill="${color}"${opacity}/>`);
+    paths.push(`<path d="${options.path ? options.path(element) : strokeSvgPath(element)}" transform="${transform}" fill="${color}"${opacity}/>`);
   }
   if (!paths.length) return { svg: '<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0"/>', markup: "", bounds: null };
   const bounds = { minX: minX - padding, minY: minY - padding, maxX: maxX + padding, maxY: maxY + padding };
@@ -442,10 +444,17 @@ export function inkToSvg(elements: readonly StoredElement[], options: InkSvgOpti
  * A diagram's ink for its picture (`renderDiagramSvg`'s overlay): ink on a node is placed and scaled on the
  * node's box as drawn, ink on a node that is gone is left out, and pens take the theme's colour.
  */
-export function inkOnNodes(elements: readonly StoredElement[], boxes: Readonly<Record<string, AnchorFrame>>, theme: "light" | "dark"): { markup: string; bounds: Extent | null } {
+export function inkOnNodes(
+  elements: readonly StoredElement[],
+  boxes: Readonly<Record<string, AnchorFrame>>,
+  theme: "light" | "dark",
+  options: Pick<InkSvgOptions, "path"> = {},
+): { markup: string; bounds: Extent | null } {
   const { markup, bounds } = inkToSvg(elements, {
-    frameFor: (anchor) => (anchor.kind === "node" ? boxes[anchor.id] : null),
+    // Own keys only: an id such as `constructor` is not a block.
+    frameFor: (anchor) => (anchor.kind === "node" && Object.hasOwn(boxes, anchor.id) ? boxes[anchor.id] : null),
     color: (_color, element) => inkColor(element, theme),
+    path: options.path,
   });
   return { markup, bounds };
 }

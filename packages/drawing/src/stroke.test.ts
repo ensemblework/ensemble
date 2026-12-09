@@ -224,6 +224,11 @@ test("inkToSvg with frameFor: node ink moves and scales with its node, ink on a 
   assert.ok(bounds && bounds.minX < 400 && bounds.maxX > 520);
   const dark = inkOnNodes([{ ...onNode, strokeColor: "#1e1e1e" }], boxes, "dark").markup;
   assert.ok(dark.includes('fill="#d3d3d3"') && dark.includes("scale(2 1)"), "a diagram picture places node ink and colours it for the theme");
+  const proto = anchorElement({ ...stroke, id: "proto" }, { kind: "node", id: "constructor", w: 10, h: 10 }, { x: 0, y: 0, w: 10, h: 10 }, { x: 1, y: 1 });
+  assert.equal(inkOnNodes([proto], {}, "light").markup, "", "an id that names an Object member is no block");
+  const asked: string[] = [];
+  inkOnNodes([free], boxes, "light", { path: (element) => (asked.push(element.id), "M0 0Z") });
+  assert.deepEqual(asked, ["free"], "a caller can supply cached paths");
 });
 
 test("inkColor: pens take Excalidraw's dark-theme colour, highlighters keep theirs", () => {

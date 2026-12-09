@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DiagramModel } from "@ensemble/block-diagrams";
-import { BookOpen, ChevronRight, CopyPlus, History, MoreHorizontal, RefreshCw, type LucideIcon } from "lucide-react";
+import { BookOpen, ChevronRight, CopyPlus, Eye, History, MoreHorizontal, RefreshCw, Trash2, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import { useToast } from "@/components/toast";
@@ -108,15 +108,23 @@ export function DiagramFreshness({ id, title }: { id: string; title: string }) {
   );
 }
 
-/** The quieter actions in the editor's top bar: explain, duplicate, version history. */
+/**
+ * The quieter actions in the editor's top bar: explain, duplicate, version history, and ink whose block is gone
+ * (a block deleted, or its id changed in the text) with Show and Delete.
+ */
 export function DiagramMoreMenu({
   id,
   model,
   onAdopt,
+  beforeDuplicate,
+  lostInk,
 }: {
   id: string;
   model: DiagramModel;
   onAdopt: (source: string, version: number) => void;
+  /** Runs before the copy is made (the ink still waiting in the browser is sent). */
+  beforeDuplicate?: () => Promise<void>;
+  lostInk?: { count: number; show: () => void; remove: () => void };
 }) {
   const toast = useToast();
   const router = useRouter();
@@ -137,7 +145,10 @@ export function DiagramMoreMenu({
     onError: (error) => toast(error instanceof Error ? error.message : "Couldn't restore that version.", { tone: "error" }),
   });
   const duplicate = useMutation({
-    mutationFn: () => api.duplicateDiagram(id),
+    mutationFn: async () => {
+      await beforeDuplicate?.().catch(() => undefined);
+      return api.duplicateDiagram(id);
+    },
     onSuccess: (result) => {
       router.push(`/diagrams/${result.diagram.id}`);
       if (result.inkLeftBehind) toast("Duplicated without its ink: this space is at its ink limit.", { durationMs: 8_000 });
@@ -161,6 +172,14 @@ export function DiagramMoreMenu({
             <MenuRow icon={BookOpen} label="Explain this diagram" onClick={() => { moreRef.current?.focus(); close(); setExplain(true); }} />
             <MenuRow icon={CopyPlus} label={duplicate.isPending ? "Duplicating…" : "Duplicate"} disabled={duplicate.isPending} onClick={() => { close(); duplicate.mutate(); }} />
             <MenuRow icon={History} label="Version history" onClick={() => { close(); setHistory(true); }} />
+            {lostInk ? (
+              <>
+                <div className="dg-pop-sep" role="separator" />
+                <div className="dg-pop-label">{lostInk.count === 1 ? "1 ink mark lost its block" : `${lostInk.count} ink marks lost their block`}</div>
+                <MenuRow icon={Eye} label="Show where they were" onClick={() => { close(); lostInk.show(); }} />
+                <MenuRow icon={Trash2} label="Delete them" onClick={() => { close(); lostInk.remove(); }} />
+              </>
+            ) : null}
           </div>
         )}
       </Popover>

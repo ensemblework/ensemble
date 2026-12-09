@@ -90,3 +90,43 @@ test("ink steps take their turn among text steps, and a step the ink layer lost 
   history.record("c", "typing", 200);
   assert.equal(history.undo("d", undoInk), "c", "typing after a stroke is its own step");
 });
+
+test("a no-op ink step is passed over in order, never by undoing an older ink step below a text step", () => {
+  const history = new EditHistory();
+  // Stroke A, a block move, stroke B; another tab erases B. The layer's single-step undo says B changes nothing.
+  const layer = ["A", "B"];
+  const erased = new Set(["B"]);
+  const undone: string[] = [];
+  const undoOne = () => {
+    const step = layer.pop();
+    if (!step) return false;
+    if (erased.has(step)) return false;
+    undone.push(step);
+    return true;
+  };
+  history.recordInk();
+  history.record("before move", null, 0);
+  history.recordInk();
+  assert.equal(history.undo("after move", undoOne), "before move", "B is passed over; the block move is undone next");
+  assert.deepEqual(undone, [], "stroke A is untouched");
+  assert.equal(history.undo("before move", undoOne), null);
+  assert.deepEqual(undone, ["A"]);
+});
+
+test("ink carried by a canvas edit is one step with it", () => {
+  const history = new EditHistory();
+  const ink = { undo: 0, redo: 0 };
+  history.record("before drag", null, 0);
+  history.joinInk();
+  history.recordInk();
+  assert.equal(history.undo("after drag", () => (ink.undo += 1) > 0), "before drag");
+  assert.equal(ink.undo, 1, "the frame's ink went back with the frame");
+  assert.equal(history.canUndo, false);
+  assert.equal(history.redo("before drag", () => (ink.redo += 1) > 0), "after drag");
+  assert.equal(ink.redo, 1);
+  history.recordInk();
+  history.joinInk();
+  history.record("x", null, 10);
+  history.recordInk();
+  assert.equal(history.undo("y", () => true), null, "a join is only for the step it was asked for");
+});

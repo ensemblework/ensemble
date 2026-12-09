@@ -443,3 +443,21 @@ test("with a host history, ink announces each step and the tool row's Undo and t
     mounted.host.remove();
   }
 });
+
+test("the selection bar takes the first free place around the strokes, inside the frame, and covers nothing", () => {
+  const { placeBar } = load("./selection-bar") as typeof import("./selection-bar");
+  const size = { width: 54, height: 54 };
+  const bounds = { left: 0, top: 0, right: 1000, bottom: 800 };
+  const strokes = { left: 400, top: 300, right: 500, bottom: 340 };
+  assert.deepEqual(placeBar(strokes, size, bounds, []), { left: 423, top: 236 }, "above, centred");
+  const blockAbove = { left: 380, top: 200, right: 520, bottom: 290 };
+  assert.deepEqual(placeBar(strokes, size, bounds, [blockAbove]), { left: 423, top: 350 }, "below when a block is above");
+  const blockBelow = { left: 380, top: 345, right: 520, bottom: 420 };
+  assert.deepEqual(placeBar(strokes, size, bounds, [blockAbove, blockBelow]), { left: 510, top: 293 }, "to the right when both are taken");
+  const nearTop = { left: 400, top: 20, right: 500, bottom: 60 };
+  const toolRow = { left: 200, top: 0, right: 800, bottom: 70 };
+  const placed = placeBar(nearTop, size, bounds, [toolRow]);
+  assert.ok(placed.top >= 70 || placed.left >= 800 || placed.left + 54 <= 200, "never on the tool row");
+  const walled = placeBar(strokes, size, { left: 390, top: 290, right: 510, bottom: 350 }, []);
+  assert.ok(walled.left >= 390 && walled.top >= 290 && walled.left + 54 <= 510 && walled.top + 54 <= 350, "kept inside the frame when nothing fits");
+});

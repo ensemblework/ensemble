@@ -477,11 +477,19 @@
 .ink-dock.dg-ink-dock {
   position: absolute;
   top: 12px;
-  right: 0;
-  left: 0;
+  right: 12px;
+  left: 12px;
+  width: auto;
 }
 .diagram-stage:has(.dg-ink-dock) .dg-format {
   top: 74px;
+}
+/* Canvas only: the title and the actions take the top row, so the drawing tools go under them at any width. */
+.diagram-stage.is-focus .dg-ink-dock {
+  top: 64px;
+}
+.diagram-stage.is-focus:has(.dg-ink-dock) .dg-format {
+  top: 126px;
 }
 
 /* The format bar: over the top of the canvas while something is selected. */
@@ -602,12 +610,6 @@
 @container dg-stage (max-width: 1240px) {
   .diagram-stage.is-focus .dg-format {
     top: 64px;
-  }
-  .diagram-stage.is-focus .dg-ink-dock {
-    top: 64px;
-  }
-  .diagram-stage.is-focus:has(.dg-ink-dock) .dg-format {
-    top: 126px;
   }
 }
 @container dg-stage (max-width: 560px) {

@@ -261,7 +261,9 @@
 .ink-done-icon {
   display: none;
 }
-@container ink-dock (max-width: 660px) {
+/* The full row (tools, five colours, widths, undo, redo, finger, Done) is about 790 px: narrower than that,
+   the colours and widths fold into one button with a popover. */
+@container ink-dock (max-width: 820px) {
   .ink-inline-style {
     display: none;
   }

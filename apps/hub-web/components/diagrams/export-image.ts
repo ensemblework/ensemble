@@ -29,6 +29,15 @@ function saveUrl(href: string, name: string) {
   link.remove();
 }
 
+/** Browsers refuse canvases past about 16 M pixels or 16,384 px a side (far-away ink widens the picture). */
+const MAX_PIXELS = 16_000_000;
+const MAX_SIDE = 16_384;
+
+/** 2× for a sharp picture, less when that would pass the browser's canvas limits. */
+export function exportScale(width: number, height: number): number {
+  return Math.min(2, Math.sqrt(MAX_PIXELS / Math.max(1, width * height)), MAX_SIDE / Math.max(1, width), MAX_SIDE / Math.max(1, height));
+}
+
 async function draw(model: DiagramModel, theme: DiagramTheme, ink?: readonly StoredElement[]): Promise<{ canvas: HTMLCanvasElement; width: number; height: number }> {
   const svg = diagramSvg(model, theme, ink);
   const viewBox = /viewBox="([^"]+)"/.exec(svg)?.[1] ?? "0 0 800 600";
@@ -44,7 +53,7 @@ async function draw(model: DiagramModel, theme: DiagramTheme, ink?: readonly Sto
       image.onerror = () => reject(new Error("Could not draw the diagram."));
       image.src = url;
     });
-    const scale = 2;
+    const scale = exportScale(width, height);
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(width * scale);
     canvas.height = Math.round(height * scale);
