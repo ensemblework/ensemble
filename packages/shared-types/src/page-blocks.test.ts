@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { PageDocument, PageNode } from "./domain.js";
-import { blockAttrChanges, blockIdsOf, isBlockId, newBlockId, normalizeBlocks, sameBlockIds, spaceHeight, SPACE_MAX, SPACE_MIN, type BlockNode } from "./page-blocks.js";
+import { blockAttrChanges, blockIdsOf, isBlockId, newBlockId, normalizeBlocks, sameBlockIds, spaceHeight, withoutEmptyInk, SPACE_MAX, SPACE_MIN, type BlockNode } from "./page-blocks.js";
 
 const p = (text: string, attrs?: Record<string, unknown>): PageNode => ({ type: "paragraph", ...(attrs ? { attrs } : {}), ...(text ? { content: [{ type: "text", text }] } : {}) });
 const h = (text: string, attrs?: Record<string, unknown>): PageNode => ({ type: "heading", attrs: { level: 2, ...attrs }, content: [{ type: "text", text }] });
@@ -47,7 +47,7 @@ describe("block ids", () => {
     assert.deepEqual(ids(result.doc), ["aaa", "new1", "list", "new2"]);
     const item = (result.doc.content![2] as PageNode).content![0]!;
     assert.equal(item.content![0]!.attrs?.blockId, "inner", "a nested block keeps an id it already has");
-    assert.equal(item.content![1]!.attrs?.blockId, null, "a nested duplicate loses its id");
+    assert.equal(item.content![1]!.attrs?.blockId, undefined, "a nested duplicate loses its id");
     assert.deepEqual(result.ids, ["aaa", "new1", "list", "inner", "new2"]);
   });
 
@@ -63,7 +63,7 @@ describe("block ids", () => {
       doc(p("", { blockId: "s1", space: 0.4 }), p("", { blockId: "s2", space: 99 }), p("", { blockId: "s3", space: -1 }), h("t", { blockId: "h1", space: 1 }), p("", { blockId: "s4", space: null })),
     );
     const spaces = (result.doc.content as PageNode[]).map((node) => node.attrs?.space);
-    assert.deepEqual(spaces, [0.4, SPACE_MAX, null, undefined, null]);
+    assert.deepEqual(spaces, [0.4, SPACE_MAX, undefined, undefined, undefined], "an empty or bad space is not stored");
     assert.equal(spaceHeight(0.001), SPACE_MIN);
     assert.equal(spaceHeight(0.123456), 0.1235);
     assert.equal(spaceHeight("1"), null);
@@ -118,7 +118,7 @@ describe("carrying ink attributes over to a whole-document write", () => {
     space.attrs = { space: null };
     const result = normalizeBlocks(incoming, { previous: stored, newId: counter() });
     assert.deepEqual(ids(result.doc), ["intro", "space1", "empty", "plan", "new1", "list", "mine"]);
-    assert.equal((result.doc.content![1] as PageNode).attrs?.space, null, "an explicit null removes the space");
+    assert.equal((result.doc.content![1] as PageNode).attrs?.space, undefined, "an explicit null removes the space, and is not stored");
   });
 
   it("lists ids and compares id sets", () => {
@@ -192,5 +192,39 @@ describe("pairing inside a changed stretch", () => {
     const kept = normalizeBlocks(doc(p("Goal"), p(""), p("Steps, revised")), { previous: stored, newId: counter() });
     assert.deepEqual(ids(kept.doc), ["goal", "space", "steps"]);
     assert.equal((kept.doc.content![1] as PageNode).attrs?.space, 1);
+  });
+});
+
+describe("review of #518", () => {
+  it("never moves an id to a block that shares no text with it, unless both are empty", () => {
+    const stored = doc(p("Alpha plan", { blockId: "alpha" }), p("", { blockId: "gap" }), p("Shared ending here", { blockId: "end" }));
+    const result = normalizeBlocks(doc(p("Something unrelated"), p(""), p("Other words, shared ending here")), { previous: stored, newId: counter() });
+    assert.deepEqual(ids(result.doc), ["new1", "gap", "end"]);
+  });
+
+  it("keeps one writing space when a space is split in the middle", () => {
+    const split = doc(p("Notes", { blockId: "sp", space: 0.5 }), p("below", { blockId: "sp", space: 0.5 }));
+    const json = normalizeBlocks(split, { newId: counter() });
+    assert.deepEqual((json.doc.content as PageNode[]).map((node) => node.attrs), [{ blockId: "sp", space: 0.5 }, { blockId: "new1" }]);
+    const changes = blockAttrChanges(pm({ type: "doc", content: split.content as PageNode[] }), { newId: counter() });
+    assert.deepEqual(changes, [{ pos: 7, attr: "blockId", value: "new1" }, { pos: 7, attr: "space", value: null }]);
+    // Enter at the start of a space with text: the words keep the id and the room; the empty line above has neither.
+    const atStart = normalizeBlocks(doc(p("", { blockId: "sp", space: 0.5 }), p("Notes", { blockId: "sp", space: 0.5 })), { newId: counter() });
+    assert.deepEqual((atStart.doc.content as PageNode[]).map((node) => node.attrs), [{ blockId: "new1" }, { blockId: "sp", space: 0.5 }]);
+  });
+
+  it("names only the blocks it is asked to, but always renames copies", () => {
+    const page = pm({ type: "doc", content: [p("a"), p("b", { blockId: "x" }), p("c", { blockId: "x" }), p("d")] });
+    assert.deepEqual(blockAttrChanges(page, { newId: counter(), name: (index) => index === 3 }), [
+      { pos: 6, attr: "blockId", value: "new1" },
+      { pos: 9, attr: "blockId", value: "new2" },
+    ]);
+  });
+
+  it("stores no empty ink attributes", () => {
+    const stored = withoutEmptyInk(doc(p("a", { blockId: "a", space: null }), { type: "bulletList", attrs: { blockId: "l" }, content: [{ type: "listItem", content: [p("i", { blockId: null, space: null })] }] }));
+    assert.deepEqual(stored, doc(p("a", { blockId: "a" }), { type: "bulletList", attrs: { blockId: "l" }, content: [{ type: "listItem", content: [p("i")] }] }));
+    const normalized = normalizeBlocks(doc(p("a", { blockId: "a", space: null }), { type: "bulletList", attrs: { blockId: "l" }, content: [{ type: "listItem", content: [p("i", { blockId: null, space: null })] }] }));
+    assert.deepEqual(normalized.doc, stored);
   });
 });

@@ -6,7 +6,7 @@ import type { PageDocument } from "@ensemble/shared-types";
 import { Authority, CollabError, LIMITS, type StepBatch } from "./collab-core.js";
 import { diffSteps } from "./page-diff.js";
 import { CollabHub, STEPS_EVENT, TIMING, type CollabStore, type DocKey, type StoredDoc } from "./collab.js";
-import { pageDoc, pageSchema } from "./schema.js";
+import { docJson, pageDoc, pageSchema } from "./schema.js";
 
 /** Paragraphs with block ids, as every page holds them once saved (`page-blocks.ts`). */
 const p = (...texts: string[]): PageDocument => ({ type: "doc", content: texts.map((text, index) => ({ type: "paragraph", attrs: { blockId: `b${index}` }, ...(text ? { content: [{ type: "text", text }] } : {}) })) });
@@ -591,4 +591,38 @@ test("a stored copy written without ids (a version from before them) is taken in
   assert.ok(ids.every((id) => typeof id === "string" && id.length > 0));
   assert.equal(new Set(ids).size, 2);
   assert.equal(authority.unsaved, true, "the ids are written back with the next save");
+});
+
+test("a page saved before ids is named in one pass after an edit, half a step log's worth at a time, as its attribute steps would name it", async () => {
+  const { withAttrChanges } = await import("./collab-core.js");
+  const { blockAttrChanges } = await import("@ensemble/shared-types/page-blocks");
+  const unnamed: PageDocument = { type: "doc", content: Array.from({ length: 700 }, (_, index) => ({ type: "paragraph", content: [{ type: "text", text: `Line ${index}` }] })) };
+  const limits = { ...LIMITS, log: 1000 };
+  const authority = new Authority(pageSchema, { doc: pageDoc(unnamed), revision: 1, raw: unnamed }, limits);
+  const started = performance.now();
+  const batch = authority.receive(0, typing(authority.doc, 1, "x").steps, "tab");
+  const took = performance.now() - started;
+  assert.equal(batch.clientIDs.filter((id) => id === "server").length, 500, "half the log's worth of names");
+  assert.ok(took < 1000, `one pass (${Math.round(took)} ms)`);
+  // The same document as applying the server's steps one by one.
+  let doc = pageDoc(unnamed);
+  for (const json of batch.steps) doc = Step.fromJSON(pageSchema, json).apply(doc).doc!;
+  assert.ok(doc.eq(authority.doc));
+  const again = authority.receive(authority.version, typing(authority.doc, 3, "y").steps, "tab");
+  assert.equal(again.clientIDs.filter((id) => id === "server").length, 200, "the rest with the next change");
+  const ids = new Set<unknown>();
+  authority.doc.forEach((node) => ids.add(node.attrs.blockId));
+  assert.equal(ids.size, 700);
+  assert.ok(!ids.has(null));
+  // Below the top too: a nested copy loses its id, in the same pass.
+  const nested = pageDoc({ type: "doc", content: [{ type: "paragraph", attrs: { blockId: "a" } }, { type: "blockquote", attrs: { blockId: "q" }, content: [{ type: "paragraph", attrs: { blockId: "a" } }] }, { type: "paragraph" }] });
+  const changes = blockAttrChanges(nested, { newId: () => "fresh1" });
+  let stepwise = nested;
+  for (const change of changes) stepwise = new (await import("prosemirror-transform")).AttrStep(change.pos, change.attr, change.value).apply(stepwise).doc!;
+  assert.ok(withAttrChanges(nested, changes).eq(stepwise));
+});
+
+test("stored pages leave out empty ink attributes", () => {
+  const doc = pageDoc({ type: "doc", content: [{ type: "paragraph", attrs: { blockId: "a" }, content: [{ type: "text", text: "x" }] }, { type: "bulletList", attrs: { blockId: "l" }, content: [{ type: "listItem", content: [{ type: "paragraph" }] }] }] });
+  assert.deepEqual(JSON.parse(JSON.stringify(docJson(doc))), { type: "doc", content: [{ type: "paragraph", attrs: { blockId: "a" }, content: [{ type: "text", text: "x" }] }, { type: "bulletList", attrs: { blockId: "l" }, content: [{ type: "listItem", content: [{ type: "paragraph" }] }] }] });
 });

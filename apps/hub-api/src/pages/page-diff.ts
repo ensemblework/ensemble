@@ -1,5 +1,6 @@
 import { Fragment, Mark, Slice, type Node } from "prosemirror-model";
 import { AttrStep, Mapping, ReplaceStep, Transform, type Step } from "prosemirror-transform";
+import { INK_ATTRS } from "@ensemble/shared-types/page-blocks";
 // The same file is apps/hub-web/components/editor/page-diff.ts with the imports from @tiptap/pm;
 // that app's page-diff.test.ts fails when the two differ below this line.
 // ---
@@ -116,17 +117,48 @@ function replaceNodes(tr: Transform, from: number, to: number, nodes: Node[]): v
   tr.step(new ReplaceStep(from, to, new Slice(Fragment.from(nodes), 0, 0)));
 }
 
+function attrSteps(tr: Transform, a: Node, b: Node, pos: number): void {
+  for (const name of new Set([...Object.keys(a.attrs), ...Object.keys(b.attrs)])) {
+    if (!same(a.attrs[name], b.attrs[name])) tr.step(new AttrStep(pos, name, b.attrs[name]));
+  }
+}
+
 /** `a` (at `pos` in the original document) becomes `b`. Works from the end so earlier positions hold. */
 function diffNode(tr: Transform, a: Node, b: Node, pos: number): void {
   if (a === b || a.eq(b)) return;
+  // Two leaves of a kind (an image, a rule, an equation) whose attributes changed keep their place.
+  if (a.type === b.type && Mark.sameSet(a.marks, b.marks) && a.isLeaf && b.isLeaf && !a.isText) {
+    attrSteps(tr, a, b, pos);
+    return;
+  }
   if (a.type !== b.type || !Mark.sameSet(a.marks, b.marks) || a.isLeaf || b.isLeaf) {
     replaceNodes(tr, pos, pos + a.nodeSize, [b]);
     return;
   }
   diffContent(tr, a, b, pos + 1);
-  for (const name of new Set([...Object.keys(a.attrs), ...Object.keys(b.attrs)])) {
-    if (!same(a.attrs[name], b.attrs[name])) tr.step(new AttrStep(pos, name, b.attrs[name]));
-  }
+  attrSteps(tr, a, b, pos);
+}
+
+const INK = new Set<string>(INK_ATTRS);
+
+/**
+ * A block as JSON without its block id and writing space, at any depth: a page written before ids (or
+ * by a writer that drops them) lines up with its named copy block for block, so naming it is a few
+ * attribute steps, never one step replacing the page under someone's typing.
+ */
+function inklessKey(node: Node): string {
+  const strip = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(strip);
+    if (!value || typeof value !== "object") return value;
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (key === "attrs" && item && typeof item === "object") {
+        out.attrs = Object.fromEntries(Object.entries(item).filter(([name]) => !INK.has(name)));
+      } else out[key] = strip(item);
+    }
+    return out;
+  };
+  return JSON.stringify(strip(node.toJSON()));
 }
 
 /** Pairs blocks of two changed stretches that are likely the same block, in order. */
@@ -188,8 +220,18 @@ function diffContent(tr: Transform, a: Node, b: Node, start: number): void {
   b.forEach((child) => right.push(child));
   const offsets: number[] = [start];
   for (const child of left) offsets.push(offsets.at(-1)! + child.nodeSize);
-  const keys = (list: Node[]) => list.map((child) => JSON.stringify(child.toJSON()));
-  for (const [aFrom, aTo, bFrom, bTo] of hunks(keys(left), keys(right)).reverse()) {
+  const keys = (list: Node[]) => list.map(inklessKey);
+  const changed = hunks(keys(left), keys(right));
+  // Blocks that line up but differ in their ink attributes get those first: attribute steps move
+  // nothing, so the offsets below still hold.
+  let i = 0;
+  let j = 0;
+  for (const [aFrom, aTo, bFrom, bTo] of [...changed, [left.length, left.length, right.length, right.length] as Hunk]) {
+    for (; i < aFrom && j < bFrom; i += 1, j += 1) if (!left[i]!.eq(right[j]!)) diffNode(tr, left[i]!, right[j]!, offsets[i]!);
+    i = aTo;
+    j = bTo;
+  }
+  for (const [aFrom, aTo, bFrom, bTo] of changed.reverse()) {
     const pairs = pairBlocks(left.slice(aFrom, aTo), right.slice(bFrom, bTo));
     // Between and around the pairs, blocks are replaced outright; paired blocks are compared inside.
     let nextA = aTo;

@@ -10,6 +10,8 @@ import { editorExtensions } from "./extensions";
 import { duplicateBlock } from "./block-move";
 
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
+// jsdom has no ClipboardEvent; ProseMirror's pasteHTML makes one.
+Object.defineProperty(globalThis, "ClipboardEvent", { configurable: true, writable: true, value: window.Event });
 
 type Json = Record<string, unknown>;
 const p = (text = "", attrs?: Json): Json => ({ type: "paragraph", ...(attrs ? { attrs } : {}), ...(text ? { content: [{ type: "text", text }] } : {}) });
@@ -36,8 +38,8 @@ test("a page opened without ids stays as it was until something is typed here", 
     assert.deepEqual(ids(editor), [null, null, null], "steps from the server are left alone");
     editor.commands.insertContentAt(1, "x");
     const made = ids(editor);
-    assert.ok(made.every((id) => typeof id === "string" && /^[A-Za-z0-9]{12}$/.test(id)), "a change typed here gives every block an id");
-    assert.equal(new Set(made).size, 3);
+    assert.match(String(made[0]), /^[A-Za-z0-9]{12}$/, "the block the change touched gets an id");
+    assert.deepEqual(made.slice(1), [null, null], "the others wait for the server, which names them in one pass");
   } finally {
     editor.destroy();
   }
@@ -96,6 +98,54 @@ test("ids and spaces go into the page's HTML and come back from it", () => {
     assert.match(html, /data-space="0.5"/);
     editor.commands.setContent(html, false);
     assert.deepEqual({ ...editor.getJSON().content![0]!.attrs }, { blockId: "abc123", space: 0.5 });
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("naming is not an undo step: Undo takes back the typing and leaves the ids", () => {
+  const editor = new Editor({ extensions: [StarterKit, BlockIds], content: { type: "doc", content: [p("One"), p("Two")] } });
+  try {
+    editor.commands.setTextSelection(4);
+    editor.commands.insertContent("!");
+    const named = ids(editor)[0];
+    assert.ok(named);
+    assert.ok(editor.commands.undo());
+    assert.deepEqual(texts(editor), ["One", "Two"]);
+    assert.equal(ids(editor)[0], named, "the id stays");
+    assert.ok(!editor.can().undo(), "and naming left nothing to undo");
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("a pasted copy of a block on the page gets its own id; the original keeps its id and its ink", () => {
+  const editor = make(p("Original", { blockId: "orig" }), p("", { blockId: "gap" }), p("End", { blockId: "end" }));
+  try {
+    editor.commands.setTextSelection(editor.state.doc.child(0).nodeSize + 1);
+    // Copied from this page and pasted below the original: the HTML carries the original's id.
+    editor.view.pasteHTML('<p data-block-id="orig">Original</p><p data-block-id="elsewhere">From another page</p>');
+    const named = ids(editor);
+    assert.deepEqual(texts(editor).slice(0, 3), ["Original", "Original", "From another page"]);
+    assert.equal(named[0], "orig", "the original keeps its id");
+    assert.notEqual(named[1], "orig", "the copy gets its own");
+    assert.ok(named.includes("elsewhere"), "an id this page does not have (a cut, a move) is kept");
+    assert.equal(new Set(named).size, named.length);
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("a writing space split in the middle stays one space: the second half is an ordinary line", () => {
+  const editor = make(p("Hand notes", { blockId: "room", space: 0.5 }));
+  try {
+    editor.commands.setTextSelection(5);
+    press(editor, "Enter");
+    const attrs = editor.getJSON().content!.map((node) => ({ id: node.attrs?.blockId, space: node.attrs?.space }));
+    assert.equal(attrs[0]!.id, "room");
+    assert.equal(attrs[0]!.space, 0.5);
+    assert.ok(attrs[1]!.id && attrs[1]!.id !== "room");
+    assert.equal(attrs[1]!.space, null);
   } finally {
     editor.destroy();
   }

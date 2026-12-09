@@ -55,6 +55,28 @@ export function isBlankLine(node: PageNode | undefined): boolean {
   return Boolean(node) && node!.type === "paragraph" && !node!.content?.length && spaceHeight(node!.attrs?.[SPACE_ATTR]) === null;
 }
 
+/**
+ * The document without empty ink attributes (`blockId: null`, `space: null`), as pages are stored: a
+ * ProseMirror document's JSON names every attribute, and no key reads the same as null.
+ */
+export function withoutEmptyInk<T extends PageDocument | PageNode>(doc: T): T {
+  const strip = (node: PageNode): PageNode => {
+    let attrs = node.attrs;
+    if (attrs && INK_ATTRS.some((name) => has(attrs, name) && attrs![name] === null)) {
+      attrs = Object.fromEntries(Object.entries(attrs).filter(([name, value]) => !(value === null && (INK_ATTRS as readonly string[]).includes(name))));
+    }
+    let content = node.content;
+    if (content?.length) {
+      const next = content.map(strip);
+      if (next.some((child, index) => child !== content![index])) content = next;
+    }
+    if (attrs === node.attrs && content === node.content) return node;
+    const { attrs: _old, ...rest } = node;
+    return { ...rest, ...(attrs && Object.keys(attrs).length ? { attrs } : {}), ...(content ? { content } : {}) };
+  };
+  return strip(doc as PageNode) as T;
+}
+
 /** Every block id in the document, at any depth, in document order. */
 export function blockIdsOf(doc: PageDocument | null | undefined): string[] {
   const ids: string[] = [];
@@ -120,34 +142,38 @@ const textOf = (node: PageNode): string => (node.type === "text" ? (node.text ??
  * Pairs the blocks of a changed stretch that are most likely the same block, in order: blocks of
  * a kind, scored by the words they share at their start and end, so an edited paragraph pairs with
  * itself rather than with the empty line before it. Past 10,000 pairs to weigh, each block pairs
- * with the next one of its kind.
+ * with the next one it shares text with.
  */
 function pairChanged(a: readonly PageNode[], b: readonly PageNode[]): Array<[number, number]> {
   const pairs: Array<[number, number]> = [];
+  const left = a.map(textOf);
+  const right = b.map(textOf);
+  // Blocks of a kind pair when they share text at their start or end (a tenth of the longer one), or
+  // are both empty (empty lines, writing spaces, pictures): an id never moves to unrelated words.
+  const score = (i: number, j: number) => {
+    if (!kin(a[i]!.type, b[j]!.type)) return 0;
+    const x = left[i]!;
+    const y = right[j]!;
+    if (!x && !y) return 1;
+    const shorter = Math.min(x.length, y.length);
+    let prefix = 0;
+    while (prefix < shorter && x[prefix] === y[prefix]) prefix += 1;
+    let suffix = 0;
+    while (suffix < shorter - prefix && x[x.length - 1 - suffix] === y[y.length - 1 - suffix]) suffix += 1;
+    const value = 1 + Math.floor((10 * (prefix + suffix)) / Math.max(1, x.length, y.length));
+    return value >= 2 ? value : 0;
+  };
   if (a.length * b.length > 10_000) {
     let i = 0;
     for (let j = 0; j < b.length && i < a.length; j += 1) {
       let k = i;
-      while (k < a.length && !kin(a[k]!.type, b[j]!.type)) k += 1;
+      while (k < a.length && !score(k, j)) k += 1;
       if (k === a.length) continue;
       pairs.push([k, j]);
       i = k + 1;
     }
     return pairs;
   }
-  const left = a.map(textOf);
-  const right = b.map(textOf);
-  const score = (i: number, j: number) => {
-    if (!kin(a[i]!.type, b[j]!.type)) return 0;
-    const x = left[i]!;
-    const y = right[j]!;
-    const shorter = Math.min(x.length, y.length);
-    let prefix = 0;
-    while (prefix < shorter && x[prefix] === y[prefix]) prefix += 1;
-    let suffix = 0;
-    while (suffix < shorter - prefix && x[x.length - 1 - suffix] === y[y.length - 1 - suffix]) suffix += 1;
-    return 1 + Math.floor((10 * (prefix + suffix)) / Math.max(1, x.length, y.length));
-  };
   const width = b.length + 1;
   const best = new Int32Array((a.length + 1) * width);
   for (let i = a.length - 1; i >= 0; i -= 1) {
@@ -271,7 +297,20 @@ const isEmptyLine = (type: string, empty: boolean) => empty && (type === "paragr
  * copy of its id with text in it. Enter at the start of a line leaves the empty half first, and
  * the words (and their ink) keep their id. Any other later copy of an id is the one renamed.
  */
-function yieldingBlocks(tops: ReadonlyArray<{ id: unknown; empty: boolean }>): Set<number> {
+type Top = { id: unknown; empty: boolean; space?: number | null };
+
+/**
+ * A top-level copy being renamed that is half of a split writing space: the half that keeps the id keeps
+ * the room, so a space split in the middle is not two spaces (the editor copies every attribute there).
+ */
+function splitSpace(tops: readonly Top[], index: number, yielding: ReadonlySet<number>): boolean {
+  const here = tops[index];
+  if (!here || !isBlockId(here.id) || !here.space) return false;
+  const twin = yielding.has(index) ? tops[index + 1] : tops[index - 1];
+  return Boolean(twin && twin.id === here.id && twin.space);
+}
+
+function yieldingBlocks(tops: ReadonlyArray<Top>): Set<number> {
   const yielding = new Set<number>();
   for (let index = 0; index + 1 < tops.length; index += 1) {
     const here = tops[index]!;
@@ -350,10 +389,10 @@ export type BlockAttrChange = { pos: number; attr: typeof BLOCK_ID_ATTR | typeof
  * (unique ids, an id on every top-level block, valid spaces), as positions for `AttrStep`s. Only
  * node types whose schema has the attribute are touched, so a schema without it gets none.
  */
-export function blockAttrChanges(doc: BlockNode, options: { newId?: () => string } = {}): BlockAttrChange[] {
+export function blockAttrChanges(doc: BlockNode, options: { newId?: () => string; name?: (index: number) => boolean } = {}): BlockAttrChange[] {
   if (followsRules(doc)) return [];
   const newId = options.newId ?? newBlockId;
-  const tops: Array<{ id: unknown; empty: boolean }> = [];
+  const tops: Top[] = [];
   const taken = new Set<string>();
   const collect = (node: BlockNode) => {
     const id = node.attrs[BLOCK_ID_ATTR];
@@ -361,7 +400,7 @@ export function blockAttrChanges(doc: BlockNode, options: { newId?: () => string
     if (!node.isLeaf) node.forEach(collect);
   };
   doc.forEach((node) => {
-    tops.push({ id: node.attrs[BLOCK_ID_ATTR], empty: isEmptyLine(node.type.name, node.childCount === 0) });
+    tops.push({ id: node.attrs[BLOCK_ID_ATTR], empty: isEmptyLine(node.type.name, node.childCount === 0), space: spaceHeight(node.attrs[SPACE_ATTR]) });
     collect(node);
   });
   const yielding = yieldingBlocks(tops);
@@ -374,16 +413,21 @@ export function blockAttrChanges(doc: BlockNode, options: { newId?: () => string
   const seen = new Set<string>();
   const changes: BlockAttrChange[] = [];
   const visit = (node: BlockNode, pos: number, top: boolean, index: number) => {
+    let spaceGone = false;
     if (Object.prototype.hasOwnProperty.call(node.attrs, BLOCK_ID_ATTR)) {
       const id = node.attrs[BLOCK_ID_ATTR];
       if (isBlockId(id) && !seen.has(id) && !yielding.has(index)) seen.add(id);
-      else if (top) {
+      else if (top && (isBlockId(id) || !options.name || options.name(index))) {
         const made = fresh();
         seen.add(made);
         changes.push({ pos, attr: BLOCK_ID_ATTR, value: made });
-      } else if (id !== null && id !== undefined) changes.push({ pos, attr: BLOCK_ID_ATTR, value: null });
+        if (splitSpace(tops, index, yielding)) {
+          changes.push({ pos, attr: SPACE_ATTR, value: null });
+          spaceGone = true;
+        }
+      } else if (!top && id !== null && id !== undefined) changes.push({ pos, attr: BLOCK_ID_ATTR, value: null });
     }
-    if (Object.prototype.hasOwnProperty.call(node.attrs, SPACE_ATTR)) {
+    if (!spaceGone && Object.prototype.hasOwnProperty.call(node.attrs, SPACE_ATTR)) {
       const space = node.attrs[SPACE_ATTR];
       if (space !== null && space !== undefined) {
         const height = spaceHeight(space);
@@ -434,7 +478,8 @@ export function normalizeBlocks(
     }
   }
 
-  const yielding = yieldingBlocks(blocks.map((node) => ({ id: node.attrs?.[BLOCK_ID_ATTR], empty: isEmptyLine(node.type, !node.content?.length) })));
+  const tops: Top[] = blocks.map((node) => ({ id: node.attrs?.[BLOCK_ID_ATTR], empty: isEmptyLine(node.type, !node.content?.length), space: spaceHeight(node.attrs?.[SPACE_ATTR]) }));
+  const yielding = yieldingBlocks(tops);
   const seen = new Set<string>();
   // Ids already in the document are kept by their first copy; new ones must not take any of them.
   const taken = new Set(blockIdsOf({ type: "doc", content: blocks } as PageDocument));
@@ -449,22 +494,24 @@ export function normalizeBlocks(
     const set = (name: string, value: unknown) => {
       attrs = { ...attrs, [name]: value };
     };
+    // An empty ink attribute is not stored: no key reads the same, and pages stay small.
+    const drop = (name: string) => {
+      if (!has(attrs, name)) return;
+      const { [name]: _dropped, ...rest } = attrs!;
+      attrs = Object.keys(rest).length ? rest : undefined;
+    };
     const id = attrs?.[BLOCK_ID_ATTR];
     if (isBlockId(id) && !seen.has(id) && !yielding.has(index)) seen.add(id);
     else if (top) {
       const made = fresh();
       seen.add(made);
       set(BLOCK_ID_ATTR, made);
-    } else if (id !== undefined && id !== null) set(BLOCK_ID_ATTR, null);
+      if (splitSpace(tops, index, yielding)) drop(SPACE_ATTR);
+    } else drop(BLOCK_ID_ATTR);
     if (has(attrs, SPACE_ATTR)) {
-      const space = attrs![SPACE_ATTR];
-      if (node.type !== "paragraph") {
-        const { [SPACE_ATTR]: _dropped, ...rest } = attrs!;
-        attrs = rest;
-      } else if (space !== null) {
-        const height = spaceHeight(space);
-        if (height !== space) set(SPACE_ATTR, height);
-      }
+      const height = node.type === "paragraph" ? spaceHeight(attrs![SPACE_ATTR]) : null;
+      if (height === null) drop(SPACE_ATTR);
+      else if (height !== attrs![SPACE_ATTR]) set(SPACE_ATTR, height);
     }
     let content = node.content;
     if (content?.length) {
@@ -472,7 +519,8 @@ export function normalizeBlocks(
       if (next.some((child, index) => child !== content![index])) content = next;
     }
     if (attrs === node.attrs && content === node.content) return node;
-    return { ...node, ...(attrs ? { attrs } : {}), ...(content ? { content } : {}) };
+    const { attrs: _old, ...rest } = node;
+    return { ...rest, ...(attrs ? { attrs } : {}), ...(content ? { content } : {}) };
   };
   const visited = blocks.map((node, index) => visit(node, true, index));
   if (visited.some((node, index) => node !== blocks[index])) {

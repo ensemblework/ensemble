@@ -1,4 +1,5 @@
 import { Extension } from "@tiptap/core";
+import { Fragment, Slice, type Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import { BLOCK_ID_ATTR, SPACE_ATTR, blockAttrChanges, isBlockId, spaceHeight } from "@ensemble/shared-types/page-blocks";
 
@@ -30,9 +31,40 @@ export const BLOCK_TYPES = [
 
 export const BLOCK_IDS_KEY = new PluginKey("blockIds");
 
-/** Changes made here, as opposed to steps from the server or a document swapped in without saving. */
+/** Changes typed here, as opposed to steps from the server or a document swapped in without saving. */
 function typedHere(tr: Transaction): boolean {
   return tr.docChanged && !tr.getMeta("preventUpdate") && !tr.getMeta("collab$");
+}
+
+/** The indices of the top-level blocks in `doc` that the typed transactions changed. */
+function touchedBlocks(transactions: readonly Transaction[], doc: PMNode): Set<number> {
+  const ranges: Array<[number, number]> = [];
+  transactions.forEach((tr, at) => {
+    if (!typedHere(tr)) return;
+    const maps = tr.mapping.maps;
+    maps.forEach((map, index) => {
+      map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+        let from = newStart;
+        let to = newEnd;
+        for (let next = index + 1; next < maps.length; next += 1) {
+          from = maps[next]!.map(from, -1);
+          to = maps[next]!.map(to, 1);
+        }
+        for (const later of transactions.slice(at + 1)) {
+          from = later.mapping.map(from, -1);
+          to = later.mapping.map(to, 1);
+        }
+        ranges.push([from, to]);
+      });
+    });
+  });
+  const touched = new Set<number>();
+  if (!ranges.length) return touched;
+  doc.forEach((node, offset, index) => {
+    const end = offset + node.nodeSize;
+    if (ranges.some(([from, to]) => from <= end && to >= offset)) touched.add(index);
+  });
+  return touched;
 }
 
 export const BlockIds = Extension.create({
@@ -74,15 +106,50 @@ export const BlockIds = Extension.create({
     return [
       new Plugin({
         key: BLOCK_IDS_KEY,
-        // Only after a change typed here: steps from the server already follow the server's
-        // rules, and two editors naming the same block differently would never agree.
+        // Only after a change typed here: steps from the server already follow the server's rules, and two
+        // editors naming the same block differently would never agree. Only the top-level blocks the change
+        // touched are named (copies anywhere are renamed): the server names the rest of a page saved before
+        // ids, in one pass, so the first keystroke on a long page stays cheap. Out of the undo history, so
+        // Undo never strips ids the plugin would then give out again.
         appendTransaction(transactions, _old, state) {
           if (!transactions.some(typedHere)) return null;
-          const changes = blockAttrChanges(state.doc);
+          const touched = touchedBlocks(transactions, state.doc);
+          const changes = blockAttrChanges(state.doc, { name: (index) => touched.has(index) });
           if (!changes.length) return null;
           const tr = state.tr;
           for (const change of changes) tr.setNodeAttribute(change.pos, change.attr, change.value);
-          return tr;
+          return tr.setMeta("addToHistory", false);
+        },
+        props: {
+          // A pasted copy of a block on this page gets its own id (the original keeps its own and its ink);
+          // a block cut and pasted, or dragged, keeps its id, so its ink moves with it.
+          transformPasted(slice, view) {
+            if (view.dragging?.move) return slice;
+            const ids = new Set<string>();
+            view.state.doc.descendants((node) => {
+              const id = node.attrs[BLOCK_ID_ATTR];
+              if (isBlockId(id)) ids.add(id);
+              return true;
+            });
+            if (!ids.size) return slice;
+            const strip = (fragment: Fragment): Fragment => {
+              let changed = false;
+              const nodes: PMNode[] = [];
+              fragment.forEach((node) => {
+                let next = node;
+                if (isBlockId(node.attrs[BLOCK_ID_ATTR]) && ids.has(node.attrs[BLOCK_ID_ATTR] as string)) next = node.type.create({ ...node.attrs, [BLOCK_ID_ATTR]: null }, node.content, node.marks);
+                if (!next.isLeaf && next.childCount) {
+                  const content = strip(next.content);
+                  if (content !== next.content) next = next.copy(content);
+                }
+                if (next !== node) changed = true;
+                nodes.push(next);
+              });
+              return changed ? Fragment.fromArray(nodes) : fragment;
+            };
+            const content = strip(slice.content);
+            return content === slice.content ? slice : new Slice(content, slice.openStart, slice.openEnd);
+          },
         },
       }),
     ];

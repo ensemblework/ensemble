@@ -9,11 +9,11 @@
  * the stored copy it was based on and what it wrote, mapped through the steps typed meanwhile.
  */
 import { randomUUID } from "node:crypto";
-import type { Fragment, Node, Schema } from "prosemirror-model";
+import { Fragment, type Node, type Schema } from "prosemirror-model";
 import { AttrStep, ReplaceAroundStep, ReplaceStep, Step } from "prosemirror-transform";
 import { PAGE_IMAGE_MAX_BYTES, PAGE_IMAGE_MAX_LABEL, PageMention, dataUrlBytes, type PageDocument } from "@ensemble/shared-types";
 import { mergeDocs } from "@ensemble/shared-types/page-merge";
-import { blockAttrChanges } from "@ensemble/shared-types/page-blocks";
+import { blockAttrChanges, type BlockAttrChange } from "@ensemble/shared-types/page-blocks";
 import { diffSteps, rebaseSteps } from "./page-diff.js";
 import { LONE_SURROGATE } from "./content.js";
 
@@ -140,6 +140,34 @@ type Known = {
   exact: boolean;
 };
 
+/**
+ * `doc` with attribute changes applied: those on top-level blocks in one pass (one new list of blocks,
+ * not one per change), the rare ones below the top one by one. The same document the changes' `AttrStep`s
+ * give in order, since attribute steps move nothing.
+ */
+export function withAttrChanges(doc: Node, changes: readonly BlockAttrChange[]): Node {
+  const children: Node[] = [];
+  const at = new Map<number, number>();
+  doc.forEach((child, offset, index) => {
+    children.push(child);
+    at.set(offset, index);
+  });
+  const top = new Map<number, Record<string, unknown>>();
+  const nested: BlockAttrChange[] = [];
+  for (const change of changes) {
+    const index = at.get(change.pos);
+    if (index === undefined) nested.push(change);
+    else top.set(index, { ...top.get(index), [change.attr]: change.value });
+  }
+  for (const [index, attrs] of top) {
+    const child = children[index]!;
+    children[index] = child.type.create({ ...child.attrs, ...attrs }, child.content, child.marks);
+  }
+  let next = top.size ? doc.copy(Fragment.fromArray(children)) : doc;
+  for (const change of nested) next = new AttrStep(change.pos, change.attr, change.value).apply(next).doc ?? next;
+  return next;
+}
+
 export class Authority {
   /** Changes whenever an authority is loaded, so an editor never mixes versions of two. */
   readonly epoch: string = randomUUID();
@@ -263,26 +291,20 @@ export class Authority {
 
   /**
    * Block ids and writing spaces (`page-blocks.ts` in shared-types) for steps that broke them: an
-   * editor that does not know the attributes, a merge that kept both copies of a block. Taken as
-   * server steps after the change, so every editor gets the same ids.
+   * editor that does not know the attributes, a merge that kept both copies of a block, a page saved
+   * before ids. Taken as server steps after the change, so every editor gets the same ids. A page saved
+   * before ids gets at most half the step log's worth of names per change (editors that were behind
+   * keep catching up rather than starting over), built in one pass.
    */
   private keepBlockRules(): Step[] {
-    const changes = blockAttrChanges(this.doc);
+    let budget = Math.floor(this.limits.log / 2);
+    const changes = blockAttrChanges(this.doc, { name: () => budget-- > 0 });
     if (!changes.length) return [];
-    let doc = this.doc;
-    const steps: Step[] = [];
-    for (const change of changes) {
-      const step = new AttrStep(change.pos, change.attr, change.value);
-      const result = step.apply(doc);
-      if (!result.doc) continue;
-      doc = result.doc;
-      steps.push(step);
-    }
-    if (steps.length) {
-      const sizes = steps.map((step) => JSON.stringify(step.toJSON()).length);
-      this.commit(steps, SERVER_CLIENT, doc, sizes);
-      for (const size of sizes) this.grown += size;
-    }
+    const steps = changes.map((change) => new AttrStep(change.pos, change.attr, change.value));
+    const doc = withAttrChanges(this.doc, changes);
+    const sizes = steps.map((step) => JSON.stringify(step.toJSON()).length);
+    this.commit(steps, SERVER_CLIENT, doc, sizes);
+    for (const size of sizes) this.grown += size;
     return steps;
   }
 
