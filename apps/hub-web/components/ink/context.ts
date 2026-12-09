@@ -15,8 +15,8 @@ export type InkActions = {
   redo(): void;
   deleteSelection(): void;
   recolourSelection(color: string): void;
-  /** Sets the selected strokes' colour or width. */
-  restyleSelection(patch: { strokeColor?: string; strokeWidth?: number }): void;
+  /** Sets the selected strokes' colour or width; with `kind`, only the pens or only the highlighters among them. */
+  restyleSelection(patch: { strokeColor?: string; strokeWidth?: number }, kind?: "pen" | "highlighter"): void;
   clearSelection(): void;
   /** Re-reads anchor positions after the host's layout changed. Without an id, every frame. */
   relayout(frameId?: string): void;

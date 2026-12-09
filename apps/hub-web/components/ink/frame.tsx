@@ -58,19 +58,47 @@ export type InkFrameProps = {
 const CULL_FROM = 300;
 /**
  * Stroke paths, most recently used last. Bounded: a long page's paths would otherwise all stay in memory
- * once scrolled past (a word-sized stroke's path is about 10 KB of text).
+ * once scrolled past (a word-sized stroke's path is about 10 KB of text). The bound always leaves room for
+ * every stroke the mounted frames draw now (`drawing`), so making one path never pushes out another that is
+ * on screen: a fixed bound below that made each render evict the paths it was about to draw, for ever.
  */
 const pathCache = new Map<FreedrawElement, string>();
 const MAX_PATHS = 3000;
+/** Strokes each mounted frame draws now (in its draw region, or all of them when it does not cull). */
+const drawing = new Map<object, number>();
 const nodeCache = new WeakMap<FreedrawElement, { placement: Placement; scheme: InkScheme; offset: Point | null; node: ReactNode }>();
+
+function pathLimit(): number {
+  let total = 0;
+  for (const count of drawing.values()) total += count;
+  return Math.max(MAX_PATHS, Math.ceil(total * 1.5));
+}
 
 function pathOf(element: FreedrawElement): string {
   let d = pathCache.get(element);
   if (d === undefined) d = strokeSvgPath(element);
   else pathCache.delete(element);
   pathCache.set(element, d);
-  if (pathCache.size > MAX_PATHS) pathCache.delete(pathCache.keys().next().value!);
+  const limit = pathLimit();
+  while (pathCache.size > limit) pathCache.delete(pathCache.keys().next().value!);
   return d;
+}
+
+/** Marks a cached path as used now, so paths made next push out others first. */
+function touchPath(element: FreedrawElement): void {
+  const d = pathCache.get(element);
+  if (d === undefined) return;
+  pathCache.delete(element);
+  pathCache.set(element, d);
+}
+
+function guarded<T>(name: string, run: () => T, fallback: T): T {
+  try {
+    return run();
+  } catch (error) {
+    console.error(`The ink host's ${name} failed.`, error);
+    return fallback;
+  }
 }
 
 function clientToSvg(svg: SVGSVGElement | null, x: number, y: number): Point {
@@ -161,9 +189,10 @@ const RENDER_SLICE_MS = 8;
 
 /**
  * Makes stroke paths outside render, in short slices and never while a stroke is drawn. `urgent` strokes are
- * in view and wait for their path: they are made on the next animation frames and drawn as soon as ready.
- * `soon` strokes are around the view (drawn once made); `ahead` ones are a few screens away (made in idle
- * time so scrolling finds them ready, not drawn).
+ * in view and wait for their path: they are made on the next animation frames and drawn in batches, after
+ * each slice, as they are ready. `soon` strokes are around the view (drawn once made); `ahead` ones are a few
+ * screens away (made in idle time so scrolling finds them ready, not drawn, and only while the cache has room:
+ * they never push out a path that is drawn).
  */
 function useDeferredPaths(urgent: readonly FreedrawElement[], soon: readonly FreedrawElement[], ahead: readonly FreedrawElement[], busy: () => boolean, drew: () => void): void {
   const queue = useRef({ urgent, soon, ahead });
@@ -178,11 +207,14 @@ function useDeferredPaths(urgent: readonly FreedrawElement[], soon: readonly Fre
     let handle = 0;
     let frame = 0;
     let cancelled = false;
-    const make = (list: readonly FreedrawElement[], end: number): boolean => {
+    let made = 0;
+    const make = (list: readonly FreedrawElement[], end: number, spare = false): boolean => {
       for (const element of list) {
         if (pathCache.has(element)) continue;
         if (performance.now() >= end) return false;
+        if (spare && pathCache.size >= pathLimit()) return true;
         pathOf(element);
+        if (!spare) made += 1;
       }
       return true;
     };
@@ -190,10 +222,11 @@ function useDeferredPaths(urgent: readonly FreedrawElement[], soon: readonly Fre
       if (cancelled) return;
       if (busy()) return later();
       const { urgent: now, soon: next, ahead: far } = queue.current;
-      const shown = now.length + next.length > 0;
+      made = 0;
       const done = make(now, sliceEnd) && make(next, sliceEnd);
-      if (done && shown) drew();
-      if (!done || !make(far, sliceEnd)) later();
+      // Draw what this slice made now, not when the whole view is ready.
+      if (made) drew();
+      if (!done || !make(far, sliceEnd, true)) later();
     };
     const later = () => {
       if (queue.current.urgent.some((element) => !pathCache.has(element))) {
@@ -237,6 +270,7 @@ const FrameStrokes = memo(function FrameStrokes({ frameId, snapshot, region, sch
   const urgent: FreedrawElement[] = [];
   const soon: FreedrawElement[] = [];
   const ahead: FreedrawElement[] = [];
+  let inView = 0;
   const sliceEnd = performance.now() + RENDER_SLICE_MS;
   for (const element of region === undefined ? [] : snapshot.ordered) {
     if (!isFreedraw(element) || snapshot.hidden.has(element.id)) continue;
@@ -251,7 +285,9 @@ const FrameStrokes = memo(function FrameStrokes({ frameId, snapshot, region, sch
         if (!pathCache.has(element) && intersects(bounds, region.ahead)) ahead.push(element);
         continue;
       }
-      if (!pathCache.has(element)) {
+      inView += 1;
+      if (pathCache.has(element)) touchPath(element);
+      else {
         if (!intersects(bounds, region.core)) {
           soon.push(element);
           continue;
@@ -273,6 +309,10 @@ const FrameStrokes = memo(function FrameStrokes({ frameId, snapshot, region, sch
       strokes.push(node);
     }
   }
+  // The cache keeps room for every stroke this frame draws (the count from its last render).
+  const token = useRef({}).current;
+  drawing.set(token, region ? inView + selectedBounds.length : strokes.length);
+  useEffect(() => () => void drawing.delete(token), [token]);
   useDeferredPaths(urgent, soon, ahead, store.busy, drew);
   const union = unionBounds(selectedBounds);
   const box = union ? padBounds(union, 2) : null;
@@ -335,8 +375,10 @@ export function InkFrame(props: InkFrameProps) {
         const own = latest.current.toFrame;
         return own ? own(x, y) : clientToSvg(svgRef.current, x, y);
       },
-      anchorFor: (stroke) => latest.current.anchorFor?.(stroke) ?? null,
-      frameFor: (anchor, element) => latest.current.frameFor?.(anchor, element) ?? null,
+      // A host callback that throws makes the stroke free ink (anchorFor) or hides it (frameFor), and never
+      // stops the pen or a render.
+      anchorFor: (stroke) => guarded("anchorFor", () => latest.current.anchorFor?.(stroke) ?? null, null),
+      frameFor: (anchor, element) => guarded("frameFor", () => latest.current.frameFor?.(anchor, element) ?? null, null),
       onChange: (changed, meta) => latest.current.onChange?.(changed, meta),
       scheme: () => schemeRef.current,
       livePath: () => liveRef.current,
@@ -371,7 +413,9 @@ export function InkFrame(props: InkFrameProps) {
   useLayoutEffect(() => {
     const live = liveRef.current;
     const pending = live?.dataset.pending;
-    if (live && pending && store.element(id, pending)) {
+    // The committed stroke is drawn now, or it was dropped while it was written (a local refusal inside
+    // onChange): either way the live copy goes.
+    if (live && pending) {
       live.removeAttribute("d");
       delete live.dataset.pending;
     }

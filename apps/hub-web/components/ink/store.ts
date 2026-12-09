@@ -13,7 +13,7 @@ import {
   ordered,
 } from "./element";
 import { framePoints, frameBounds, placeStroke, rescaleStroke, samePlace } from "./geometry";
-import { InkHistory, type InkChange, changeOf } from "./history";
+import { InkHistory, type InkChange, changeOf, same } from "./history";
 import { type InkMode, PenSense, penRemembered, rememberPen } from "./input";
 import { DEFAULT_STYLES, type DrawingTool, type InkScheme, type InkTool, type ToolStyle } from "./theme";
 
@@ -387,35 +387,53 @@ export class InkStore {
     }
     this.pruneSelection(frameId);
     this.publish(frameId);
-    record.host?.onChange?.([...changed], { input: options.input });
+    try {
+      record.host?.onChange?.([...changed], { input: options.input });
+    } catch (error) {
+      // The ink stays on the canvas and in undo; the host's failure is its own.
+      console.error("The ink host's onChange failed.", error);
+    }
   }
 
   private syncHistory(): void {
     this.setUi({ canUndo: this.history.canUndo, canRedo: this.history.canRedo });
   }
 
+  /**
+   * Undoes the last step that still changes something. A step whose fields are all as it would set them (a
+   * collaborator already erased the stroke I recoloured) is passed over and forgotten, so it never reaches
+   * redo, where it could bring back their erase.
+   */
   undo(): boolean {
-    const step = this.history.undo();
-    if (!step) return false;
-    this.applyStep([...step].reverse(), "before");
+    for (let step = this.history.undo(); step; step = this.history.undo()) {
+      if (this.applyStep([...step].reverse(), "before")) {
+        this.syncHistory();
+        return true;
+      }
+      this.history.dropRedo();
+    }
     this.syncHistory();
-    return true;
+    return false;
   }
 
   redo(): boolean {
-    const step = this.history.redo();
-    if (!step) return false;
-    this.applyStep(step, "after");
+    for (let step = this.history.redo(); step; step = this.history.redo()) {
+      if (this.applyStep(step, "after")) {
+        this.syncHistory();
+        return true;
+      }
+      this.history.dropUndo();
+    }
     this.syncHistory();
-    return true;
+    return false;
   }
 
   /**
-   * Applies one side of a step to the elements as they are now. An element deleted since the step is left
-   * alone unless the step itself drew or erased it; one that comes back from a tombstone is rebuilt from the
-   * step's copy of it.
+   * Applies one side of a step to the elements as they are now, and says whether anything changed. An element
+   * deleted since the step is left alone unless the step itself drew or erased it; one that comes back from a
+   * tombstone is rebuilt from the step's copy of it; a change whose fields already have its values is skipped.
    */
-  private applyStep(changes: readonly InkChange[], side: "before" | "after"): void {
+  private applyStep(changes: readonly InkChange[], side: "before" | "after"): boolean {
     const byFrame = new Map<string, InkElement[]>();
     for (const change of changes) {
       const record = this.frames.get(change.frameId);
@@ -424,14 +442,17 @@ export class InkStore {
       const current = record.elements.get(change.id);
       const toggles = "isDeleted" in patch;
       if (!toggles && (!current || current.isDeleted)) continue;
+      if (current && Object.entries(patch).every(([key, value]) => same((current as unknown as Record<string, unknown>)[key], value))) continue;
       const base = !current || isTombstone(current) ? { ...change.live, version: current?.version ?? change.live.version, versionNonce: current?.versionNonce ?? change.live.versionNonce } : current;
       const next = bump(base, patch as Partial<InkElement>);
       const list = byFrame.get(change.frameId) ?? [];
       list.push(next);
       byFrame.set(change.frameId, list);
     }
+    if (!byFrame.size) return false;
     this.clearSelection();
     for (const [frameId, list] of byFrame) this.commit(frameId, list, { input: "pointer", record: false });
+    return true;
   }
 
   /** Hides strokes under the eraser until the erase ends or is cancelled. */
@@ -573,11 +594,15 @@ export class InkStore {
     this.restyleSelection({ strokeColor: color });
   }
 
-  /** Sets the colour or width of every selected stroke, in one undo step. */
-  restyleSelection(patch: { strokeColor?: string; strokeWidth?: number }): void {
+  /**
+   * Sets the colour or width of the selected strokes, in one undo step. `kind` restyles only pens or only
+   * highlighters: a selection of both shows the pen palette, and its highlighters keep their own style.
+   */
+  restyleSelection(patch: { strokeColor?: string; strokeWidth?: number }, kind?: "pen" | "highlighter"): void {
     const selection = this.uiState.selection;
     if (!selection) return;
     const changed = this.selectedElements()
+      .filter((element) => !kind || isHighlighter(element) === (kind === "highlighter"))
       .filter((element) => (patch.strokeColor !== undefined && element.strokeColor !== patch.strokeColor) || (patch.strokeWidth !== undefined && element.strokeWidth !== patch.strokeWidth))
       .map((element) => bump(element, patch));
     this.commit(selection.frameId, changed, { input: "pointer" });

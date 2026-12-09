@@ -13,7 +13,7 @@ export type InkStep = readonly InkChange[];
 
 const UNTRACKED = new Set(["version", "versionNonce", "updated"]);
 
-function same(a: unknown, b: unknown): boolean {
+export function same(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   return JSON.stringify(a) === JSON.stringify(b);
@@ -79,6 +79,16 @@ export class InkHistory {
     if (!step) return null;
     this.undone.push(step);
     return step;
+  }
+
+  /** Forgets the step `undo` just moved to redo: applying it changed nothing anyone could see. */
+  dropRedo(): void {
+    this.undone.pop();
+  }
+
+  /** Forgets the step `redo` just moved back to undo, for the same reason. */
+  dropUndo(): void {
+    this.done.pop();
   }
 
   /** The step to apply again, moved back to the undo list. Apply each change's `after`. */

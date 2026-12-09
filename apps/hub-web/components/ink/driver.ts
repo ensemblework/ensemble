@@ -55,6 +55,12 @@ export type InputOptions = {
  * moment after a pen stroke) they cancel and stop touches, so neither the page nor a host's own touch
  * handlers (React Flow's d3-zoom) see the stroke or a palm. Touches the layer did not take pass untouched.
  */
+/** Every changed touch is a stylus (iPad Safari's `Touch.touchType`). */
+function stylusOnly(event: TouchEvent): boolean {
+  const touches = Array.from(event.changedTouches ?? []);
+  return touches.length > 0 && touches.every((touch) => (touch as Touch & { touchType?: string }).touchType === "stylus");
+}
+
 export function attachInput(surface: HTMLElement, store: InkStore, options: InputOptions = {}): () => void {
   let gesture: Gesture | null = null;
   let pointerId = -1;
@@ -125,6 +131,8 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
     window.removeEventListener("pointercancel", onWindowCancel, true);
     window.removeEventListener("touchstart", onWindowTouch, active);
     window.removeEventListener("touchmove", onWindowTouch, active);
+    window.removeEventListener("blur", onAway);
+    document.removeEventListener("visibilitychange", onHidden);
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
     const tapped =
@@ -137,18 +145,30 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
         ? tap.target
         : null;
     tap = null;
-    if (tapped) current.cancel();
-    else if (how === "up" && event) current.end(sample(event));
-    else if (how !== "abort" && current instanceof StrokeGesture) current.end(null);
-    else current.cancel();
-    store.sense.end(pointerType, event?.timeStamp ?? performance.now());
-    store.setBusy(false);
-    layer?.removeAttribute("data-active");
-    layer = null;
+    let ended = false;
     try {
-      if (surface.hasPointerCapture?.(id)) surface.releasePointerCapture(id);
-    } catch {
-      // Already released.
+      if (tapped) current.cancel();
+      else if (how === "up" && event) current.end(sample(event));
+      else if (how !== "abort" && current instanceof StrokeGesture) current.end(null);
+      else current.cancel();
+      ended = true;
+    } finally {
+      // A host callback that throws while the gesture ends (anchorFor, frameFor, onChange) must not leave
+      // the pen marked active: that would cancel every later touch and draw nothing more.
+      store.sense.end(pointerType, event?.timeStamp ?? performance.now());
+      store.setBusy(false);
+      if (!ended) {
+        const host = store.host(current.frameId);
+        host?.livePath()?.removeAttribute("d");
+        host?.guidePath()?.removeAttribute("d");
+      }
+      layer?.removeAttribute("data-active");
+      layer = null;
+      try {
+        if (surface.hasPointerCapture?.(id)) surface.releasePointerCapture(id);
+      } catch {
+        // Already released.
+      }
     }
     swallowClick = how === "up";
     // A tap on a link, checkbox, button, or mention goes to it (or to the host's onTap), not to a dot. The
@@ -159,8 +179,12 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
   const onPointerDown = (event: PointerEvent) => {
     swallowClick = false;
     if (gesture) {
-      // A new pen or mouse pointer means the old one's lift was lost: end that gesture and take this one.
-      if (event.pointerType === pointerType && event.pointerType !== "touch" && event.pointerId !== pointerId) finish("lost", null);
+      // The old lift was lost: the same pointer comes down again (pens keep their id on Windows and Android),
+      // a new pen or mouse pointer comes down, or a new first finger does. End that gesture and take this one.
+      const again = event.pointerId === pointerId;
+      const newPointer = event.pointerType === pointerType && event.pointerType !== "touch";
+      const newFirstFinger = pointerType === "touch" && event.pointerType === "touch" && event.isPrimary;
+      if (again || newPointer || newFirstFinger) finish("lost", null);
       else {
         // A second pointer while one draws: a palm or a second finger. Nobody gets it.
         if (event.pointerType === "touch") stop(event);
@@ -185,6 +209,9 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
     // A palm anywhere on the page, even outside the surface, must not scroll the content under the pen.
     window.addEventListener("touchstart", onWindowTouch, active);
     window.addEventListener("touchmove", onWindowTouch, active);
+    // The page hidden or the window left mid-stroke: no lift will come.
+    window.addEventListener("blur", onAway);
+    document.addEventListener("visibilitychange", onHidden);
     try {
       surface.setPointerCapture(event.pointerId);
     } catch {
@@ -223,7 +250,12 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
   const onWindowUp = (event: PointerEvent) => onPointerUp(event);
   const onWindowCancel = (event: PointerEvent) => onPointerCancel(event);
   const onLostCapture = (event: PointerEvent) => {
-    if (gesture && event.pointerId === pointerId) finish("lost", event);
+    // Only the surface's own capture: a child's lostpointercapture bubbles here too.
+    if (gesture && event.pointerId === pointerId && event.target === surface) finish("lost", event);
+  };
+  const onAway = () => finish("lost", null);
+  const onHidden = () => {
+    if (document.visibilityState === "hidden") finish("lost", null);
   };
 
   const onClick = (event: MouseEvent) => {
@@ -233,9 +265,16 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
     stop(event);
   };
 
+  /**
+   * Touches the layer owns are cancelled and stopped before host handlers: during a gesture, and in the palm
+   * cooldown after a pen stroke (except a Pencil's own touches, iPad Safari's `touchType: "stylus"`, so a tap
+   * on a host control right after writing still lands). `touchend` and `touchcancel` are never stopped: hosts
+   * may see an end without a start, which d3-zoom and d3-drag ignore.
+   */
   const onTouch = (event: TouchEvent) => {
     if (!event.cancelable) return;
-    if (gesture || store.sense.palmGuard(event.timeStamp)) stop(event);
+    if (gesture) stop(event);
+    else if (store.sense.palmGuard(event.timeStamp) && !stylusOnly(event)) stop(event);
   };
   const onWindowTouch = (event: TouchEvent) => {
     if (gesture && event.cancelable) stop(event);

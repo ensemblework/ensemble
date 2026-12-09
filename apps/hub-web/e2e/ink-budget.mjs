@@ -1,7 +1,8 @@
 /**
  * The ink layer's stroke budget on synthesised pages (build doc: "Stroke budget ... measured on the ink layer
  * by W2"). For each stroke count it seeds a page of handwriting on the dev-only harness (/dev/ink?strokes=N)
- * and records: first paint (two frames after the strokes are rendered), frame times and Long Animation Frames
+ * and records: first paint (two frames after the strokes are rendered), the time until every stroke in the
+ * viewport is drawn (after jumping into the writing, and after the scroll run), frame times and Long Animation Frames
  * (the browser's own record of frames over 50 ms, rendering included) while a pen stroke is drawn and while
  * the page scrolls, the time from pen-up to the finished stroke on screen, the saved payload, and the
  * JavaScript heap above an empty harness page (after a forced garbage collection, once idle time has made
@@ -67,6 +68,40 @@ async function loafs(page, from, to) {
 
 const now = (page) => page.evaluate(() => performance.now());
 
+/** Records when each ink path enters the DOM, so the time a view's ink is complete can be read afterwards. */
+const TRACK = () => {
+  window.__inkAdded = new Map();
+  new MutationObserver((records) => {
+    const t = performance.now();
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (node.matches("path[data-ink-id]")) window.__inkAdded.set(node.getAttribute("data-ink-id"), t);
+        else for (const path of node.querySelectorAll("path[data-ink-id]")) window.__inkAdded.set(path.getAttribute("data-ink-id"), t);
+      }
+    }
+  }).observe(document, { childList: true, subtree: true });
+};
+
+/**
+ * Once no ink path has been added for a second: how long after `since` the last path now in the viewport
+ * appeared, and how many are in it.
+ */
+async function viewComplete(page, since) {
+  await page.waitForFunction(() => performance.now() - Math.max(0, ...window.__inkAdded.values()) > 1000, null, { timeout: 60_000, polling: 200 });
+  return page.evaluate((since) => {
+    let latest = since;
+    let count = 0;
+    for (const path of document.querySelectorAll('[data-ink-frame="page"] path[data-ink-id]')) {
+      const r = path.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > window.innerHeight || r.right < 0 || r.left > window.innerWidth) continue;
+      count += 1;
+      latest = Math.max(latest, window.__inkAdded.get(path.getAttribute("data-ink-id")) ?? since);
+    }
+    return { ms: latest - since, count };
+  }, since);
+}
+
 async function heapMB(cdp) {
   await cdp.send("HeapProfiler.collectGarbage");
   const { usedSize } = await cdp.send("Runtime.getHeapUsage");
@@ -96,6 +131,7 @@ try {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const page = await context.newPage();
       await page.addInitScript(LOAF);
+      await page.addInitScript(TRACK);
       const cdp = await context.newCDPSession(page);
       await page.goto(`${WEB}/dev/ink?view=page&theme=light`, { waitUntil: "domcontentloaded" });
       await page.locator(".ink-surface").waitFor({ timeout: 120_000 });
@@ -106,11 +142,12 @@ try {
       const payload = await page.evaluate(() => JSON.stringify(window.__ink.elements("page")).length);
 
       const space = page.locator('[data-block-id="space"]');
-      await page.evaluate(() => {
+      const jumped = await page.evaluate(() => {
         const el = document.querySelector('[data-block-id="space"]');
         window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY + el.offsetHeight / 2 - 450);
+        return performance.now();
       });
-      await page.waitForTimeout(300);
+      const view = await viewComplete(page, jumped);
       const box = await space.boundingBox();
       const y = Math.max(box.y, 0) + 300;
       await page.evaluate(() => {
@@ -143,14 +180,16 @@ try {
         }
         await page.waitForTimeout(200);
       });
-      const scrollLoaf = await loafs(page, scrollStart, await now(page));
+      const scrollEnd = await now(page);
+      const scrollLoaf = await loafs(page, scrollStart, scrollEnd);
       const rendered = await page.evaluate(() => document.querySelectorAll('[data-ink-frame="page"] [data-ink-id]').length);
+      const afterScroll = await viewComplete(page, scrollEnd);
       await page.waitForTimeout(rate > 1 ? 8000 : 3000);
       const heap = rate === 1 ? (await heapMB(cdp)) - baseHeap : NaN;
-      rows.push({ size, rate, firstPaint, strokeP50: pct(strokeFrames, 50), strokeP95: pct(strokeFrames, 95), strokeMax: Math.max(...strokeFrames), commit, scrollP95: pct(scrollFrames, 95), scrollMax: Math.max(...scrollFrames), rendered, payload, heap, strokeLoaf, scrollLoaf });
+      rows.push({ size, rate, firstPaint, view, afterScroll, strokeP50: pct(strokeFrames, 50), strokeP95: pct(strokeFrames, 95), strokeMax: Math.max(...strokeFrames), commit, scrollP95: pct(scrollFrames, 95), scrollMax: Math.max(...scrollFrames), rendered, payload, heap, strokeLoaf, scrollLoaf });
       const r = rows.at(-1);
       console.log(
-        `${String(size).padStart(5)} strokes, cpu ${rate}x: first paint ${ms(r.firstPaint)} ms · drawing frames p50 ${ms(r.strokeP50)} p95 ${ms(r.strokeP95)} max ${ms(r.strokeMax)} ms · pen-up to stroke ${ms(r.commit)} ms · long frames drawing ${describe(r.strokeLoaf)} · scroll p95 ${ms(r.scrollP95)} max ${ms(r.scrollMax)} ms, long frames ${describe(r.scrollLoaf)} · ${r.rendered} paths in the DOM · payload ${(r.payload / 1024).toFixed(0)} KB${Number.isNaN(r.heap) ? "" : ` · heap +${r.heap.toFixed(1)} MB`}`,
+        `${String(size).padStart(5)} strokes, cpu ${rate}x: first paint ${ms(r.firstPaint)} ms · view complete ${ms(r.view.ms)} ms (${r.view.count} strokes), after scrolling ${ms(r.afterScroll.ms)} ms · drawing frames p50 ${ms(r.strokeP50)} p95 ${ms(r.strokeP95)} max ${ms(r.strokeMax)} ms · pen-up to stroke ${ms(r.commit)} ms · long frames drawing ${describe(r.strokeLoaf)} · scroll p95 ${ms(r.scrollP95)} max ${ms(r.scrollMax)} ms, long frames ${describe(r.scrollLoaf)} · ${r.rendered} paths in the DOM · payload ${(r.payload / 1024).toFixed(0)} KB${Number.isNaN(r.heap) ? "" : ` · heap +${r.heap.toFixed(1)} MB`}`,
       );
       await context.close();
     }

@@ -179,3 +179,36 @@ test("Draw mode lets a mouse draw; eraser, undo and redo work from the tool row"
     mounted.host.remove();
   }
 });
+
+test("every stroke in view is drawn, past the path cache's 3,000, and ink appears in batches as paths are made", async () => {
+  const { keysBetween, newFreedraw } = await import("@ensemble/drawing");
+  const count = 3_300;
+  const keys = keysBetween(null, null, count);
+  // Small strokes on a 60 × 55 grid inside the 1024 × 768 window: all of them in the draw region.
+  const elements = keys.map((index, i) =>
+    newFreedraw({ id: `s${i}`, index, x: (i % 60) * 16 + 4, y: Math.floor(i / 60) * 12 + 4, points: [[0, 0], [6, 2], [10, 1]], pressures: [0.3, 0.5, 0.4], strokeWidth: 0.5 }),
+  );
+  const mounted = await mount(
+    <InkLayer.Root>
+      <InkLayer.Surface>
+        <InkLayer.Frame id="dense" elements={elements} />
+      </InkLayer.Surface>
+    </InkLayer.Root>,
+  );
+  try {
+    const drawn = () => document.querySelectorAll("path[data-ink-id]").length;
+    const seen = new Set<number>();
+    const deadline = Date.now() + 15_000;
+    while (drawn() < count && Date.now() < deadline) {
+      seen.add(drawn());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    }
+    assert.equal(drawn(), count, "every stroke in view drawn; none pushed out of the cache by the next");
+    assert.ok([...seen].filter((n) => n > 0 && n < count).length >= 2, `drawn in batches as paths are ready (${[...seen].join(", ")})`);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 200)));
+    assert.equal(drawn(), count, "and they stay drawn");
+  } finally {
+    await act(async () => mounted.root.unmount());
+    mounted.host.remove();
+  }
+});

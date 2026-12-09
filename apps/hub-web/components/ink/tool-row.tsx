@@ -173,10 +173,11 @@ export function InkToolRow({ className }: InkToolRowProps) {
       ? {
           kind: markers ? "highlighter" : "pen",
           label: selected.length === 1 ? "Selected stroke" : "Selected strokes",
-          color: common(selected.map((element) => element.strokeColor)),
-          width: common(selected.map((element) => element.strokeWidth)),
-          onColor: (color) => ink.restyleSelection({ strokeColor: color }),
-          onWidth: (width) => ink.restyleSelection({ strokeWidth: width }),
+          color: common(selected.filter((element) => isHighlighter(element) === markers).map((element) => element.strokeColor)),
+          width: common(selected.filter((element) => isHighlighter(element) === markers).map((element) => element.strokeWidth)),
+          // A mix of pens and highlighters shows the pen palette; the highlighters keep their style.
+          onColor: (color) => ink.restyleSelection({ strokeColor: color }, markers ? "highlighter" : "pen"),
+          onWidth: (width) => ink.restyleSelection({ strokeWidth: width }, markers ? "highlighter" : "pen"),
         }
       : {
           kind: drawingTool,

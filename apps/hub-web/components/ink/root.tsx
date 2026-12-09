@@ -5,6 +5,7 @@ import { type InkActions, InkContext } from "./context";
 import type { InkMode } from "./input";
 import { InkSelectionBar } from "./selection-bar";
 import { InkStore } from "./store";
+import { bodyUndoClaim, claimBodyUndo } from "../../lib/undo-ui";
 import "./ink.css";
 
 export type InkRootProps = {
@@ -67,7 +68,7 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
       redo: () => void store.redo(),
       deleteSelection: () => store.deleteSelection(),
       recolourSelection: (color) => store.recolourSelection(color),
-      restyleSelection: (patch) => store.restyleSelection(patch),
+      restyleSelection: (patch, kind) => store.restyleSelection(patch, kind),
       clearSelection: () => store.clearSelection(),
       relayout: (frameId) => store.relayout(frameId),
       lostElements: (frameId) => store.lostElements(frameId),
@@ -89,12 +90,21 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
       nudge = { x: 0, y: 0 };
       store.commitDrag("pointer");
     };
+    // Ink used last: with focus on the page (a pen stroke never moves it), ⌘Z is ink's while it has a step,
+    // not the app's global undo (components/shell/topbar.tsx). A pointer-down anywhere else lets go.
+    const wants = () => {
+      const ui = store.ui();
+      return ui.mode !== "off" && (ui.penSeen || ui.mode === "draw") && (ui.canUndo || ui.canRedo);
+    };
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || editable(event.target) || !ours(event.target)) return;
       const ui = store.ui();
       if (ui.mode === "off" || (!ui.penSeen && ui.mode !== "draw")) return;
       const key = event.key.toLowerCase();
       const command = event.metaKey || event.ctrlKey;
+      // With focus on the page, undo is ink's only when ink was the last thing used.
+      const onPage = !(event.target instanceof Element) || !event.target.closest("[data-ink-keys]");
+      if (command && (key === "z" || key === "y") && onPage && bodyUndoClaim() !== wants) return;
       if (command && key === "z" && !event.altKey) {
         flushNudge();
         const done = event.shiftKey ? store.redo() : store.undo();
@@ -128,14 +138,21 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.key.toLowerCase().startsWith("arrow")) flushNudge();
     };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest("[data-ink-keys]")) claimBodyUndo(wants);
+      else if (bodyUndoClaim() === wants) claimBodyUndo(null);
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", flushNudge);
+    window.addEventListener("pointerdown", onPointerDown, true);
     return () => {
       flushNudge();
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", flushNudge);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      if (bodyUndoClaim() === wants) claimBodyUndo(null);
     };
   }, [actions, shortcuts, store]);
 

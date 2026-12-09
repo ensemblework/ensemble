@@ -319,9 +319,10 @@ test("undo after a collaborator's edit: their erase stays, their colour stays, o
   store.commit("p", [bump(base, { strokeColor: "#1971c2" })], { input: "pen" });
   const theirs = bump(store.element("p", base.id) as FreedrawElement, { isDeleted: true });
   store.sync("p", [theirs]);
-  assert.equal(store.undo(), true);
+  assert.equal(store.undo(), false, "a step that changes nothing visible is passed over");
   assert.equal(store.element("p", base.id)?.isDeleted, true, "ink a collaborator erased does not come back");
   assert.equal(out.length, 1, "nothing is written");
+  assert.equal(store.ui().canRedo, false, "and it never reaches redo");
 
   const other = stroke([[0, 50], [40, 50]], "a1");
   store.sync("p", [other]);
@@ -427,4 +428,36 @@ test("the sync contract: onRemote copies replace by id even when older, onRefuse
   store.reset("p", [other]);
   assert.deepEqual(store.elements("p").map((element) => element.id), [other.id]);
   assert.equal(store.ui().canUndo, false, "a page read again whole starts a fresh undo history");
+});
+
+test("I draw, they erase, I undo: nothing is written, and redo cannot bring their erase back", () => {
+  const store = new InkStore();
+  const out: Emitted[] = [];
+  store.attach("p", host({ out }));
+  const kept = stroke([[0, 90], [40, 90]], "a0");
+  store.commit("p", [kept], { input: "pen" });
+  const mine = stroke([[0, 0], [40, 0]], "a1");
+  store.commit("p", [mine], { input: "pen" });
+  store.sync("p", [bump(store.element("p", mine.id) as FreedrawElement, { isDeleted: true })]);
+  const writes = out.length;
+  assert.equal(store.undo(), true, "the stroke they erased is passed over; the one before it is undone");
+  assert.equal(store.element("p", kept.id)?.isDeleted, true);
+  assert.equal(out.length, writes + 1, "one write: the earlier stroke, no redundant tombstone");
+  assert.equal(store.redo(), true);
+  assert.equal(store.element("p", kept.id)?.isDeleted, false);
+  assert.equal(store.redo(), false, "nothing more to redo");
+  assert.equal(store.element("p", mine.id)?.isDeleted, true, "their erase stays");
+});
+
+test("a lasso of pens and highlighters restyles only the pens with the pen palette", () => {
+  const store = new InkStore();
+  store.attach("p", host());
+  const pen = stroke([[0, 0], [40, 0]], "a0");
+  const marker = { ...stroke([[0, 20], [40, 20]], "a1"), strokeColor: "#ffec99", strokeWidth: 2.5, opacity: 40, customData: { ensemble: { role: "highlighter" as const } } };
+  store.sync("p", [pen, marker]);
+  store.select("p", [pen.id, marker.id]);
+  store.restyleSelection({ strokeColor: "#e03131", strokeWidth: 0.9 }, "pen");
+  const [nextPen, nextMarker] = [store.element("p", pen.id) as FreedrawElement, store.element("p", marker.id) as FreedrawElement];
+  assert.deepEqual([nextPen.strokeColor, nextPen.strokeWidth], ["#e03131", 0.9]);
+  assert.deepEqual([nextMarker.strokeColor, nextMarker.strokeWidth], ["#ffec99", 2.5], "the highlighter keeps its style");
 });
