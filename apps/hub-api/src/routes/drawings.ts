@@ -123,6 +123,7 @@ export async function drawingRoutes(app: FastifyInstance): Promise<void> {
         account: accountIdOf(request),
         pageId: page.id,
         documentId: document.id,
+        targetKind: target.kind,
         elements: batch.elements,
         refused: batch.refused,
         lastInput: body.lastInput,

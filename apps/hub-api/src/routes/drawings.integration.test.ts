@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 import type { InjectOptions } from "fastify";
-import { INK_PAGE_LIMIT, newFreedraw, reconcile, toTombstone, touch, type StoredElement } from "@ensemble/drawing";
+import { INK_PAGE_LIMIT, VERSION_JUMP_MAX, VERSION_MAX, newFreedraw, reconcile, toTombstone, touch, type StoredElement } from "@ensemble/drawing";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
 
 const h = await createHttpHarness();
@@ -22,6 +22,15 @@ type Write = { seq: number; accepted: string[]; superseded: StoredElement[]; ref
 
 const stroke = (id: string, version = 1, nonce = 5, index = "a0", changes: Partial<ReturnType<typeof newFreedraw>> = {}) =>
   newFreedraw({ id, version, versionNonce: nonce, index, x: 10, y: 20, points: [[0, 0], [4, 6], [9, 2]], pressures: [0.3, 0.5, 0.4], ...changes });
+
+/** A shape or text element: the freedraw fields swapped for `fields`. */
+function shaped(id: string, type: string, fields: Record<string, unknown>, index = "a1"): Record<string, unknown> {
+  const element: Record<string, unknown> = { ...stroke(id, 1, 1, index), type, ...fields };
+  for (const key of ["points", "pressures", "simulatePressure", "lastCommittedPoint"]) delete element[key];
+  return element;
+}
+const typed = (id: string, words: string, index = "a1") =>
+  shaped(id, "text", { text: words, originalText: words, fontSize: 20, fontFamily: 5, textAlign: "left", verticalAlign: "top", containerId: null, autoResize: true, lineHeight: 1.25 }, index);
 
 async function person(): Promise<HttpUser> {
   const user = await h.asUser();
@@ -154,11 +163,11 @@ test("the element write merges per element, refuses what is unsafe, and only cou
       { ...stroke("bad1"), type: "iframe" },
       { ...stroke("bad2"), link: "javascript:alert(1)" },
       newFreedraw({ id: "big", points: Array.from({ length: 10_001 }, (_, i) => [i, 0] as const) }),
-      { id: "pic", type: "image", version: 1, versionNonce: 1, index: "a5", isDeleted: false, x: 0, y: 0, width: 10, height: 10, fileId: "f".repeat(64), status: "saved", scale: [1, 1], crop: null },
+      typed("words", "Typed text is the page's own, not ink"),
       stroke("s3", 1, 1, "a2"),
     ]);
     assert.deepEqual(fourth.accepted, ["s3"]);
-    assert.deepEqual(fourth.refused.map((row) => [row.id, row.code]), [["bad1", "type"], ["bad2", "link"], ["big", "points"], ["pic", "file"]]);
+    assert.deepEqual(fourth.refused.map((row) => [row.id, row.code]), [["bad1", "type"], ["bad2", "link"], ["big", "points"], ["words", "type"]]);
 
     // A batch that is not a list, has a bad client id, or is too long is refused whole.
     assert.equal((await mira.inject({ method: "POST", url: `${url}/elements`, payload: { clientId: "a", elements: {} } })).statusCode, 400);
@@ -195,22 +204,55 @@ test("a page is only reached through its own target", async () => {
   assert.equal((await mira.inject({ method: "GET", url: `/api/drawings/diagram/${one.targetId}/pages/${one.document.pages[0]!.id}` })).statusCode, 404);
 });
 
-test("z-order is byte order, typed text is searchable, and a full page refuses only new elements", async () => {
+test("a whiteboard takes every allowed type: z-order is byte order, typed text is searchable, pictures need their file", async () => {
   const mira = await person();
-  const { url, document } = await pageInk(mira);
+  const board = await createWhiteboard(h.prisma, { space: mira.id, account: mira.id, title: "Ideas" });
+  const { url, document } = await pageInk(mira, "whiteboard", board.document.id);
   await write(mira, url, [stroke("low", 1, 1, "Zz"), stroke("high", 1, 1, "a0"), stroke("mid", 1, 1, "a0V")]);
-  const text = { ...stroke("t1", 1, 1, "a1"), type: "text", text: "Q3 goals", originalText: "Q3 goals", fontSize: 20, fontFamily: 5, textAlign: "left", verticalAlign: "top", containerId: null, autoResize: true, lineHeight: 1.25 } as Record<string, unknown>;
-  for (const key of ["points", "pressures", "simulatePressure", "lastCommittedPoint"]) delete text[key];
-  await write(mira, url, [text]);
+  const picture = shaped("pic", "image", { fileId: "f".repeat(64), status: "saved", scale: [1, 1], crop: null }, "a5");
+  const box = shaped("box", "rectangle", {}, "a6");
+  const result = await write(mira, url, [typed("t1", "Q3 goals"), picture, box]);
+  assert.deepEqual(result.accepted, ["t1", "box"]);
+  assert.deepEqual(result.refused.map((row) => [row.id, row.code]), [["pic", "file"]]);
   const read = (await mira.inject({ method: "GET", url })).json() as { elements: StoredElement[] };
-  assert.deepEqual(read.elements.map((element) => element.id), ["low", "high", "mid", "t1"]);
-  const pageId = document.pages[0]!.id;
-  assert.equal((await h.prisma.drawingPage.findUniqueOrThrow({ where: { id: pageId } })).searchText, "Q3 goals");
+  assert.deepEqual(read.elements.map((element) => element.id), ["low", "high", "mid", "t1", "box"]);
+  assert.equal((await h.prisma.drawingPage.findUniqueOrThrow({ where: { id: document.pages[0]!.id } })).searchText, "Q3 goals");
+  const anchored = await write(mira, url, [stroke("a1", 1, 1, "a7", { customData: { ensemble: { anchor: { kind: "block", id: "b1" } } } })]);
+  assert.deepEqual(anchored.refused.map((row) => [row.id, row.code]), [["a1", "custom_data"]], "a whiteboard has nothing to anchor to");
+});
 
+test("each target takes only its own anchor kinds, and a full page refuses only new elements", async () => {
+  const mira = await person();
+  const page = await pageInk(mira);
+  const onBlock = stroke("blk", 1, 1, "a0", { customData: { ensemble: { anchor: { kind: "block", id: "b1" }, w: 700 } } });
+  const onWords = stroke("mark", 1, 1, "a1", { customData: { ensemble: { anchor: { kind: "text", block: "b1", quote: "revenue", start: 0, end: 7, lines: 1, w: 60, h: 18 } } } });
+  const onNode = stroke("node", 1, 1, "a2", { customData: { ensemble: { anchor: { kind: "node", id: "n1", w: 100, h: 50 } } } });
+  const pageWrite = await write(mira, page.url, [onBlock, onWords, onNode]);
+  assert.deepEqual(pageWrite.accepted, ["blk", "mark"]);
+  assert.deepEqual(pageWrite.refused.map((row) => [row.id, row.code]), [["node", "custom_data"]]);
+  const diagram = await pageInk(mira, "diagram", (await h.prisma.blockDiagram.create({ data: { userId: mira.id, title: "Flow" } })).id);
+  const diagramWrite = await write(mira, diagram.url, [onBlock, onWords, onNode]);
+  assert.deepEqual(diagramWrite.accepted, ["node"]);
+  const file = await h.prisma.document.create({ data: { userId: mira.id, filename: "a.pdf", mediaType: "application/pdf", byteSize: 1, sha256: "e".repeat(64), format: "pdf", original: Buffer.from("x") } });
+  const fileInk = await ink(mira, "file", file.id, [{ width: 612, height: 792 }]);
+  const fileWrite = await write(mira, `/api/drawings/file/${file.id}/pages/${fileInk.pages[0]!.id}`, [onBlock, stroke("free", 1, 1, "a3")]);
+  assert.deepEqual([fileWrite.accepted, fileWrite.refused.map((row) => row.id)], [["free"], ["blk"]]);
+
+  const pageId = page.document.pages[0]!.id;
   await h.prisma.drawingPage.update({ where: { id: pageId }, data: { elementCount: INK_PAGE_LIMIT } });
-  const full = await write(mira, url, [stroke("new1", 1, 1, "a9"), touch(stroke("low", 1, 1, "Zz")), touch(stroke("mid", 1, 1, "a0V"), { isDeleted: true })]);
-  assert.deepEqual(full.accepted, ["low", "mid"]);
+  const full = await write(mira, page.url, [stroke("new1", 1, 1, "a9"), touch(onBlock), touch(onWords, { isDeleted: true })]);
+  assert.deepEqual(full.accepted, ["blk", "mark"]);
   assert.deepEqual(full.refused.map((row) => [row.id, row.code]), [["new1", "budget"]]);
+});
+
+test("a live edit may not leap far past the stored version; a delete may", async () => {
+  const mira = await person();
+  const { url } = await pageInk(mira);
+  await write(mira, url, [stroke("s1", 5)]);
+  const leap = await write(mira, url, [stroke("s1", 5 + VERSION_JUMP_MAX + 1)]);
+  assert.deepEqual(leap.refused.map((row) => [row.id, row.code]), [["s1", "version"]]);
+  assert.deepEqual((await write(mira, url, [stroke("s1", 5 + VERSION_JUMP_MAX)])).accepted, ["s1"]);
+  assert.deepEqual((await write(mira, url, [toTombstone(stroke("s1", VERSION_MAX + 1))])).accepted, ["s1"]);
 });
 
 test("catch-up returns what changed since a seq, tombstones included, and 410 once they are swept", async () => {

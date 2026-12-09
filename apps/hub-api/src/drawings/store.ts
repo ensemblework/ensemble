@@ -1,5 +1,18 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { INK_PAGE_BUDGET, INK_PAGE_LIMIT, keysBetween, pageText, wins, type PageSettings, type Refusal, type StoredElement } from "@ensemble/drawing";
+import {
+  INK_PAGE_BUDGET,
+  INK_PAGE_LIMIT,
+  VERSION_JUMP_MAX,
+  anchorOf,
+  keysBetween,
+  pageText,
+  wins,
+  type Anchor,
+  type PageSettings,
+  type Refusal,
+  type StoredElement,
+  type TargetKind as InkTargetKind,
+} from "@ensemble/drawing";
 import { hasModule } from "@ensemble/shared-types";
 
 // The drawing store (docs/stylus-drawing-build.md, "Data model and routes"): one document per target that has
@@ -9,8 +22,32 @@ import { hasModule } from "@ensemble/shared-types";
 /** The `:kind` segment of `/api/drawings/:kind/:id`. `task` reaches a task's page by the task's id. */
 export const ROUTE_KINDS = ["page", "task", "project", "meeting", "diagram", "file", "whiteboard"] as const;
 export type RouteKind = (typeof ROUTE_KINDS)[number];
-/** `drawing_documents.target_kind`. `template` holds the ink saved with a page template and has no routes. */
-export type TargetKind = "page" | "project" | "meeting" | "diagram" | "file" | "template" | "whiteboard";
+/** `drawing_documents.target_kind`: `DRAWING_TARGET_KINDS`, plus `template` for the ink saved with a page template (no routes). */
+export type TargetKind = InkTargetKind | "template";
+
+/** Anchor kinds each target's ink may use: words and blocks on pages, nodes on diagrams, none on files and whiteboards. */
+const ANCHOR_KINDS: Readonly<Record<TargetKind, readonly Anchor["kind"][]>> = {
+  page: ["text", "block"],
+  project: ["text", "block"],
+  meeting: ["text", "block"],
+  template: ["text", "block"],
+  diagram: ["node"],
+  file: [],
+  whiteboard: [],
+};
+
+/**
+ * Why an element does not belong on this kind of target, or null. Pages, projects, meetings, diagrams and
+ * files are drawn by the ink layer, which keeps pen and highlighter strokes only; a whiteboard takes every
+ * allowed type. Deletes always go through.
+ */
+export function refusalForTarget(kind: TargetKind, element: StoredElement): Refusal | null {
+  if (element.isDeleted) return null;
+  if (kind !== "whiteboard" && element.type !== "freedraw") return { id: element.id, code: "type", reason: "Only pen and highlighter ink can be saved here." };
+  const anchor = anchorOf(element);
+  if (anchor && !ANCHOR_KINDS[kind].includes(anchor.kind)) return { id: element.id, code: "custom_data", reason: `Ink anchored to a ${anchor.kind} can't be saved on a ${kind}.` };
+  return null;
+}
 
 /** Pages of one file's drawing document: one per source page or slide. */
 export const FILE_PAGES_MAX = 2_000;
@@ -346,11 +383,25 @@ function sizeOf(element: StoredElement): number {
  */
 export async function writeElements(
   db: PrismaClient,
-  input: { space: string; account: string; pageId: string; documentId: string; elements: StoredElement[]; refused: Refusal[]; lastInput?: "pen" | "pointer" },
+  input: {
+    space: string;
+    account: string;
+    pageId: string;
+    documentId: string;
+    targetKind: TargetKind;
+    elements: StoredElement[];
+    refused: Refusal[];
+    lastInput?: "pen" | "pointer";
+  },
 ): Promise<WriteResult> {
   const refused = [...input.refused];
+  const fitting = input.elements.filter((element) => {
+    const refusal = refusalForTarget(input.targetKind, element);
+    if (refusal) refused.push(refusal);
+    return !refusal;
+  });
   const imageIds = [
-    ...new Set(input.elements.flatMap((element) => (element.type === "image" && !element.isDeleted && "fileId" in element && element.fileId ? [element.fileId] : []))),
+    ...new Set(fitting.flatMap((element) => (element.type === "image" && !element.isDeleted && "fileId" in element && element.fileId ? [element.fileId] : []))),
   ];
   const stored = imageIds.length
     ? new Set(
@@ -359,7 +410,7 @@ export async function writeElements(
         ),
       )
     : new Set<string | null>();
-  const candidates = input.elements.filter((element) => {
+  const candidates = fitting.filter((element) => {
     if (element.type !== "image" || element.isDeleted || !("fileId" in element)) return true;
     if (element.fileId && stored.has(element.fileId)) return true;
     refused.push({ id: element.id, code: "file", reason: "This picture is not stored with the drawing yet." });
@@ -392,6 +443,11 @@ export async function writeElements(
         }
         if (!wins(element, stored)) {
           losers.push(element.id);
+          continue;
+        }
+        // A live edit that leaps far past the stored version would leave everyone else unable to change it.
+        if (row && !element.isDeleted && element.version - row.version > VERSION_JUMP_MAX) {
+          refused.push({ id: element.id, code: "version", reason: "This change skips too many versions of the mark." });
           continue;
         }
         const becomesLive = !element.isDeleted && (!row || row.is_deleted);

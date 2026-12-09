@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { newFreedraw, orderElements, toTombstone, touch, validateBatch, wins, type StoredElement } from "@ensemble/drawing";
+import { keysBetween, newFreedraw, orderElements, toTombstone, touch, validateBatch, wins, type StoredElement } from "@ensemble/drawing";
 import { MODULE_DENIED } from "@ensemble/shared-types/modules";
 import { ApiError } from "../api";
 import type { DrawApi, DrawingChangedNotice, DrawingDocument, DrawingPageRead, DrawingTarget, DrawingWrite } from "../api-draw";
@@ -380,7 +380,8 @@ describe("DrawingSync", () => {
     const server = new FakeServer();
     const { sync, clock } = client(server);
     await sync.load();
-    sync.update(Array.from({ length: 2_500 }, (_, i) => stroke(`s${i}`, 1, 5, `a${i}`)));
+    const keys = keysBetween(null, null, 2_500);
+    sync.update(keys.map((key, i) => stroke(`s${i}`, 1, 5, key)));
     await clock.runAll();
     assert.deepEqual(server.writes.map((write) => write.ids.length), [1_000, 1_000, 500]);
     assert.equal(sync.getSnapshot().status, "saved");
