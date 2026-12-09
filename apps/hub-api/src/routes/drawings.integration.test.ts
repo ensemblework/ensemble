@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 import type { InjectOptions } from "fastify";
-import { INK_PAGE_LIMIT, VERSION_JUMP_MAX, VERSION_MAX, newFreedraw, reconcile, toTombstone, touch, type StoredElement } from "@ensemble/drawing";
+import { INK_PAGE_LIMIT, VERSION_JUMP_MAX, newFreedraw, reconcile, toTombstone, touch, type StoredElement } from "@ensemble/drawing";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
 
 const h = await createHttpHarness();
@@ -246,14 +246,18 @@ test("each target takes only its own anchor kinds, and a full page refuses only 
   assert.deepEqual(full.refused.map((row) => [row.id, row.code]), [["new1", "budget"]]);
 });
 
-test("a live edit may not leap far past the stored version; a delete may", async () => {
+test("no change may leap far past the stored version, a delete or a new id included", async () => {
   const mira = await person();
   const { url } = await pageInk(mira);
   await write(mira, url, [stroke("s1", 5)]);
-  const leap = await write(mira, url, [stroke("s1", 5 + VERSION_JUMP_MAX + 1)]);
+  const leap = await write(mira, url, [stroke("s1", 5 + VERSION_JUMP_MAX + 1), toTombstone(stroke("s1", 5 + VERSION_JUMP_MAX + 1))]);
   assert.deepEqual(leap.refused.map((row) => [row.id, row.code]), [["s1", "version"]]);
+  const deleteLeap = await write(mira, url, [toTombstone(stroke("s1", 5 + VERSION_JUMP_MAX + 1))]);
+  assert.deepEqual(deleteLeap.refused.map((row) => [row.id, row.code]), [["s1", "version"]]);
+  const fresh = await write(mira, url, [stroke("new-high", VERSION_JUMP_MAX + 1, 5, "a1"), stroke("new-ok", VERSION_JUMP_MAX, 5, "a2")]);
+  assert.deepEqual([fresh.accepted, fresh.refused.map((row) => row.id)], [["new-ok"], ["new-high"]]);
   assert.deepEqual((await write(mira, url, [stroke("s1", 5 + VERSION_JUMP_MAX)])).accepted, ["s1"]);
-  assert.deepEqual((await write(mira, url, [toTombstone(stroke("s1", VERSION_MAX + 1))])).accepted, ["s1"]);
+  assert.deepEqual((await write(mira, url, [toTombstone(stroke("s1", 5 + VERSION_JUMP_MAX + 1))])).accepted, ["s1"], "a delete one version up always fits");
 });
 
 test("catch-up returns what changed since a seq, tombstones included, and 410 once they are swept", async () => {

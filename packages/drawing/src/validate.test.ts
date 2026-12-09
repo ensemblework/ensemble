@@ -157,8 +157,9 @@ describe("validateElement: customData", () => {
     accepted(freedraw("i", { customData: { ensemble: { anchor: text, at: { x: 1, y: 2 }, role: "highlighter" } } as never }));
     accepted(freedraw("i", { customData: { ensemble: { anchor: { ...text, prefix: undefined, suffix: undefined } } } as never }));
     accepted(freedraw("i", { customData: { ensemble: { anchor: { kind: "block", id: "b" }, w: 720, by: "agent", change: "chg_1" } } }));
-    refused(freedraw("i", { customData: { ensemble: { anchor: { ...text, quote: "x".repeat(2_001) } } } as never }), "custom_data");
-    refused(freedraw("i", { customData: { ensemble: { anchor: { ...text, prefix: "x".repeat(201) } } } as never }), "custom_data");
+    refused(freedraw("i", { customData: { ensemble: { anchor: { ...text, quote: "x".repeat(1_001) } } } as never }), "custom_data");
+    refused(freedraw("i", { customData: { ensemble: { anchor: { ...text, prefix: "x".repeat(65) } } } as never }), "custom_data");
+    refused(freedraw("i", { customData: { ensemble: { anchor: { ...text, suffix: "x".repeat(65) } } } as never }), "custom_data");
     refused(freedraw("i", { customData: { ensemble: { anchor: { ...text, end: 2 } } } as never }), "bounds");
     refused(freedraw("i", { customData: { ensemble: { anchor: { ...text, lines: 0 } } } as never }), "bounds");
     refused(freedraw("i", { customData: { ensemble: { anchor: { ...text, h: 0 } } } as never }), "bounds");
@@ -178,13 +179,13 @@ describe("validateElement: customData", () => {
     refused(freedraw("i", { customData: { ensemble: { at: { x: Number.NaN, y: 0 } } } }), "bounds");
   });
 
-  it("refuses customData over 4 KB", () => {
-    // 1,400 CJK characters fit the quote cap but are about 4.2 KB of UTF-8.
-    const quote = "\u6587".repeat(1_400);
-    const big = { ensemble: { anchor: { kind: "text", block: "b", quote, start: 0, end: 1_400, lines: 3, w: 600, h: 60 } } };
-    const result = validateElement(freedraw("i", { customData: big as never }));
+  it("fits a full CJK text anchor in 4 KB, and refuses customData over it", () => {
+    const cjk = (count: number) => "\u6587".repeat(count);
+    const full = { kind: "text", block: "b", quote: cjk(1_000), prefix: cjk(64), suffix: cjk(64), start: 0, end: 1_000, lines: 9, w: 600, h: 200 };
+    accepted(freedraw("i", { customData: { ensemble: { anchor: full, at: { x: -123_456.789, y: 98_765.4321 }, w: 720, role: "highlighter", by: "agent", change: "c".repeat(100) } } as never }));
+    // A control character is six bytes of JSON, so 1,000 of them pass the character cap and not the byte cap.
+    const result = validateElement(freedraw("i", { customData: { ensemble: { anchor: { ...full, quote: "\u0001".repeat(1_000) } } } as never }));
     assert.ok(!result.ok && result.code === "custom_data" && /4 KB/.test(result.reason), result.ok ? "" : result.reason);
-    accepted(freedraw("i", { customData: { ensemble: { anchor: { ...big.ensemble.anchor, quote: "x".repeat(1_400) } } } as never }));
   });
 });
 
@@ -289,7 +290,8 @@ describe("sanitizeForSave", () => {
   it("still refuses what can never be saved", () => {
     const result = sanitizeForSave({ ...rectangle(), type: "embeddable" });
     assert.equal(result.ok, false);
-    assert.equal(sanitizeForSave({ ...rectangle(), link: "javascript:alert(1)" }).ok, false);
+    assert.equal(sanitizeForSave({ ...rectangle(), points: "not a field" }).ok, true, "unknown fields are dropped");
+    assert.equal(sanitizeForSave({ ...rectangle(), x: Number.NaN }).ok, false);
   });
 });
 
@@ -368,5 +370,39 @@ describe("review fixes", () => {
     const heavy = Array.from({ length: 300 }, (_, i) => text(`t${i}`, { text: "\u6587".repeat(3_000), originalText: "\u6587".repeat(3_000) }));
     assert.ok(jsonBytes(heavy) > BATCH_MAX_BYTES);
     assert.throws(() => validateBatch(heavy), (error: unknown) => error instanceof BatchError && error.code === "too_large");
+  });
+});
+
+describe("re-review fixes", () => {
+  it("gives an older arrow without elbowed a straight arrow's false", () => {
+    const { elbowed: _elbowed, ...legacy } = arrow();
+    refused(legacy, "field");
+    const saved = sanitizeForSave(legacy);
+    assert.ok(saved.ok);
+    if (saved.ok) assert.equal((saved.element as { elbowed: boolean }).elbowed, false);
+    const elbow = sanitizeForSave({ ...arrow(), elbowed: true });
+    assert.ok(elbow.ok && (elbow.element as { elbowed: boolean }).elbowed === true);
+  });
+
+  it("cleans links before saving instead of losing the element; the server stays strict", () => {
+    const marked = { ...rectangle(), link: "\u200ehttps://example.com/a\u202c" };
+    refused(marked, "link");
+    const cleaned = sanitizeForSave(marked);
+    assert.ok(cleaned.ok && (cleaned.element as { link: string }).link === "https://example.com/a");
+    for (const link of ["about:blank", "javascript:alert(1)", "\u061c"]) {
+      const result = sanitizeForSave({ ...rectangle(), link });
+      assert.ok(result.ok && (result.element as { link: null }).link === null, link);
+    }
+    assert.equal(isSafeLink("https://example.com/\u061cx"), false);
+  });
+
+  it("repeats only printable ASCII of the input in a refusal", () => {
+    const badKey = validateElement({ ...rectangle(), ["\u0000x\ud800"]: 1 });
+    assert.ok(!badKey.ok && badKey.reason.startsWith("?x? is not a field"), badKey.ok ? "" : badKey.reason);
+    const badType = validateElement({ ...rectangle(), type: "w\u0000t" });
+    assert.ok(!badType.ok && badType.reason.includes("w?t"));
+    const batch = validateBatch([{ ...rectangle(), id: "bad\u0000id", type: "iframe" }]);
+    assert.deepEqual(batch.refused.map((row) => row.id), [""], "an id that is not well formed is not repeated");
+    for (const row of [badKey, badType]) if (!row.ok) assert.ok(isStorableString(row.reason));
   });
 });

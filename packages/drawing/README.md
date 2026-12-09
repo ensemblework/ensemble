@@ -43,16 +43,18 @@ Anchors ([build decision D1](../../docs/stylus-drawing-build.md#anchors)):
 - Coordinates, sizes and points finite and within `COORD_LIMIT`; `angle` within `ANGLE_LIMIT`; colours are hex, a name, or an `rgb()`/`hsl()` form.
 - At most `POINTS_MAX` (10,000) points per freedraw, line or arrow; `pressures` absent, empty, or one value from 0 to 1 per point.
 - At most `TEXT_MAX` (20,000) characters of `text` and `originalText`.
-- `customData` holds only `ensemble` with the fields above, at most 4 KB; a text anchor's `quote` is at most 2,000 characters and `prefix` / `suffix` 200.
-- `link` is `https:`, `http:`, `mailto:` or a Hub path (`/…`, not `//…`), with no C0 or C1 controls, invisible or bidirectional marks, or surrounding spaces (`isSafeLink`).
+- `customData` holds only `ensemble` with the fields above, at most 4 KB of UTF-8; a text anchor's `quote` is at most 1,000 characters and `prefix` / `suffix` 64 each, so a full anchor of CJK text still fits.
+- `link` is `https:`, `http:`, `mailto:` or a Hub path (`/…`, not `//…`), with no C0 or C1 controls, invisible or bidirectional marks (U+061C included), or surrounding spaces (`isSafeLink`).
 - At most `ELEMENT_MAX_BYTES` of UTF-8 JSON per element (`jsonBytes`), measured after every field is checked.
 - An image's `fileId` is only checked for its characters here; the server accepts it only when the picture is stored with the drawing.
 
+A refusal repeats only printable ASCII of the input (an odd key or type shows as `?`), and its `id` only when the id is well formed, so a refusal can always be stored and shown.
+
 `validateBatch(elements, { bytes })` checks a write: a list of at most `BATCH_MAX_ELEMENTS` (1,000) and `BATCH_MAX_BYTES` (2 MiB of UTF-8, measured here when `bytes` is not given), throwing `BatchError` (`not_array`, `too_many`, `too_large`) for the batch as a whole. Single elements that fail are reported in `refused: [{ id, code, reason }]` and the rest go on; an id that repeats keeps the copy that wins the merge.
 
-`sanitizeForSave(element)` is what a client runs before an element enters the outbox: it keeps only the stored fields and the known `customData.ensemble` fields, then validates. A refusal there means the element can never be saved.
+`sanitizeForSave(element)` is what a client runs before an element enters the outbox: it keeps only the stored fields and the known `customData.ensemble` fields, gives an arrow from an older scene without `elbowed` the value `false`, takes direction marks (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) out of a link and sets a link that is still unsafe (Excalidraw's `about:blank` among them) to `null`, then validates. A refusal there means the element can never be saved. The server does none of this cleaning: it refuses.
 
-Checks that need the store are the server's: the page budget (`INK_PAGE_LIMIT`, twice `INK_PAGE_BUDGET`, live elements; new elements are refused past it, edits and erasing still go through), image `fileId`s, and how far one write may move a stored element's version (`VERSION_JUMP_MAX`).
+Checks that need the store are the server's: the page budget (`INK_PAGE_LIMIT`, twice `INK_PAGE_BUDGET`, live elements; new elements are refused past it, edits and erasing still go through), image `fileId`s, and how far one write may move an element's version past the stored one, deletes included, counting from 0 for an id the page does not have (`VERSION_JUMP_MAX`).
 
 ## Merge and order
 

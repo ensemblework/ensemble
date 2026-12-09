@@ -487,8 +487,9 @@ export async function writeElements(
           losers.push(element.id);
           continue;
         }
-        // A live edit that leaps far past the stored version would leave everyone else unable to change it.
-        if (row && !element.isDeleted && element.version - row.version > VERSION_JUMP_MAX) {
+        // A change that leaps far past the stored version (0 for an id the page does not have) would leave everyone
+        // else unable to change it, or, for a delete, unable to bring it back.
+        if (element.version - (row?.version ?? 0) > VERSION_JUMP_MAX) {
           refused.push({ id: element.id, code: "version", reason: "This change skips too many versions of the mark." });
           continue;
         }
