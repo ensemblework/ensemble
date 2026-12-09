@@ -178,11 +178,24 @@ async function shot(page, name) {
   const [last] = await elements(page, 2);
   assert.ok(last.x < 792 && last.y < 612, "page 3's stroke is in its own landscape points");
 
+  // ⌘Z right after writing is the ink's (a pen stroke never moves focus); a press on a host control hands it back.
+  const live = (index) => page.evaluate((i) => window.__annotate.elements(i).filter((e) => !e.isDeleted).length, index);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Control+z");
+  await page.waitForFunction(() => window.__annotate.elements(2).every((e) => e.isDeleted), null, { timeout: 15_000 });
+  await page.keyboard.press("Control+Shift+z");
+  await page.waitForFunction(() => window.__annotate.elements(2).some((e) => !e.isDeleted), null, { timeout: 15_000 });
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(800);
+  assert.equal(await live(2), 1, "after a press on Zoom in, ⌘Z is not the ink's");
+
   await unchanged(page);
   await noFilesCalls(api);
   assert.deepEqual(errors, [], "no page errors");
   await context.close();
-  console.log("ok  PDF: pen draws on its page, ink stays through zoom and scroll, Annotate lets a mouse draw, page sizes sent");
+  console.log("ok  PDF: pen draws on its page, ink stays through zoom and scroll, Annotate lets a mouse draw, page sizes sent, ⌘Z follows the undo rules");
 }
 
 // ── Picture ────────────────────────────────────────────────────────
