@@ -1,18 +1,38 @@
 # Stylus-first drawing
 
-Status: plan for review. Nothing in this document is built. It says where the feature sits in this repository, what each surface must do, what `@excalidraw/excalidraw` already provides, and what Ensemble has to build around it.
+Status: plan for review. Nothing in this document is built. The build follows [stylus-drawing-build.md](stylus-drawing-build.md), which changes several surfaces below (ink inside pages and the `/diagrams` canvas, a Whiteboard tab, annotation over the existing viewers) and wins where the two differ. It says where the feature sits in this repository, what each surface must do, what `@excalidraw/excalidraw` already provides, and what Ensemble has to build around it.
 
-The client is the Ensemble Hub (`@ensemble/hub-web`, `apps/hub-web`) at [https://app.ensemblework.com](https://app.ensemblework.com). The Ensemble Node website (`https://node.ensemblework.com`, the separate `ensemblework/ensemble-node` repository) is framed in the Hub at `/nodes` by `apps/hub-web/components/nodes/node-frame-host.tsx`. This plan does not add the canvas to that site. There is no `apps/node-web` package and no `@ensemble-node/web` package here.
+The client is the Ensemble Hub (`@ensemble/hub-web`, `apps/hub-web`) at [https://app.ensemblework.com](https://app.ensemblework.com). The Ensemble Node website (`https://node.ensemblework.com`, the separate `ensemblework/ensemble-node` repository) is framed in the Hub at `/nodes` by `apps/hub-web/components/nodes/node-frame-host.tsx`. This plan does not add the canvas to that site. There is no `apps/node-web` package and no `@ensemble-node/web` package here. What Node and the phone app (`ensemblework/ensemble-app`) need is in [Other repositories](#other-repositories-ensemble-node-and-ensemble-app).
+
+### What the review changed
+
+The first draft was checked against `main` of all three repositories and against the current `@excalidraw/excalidraw` release. The surfaces and goals are unchanged. These parts of the system design changed, each for a reason found in the code:
+
+| Change | Why |
+| --- | --- |
+| Pages store one row per Excalidraw element, and saves send only the elements that changed ([Persistence](#persistence-and-data-model)) | hub-api refuses JSON bodies over 4 MiB (`bodyLimit` in `apps/hub-api/src/app.ts`). A dense notes page passes that as one scene. Element rows also make autosave and live collaboration one write path, so a second Hub tab merges instead of raising a conflict copy |
+| Element merge, validation, and the scene helpers move to a shared package, `packages/drawing` (`@ensemble/drawing`) | The server has to merge and validate the same elements the client produces. A helper only in `apps/hub-web/lib/draw.ts` cannot be imported by hub-api |
+| Drawing binaries, thumbnails, and snapshots are not Files rows ([Binaries](#binaries-thumbnails-and-snapshots)) | A hosted account has 20 files and 100 MB in total (`apps/hub-api/src/lib/hosted-limits.ts`). `Document` has no hidden flag, so every thumbnail would fill the Files grid, run text extraction, and count against that allowance |
+| Annotation backgrounds are rendered from the original file when the page opens, not uploaded ([Annotation backgrounds](#4-annotation-backgrounds)) | The original is already stored. A copy per page doubles storage, and it can go stale when the file is edited |
+| Text-ink attachments live in each stroke's `customData`, not in a separate column | `customData` is part of the element, so undo, copy, collaboration, and saves carry it with no second sync |
+| The viewport is per person and stays in the browser. The page row keeps only shared settings | On a shared board, one person's zoom must not move everyone else's |
+| Unsent changes wait in an IndexedDB outbox ([Autosave](#autosave)) | A `keepalive` request is capped at 48 KB (`apps/hub-web/lib/api.ts`), so leaving the page cannot flush a big save. iPad Safari also discards background tabs |
+| Routes are `/draw` and `/draw/[pageId]` only ([Routes](#routes-and-the-desktop-export)) | `lib/app-routes.ts` allows one segment under a route, and the desktop export serves a `_` placeholder only for two-part paths. `/draw/annotate/[fileId]` would 404 |
+| Live collaboration is decided: POST element batches up, a small change notice down on the existing `/api/events` stream, then fetch what changed ([Collaboration](#collaboration)) | There is no WebSocket server in hub-api, the desktop shell patches `fetch` and `EventSource` but not `WebSocket`, and page co-editing already works this way on the single API process |
+| A per-space module, `drawings`, is the flag | `OPTIONAL_MODULES` in `packages/shared-types/src/modules.ts` already hides a module's sidebar links and makes its routes 404 |
+| New sections: [Security](#security), [Search and agents](#search-and-agents), [Other repositories](#other-repositories-ensemble-node-and-ensemble-app), and a "Done when" list on every milestone | Shared boards accept other people's elements. Drawings must be findable and readable by nodes. Node and the phone app need their own steps |
 
 ## Overview and goals
 
-`apps/hub-web` is a Next.js 15 App Router client (React 19, TypeScript, Tailwind 3, TanStack Query 5) in a pnpm workspace (`pnpm@12.6.0`, Node 22). `apps/hub-web/package.json` has `next@^15.5.4`, `react@^19.1.1`, `tailwindcss@^3.4.17`, and `@tanstack/react-query@^5.87.4`. `pnpm dev` serves the web app on port 3000. There is no health route in the web app. `apps/hub-web/next.config.ts` rewrites `/api/:path*` to hub-api (`NEXT_PUBLIC_HUB_API`, production `https://api.ensemblework.com`). The session cookie is the Hub session (`apps/hub-api/src/lib/auth.ts`).
+`apps/hub-web` is a Next.js 15 App Router client (React 19, TypeScript, Tailwind 3, TanStack Query 5) in a pnpm workspace (`pnpm@12.6.0`, Node 22). `apps/hub-web/package.json` has `next@^15.5.4`, `react@^19.1.1`, `tailwindcss@^3.4.17`, and `@tanstack/react-query@^5.87.4`. `pnpm dev` serves the web app on port 3000. The web app has no health route of its own; `next.config.ts` rewrites `/health` to hub-api. On the web build, `apps/hub-web/next.config.ts` rewrites `/api/:path*` to hub-api (`NEXT_PUBLIC_HUB_API`, production `https://api.ensemblework.com`), and ordinary calls go same-origin through it (`apps/hub-web/lib/api.ts`). The live stream does not: the client gets a one-use ticket from `POST /api/events/ticket`, then opens `EventSource` straight to `NEXT_PUBLIC_HUB_API` because Vercel cuts proxied streams at about 120 seconds (`apps/hub-web/lib/events.ts`, `components/live.tsx`). The session cookie is the Hub session (`apps/hub-api/src/lib/auth.ts`, `lib/cookie.ts`): `HttpOnly`, `SameSite=Lax`, `Domain=ensemblework.com` in production.
 
 Persistence, auth, and live events are in this same repository: `apps/hub-api` (`@ensemble/hub-api`, Fastify, Prisma, PostgreSQL, Redis), described in [01 · Stack and environment](01_TECH_STACK_AND_ENVIRONMENT.md) and [02 · Hub](02_MODULE_INTERACTION_HUB_UI.md). There is no `01_IMPLEMENTATION_GUIDE.md` and no `02_TECH_STACK_AND_ENVIRONMENT.md`. Account export and deletion are [07 · Governance](07_MODULE_GOVERNANCE_AUDIT_METRICS.md). Spaces are [28](28_ENSEMBLE_SPACES.md). Sharing and live presence are [29](29_SHARING.md). Files are [32](32_FILES.md).
 
-The desktop app and the CLI run the same API on PGlite with an in-memory Redis stand-in (`apps/hub-api/src/lib/memory-redis.ts`). A drawing schema has to work there as well as on hosted Postgres.
+The desktop app and the CLI run the same API on PGlite with an in-memory Redis stand-in (`apps/hub-api/src/lib/memory-redis.ts`). A drawing schema has to work there as well as on hosted Postgres. The desktop app bundles a static export of hub-web (`ENSEMBLE_DESKTOP_EXPORT=1` gives `output: "export"`, built by `scripts/export-desktop-web.mjs` into `apps/hub-web/out`, shipped as `web/` in `tauri.conf.json`). That build has no Next server, no rewrites, and no middleware. An injected script (`apps/desktop/src-tauri/src/site.rs`) rewrites `fetch`, `EventSource`, and `XMLHttpRequest` to the local API and adds the bearer token. It does not patch `WebSocket`. Any hub-web or API change reaches desktop users only through a desktop release.
 
-Stylus drawing is a new surface on the Hub. The editor is the published React component `@excalidraw/excalidraw` (MIT), added as a dependency of `@ensemble/hub-web`. Ensemble does not fork Excalidraw. One engine serves four surfaces. Each surface passes its own configuration into a fresh instance: `UIOptions`, initial `appState` (including the active tool), hidden tools where the pinned release allows it, and a host toolbar through Excalidraw's render props and children.
+Hosted hub-api is one process on one machine (`infra/deploy/ensemble-api.service`). `sseHub` is an in-process `EventEmitter`, and page co-editing already relies on that (`apps/hub-api/src/pages/collab.ts`: "production runs one API process").
+
+Stylus drawing is a new surface on the Hub. The editor is the published React component `@excalidraw/excalidraw` (MIT), added as a dependency of `@ensemble/hub-web`. The current stable release is 0.18.1, a security fix on top of 0.18.0. Its peer range is `react ^17.0.2 || ^18.2.0 || ^19.0.0`, so the Hub's React 19.1 is accepted. Several things this plan would like exist only in the unreleased `next` snapshots (lasso, a controlled `activeTool` prop, pen stroke variability), and a partial eraser is still an open upstream PR. The `next` snapshots also rename `excalidrawAPI` and replace the export helpers. The plan pins 0.18.1 and keeps every call into the package in one adapter module, so a later upgrade changes one file ([Excalidraw integration](#excalidraw-integration)). Ensemble does not fork Excalidraw. One engine serves four surfaces. Each surface passes its own configuration into a fresh instance: `UIOptions`, initial `appState` (including the active tool), hidden tools where the pinned release allows it, and a host toolbar through Excalidraw's render props and children.
 
 People draw with a stylus first: Apple Pencil, Samsung S Pen, and other tablet pens that the browser exposes as pointer events with `pointerType === "pen"` and a pressure value. A mouse, trackpad, or finger still works. Stylus-only chrome stays hidden until a pen is actually present (see [Typed text and ink](#typed-text-and-ink-on-one-canvas)).
 
@@ -21,8 +41,9 @@ People draw with a stylus first: Apple Pencil, Samsung S Pen, and other tablet p
 - A person can keep a notebook of drawing pages, each page one Excalidraw scene, listed with order, title, and thumbnail.
 - On a page they can type real text and draw ink in the same scene, then circle or underline that text with the pen. Text stays an object. Ink annotates it. Moving the text carries the ink that belongs to it.
 - The same component, configured per surface, also covers hand-drawn diagrams, a freeform collaborative board, and annotation of a PDF, image, or slide deck.
-- Scenes persist in Ensemble's own storage (hub-api plus Files), with autosave and a revision the client can conflict on.
+- Scenes persist in Ensemble's own storage (hub-api, with drawing binaries in drawing storage, not in the person's Files), with autosave that merges element by element, so two tabs and, later, two people never overwrite each other's strokes.
 - The drawing code loads only in the browser, the same way the PDF, Word, and slide viewers already do.
+- Drawings are findable in Hub search, readable by the assistant and by nodes, and openable from Node and the phone app ([Search and agents](#search-and-agents), [Other repositories](#other-repositories-ensemble-node-and-ensemble-app)).
 
 ### Non-goals
 
@@ -32,7 +53,7 @@ People draw with a stylus first: Apple Pencil, Samsung S Pen, and other tablet p
 - A second ink canvas stacked above the Hub page editor, a contenteditable note, or a page body. Typed text and ink share one Excalidraw scene.
 - Replacing Hub pages. A page is a `TaskPage` row (`task_pages`) edited by the TipTap block editor (`apps/hub-web/components/editor/block-editor.tsx`, opened from `apps/hub-web/components/pages/note-page.tsx` at `/pages/[id]`). Those stay block documents. A drawing page is a new record. It is not stored in `TaskPage.content`.
 - Replacing block diagrams. `/diagrams` is the block-diagram DSL (`@ensemble/block-diagrams`, `apps/hub-web/components/diagrams/editor.tsx`, `BlockDiagram` in Prisma). The hand-drawn diagram surface does not mount inside that editor and does not write its `source`.
-- Nodes reading or writing scenes in the first milestones. The Node website is another repository. Exporting a snapshot into a room message or the Hub assistant can follow later.
+- Nodes writing scenes in the first milestones. Reading is in scope from milestone 1 through the same actions the assistant uses ([Search and agents](#search-and-agents)). The canvas does not move into the Node website: Node links into the Hub's `/draw` routes ([Other repositories](#other-repositories-ensemble-node-and-ensemble-app)).
 - Putting scene tables under `/api/node`. That prefix is the Ensemble Node module (`apps/hub-api/src/node/`). Drawing is Hub content, next to pages and diagrams.
 
 ### Where this lives
@@ -41,16 +62,33 @@ None of the draw files exist yet. Paths below follow the folders this app alread
 
 | Piece | Path |
 | --- | --- |
-| Dependency | `apps/hub-web/package.json` (`@excalidraw/excalidraw`) |
-| Client canvas, loaded with `next/dynamic` and `ssr: false` | `apps/hub-web/components/draw/excalidraw-canvas.tsx`. File viewers today use `React.lazy` inside the client module `apps/hub-web/components/files/file-preview.tsx`. That is not enough for Excalidraw: App Router still pre-renders a client module unless the dynamic import opts out of SSR |
-| Surface configs, scene snapshot helpers, pen classification | `apps/hub-web/lib/draw.ts`, tests in `apps/hub-web/lib/draw.test.ts`, added to the existing `pnpm --filter @ensemble/hub-web test` script (`node --import tsx --test`) |
-| Drawing home and editor | `apps/hub-web/app/(hub)/draw/page.tsx`, `apps/hub-web/app/(hub)/draw/[pageId]/page.tsx`, inside the signed-in shell `apps/hub-web/app/(hub)/layout.tsx` |
-| Annotation of a file | `apps/hub-web/app/(hub)/draw/annotate/[fileId]/page.tsx`, opened from `apps/hub-web/components/files/file-screen.tsx` (the `/files/[id]` toolbar) |
-| Workspace menu entry | a new destination in `apps/hub-web/components/shell/sidebar.tsx` (`TABS` and `SHELF_TOOLS`, beside Diagrams, Plots, and Files) and in `apps/hub-web/components/shell/navigation-destinations.ts`. There is no `components/shell.tsx`, and there is no Sessions item. Routines is one of the existing sidebar tabs (`/routines`) |
-| API client | new functions in `apps/hub-web/lib/api.ts` or a sibling such as `lib/api-draw.ts`, next to `filesApi.upload` and `filesApi.original` in `apps/hub-web/lib/api-files.ts`. There is no `lib/hooks.ts`. TanStack Query is called from components, as `apps/hub-web/components/files/use-file.ts` does for files |
-| Scene rows, revisions, file pointers | new `/api/drawings` routes in `apps/hub-api` (this repository). A new route is owner-only until it is classed in `apps/hub-api/src/sharing/policy.ts`. `policy.test.ts` checks that every route in `scripts/route-inventory.json` has a class |
+| Dependency | `apps/hub-web/package.json` (`@excalidraw/excalidraw`, exact version `0.18.1`) |
+| Adapter, the only module that imports the package | `apps/hub-web/components/draw/excalidraw-canvas.tsx` (`"use client"`), loaded with `next/dynamic` and `ssr: false` from a client file. File viewers today use `React.lazy` inside the client module `apps/hub-web/components/files/file-preview.tsx`. That is not enough for Excalidraw: App Router still pre-renders a client module unless the dynamic import opts out of SSR |
+| Pure drawing logic shared by web and API: stored element shape, merge rule, validation, `attachmentForStroke`, surface configs, Format X builders | new workspace package `packages/drawing` (`@ensemble/drawing`), no dependency on `@excalidraw/excalidraw`, added to `transpilePackages` beside `@ensemble/block-diagrams`. Tests in `packages/drawing/src/*.test.ts` |
+| Hub-only helpers (pen detection, the outbox, thumbnail scheduling) | `apps/hub-web/lib/draw/*.ts`, tests listed by hand in the hub-web `test` script. That script names about 300 files explicitly and has no glob |
+| Drawing home and editor | `apps/hub-web/app/(hub)/draw/page.tsx` and `apps/hub-web/app/(hub)/draw/[pageId]/page.tsx` plus `[pageId]/layout.tsx` with the desktop placeholder ([Routes](#routes-and-the-desktop-export)) |
+| Annotation of a file | no route of its own. An Annotate action on `apps/hub-web/components/files/file-screen.tsx` (the `/files/[id]` toolbar) finds or creates the annotation document, then opens `/draw/<pageId>` |
+| Workspace menu entry | a new destination in `apps/hub-web/components/shell/sidebar.tsx` (`TABS` and `SHELF_TOOLS`, beside Diagrams, Plots, and Files) and in `apps/hub-web/components/shell/navigation-destinations.ts`, shown only when the space has the `drawings` module. There is no `components/shell.tsx`, and there is no Sessions item. Routines is one of the existing sidebar tabs (`/routines`) |
+| Flag | a `drawings` entry in `OPTIONAL_MODULES` (`packages/shared-types/src/modules.ts`). A space's module set is fail-closed, so leaving `drawings` out of every template and out of `FULL_MODULE_SET` keeps it off by default. That alone is not a gate: the Features section (`apps/hub-web/components/features/section.tsx`) offers a switch for every optional module except `workspace`, and `setOwnModule` (`apps/hub-api/src/lib/own-modules.ts`) lets any owner turn one on. Until launch, `drawings` is left out of that section and refused by `setOwnModule`, and test spaces get it from an admin script. Launch adds its `FEATURES` copy (`@ensemble/shared-types/features`) and the switch. `moduleForPath` maps `/draw` and `/api/drawings` to it, so the server returns 404 and the sidebar hides the link while it is off (`apps/hub-api/src/app.ts`, `sidebar.tsx`) |
+| API client | `apps/hub-web/lib/api-draw.ts`, beside `apps/hub-web/lib/api-files.ts`. There is no `lib/hooks.ts`. TanStack Query is called from components, as `apps/hub-web/components/files/use-file.ts` does for files. Scene bodies stay out of the query cache |
+| API | `apps/hub-api/src/routes/drawings.ts` and `apps/hub-api/src/drawings/` (store, merge, blobs). A new route is owner-only until it is classed in `apps/hub-api/src/sharing/policy.ts`. Every new route goes in both inventories: `apps/hub-api/scripts/route-inventory.json` (`route:inventory:check`, checked by `policy.test.ts`) and `apps/hub-api/src/test/route-coverage.ts` (`test:inventory:check`) |
+| Assistant and MCP actions | `apps/hub-api/src/assistant/tools/drawings.ts`, registered in `assistant/registry.ts` behind the module, allowlisted for `ensemble_act` in `bridge/actions.ts` ([Search and agents](#search-and-agents)) |
+| Self-hosted fonts | `apps/hub-web/public/excalidraw-assets/fonts/`, copied from `node_modules/@excalidraw/excalidraw/dist/prod/fonts` by a script, with the font licence files ([Excalidraw integration](#excalidraw-integration)) |
 
-The drawing home uses three tabs: Notes, Diagram, Board. A document has one surface for its whole life, so the toolbar does not change underneath a scene. Annotation is opened from a file, with one scene per source page. These tabs are new chrome. They are not the Room / My crew / Board tabs of the Node website, and they are not the Hub's `/diagrams` list.
+The drawing home uses four tabs: Notes, Diagrams, Boards, and Annotations. A document has one surface for its whole life, so the toolbar does not change underneath a scene. Annotations has no New button: an annotation is opened from a file, with one scene per source page, and the tab lists the files that have one. These tabs are new chrome. They are not the Room / My crew / Board tabs of the Node website, and they are not the Hub's `/diagrams` list.
+
+#### Routes and the desktop export
+
+Two routes, both under the `drawings` module:
+
+- `/draw` is the home. The tab is a query parameter (`/draw?tab=notes`, `diagram`, `board`, `annotations`), not a path segment.
+- `/draw/[pageId]` is the editor for every surface, annotation included. The page id finds its document, its surface, and its sibling pages. The page list beside the canvas is that document's pages.
+
+Why only these two:
+
+- `apps/hub-web/lib/app-routes.ts` lists `EXACT` paths and `ONE_SEGMENT` prefixes, and `middleware.ts` answers 404 for anything else. `/draw` goes in `EXACT`, and `/draw/` in `ONE_SEGMENT`. A path like `/draw/annotate/<fileId>` has two segments and would 404.
+- The desktop build is a static export. Every dynamic folder there has a `layout.tsx` whose `generateStaticParams` returns `desktopPlaceholder({ pageId: "_" })` (empty on the web build, `lib/desktop-export.ts`). The page reads the real id with `useDesktopParam` (`lib/desktop-param.ts`) and renders nothing while it is `"_"`, as `app/(hub)/pages/[id]/page.tsx` does. Tauri's asset handler maps `/draw/<id>` to `draw/_/index.html` (`apps/desktop/src-tauri/src/assets.rs`), which works only for two-part paths.
+- Opening the file's annotation through an action instead of a URL means a file can have exactly one annotation document, found by `source_file_id`, and the URL of every drawing has the same shape for Node and the phone app to link to.
 
 Host chrome (page list, titles, save state, the custom tool row) uses the Hub tokens (`docs/BRAND.md`, `apps/hub-web/app/globals.css`, `apps/hub-web/lib/color-themes.ts`) and follows light and dark from `apps/hub-web/app/providers.tsx` (`APPEARANCE_KEY`). There is no `DESIGN.md` and no `components/appearance-provider.tsx`. Excalidraw's `theme` prop tracks that appearance. The canvas itself can keep Excalidraw's own drawing colours in the first version.
 
@@ -71,7 +109,12 @@ Stated here so later milestones do not invent them:
 | `GET /api/node/events` as the Hub stream | Hub live events are `GET /api/events` (`apps/hub-web/lib/events.ts`, `apps/hub-api/src/lib/sse.ts`). `GET /api/node/events` is the Node place stream (`apps/hub-api/src/node/routes.ts`) |
 | `ShareableItem` | Sharing classes and `SHARE_RULES` in `apps/hub-api/src/sharing/policy.ts`. Pages and diagrams are class `shared` |
 | `account_id` on content rows | Prisma `userId`, column `user_id`. On space content that id is the space, not always the signed-in account ([28](28_ENSEMBLE_SPACES.md)) |
-| `RoomPage` and a room Board of Hub pages inside this client | `NodeRoomPage` links a Node room to a Hub `TaskPage`. The room UI itself is the Node website. A drawing is not a `TaskPage`, so that link cannot point at one until a new relation exists |
+| `RoomPage` and a room Board of Hub pages inside this client | `NodeRoomPage` links a Node room to a Hub `TaskPage`. The room UI itself is the Node website. `NodeRoomPage.pageId` is a plain string with no foreign key, but `apps/hub-api/src/node/room-pages.ts` reads it with `taskPage.findFirst`, so it cannot point at a drawing until that code learns a second kind |
+| A WebSocket server | None. hub-api has no `@fastify/websocket` or `ws`. The only upgrade handler (`apps/hub-api/src/browser/public-proxy.ts`) refuses upgrades. The desktop shell does not patch `WebSocket` |
+| A hidden or system flag on `Document` | None. `GET /api/documents` lists every row that is not deleted. Page images are ordinary rows. Hosted accounts have 20 files and 100 MB in total (`apps/hub-api/src/lib/hosted-limits.ts`) |
+| A server-side PNG renderer | None (no sharp, no resvg). Diagrams have server SVG (`GET /api/diagrams/:id/svg`) and a client PNG download (`components/diagrams/export-image.ts`) |
+| A Playwright config | None. `playwright-core` is a dependency, and hand-run scripts live in `apps/hub-web/e2e/*.mjs` (for example `diagram-canvas.mjs`, `mobile-layout.mjs`). They do not run in CI |
+| A CSP on the web app | None. The desktop `tauri.conf.json` declares one with no CDN in `font-src`; whether the custom `ensemble:` protocol enforces it is unconfirmed, so drawing does not depend on a CDN either way |
 | A drawing style profile | `Document.style` and `GET /api/documents/:id/style` are a `FileStyleProfile` for PDF or Word page conversion (fonts and page setup). They are not a profile of how a person draws |
 | Redis as the SSE fan-out | `sseHub` is in-process (`apps/hub-api/src/lib/sse.ts`). Redis is for transient state, rate limits, and some pub/sub (device revocation uses `redis.duplicate()`). Page steps do not cross processes through Redis |
 
@@ -88,7 +131,7 @@ This is not the existing Pages list. `GET /api/pages` and `apps/hub-web/componen
 **Page list**
 
 - The list shows every page of the open notebook: title, order, thumbnail, and a quiet updated time.
-- Reorder by dragging. Order is a fractional index on the server so a move writes one row. Hub pages do not have that index. They nest with `parentId`. Custom boards reorder with a float `TaskPage.boardOrder`. Either a text fraction or a float matches "one row per move". The float is the mechanism already in the schema.
+- Reorder by dragging. Order is a fractional index stored as text (`position`), generated with `generateKeyBetween` from the `fractional-indexing` package, the same scheme Excalidraw 0.18 uses for each element's `index`. A move writes one row and never runs out of room between two neighbours, which a halved float (`TaskPage.boardOrder`) does after enough moves in one place.
 - Create, rename, duplicate, and archive. A new page opens on the pen for a stylus session and on the text tool when no pen has been seen (progressive enhancement, below).
 - Empty notebook: one action, "New page", and a short line of what the page is for. No stylus lecture on a machine that has never sent a pen event.
 - The list is a column on a wide window and a drawer on a phone, so the canvas keeps the width. The Hub sidebar already collapses to a phone sheet (`sidebar-mobile` in `apps/hub-web/components/shell/sidebar.tsx`). The file screen fills its column with `h-full min-h-0` (`apps/hub-web/components/files/file-screen.tsx`). The canvas page uses that same constraint.
@@ -102,6 +145,9 @@ This is not the existing Pages list. `GET /api/pages` and `apps/hub-web/componen
 - Shapes (rectangle, ellipse, diamond, arrow, line) are secondary, in an overflow. They stay available. Notes are still one Excalidraw scene, so a box is allowed.
 - Highlighter is a preset, not a separate engine: freedraw with a wide stroke and low opacity (around 40%). Colour and width still apply.
 - Default tool in a stylus session is freedraw, locked so it stays down between strokes. Default tool before any pen is seen is selection, with text one tap away, so a laptop user can type without hunting past a pen.
+- The eraser removes a whole stroke, the way an object eraser does in Apple Notes. Excalidraw 0.18.1 has no partial (pixel) eraser; upstream PR 10742 adds one. The plan does not build its own.
+- A page has a size budget. Upstream reports iPad stalls from about 1,000 freehand strokes (issue 5788) and lag from about 5,000 elements (issue 7280). Milestone 0 measures the stroke count at which an iPad stops keeping up. Notes pages then carry a soft cap below that number: near it, the page says so and offers "Continue on a new page", the way a paper notebook turns over. Diagrams and boards show the same notice but do not split.
+- iPadOS Scribble turns Pencil handwriting in a focused text field into typed text, and the web has no opt-out. Excalidraw edits text in a `textarea`, so with a text element open, writing with the Pencil may type into it. Milestone 0 records what happens. If it works, it is a feature (handwrite into a text element). If it eats strokes, the host closes the text editor when a pen stroke starts outside it.
 
 **Typed text and ink together**
 
@@ -124,7 +170,7 @@ Stock Excalidraw already stores text and freedraw as siblings, so circling works
 
 **Save and reopen**
 
-- Autosave while they write. Reopen puts the page back at the same viewport (scroll and zoom) and the same elements.
+- Autosave while they write. Reopen shows the same elements. The viewport (scroll and zoom) comes back for the same person in the same browser: it is kept per page in `localStorage`, not in the stored page, so on a shared board one person's zoom never moves anyone else's.
 - Thumbnail updates after the scene settles, not on every point of a stroke.
 
 ### 2. Draw to make hand-drawn diagrams
@@ -165,29 +211,29 @@ A board tab: a freeform whiteboard. Pen, shapes, text, and eraser are all first-
 
 - Mixed tools on one bar: select, pen, text, shapes, arrow, eraser, colour, width. Image insert stays available (`UIOptions.tools.image` left on).
 - One scene per board page, same page list as notes (a board can have more than one page; the first version can be a single page if the list is shared code).
-- A board is either private to the space or attached to a Node room (`NodeRoom.id`). Room members are the people who will later see it live. Membership already exists on `NodeRoomMember`. The board reuses that check. It does not reuse `NodeRoomPage`, which points at a Hub `TaskPage`.
+- A board belongs to a space, like every drawing. A Node room can follow a board, the way a room follows Hub pages today (`NodeRoomPage`, given a `kind` column so it can point at a drawing; see [Other repositories](#other-repositories-ensemble-node-and-ensemble-app)). Who may open and edit the board is the space's sharing rule ([29](29_SHARING.md)), so there is one access path, not a second one through room membership. Whether room members who are not in the space get a grant to a followed board is an owner decision ([Decisions for the owner](#decisions-for-the-owner)).
 - The same text-and-ink rule as notes: typed labels and pen marks share the scene.
 
-**Live collaboration, which is research before it is a milestone**
+**Live collaboration, designed here and built after single-player boards**
 
-Excalidraw's realtime collab is not in the npm package. The public component exposes a boolean `isCollaborating`, an `onPointerUpdate` callback, and (via the imperative API) a way to supply collaborator state. The socket server, room protocol, and Firebase example live upstream of the package and are out of scope to adopt.
+Excalidraw's realtime collab is not in the npm package (its FAQ points to discussion 3879). The public component exposes a boolean `isCollaborating`, an `onPointerUpdate` callback, `reconcileElements`, and `updateScene({ collaborators })`. excalidraw.com's own collab is a socket.io relay (`excalidraw-room`) with encrypted payloads and Firebase for files. That stack is out of scope to adopt.
 
 What already exists, and what it does not do:
 
-- Live presence is `GET`/`POST /api/presence`: an in-memory room per space, one API process, heartbeats from `apps/hub-web/components/sharing/presence-host.tsx` ([29 §5](29_SHARING.md#5-live-presence)). Block diagrams already draw other people's cursors in diagram coordinates (`apps/hub-web/components/diagrams/live-cursors.tsx`). Page carets are ProseMirror positions (`apps/hub-web/components/editor/remote-carets.tsx`). Neither channel carries Excalidraw elements.
-- Page co-editing is ProseMirror steps: `apps/hub-web/components/editor/collab.ts` and `apps/hub-api/src/pages/collab.ts`, fanned out on `GET /api/events` as `page.steps`. A scene is not a ProseMirror document. Do not put ink on that protocol.
-- `GET /api/events` is one-way SSE through the in-process `sseHub`. `GET /api/node/events` is the Node place stream. Ink does not go on either. Collab wants its own channel. Redis is available in hub-api, including the in-memory stand-in on desktop, but it is not the current SSE fan-out. Options are listed under [Open questions](#collaboration).
+- Live presence is `GET`/`POST /api/presence`: an in-memory room per space, one API process, heartbeats from `apps/hub-web/components/sharing/presence-host.tsx` ([29 §5](29_SHARING.md#5-live-presence)). Block diagrams already draw other people's cursors in diagram coordinates (`apps/hub-web/components/sharing/live-cursors.tsx`, mounted by `components/diagrams/canvas.tsx`). Page carets are ProseMirror positions (`apps/hub-web/components/editor/remote-carets.tsx`). Neither channel carries Excalidraw elements.
+- Page co-editing is ProseMirror steps: `GET`/`POST /api/pages/:id/collab` (`apps/hub-api/src/routes/collab.ts`, authority in `pages/collab-core.ts`), fanned out on `GET /api/events` as `page.steps`. A scene is not a ProseMirror document. Ink does not go on that protocol. The transport shape (POST up, SSE down) is the one drawings reuse.
+- `GET /api/events` is one-way SSE through the in-process `sseHub`, reached directly with a ticket and patched for the desktop shell. That is the downstream channel for drawing events too, with their own event types. The design is in [Collaboration](#collaboration).
 
 What the board needs once collab is built:
 
-- Two or more members of a room see the same elements within a short interval (target: a stroke appears for others as it finishes, and presence moves immediately).
-- Cursors: each other person's pointer, with their name and a stable colour. Local pointer updates come from `onPointerUpdate`. Remote pointers are ours to broadcast and to feed back into the editor.
-- Identity is the Ensemble account already on the session cookie. A person who is not a member of the room gets the same refusal the room's messages would give them. In a shared space, visibility stays the boundary in [29](29_SHARING.md): a route is owner-only until `policy.ts` classes it, and a single shared item is narrower still (`SHARE_RULES`).
-- Reconciliation uses Excalidraw's per-element `version` and `versionNonce`. Deleted elements stay in the stored scene as tombstones (`isDeleted`) for as long as a session is live. `serializeAsJSON` in database mode drops deleted elements and omits binary files, so the collab snapshot is a deliberate shape, not that helper's database export.
-- The Hub allows three places per account, so the same person can open a board in two Hub windows. A dropped socket and a second tab are both conflicts to reconcile. The Node one-window lease does not cover this.
-- Offline or a dropped socket: keep the local buffer (the same autosave buffer as notes) and reconcile on reconnect. A conflict the element versions cannot merge becomes a visible copy of the page, not a silent overwrite.
+- Two or more people who can open the board see the same elements within a short interval (target: a stroke appears for others as it finishes, and presence moves immediately).
+- Cursors: each other person's pointer, with their name and a stable colour. Local pointer updates come from `onPointerUpdate`. Remote pointers are ours to broadcast and to feed back through `updateScene({ collaborators })`.
+- Identity is the Ensemble account already on the session cookie (or the bearer key on desktop and the phone). In a shared space, visibility stays the boundary in [29](29_SHARING.md): a route is owner-only until `policy.ts` classes it, and a single shared item is narrower still (`SHARE_RULES`).
+- Reconciliation uses Excalidraw's per-element rule: higher `version` wins, and a tie goes to the lower `versionNonce` (`reconcile.ts` upstream). The server applies the same rule from `@ensemble/drawing`, so autosave and live edits share it. Deleted elements are kept as small tombstones so an older copy cannot bring them back. A client that kept editing an element offline after someone else deleted it holds a higher version and does bring it back; that is Excalidraw's rule, and the plan accepts it. `serializeAsJSON` drops deleted elements in both of its modes, so it is never the save path.
+- The Hub allows three places per account, so the same person can open a board in two Hub windows. That is the same case as two people, handled by the same merge. The Node one-window lease does not cover this.
+- Offline or a dropped stream: unsent elements stay in the outbox ([Autosave](#autosave)) and are sent on reconnect. Per-element merge resolves every overlap, but when it discards more than a handful of the person's own offline edits, the page says how many were replaced by newer edits and offers "Keep mine as a copy". Nothing is overwritten silently.
 
-Single-player boards are useful before any of that exists. The tab should not wait on the socket to let one person draw.
+Single-player boards are useful before any of that exists. The tab does not wait on live collaboration to let one person draw, and because autosave already merges per element, the jump to live is a new event type and cursors, not a new storage model.
 
 ### 4. Draw to annotate
 
@@ -195,12 +241,13 @@ The person opens a PDF, an image, or a slide deck they already have, and draws o
 
 **In scope**
 
-- PDF. `apps/hub-web/components/files/viewers/pdf-viewer.tsx` already rasterises pages with pdf.js onto canvases. `apps/hub-web/components/files/file-preview.tsx` loads it with `React.lazy` (there is no `packages/document-viewers` package and no `next/dynamic` on that viewer). The worker is `apps/hub-web/lib/files/pdf-worker.ts`, loaded from `apps/hub-web/lib/files/pdfjs.ts`. Annotation reuses that render, then places each page as a locked image in its own Excalidraw scene. Locked means Excalidraw `locked: true` on the image element: it cannot be moved, resized, or deleted from the canvas. The host can still change pages.
+- PDF. `apps/hub-web/components/files/viewers/pdf-viewer.tsx` already rasterises pages with pdf.js onto canvases. `apps/hub-web/components/files/file-preview.tsx` loads it with `React.lazy` (there is no `packages/document-viewers` package and no `next/dynamic` on that viewer). The worker is `apps/hub-web/lib/files/pdf-worker.ts`, loaded from `apps/hub-web/lib/files/pdfjs.ts`. Annotation reuses that render, then places each page as a locked image in its own Excalidraw scene. Locked means Excalidraw `locked: true` on the image element: it cannot be moved, resized, or deleted from the canvas. The host can still change pages. The page picture is rendered from the original file each time the page opens and is never uploaded ([Annotation backgrounds](#4-annotation-backgrounds)).
 - Raster images the preview already shows. `viewerFor` in `apps/hub-web/lib/files/formats.ts` sends `kind: "image"` formats from `FILE_FORMATS` (`packages/shared-types/src/files.ts`) to `apps/hub-web/components/files/viewers/image-viewer.tsx` when `preview` is not false. That set is png, jpeg, gif, webp, avif, and bmp, plus svg and ico. Annotation as a locked bitmap is specified for the raster types (png, jpeg, gif, webp, avif, bmp). SVG is not a bitmap, and ico is an icon: this plan does not annotate them. HEIC and TIFF are not previewed (`preview: false`), so they are out.
 - One Excalidraw scene per source page, matching the storage rule. A 20-page PDF is 20 scenes under one annotation document, with the page list as the page scrubber. Page size follows the rendered page, including the viewer's zoom only as a display scale. The stored scene is in page coordinates.
 - Tools: pen, highlighter, eraser, colour, width, text. Shapes in an overflow, as on notes. The same text-and-ink rule applies: a typed callout is a text element, and a circle around it is ink in the same scene, attached when the overlap is unambiguous.
-- The original file is never rewritten. Download still returns the untouched bytes: `filesApi.original` reads `GET /api/documents/:id/original`. The file toolbar's download control is `DownloadButton` in `apps/hub-web/components/files/file-screen.tsx`.
-- Entry point: an Annotate action on the file toolbar in `file-screen.tsx`, for a previewable PDF or a raster image. The action is absent for Word, for slides until the slide research lands, and for any file `viewerFor` sends to the details card.
+- The original file is never rewritten. Download still returns the untouched bytes: `filesApi.original` reads `GET /api/documents/:id/original`. The file toolbar's download control is `DownloadButton`, defined in `apps/hub-web/components/files/viewers/shared.tsx` and rendered by `apps/hub-web/components/files/file-screen.tsx`.
+- Entry point: an Annotate action on the file toolbar in `file-screen.tsx`, for a previewable PDF or a raster image. It calls `POST /api/drawings/annotations { sourceFileId }`, which returns the file's existing annotation document or creates it, and opens `/draw/<pageId>` on the page the viewer was showing. The action is absent for Word, for slides until the slide research lands, and for any file `viewerFor` sends to the details card.
+- When the original changes (a file edit or a new upload over it), its `sha256` no longer matches the one recorded on the annotation document. The ink stays, drawn over the new pages, and the page says "This file changed after these notes were made, so marks may not line up". The annotation has no copy of the old pages to fall back to, so the notice is the whole behaviour. A page that no longer exists in the new file keeps its ink on a blank page.
 
 **Slides**
 
@@ -218,60 +265,76 @@ That conversion is research, called out in [Custom work](#custom-work-beyond-sto
 
 ### Excalidraw integration
 
-Add `@excalidraw/excalidraw` to `apps/hub-web` with pnpm (`pnpm --filter @ensemble/hub-web add @excalidraw/excalidraw`). Pin an exact version after the spike. The spike's exit is: the package's peer dependency accepts React 19 (the app is `react@^19.1.1`), a canvas renders in `next dev` on port 3000, and `next build` succeeds. React 19 support in Excalidraw has moved slowly (upstream issue 9186). If the current release's peer range is React 18 only, stop and report that. Downgrading the Hub's React, and forking Excalidraw to patch it, are both refusals.
+Add `@excalidraw/excalidraw` to `apps/hub-web` with pnpm at the exact version `0.18.1` (`pnpm -F @ensemble/hub-web add -E @excalidraw/excalidraw@0.18.1`). Its peer range already accepts React 19, so that question from the first draft is closed. The spike's exit is: a canvas renders in `next dev` on port 3000, `next build` succeeds for the web build and for the desktop export (`ENSEMBLE_DESKTOP_EXPORT=1`), and the bundle numbers below are recorded. Downgrading the Hub's React, and forking Excalidraw to patch it, are both refusals. Moving to a `next` snapshot is also a refusal for milestone 1: those builds rename `excalidrawAPI` to `onExcalidrawAPI`, replace `exportToBlob` and friends with `exportScene`, and upstream measured them slower on freehand scenes (issue 12437).
+
+Facts about 0.18.1 the build has to respect:
+
+- The package is ESM only (`"type": "module"`, no `require` export). Upstream asks for TypeScript `moduleResolution` of `bundler` or `node16` and, under webpack, `resolve.fullySpecified: false`. The spike checks both against `apps/hub-web/tsconfig.json` and the existing `webpack` hook in `next.config.ts`, and checks whether `transpilePackages` needs the package. Any change stays local to that config and is written down in the spike note.
+- There are open upstream reports of "window is not defined" under Turbopack with Next 15.5 (issues 9907 and 9908). The spike runs with the bundler the Hub already uses for `dev` and `build` and records the result.
+- Fonts load from `window.EXCALIDRAW_ASSET_PATH`, and otherwise from `https://esm.sh/@excalidraw/excalidraw@<version>/dist/prod/`. Ensemble self-hosts them: a script copies `dist/prod/fonts` into `apps/hub-web/public/excalidraw-assets/fonts/`, and the loader sets `window.EXCALIDRAW_ASSET_PATH = "/excalidraw-assets/"` before it imports the adapter. That keeps the desktop app working offline, keeps drawing from calling a third-party CDN, and does not depend on whether the desktop CSP is enforced. The folder is about 13 MB, most of it 209 subset files of the CJK font Xiaolai, which load only when those characters appear. The tarball ships no font licence files. The copy script adds the OFL and MIT texts for each family it copies (Excalifont and Virgil OFL-1.1, Nunito OFL-1.1, Comic Shanns MIT; Cascadia, Liberation, Lilita, and Xiaolai confirmed in the spike). The desktop asset server's `mime_of` (`apps/desktop/src-tauri/src/assets.rs`) knows `woff2` and `woff` but not `ttf` or `otf`; the spike confirms the copied files are `woff2`.
 
 Load path, matching Excalidraw's own Next.js App Router notes:
 
-1. A wrapper module marked `"use client"` imports `Excalidraw`, the CSS (`@excalidraw/excalidraw/index.css`), and any utils (`serializeAsJSON`, `exportToBlob`, and the rest). Utils are not imported from a server module, from `apps/hub-web/components/shell/sidebar.tsx`, or from `apps/hub-web/app/layout.tsx`. Importing them pulls the client bundle into the module graph.
-2. The route imports that wrapper with `next/dynamic` and `{ ssr: false }`, plus a loading state consistent with `file-preview.tsx` (the existing `Spinner` from `apps/hub-web/components/ui.tsx`). `React.lazy`, which the file viewers use, does not opt out of App Router pre-rendering.
-3. The wrapper's parent has a real height. Excalidraw fills its parent; an unsized flex child collapses to nothing.
+1. The adapter module (`components/draw/excalidraw-canvas.tsx`, `"use client"`) imports `Excalidraw`, the CSS (`@excalidraw/excalidraw/index.css`), and the utils (`exportToBlob`, `reconcileElements`, `restoreElements`, `CaptureUpdateAction`). It is the only module that imports the package. Nothing under `components/shell/`, `components/pages/`, `components/editor/`, or `app/layout.tsx` imports it.
+2. A client route file imports the adapter with `next/dynamic` and `{ ssr: false }`, plus a loading state consistent with `file-preview.tsx` (the existing `Spinner` from `apps/hub-web/components/ui.tsx`). Excalidraw's own example calls `dynamic(..., { ssr: false })` from a Server Component; Next 15 refuses that, so the call sits in a `"use client"` file. `React.lazy`, which the file viewers use, does not opt out of App Router pre-rendering.
+3. The adapter's parent has a real height. Excalidraw fills its parent; an unsized flex child collapses to nothing.
 
-`apps/hub-web/next.config.ts` already transpiles workspace packages (`@ensemble/brand`, `@ensemble/shared-types`, `@ensemble/ide-theme`, `@ensemble/block-diagrams`, `@ensemble/skill-library`) and customises `webpack`. The spike checks whether `@excalidraw/excalidraw` needs to be added to `transpilePackages` or needs a webpack alias. Any alias stays local to that config and is written down in the spike notes.
+The adapter is also the upgrade seam. It exposes a small interface of our own (mount with elements and files, apply remote elements, set tool, export a picture, subscribe to change and pointer-up). A later move to 0.19 changes the adapter and its tests, not the surfaces.
 
-The component is uncontrolled after mount. `initialData` (elements, appState, files) applies on mount. Later edits go through `onChange` and the imperative API from the `excalidrawAPI` callback (`updateScene`, `addFiles`, `setActiveTool`). Remounting to push a new `initialData` is reserved for switching pages (`key={pageId}`). Hub pages do not remount the block editor that way. The file preview keeps its viewer mounted across a byte refresh (`file-preview.tsx`). A drawing page switch should remount, because `initialData` does not apply again.
+The component is uncontrolled after mount. `initialData` (elements, appState, files) applies on mount. Later edits go through `onChange`, the `onPointerUp` subscription, and the imperative API from the `excalidrawAPI` callback (`updateScene`, `addFiles`, `setActiveTool`, `getSceneElementsIncludingDeleted`). Remounting to push a new `initialData` is reserved for switching pages (`key={pageId}`), because `initialData` does not apply again.
 
-`onChange` fires for points inside a stroke. The host buffers the latest elements, appState, and files in memory and saves on a debounce. It does not put the scene in the TanStack Query cache and does not write it to `localStorage`. Page collab does keep a per-editor draft in the tab (`apps/hub-web/components/editor/collab.ts`). A scene is larger than those steps and stays in the drawing provider only.
+Every `updateScene` call names its history behaviour with `captureUpdate` (0.18 replaced `commitToHistory`):
 
-Theme follows `apps/hub-web/app/providers.tsx`. `UIOptions.canvasActions` turns off Excalidraw's own load/save/export menu items that would write a `.excalidraw` file to the person's disk as the primary save. Ensemble is the store. Export to PNG, for a thumbnail or a later attachment, stays available through our code (`exportToBlob`), not as a second source of truth.
+- `CaptureUpdateAction.IMMEDIATELY`: a step the person can undo on its own, for example inserting agent-made elements after they confirm.
+- `CaptureUpdateAction.EVENTUALLY` (the default): folded into the next undoable step. Used when the host moves attached ink after the person moved its text, so one undo reverses both.
+- `CaptureUpdateAction.NEVER`: never undoable. Used for loading a page, applying another tab's or person's elements, and resolving file ids into pictures. Remote edits must not land on the local undo stack.
+
+`onChange` fires for points inside a stroke. The host does not copy the whole scene on each call. It keeps a map of element id to `version` and, when the change settles, diffs it against `getSceneElementsIncludingDeleted()` to find the elements that changed ([Autosave](#autosave)). The scene is not put in the TanStack Query cache.
+
+Theme follows `apps/hub-web/app/providers.tsx`. `UIOptions.canvasActions` turns off `loadScene`, `saveToActiveFile`, `export`, `saveAsImage`, `clearCanvas`, and `toggleTheme`, so the person never gets a second save path to a `.excalidraw` file on disk. Ensemble is the store. Pictures for thumbnails, snapshots, and Format X are made by our code (`exportToBlob`).
+
+`aiEnabled={false}` hides Excalidraw's text-to-diagram and magic-frame features, which would call excalidraw.com services. The Mermaid-to-Excalidraw entry stays (0.18.1 always shows it); it converts locally, and renders diagram types it cannot convert as SVG pictures, which are rasterised to PNG before they are stored ([Security](#security)). `validateEmbeddable={false}` refuses every web embed ([Security](#security)). `onLinkOpen` routes element links through the Hub's own link handling. `generateIdForFile` returns the SHA-256 of the bytes, so the same picture inserted twice is stored once.
 
 `window.EXCALIDRAW_EXPORT_SOURCE` is set to `https://app.ensemblework.com` so exported JSON names Ensemble.
 
 ### Per-surface configuration
 
-One wrapper, four config objects, defined as data in `lib/draw.ts` and tested. The wrapper reads the document's surface and passes:
+One adapter, four config objects, defined as data in `@ensemble/drawing` and tested. The adapter reads the document's surface and passes:
 
 | Knob | What it controls | Notes limit |
 | --- | --- | --- |
 | `initialData.appState.activeTool` | Tool selected on mount, and `locked` | Notes + stylus: `{ type: "freedraw", locked: true }`. Notes without a pen: selection. Diagram: selection. Board: selection. Annotate: freedraw when a pen is present |
 | `initialData.appState.currentItemStrokeColor`, `currentItemStrokeWidth`, `currentItemOpacity` | Pen colour, width, highlighter opacity | Highlighter is these fields plus freedraw, applied by the host toolbar |
 | `initialData.appState.penMode` | Stock palm rejection | `true` only after a pen has been seen |
-| `UIOptions.canvasActions` | Menu entries: load scene, save to disk, clear canvas, background colour, theme toggle | Theme toggle off when the host controls `theme`. Load/save off |
-| `UIOptions.tools` | Tools the editor itself hides | The published type currently documents `image` only. The editor source also skips a tool when `UIOptions.tools[name] === false`. The spike records which keys the pinned version honours. Keys it ignores are not relied on |
+| `UIOptions.canvasActions` | Menu entries: `loadScene`, `saveToActiveFile`, `export`, `saveAsImage`, `clearCanvas`, `changeViewBackgroundColor`, `toggleTheme` | All off except background colour on boards. Theme follows the Hub |
+| `UIOptions.tools` | Tools the editor itself hides | 0.18.1 honours only `image`. Off on notes until image insert ships, on for boards and diagrams. Shapes, the web-embed tool, and the laser cannot be hidden this way |
 | `UIOptions.getFormFactor` | Compact (tablet) vs desktop chrome | Use Excalidraw's tablet form on a narrow editor so the stock bar stays usable beside our row |
-| `activeTool` prop | Controlled tool, on releases that include it (upstream work around PR 11665) | Optional. If absent, `setActiveTool` from the imperative API is enough |
-| Children and render props | Host UI | `Footer` or a top slot via `renderTopRightUI` for the writing tools. `MainMenu` only for Ensemble actions (duplicate page, archive). `WelcomeScreen` off |
+| `aiEnabled`, `validateEmbeddable` | AI features and web embeds | `false` on every surface |
+| Children and render props | Host UI | `renderTopRightUI` for the writing tools, `Footer` for save state on a phone. `MainMenu` only for Ensemble actions (duplicate page, archive). `WelcomeScreen` off |
 
-When the pinned `UIOptions.tools` cannot hide rectangle, diamond, and the rest, the host toolbar is the product UI and the stock bar stays. Hiding the stock bar with CSS against Excalidraw's class names is a last resort, written down as fragile, and only used if a surface review says the duplicate bars are confusing. It is not the plan of record, and it is not a reason to fork.
+A controlled `activeTool` prop exists only in `next` snapshots (PR 11665). On 0.18.1, `setActiveTool` from the imperative API sets the tool.
 
-Surface configs are plain data: `{ id, defaultTool, tools, overflowTools, canvasActions, penModeWhenPenSeen }`. Adding a surface is a new object and a route, not a boolean prop on one canvas (`isNotes`, `isDiagram`, and the rest). A notes page composes the notes toolbar, a diagram page composes the diagram toolbar, both inside the same provider of scene state.
+Because 0.18.1 cannot hide rectangle, diamond, and the rest, the stock tool bar stays on every surface and the host row adds what it lacks (the highlighter preset, the short palette, pen-sized targets, the finger-drawing switch). Hiding the stock bar with CSS against Excalidraw's class names is a last resort, written down as fragile, and only used if a surface review says the duplicate bars are confusing. It is not the plan of record, and it is not a reason to fork. The milestone 1 screen review looks at both bars together on an iPad and a phone.
+
+Surface configs are plain data: `{ id, defaultTool, hostTools, overflowTools, canvasActions, imageTool, penModeWhenPenSeen }`. Adding a surface is a new object, not a boolean prop on one canvas (`isNotes`, `isDiagram`, and the rest). A notes page composes the notes toolbar, a diagram page composes the diagram toolbar, both inside the same provider of scene state.
 
 Suggested component split:
 
-- `DrawProvider` holds the page id, the buffer, save status, and the Excalidraw API ref. Children anywhere under it can rename the page or show "Saved".
+- `DrawProvider` holds the page id, the dirty set, the outbox, save status, and the adapter handle. Children anywhere under it can rename the page or show "Saved".
 - `DrawFrame` is the sized canvas plus the host toolbar for that surface.
 - `PageList`, `SaveState`, and `AnnotatePager` sit beside the frame and read the provider.
 
-State management stays in the provider. The Excalidraw wrapper does not know whether the bytes came from Postgres, from PGlite, or from a fixture.
+State management stays in the provider. The adapter does not know whether the elements came from Postgres, from PGlite, or from a fixture.
 
 ### Stylus, pen input, and palm rejection
 
-Excalidraw already listens to pointer events. On the first event with `pointerType === "pen"` it sets `penDetected` and `penMode`, and switches stroke variability to variable so the stroke uses the pen's pressure (`pressures[]` on freedraw elements, `simulatePressure` when the device does not send a useful value). With `penMode` on, a touch pointer does not start a drawing tool. Upstream `handleCanvasPointerDown` returns early when `penMode` is set, the event is `touch`, and the active tool is a drawing tool. Selection, lasso, text, and image still accept touch, so a finger can move a shape or place a caret while the pen is the drawing instrument. A second touch during a short freedraw is discarded as a palm spike.
+Excalidraw already listens to pointer events. In 0.18.1, the first event with `pointerType === "pen"` sets `penDetected` and `penMode`, once; the person can turn `penMode` off. Freedraw stores the pen's pressure per point in `pressures[]`. `simulatePressure` is set when the stroke's first pressure is exactly 0.5 (the value browsers send when they have no real pressure), and the stroke then tapers by speed. Tilt is not used. With `penMode` on, a touch pointer only works with the selection, text, and image tools, so a finger can move a shape or place a caret while the pen is the drawing instrument; touch never starts freedraw or a shape. A maintainer confirms this is the palm rejection (issue 11322). While freedrawing in pen mode, pinch zoom is frozen (PR 11536, open, would change that). Upstream iPad issues to watch: a stylus tap nudging selected items (12757) and drawing latency (11323).
 
 That is the base. The host adds:
 
 - A session flag, `penSeen`, set from a pointer listener on the frame (capture phase) the first time `pointerType === "pen"` arrives. This drives progressive enhancement and is stored on the page when a pen stroke is saved (`lastInput: "pen" | "pointer"`).
 - A short cooldown after the pen lifts (on the order of 300ms, tuned on device). Palm touches often arrive just after the pen leaves the glass, which is a moment stock `penMode` can miss if it has been toggled or if the pen pointer cancelled. During the cooldown, `pointerType === "touch"` does not start freedraw. The spike verifies whether stock `penMode` is enough; the cooldown ships only if a device shows the hole.
-- `touch-action: none` on the frame so the browser does not scroll the page under a stroke. Excalidraw sets this on its own canvas; the host shell must not be the scroll parent of an in-progress stroke. The app already shrinks with the keyboard (`interactiveWidget: "resizes-content"` in `apps/hub-web/app/layout.tsx`). `viewportFit: "cover"` is not set.
+- `touch-action: none` on the frame so the browser does not scroll the page under a stroke, plus `-webkit-touch-callout: none` and `user-select: none` on the frame (not on the text editor) so a long press does not raise the iOS callout or loupe. Excalidraw sets `touch-action: none` on its own canvas; the host shell must not be the scroll parent of an in-progress stroke. The app already shrinks with the keyboard (`interactiveWidget: "resizes-content"` in `apps/hub-web/app/layout.tsx`). `viewportFit: "cover"` is not set.
 - Hover (`pointerType === "pen"` with pressure 0 and no buttons) does not start a stroke. Excalidraw's own pointer-down path is the authority; the host does not synthesize a down from hover.
 - Apple Pencil double-tap and squeeze stay with the OS. Mapping them to eraser is a later enhancement, not a requirement.
 
@@ -281,11 +344,16 @@ Finger drawing is allowed whenever `penMode` is off. The control that turns `pen
 
 | Device | What to check |
 | --- | --- |
-| iPad, Safari, Apple Pencil | `pointerType === "pen"`, pressure varies across a stroke, palm ignored, page does not scroll. The canvas is a Hub route, not inside the Node iframe, so this pass is the Hub page itself. The desktop webview is a separate pass if the Tauri shell captures touch |
-| Android tablet, Chrome, S Pen | Same, plus a note of whether Samsung Internet differs |
+| iPad, Safari, Apple Pencil | `pointerType === "pen"`, pressure varies across a stroke, palm ignored, page does not scroll, no long-press callout or loupe on the canvas. The canvas is a Hub route, not inside the Node iframe, so this pass is the Hub page itself |
+| iPad, stroke budget | Handwrite until panning or inking visibly lags. Record the stroke count, the element count, the saved payload size, and frame time at 500, 1,000, 2,000, and 4,000 strokes. That number sets the notes page cap |
+| iPad, Scribble | Pencil writing with a text element open: does it type, and does it eat the next stroke |
+| Android tablet, Chrome, S Pen | Same as iPad, plus a note of whether Samsung Internet differs. Record the real `pointerType` and `pressure`: if the pen arrives as `touch`, palm rejection is not promised on that browser |
 | Desktop mouse and trackpad | Drawing and text, no stylus chrome |
+| Desktop app (Windows, with a pen if one is at hand) | The same page in the Tauri webview from a `desktop.yml` build: fonts load from the bundle with no network, pen events arrive |
 | Phone, finger only | Page list drawer, tools reachable, no stylus chrome |
 | Pen then finger | Palm rejected; explicit "draw with finger" restores touch drawing |
+
+Hardware passes stay the proof for stylus behaviour. Chromium can also synthesise pen input: the DevTools Protocol's `Input.dispatchMouseEvent` takes `pointerType: "pen"`, `force`, `tiltX`, and `tiltY`, and `playwright-core` reaches it through `context.newCDPSession(page)`. A hand-run script, `apps/hub-web/e2e/draw-pen.mjs`, in the style of `diagram-canvas.mjs`, uses that to check the parts that are ours: stylus chrome hidden before a pen event and shown after one, a pen stroke saved with `lastInput: "pen"`, touch refused for freedraw once `penMode` is on, and attach-on-lift for a circle around a text element. It does not prove Safari behaviour.
 
 iPadOS also rejects palms before events reach the page. The browser fallback still matters for devices and browsers that forward the palm as touch.
 
@@ -297,26 +365,27 @@ Shared by every surface that has both a text tool and a pen. Notes are the stric
 - Ink is a freedraw element (or a highlighter preset of one) in the same `elements` array.
 - Z-order puts a new stroke above the text it crosses, which is Excalidraw's normal "new element on top".
 - Hit testing stays Excalidraw's: the selection tool can pick the text or the stroke. The text tool edits the text even when a stroke sits visually on it. If a stroke makes the text hard to hit, the person selects the text from the attached-ink affordance (select text from its ink, and the reverse).
-- On pointer-up, a pure helper `attachmentForStroke(stroke, textElements)` in `lib/draw.ts` decides. It returns a text id when the stroke's bounds overlap exactly one text element and the overlap is more than a sliver. It returns nothing otherwise. The helper is unit-tested with boxes, including a miss, a single hit, a two-text hit, and a highlighter that only clips a corner.
-- The attachment is stored with the scene (see data model). Applying it on move/resize is custom work. The helper is stock-data in, stock-data out, and is safe to land with the first notes milestone.
+- On pointer-up (the adapter's `onPointerUp` subscription), a pure helper `attachmentForStroke(stroke, textElements)` in `@ensemble/drawing` decides. It returns a text id when the stroke's bounds overlap exactly one text element and the overlap is more than a sliver. It returns nothing otherwise. The helper is unit-tested with boxes, including a miss, a single hit, a two-text hit, and a highlighter that only clips a corner.
+- The attachment is a shared group plus a marker: the stroke and the text get a common entry in `groupIds`, and the stroke carries `customData.ensemble = { attached: true }`. The link itself is the group id, on purpose. Excalidraw gives pasted and duplicated elements new ids and remaps their `groupIds`, but copies `customData` unchanged, so a marker that named a text id would still point at the original after a paste. A flag with no id cannot go stale: the attached text is the one text element that shares the stroke's innermost marked group. `customData` has been part of every element since Excalidraw 0.13, survives `restore` and copy, and is ignored by any other Excalidraw, so the scene still opens anywhere. Because the group and the marker are element fields, the attachment saves, merges, and syncs with the stroke, with no second store. Milestone 0 confirms both survive undo, redo, copy, paste, and duplicate.
+- Deleting the text leaves its ink as ordinary ink: the host clears the marker and the now single-member group. Applying it on move and resize is custom work. The helper is stock data in, stock data out, and is safe to land with the first notes milestone.
 - Progressive enhancement wraps the chrome, not the capability. Without a pen, the person types and can still draw a circle with the mouse. The relationship between the text object and the stroke is the same.
 
 ## Custom work beyond stock Excalidraw
 
 These are the gaps to design explicitly. Everything else in the requirements should stay on the public component API.
 
-**1. Ink that moves with the text it annotates**
+### 1. Ink that moves with the text it annotates
 
 Stock behaviour: text and freedraw are siblings. Circling a sentence works. Dragging the text leaves the circle where it was.
 
 Approach to prototype in milestone 1, in this order:
 
-1. On attach, put the text and the stroke in a shared Excalidraw group (`groupIds`). Grouped elements move together, and undo knows them. Risk: the person can ungroup from Excalidraw's own menu, and a group also scales together, which may be what we want for a circle around a sentence and wrong for a long underline under text that reflows.
-2. If reflow breaks groups, keep a sidecar `{ strokeId, textId }` and, on text move, translate the freedraw points by the text's delta via the imperative API inside one history entry. Resize of the text box reflows glyphs inside Excalidraw; the underline's width has to be updated by us. That is the unknown: how much of the stroke to stretch vs leave as a mark that no longer fits.
+1. On attach, put the text and the stroke in a shared Excalidraw group (`groupIds`) and mark the stroke with `customData.ensemble.attached`. Grouped elements move together, and undo knows them. The marker tells our groups from the person's own, and shows when the person has ungrouped from Excalidraw's menu (marker present, no shared group): the host then clears the marker, so the attachment is detached, not silently restored. Risk: a group also scales together, which may be what we want for a circle around a sentence and wrong for a long underline under text that reflows.
+2. If reflow breaks groups, drop the group and link the pair by an id kept in `customData` on both the stroke and the text. Excalidraw does not remap that id, so the host re-keys link ids among pasted and duplicated elements, and clears a link whose partner is missing. When `onChange` shows the text's `x`/`y` changed, the host translates the attached strokes by the same delta with `updateScene({ captureUpdate: CaptureUpdateAction.EVENTUALLY })`, so the follow-up move folds into the same undo step as the text move. Resize of the text box reflows glyphs inside Excalidraw; the underline's width has to be updated by us. That is the unknown: how much of the stroke to stretch vs leave as a mark that no longer fits.
 
-Unknowns: a stroke that underlines one line of a multi-line text element; editing the text so the words move out from under the ink; collab, where both clients must apply the same attachment. The sidecar is part of the scene document so a reload keeps it. It is not a second store.
+Unknowns: a stroke that underlines one line of a multi-line text element; editing the text so the words move out from under the ink; two people moving the same text at once. Because the marker is on the stroke and the move is ordinary element edits, collaboration needs no extra protocol: each client applies the follow-up locally only for its own drags, and the other side receives the moved elements.
 
-**2. Freehand ink bound inside a shape**
+### 2. Freehand ink bound inside a shape
 
 Stock behaviour does not do this. Options to research before the diagram milestone commits. The spike writes a short note with a screenshot of each viable option.
 
@@ -325,44 +394,64 @@ Stock behaviour does not do this. Options to research before the diagram milesto
 | Frame (`frameId` on children) | Elements dropped in a frame move with the frame. Frames clip to a rectangle | Clip follows the frame rectangle, not a diamond or ellipse. Resizing a frame does not, on current upstream behaviour, scale children. Confirm on the pinned version | Whether freedraw dropped inside a frame survives duplicate, undo, and collab without extra code |
 | Group (`groupIds`) | Move and scale together, including freedraw points | No clip. A stroke can visually leave the shape. Ungroup is one gesture | Scale quality of freedraw (point spacing, pressure) |
 | Misuse text-container binding (`containerId`) | Text already binds this way | The renderer ignores `containerId` for freedraw. This would be depending on an accident | Likely a dead end. Record it so nobody retries it quietly |
-| Sidecar plus a transform on `onChange` | Host records `{ shapeId, strokeIds, clip }`. On move, translate points. On resize, scale points to the shape's new box and refuse points outside the outline | Fights the editor's own mutations if we are not careful. Must be one undo step. Ellipse/diamond clip is a geometry test we write | History coalescing, collab versions, and rotated shapes |
+| Marker plus a transform on `onChange` | Each stroke carries `customData.ensemble = { inShape: "<shapeId>" }`. On move, translate points. On resize, scale points to the shape's new box and refuse points outside the outline. The follow-up uses `captureUpdate: EVENTUALLY`, so it is one undo step with the person's move | Fights the editor's own mutations if we are not careful. Ellipse/diamond clip is a geometry test we write, in `@ensemble/drawing` | Rotated shapes, and two people resizing the same shape |
 | Custom element type or a fork of the renderer | Full clip and hit testing | Requires a fork or a private element the next upgrade will drop. Refused as the plan of record | None |
 
-Recommendation to test, not to assume: frame or group for a rectangular block in the first diagram increment, sidecar transform if the review wants ink to stay inside non-rectangular shapes. A custom element type is the escalation if both of those fail the resize requirement, and it is an explicit decision because it raises the cost of every Excalidraw upgrade.
+Recommendation to test, not to assume: frame or group for a rectangular block in the first diagram increment, the marker transform if the review wants ink to stay inside non-rectangular shapes. A custom element type is the escalation if both of those fail the resize requirement, and it is an explicit decision because it raises the cost of every Excalidraw upgrade.
 
-**3. Highlighter and the notes tool row**
+### 3. Highlighter and the notes tool row
 
 No highlighter tool in the package. The host sets `currentItemOpacity`, `currentItemStrokeWidth`, and `setActiveTool({ type: "freedraw", locked: true })`. The row is host React, using the buttons in `apps/hub-web/components/ui.tsx` where they fit, with pen-sized targets. Colour is a short palette defined with the drawing module (black, a highlighter yellow, and a few ink colours). There is no Node colour list in a `DESIGN.md` to copy. Full Excalidraw colour picker can live behind the palette. Hub theme tokens (`docs/BRAND.md`) style the chrome, not the ink.
 
-**4. Annotation backgrounds**
+### 4. Annotation backgrounds
 
-Render a PDF page (or an image) to a bitmap, cap pixels the way `pdf-viewer.tsx` already does (`MAX_PIXELS = 16_000_000`), encode a PNG, register it as an Excalidraw binary file, and insert a locked image element the size of the page. The scene's viewport is the only camera, so ink and the page zoom together. Do not stack a second Excalidraw camera on top of the pdf.js canvas; two live canvases of a large page are the memory risk on iPad.
+The page picture is derived, not stored. The original file is already in Files, so a second copy of every page would double storage, count against a hosted account's allowance, and go stale when the file is edited.
 
-The pdf.js worker (`apps/hub-web/lib/files/pdf-worker.ts`) and Excalidraw's canvas have to coexist. The spike measures memory on a 50-page text PDF and on a scan-heavy PDF.
+- When the annotation document is created, the server records `source_sha256` and the page count, and the client records each page's size in PDF points (or the image's pixel size) on its `drawing_pages` row. The stored scene is in those page coordinates.
+- The server writes each page's background element when it creates the annotation (`POST /api/drawings/annotations`), with the fixed element id `background` on every page: an image element, `locked: true`, lowest z-order, the size of the page, `customData.ensemble.role = "background"`, and a deterministic `fileId` of the form `src:<sourceFileId>:<sha256 prefix>:<pageIndex>`. Two tabs opening a new annotation therefore cannot make two backgrounds. The element is a few hundred bytes. Its pixels are not.
+- On open, the client sees a `src:` file id, renders that page from the original with the existing pdf.js path (`apps/hub-web/lib/files/pdfjs.ts`, worker `pdf-worker.ts`) or decodes the image, caps pixels the way `pdf-viewer.tsx` already does (`MAX_PIXELS = 16_000_000`), and hands the picture to Excalidraw with `addFiles`. Nothing is uploaded. Neighbouring pages render ahead on idle, one at a time.
+- The scene's viewport is the only camera, so ink and the page zoom together. Do not stack a second Excalidraw camera on top of the pdf.js canvas; two live canvases of a large page are the memory risk on iPad. Pages that scroll out of reach are dropped from the file map so a 50-page PDF never holds 50 bitmaps.
+- Clients cannot change a background, but Excalidraw may still bump its version on its own: re-indexing in `updateScene`, the canvas menu's "Unlock all", or an image that failed to load. The server answers any such write by superseding it with its own copy at a version above the client's, so the client's merge takes the server copy back and the page never gets stuck on a refused element. The host also re-locks the background and keeps it first in z-order, so "Send to back" cannot hide ink under the page.
 
-**5. Slides to pictures**
+The pdf.js worker and Excalidraw's canvas have to coexist. The spike measures memory on a 50-page text PDF and on a scan-heavy PDF, opening pages in order and jumping around.
+
+### 5. Slides to pictures
 
 Research item. `pptx-viewer.tsx` is a DOM reconstruction, so a screenshot of that DOM (foreignObject or a library that walks it) will miss fonts Ensemble does not load. A conversion to PDF, done where Ensemble already converts documents, produces pages the PDF path understands. Owner of that conversion is hub-api or the existing viewer pipeline (`apps/hub-web/lib/files/pptx.ts` on the client, `apps/hub-api/src/lib/office/pptx.ts` on the server), decided in the research note. Until it exists, the Annotate action does not appear on `.pptx`.
 
-**6. Presence and scene sync**
+### 6. Presence and scene sync
 
-Covered under collaboration. None of the element sync is imported from the npm package. `isCollaborating={true}` only changes Excalidraw's UI chrome. `/api/presence` can show that someone is on the board. It does not merge elements.
+Designed under [Collaboration](#collaboration). None of the element sync is imported from the npm package. `isCollaborating={true}` only changes Excalidraw's UI chrome. `/api/presence` can show that someone is on the board. It does not merge elements.
 
-**7. Thumbnails**
+### 7. Thumbnails
 
-`exportToBlob` at a small max width, from the client, after save settles, scheduled on idle. Upload the PNG through Files (`filesApi.upload`, `POST /api/documents`) and store the file id on the page row. The Files grid already shrinks a picture in the browser for its own cards (`smallPicture` in `apps/hub-web/components/files/use-file.ts`) and does not store a thumbnail id. A drawing thumbnail is a real Files row. A missing thumbnail shows a neutral page mark. Failure to thumbnail does not fail the scene save.
+`exportToBlob` (`mimeType: "image/webp"`, `maxWidthOrHeight` 480) from the client, after a save settles, scheduled on idle, at most once every 30 seconds per page. The result goes to `PUT /api/drawings/pages/:pageId/thumbnail` and is stored as drawing storage ([Binaries](#binaries-thumbnails-and-snapshots)), not as a Files row. The Files grid shrinks a picture in the browser for its own cards (`smallPicture` in `apps/hub-web/components/files/use-file.ts`) and does not store a thumbnail id, so there is nothing there to reuse. A missing thumbnail shows a neutral page mark. Failure to thumbnail does not fail the scene save. A thumbnail records the page `seq` it was made from, so a list can tell a stale one, and the next person to open the page refreshes it.
 
-Page images have a tighter cap than ordinary files: over 2 MiB as a `data:` URL, or more than 16,384 pixels a side or 40 megapixels, is refused ([32](32_FILES.md)). A thumbnail should stay well under that. A full annotation background is an ordinary file upload, not a page-image upload, so it follows the one-file limit (25 MB on the hosted plan, 100 MB otherwise) and the 413 "Files can be up to … MB" response from `apps/hub-api/src/routes/files.ts`.
+The same pass can make the reading-size snapshot that agents use ([Search and agents](#search-and-agents)), at a larger size and only when `snapshot_wanted_at` on the page is newer than its last snapshot.
 
 ## Persistence and data model
 
-Ensemble stores the scenes. The Hub is the editor. The API lives in this repository's hub-api, next to pages (`/api/pages`) and diagrams (`/api/diagrams`), not under `/api/node`.
+Ensemble stores the drawings. The Hub is the editor. The API lives in this repository's hub-api, next to pages (`/api/pages`) and diagrams (`/api/diagrams`), not under `/api/node`.
 
-Every owned row has `userId` (`user_id`) with `onDelete: Cascade` to `User`, the same as `TaskPage` and `BlockDiagram`. `exportAccountData` in `apps/hub-api/src/lib/account-data.ts` exports every Prisma model with a `userId` scalar, and child rows that join to one. A table keyed only by some other account column would be missed. On space content, `user_id` is the space. The signed-in person is recorded separately, the way `TaskPage.editorAccountId` records who last edited a page.
+Every drawing table, child tables included, has `userId` (`user_id`) with a Prisma relation to `User` and `onDelete: Cascade`, the way `BlockDiagram` does it. (`TaskPage` is the odd one: it has no Prisma relation, and its cascade is a database-only foreign key, `task_pages_account_lifetime_fkey`, added by the migration `20261006010000_account_data_lifetime`.) `exportAccountData` in `apps/hub-api/src/lib/account-data.ts` exports every model with a `userId` scalar, and `deleteAccountData` deletes every `userId` table by name, so a child row that relied on a join would be missed by one of them. On space content, `user_id` is the space. The signed-in person is recorded separately, the way `TaskPage.editorAccountId` records who last edited a page.
 
-Drawing pages are not Hub pages. Hub pages stay the block documents the editor already saves. A later question, left open, is whether a drawing can be linked from a Node room the way `NodeRoomPage` links a `TaskPage`. That table cannot point at a drawing today.
+Drawing pages are not Hub pages. Hub pages stay the block documents the editor already saves.
 
-Names below are proposals for a new Prisma migration under `apps/hub-api/prisma/migrations`. There is no drawing model in `schema.prisma` now.
+Names below are proposals for a new Prisma migration under `apps/hub-api/prisma/migrations`. There is no drawing model in `schema.prisma` now. Every statement has to run on PGlite as well as on hosted Postgres.
+
+### Why one row per element
+
+The first draft stored each page as one `scene` JSON value, saved whole with a page revision and a 409 on mismatch. Three facts in the code argue against that:
+
+- hub-api refuses request bodies over 4 MiB (`bodyLimit` in `apps/hub-api/src/app.ts`; only uploads, collab steps, plots, and a few others override it). A handwritten page of a few thousand freehand strokes, each with dozens to hundreds of points and pressures, reaches that as one JSON value. Every autosave would resend all of it.
+- A `keepalive` request is capped at 48 KB in `apps/hub-web/lib/api.ts` (the platform limit is 64 KiB), so the save on `pagehide` that the first draft relied on cannot carry a whole page.
+- The same person can have the page open in two Hub places, and the board surface later adds other people. A page-level 409 turns each of those into a conflict copy, and live collaboration would then need a second, element-level write path anyway.
+
+Excalidraw already gives every element an `id`, a `version` that rises on each change, a random `versionNonce`, and since 0.18 a fractional z-order `index`. Storing those as rows lets the server keep the newest copy of each element with one conditional upsert. A save sends only the elements that changed. A second tab, an offline outbox, and a collaborator all go through the same write.
+
+The cost is that opening a page reads one row per element. Milestone 0 measures that next to the stroke budget. If a dense page loads too slowly, the page row gains a cached copy of its live elements at a known `seq`, refreshed on idle, and a load becomes that copy plus the rows written since. That is an optimisation to add on evidence, not part of milestone 1.
+
+### Tables
 
 **drawing_documents**
 
@@ -370,12 +459,14 @@ Names below are proposals for a new Prisma migration under `apps/hub-api/prisma/
 | --- | --- |
 | `id` | Public id |
 | `user_id` | Space that owns the document. Matches `TaskPage.userId` |
-| `room_id` | Null for a private notebook or diagram. Set when a board (or a shared notebook) belongs to a `NodeRoom` |
 | `surface` | `notes`, `diagram`, `board`, or `annotation` |
 | `title` | Notebook / diagram / board / "Notes on <filename>" |
-| `source_file_id` | For `annotation`, the Files id (`Document.id`) that was marked up. Null otherwise |
+| `source_file_id` | For `annotation`, the Files id (`Document.id`) that was marked up. Null otherwise. Unique per space for annotations, so a file has one annotation document |
+| `source_sha256` | For `annotation`, the original's hash when the document was made, to notice a changed file |
+| `created_by`, `updated_by` | Account ids, when the space is shared |
 | `created_at`, `updated_at`, `archived_at` | List and archive |
-| `updated_by` | Account id of the person who last wrote, when the space is shared |
+
+There is no `room_id`. A room follows a drawing through `NodeRoomPage` ([Other repositories](#other-repositories-ensemble-node-and-ensemble-app)).
 
 **drawing_pages**
 
@@ -383,35 +474,96 @@ Names below are proposals for a new Prisma migration under `apps/hub-api/prisma/
 | --- | --- |
 | `id` | Page id, used in `/draw/[pageId]` |
 | `document_id` | Parent |
-| `user_id` | Same space as the document, so export and deletion see the row even before the parent join |
-| `position` | Order. A float, in the spirit of `TaskPage.boardOrder`, or a fractional index stored as text. Reorder updates one row |
+| `user_id` | Same space as the document |
+| `position` | Fractional index as text. Reorder updates one row |
 | `title` | Default "Page 1", "Page 2", or the source page number for annotation |
-| `scene` | JSON document, below. Prisma `Json` |
-| `attachments` | JSON array of `{ strokeId, targetId, targetKind: "text" \| "shape" }`. Kept beside `scene` so a future Excalidraw import of raw scene JSON does not have to understand it, and so we can load a scene even if we ignore attachments |
-| `revision` | Integer, starts at 1, increments on each successful save. Same idea as `TaskPage.revision` and `BlockDiagram.version` |
-| `thumbnail_file_id` | Files id of the small PNG. Null until the first thumbnail. `Document` has no thumbnail column to reuse |
+| `seq` | Big integer, starts at 0, rises by one for each accepted element batch. The page's change counter |
+| `settings` | JSON: `viewBackgroundColor`, `gridSize`. Shared by everyone who opens the page. The viewport is not here |
+| `source_page_index`, `page_width`, `page_height` | Annotation only: which source page, and its size in page coordinates |
+| `element_count`, `approx_bytes` | Kept on each write, for the page budget and the list |
+| `search_text` | Title plus the typed text elements in reading order, for Hub search |
 | `last_input` | `pen` or `pointer`, for progressive enhancement on reopen |
-| `updated_at`, `updated_by` | Conflict copy and presence |
+| `thumbnail_seq`, `snapshot_seq` | The `seq` the stored thumbnail and snapshot were made from |
+| `snapshot_wanted_at` | Set when an agent asks for a page whose snapshot is stale. The next Hub client on the page makes one on idle |
+| `swept_through_seq` | Tombstones written at or before this `seq` have been removed. A catch-up from an older `seq` gets 410 and reloads the page |
+| `created_at`, `updated_at`, `updated_by`, `archived_at` | List, presence, archive |
 
-**drawing_files**
+**drawing_elements**
 
 | Column | Purpose |
 | --- | --- |
-| `page_id` | Page that references the file |
-| `file_id` | Excalidraw file id (the key in `BinaryFiles`) |
-| `document_id` | Files id (`Document.id` from `POST /api/documents`) |
-| `mime` | From the binary file |
-| `created_at` | |
+| `page_id`, `element_id` | Primary key together |
+| `user_id` | Same space as the page |
+| `version`, `version_nonce` | Copied from the element, used by the merge |
+| `z_index` | Excalidraw's fractional `index`. A page loads in `(z_index, element_id)` order |
+| `is_deleted` | Tombstone. A deleted element keeps only `id`, `type`, `version`, `versionNonce`, `index`, and `isDeleted` in `data`; its points are dropped |
+| `data` | The element as Excalidraw produced it, JSON. Includes `customData.ensemble` (attachments, background role) |
+| `seq` | The page `seq` of the batch that last wrote this row. Indexed with `page_id` for "changes since" |
+| `updated_by`, `updated_at` | Who last changed it |
 
-`drawing_files` has no `user_id` of its own if it joins to `drawing_pages`. `exportAccountData` still picks up a child row that joins to a `userId` parent. Give it `user_id` as well if that join is ever optional.
+**drawing_blobs**
 
-One scene per page. A notebook is an ordered list of pages. Annotation of a 12-page PDF is one document and 12 pages, each scene holding one locked background image plus the ink and text on that page.
+| Column | Purpose |
+| --- | --- |
+| `id` | Row id |
+| `user_id` | Same space as the document |
+| `document_id` | Parent document |
+| `page_id` | Set for `thumbnail` and `snapshot`. Null for `image`, which any page of the document may reference |
+| `role` | `image`, `thumbnail`, or `snapshot` |
+| `file_id` | For `image`, Excalidraw's file id, which `generateIdForFile` makes the SHA-256 of the bytes. Unique per document |
+| `mime`, `size`, `sha256` | Checked on upload |
+| `bytes` or `blob_key` | Bytes in Postgres (desktop, CLI, local) or in Azure Blob under the `drawings/` prefix when `ENSEMBLE_FILE_STORAGE=azure-blob`, through `apps/hub-api/src/lib/blob-store.ts`, mirroring `apps/hub-api/src/files/originals.ts`. The hourly sweep (`jobs/blob-sweep.ts`) learns the prefix |
+| `created_at`, `created_by` | |
 
-Hub page history (`PageRevision`, coalesced within five minutes, at most 30, in `apps/hub-api/src/pages/history.ts`) stores block-editor JSON. Diagram history (`BlockDiagramRevision`) stores one DSL snapshot per version. Neither table stores an Excalidraw scene. Drawing history, when it exists, is its own table.
+Both fractional keys, `drawing_pages.position` and `drawing_elements.z_index`, are compared byte by byte, as Excalidraw compares them. The database's default collation (`en_US.utf8`) sorts them differently (it puts `a0` before `Zz`), and a page loaded in the wrong order makes Excalidraw repair its indices and bump versions on every open. The migration SQL declares both columns `COLLATE "C"`, and every `ORDER BY` on them names it as well. PGlite accepts the same SQL.
 
-### Scene JSON
+One page holds one scene. A notebook is an ordered list of pages. Annotation of a 12-page PDF is one document and 12 pages, each holding one locked background element plus the ink and text on that page.
 
-Stored shape:
+Hub page history (`PageRevision`, coalesced within five minutes, at most 30, in `apps/hub-api/src/pages/history.ts`) stores block-editor JSON. Diagram history (`BlockDiagramRevision`) stores one DSL snapshot per version. Neither table stores drawing elements. Drawing history, when it exists, is its own table.
+
+### The element write
+
+`POST /api/drawings/pages/:pageId/elements` with `{ clientId, elements, lastInput? }`. `elements` are whole elements, not diffs, so a repeated request is harmless.
+
+1. Ids are de-duplicated within the batch (the highest version is kept), because `ON CONFLICT` cannot touch one row twice in a statement. Every element goes through `validateElement` from `@ensemble/drawing` ([Security](#security)) on its own. A refused element is answered in `refused: [{ id, reason }]`, and the rest of the batch goes on. A well-formed edit or delete of an element already on the page is always accepted; the page budget refuses only new elements, so a person over it can still erase their way back.
+2. In one transaction, the page row is locked (`SELECT … FOR UPDATE`, as `apps/hub-api/src/pages/store.ts` does), and each element is upserted with `INSERT … ON CONFLICT (page_id, element_id) DO UPDATE … WHERE` the incoming copy wins: a higher `version`, or the same `version` and a lower `version_nonce`. That is Excalidraw's own rule (`reconcile.ts` upstream). The statement goes through `$queryRaw` with `RETURNING element_id`, so the server knows which rows it wrote; `$executeRaw` returns only a count. The codebase already uses `ON CONFLICT` (`apps/hub-api/src/included/budget.ts`) and has many raw statements. If at least one row was written, `seq` rises by one and those rows carry it. A batch where everything lost or was refused leaves `seq` alone and sends no notice, so watchers never see a gap that is not there.
+3. The response is `{ seq, accepted, superseded, refused }`, where `superseded` holds the server's copy of each element that lost. The client applies those with `captureUpdate: NEVER`, removes refused elements from the canvas with a note saying why, and drops all three kinds from the outbox.
+4. After commit, a `drawing.changed` notice (`{ documentId, pageId, seq, clientId }`) goes out on `/api/events` ([Collaboration](#collaboration)). It carries no elements; clients with the page open fetch what changed. `search_text`, `element_count`, `approx_bytes`, and `last_input` are updated in the same transaction when they change.
+
+A batch is at most 1,000 elements and 2 MiB, half the global body limit; the client splits larger sets. Correctness does not depend on one API process: the conditional upsert is the arbiter. Only the event fan-out is in-process, as it already is for page steps.
+
+Reads:
+
+- `GET /api/drawings/pages/:pageId` returns the page row, its live elements, the `seq` they reflect, and the list of image file ids with their mime types.
+- `GET /api/drawings/pages/:pageId/elements?since=<seq>` returns every row written after `seq`, tombstones included. A client that sees a gap in event `seq` numbers, or comes back from offline, catches up with it.
+
+Tombstones stay as small rows so an older copy of a deleted element cannot bring it back. A sweep removes tombstones older than the outbox's maximum age ([Autosave](#autosave)) and moves `swept_through_seq` forward; a catch-up from before that gets 410, and the client reloads the page. Remote tombstones go through `restoreElements` before they reach Excalidraw, and `validateElement` accepts the tombstone shape (`id`, `type`, `version`, `versionNonce`, `index`, `isDeleted`) as well as full elements.
+
+### Binaries, thumbnails, and snapshots
+
+Drawing binaries are not Files rows:
+
+- A hosted account has 20 files and 100 MB in total across its spaces (`apps/hub-api/src/lib/hosted-limits.ts`). A notebook's thumbnails alone would use that up.
+- `Document` has no hidden flag. Every row shows in the Files grid and in search, and gets text extraction and a summary unless `summarize: false`.
+- Room messages and the phone app already show Files rows to people. A thumbnail is not something a person filed.
+
+So drawing bytes live in `drawing_blobs`, with the same storage backends as Files originals:
+
+- Images a person inserts: `PUT /api/drawings/:documentId/files/:fileId`, JSON with base64 like `filesApi.upload`, with a route `bodyLimit` from the same `uploadLimit()` the Files routes use. The server checks the SHA-256 against `fileId`, sniffs the type, and accepts png, jpeg, gif, and webp only. SVG is refused ([Security](#security)). `GET /api/drawings/:documentId/files/:fileId` serves them with access checked through the drawing, and `Cache-Control: private, immutable` because the id is the content hash.
+- Thumbnails: `PUT /api/drawings/pages/:pageId/thumbnail`, WebP, at most 256 KB, one per page, replaced in place.
+- Snapshots: the reading-size picture agents use, same rules as thumbnails, at most 2 MB, made only on demand.
+
+A scene that references a missing image shows Excalidraw's broken-image placeholder for that element and still shows the ink. On load, the client fetches the images the page references and passes them in `initialData.files`, or with `addFiles` after the first paint when there are many.
+
+How drawing storage counts on the hosted plan (inside the Files allowance, or a separate drawing allowance in `hosted-limits.ts`) is an owner decision ([Decisions for the owner](#decisions-for-the-owner)). Either way it has a cap, and the 413 reads like the Files one ("Drawings can hold up to … MB of pictures").
+
+### What is stored, and what is not
+
+Stored: each element as the editor produced it, including `version`, `versionNonce`, `index`, freedraw `points`, `pressures`, and `simulatePressure`, and `customData.ensemble`. Page settings: background colour and grid.
+
+Not stored: the viewport (it is per person, in `localStorage` under the page id), selection, the open menu, the active tool, collaborators, and the in-progress `newElement`. Tool choices (colour, width) are a per-person preference in the browser; losing them is acceptable.
+
+A whole-page Excalidraw file is assembled only when one is needed (a later "Download as .excalidraw", the Format X transform path), by `toExcalidrawFile(page, elements, files)` in `@ensemble/drawing`:
 
 ```json
 {
@@ -419,121 +571,221 @@ Stored shape:
   "version": 2,
   "source": "https://app.ensemblework.com",
   "elements": [],
-  "appState": {
-    "viewBackgroundColor": "#ffffff",
-    "scrollX": 0,
-    "scrollY": 0,
-    "zoom": { "value": 1 },
-    "gridSize": null
-  }
+  "appState": { "viewBackgroundColor": "#ffffff", "gridSize": null },
+  "files": {}
 }
 ```
 
-`elements` are Excalidraw elements as the editor produces them, including `version`, `versionNonce`, and freedraw `points` / `pressures`. While a board is single-player, deleted elements may be stripped on save. While a board is collaborative, `isDeleted` tombstones stay until the session compacts them.
-
-`appState` keeps the viewport and the background so reopen feels like the same page. It omits selection, the open menu, collaborators, the cursor, and the in-progress `newElement`. Tool choices (colour, width) may be stored so the pen comes back as the person left it; they are preferences, and losing them is acceptable.
-
-Binary files are not inside this JSON. Image elements reference a `fileId`. The bytes live in Files, one object per file id, pointed at by `drawing_files`. On load, the client resolves those ids to the `dataURL` values Excalidraw wants and passes them in `initialData.files` (or `addFiles` if the scene must paint first). A scene that references a missing file shows Excalidraw's broken-image placeholder for that element and still shows the ink.
-
-Why split them: `filesApi.upload` posts `dataBase64` inside a JSON body to `POST /api/documents`. The body is about 4/3 of the file. A larger body than the one-file limit is refused from its `Content-Length` with 413 and "Files can be up to … MB" ([32](32_FILES.md)). A scene with images inlined as data URLs would hit that path twice, once in Postgres and once through that JSON upload. Bytes go to Files. The scene stays small enough for a normal JSON request.
-
-`serializeAsJSON(..., "database")` omits files and strips appState. Use it only as a reference for which appState keys are ephemeral. The save payload is the explicit shape above plus the files map, built by a tested helper `toStoredScene(elements, appState)`.
+`serializeAsJSON` is not used for saving: it drops deleted elements in both of its modes, and the merge needs tombstones.
 
 ### Versioning
 
-- Each save sends `baseRevision`. The server writes the new scene and `revision + 1` when `baseRevision` matches. A mismatch is 409 with the current scene and revision.
-- The client treats 409 the way the diagram editor treats a version clash: keep the local strokes, show the page as in conflict, and stop autosave until the person reloads or saves a copy (`conflict` in `apps/hub-web/components/diagrams/editor.tsx`). Page saves also reject a stale `revision`. File content saves reject a stale `expectedSha256`. Silent overwrite is refused. There is no `FileBuffers` class to copy.
-- Element `version` / `versionNonce` stay intact inside `elements` so collab can later merge element by element without a second history model.
-- Named history (scrubbable versions) is a later table, `drawing_page_revisions`, written on a coarse cadence (a checkpoint every few minutes of continuous editing, plus an explicit checkpoint). It is not written on every autosave. Retention has a cap. Page history's cap is 30 checkpoints. Drawing history can follow that order of magnitude when it is designed. It is out of milestone 1.
+- Elements merge one by one on `version` / `versionNonce`. There is no page-level 409 for drawing content and no conflict state in the editor.
+- Page and document fields (title, position, settings, archive) are ordinary `PATCH` saves with the existing field-merge guard (`_base` and the `SAVE_CONFLICT` 409 in `apps/hub-api/src/lib/save-conflict.ts`).
+- Named history (scrubbable versions) is a later table, `drawing_page_revisions`, holding the live elements at a `seq`, written on a coarse cadence (a checkpoint after a stretch of continuous editing, plus an explicit checkpoint). It is not written on every save. Retention has a cap; page history's cap is 30 checkpoints, and drawing history can follow that order of magnitude. Restoring a checkpoint writes its elements back with versions above the current ones, so the restore is an ordinary edit that other tabs receive. It is out of milestone 1.
 
 ### Autosave
 
-Follow the diagram editor (`apps/hub-web/components/diagrams/editor.tsx`), which debounces about 800ms, not a file-buffer module this repo does not have:
+The diagram editor (`apps/hub-web/components/diagrams/editor.tsx`) is the model for timing: about 800 ms after the last change. Drawings add a dirty set and an outbox:
 
-- The live scene sits in a page buffer in the provider. Status is `loading`, `saved`, `modified`, `saving`, `error`, or `conflict`. The diagram editor shows "Saving…", "Saved", and "Not saved".
-- `onChange` marks the buffer modified and resets the timer. A stroke's pointer-up flushes soon after, so a finished mark is saved even if the next thought takes a while. Points inside an active stroke do not each cause a request.
-- `visibilitychange` to hidden and `pagehide` flush. Leaving the page uses `apps/hub-web/lib/leave-guard.ts`, which already asks before a tab close, an in-app link, or Back when something on screen would be lost. Register the dirty buffer there. Do not add a second `beforeunload` listener beside it.
-- The save status is a line in the page chrome ("Saving", "Saved", the error in the server's words).
-- Thumbnails are a second, slower pass and never block the scene save.
-- Switching pages flushes the open page first, then mounts the next scene with `key={pageId}`.
+- The provider keeps a map of element id to `version`. When a change settles (pointer-up, or 800 ms without changes), it compares that map with `getSceneElementsIncludingDeleted()` and adds every element whose version moved to the dirty set. Points inside an active stroke never cause work, because the stroke's element is not compared until the pen lifts.
+- The dirty elements are written first to an IndexedDB outbox (database `ensemble-draw`, keyed by account, space, page, and element id), then sent. An element leaves the outbox when the server's answer shows that version accepted, superseded, or refused. Before anything enters the outbox, `sanitizeForSave` from `@ensemble/drawing` drops element types the server refuses (with a note to the person), strips unknown `customData` keys (library items can carry them), rasterises SVG pictures to PNG, and holds an image element back until its bytes are stored, so the outbox never holds something the server will refuse forever. Page co-editing already keeps per-tab drafts in `sessionStorage` (`apps/hub-web/components/pages/use-collab.ts`); a drawing outbox is larger and has to outlive the tab, so it is IndexedDB.
+- A finished stroke is sent about 250 ms after the pen lifts, so a mark is safe even if the next thought takes a while. One request per page is in flight at a time; changes made meanwhile wait for the next batch.
+- The provider's id-to-version map is updated on every apply (another client's elements, superseded copies, its own accepted ones), so applied elements never look dirty and are never echoed back. It also keeps `known`, the highest `seq` it has fully applied, including the `seq` in its own responses. A notice or response that skips past `known + 1` triggers `GET …/elements?since=<known>`.
+- On `visibilitychange` to hidden and on `pagehide`, the outbox is already on disk. If what is unsent fits under the 48 KB `keepalive` cap it is also sent with `keepalive`; otherwise it goes on the next open. iPad Safari discards background tabs, and this is the case the outbox is for.
+- On open, the provider reads the outbox for that page, merges it over the server's elements with the same rule, shows the result, and sends it.
+- Signing out first tries to send what is unsent. If anything is still unsent, the page says how many changes would be lost and asks before signing out; only then is that account's outbox cleared.
+- A permanent refusal (403 after removal from the space, 404 after the module is turned off or the page is archived elsewhere) stops sending for that page. The page shows "Couldn't save" and offers "Download my version", an `.excalidraw` file built by `toExcalidrawFile`, so nothing is dropped silently.
+- The outbox keeps an entry for at most 30 days. Older entries are offered as that download, then dropped. The tombstone sweep waits at least that long.
+- `apps/hub-web/lib/leave-guard.ts` is asked to guard leaving only when the outbox could not be written (IndexedDB unavailable or full). Do not add a second `beforeunload` listener beside it.
+- Status in the page chrome: "Saving", "Saved", "Saved on this device" (offline or failing, with the reason in the server's words), and "Couldn't save" when even the outbox failed.
+- Thumbnails are a second, slower pass and never block a save.
+- Switching pages writes the dirty set to the outbox (fast), lets the request finish in the background, and mounts the next page with `key={pageId}`.
 
-### Page list API, sketched
+### API, sketched
 
-These routes do not exist. They mirror `/api/pages` and `/api/diagrams`: list, create, read one, save with a revision.
+These routes do not exist. They sit beside `/api/pages` and `/api/diagrams`.
 
-- `GET /api/drawings?surface=notes` returns documents for the space.
-- `POST /api/drawings` creates a document and its first page.
-- `GET /api/drawings/:documentId/pages` returns ordered pages with title, revision, thumbnail id, `last_input`. Scene bodies are not in the list response.
-- `GET /api/drawings/pages/:pageId` returns scene, attachments, files (as Files ids), revision.
-- `PUT /api/drawings/pages/:pageId` takes `{ baseRevision, scene, attachments, lastInput }`.
-- `PATCH` for title, position, archive.
-- Annotation create takes `sourceFileId` and a page count, and creates that many empty scenes. Backgrounds upload as the person opens each page, not all at once.
+| Route | Does |
+| --- | --- |
+| `GET /api/drawings?surface=notes` | Documents in the space, with page count and the first page's thumbnail |
+| `POST /api/drawings` | `{ surface, title }`: creates a document and its first page |
+| `POST /api/drawings/annotations` | `{ sourceFileId, pages: [{ width, height }] }`: returns the file's annotation document, creating it and one page per source page if needed. The page count is capped |
+| `GET /api/drawings/:documentId` | The document and its pages in order: title, `seq`, `thumbnail_seq`, `last_input`, sizes. No elements |
+| `PATCH /api/drawings/:documentId` | Title, archive |
+| `POST /api/drawings/:documentId/pages` | `{ after }`: a new page at that position |
+| `PATCH /api/drawings/pages/:pageId` | Title, position, settings, archive |
+| `POST /api/drawings/pages/:pageId/duplicate` | Copies the page's live elements with the same element ids (the key is page and element), so every group, binding, and link inside the page stays valid |
+| `GET /api/drawings/pages/:pageId` | Page row, live elements, `seq`, image list |
+| `GET /api/drawings/pages/:pageId/elements?since=` | Rows written after `seq`, tombstones included |
+| `POST /api/drawings/pages/:pageId/elements` | The element write above |
+| `POST /api/drawings/pages/:pageId/watch` | Milestone 5: `{ open, client }`, who is on the page, for presence and for routing pointer frames. The same body as the room and thread watch routes |
+| `POST /api/drawings/pages/:pageId/pointer` | Milestone 5: a throttled cursor, broadcast and never stored |
+| `PUT`/`GET /api/drawings/:documentId/files/:fileId` | Inserted images |
+| `PUT`/`GET /api/drawings/pages/:pageId/thumbnail` | Thumbnail |
+| `PUT`/`GET /api/drawings/pages/:pageId/snapshot` | Reading-size picture for agents |
 
-Authorization: the signed-in account, and the space the session is in. When `room_id` is set, also require `NodeRoomMember`. Until `apps/hub-api/src/sharing/policy.ts` lists the routes, they are owner-only. Pages and diagrams are class `shared`, with `SHARE_RULES` for a single shared item. Matching that for drawings is a later decision, not part of the first schema. There is no `ShareableItem` type to extend.
+Authorization: the signed-in account (session cookie, desktop bearer token, or the phone's `mobile` key), and the space the request names. Until `apps/hub-api/src/sharing/policy.ts` lists the routes, they are owner-only. Pages and diagrams are class `shared`, with `SHARE_RULES` for a single shared item. Matching that for drawings is decided when boards are shared, not in the first schema. There is no `ShareableItem` type to extend. Reads the phone app needs accept `mobile` keys (`requireBrowserOrPhone` in `apps/hub-api/src/bridge/auth.ts`).
 
-New routes also have to be added to `apps/hub-api/scripts/route-inventory.json` (`pnpm --filter @ensemble/hub-api route:inventory:check`) and covered by the route-class test.
+New routes go in both inventories: `apps/hub-api/scripts/route-inventory.json` (`pnpm -F @ensemble/hub-api route:inventory:check`, with the route-class test in `policy.test.ts`) and `apps/hub-api/src/test/route-coverage.ts` (`pnpm -F @ensemble/hub-api test:inventory:check`).
+
+## Security
+
+Boards are shared, and later agents write elements, so the server treats every element as untrusted input. The rules live in `validateElement` in `@ensemble/drawing`, used by the element write, by agent insertion, and by the client before it applies remote elements.
+
+- **Element types.** Allowed: `rectangle`, `ellipse`, `diamond`, `arrow`, `line`, `freedraw`, `text`, `image`, `frame`. Refused: `embeddable`, `iframe`, `magicframe`, and anything unknown. In the editor, `validateEmbeddable={false}` refuses every web embed (0.18.1 cannot hide the web-embed tool) and `aiEnabled={false}` removes the features that make `iframe` and `magicframe` elements.
+- **Shape of the data.** Coordinates, sizes, and angles are finite numbers inside a bound. Freedraw `points` are pairs of finite numbers, at most 10,000 per element, and `pressures` is absent or the same length. Text is at most 20,000 characters. `customData` may hold only the `ensemble` key with known fields, at most 4 KB. A page refuses new elements past twice its stroke budget; edits and deletes still go through.
+- **Links.** An element `link` may be `https:`, `http:`, `mailto:`, or a Hub path. Excalidraw sanitises links when it renders, but Node and the phone app show drawing text outside Excalidraw, so the server refuses other schemes instead of relying on one renderer.
+- **Pictures.** Inserted images are png, jpeg, gif, or webp, sniffed from the bytes, never SVG; the client rasterises an SVG to PNG first. An `image` element is accepted only when its `fileId` exists in `drawing_blobs` for the same document, or is a `src:` background id for the document's own source file.
+- **Backgrounds.** Only the server writes an element with `customData.ensemble.role = "background"`. A client write to one is superseded, not refused, so it cannot block the page ([Annotation backgrounds](#4-annotation-backgrounds)).
+- **Access.** Every route resolves the page to its space and checks the caller against that space, and an element batch cannot name another page's elements. `sseHub` (`apps/hub-api/src/lib/sse.ts`) sends a frame to every member of the space unless the frame says otherwise, so every drawing frame carries `about: { kind: "drawing", id: documentId }` (which a single-item share matches in `shareSees`) and `ownerOnly: true` until `policy.ts` classes the drawing routes. Notices carry no content: a member who cannot open the page learns nothing a list would not show. Removal from a space ends the stream through the existing `sseHub.close`.
+- **Rate.** Element writes and pointer posts are rate-limited per account and page with the existing Redis limiter, which works on the desktop stand-in too.
+- **Personal data.** Drawings are space content. Account export includes every drawing table, blobs included, because each has `user_id`. Deletion removes them through the cascade and the `deleteAccountData` list. `search_text`, thumbnails, and snapshots are derived data and go with their page.
+
+## Search and agents
+
+Drawings join Hub search and the actions the assistant and nodes use, so a drawing is not a dead end for the rest of Ensemble.
+
+**Search.** Hub search is `rankedSearch` in `apps/hub-api/src/context/graph/search.ts`: `ILIKE` per kind over a text column (pages use `searchText`, diagrams `title` and `source`, files `filename` and `summary`). Drawings add:
+
+- `drawing_pages.search_text`, kept on each write: document title, page title, and the typed text elements in reading order.
+- A `drawing` kind in `SEARCH_KINDS` and a branch in its query, behind `hasModule(ctx.modules, "drawings")` the way the diagram branch is, plus `moduleForKind("drawing")` in `packages/shared-types/src/modules.ts`; a path case in `context/graph/refs.ts` (to `/draw/<pageId>`); the kind in `searchHub` (`apps/hub-api/src/bridge/service.ts`); `recordContent` support (`apps/hub-api/src/workspace/mentioned.ts`); and the `ensemble://drawing/<pageId>` handle in `workspace/context-tools.ts`.
+
+Handwriting is not searchable until recognition exists (step 5 of [Format X](#phased-recommendation)). Typed text is.
+
+**Assistant and node actions.** Tools are defined with `defineTool`, registered in `apps/hub-api/src/assistant/registry.ts` by module, and exposed to `ensemble_act` through `BRIDGE_ACTIONS` and `ACTION_GROUPS` in `apps/hub-api/src/bridge/actions.ts`. Drawings add `apps/hub-api/src/assistant/tools/drawings.ts`:
+
+- `hub_list_drawings`: documents and pages with titles and surfaces.
+- `hub_get_drawing`: one page as text, the way diagrams already reach a model as their source ([38](38_AGENT_READABLE_FILES.md)). Surface and titles, typed text in reading order, shapes with their labels, arrows as "A → B" from `startBinding` / `endBinding`, which ink is attached to which text, and a count of freehand strokes. When a fresh snapshot exists it goes along as an image part, read from `drawing_blobs` by `apps/hub-api/src/files/model-input.ts`, not from a Files row.
+- Write actions (`hub_add_drawing_elements`) wait for the transform path in [Style learning and interactive output](#style-learning-and-interactive-output). Until then, only the two read actions are allowlisted for `ensemble_act`.
+
+There is no server-side renderer to make the snapshot, and the plan does not add one. A snapshot comes from a client: when an agent asks for a page whose snapshot is older than the page's `seq`, the tool answers from the text and says the picture is out of date, and sets `snapshot_wanted_at` on the page so the next Hub client to open it makes a fresh snapshot on idle.
+
+## Other repositories: ensemble-node and ensemble-app
+
+The canvas lives in one place, the Hub. Node and the phone app link to it, show drawings, and read them. Each repository's work is its own pull request, made after the Ensemble API it needs has merged. When a contract between them changes, both sides change together, as the Nodes tab did (`private/node-in-ensemble/BRIDGE.md`).
+
+### ensemble-node
+
+What is there today (`ensemblework/ensemble-node`, `apps/node-web`):
+
+- No drawing, canvas, or ink code, and no Excalidraw or tldraw dependency.
+- Inside the Hub, Node sends `open { path }` over the embed bridge for any Hub link (`lib/embed.ts` `toHubPath`, `lib/embed-client.ts` `routeHubClick`). A `/draw/<pageId>` link opens in the Hub with no bridge change. Standalone, it opens a new tab.
+- Record references are typed in `lib/entity-text.ts` (`KINDS`, `refHref`, the `KIND_WORDS` pattern). Hub links go through `ENSEMBLE_LINKS.inSpace` (`lib/config.ts`), which switches the Hub to the right space first.
+- The room Board (`components/chat/room-board.tsx`) lists the linked space's tasks, "Pages the room follows" (`NodeRoomPage`), and decisions.
+- A room message can carry up to 8 files from the sender's own Files. Other members see only a file's name, kind, and size (`fileChipView`, `canShowPicture` in `lib/attachments.ts`).
+
+Steps:
+
+| Step | What | Rides with | Done when |
+| --- | --- | --- | --- |
+| N1 | A `drawing` kind in `lib/entity-text.ts` (`KINDS`, `refHref` to `/draw/:pageId`, `KIND_WORDS`) and an `ENSEMBLE_LINKS` helper | Milestone 1 | A room message that mentions `ensemble://drawing/<id>` shows a chip that opens the page in the Hub's `/draw` route, both embedded and standalone |
+| N2 | "Drawings the room follows" on the room Board. hub-api: a `kind` column on `NodeRoomPage` (`page` or `drawing`), `apps/hub-api/src/node/room-pages.ts` reading drawings for that kind, and the thumbnail in `GET /api/node/rooms/:id/pages`. node-web: a Drawings group in `room-board.tsx` linking through `ENSEMBLE_LINKS.inSpace` | Milestone 4 | Following a board from the Hub shows it on the room Board with its thumbnail, and opening it lands on the board inside the Hub |
+| N3 | Nodes read drawings through `ensemble_act` (`hub_list_drawings`, `hub_get_drawing`). No node-web change | Milestone 1 (API side) | A node asked about a notebook page answers from its typed text |
+
+Not planned: Excalidraw inside node-web, and sharing a PNG of a drawing as a room file. A file would use the sender's Files allowance, and other members would see only its name. The link is the share.
+
+### ensemble-app
+
+What is there today (`ensemblework/ensemble-app`):
+
+- Expo SDK 58, React Native 0.88, React 19.3, expo-router. "Expo Go first" (`AGENTS.md`): no native module outside Expo Go, no EAS iPhone builds, no paid Apple or Expo plan.
+- The app is iPhone only: `app.json` sets `"supportsTablet": false` and portrait. There is no iPad, so there is no Apple Pencil in the app today.
+- The page editor is a `"use dom"` DOM component (`src/dom/page-editor/page-editor.tsx`, TipTap) hosted by `src/screens/pages/page-editor-host.tsx`. Props are re-sent on each render, so content goes in once per `contentKey`. The web view cannot attach the API key; data comes in through native props.
+- The app calls hub-api with a `mobile` bearer key (`src/api/client.ts`). Each module has its own zod schemas; there is no shared client package.
+- Pages & Boards has tabs `Pages`, `Boards`, `Projects` (`src/screens/pages/pages-list.tsx`). PDFs, Office files, and images are never opened inside the app; they go to Quick Look (`docs/SYSTEM_DESIGN.md`).
+- `@shopify/react-native-skia` is in the app and in Expo Go, but no native ink library reads or writes Excalidraw elements, so it is not a second drawing engine for this feature.
+
+Steps:
+
+| Step | What | Rides with | Done when |
+| --- | --- | --- | --- |
+| A1 | A fourth tab, Drawings, in Pages & Boards: documents and pages with thumbnails. A route `src/app/(tabs)/pages/drawing/[pageId].tsx` (and the tab bar's `deeper` check) shows the page's snapshot full screen with pinch zoom, plus "Open on a computer or tablet" through the existing hand-off | After milestone 1 | On the iPhone in Expo Go, a notebook made on the web lists with thumbnails, and a page opens and is readable |
+| A2 | An editor as a DOM component, `src/dom/drawing-editor`, running the same Excalidraw 0.18.1 with fonts bundled into the component. Native fetches the page and passes elements in once per page. Element batches come out through a callback prop, and native posts them with the key and keeps the outbox. Finger drawing only on iPhone | After milestone 1's device passes, and after a measurement of how long a dense page takes to cross the DOM bridge | On the iPhone, a person draws on a notes page with a finger and the strokes are on the web page when it is reopened (live once milestone 5 exists) |
+| A3 | iPad and Apple Pencil in the app: `supportsTablet: true` and a tablet layout pass over every screen. WebKit maps a Pencil touch to `pointerType: "pen"` with pressure in `WKWebView`, which a DOM component uses; that is from WebKit's source and is unconfirmed on a device | Only if the owner decides it ([Decisions](#decisions-for-the-owner)) | The device matrix's iPad rows pass inside the app as they do in Safari |
+| A4 | Annotation is not on the phone. The app does not open PDFs or images inside itself | Not planned | |
+
+Server asks for the app, in the format of the app's `docs/SYSTEM_DESIGN.md` §13 (the next number is S14):
+
+| # | Change | Needed for |
+| --- | --- | --- |
+| S14 | `GET /api/drawings`, `GET /api/drawings/:documentId`, and the thumbnail and snapshot reads accept `mobile` keys. Today no drawing routes exist | A1 |
+| S15 | `drawing.page` (title, thumbnail, archive) and `drawing.elements` events on `/api/events` reach the phone's event client (`src/api/events/`). Today no drawing events exist | A1 lists stay current; A2 live |
+| S16 | `GET /api/drawings/pages/:pageId`, the `elements` read and write, and image reads accept `mobile` keys | A2 |
 
 ## Open questions and risks
 
 ### Licensing
 
-`@excalidraw/excalidraw` is MIT. Depending on the npm package, without copying the source into this repo, is the intended use. The spike confirms the published license file and the licenses of bundled fonts (Virgil and any others the package draws with). MIT attribution stays with the package; we do not add a fork's `NOTICE` because there is no fork.
+`@excalidraw/excalidraw` is MIT. Depending on the npm package, without copying the source into this repo, is the intended use. MIT attribution stays with the package; we do not add a fork's `NOTICE` because there is no fork.
+
+Self-hosting the fonts means Ensemble redistributes them. The package ships no font licence files, so the copy script adds them: Excalifont and Virgil (OFL-1.1), Nunito (OFL-1.1), Comic Shanns (MIT), Assistant (OFL-1.1). The spike confirms the licences of Cascadia, Liberation, Lilita, and Xiaolai before they are copied. Any family it cannot confirm is left out of the copy, and the text tool's font choice falls back to the families that are present.
 
 Excalidraw+ (the hosted paid product and its SDK docs) is a different offering. This plan uses the open-source package only.
 
-The upstream collab example has its own deployment and third-party services. We do not ship it, and we do not copy its credentials or its Firebase schema.
+The upstream collab stack (`excalidraw-room`, Firebase) has its own deployment and third-party services. We do not ship it, and we do not copy its credentials or its Firebase schema.
 
 A custom element implementation, if the diagram research ever went that far, would be Ensemble code on top of the public API. The moment it requires a patched copy of the package, the work stops for a review. That review's default answer is to wait or to narrow the requirement.
 
 ### Mobile Safari and Android performance
 
 - iPad Safari is the primary stylus target. Known sharp edges: the page scrolling under the canvas, `100vh` vs `100dvh` with the keyboard, pencil hover synthesising extra moves, and memory stalls when a canvas plus a PDF page are both live. The annotation design uses one canvas (the scene) to avoid the second. The Hub layout already uses `interactiveWidget: "resizes-content"` and `min-h-screen` on `body`.
+- The largest risk to the notes surface is stroke count. Upstream reports iPad stalls from about 1,000 freehand strokes (issue 5788), lag from about 5,000 elements (7280), and a renderer that walks the whole scene on every viewport change (10512). The `next` snapshots are slower still on freehand (12437), which is one more reason to stay on 0.18.1. Milestone 0 measures the real budget. If an iPad cannot hold one full handwritten page, notes on Excalidraw stop there for an owner decision ([Decisions](#decisions-for-the-owner)) instead of shipping a notebook that freezes.
 - Android Chrome with an S Pen is the second target. Some WebViews report the pen as `touch`. If `pointerType` is never `pen`, pressure and palm rejection cannot tell the pen from a finger. The spike records the actual `pointerType` and `pressure` on a Galaxy tablet. If the pen arrives as touch, palm rejection cannot be promised on that browser, and the UI does not claim it.
-- Freedraw points grow without bound on a long page. Save payload size and frame time on a dense notes page are measured in the spike (a few thousand strokes). Simplifying points on save is allowed if the visual change is invisible at 1x; it is a measured follow-up, not a guess in milestone 1.
-- The Node iframe is not on this path. The canvas is a Hub route. A parent that captures touch would matter for the desktop webview (`apps/desktop`) and for any future embed. `node-frame-host.tsx` is the Hub framing Node, which is the opposite direction, and it does not host this editor.
+- Freedraw points grow without bound on a long page. Element rows keep each save small, but load time and memory still grow with the page. Simplifying points on save is allowed if the visual change is invisible at 1x; it is a measured follow-up, not a guess in milestone 1.
+- The Node iframe is not on this path. The canvas is a Hub route. A parent that captures touch would matter for the desktop webview (`apps/desktop`), the phone app's DOM component, and any future embed. `node-frame-host.tsx` is the Hub framing Node, which is the opposite direction, and it does not host this editor.
 
 ### Pressure support
 
-- When the pen sends `pressure` between 0 and 1, Excalidraw stores it on the freedraw element and varies width (`currentItemStrokeVariability: "variable"` after pen detection).
-- When the browser sends a constant (often `0.5`) or `0`, the stroke falls back to `simulatePressure`, which tapers by speed. The stroke still appears. The UI does not promise pressure sensitivity on a device that failed the spike.
+- When the pen sends `pressure` between 0 and 1, Excalidraw stores it per point in `pressures[]` and varies the width along the stroke.
+- When the browser sends exactly `0.5` at the start of a stroke (what browsers send without real pressure), the stroke uses `simulatePressure`, which tapers by speed. The stroke still appears. The UI does not promise pressure sensitivity on a device that failed the spike.
 - Mouse input uses the simulated taper. That is acceptable.
-- Highlighter preset forces a stable width (variability off) so a highlighter does not turn into a brush.
+- 0.18.1 has no stroke-variability setting (`currentItemStrokeVariability` arrived only in `next`, PR 11507). The highlighter preset cannot switch pressure off through the API. The spike checks whether a wide, low-opacity freedraw with pen pressure reads as a highlighter. If it reads as a brush, the host rewrites each highlighter stroke's `pressures` to one constant value at pointer-up (an element edit with `captureUpdate: EVENTUALLY`, so it is part of the same undo step), which gives an even width.
 
 ### Bundle size
 
-Excalidraw is a large client bundle (the editor, rough.js, perfect-freehand, fonts, and CSS). It must not load on `/pages`, `/today`, `/files`, or the shell.
+Excalidraw is a large client bundle (the editor, rough.js, perfect-freehand, and CSS), plus about 13 MB of fonts that load on demand. It must not load on `/pages`, `/today`, `/files`, or the shell.
 
-- The dynamic import is the boundary. Nothing under `apps/hub-web/components/pages/`, `apps/hub-web/components/editor/`, `apps/hub-web/components/shell/`, or `apps/hub-web/app/layout.tsx` may import `@excalidraw/excalidraw` or the wrapper module.
+- The dynamic import is the boundary. Nothing under `apps/hub-web/components/pages/`, `apps/hub-web/components/editor/`, `apps/hub-web/components/shell/`, or `apps/hub-web/app/layout.tsx` may import `@excalidraw/excalidraw` or the adapter.
 - The spike records the route's first-load JS for `/draw/[pageId]` and confirms `/pages/[id]` is unchanged (compare `next build` output before and after the dependency). There is no `/chat` route in this app to compare.
-- Preload on intent: when a pointer enters the Draw link, start the dynamic import. This repo does not already preload route bundles on hover. It is a one-liner beside the nav item, not an existing helper.
-- CSS is imported from the wrapper only, so it is in the async chunk.
+- The desktop app bundles `apps/hub-web/out`, fonts included. The spike records how much the installer grows.
+- Preload on intent: the sidebar's `NavItem` already calls `prefetchHref` (`apps/hub-web/lib/prefetch.ts`) on hover. The `/draw` entry there also starts the adapter's dynamic import.
+- CSS is imported from the adapter only, so it is in the async chunk.
 
 ### Server-side rendering
 
 App Router pre-renders client components on the server unless they are behind `ssr: false`. Excalidraw touches `document`, `canvas`, and `Path2D` at import time. A direct import from a route file fails the build or the prerender.
 
-The rule: the only module that imports `@excalidraw/excalidraw` is the client wrapper, and the only way a route reaches the wrapper is `next/dynamic(..., { ssr: false })`. File viewers are `"use client"` modules loaded with `React.lazy`. That pattern is not the opt-out Excalidraw needs. Utils used in tests (`toStoredScene`, `attachmentForStroke`) live in `lib/draw.ts` and do not import the package. If a test needs a type, import the type with `import type` from `@excalidraw/excalidraw/types` only after confirming that path does not pull the canvas into the test runner. If it does, duplicate the small structural types the helper needs.
+The rule: the only module that imports `@excalidraw/excalidraw` is the adapter, and the only way a route reaches the adapter is `next/dynamic(..., { ssr: false })` called from a client file. File viewers are `"use client"` modules loaded with `React.lazy`. That pattern is not the opt-out Excalidraw needs. Logic used by tests and by hub-api (`validateElement`, the merge rule, `attachmentForStroke`, `toExcalidrawFile`) lives in `@ensemble/drawing` and never imports the package. That package declares the few structural element types it needs itself, so neither the test runner nor hub-api ever loads Excalidraw.
 
-`app/(hub)/draw/...` pages can be `"use client"` route files, the way many Hub pages are, and still must dynamic-import the canvas. `"use client"` alone is not enough. Excalidraw's Next.js notes say the same: the App Router prerenders client modules unless the dynamic import opts out.
+`app/(hub)/draw/...` pages can be `"use client"` route files, the way many Hub pages are, and still must dynamic-import the canvas. `"use client"` alone is not enough.
 
 ### Collaboration
 
-Open until a short design note picks one:
+Decided, so milestones 1 to 4 build toward it. Built in milestone 5.
 
-| Approach | Fit | Cost |
-| --- | --- | --- |
-| Element last-write-wins on `version` / `versionNonce`, broadcast on a new websocket from hub-api, with a fan-out that works on hosted Redis and on the desktop in-memory stand-in | Matches Excalidraw's own data. Small protocol. Good enough for strokes that finish, weaker for the same element edited on both sides at once | New websocket next to `GET /api/events`. `sseHub` does not cross processes. Need auth on the upgrade, space and room checks, and backpressure |
-| Extend `POST /api/presence` | Cursors and "who is here" already work for diagrams, in one process | The room is in memory and does not store elements. Not an element channel |
-| Reuse page collab (`/api/pages/:id/collab`) | Steps, rebasing, and the event stream exist | The steps are ProseMirror. A scene does not fit. Refused |
-| Yjs (or another CRDT) as the transport, with a binding that writes Excalidraw elements | Stronger under simultaneous edits | A second source of truth beside the scene JSON. Easy to get element identity wrong. Heavier dependency. Nothing in this repo speaks Yjs today |
-| Polling `GET` the scene on an interval | Few moving parts | Poor presence, slow ink, extra load. Acceptable only as a prototype, not as the board's collab |
-| Adopt upstream `excalidraw-room` | Already speaks Excalidraw | Separate service, Firebase in the reference deployment, another auth system. Refused |
+- **Up:** element batches with `POST /api/drawings/pages/:pageId/elements`, the same write autosave uses. Cursors with `POST /api/drawings/pages/:pageId/pointer`, at most about ten a second per person while the pointer moves, never stored.
+- **Down, elements:** a `drawing.changed` notice (`{ documentId, pageId, seq, clientId }`) on the existing `GET /api/events` stream, scoped with `about` and `ownerOnly` as [Security](#security) says. A client with that page open and `known` below the notice's `seq` fetches `GET …/elements?since=<known>`. A client ignores notices carrying its own `clientId`. The notice costs one extra request per remote batch, and it means drawing content never rides a stream that reaches people who are not on the page. If milestone 5 measures that round trip as too slow, the next step is the pointer filter below, used for elements too.
+- **Down, cursors:** `drawing.pointer` frames are frequent, so they must not reach every member of a space. Milestone 5 gives each stream a client id on its ticket, and `POST …/watch { open, client }` (renewed while open, the same body as the room and thread watch routes) tells `sseHub` which page that client is on; a new `Listener` filter delivers pointer frames only to clients watching that page.
+- **Apply:** remote elements go through `restoreElements`, then `reconcileElements(local, remote, appState)` from the package, then `updateScene({ elements, captureUpdate: NEVER })`, and the provider's version map takes their versions. A reconnected stream triggers a catch-up from `known`.
+- **Cursors:** `updateScene({ collaborators })` with each person's pointer, name, and a stable colour from their account id. Excalidraw draws them in scene coordinates, so no overlay is needed. Diagram live cursors are the visual precedent, not a component to reuse.
+- **Presence:** `/api/presence` keeps doing "who is here" for the space. The page watch routes pointer frames and shows who is on the page.
 
-Cursors are the same channel as elements, throttled, and rendered by passing collaborators into the editor. If the pinned API cannot display remote cursors, a thin overlay in page coordinates is the fallback, and it has to track Excalidraw's scroll and zoom (`onScrollChange`). Diagram live cursors are the visual precedent, not a component to reuse: they are in block-diagram coordinates.
+Why this and not the others:
 
-Also open: whether a board attached to a room should show up inside that Node room. The room UI is the other repository. A link from `NodeRoomPage` cannot point at a drawing. Product call, after single-player boards exist, and it may need a change in ensemble-node as well as here.
+| Approach | Decision |
+| --- | --- |
+| POST up, a notice down on SSE, fetch, merge by element version | Chosen. It is how page co-editing already works. `/api/events` is reached directly with a ticket, survives Vercel's proxy limit, and is patched for the desktop shell. The merge is the one autosave already uses |
+| A new WebSocket from hub-api | Not now. hub-api has no WebSocket server, the Next rewrite cannot carry an upgrade, and the desktop shell patches `fetch` and `EventSource` but not `WebSocket`. It is new infrastructure for a gain (lower upstream overhead) that the cursor throttle mostly removes |
+| Extend `POST /api/presence` | No. In memory, per space, and it does not store elements. Kept for "who is here" |
+| Reuse page collab (`/api/pages/:id/collab`) | Refused. The steps are ProseMirror |
+| Yjs or another CRDT | Refused. A second source of truth beside the element rows, a heavier dependency, and nothing in this repo speaks it |
+| Polling the page | Only as the fallback while the stream is down, through `?since=` |
+| Upstream `excalidraw-room` | Refused. A separate service, Firebase in the reference deployment, another auth system |
 
-Also open: maximum scene size and maximum collaborators. Propose a soft cap (for example a few megabytes of scene JSON, eight live cursors) and measure before freezing it. The same person can already have three Hub places, so "one editor" is not a cap the lease provides.
+Scale: `sseHub` is in-process, and production runs one API process. If hub-api ever runs more than one, page steps and drawing notices move to Redis pub/sub together (device revocation already uses `redis.duplicate()`). The element merge is already correct across processes because the database decides it.
+
+Also open: maximum page size and maximum live cursors. Propose a soft cap (the measured stroke budget, eight live cursors drawn, the rest as avatars) and measure before freezing it. The same person can already have three Hub places, so "one editor" is not a cap the lease provides.
 
 ### Format X schema
 
@@ -543,60 +795,114 @@ The export schema is undecided. [Format X](#format-x) compares image, stitched l
 
 Generating in the person's style needs a prototype spike before it is a milestone. The spike has to insert real Excalidraw elements, including freedraw points, and show that those elements erase, move, resize, and accept new ink. A raster reply from the model fails the spike. Privacy, how many drawings are enough, and opt-in / deletion are still open inside [Style learning and interactive output](#style-learning-and-interactive-output).
 
+### Decisions for the owner
+
+Each has a recommendation. None blocks milestone 0.
+
+1. **Notes if the iPad budget is low.** If milestone 0 shows an iPad stalls before one full handwritten page: (a) keep Excalidraw and make notes pages small, with "Continue on a new page"; (b) narrow notes to typed text with light ink; or (c) evaluate another engine for notes only. Recommended: decide with the milestone 0 numbers in hand; (a) if the budget is at least a few hundred strokes.
+2. **Hosted storage for drawing pictures.** Count drawing bytes inside the hosted 100 MB, or give drawings their own allowance. Recommended: count bytes toward the same 100 MB so the plan has one storage number, but not toward the 20-file count, since thumbnails are not files.
+3. **Room members outside the space.** When a room follows a board, may room members who are not in the space open it? Recommended: not in milestone 4. They see its title and thumbnail on the room Board and ask for access through the space's sharing.
+4. **iPad in the phone app (A3).** Recommended: not now. The Hub in iPad Safari is the stylus path; revisit after milestone 1's device passes.
+5. **Phone app editing (A2) or view only (A1).** Recommended: A1 first; A2 after the DOM-bridge measurement.
+
 ## Suggested build sequence
 
-Each milestone is reviewable on its own. None of them starts until this plan is accepted. The spike is the first code; it is still behind that review.
+Ordered milestones. Each is reviewable on its own and has a "Done when" list; a milestone is not done while any line is unmet. None of them starts until this plan is accepted. The spike is the first code; it is still behind that review. Every UI milestone attaches screenshots of each changed screen to its pull request, looked at before merge.
 
-**Milestone 0. Spike, behind a flag, no nav entry**
+**Milestone 0. Spike, behind the `drawings` module, no nav entry**
 
-- Pin `@excalidraw/excalidraw`. Confirm the license, the React 19 peer range, and a production `next build`.
-- One dev-only route renders the dynamic canvas. Confirm pen `pointerType` and pressure on an iPad and on an S Pen tablet. Confirm `UIOptions.tools` hiding on that exact version. Record bundle delta for `/pages/[id]` (expected: no change) and for the draw route.
-- Exit: a one-page note in the PR or in `docs/` with versions, peer deps, which tools can be hidden, and the device matrix filled in. No schema yet.
+- Pin `@excalidraw/excalidraw@0.18.1`. Adapter module, dynamic import from a client file, self-hosted fonts with their licences.
+- One page under `/draw/[pageId]` that mounts fixture elements, on the web build and on the desktop export.
+- A seeding script writes pages of 500, 1,000, 2,000, and 4,000 handwriting-like strokes as element rows, to time the load and the mount.
+- Done when:
+  - A spike note (`docs/stylus-drawing-spike.md`) records versions, the bundler result, bundle numbers for `/draw/[pageId]` and `/pages/[id]` (unchanged), the desktop installer growth, and the font licences.
+  - The device matrix is filled in, with screenshots from an iPad with Pencil, an Android tablet with S Pen, and a desktop browser.
+  - The stroke budget is a number, with frame times, and page load times from element rows at each seeded size.
+  - Memory on an iPad is recorded for a 50-page text PDF and a scan-heavy PDF rendered as annotation backgrounds, opening pages in order and jumping around.
+  - `customData` is shown to survive undo, redo, copy, and paste.
+  - Scribble behaviour is recorded.
+  - Fonts load with the network off, in the browser and in a `desktop.yml` build.
+  - The note ends with a go or no-go line for notes on Excalidraw (decision 1).
 
 **Milestone 1. Notes**
 
-- API: documents, pages, scene JSON, revisions, autosave, conflict 409. Files for binaries only if the first notes milestone allows image insert; otherwise `drawing_files` can land with annotation.
-- UI: page list, editor, host tool row (pen, highlighter, eraser, colour, width, text), shapes in the overflow, save state, thumbnails.
-- Text and ink in one scene. `attachmentForStroke` plus group-on-attach for the unambiguous case. Progressive enhancement: no stylus chrome until a pen is seen.
-- Palm rejection via `penMode`, plus the cooldown only if milestone 0 showed a hole.
-- Tests: `lib/draw.test.ts` for the stored-scene helper, the attachment helper, and the surface config objects. Route class and route inventory updated with the new API.
+- `packages/drawing`: `validateElement`, the merge rule, `attachmentForStroke`, surface configs, `toExcalidrawFile`, with tests.
+- Migration for the four tables, on Postgres and PGlite. Routes for documents, pages, the element write and reads, watch, images, and thumbnails. `drawing.elements` and `drawing.page` events, so two tabs stay in step. Both route inventories.
+- UI: drawing home (Notes tab), page list, editor, host tool row (pen, highlighter, eraser, colour, width, text), save state, thumbnails, outbox, progressive enhancement, page budget notice. Sidebar entry when the module is on.
+- Text and ink in one scene. `attachmentForStroke` plus group-on-attach for the unambiguous case. Palm rejection via `penMode`, plus the cooldown only if milestone 0 showed a hole.
+- Search and the two read actions. ensemble-node N1 and N3.
+- Done when:
+  - `@ensemble/drawing` tests cover the merge (higher version wins, a tie goes to the lower nonce, a tombstone is not undone by an older write), validation (each refused type and bound), and attachment (miss, single hit, two-text hit, corner clip).
+  - hub-api tests cover the routes, access from another space (refused), account export and deletion including drawing rows, and both inventories pass.
+  - Two Hub tabs on one page: strokes made in each appear in the other, and none are lost.
+  - On an iPad: strokes made offline, tab closed, page reopened online, and the strokes are there.
+  - A page at the stroke budget saves with no request over 2 MiB.
+  - Hub search finds a page by its typed text, and `hub_get_drawing` returns that text.
+  - Stylus chrome is absent on a desktop browser and appears on an iPad after the first pen stroke, without a reload. `apps/hub-web/e2e/draw-pen.mjs` passes.
+  - With the module off, `/draw` and `/api/drawings` return 404 and the sidebar has no entry.
+  - The page works in a `desktop.yml` build.
+  - ensemble-node N1: a drawing mention in a room opens the page in the Hub.
 
 **Milestone 2. Annotate PDF and images**
 
-- Locked background image, one scene per page, Annotate action on PDF and raster images, absent on Word and on files that do not preview.
-- Original bytes unchanged. Memory check on a long PDF.
-- Text callouts follow the milestone 1 attachment rule.
+- Annotate action, find-or-create annotation document, backgrounds rendered from the original, one scene per page, changed-file notice.
+- Done when:
+  - Annotate on a PDF and on a PNG opens `/draw/<pageId>` on the page that was showing.
+  - Annotating adds no Files row and no blob for any background (counted before and after).
+  - Download of the original returns the same bytes (equal SHA-256).
+  - Jumping around a 50-page PDF on an iPad stays inside the memory measured in milestone 0.
+  - After the original is edited, the notice shows and the ink is still there.
+  - The action is absent on Word, PowerPoint, SVG, HEIC, and TIFF files.
+  - Text callouts follow the milestone 1 attachment rule.
 
 **Milestone 3. Diagrams**
 
-- Shape-first toolbar, stock arrow binding, stock text containers.
-- Research note, with pictures, of frame vs group vs sidecar for ink inside a shape. Implement the option the note recommends. The milestone is not done while moving a shape leaves its handwriting behind.
-- Non-rectangular clip is explicitly in or explicitly deferred in that note.
-- The block-diagram editor on `/diagrams` stays as it is.
+- Shape-first toolbar, stock arrow binding, stock text containers, Diagram tab.
+- Research note, with pictures, of frame vs group vs marker transform for ink inside a shape. Implement the option the note recommends. Non-rectangular clip is explicitly in or explicitly deferred in that note.
+- Done when:
+  - Moving, duplicating, and deleting a shape carry its handwriting.
+  - Resizing a rectangle keeps its handwriting inside it.
+  - One undo reverses a stroke and its attachment together.
+  - The block-diagram editor on `/diagrams` is unchanged.
 
 **Milestone 4. Boards, single player**
 
-- Mixed toolbar, private boards and room-attached boards, same save path.
-- No websocket yet. The empty state does not promise live cursors.
+- Board tab, mixed toolbar, image insert into drawing storage under decision 2. Rooms follow boards (ensemble-node N2, hub-api `NodeRoomPage.kind`).
+- The drawing read routes are classed `shared` in `policy.ts` (as pages and diagrams are), so space members can open a board; writes stay owner-only until milestone 5.
+- Done when:
+  - Inserted png, jpeg, and webp pictures are stored once each, served through the drawing, and counted as decision 2 says.
+  - A crafted request with an `embeddable` element, an SVG picture, or a `javascript:` link is refused.
+  - A followed board shows on the Node room Board with its thumbnail and opens in the Hub for any member of the space, read-only for everyone but the owner.
+  - The empty state does not promise live cursors.
 
 **Milestone 5. Collaboration**
 
-- The design note from [Collaboration](#collaboration) is accepted first.
-- Channel, element merge, cursors, reconnect, tombstones. Auth, space, and room membership covered by tests on the API side.
-- `isCollaborating` set only when the socket is up.
+- Pointer route, the client-id page filter in `sseHub` for `drawing.pointer` frames, collaborators in the editor, catch-up on gaps, sharing classes for the drawing write routes in `policy.ts`, and `ownerOnly` dropped from drawing notices.
+- Done when:
+  - Two accounts in a shared space see each other's strokes and cursors on one board.
+  - A person removed from the space stops receiving notices and cursors at once (`sseHub.close`), and their next write is refused.
+  - Offline edits merge on reconnect, with the "replaced by newer edits" notice when it applies.
+  - After an API restart, open pages catch up through `?since=` with nothing lost.
+  - `isCollaborating` is on only while the stream is up.
 
 **Milestone 6. The rest, in any order**
 
-- PPTX (and only PPTX) once a page can be turned into an image without a hand-built exporter in the client.
-- Coarse version history.
-- Share a PNG snapshot into a room message or the assistant via the existing `filesApi.upload` path.
-- A drawing linked from a Node room, if product wants it. That link does not exist on `NodeRoomPage`.
+Each item ships on its own, with its own "Done when":
 
-Manual device passes ride along with milestones 1, 2, and 5. Automated tests stay on the pure helpers; stylus behaviour is checked on hardware, not mocked as a green unit test.
+- **PPTX annotation** (and only PPTX), once a deck can be turned into page pictures without a hand-built exporter in the client. Done when: Annotate appears on a `.pptx`, each slide opens as a page with the slide as its background, and nothing new is stored in Files.
+- **Coarse version history** (`drawing_page_revisions`). Done when: a page lists checkpoints up to the cap, a restore brings the old elements back as an ordinary edit, and another open tab receives the restore.
+- **Format X ask path.** Done when: asking about the open page sends one snapshot plus its typed text, the answer appears beside the canvas, the page's `seq` is unchanged, and a multi-page ask sends only the pages the person chose.
+- **Format X transform path.** Done when: agent-made elements pass `validateElement`, appear only after the person confirms, undo in one step, and can be erased, moved, and drawn over like any stroke.
+- **ensemble-app A1** (it can start any time after milestone 1). Done when: as in the A1 row of [ensemble-app](#ensemble-app).
+- **ensemble-app A2**, after its DOM-bridge measurement. Done when: as in the A2 row.
+- **ensemble-app A3**, only if decision 4 says so. Done when: as in the A3 row.
+- **Style learning**, after its spike. Done when: the spike's two halves pass as [Style learning and interactive output](#style-learning-and-interactive-output) describes, and the feature is off until the person turns it on.
+
+Manual device passes ride along with milestones 0, 1, 2, and 5. Unit tests cover the pure logic, the hand-run `draw-pen.mjs` script covers the pen paths Chromium can synthesise, and stylus behaviour on real hardware is checked on hardware, not mocked as a green unit test.
 
 ## Format X
 
-Format X is an export of any drawing (a notes page, a diagram, a whiteboard, or an annotation) made so an AI agent can answer a question about it or transform it. This section is the engineering shape of the 8 December 2026 call. It does not add a route or a dependency.
+Format X is an export of any drawing (a notes page, a diagram, a whiteboard, or an annotation) made so an AI agent can answer a question about it or transform it. This section is the engineering shape of the Format X call. It does not add a route or a dependency.
 
 The export is a layer in front of the agent, not a new file format the canvas edits. The scene in Ensemble storage stays the source of truth. Format X is a view of that scene, chosen for the question, with the person's context and their query attached. The same layer covers every surface, because every surface is already one Excalidraw scene per page.
 
@@ -617,14 +923,14 @@ Five candidates. They can be combined. The table is the comparison the call aske
 The schema of a custom format stays undecided until we have seen real questions. Shipping it first would freeze the wrong fields.
 
 1. **Ask path, first.** For a question, send one PNG per page the person included (the same `exportToBlob` path as thumbnails, at a reading size, not the annotation pixel cap) plus the typed text elements in order, verbatim. Attach the context envelope below and the query. Vision covers layout and handwriting-as-a-picture. The text list covers words the model would otherwise misread. Do not stitch pages. A multi-page question sends several images with their titles, or asks the person to narrow the selection when the count is high.
-2. **Transform path, beside it.** When the person wants the agent to add or change drawing, send a compact scene JSON (elements we would store via `toStoredScene`, deleted elements removed, files referenced by id and not inlined) and accept element JSON back. The PNG can ride along so the model sees what the points look like. Insertion is specified in [Style learning and interactive output](#style-learning-and-interactive-output) and is the same pipe for a one-off transform that does not use a style profile.
+2. **Transform path, beside it.** When the person wants the agent to add or change drawing, send a compact scene JSON (the page's live elements via `toExcalidrawFile`, deleted elements removed, files referenced by id and not inlined) and accept element JSON back. The PNG can ride along so the model sees what the points look like. Insertion is specified in [Style learning and interactive output](#style-learning-and-interactive-output) and is the same pipe for a one-off transform that does not use a style profile.
 3. **PDF, when a file is the point.** A downloadable PDF of a notebook or of an annotated document, for a person or an agent that already takes PDF. Build it after annotation can raster a page, so notes and markup share one renderer. It is a handoff, not the edit format.
 4. **Long image, on request only.** Offer a stitched image if a specific agent has no per-page vision and no PDF tool. It is not the default. Cap height and page count, and refuse the stitch past the cap with a clear message.
-5. **Custom structure, after evidence.** Add it when ask-path failures are about relationships the JSON already has but the model is not using, or about handwriting we need as text. Likely fields, still not a schema: page order and titles, text elements verbatim, arrow `startBinding` / `endBinding` as named endpoints, shape labels, annotation target (`source_file_id`, page index), text-ink attachments from `drawing_pages.attachments`, and an optional handwriting transcription marked uncertain. Freedraw points stay out of this format. They remain in the scene JSON for anything that must draw.
+5. **Custom structure, after evidence.** Add it when ask-path failures are about relationships the JSON already has but the model is not using, or about handwriting we need as text. Likely fields, still not a schema: page order and titles, text elements verbatim, arrow `startBinding` / `endBinding` as named endpoints, shape labels, annotation target (`source_file_id`, page index), text-ink attachments from each stroke's `customData.ensemble.attachedTo`, and an optional handwriting transcription marked uncertain. Freedraw points stay out of this format. They remain in the scene JSON for anything that must draw.
 
 ### Pipeline
 
-The person is on a drawing, or has selected pages in the list. They choose Ask or Transform and type a query. The host builds Format X from the live buffer when the page is open, otherwise from the stored scene (`GET /api/drawings/pages/:pageId`). A pure helper in `apps/hub-web/lib/draw.ts` builds the payload and is unit-tested. It does not import `@excalidraw/excalidraw`.
+The person is on a drawing, or has selected pages in the list. They choose Ask or Transform and type a query. The host builds Format X from the live buffer when the page is open, otherwise from the stored scene (`GET /api/drawings/pages/:pageId`). A pure helper in `@ensemble/drawing` builds the payload and is unit-tested. It does not import `@excalidraw/excalidraw`. The same helper backs `hub_get_drawing` ([Search and agents](#search-and-agents)), so the assistant, nodes, and Format X read a drawing the same way.
 
 The context envelope is small and always present:
 
@@ -636,18 +942,18 @@ The context envelope is small and always present:
 
 The envelope and the artifact go to the Hub assistant. `runAssistantTurn` in `apps/hub-api/src/assistant/agent.ts` is the existing included-AI path ([33](33_INCLUDED_AI.md)). A room-attached board can later go through a node turn (`apps/hub-api/src/node/`) instead. The browser does not post the drawing to a new vendor. There is no separate model client in the web app.
 
-How a picture reaches a model is already specified for files, plots, and diagrams in [38](38_AGENT_READABLE_FILES.md). Format X should use that attachment path when the artifact is a PNG or a PDF, rather than a second upload format.
+How a picture reaches a model is specified in [38](38_AGENT_READABLE_FILES.md): today only Files rows attached to a turn become image parts (`apps/hub-api/src/files/model-input.ts`, at most 20 attachments and 32 MB per request), and diagrams and plots go as text. Format X keeps that model-input path but feeds it drawing snapshots from `drawing_blobs` instead of creating Files rows, for the quota and Files-grid reasons in [Binaries](#binaries-thumbnails-and-snapshots). A PDF handoff (step 3) is different: the person asked for a file, so it is a Files row.
 
 Two results:
 
-- **Answer.** Text comes back. It is shown beside the canvas, or as a message when the drawing is attached to a room. The scene revision does not change. The answer may name page titles. It does not write elements.
+- **Answer.** Text comes back. It is shown beside the canvas, or as a message when the ask came from a room that follows the drawing. The page's `seq` does not change. The answer may name page titles. It does not write elements.
 - **Transform.** Element JSON comes back. It is validated and inserted as live objects, one undo step, and only after the person confirms. A transform that fails validation is shown as an error and leaves the page untouched. The details of validation and insertion are in the next section, so Ask and Transform share one door and do not grow two parsers.
 
-Minimisation is part of the pipeline. A question about the open page sends that page. Sending the whole notebook is a choice the person makes. Room drawings do not include another member's private notebook. Binary files in Files are fetched only when the chosen format needs those pixels.
+Minimisation is part of the pipeline. A question about the open page sends that page. Sending the whole notebook is a choice the person makes. Room drawings do not include another member's private notebook. Inserted pictures in drawing storage are fetched only when the chosen format needs those pixels.
 
 ## Style learning and interactive output
 
-The second half of the 8 December 2026 call: the agent studies how a person draws, then produces notes and diagrams in that style. The output has to be the drawing, alive on the canvas. The person erases a stroke, moves a box, resizes it, and draws over it with the pen. Those are ordinary Excalidraw elements. A static image, a PDF, or a flattened PNG from the model is the wrong output, including when the picture looks right. The agent emits Excalidraw element JSON. Handwriting-like marks are `freedraw` elements with `points` and, when we have a pressure habit, `pressures`. Shapes, arrows, and typed labels are the matching element types. The canvas inserts that JSON. It does not paint pixels the person cannot pick up.
+The second half of the Format X call: the agent studies how a person draws, then produces notes and diagrams in that style. The output has to be the drawing, alive on the canvas. The person erases a stroke, moves a box, resizes it, and draws over it with the pen. Those are ordinary Excalidraw elements. A static image, a PDF, or a flattened PNG from the model is the wrong output, including when the picture looks right. The agent emits Excalidraw element JSON. Handwriting-like marks are `freedraw` elements with `points` and, when we have a pressure habit, `pressures`. Shapes, arrows, and typed labels are the matching element types. The canvas inserts that JSON. It does not paint pixels the person cannot pick up.
 
 This depends on Format X's transform path and on scenes already stored per page. It waits on a prototype spike ([Interactive output spike](#interactive-output-spike)). It is not one of milestones 0 through 6.
 
@@ -655,7 +961,7 @@ This depends on Format X's transform path and on scenes already stored per page.
 
 ### Data flow
 
-**1. Historical drawings.** The corpus is `drawing_pages.scene` for documents the space owns and the person has included. Notes and diagrams are the useful body of work: they show handwriting, shape choices, and layout. Whiteboard pages are included when the person says so. Annotation ink is a weak sample (the marks follow someone else's page) and stays out unless they opt in per document. Private notebooks are never read to style a drawing on a shared room board.
+**1. Historical drawings.** The corpus is the live `drawing_elements` of pages in documents the space owns and the person has included. Notes and diagrams are the useful body of work: they show handwriting, shape choices, and layout. Whiteboard pages are included when the person says so. Annotation ink is a weak sample (the marks follow someone else's page) and stays out unless they opt in per document. Private notebooks are never read to style a drawing on a shared room board.
 
 **2. Feature and style extraction.** A job reads the included scenes and writes a profile. It prefers counts it can compute from the JSON without a model:
 
@@ -667,15 +973,15 @@ This depends on Format X's transform path and on scenes already stored per page.
 
 Handwriting recognition, if we add it, is a label on the sample ("uncertain text"), produced by the included model, and stored only when the person has agreed to that extra pass. Extraction that can be done with arithmetic stays in hub-api and does not send strokes out.
 
-**3. Style profile storage.** One profile per account, in hub-api, versioned, with `user_id` so account export and deletion include it (`exportAccountData` already exports `userId` models). The row holds the summary stats, the palette, and the capped samples (or Files ids for samples if the JSON is awkward in the row). It does not duplicate every scene. Scenes remain the notes. The profile records which page revisions it was built from, so a rebuild is repeatable. A size cap on the sample set is part of the schema we have not picked. A number to test, not to promise: on the order of a few dozen strokes and one palette, small enough to put in a prompt.
+**3. Style profile storage.** One profile per account, in hub-api, versioned, with `user_id` so account export and deletion include it (`exportAccountData` already exports `userId` models). The row holds the summary stats, the palette, and the capped samples (or `drawing_blobs` rows for samples if the JSON is awkward in the row, not Files rows). It does not duplicate every scene. Scenes remain the notes. The profile records which page `seq` values it was built from, so a rebuild is repeatable. A size cap on the sample set is part of the schema we have not picked. A number to test, not to promise: on the order of a few dozen strokes and one palette, small enough to put in a prompt.
 
 The profile is personal to the account even when the drawings live in a space. A space member must not receive another member's profile through the space export. If `user_id` on the profile row is the space, say so in the schema and exclude it from other members. If it is the account, it follows the account the way settings do. That choice is open and has to be explicit, because this repo uses `user_id` for both.
 
 **4. Generation.** The person asks for a diagram or a note on the open page (or a new page). The request carries the query, the compact style profile, and the current page's elements so the agent adds to the page instead of inventing a second coordinate space. The prompt tells the agent the element types it may return and tells it to match width, colour, roughness, and layout from the profile. Handwriting in the reply is freedraw point lists, coloured and sized like the samples. The prompt refuses image URLs, SVG files, and PNG output. Format X's transform envelope is the request. The reply is a JSON array of elements, nothing else.
 
-**5. Validation.** A pure function, tested in `lib/draw.test.ts`, accepts or rejects the array before the canvas sees it. It checks: the value is an array under a max length, every item has a known Excalidraw `type`, coordinates and dimensions are finite numbers inside a bound, freedraw `points` are pairs of finite numbers and the point count is under a bound, `pressures` is absent or the same length as `points`, ids are new and do not collide with the open page, `fileId` is present only for an image we already have, and the payload contains no binary `dataURL`. On any failure the whole payload is refused. We do not insert the valid prefix of a broken reply. The error on screen is the first check that failed, in words.
+**5. Validation.** `validateElement` from `@ensemble/drawing` (see [Security](#security)), wrapped in a batch check and tested in that package, accepts or rejects the array before the canvas sees it. hub-api runs the same check again on the write. It checks: the value is an array under a max length, every item has a known Excalidraw `type`, coordinates and dimensions are finite numbers inside a bound, freedraw `points` are pairs of finite numbers and the point count is under a bound, `pressures` is absent or the same length as `points`, ids are new and do not collide with the open page, `fileId` is present only for an image we already have, and the payload contains no binary `dataURL`. On any failure the whole payload is refused. We do not insert the valid prefix of a broken reply. The error on screen is the first check that failed, in words.
 
-**6. Insertion.** On confirm, the host assigns ids if the model left them empty, sets `version` and `versionNonce`, and adds the elements through the imperative API (`updateScene`) in a single history entry. They sit in the same scene as the person's ink. Selection, eraser, resize, and the pen work because they are normal elements. The text-and-ink rule applies: a freedraw circle the agent placed on an existing text element can run through `attachmentForStroke` so it stays with that text. The person can draw over the new marks immediately. Autosave then stores the page the usual way, with `baseRevision`, so a rejected race does not drop their drawing.
+**6. Insertion.** On confirm, the host assigns ids if the model left them empty, sets `version` and `versionNonce`, and adds the elements through the imperative API (`updateScene` with `captureUpdate: IMMEDIATELY`) as a single undo step. They sit in the same scene as the person's ink. Selection, eraser, resize, and the pen work because they are normal elements. The text-and-ink rule applies: a freedraw circle the agent placed on an existing text element can run through `attachmentForStroke` so it stays with that text. The person can draw over the new marks immediately. Each inserted element carries `customData.ensemble.by = "agent"`, so the page can show what the agent added. Autosave then sends the new elements the usual way, and the per-element merge means a concurrent edit elsewhere cannot drop them or the person's own strokes.
 
 The spike that has to succeed before this is scheduled: a fixture of element JSON, including one freedraw word and one rectangle with an arrow, inserted on a dev canvas, then erased, moved, resized, and drawn over with the pen. No model in that half. The second half of the spike sends one prompt with a tiny hand-built profile and checks that validation accepts the reply and the canvas can host it. Screenshots of both halves belong in the spike note.
 
