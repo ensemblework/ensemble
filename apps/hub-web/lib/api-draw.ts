@@ -52,8 +52,15 @@ export type DrawingDocument = {
 
 export type DrawingPageRead = { document: DrawingDocument; page: DrawingPageView; seq: number; elements: StoredElement[] };
 export type DrawingChanges = { seq: number; elements: StoredElement[] };
-/** `wrote`: whether `seq` is this batch's own; when false, nothing was written and `seq` is the page's current one. */
-export type DrawingWrite = { seq: number; wrote: boolean; accepted: string[]; superseded: StoredElement[]; refused: Refusal[] };
+/**
+ * `wrote`: whether `seq` is this batch's own; when false, nothing was written and `seq` is the page's current one.
+ * `kept`: the stored copy of each refused element the page already has, to put back (a refused edit of a mark
+ * is reverted, never removed).
+ */
+export type DrawingWrite = { seq: number; wrote: boolean; accepted: string[]; superseded: StoredElement[]; refused: Refusal[]; kept: StoredElement[] };
+
+/** The target as stored: its kind and id (a task's page id; a whiteboard's document id), and the task for a task page. */
+export type DrawingTargetInfo = { kind: DrawingTargetKind; id: string | null; taskId: string | null; title: string };
 
 /**
  * `drawing.changed` on the live stream: rows were written on `pageId`. It carries no elements. `kind` and
@@ -76,12 +83,13 @@ const pageBase = (target: DrawingTarget, pageId: string) => `${base(target)}/pag
 
 export const drawApi = {
   /** The target's drawing document and its pages, or null when nothing is drawn there yet. */
-  document: (target: DrawingTarget) => get<{ document: DrawingDocument | null }>(base(target)),
+  document: (target: DrawingTarget) => get<{ document: DrawingDocument | null; target: DrawingTargetInfo }>(base(target)),
   /**
    * Finds or makes the target's drawing document. A file sends each page's size, in page coordinates. A task
    * whose page was never written answers 409 (`no_page`).
    */
-  open: (target: DrawingTarget, pages?: Array<{ width: number; height: number }>) => post<{ document: DrawingDocument }>(base(target), pages ? { pages } : {}),
+  open: (target: DrawingTarget, pages?: Array<{ width: number; height: number }>) =>
+    post<{ document: DrawingDocument; target: DrawingTargetInfo }>(base(target), pages ? { pages } : {}),
   page: (target: DrawingTarget, pageId: string) => get<DrawingPageRead>(pageBase(target, pageId)),
   /** Rows written after `since`, tombstones included. A 410 (code `reload`) means read the whole page again. */
   changes: (target: DrawingTarget, pageId: string, since: number) => get<DrawingChanges>(`${pageBase(target, pageId)}/elements?since=${since}`),

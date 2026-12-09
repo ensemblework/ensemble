@@ -11,7 +11,7 @@ import {
   type Versioned,
 } from "@ensemble/drawing";
 import { ApiError, KEEPALIVE_BYTES } from "../api";
-import { noticeIsFor, type DrawApi, type DrawingChangedNotice, type DrawingDocument, type DrawingPageView, type DrawingTarget } from "../api-draw";
+import { noticeIsFor, type DrawApi, type DrawingChangedNotice, type DrawingDocument, type DrawingPageView, type DrawingTarget, type DrawingTargetInfo } from "../api-draw";
 import { OUTBOX_MAX_AGE_MS, type Outbox } from "./outbox";
 
 /**
@@ -44,7 +44,7 @@ export type SyncSnapshot = {
   seq: number;
   document: DrawingDocument | null;
   page: DrawingPageView | null;
-  /** Elements that can never be saved, with why. They are taken off the canvas. */
+  /** The latest refusals, with why: each refused edit of a stored element was reverted, each never-stored element removed. */
   refused: readonly Refusal[];
   /** This device's changes that lost to newer edits made elsewhere. */
   replaced: number;
@@ -70,11 +70,19 @@ export type SyncOptions = {
   /** Null when this browser cannot keep an outbox; leaving the page then asks first. */
   outbox: Outbox | null;
   clientId?: string;
-  /** Elements from elsewhere (another tab or person, or the server's copy that won): apply them without an undo step. */
+  /**
+   * Elements the canvas must show as given, replacing its copies by id without an undo step: another tab's or
+   * person's changes, the server's copy that won, a refused edit's stored copy (older than the canvas's: the edit
+   * is reverted), and this tab's own elements after saving cleaned them (a dropped unsafe link). The store has
+   * already merged them; the host does not merge again.
+   */
   onRemote?: (elements: StoredElement[]) => void;
   /** The page had to be read again whole: replace what is shown with these. */
   onReset?: (elements: StoredElement[]) => void;
-  /** Elements that can never be saved: take them off the canvas and say why. */
+  /**
+   * Elements that were never stored and can never be: take them off the canvas and say why. A refused change to
+   * an element the page already has is not here: it comes back through `onRemote` as the stored copy.
+   */
   onRefused?: (refusals: Refusal[]) => void;
   /** Wait after a change before sending, so a stroke's end and the next one go together. */
   sendDelayMs?: number;
@@ -104,18 +112,20 @@ export function canvasKey(target: DrawingTarget, pageIndex = 0): string {
 }
 
 /**
- * The outbox key of a canvas by its stored target, once the document is known: one task page reached as
- * `task` or as `page` shares it.
+ * The outbox keys of a canvas once its stored target is known: the stored kind and id first (where new entries
+ * go), then its task's key for a task page. One task page reached as `task` or as `page` finds both.
  */
-export function storedCanvasKey(document: Pick<DrawingDocument, "id" | "kind" | "targetId">, pageIndex = 0): string {
-  return `${document.kind}:${document.targetId ?? document.id}:${pageIndex}`;
+export function storedCanvasKeys(target: Pick<DrawingTargetInfo, "kind" | "id" | "taskId">, pageIndex = 0): string[] {
+  const keys = target.id ? [`${target.kind}:${target.id}:${pageIndex}`] : [];
+  if (target.taskId) keys.push(`task:${target.taskId}:${pageIndex}`);
+  return keys;
 }
 
 export class DrawingSync {
   readonly clientId: string;
-  /** The outbox key before the document is known; `storedKey` once it is. Entries under either are replayed. */
+  /** The outbox key as the screen names the canvas; `storedKeys` once the target is known. Entries under any are replayed. */
   readonly key: string;
-  private storedKey: string | null = null;
+  private storedKeys: string[] = [];
   private readonly elements = new Map<string, StoredElement>();
   /** What this tab changed that the server has not confirmed, newest copy per id. */
   private readonly unsent = new Map<string, StoredElement>();
@@ -186,16 +196,16 @@ export class DrawingSync {
 
   /** Where new outbox entries go, and the keys whose entries belong to this canvas. */
   private get outboxKey(): string {
-    return this.storedKey ?? this.key;
+    return this.storedKeys[0] ?? this.key;
   }
 
   private get outboxKeys(): string[] {
-    return this.storedKey && this.storedKey !== this.key ? [this.storedKey, this.key] : [this.key];
+    return [...new Set([...this.storedKeys, this.key])];
   }
 
-  private know(document: DrawingDocument | null): void {
+  private know(document: DrawingDocument | null, target?: DrawingTargetInfo): void {
     this.document = document;
-    if (document) this.storedKey = storedCanvasKey(document, this.options.pageIndex);
+    if (target) this.storedKeys = storedCanvasKeys(target, this.options.pageIndex);
   }
 
   /** Runs a host callback; a host that throws must not break saving or catching up. */
@@ -239,12 +249,12 @@ export class DrawingSync {
   private async read(): Promise<void> {
     const { api, target, outbox, scope } = this.options;
     try {
-      const { document } = await api.document(target);
+      const { document, target: stored } = await api.document(target);
       const page = document ? this.pageOf(document) : undefined;
-      this.know(document);
+      this.know(document, stored);
       if (page) {
         const read = await api.page(target, page.id);
-        this.know(read.document);
+        this.document = read.document;
         this.page = read.page;
         this.known = Math.max(this.known, read.seq);
         // Read again after the drawing was made elsewhere: what arrived is applied like any remote change.
@@ -300,6 +310,7 @@ export class DrawingSync {
   update(elements: readonly StoredElement[]): void {
     const changed: StoredElement[] = [];
     const refused: Refusal[] = [];
+    const tidied: StoredElement[] = [];
     for (const element of elements) {
       const current = this.elements.get(element.id);
       if (sameVersion(current, element) || sameVersion(this.rejected.get(element.id), element)) continue;
@@ -312,8 +323,13 @@ export class DrawingSync {
         continue;
       }
       changed.push(checked.element);
+      // Saving cleaned it (a dropped unsafe link, an older arrow's `elbowed`): the canvas shows what is stored.
+      const cleaned = checked.element as Partial<Record<"link" | "elbowed", unknown>>;
+      const given = element as Partial<Record<"link" | "elbowed", unknown>>;
+      if (!checked.element.isDeleted && (cleaned.link !== given.link || cleaned.elbowed !== given.elbowed)) tidied.push(checked.element);
     }
-    if (refused.length) this.refuse(refused);
+    if (refused.length) this.refuse(refused, "local");
+    if (tidied.length) this.tell(this.options.onRemote, tidied);
     if (!changed.length) {
       if (refused.length) this.emit();
       return;
@@ -340,9 +356,42 @@ export class DrawingSync {
     }
   }
 
-  private refuse(refusals: Refusal[]): void {
+  /**
+   * Refusals are kept for the page to show. A refused copy is remembered, so a canvas passing it again does not
+   * resend it. An element the page already has is put back as its stored copy: from the server, its `kept` copy,
+   * but only while the copy known here is still the refused one or older than `kept` (a newer copy from elsewhere,
+   * or a newer edit waiting to be sent, stays); before sending, the copy known here. An element that was never
+   * stored goes to `onRefused` and leaves this store, unless a newer edit of it is waiting.
+   */
+  private refuse(refusals: Refusal[], from: { kept: StoredElement[]; sent: Map<string, StoredElement> } | "local"): void {
     this.refused = [...this.refused, ...refusals].slice(-50);
-    this.tell(this.options.onRefused, refusals);
+    const back = new Map<string, StoredElement>();
+    const gone: Refusal[] = [];
+    for (const refusal of refusals) {
+      if (from === "local") {
+        const known = this.elements.get(refusal.id);
+        if (known) back.set(refusal.id, known);
+        else gone.push(refusal);
+        continue;
+      }
+      const mine = from.sent.get(refusal.id);
+      if (mine) this.rejected.set(refusal.id, mine);
+      const local = this.elements.get(refusal.id);
+      const stillMine = !local || (mine !== undefined && sameVersion(local, mine));
+      const kept = from.kept.find((element) => element.id === refusal.id);
+      if (kept) {
+        if (stillMine || (local && wins(kept, local))) back.set(refusal.id, kept);
+        continue;
+      }
+      if (!stillMine) continue;
+      this.elements.delete(refusal.id);
+      gone.push(refusal);
+    }
+    if (back.size) {
+      for (const element of back.values()) this.elements.set(element.id, element);
+      this.tell(this.options.onRemote, [...back.values()]);
+    }
+    if (gone.length) this.tell(this.options.onRefused, gone);
   }
 
   private schedule(ms: number): void {
@@ -392,11 +441,12 @@ export class DrawingSync {
   /** The canvas's page, made with the target's drawing document on the first stroke. */
   private async ensurePage(): Promise<string> {
     if (this.page) return this.page.id;
-    const { document } = await this.options.api.open(this.options.target, this.options.pageSizes?.());
+    const { document, target } = await this.options.api.open(this.options.target, this.options.pageSizes?.());
+    this.know(document, target);
     const page = this.pageOf(document);
     if (!page) throw new ApiError("This page of the file has no drawing page.", 404);
     const read = await this.options.api.page(this.options.target, page.id);
-    this.know(read.document);
+    this.document = read.document;
     this.page = read.page;
     this.applyRemote(read.elements);
     if (read.seq > this.known) this.known = read.seq;
@@ -436,7 +486,7 @@ export class DrawingSync {
           settled.push(mine);
           if (sameVersion(this.unsent.get(refusal.id), mine)) this.unsent.delete(refusal.id);
         }
-        this.refuse(result.refused);
+        this.refuse(result.refused, { kept: result.kept ?? [], sent });
       }
       if (outbox && settled.length) for (const key of this.outboxKeys) await outbox.settle(scope, key, settled).catch(() => undefined);
       this.error = null;
@@ -555,7 +605,7 @@ export class DrawingSync {
     }
     this.known = read.seq;
     this.page = read.page;
-    this.know(read.document);
+    this.document = read.document;
     this.tell(this.options.onReset, orderElements([...this.elements.values()]));
   }
 
