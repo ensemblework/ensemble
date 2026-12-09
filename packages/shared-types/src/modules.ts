@@ -22,10 +22,15 @@ export function isPreviewModule(id: string): id is PreviewModule {
   return (PREVIEW_MODULES as readonly string[]).includes(id);
 }
 
-/** `next` with the preview modules of `current` kept: applying a template does not touch them. */
+/**
+ * `next`'s offered modules with `current`'s preview modules: applying a template, undoing one or onboarding
+ * neither adds nor removes a preview module.
+ */
 export function keepPreviewModules(next: string, current: string | null | undefined): string {
+  const offered = [...parseModules(next)].filter((id) => !isPreviewModule(id));
   const kept = [...parseModules(current)].filter(isPreviewModule);
-  return kept.length ? serializeModules([...parseModules(next), ...kept]) : next;
+  const same = !kept.length && offered.length === parseModules(next).size;
+  return same ? next : serializeModules([...offered, ...kept]);
 }
 
 /** Sorted, stable, and short enough for a session column. */

@@ -1,12 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { STARTER_SOURCE, allIds, explainDiagram, looksLikeMermaid, parseDiagram, printDiagram, renderDiagramSvg, toMermaid, type DiagramModel } from "@ensemble/block-diagrams";
+import { STARTER_SOURCE, explainDiagram, looksLikeMermaid, parseDiagram, printDiagram, renderDiagramSvg, toMermaid, type DiagramModel } from "@ensemble/block-diagrams";
 import { placeMissing } from "@ensemble/block-diagrams/layout";
 import { rememberRevision } from "../diagrams/history.js";
 import { declareModule } from "../lib/module-gate.js";
 import { sseHub } from "../lib/sse.js";
-import { copyInk, markLostInk } from "../drawings/store.js";
+import { copyInk, judgeDiagramInk } from "../drawings/store.js";
 import { accountIdOf } from "../lib/auth.js";
 
 const writeBody = z.object({
@@ -74,10 +74,6 @@ const svgCache = new Map<string, string>();
 export async function diagramRoutes(app: FastifyInstance): Promise<void> {
   declareModule(app, "diagrams");
   const db = app.prisma;
-
-  /** Ink anchored to a block that a save removed is marked lost, and found again when the block returns. */
-  const judgeInk = (space: string, id: string, model: unknown) =>
-    markLostInk(db, { space, target: { kind: "diagram", id }, ids: model && typeof model === "object" && "nodes" in model ? allIds(model as DiagramModel) : [] });
 
   app.get("/api/diagrams/links", async (request) => {
     const query = z
@@ -238,22 +234,26 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
       : normalized
         ? titleFor(undefined, normalized.model, current.title)
         : current.title;
-    const updated = await db.blockDiagram.updateMany({
-      where: { id, userId: request.userId, deletedAt: null, version: body.version },
-      data: {
-        title,
-        ...(normalized
-          ? { source: normalized.source, document: normalized.model as unknown as Prisma.InputJsonValue }
-          : {}),
-        version: { increment: 1 },
-      },
+    const updated = await db.$transaction(async (tx) => {
+      const result = await tx.blockDiagram.updateMany({
+        where: { id, userId: request.userId, deletedAt: null, version: body.version },
+        data: {
+          title,
+          ...(normalized
+            ? { source: normalized.source, document: normalized.model as unknown as Prisma.InputJsonValue }
+            : {}),
+          version: { increment: 1 },
+        },
+      });
+      // Ink on a block this save removed is marked lost (and found again when it returns), with the save.
+      if (result.count && normalized) await judgeDiagramInk(tx, { space: request.userId, diagramId: id, model: normalized.model });
+      return result;
     });
     if (!updated.count) {
       return reply.code(409).send({ error: "This diagram was updated somewhere else. Reload it and try again." });
     }
     const row = await db.blockDiagram.findFirst({ where: { id, userId: request.userId, deletedAt: null } });
     if (!row) return notFound(reply);
-    if (normalized) await judgeInk(request.userId, id, row.document);
     // Anyone else with it open (another tab, or someone it is shared with) picks up the change.
     sseHub.publish(request.userId, { event: "diagram", data: { id, version: row.version }, about: { kind: "diagram", id } });
     return { diagram: present(row) };
@@ -290,16 +290,19 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
       source: current.source,
       document: current.document as object,
     });
-    const updated = await db.blockDiagram.update({
-      where: { id },
-      data: {
-        title: revision.title,
-        source: revision.source,
-        document: revision.document as object,
-        version: { increment: 1 },
-      },
+    const updated = await db.$transaction(async (tx) => {
+      const row = await tx.blockDiagram.update({
+        where: { id },
+        data: {
+          title: revision.title,
+          source: revision.source,
+          document: revision.document as object,
+          version: { increment: 1 },
+        },
+      });
+      await judgeDiagramInk(tx, { space: request.userId, diagramId: id, model: row.document });
+      return row;
     });
-    await judgeInk(request.userId, id, updated.document);
     sseHub.publish(request.userId, { event: "diagram", data: { id, version: updated.version }, about: { kind: "diagram", id } });
     return { diagram: present(updated) };
   });

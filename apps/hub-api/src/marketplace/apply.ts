@@ -93,24 +93,28 @@ async function remember(tx: Db, userId: string, snapshot: Snapshot) {
   if (oldest.length) await tx.templateApplication.deleteMany({ where: { id: { in: oldest.map((row) => row.id) } } });
 }
 
-async function restore(tx: Db, userId: string, snapshot: Snapshot) {
+async function restore(tx: Db, userId: string, snapshot: Snapshot): Promise<string> {
+  // Undo brings back the template's modules, not a preview module's state (shared-types `keepPreviewModules`).
+  const current = await tx.user.findUnique({ where: { id: userId }, select: { moduleSet: true } });
+  const modules = keepPreviewModules(snapshot.modules, current?.moduleSet);
   await writeLayouts(tx, userId, snapshot.layouts, snapshot.templateId);
   await tx.user.update({
     where: { id: userId },
     data: {
-      moduleSet: snapshot.modules,
+      moduleSet: modules,
       activeTemplateId: snapshot.templateId,
       appliedVersion: snapshot.version,
       chromeLabels: (snapshot.labels ?? {}) as object,
       templateExpiresAt: snapshot.expiresAt ? new Date(snapshot.expiresAt) : null,
     },
   });
-  await tx.session.updateMany({ where: { userId }, data: { modules: snapshot.modules } });
+  await tx.session.updateMany({ where: { userId }, data: { modules } });
   await saveSettings(tx as unknown as PrismaClient, userId, {
     assistant: { actAs: snapshot.actAs },
     appearance: { accent: snapshot.accent, accentCustom: snapshot.accentCustom },
   });
   await writeLens(tx, userId, snapshot.lens);
+  return modules;
 }
 
 async function writeLens(tx: Db, userId: string, lens: unknown) {
@@ -272,8 +276,8 @@ export async function revertMarketplace(prisma: PrismaClient, userId: string): P
     if (!latest) fail(400, "Nothing to revert.");
     const snapshot = latest.snapshot as Snapshot;
     await tx.templateApplication.delete({ where: { id: latest.id } });
-    await restore(tx, userId, snapshot);
-    return { id: snapshot.templateId ?? "default", modules: snapshot.modules };
+    const modules = await restore(tx, userId, snapshot);
+    return { id: snapshot.templateId ?? "default", modules };
   });
   toldSkills(userId, before, result.modules);
   return result;

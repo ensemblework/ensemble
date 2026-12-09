@@ -170,9 +170,11 @@ export function isCodeRelay(path: string): boolean {
   return /^\/api\/devices\/[^/]+\/(code|terminal)(\/output)?$/.test(path);
 }
 
+const DRAWING_WRITE = /^\/api\/drawings\/[^/]+\/[^/]+\/pages\/([^/]+)\/elements$/;
+
 /** A drawing page's element writes: one every quarter second or so while a person draws. */
 export function isDrawingWrite(path: string): boolean {
-  return /^\/api\/drawings\/[^/]+\/[^/]+\/pages\/[^/]+\/elements$/.test(path);
+  return DRAWING_WRITE.test(path);
 }
 
 /** Library skills added, updated or replaced: each request reads every SKILL.md it carries. */
@@ -227,8 +229,9 @@ export function clientAddress(request: FastifyRequest): string {
 export function rateLimitKey(bucket: RateBucket, request: FastifyRequest, path = ""): string {
   if ((bucket === "device" || bucket === "deviceFiles" || bucket === "deviceTerminal") && request.tokenId) return `${bucket}:${request.tokenId}`;
   if ((bucket === "mcp" || bucket === "cliApprove" || bucket === "skills") && request.userId) return `${bucket}:user:${request.userId}`;
-  // Per space and page (the normalised path names the page): two pages drawn on at once each get the full allowance.
-  if (bucket === "drawings" && request.userId) return `${bucket}:user:${request.userId}:${path}`;
+  // Per person and page: each person drawing on one page gets the full allowance, and a page reached through
+  // its task or its own id is one bucket.
+  if (bucket === "drawings" && request.userId) return `${bucket}:account:${request.accountId ?? request.userId}:page:${DRAWING_WRITE.exec(path)?.[1] ?? path}`;
   if ((bucket === "model" || bucket === "token" || bucket === "device" || bucket === "browse" || bucket === "code") && request.userId) return `${bucket}:user:${request.userId}`;
   return `${bucket}:ip:${clientAddress(request)}`;
 }

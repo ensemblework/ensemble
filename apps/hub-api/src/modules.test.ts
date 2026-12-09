@@ -189,4 +189,7 @@ test("drawings is a preview module: gated, never offered, kept when a template a
   assert.equal(keepPreviewModules("diagrams", "code,drawings"), "diagrams,drawings");
   assert.equal(keepPreviewModules("diagrams", "code"), "diagrams");
   assert.equal(keepPreviewModules("diagrams", null), "diagrams");
+  // Undoing a template brings back its offered modules, never a preview module's old state.
+  assert.equal(keepPreviewModules("code,diagrams,drawings", "code"), "code,diagrams");
+  assert.equal(keepPreviewModules("code,diagrams", "drawings"), "code,diagrams,drawings");
 });

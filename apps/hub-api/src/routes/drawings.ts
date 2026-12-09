@@ -15,14 +15,13 @@ import {
   findTarget,
   pageOf,
   pageView,
+  publishInkChange,
   readPage,
   writeElements,
   type RouteKind,
-  type Target,
 } from "../drawings/store.js";
 import { accountIdOf } from "../lib/auth.js";
 import { declareModule } from "../lib/module-gate.js";
-import { sseHub } from "../lib/sse.js";
 
 // Ink on a target (docs/stylus-drawing-build.md, "Data model and routes"). Every route names its target by kind
 // and id, so a single shared item binds the routes of its own ink (`SHARE_RULES` in sharing/policy.ts), and
@@ -42,21 +41,6 @@ const writeBody = z.object({
 
 /** A write's body: the batch cap plus room for the envelope. */
 const WRITE_BODY_LIMIT = BATCH_MAX_BYTES + 64 * 1024;
-
-/**
- * `drawing.changed`: rows were written on a page of the target's ink. It carries no elements; clients with the
- * target open fetch what changed. `about` names the target, and `taskId` the task when the target is a task's
- * page, so single-item shares hear about their own item only (`shareSees` in lib/sse.ts).
- */
-export function drawingNotice(space: string, target: Target, change: { documentId: string; pageId: string; seq: number; clientId: string | null }): void {
-  const kind = target.kind;
-  const targetId = target.id ?? change.documentId;
-  sseHub.publish(space, {
-    event: "drawing.changed",
-    data: { kind, id: targetId, taskId: target.taskId, ...change },
-    about: { kind, id: targetId },
-  });
-}
 
 export async function drawingRoutes(app: FastifyInstance): Promise<void> {
   declareModule(app, "drawings");
@@ -128,8 +112,9 @@ export async function drawingRoutes(app: FastifyInstance): Promise<void> {
         refused: batch.refused,
         lastInput: body.lastInput,
       });
-      if (result.wrote) drawingNotice(request.userId, target, { documentId: document.id, pageId: page.id, seq: result.seq, clientId: body.clientId });
-      return { seq: result.seq, accepted: result.accepted, superseded: result.superseded, refused: result.refused };
+      if (result.wrote) publishInkChange(request.userId, target, { documentId: document.id, pageId: page.id, seq: result.seq, clientId: body.clientId });
+      // `wrote`: whether `seq` is this batch's own; when false it is just the page's current seq.
+      return { seq: result.seq, wrote: result.wrote, accepted: result.accepted, superseded: result.superseded, refused: result.refused };
     });
   }
 }

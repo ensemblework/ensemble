@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { ONBOARDING_TOUR_KEY, PageDocument, READY_ONBOARDING_TOUR } from "@ensemble/shared-types";
-import { FULL_MODULE_SET } from "@ensemble/shared-types/modules";
+import { FULL_MODULE_SET, keepPreviewModules } from "@ensemble/shared-types/modules";
 import { templateByMarketId } from "@ensemble/shared-types/marketplace";
 import { signupDeskId, templateById, type OnboardingRole, type RoleTemplate } from "@ensemble/shared-types/templates";
 import { templateDeskLayout } from "@ensemble/shared-types/manifest";
@@ -265,7 +265,7 @@ export async function applyOnboarding(prisma: PrismaClient, userId: string, temp
     const marketId = signupDeskId(template.id);
     const market = marketId === "default" ? null : templateByMarketId(marketId);
     if (marketId !== "default" && !market) throw Object.assign(new Error("That desk is not in the catalog."), { statusCode: 500 });
-    const modules = market ? [...market.modules].sort().join(",") : FULL_MODULE_SET;
+    const modules = keepPreviewModules(market ? [...market.modules].sort().join(",") : FULL_MODULE_SET, user.moduleSet);
     await tx.user.update({
       where: { id: userId },
       data: {

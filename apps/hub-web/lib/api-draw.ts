@@ -52,7 +52,8 @@ export type DrawingDocument = {
 
 export type DrawingPageRead = { document: DrawingDocument; page: DrawingPageView; seq: number; elements: StoredElement[] };
 export type DrawingChanges = { seq: number; elements: StoredElement[] };
-export type DrawingWrite = { seq: number; accepted: string[]; superseded: StoredElement[]; refused: Refusal[] };
+/** `wrote`: whether `seq` is this batch's own; when false, nothing was written and `seq` is the page's current one. */
+export type DrawingWrite = { seq: number; wrote: boolean; accepted: string[]; superseded: StoredElement[]; refused: Refusal[] };
 
 /**
  * `drawing.changed` on the live stream: rows were written on `pageId`. It carries no elements. `kind` and

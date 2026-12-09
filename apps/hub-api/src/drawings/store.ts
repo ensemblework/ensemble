@@ -13,7 +13,9 @@ import {
   type StoredElement,
   type TargetKind as InkTargetKind,
 } from "@ensemble/drawing";
+import { allIds, type DiagramModel } from "@ensemble/block-diagrams";
 import { hasModule } from "@ensemble/shared-types";
+import { sseHub } from "../lib/sse.js";
 
 // The drawing store (docs/stylus-drawing-build.md, "Data model and routes"): one document per target that has
 // ink (a page, project, meeting, diagram or file) or per whiteboard, its pages, and one row per element,
@@ -57,6 +59,14 @@ export const CATCH_UP_MAX = 5_000;
 export const TOMBSTONE_DAYS = 30;
 /** How long ink whose block or node is gone is kept, so undo or a restore can bring it back. */
 export const LOST_INK_DAYS = 30;
+/** Bytes of live elements one page may hold: past it, new and growing elements are refused; shrinking and erasing still go through. */
+export const INK_PAGE_BYTES = 32 * 1024 * 1024;
+/** Bytes of live elements one space's drawings may hold in all. */
+export const INK_SPACE_BYTES = 512 * 1024 * 1024;
+/** Bytes a catch-up returns before it asks the client to read the page again instead. */
+export const CATCH_UP_BYTES = 16 * 1024 * 1024;
+/** Typed text elements read for a page's `search_text`. */
+const SEARCH_TEXTS_MAX = 2_000;
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -196,6 +206,31 @@ export async function documentPages(db: Db, documentId: string): Promise<PageRow
   const rows = await db.drawingPage.findMany({ where: { id: { in: ids.map((row) => row.id) } } });
   const byId = new Map(rows.map((row) => [row.id, row]));
   return ids.flatMap((row) => byId.get(row.id) ?? []);
+}
+
+/**
+ * `drawing.changed`: rows were written on a page of a target's ink. It carries no elements; clients with the
+ * target open fetch what changed. `about` names the target, and `taskId` the task when the target is a task's
+ * page, so single-item shares hear about their own item only (`shareSees` in lib/sse.ts). `clientId` is the
+ * writing tab, null for the server's own sweeps.
+ */
+export function publishInkChange(
+  space: string,
+  target: { kind: TargetKind; id: string | null; taskId: string | null },
+  change: { documentId: string; pageId: string; seq: number; clientId: string | null },
+): void {
+  if (target.kind === "template") return;
+  const id = target.id ?? change.documentId;
+  sseHub.publish(space, { event: "drawing.changed", data: { kind: target.kind, id, taskId: target.taskId, ...change }, about: { kind: target.kind, id } });
+}
+
+/** The notice for a page the server itself changed (a sweep), resolving its target. */
+async function publishPageChange(db: Db, pageId: string, seq: number): Promise<void> {
+  const page = await db.drawingPage.findUnique({ where: { id: pageId }, select: { documentId: true, userId: true, document: { select: { targetKind: true, targetId: true } } } });
+  if (!page) return;
+  const kind = page.document.targetKind as TargetKind;
+  const taskId = kind === "page" && page.document.targetId ? ((await db.taskPage.findUnique({ where: { id: page.document.targetId }, select: { taskId: true } }))?.taskId ?? null) : null;
+  publishInkChange(page.userId, { kind, id: page.document.targetId, taskId }, { documentId: page.documentId, pageId, seq, clientId: null });
 }
 
 export type PageSize = { width: number; height: number };
@@ -348,6 +383,9 @@ export async function changesSince(db: PrismaClient, pageId: string, since: numb
       const page = await tx.drawingPage.findUniqueOrThrow({ where: { id: pageId }, select: { seq: true, sweptThroughSeq: true } });
       if (since < page.sweptThroughSeq) return null;
       if (since >= page.seq) return { seq: page.seq, elements: [] as StoredElement[] };
+      const [size] = await tx.$queryRaw<Array<{ count: number; bytes: number }>>`
+        SELECT COUNT(*)::int AS count, COALESCE(SUM(size), 0)::bigint::float8 AS bytes FROM drawing_elements WHERE page_id = ${pageId} AND seq > ${since}`;
+      if (!size || size.count > CATCH_UP_MAX || size.bytes > CATCH_UP_BYTES) return null;
       const rows = await tx.$queryRaw<StoredRow[]>`
         SELECT data FROM drawing_elements WHERE page_id = ${pageId} AND seq > ${since}
         ORDER BY seq, element_id COLLATE "C" LIMIT ${CATCH_UP_MAX + 1}`;
@@ -419,10 +457,14 @@ export async function writeElements(
 
   return db.$transaction(
     async (tx) => {
-      const [locked] = await tx.$queryRaw<Array<{ seq: number; element_count: number; archived_at: Date | null }>>`
-        SELECT seq, element_count, archived_at FROM drawing_pages WHERE id = ${input.pageId} AND user_id = ${input.space} FOR UPDATE`;
+      const [locked] = await tx.$queryRaw<Array<{ seq: number; element_count: number; approx_bytes: number; archived_at: Date | null }>>`
+        SELECT seq, element_count, approx_bytes, archived_at FROM drawing_pages WHERE id = ${input.pageId} AND user_id = ${input.space} FOR UPDATE`;
       if (!locked) throw new DrawingError(404, NOT_FOUND);
       if (locked.archived_at) throw new DrawingError(404, "This page was archived.", "archived");
+      const [space] = await tx.$queryRaw<Array<{ bytes: number }>>`
+        SELECT COALESCE(SUM(approx_bytes), 0)::bigint::float8 AS bytes FROM drawing_pages WHERE user_id = ${input.space}`;
+      let pageBytes = locked.approx_bytes;
+      let spaceBytes = space?.bytes ?? 0;
       const ids = candidates.map((element) => element.id);
       const current = ids.length
         ? await tx.$queryRaw<CurrentRow[]>`
@@ -455,6 +497,18 @@ export async function writeElements(
           refused.push({ id: element.id, code: "budget", reason: `This page is full: it holds ${INK_PAGE_LIMIT.toLocaleString("en-US")} marks. Erase some to add more.` });
           continue;
         }
+        // Bytes: a change that grows the page past its size or the space past its total is refused; shrinking and erasing go through.
+        const growth = sizeOf(element) - (row?.size ?? 0);
+        if (growth > 0 && pageBytes + growth > INK_PAGE_BYTES) {
+          refused.push({ id: element.id, code: "budget", reason: "This page holds as much ink as it can. Erase some to add more." });
+          continue;
+        }
+        if (growth > 0 && spaceBytes + growth > INK_SPACE_BYTES) {
+          refused.push({ id: element.id, code: "budget", reason: "This space holds as much ink as it can. Erase some to add more." });
+          continue;
+        }
+        pageBytes += growth;
+        spaceBytes += growth;
         if (becomesLive) live += 1;
         else if (element.isDeleted && row && !row.is_deleted) live -= 1;
         winners.push(element);
@@ -507,8 +561,12 @@ export async function writeElements(
           }
           let searchText: string | undefined;
           if (textChanged) {
+            // Only the fields reading order needs, and a bounded number of text elements.
             const texts = await tx.$queryRaw<StoredRow[]>`
-              SELECT data FROM drawing_elements WHERE page_id = ${input.pageId} AND NOT is_deleted AND data->>'type' = 'text'`;
+              SELECT jsonb_build_object('id', element_id, 'type', 'text', 'isDeleted', false, 'x', data->'x', 'y', data->'y',
+                'text', data->'text', 'originalText', data->'originalText', 'customData', data->'customData') AS data
+              FROM drawing_elements WHERE page_id = ${input.pageId} AND NOT is_deleted AND data->>'type' = 'text'
+              ORDER BY z_index COLLATE "C" NULLS LAST, element_id COLLATE "C" LIMIT ${SEARCH_TEXTS_MAX}`;
             searchText = pageText(texts.map((row) => row.data as unknown as StoredElement)).slice(0, 100_000);
           }
           await tx.drawingPage.update({
@@ -560,6 +618,12 @@ export async function markLostInk(db: Db, input: { space: string; target: { kind
   return { lost: rows.filter((row) => row.lost).length, found: rows.filter((row) => !row.lost).length };
 }
 
+/** `markLostInk` for a diagram from its model's ids: every diagram write calls it in its own transaction. */
+export function judgeDiagramInk(db: Db, input: { space: string; diagramId: string; model: unknown }) {
+  const ids = input.model && typeof input.model === "object" && "nodes" in input.model ? allIds(input.model as DiagramModel) : [];
+  return markLostInk(db, { space: input.space, target: { kind: "diagram", id: input.diagramId }, ids });
+}
+
 /**
  * Deletes this space's ink that has been lost for longer than `before` allows: each element becomes a tombstone
  * one version up, in a new batch of its page, so open tabs and offline copies drop it too.
@@ -569,7 +633,7 @@ export async function sweepLostInk(db: PrismaClient, userId: string, before: Dat
     SELECT DISTINCT page_id FROM drawing_elements WHERE user_id = ${userId} AND NOT is_deleted AND anchor_lost_at < ${before}`;
   let removed = 0;
   for (const { page_id: pageId } of pages) {
-    removed += await db.$transaction(async (tx) => {
+    const swept = await db.$transaction(async (tx) => {
       const [page] = await tx.$queryRaw<Array<{ seq: number }>>`SELECT seq FROM drawing_pages WHERE id = ${pageId} FOR UPDATE`;
       if (!page) return 0;
       const [old] = await tx.$queryRaw<Array<{ bytes: number }>>`
@@ -592,6 +656,12 @@ export async function sweepLostInk(db: PrismaClient, userId: string, before: Dat
       await tx.drawingPage.update({ where: { id: pageId }, data: { seq: next, elementCount: { decrement: rows.length }, approxBytes: { increment: bytes } } });
       return rows.length;
     });
+    if (swept) {
+      removed += swept;
+      // Open tabs drop the swept ink now rather than at their next catch-up.
+      const page = await db.drawingPage.findUnique({ where: { id: pageId }, select: { seq: true } });
+      if (page) await publishPageChange(db, pageId, page.seq);
+    }
   }
   return removed;
 }
@@ -599,22 +669,30 @@ export async function sweepLostInk(db: PrismaClient, userId: string, before: Dat
 /**
  * Removes this space's tombstones older than `before` and moves each page's `swept_through_seq` past them, so a
  * catch-up from before the sweep gets 410 and reads the page again. Seq only rises, so the removed rows are the
- * oldest of their page.
+ * oldest of their page. One page at a time, page row locked first like the element write, so the two never
+ * deadlock.
  */
-export async function sweepTombstones(db: Db, userId: string, before: Date): Promise<number> {
-  const rows = await db.$queryRaw<Array<{ removed: number }>>`
-    WITH gone AS (
-      DELETE FROM drawing_elements WHERE user_id = ${userId} AND is_deleted AND updated_at < ${before}
-      RETURNING page_id, seq, size
-    ), pages AS (
-      SELECT page_id, MAX(seq) AS through, SUM(size) AS bytes, COUNT(*) AS removed FROM gone GROUP BY page_id
-    ), moved AS (
-      UPDATE drawing_pages p
-      SET swept_through_seq = GREATEST(p.swept_through_seq, pages.through),
-          approx_bytes = GREATEST(0, p.approx_bytes - pages.bytes::int)
-      FROM pages WHERE p.id = pages.page_id
-      RETURNING p.id
-    )
-    SELECT COALESCE(SUM(removed), 0)::int AS removed FROM pages`;
-  return Number(rows[0]?.removed ?? 0);
+export async function sweepTombstones(db: PrismaClient, userId: string, before: Date): Promise<number> {
+  const pages = await db.$queryRaw<Array<{ page_id: string }>>`
+    SELECT DISTINCT page_id FROM drawing_elements WHERE user_id = ${userId} AND is_deleted AND updated_at < ${before} ORDER BY page_id`;
+  let removed = 0;
+  for (const { page_id: pageId } of pages) {
+    removed += await db.$transaction(async (tx) => {
+      const [page] = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM drawing_pages WHERE id = ${pageId} FOR UPDATE`;
+      if (!page) return 0;
+      const [gone] = await tx.$queryRaw<Array<{ removed: number; through: number | null; bytes: number }>>`
+        WITH gone AS (
+          DELETE FROM drawing_elements WHERE page_id = ${pageId} AND is_deleted AND updated_at < ${before}
+          RETURNING seq, size
+        )
+        SELECT COUNT(*)::int AS removed, MAX(seq) AS through, COALESCE(SUM(size), 0)::int AS bytes FROM gone`;
+      if (!gone?.removed) return 0;
+      await tx.$executeRaw`
+        UPDATE drawing_pages SET swept_through_seq = GREATEST(swept_through_seq, ${gone.through}::int),
+          approx_bytes = GREATEST(0, approx_bytes - ${gone.bytes}::int)
+        WHERE id = ${pageId}`;
+      return gone.removed;
+    });
+  }
+  return removed;
 }

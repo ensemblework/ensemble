@@ -5,7 +5,7 @@ import { MODULE_DENIED } from "@ensemble/shared-types/modules";
 import { ApiError } from "../api";
 import type { DrawApi, DrawingChangedNotice, DrawingDocument, DrawingPageRead, DrawingTarget, DrawingWrite } from "../api-draw";
 import { memoryOutbox, OUTBOX_MAX_AGE_MS, type Outbox } from "./outbox";
-import { DrawingSync, SAVE_LABELS, canvasKey } from "./sync";
+import { DrawingSync, SAVE_LABELS, canvasKey, storedCanvasKey } from "./sync";
 
 const TARGET: DrawingTarget = { kind: "page", id: "note-1" };
 const KEY = canvasKey(TARGET);
@@ -18,6 +18,8 @@ class FakeServer {
   opens = 0;
   writes: Array<{ clientId: string; ids: string[]; keepalive: boolean }> = [];
   fail: ApiError | null = null;
+  /** Fails reads of the whole page only. */
+  failPage: ApiError | null = null;
   swept = 0;
 
   doc(): DrawingDocument {
@@ -56,6 +58,7 @@ class FakeServer {
       },
       page: async () => {
         guard();
+        if (this.failPage) throw this.failPage;
         const elements = orderElements([...this.rows.values()].map((row) => row.element).filter((element) => !element.isDeleted));
         return { document: this.doc(), page: { id: "page-1" }, seq: this.seq, elements } as unknown as DrawingPageRead;
       },
@@ -69,7 +72,7 @@ class FakeServer {
         guard();
         this.writes.push({ clientId: body.clientId, ids: body.elements.map((element) => element.id), keepalive: Boolean(options.keepalive) });
         const batch = validateBatch(body.elements);
-        const result: DrawingWrite = { seq: this.seq, accepted: [], superseded: [], refused: batch.refused };
+        const result: DrawingWrite = { seq: this.seq, wrote: false, accepted: [], superseded: [], refused: batch.refused };
         const next = this.seq + 1;
         let wrote = false;
         for (const element of batch.elements) {
@@ -83,6 +86,7 @@ class FakeServer {
         }
         if (wrote) this.seq = next;
         result.seq = this.seq;
+        result.wrote = wrote;
         return result;
       },
     };
@@ -385,5 +389,135 @@ describe("DrawingSync", () => {
     await clock.runAll();
     assert.deepEqual(server.writes.map((write) => write.ids.length), [1_000, 1_000, 500]);
     assert.equal(sync.getSnapshot().status, "saved");
+  });
+});
+
+describe("DrawingSync: review repros", () => {
+  it("a write that wrote nothing does not skip another tab's batch", async () => {
+    const server = new FakeServer();
+    const left = client(server, { clientId: "left" });
+    const right = client(server, { clientId: "right" });
+    await left.sync.load();
+    left.sync.update([stroke("x", 1, 50)]);
+    await left.clock.runAll();
+    await right.sync.load();
+    // Left writes x v2 and y in one batch (seq 2); right then sends a losing x v2.
+    left.sync.update([{ ...touch(stroke("x", 1, 50)), versionNonce: 1 }, stroke("y", 1, 5, "a1")]);
+    await left.clock.runAll();
+    right.sync.update([{ ...touch(stroke("x", 1, 50)), versionNonce: 99 }]);
+    await right.clock.runAll();
+    right.sync.notice(server.notice("left"));
+    await settle();
+    assert.deepEqual(right.sync.getSnapshot().elements.map((element) => element.id), ["x", "y"]);
+    assert.equal(right.sync.getSnapshot().seq, server.seq);
+  });
+
+  it("a failed read after a 410 does not stop catching up, and is retried", async () => {
+    const server = new FakeServer();
+    server.made = true;
+    const { sync, clock, resets } = client(server);
+    await sync.load();
+    server.rows.set("a", { element: stroke("a"), seq: 3 });
+    server.seq = 3;
+    server.swept = 2;
+    server.failPage = new ApiError("Server error", 503);
+    await sync.catchUp();
+    assert.equal(resets.length, 0);
+    server.failPage = null;
+    await clock.runAll();
+    assert.deepEqual(resets.at(-1)?.map((element) => element.id), ["a"], "the retry read the page again");
+    server.swept = 0;
+    server.rows.set("b", { element: stroke("b", 1, 5, "a1"), seq: 4 });
+    server.seq = 4;
+    sync.notice(server.notice());
+    await settle();
+    assert.deepEqual(sync.getSnapshot().elements.map((element) => element.id), ["a", "b"], "later notices are fetched");
+  });
+
+  it("a host callback that throws does not break the store", async () => {
+    const server = new FakeServer();
+    server.made = true;
+    const clock = manualTimers();
+    const errors: unknown[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => void errors.push(args);
+    try {
+      const sync = new DrawingSync({ target: TARGET, scope: "acct:space", api: server.api(), outbox: memoryOutbox(), timers: clock.timers, onRemote: () => {
+        throw new Error("host bug");
+      } });
+      await sync.load();
+      server.rows.set("a", { element: stroke("a"), seq: 1 });
+      server.seq = 1;
+      sync.notice(server.notice());
+      await settle();
+      server.rows.set("b", { element: stroke("b", 1, 5, "a1"), seq: 2 });
+      server.seq = 2;
+      sync.notice(server.notice());
+      await settle();
+      assert.deepEqual(sync.getSnapshot().elements.map((element) => element.id), ["a", "b"]);
+      assert.equal(errors.length, 2);
+    } finally {
+      console.error = original;
+    }
+  });
+
+  it("ignores stale scene copies instead of sending them", async () => {
+    const server = new FakeServer();
+    const { sync, clock } = client(server);
+    await sync.load();
+    const first = stroke("s1");
+    sync.update([first]);
+    await clock.runAll();
+    server.rows.set("s1", { element: touch(first), seq: 2 });
+    server.seq = 2;
+    sync.notice(server.notice());
+    await settle();
+    const writes = server.writes.length;
+    sync.update([first]);
+    await clock.runAll();
+    assert.equal(server.writes.length, writes, "the older copy is not an edit");
+    assert.equal(sync.getSnapshot().replaced, 0);
+  });
+
+  it("catches up on a notice that arrived while the page was being read", async () => {
+    const server = new FakeServer();
+    server.made = true;
+    const { sync } = client(server);
+    const loading = sync.load();
+    server.rows.set("late", { element: stroke("late"), seq: 1 });
+    server.seq = 1;
+    sync.notice(server.notice());
+    await loading;
+    await settle();
+    assert.deepEqual(sync.getSnapshot().elements.map((element) => element.id), ["late"]);
+  });
+
+  it("reports an outbox that cannot be written", async () => {
+    const server = new FakeServer();
+    const broken = { ...memoryOutbox(), put: async () => Promise.reject(new Error("QuotaExceededError")) };
+    const { sync } = client(server, { outbox: broken });
+    await sync.load();
+    sync.update([stroke("s1")]);
+    await settle();
+    assert.equal(sync.getSnapshot().outboxFailed, true);
+  });
+
+  it("one task page shares its outbox whether opened as a task or as a page", async () => {
+    const server = new FakeServer();
+    server.made = true;
+    const outbox = memoryOutbox();
+    const asTask = new DrawingSync({ target: { kind: "task", id: "task-1" }, scope: "acct:space", api: server.api(), outbox, timers: manualTimers().timers });
+    await asTask.load();
+    server.fail = new ApiError("Ensemble could not be reached.", 0);
+    asTask.update([stroke("offline")]);
+    await settle();
+    asTask.dispose();
+    server.fail = null;
+    assert.equal(storedCanvasKey({ id: "doc-1", kind: "page", targetId: TARGET.id }), KEY, "the stored key is the page's");
+    const clock = manualTimers();
+    const asPage = new DrawingSync({ target: TARGET, scope: "acct:space", api: server.api(), outbox, timers: clock.timers });
+    await asPage.load();
+    await clock.runAll();
+    assert.deepEqual(server.writes.map((write) => write.ids), [["offline"]]);
   });
 });

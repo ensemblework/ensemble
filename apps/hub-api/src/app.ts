@@ -226,6 +226,8 @@ export async function buildApp(options: BuildAppOptions = {}) {
     if (who) {
       request.userId = who.userId;
       request.tokenId = who.tokenId;
+      // Some limits are per person (drawing writes), not per space.
+      request.accountId = who.accountId ?? who.userId;
     }
     const limited = consumeRateLimit(rateLimiter, request, path, rateLimitConfig()) ?? (who?.via === "link" ? linkRateLimit(rateLimiter, request) : null);
     if (limited) {

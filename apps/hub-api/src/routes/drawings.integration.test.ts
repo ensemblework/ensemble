@@ -13,12 +13,13 @@ import { createHttpHarness, type HttpUser } from "../test/http.js";
 
 const h = await createHttpHarness();
 const { sseHub, delivers } = await import("../lib/sse.js");
-const { createWhiteboard, sweepLostInk, sweepTombstones } = await import("../drawings/store.js");
+const { INK_PAGE_BYTES, INK_SPACE_BYTES, createWhiteboard, sweepLostInk, sweepTombstones } = await import("../drawings/store.js");
 const { exportAccountData, deleteAccountData } = await import("../lib/account-data.js");
+const { diagramTools } = await import("../assistant/tools/diagrams.js");
 after(() => h.close());
 
 type Doc = { id: string; kind: string; targetId: string | null; title: string; sourceChanged: boolean; pages: Array<{ id: string; seq: number; sourcePageIndex: number | null; pageWidth: number | null }> };
-type Write = { seq: number; accepted: string[]; superseded: StoredElement[]; refused: Array<{ id: string; code: string; reason: string }> };
+type Write = { seq: number; wrote: boolean; accepted: string[]; superseded: StoredElement[]; refused: Array<{ id: string; code: string; reason: string }> };
 
 const stroke = (id: string, version = 1, nonce = 5, index = "a0", changes: Partial<ReturnType<typeof newFreedraw>> = {}) =>
   newFreedraw({ id, version, versionNonce: nonce, index, x: 10, y: 20, points: [[0, 0], [4, 6], [9, 2]], pressures: [0.3, 0.5, 0.4], ...changes });
@@ -139,14 +140,14 @@ test("the element write merges per element, refuses what is unsafe, and only cou
   });
   try {
     const first = await write(mira, url, [stroke("s1"), stroke("s2", 1, 5, "a1")], "tab-a", { lastInput: "pen" });
-    assert.deepEqual(first, { seq: 1, accepted: ["s1", "s2"], superseded: [], refused: [] });
+    assert.deepEqual(first, { seq: 1, wrote: true, accepted: ["s1", "s2"], superseded: [], refused: [] });
     assert.equal(frames.length, 1);
     assert.deepEqual(frames[0]!.data, { kind: "page", id: targetId, taskId: null, documentId: document.id, pageId, seq: 1, clientId: "tab-a" });
     assert.deepEqual(frames[0]!.about, { kind: "page", id: targetId });
     assert.equal(frames[0]!.ownerOnly, undefined);
 
     // The same request again: nothing new is written, no notice goes out.
-    assert.deepEqual(await write(mira, url, [stroke("s1")]), { seq: 1, accepted: ["s1"], superseded: [], refused: [] });
+    assert.deepEqual(await write(mira, url, [stroke("s1")]), { seq: 1, wrote: false, accepted: ["s1"], superseded: [], refused: [] });
     assert.equal(frames.length, 1);
 
     // An older copy loses and gets the stored one back; a newer one wins; a version tie goes to the lower nonce.
@@ -498,8 +499,9 @@ test("two clients drawing on one target converge", async () => {
     client.elements = reconcile(client.elements, elements).elements;
     const result = await write(mira, url, elements, client.clientId);
     client.elements = reconcile(client.elements, result.superseded).elements;
-    if (result.seq > client.known + 1) await catchUp(client);
-    else client.known = result.seq;
+    // Only a batch that wrote owns its seq, as in lib/draw/sync.ts.
+    if (result.wrote && result.seq === client.known + 1) client.known = result.seq;
+    else if (result.seq > client.known) await catchUp(client);
   };
   const [left, right] = clients as [Client, Client];
   const shared = stroke("shared", 1, 50, "a0");
@@ -531,4 +533,120 @@ test("element writes are rate limited per page", async () => {
   } finally {
     delete process.env.ENSEMBLE_RATE_DRAWINGS_LIMIT;
   }
+});
+
+test("shares of a diagram, a board and a task, and public links, reach ink as their item allows", async () => {
+  const mira = await person();
+  const cara = await person();
+  const shareOf = async (kind: string, resourceId: string, role: "view" | "edit") => {
+    const response = await as(mira, { method: "POST", url: "/api/sharing/items", payload: { kind, resourceId, personId: cara.id, role } });
+    assert.equal(response.statusCode, 201, response.body);
+    return (response.json() as { shares: Array<{ id: string }> }).shares[0]!.id;
+  };
+  const diagram = (await mira.inject({ method: "POST", url: "/api/diagrams", payload: { source: "node a \"A\"\n" } })).json().diagram as { id: string };
+  const diagramInk = await pageInk(mira, "diagram", diagram.id);
+  const diagramView = await shareOf("diagram", diagram.id, "view");
+  assert.equal((await as(cara, { method: "GET", url: diagramInk.url }, { share: diagramView })).statusCode, 200);
+  assert.equal((await as(cara, { method: "POST", url: `${diagramInk.url}/elements`, payload: { clientId: "c", elements: [stroke("d1")] } }, { share: diagramView })).statusCode, 403);
+  await as(mira, { method: "PATCH", url: `/api/sharing/items/${diagramView}`, payload: { role: "edit" } });
+  assert.equal((await as(cara, { method: "POST", url: `${diagramInk.url}/elements`, payload: { clientId: "c", elements: [stroke("d1")] } }, { share: diagramView })).statusCode, 200);
+
+  const task = await h.prisma.task.create({ data: { userId: mira.id, title: "On the board" } });
+  const taskPage = await h.prisma.taskPage.create({ data: { userId: mira.id, taskId: task.id } });
+  const taskInk = await pageInk(mira, "task", task.id);
+  const standalone = await pageInk(mira);
+  const boardShare = await shareOf("board", mira.id, "view");
+  assert.equal((await as(cara, { method: "GET", url: taskInk.url }, { share: boardShare })).statusCode, 200, "a board share reads any task page's ink");
+  assert.equal((await as(cara, { method: "POST", url: `${taskInk.url}/elements`, payload: { clientId: "c", elements: [stroke("b1")] } }, { share: boardShare })).statusCode, 403);
+  assert.equal((await as(cara, { method: "GET", url: standalone.url }, { share: boardShare })).statusCode, 403, "but no standalone page's");
+
+  const taskShare = await shareOf("task", task.id, "edit");
+  const byPage = `/api/drawings/page/${taskPage.id}/pages/${taskInk.document.pages[0]!.id}`;
+  assert.equal((await as(cara, { method: "GET", url: byPage }, { share: taskShare })).statusCode, 403, "a task share reaches ink through the task's id only");
+
+  const link = (await mira.inject({ method: "POST", url: "/api/links", payload: { kind: "page", resourceId: standalone.targetId, role: "edit" } })).json().link as { token: string };
+  const visitor = { "x-ensemble-link": link.token, "x-ensemble-visitor": "visitor-one-123" };
+  assert.equal((await h.app.inject({ method: "GET", url: standalone.url, headers: visitor })).statusCode, 403, "public links do not read ink yet");
+});
+
+test("purging a task removes its page's ink", async () => {
+  const mira = await person();
+  const task = await h.prisma.task.create({ data: { userId: mira.id, title: "Short-lived" } });
+  await h.prisma.taskPage.create({ data: { userId: mira.id, taskId: task.id } });
+  const { document, url } = await pageInk(mira, "task", task.id);
+  await write(mira, url, [stroke("s1")]);
+  await h.prisma.task.delete({ where: { id: task.id } });
+  assert.equal(await h.prisma.drawingDocument.count({ where: { id: document.id } }), 0);
+});
+
+test("a page and a space hold bounded bytes: growth past either is refused, shrinking and erasing go through", async () => {
+  const mira = await person();
+  const { url, document } = await pageInk(mira);
+  await write(mira, url, [stroke("s1"), stroke("s2", 1, 5, "a1")]);
+  const pageId = document.pages[0]!.id;
+  const before = (await h.prisma.drawingPage.findUniqueOrThrow({ where: { id: pageId } })).approxBytes;
+  await h.prisma.drawingPage.update({ where: { id: pageId }, data: { approxBytes: INK_PAGE_BYTES - 10 } });
+  const full = await write(mira, url, [stroke("s3", 1, 5, "a2"), touch(stroke("s1"), { points: [[0, 0]], pressures: [0.5] }), touch(stroke("s2", 1, 5, "a1"), { isDeleted: true })]);
+  assert.deepEqual(full.accepted.sort(), ["s1", "s2"]);
+  assert.deepEqual(full.refused.map((row) => [row.id, row.code]), [["s3", "budget"]]);
+  assert.ok(full.refused[0]!.reason.includes("page"));
+  await h.prisma.drawingPage.update({ where: { id: pageId }, data: { approxBytes: before } });
+  const other = await pageInk(mira);
+  await h.prisma.drawingPage.update({ where: { id: other.document.pages[0]!.id }, data: { approxBytes: INK_SPACE_BYTES } });
+  const space = await write(mira, url, [stroke("s4", 1, 5, "a3")]);
+  assert.deepEqual(space.refused.map((row) => [row.id, row.code]), [["s4", "budget"]]);
+  assert.ok(space.refused[0]!.reason.includes("space"));
+});
+
+test("sweeping lost ink tells open tabs", async () => {
+  const mira = await person();
+  const created = (await mira.inject({ method: "POST", url: "/api/diagrams", payload: { source: "node a \"A\"\n" } })).json().diagram as { id: string };
+  const { url, document } = await pageInk(mira, "diagram", created.id);
+  await write(mira, url, [stroke("ia", 1, 5, "a0", { customData: { ensemble: { anchor: { kind: "node", id: "gone", w: 10, h: 10 } } } })]);
+  await h.prisma.drawingElement.updateMany({ where: { pageId: document.pages[0]!.id }, data: { anchorLostAt: new Date(Date.now() - 31 * 86_400_000) } });
+  const frames: unknown[] = [];
+  const stop = sseHub.onFrame(({ userId, frame }) => {
+    if (userId === mira.id && frame.event === "drawing.changed") frames.push(frame.data);
+  });
+  try {
+    assert.equal(await sweepLostInk(h.prisma, mira.id, new Date(Date.now() - 30 * 86_400_000)), 1);
+  } finally {
+    stop();
+  }
+  assert.deepEqual(frames, [{ kind: "diagram", id: created.id, taskId: null, documentId: document.id, pageId: document.pages[0]!.id, seq: 2, clientId: null }]);
+});
+
+test("the write limit is per person and page", async () => {
+  const mira = await person();
+  const eda = await person();
+  await as(mira, { method: "POST", url: "/api/sharing/contacts", payload: { personId: eda.id } });
+  await as(mira, { method: "POST", url: `/api/sharing/spaces/${mira.id}/members`, payload: { personId: eda.id, role: "editor" } });
+  const task = await h.prisma.task.create({ data: { userId: mira.id, title: "Limited" } });
+  const taskPage = await h.prisma.taskPage.create({ data: { userId: mira.id, taskId: task.id } });
+  const { url, document } = await pageInk(mira, "task", task.id);
+  const asPage = `/api/drawings/page/${taskPage.id}/pages/${document.pages[0]!.id}`;
+  process.env.ENSEMBLE_RATE_DRAWINGS_LIMIT = "2";
+  try {
+    await write(mira, url, [stroke("a")]);
+    await write(mira, asPage, [stroke("b")]);
+    assert.equal((await mira.inject({ method: "POST", url: `${asPage}/elements`, payload: { clientId: "a", elements: [stroke("c")] } })).statusCode, 429, "one page is one bucket by either route");
+    const other = await as(eda, { method: "POST", url: `${url}/elements`, payload: { clientId: "e", elements: [stroke("e1")] } }, { space: mira.id });
+    assert.equal(other.statusCode, 200, "another person drawing on it has their own allowance");
+  } finally {
+    delete process.env.ENSEMBLE_RATE_DRAWINGS_LIMIT;
+  }
+});
+
+test("the assistant's diagram edits mark ink on a removed block lost, in the same write", async () => {
+  const mira = await person();
+  const created = (await mira.inject({ method: "POST", url: "/api/diagrams", payload: { source: "node a \"A\"\nnode b \"B\"\n" } })).json().diagram as { id: string };
+  const { url, document } = await pageInk(mira, "diagram", created.id);
+  await write(mira, url, [stroke("ib", 1, 5, "a0", { customData: { ensemble: { anchor: { kind: "node", id: "b", w: 120, h: 60 } } } })]);
+  const ctx = { prisma: h.prisma, userId: mira.id, actor: "agent", app: h.app, settings: { assistant: { allowedWriteAreas: ["context"] } } } as unknown as Parameters<(typeof diagramTools)[number]["run"]>[0];
+  const tool = (name: string) => diagramTools.find((item) => item.name === name)!;
+  await tool("hub_edit_diagram").run(ctx, { diagramId: created.id, ops: [{ op: "remove_node", id: "b" }] });
+  const row = await h.prisma.drawingElement.findFirstOrThrow({ where: { pageId: document.pages[0]!.id, elementId: "ib" } });
+  assert.ok(row.anchorLostAt, "removing the block through the assistant marks its ink lost");
+  await tool("hub_update_diagram").run(ctx, { diagramId: created.id, text: "node a \"A\"\nnode b \"B\"\n" });
+  assert.equal((await h.prisma.drawingElement.findFirstOrThrow({ where: { pageId: document.pages[0]!.id, elementId: "ib" } })).anchorLostAt, null);
 });

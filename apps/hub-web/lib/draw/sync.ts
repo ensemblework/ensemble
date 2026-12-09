@@ -54,6 +54,8 @@ export type SyncSnapshot = {
   stale: readonly StoredElement[];
   /** Saving stopped for good (no access any more, or the drawing was archived or removed). */
   stopped: boolean;
+  /** This browser's outbox could not be written: unsent marks would be lost with the tab. */
+  outboxFailed: boolean;
 };
 
 export type SyncOptions = {
@@ -96,14 +98,24 @@ function sameVersion(a: Versioned | undefined, b: Versioned): boolean {
   return Boolean(a && a.version === b.version && a.versionNonce === b.versionNonce);
 }
 
-/** The outbox key of a target's canvas: known before its drawing document exists. */
+/** The outbox key of a target's canvas as its screen names it: known before its drawing document exists. */
 export function canvasKey(target: DrawingTarget, pageIndex = 0): string {
   return `${target.kind}:${target.id}:${pageIndex}`;
 }
 
+/**
+ * The outbox key of a canvas by its stored target, once the document is known: one task page reached as
+ * `task` or as `page` shares it.
+ */
+export function storedCanvasKey(document: Pick<DrawingDocument, "id" | "kind" | "targetId">, pageIndex = 0): string {
+  return `${document.kind}:${document.targetId ?? document.id}:${pageIndex}`;
+}
+
 export class DrawingSync {
   readonly clientId: string;
+  /** The outbox key before the document is known; `storedKey` once it is. Entries under either are replayed. */
   readonly key: string;
+  private storedKey: string | null = null;
   private readonly elements = new Map<string, StoredElement>();
   /** What this tab changed that the server has not confirmed, newest copy per id. */
   private readonly unsent = new Map<string, StoredElement>();
@@ -123,6 +135,10 @@ export class DrawingSync {
   private loading: Promise<void> | null = null;
   private catching: Promise<void> | null = null;
   private catchAgain = false;
+  /** A notice arrived while the page was being read: catch up once it is. */
+  private missed = false;
+  /** A catch-up failed: the next retry fetches what was missed. */
+  private behind = false;
   private timer: unknown = null;
   private retry = 0;
   private error: string | null = null;
@@ -164,14 +180,40 @@ export class DrawingSync {
       unsent: this.unsent.size,
       stale: this.stale,
       stopped: this.stopped,
+      outboxFailed: this.outboxFailed,
     };
+  }
+
+  /** Where new outbox entries go, and the keys whose entries belong to this canvas. */
+  private get outboxKey(): string {
+    return this.storedKey ?? this.key;
+  }
+
+  private get outboxKeys(): string[] {
+    return this.storedKey && this.storedKey !== this.key ? [this.storedKey, this.key] : [this.key];
+  }
+
+  private know(document: DrawingDocument | null): void {
+    this.document = document;
+    if (document) this.storedKey = storedCanvasKey(document, this.options.pageIndex);
+  }
+
+  /** Runs a host callback; a host that throws must not break saving or catching up. */
+  private tell<T>(callback: ((value: T) => void) | undefined, value: T): void {
+    try {
+      callback?.(value);
+    } catch (error) {
+      console.error("A drawing host callback failed.", error);
+    }
   }
 
   private status(): SaveStatus {
     if (this.off) return "off";
     if (this.stopped) return "failed";
-    if (this.error) return this.outboxFailed || !this.options.outbox ? "failed" : "device";
-    if (this.unsent.size || this.inFlight) return "saving";
+    const waiting = this.unsent.size > 0 || this.inFlight;
+    // An error while nothing of this tab's waits (a failed catch-up) leaves its own changes saved; `reason` says why.
+    if (this.error && waiting) return this.outboxFailed || !this.options.outbox ? "failed" : "device";
+    if (waiting) return "saving";
     return "saved";
   }
 
@@ -199,10 +241,10 @@ export class DrawingSync {
     try {
       const { document } = await api.document(target);
       const page = document ? this.pageOf(document) : undefined;
-      this.document = document;
+      this.know(document);
       if (page) {
         const read = await api.page(target, page.id);
-        this.document = read.document;
+        this.know(read.document);
         this.page = read.page;
         this.known = Math.max(this.known, read.seq);
         // Read again after the drawing was made elsewhere: what arrived is applied like any remote change.
@@ -218,7 +260,7 @@ export class DrawingSync {
     this.retry = 0;
     if (outbox && !this.loaded) {
       try {
-        const entries = await outbox.list(scope, this.key);
+        const entries = (await Promise.all(this.outboxKeys.map((key) => outbox.list(scope, key)))).flat();
         const cutoff = this.options.now() - OUTBOX_MAX_AGE_MS;
         const lost: Versioned[] = [];
         for (const entry of entries) {
@@ -235,7 +277,7 @@ export class DrawingSync {
           this.elements.set(entry.id, entry.element);
           this.unsent.set(entry.id, entry.element);
         }
-        if (lost.length) await outbox.settle(scope, this.key, lost);
+        if (lost.length) for (const key of this.outboxKeys) await outbox.settle(scope, key, lost);
       } catch {
         this.outboxFailed = true;
       }
@@ -243,6 +285,11 @@ export class DrawingSync {
     this.loaded = true;
     this.emit();
     if (this.unsent.size) this.schedule(0);
+    if (this.missed) {
+      this.missed = false;
+      if (this.page) void this.catchUp();
+      else void this.load();
+    }
   }
 
   /**
@@ -254,7 +301,10 @@ export class DrawingSync {
     const changed: StoredElement[] = [];
     const refused: Refusal[] = [];
     for (const element of elements) {
-      if (sameVersion(this.elements.get(element.id), element) || sameVersion(this.rejected.get(element.id), element)) continue;
+      const current = this.elements.get(element.id);
+      if (sameVersion(current, element) || sameVersion(this.rejected.get(element.id), element)) continue;
+      // An older copy than the one known here (a scene passed before it applied a remote change) is not an edit.
+      if (current && !wins(element, current)) continue;
       const checked = sanitizeForSave(element);
       if (!checked.ok) {
         this.rejected.set(element.id, element);
@@ -281,7 +331,7 @@ export class DrawingSync {
     const { outbox, scope } = this.options;
     if (!outbox) return;
     try {
-      await outbox.put(scope, this.key, elements, this.options.now());
+      await outbox.put(scope, this.outboxKey, elements, this.options.now());
     } catch {
       if (!this.outboxFailed) {
         this.outboxFailed = true;
@@ -292,7 +342,7 @@ export class DrawingSync {
 
   private refuse(refusals: Refusal[]): void {
     this.refused = [...this.refused, ...refusals].slice(-50);
-    this.options.onRefused?.(refusals);
+    this.tell(this.options.onRefused, refusals);
   }
 
   private schedule(ms: number): void {
@@ -300,7 +350,15 @@ export class DrawingSync {
     if (this.timer !== null) this.options.timers.clear(this.timer);
     this.timer = this.options.timers.set(() => {
       this.timer = null;
-      void (this.loaded ? this.send() : this.load());
+      if (!this.loaded) {
+        void this.load();
+        return;
+      }
+      if (this.behind) {
+        this.behind = false;
+        void this.catchUp();
+      }
+      void this.send();
     }, ms);
   }
 
@@ -338,7 +396,7 @@ export class DrawingSync {
     const page = this.pageOf(document);
     if (!page) throw new ApiError("This page of the file has no drawing page.", 404);
     const read = await this.options.api.page(this.options.target, page.id);
-    this.document = read.document;
+    this.know(read.document);
     this.page = read.page;
     this.applyRemote(read.elements);
     if (read.seq > this.known) this.known = read.seq;
@@ -380,11 +438,13 @@ export class DrawingSync {
         }
         this.refuse(result.refused);
       }
-      if (outbox && settled.length) await outbox.settle(scope, this.key, settled).catch(() => undefined);
+      if (outbox && settled.length) for (const key of this.outboxKeys) await outbox.settle(scope, key, settled).catch(() => undefined);
       this.error = null;
       this.retry = 0;
-      if (result.seq > this.known + 1) void this.catchUp();
-      else if (result.seq > this.known) this.known = result.seq;
+      // Only a batch that wrote owns its seq: a write that wrote nothing answers the page's current seq,
+      // which may be another tab's batch this one has not fetched yet.
+      if (result.wrote && result.seq === this.known + 1) this.known = result.seq;
+      else if (result.seq > this.known) void this.catchUp();
     } catch (error) {
       this.fail(error);
     } finally {
@@ -422,12 +482,16 @@ export class DrawingSync {
       const mine = this.unsent.get(element.id);
       if (mine && !wins(mine, element)) this.unsent.delete(element.id);
     }
-    if (applied.length) this.options.onRemote?.(applied);
+    if (applied.length) this.tell(this.options.onRemote, applied);
   }
 
   /** A `drawing.changed` notice from the live stream. This tab's own notices, and other pages of a file, are skipped. */
   notice(notice: DrawingChangedNotice): void {
-    if (!this.loaded || notice.clientId === this.clientId || !noticeIsFor(notice, this.options.target, this.document?.id ?? null)) return;
+    if (notice.clientId === this.clientId || !noticeIsFor(notice, this.options.target, this.document?.id ?? null)) return;
+    if (!this.loaded || this.loading) {
+      this.missed = true;
+      return;
+    }
     if (!this.page) {
       // The target's drawing was just made elsewhere: read it.
       void this.load();
@@ -456,19 +520,26 @@ export class DrawingSync {
     }
     const pageId = this.page.id;
     this.catching = (async () => {
-      do {
-        this.catchAgain = false;
-        try {
-          const changes = await this.options.api.changes(this.options.target, pageId, this.known);
-          this.applyRemote(changes.elements);
-          if (changes.seq > this.known) this.known = changes.seq;
-        } catch (error) {
-          if (error instanceof ApiError && error.status === 410) await this.reload(pageId);
-          else if (!(error instanceof ApiError && error.status === 0)) this.fail(error);
-        }
-      } while (this.catchAgain && !this.disposed);
-      this.catching = null;
-      this.emit();
+      try {
+        do {
+          this.catchAgain = false;
+          try {
+            const changes = await this.options.api.changes(this.options.target, pageId, this.known);
+            this.applyRemote(changes.elements);
+            if (changes.seq > this.known) this.known = changes.seq;
+          } catch (error) {
+            if (error instanceof ApiError && error.status === 410) await this.reload(pageId);
+            else throw error;
+          }
+        } while (this.catchAgain && !this.disposed);
+      } catch (error) {
+        // Offline, a server error, or a failed read after a 410: retried with the usual backoff.
+        this.behind = true;
+        this.fail(error);
+      } finally {
+        this.catching = null;
+        this.emit();
+      }
     })();
     return this.catching;
   }
@@ -484,8 +555,8 @@ export class DrawingSync {
     }
     this.known = read.seq;
     this.page = read.page;
-    this.document = read.document;
-    this.options.onReset?.(orderElements([...this.elements.values()]));
+    this.know(read.document);
+    this.tell(this.options.onReset, orderElements([...this.elements.values()]));
   }
 
   /** The canvas as this tab has it, as an `.excalidraw` file: "Download my version". */
@@ -496,7 +567,7 @@ export class DrawingSync {
   /** Drops the stale entries once they were offered. */
   async discardStale(): Promise<void> {
     const { outbox, scope } = this.options;
-    if (outbox && this.stale.length) await outbox.settle(scope, this.key, this.stale).catch(() => undefined);
+    if (outbox && this.stale.length) for (const key of this.outboxKeys) await outbox.settle(scope, key, this.stale).catch(() => undefined);
     this.stale = [];
     this.emit();
   }

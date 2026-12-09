@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { judgeDiagramInk } from "../../drawings/store.js";
 import { applyDiagramEdits, explainDiagram, looksLikeMermaid, parseDiagram, patchDiagram, withoutOverlappingLayout, type DiagramModel, type DiagramOp } from "@ensemble/block-diagrams";
 import { rememberRevision } from "../../diagrams/history.js";
 import { defineTool, inTransaction, toolOk, type ToolContext } from "../types.js";
@@ -228,8 +229,8 @@ export const diagramTools = [
         source: current.source,
         document: current.document as object,
       });
-      const updated = await inTransaction(ctx, (tx) =>
-        tx.blockDiagram.update({
+      const updated = await inTransaction(ctx, async (tx) => {
+        const row = await tx.blockDiagram.update({
           where: { id: current.id },
           data: {
             title: laid.model.meta.title.trim().slice(0, 200) || current.title,
@@ -237,7 +238,11 @@ export const diagramTools = [
             document: laid.model as object,
             version: { increment: 1 },
           },
-        }),
+        });
+        // Ink on a block this edit removed is marked lost, with the edit (drawings/store.ts).
+        await judgeDiagramInk(tx, { space: current.userId, diagramId: current.id, model: laid.model });
+        return row;
+      }
       );
       return toolOk(`Updated “${updated.title}”.${laid.note}`, { id: updated.id, version: updated.version, ...(laid.dropped ? { layoutDropped: true } : {}) }, { invalidate: ["diagrams"], href: `/diagrams/${updated.id}` });
     },
@@ -307,8 +312,8 @@ export const diagramTools = [
         source: current.source,
         document: current.document as object,
       });
-      const updated = await inTransaction(ctx, (tx) =>
-        tx.blockDiagram.update({
+      const updated = await inTransaction(ctx, async (tx) => {
+        const row = await tx.blockDiagram.update({
           where: { id: current.id },
           data: {
             title: edited.model.meta.title.trim().slice(0, 200) || current.title,
@@ -316,7 +321,11 @@ export const diagramTools = [
             document: edited.model as object,
             version: { increment: 1 },
           },
-        }),
+        });
+        // Ink on a block this edit removed is marked lost, with the edit (drawings/store.ts).
+        await judgeDiagramInk(tx, { space: current.userId, diagramId: current.id, model: edited.model });
+        return row;
+      }
       );
       return toolOk(`Updated “${updated.title}”.`, { id: updated.id, version: updated.version, changes: edited.changes }, {
         invalidate: ["diagrams"],

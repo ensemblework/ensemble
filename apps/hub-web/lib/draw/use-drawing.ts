@@ -40,6 +40,7 @@ const EMPTY: SyncSnapshot = {
   unsent: 0,
   stale: [],
   stopped: false,
+  outboxFailed: false,
 };
 const idle = () => () => {};
 const empty = () => EMPTY;
@@ -117,8 +118,8 @@ export function useDrawingSync(kind: DrawingRouteKind | null, id: string | null,
   }, [sync]);
 
   const snapshot = useSyncExternalStore(sync?.subscribe ?? idle, sync?.getSnapshot ?? empty, empty);
-  // The outbox is what keeps unsent marks when the tab goes; without one, leaving asks first.
-  const atRisk = outboxMissing && snapshot.unsent > 0;
+  // The outbox is what keeps unsent marks when the tab goes; without one, or when it cannot be written (full, private mode), leaving asks first.
+  const atRisk = (outboxMissing || snapshot.outboxFailed) && snapshot.unsent > 0;
   useLeaveGuard(`drawing:${kind ?? ""}:${id ?? ""}:${pageIndex}`, atRisk ? "Some of your marks are not saved yet. Leave anyway?" : null);
   return { sync, snapshot };
 }
