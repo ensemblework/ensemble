@@ -109,9 +109,11 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
     // Ink used last: with focus on the page (a pen stroke never moves it), ⌘Z is ink's while it has a step that
     // way, not the app's global undo (components/shell/topbar.tsx). An ink gesture or a press in the tool row or
     // selection bar claims it; every other pointer-down lets go, a press the layer passes to the host included.
+    // With a host history (a diagram), the step that way is the host's, ink's or not.
     const wants = (redo: boolean) => {
       const ui = store.ui();
-      return ui.mode !== "off" && (ui.penSeen || ui.mode === "draw") && (redo ? ui.canRedo : ui.canUndo);
+      const steps = historyRef.current ?? ui;
+      return ui.mode !== "off" && (ui.penSeen || ui.mode === "draw") && (redo ? steps.canRedo : steps.canUndo);
     };
     store.onGesture = () => claimBodyUndo(wants);
     const onKey = (event: KeyboardEvent) => {

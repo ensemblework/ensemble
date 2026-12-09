@@ -383,18 +383,22 @@ test("with a host history, ink announces each step and the tool row's Undo and t
   function HostWithHistory() {
     const [elements, setElements] = useState<InkElement[]>([]);
     const [steps, setSteps] = useState(0);
+    const [undone, setUndone] = useState(0);
     const history = React.useMemo(
       () => ({
         canUndo: steps > 0,
-        canRedo: false,
-        undo: () => calls.push("host undo"),
+        canRedo: undone > 0,
+        undo: () => {
+          calls.push("host undo");
+          setUndone((count) => count + 1);
+        },
         redo: () => calls.push("host redo"),
         recorded: () => {
           calls.push("recorded");
           setSteps((count) => count + 1);
         },
       }),
-      [steps],
+      [steps, undone],
     );
     return (
       <InkLayer.Root defaultMode="draw" history={history}>
