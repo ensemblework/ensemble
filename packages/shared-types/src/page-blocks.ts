@@ -136,32 +136,44 @@ function key(value: unknown): string {
 /** Blocks of these types are the same block in a whole-document write: "turn into heading" keeps its ink. */
 const kin = (a: string, b: string) => a === b || ((a === "paragraph" || a === "heading") && (b === "paragraph" || b === "heading"));
 
-const textOf = (node: PageNode): string => (node.type === "text" ? (node.text ?? "") : (node.content ?? []).map(textOf).join(""));
+const textOf = (node: PageNode): string => (node.type === "text" ? (node.text ?? "") : (node.content ?? []).map(textOf).join(" "));
+
+/** A block's words and how often each occurs, in lower case. */
+function wordCounts(node: PageNode): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const word of textOf(node).toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []) counts.set(word, (counts.get(word) ?? 0) + 1);
+  return counts;
+}
 
 /**
  * Pairs the blocks of a changed stretch that are most likely the same block, in order: blocks of
- * a kind, scored by the words they share at their start and end, so an edited paragraph pairs with
- * itself rather than with the empty line before it. Past 10,000 pairs to weigh, each block pairs
- * with the next one it shares text with.
+ * a kind, scored by the words they share, so an edited paragraph pairs with itself rather than with
+ * the empty line before it. Past 10,000 pairs to weigh, each block pairs with the next one that keeps
+ * its words.
  */
 function pairChanged(a: readonly PageNode[], b: readonly PageNode[]): Array<[number, number]> {
   const pairs: Array<[number, number]> = [];
-  const left = a.map(textOf);
-  const right = b.map(textOf);
-  // Blocks of a kind pair when they share text at their start or end (a tenth of the longer one), or
-  // are both empty (empty lines, writing spaces, pictures): an id never moves to unrelated words.
+  const left = a.map(wordCounts);
+  const right = b.map(wordCounts);
+  const sameBlock = (i: number, j: number) => key(a[i]) === key(b[j]);
+  // As page-merge's kinship: blocks of a kind pair when the incoming one keeps at least half the stored one's
+  // words, wherever they are (an edit at both ends of a sentence keeps the id), or when the stored one has
+  // none (an empty line typed into). An id never moves to unrelated words.
   const score = (i: number, j: number) => {
     if (!kin(a[i]!.type, b[j]!.type)) return 0;
-    const x = left[i]!;
-    const y = right[j]!;
-    if (!x && !y) return 1;
-    const shorter = Math.min(x.length, y.length);
-    let prefix = 0;
-    while (prefix < shorter && x[prefix] === y[prefix]) prefix += 1;
-    let suffix = 0;
-    while (suffix < shorter - prefix && x[x.length - 1 - suffix] === y[y.length - 1 - suffix]) suffix += 1;
-    const value = 1 + Math.floor((10 * (prefix + suffix)) / Math.max(1, x.length, y.length));
-    return value >= 2 ? value : 0;
+    if (sameBlock(i, j)) return 12;
+    const stored = left[i]!;
+    const incoming = right[j]!;
+    let total = 0;
+    let other = 0;
+    let shared = 0;
+    for (const count of stored.values()) total += count;
+    for (const [word, count] of incoming) {
+      other += count;
+      shared += Math.min(count, stored.get(word) ?? 0);
+    }
+    if (!total) return 2;
+    return shared / total >= 0.5 ? 2 + Math.floor((9 * shared) / Math.max(total, other)) : 0;
   };
   if (a.length * b.length > 10_000) {
     let i = 0;

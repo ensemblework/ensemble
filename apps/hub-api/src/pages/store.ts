@@ -15,6 +15,7 @@ import {
 import { markdownToNodes, pageSearchText } from "./markdown.js";
 import { storable } from "./content.js";
 import { idsMoved, judgeInk, withBlocks } from "./blocks.js";
+import { livePage } from "./live-pages.js";
 import { assertNewPageImages } from "../files/page-image.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
 import { recordUndoInTransaction, withUndoGroup } from "../lib/undo.js";
@@ -129,7 +130,7 @@ export async function saveTaskPage(
       if (existing && existing.revision !== body.revision) {
         throw new TaskPageError("REVISION_CONFLICT", "This page changed in another tab.", 409);
       }
-      const { content, moved } = withBlocks(incoming, existing?.content);
+      const { content, moved } = withBlocks(incoming, existing?.content, livePage({ space: userId, kind: "task", id: taskId }));
       await assertNewPageImages(db, userId, content, existing?.content ?? null);
       if (existing) await checkpointPage(db, existing, existing.title || task.title);
       const notes = body.notes ?? task.notes;
@@ -446,7 +447,7 @@ export async function saveStandalonePage(
     if (existing.revision !== body.revision) {
       throw new TaskPageError("REVISION_CONFLICT", "This page changed in another tab.", 409);
     }
-    const { content, moved } = withBlocks(incoming, existing.content);
+    const { content, moved } = withBlocks(incoming, existing.content, livePage({ space: userId, kind: "page", id }));
     await assertNewPageImages(db, userId, content, existing.content);
     await checkpointPage(db, existing);
     const notes = body.notes ?? existing.notesSnapshot;
@@ -564,7 +565,8 @@ export async function writePageContent(
   const wanted = next({ title: currentTitle, taskId: task?.id ?? null, content: found.page?.content ? PageDocument.parse(found.page.content) : null, notes: notesNow });
   const page = found.page ?? (task ? await db.taskPage.create({ data: { userId, taskId: task.id, notesSnapshot: task.notes, searchText: pageSearchText(task.title, null, task.notes) }, include: PAGE_INCLUDE }) : null);
   if (!page) throw new TaskPageError("PAGE_NOT_FOUND", "Page not found.", 404);
-  const { content, moved } = withBlocks(storable(restoreMentionLinks(PageDocument.parse(wanted.content))), page.content);
+  const live = livePage(task ? { space: userId, kind: "task", id: task.id } : { space: userId, kind: "page", id: page.id });
+  const { content, moved } = withBlocks(storable(restoreMentionLinks(PageDocument.parse(wanted.content))), page.content, live);
   if (!options.restoring) await assertNewPageImages(db, userId, content, found.page?.content ?? null);
   const title = task ? task.title : wanted.title?.trim() || currentTitle;
   await checkpointPage(db, page, currentTitle, options.checkpoint === true);

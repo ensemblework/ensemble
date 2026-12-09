@@ -1,6 +1,7 @@
 import { Extension } from "@tiptap/core";
 import { Fragment, Slice, type Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { BLOCK_ID_ATTR, SPACE_ATTR, blockAttrChanges, isBlockId, spaceHeight } from "@ensemble/shared-types/page-blocks";
 
 /**
@@ -30,6 +31,11 @@ export const BLOCK_TYPES = [
 ] as const;
 
 export const BLOCK_IDS_KEY = new PluginKey("blockIds");
+
+/** The drop being handled in each editor, for `transformPasted`, which ProseMirror calls without the event. */
+const drops = new WeakMap<EditorView, DragEvent>();
+/** ProseMirror's own test for a drag that copies (`dragCopyModifier`). */
+const copies = (event: DragEvent) => (/Mac|iP(hone|[oa]d)/.test(typeof navigator === "undefined" ? "" : navigator.platform) ? event.altKey : event.ctrlKey);
 
 /** Changes typed here, as opposed to steps from the server or a document swapped in without saving. */
 function typedHere(tr: Transaction): boolean {
@@ -121,10 +127,19 @@ export const BlockIds = Extension.create({
           return tr.setMeta("addToHistory", false);
         },
         props: {
+          handleDOMEvents: {
+            drop(view, event) {
+              drops.set(view, event);
+              return false;
+            },
+          },
           // A pasted copy of a block on this page gets its own id (the original keeps its own and its ink);
-          // a block cut and pasted, or dragged, keeps its id, so its ink moves with it.
+          // a block cut and pasted, or dragged without the copy key, keeps its id, so its ink moves with it.
           transformPasted(slice, view) {
-            if (view.dragging?.move) return slice;
+            // A drag is a move unless the copy key is held at the drop (ProseMirror decides it there too).
+            const drop = drops.get(view);
+            drops.delete(view);
+            if (view.dragging && !(drop && copies(drop))) return slice;
             const ids = new Set<string>();
             view.state.doc.descendants((node) => {
               const id = node.attrs[BLOCK_ID_ATTR];

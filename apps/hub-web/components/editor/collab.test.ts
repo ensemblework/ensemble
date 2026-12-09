@@ -416,35 +416,106 @@ test("a tab of an old bundle, which knows no block ids, types beside new tabs: a
   }
 });
 
-test("150 blocks saved before ids: the assistant's write while two tabs type names the page in small steps and loses no typing", async () => {
-  const rand = random(6);
-  const page: PageDocument = { type: "doc", content: Array.from({ length: 150 }, (_, index) => ({ type: "paragraph", content: [{ type: "text", text: `Paragraph ${index} text ` }] })) };
-  const server = new Server(page, rand);
+for (const size of [150, 1000]) {
+  test(`${size} blocks saved before ids: the assistant's write while tabs type names the page in small steps, reaches an idle tab, and loses no typing`, async () => {
+    const rand = random(6);
+    const page: PageDocument = { type: "doc", content: Array.from({ length: size }, (_, index) => ({ type: "paragraph", content: [{ type: "text", text: `Paragraph ${index} text ` }] })) };
+    const server = new Server(page, rand);
+    const a = await open(server, "a");
+    const b = await open(server, "b");
+    // An idle tab: it must get the change from the broadcast, without joining again.
+    const base = server.transport("c");
+    let joins = 0;
+    const c = await open(server, "c", memoryDrafts(), { transport: { ...base, join: (options) => ((joins += 1), base.join(options)) } });
+    const typed: string[] = [];
+    try {
+      server.offline.add("b");
+      for (let n = 0; n < 5; n += 1) typeWord(b, rand, typed);
+      await sleep(10);
+      // The assistant edits paragraph 5 from the stored copy, through the server's normaliser.
+      const before = server.authority.version;
+      const started = performance.now();
+      server.external((stored) => {
+        const edited = structuredClone(stored);
+        (edited.content[5] as { content: Array<{ text: string }> }).content[0]!.text = "Paragraph five, rewritten ";
+        return normalizeBlocks(edited, { previous: stored }).doc;
+      });
+      const took = performance.now() - started;
+      assert.ok(took < 1500, `taken in at once (${Math.round(took)} ms)`);
+      const steps = server.authority.since(Math.max(before, server.authority.first)).steps as Array<{ stepType: string; from?: number; to?: number }>;
+      const widest = Math.max(0, ...steps.map((step) => (step.stepType === "replace" ? (step.to ?? 0) - (step.from ?? 0) : 0)));
+      assert.ok(widest < 40, `no step replaces a stretch of the page (widest ${widest})`);
+      for (let n = 0; n < 5; n += 1) typeWord(a, rand, typed);
+      server.offline.delete("b");
+      await settle(server, [a, b, c]);
+      assertConverged(server, [a, b, c]);
+      assert.equal(joins, 1, "the idle tab took the change from the broadcast, without starting over");
+      assertNamed(server);
+      const final = words(server.stored);
+      for (const word of typed) assert.equal(final.filter((item) => item === word).length, 1, `${word} is on the page once`);
+      assert.ok(final.includes("rewritten"), "the assistant's change landed");
+    } finally {
+      a.close();
+      b.close();
+      c.close();
+    }
+  });
+}
+
+/** A named page with two empty lines side by side, the most common identical neighbours. */
+const TWINS: PageDocument = {
+  type: "doc",
+  content: [
+    { type: "paragraph", attrs: { blockId: "agenda" }, content: [{ type: "text", text: "Agenda" }] },
+    { type: "paragraph", attrs: { blockId: "e1" } },
+    { type: "paragraph", attrs: { blockId: "e2" } },
+    { type: "paragraph", attrs: { blockId: "notes" }, content: [{ type: "text", text: "Notes" }] },
+  ],
+};
+const textIn = (doc: PageDocument, id: string) => ((doc.content.find((node) => node.attrs?.blockId === id) as { content?: Array<{ text?: string }> } | undefined)?.content ?? []).map((node) => node.text ?? "").join("");
+const typeIn = (tab: Tab, id: string, text: string) => {
+  let at = -1;
+  tab.editor.state.doc.forEach((node, offset) => {
+    if (node.attrs.blockId === id) at = offset + 1;
+  });
+  tab.editor.chain().setTextSelection(at).insertContent(text).run();
+};
+
+test("two identical empty lines stay apart when a writer that keeps ids deletes one: typing in the other is kept, in its own block", async () => {
+  const server = new Server(TWINS, random(7));
   const a = await open(server, "a");
   const b = await open(server, "b");
-  const typed: string[] = [];
   try {
     server.offline.add("b");
-    for (let n = 0; n < 5; n += 1) typeWord(b, rand, typed);
+    typeIn(b, "e2", "offlineword");
     await sleep(10);
-    // The assistant edits paragraph 5 from the stored copy, through the server's normaliser.
-    const before = server.authority.version;
-    server.external((stored) => {
-      const edited = structuredClone(stored);
-      (edited.content[5] as { content: Array<{ text: string }> }).content[0]!.text = "Paragraph five, rewritten ";
-      return normalizeBlocks(edited, { previous: stored }).doc;
-    });
-    const steps = server.authority.since(before).steps as Array<{ stepType: string; from?: number; to?: number }>;
-    const widest = Math.max(0, ...steps.map((step) => (step.stepType === "replace" ? (step.to ?? 0) - (step.from ?? 0) : 0)));
-    assert.ok(widest < 40, `no step replaces a stretch of the page (widest ${widest})`);
-    for (let n = 0; n < 5; n += 1) typeWord(a, rand, typed);
+    server.external((stored) => ({ ...stored, content: stored.content.filter((node) => node.attrs?.blockId !== "e1") }));
     server.offline.delete("b");
     await settle(server, [a, b]);
     assertConverged(server, [a, b]);
-    assertNamed(server);
-    const final = words(server.stored);
-    for (const word of typed) assert.equal(final.filter((item) => item === word).length, 1, `${word} is on the page once`);
-    assert.ok(final.includes("rewritten"), "the assistant's change landed");
+    assert.equal(textIn(server.stored, "e2"), "offlineword");
+    assert.ok(!blockIdsOf(server.stored).includes("e1"));
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
+test("two identical empty lines stay apart when a writer that keeps ids inserts one above them: typing stays in its block", async () => {
+  const server = new Server(TWINS, random(8));
+  const a = await open(server, "a");
+  const b = await open(server, "b");
+  try {
+    server.offline.add("b");
+    typeIn(b, "e1", "offlineword");
+    await sleep(10);
+    server.external((stored) => ({ ...stored, content: [stored.content[0]!, { type: "paragraph", attrs: { blockId: "fresh" } }, ...stored.content.slice(1)] }));
+    server.offline.delete("b");
+    await settle(server, [a, b]);
+    assertConverged(server, [a, b]);
+    assert.equal(textIn(server.stored, "e1"), "offlineword");
+    assert.equal(textIn(server.stored, "fresh"), "");
+    assert.deepEqual(blockIdsOf(server.stored), ["agenda", "fresh", "e1", "e2", "notes"]);
   } finally {
     a.close();
     b.close();

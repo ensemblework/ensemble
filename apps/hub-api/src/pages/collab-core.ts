@@ -10,11 +10,11 @@
  */
 import { randomUUID } from "node:crypto";
 import { Fragment, type Node, type Schema } from "prosemirror-model";
-import { AttrStep, ReplaceAroundStep, ReplaceStep, Step } from "prosemirror-transform";
+import { AttrStep, Mapping, ReplaceAroundStep, ReplaceStep, Step } from "prosemirror-transform";
 import { PAGE_IMAGE_MAX_BYTES, PAGE_IMAGE_MAX_LABEL, PageMention, dataUrlBytes, type PageDocument } from "@ensemble/shared-types";
 import { mergeDocs } from "@ensemble/shared-types/page-merge";
 import { blockAttrChanges, type BlockAttrChange } from "@ensemble/shared-types/page-blocks";
-import { diffSteps, rebaseSteps } from "./page-diff.js";
+import { applyTopAttrs, diffSteps, rebaseSteps, topAttrRun } from "./page-diff.js";
 import { LONE_SURROGATE } from "./content.js";
 
 export type ClientID = string;
@@ -362,27 +362,46 @@ export class Authority {
       return null;
     }
     let steps: Step[] | null = null;
-    if (known.exact && known.version >= this.first) steps = rebaseSteps(known.doc, change, this.log.slice(known.version - this.first));
+    if (known.exact && known.version >= this.first) {
+      // Naming a page saved before ids leads the change as one attribute step per block: those move over
+      // the typing since by their positions alone and apply in one pass; the rest is rebased as before.
+      const run = topAttrRun(known.doc, change);
+      const base = run ? applyTopAttrs(known.doc, change.slice(0, run)) : known.doc;
+      const over = this.log.slice(known.version - this.first);
+      const mapping = new Mapping(over.map((step) => step.getMap()));
+      const named = change.slice(0, run).flatMap((step) => step.map(mapping) ?? []);
+      const rest = base && change.length > run ? rebaseSteps(base, change.slice(run), over) : [];
+      steps = base && rest ? [...named, ...rest] : null;
+    }
     steps ??= this.merged(known.doc, theirs);
     let doc = this.doc;
     const applied: Step[] = [];
-    for (const step of steps) {
+    const lead = topAttrRun(doc, steps);
+    const ahead = lead ? applyTopAttrs(doc, steps.slice(0, lead)) : null;
+    if (ahead) {
+      doc = ahead;
+      applied.push(...steps.slice(0, lead));
+    }
+    for (const step of steps.slice(applied.length)) {
       const result = step.apply(doc);
       if (!result.doc) break;
       doc = result.doc;
       applied.push(step);
     }
+    let fixed: Step[] = [];
     if (applied.length) {
       this.commit(applied, SERVER_CLIENT, doc);
       this.docBytes = JSON.stringify(doc.toJSON()).length;
       this.grown = 0;
-      this.keepBlockRules();
+      fixed = this.keepBlockRules();
     }
     const exact = this.doc.eq(theirs);
     this.known = { revision, raw, doc: theirs, version: this.version, exact };
     // The stored copy already holds everything typed: it is saved as it is.
     if (exact) this.saved = this.version;
-    return this.version > from ? this.since(from) : null;
+    // The steps just taken, not the log: a change larger than the log can hold would read as "start over".
+    const taken = [...applied, ...fixed];
+    return taken.length ? { epoch: this.epoch, from, version: this.version, steps: taken.map((step) => step.toJSON()), clientIDs: taken.map(() => SERVER_CLIENT), saved: this.saved } : null;
   }
 
   /** Three-way merge of the stored copy's change into the live document, when mapping cannot place it. */

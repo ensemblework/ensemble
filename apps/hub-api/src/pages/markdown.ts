@@ -12,6 +12,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { escapeMathBlockStarts, escapeMathText, imageMarkdown, markdownToNodes, mathMarkdown, notesDocument, PageDocument, type PageNode } from "@ensemble/shared-types";
 import { sseHub } from "../lib/sse.js";
 import { judgeInk, withBlocks } from "./blocks.js";
+import { livePage } from "./live-pages.js";
 import { isBlankLine } from "@ensemble/shared-types/page-blocks";
 
 export { markdownToNodes };
@@ -204,7 +205,7 @@ export async function writeAgentBlock(prisma: PrismaClient, userId: string, task
           const kept = base.filter((node) => !(isBlankLine(node) && base.length === 1));
           const index = kept.findIndex((node) => node.type === "agentBlock" && node.attrs?.jobId === meta.jobId);
           const next = index >= 0 ? kept.map((node, at) => (at === index ? block : node)) : [...kept, block];
-          const { content: parsed, moved } = withBlocks(PageDocument.parse({ type: "doc", content: next }), page?.content);
+          const { content: parsed, moved } = withBlocks(PageDocument.parse({ type: "doc", content: next }), page?.content, livePage({ space: userId, kind: "task", id: taskId }));
           const doc = parsed as Prisma.InputJsonValue;
           const searchText = pageSearchText(page?.title || task.title, parsed, task.notes);
           if (page) {

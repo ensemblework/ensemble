@@ -155,3 +155,22 @@ test("live editing: the authority gives an old editor's new block an id, writes 
   assert.ok(ID.test(ids(stored)[1]!) && ids(stored)[1] !== named[1]);
   assert.ok(await lostAt(), "the replaced block's ink is lost once written back");
 });
+
+test("a whole-page write to a page open live takes its ids from the live page, not the older stored copy", async () => {
+  const u = await h.asUser();
+  const id = await newPage(u);
+  // Saved before ids: the stored copy has none.
+  await h.prisma.taskPage.update({ where: { id }, data: { content: doc(p("One"), p("Two"), p("Three")) as never, revision: 2 } });
+  const joined = (await u.inject({ method: "GET", url: `/api/pages/${id}/collab` })).json() as { epoch: string; version: number; clientID: string; token?: string };
+  // A keystroke: the live session names the page, and has not written it back yet.
+  const typed = await u.inject({ method: "POST", url: `/api/pages/${id}/collab`, payload: { epoch: joined.epoch, version: joined.version, clientID: joined.clientID, token: joined.token, steps: [{ stepType: "replace", from: 1, to: 1, slice: { content: [{ type: "text", text: "New " }] } }] } });
+  assert.equal(typed.statusCode, 200, typed.body);
+  const live = (await u.inject({ method: "GET", url: `/api/pages/${id}/collab` })).json().doc as PageDocument;
+  const liveIds = ids(live);
+  assert.ok(liveIds.every((blockId) => ID.test(blockId ?? "")));
+  assert.equal(ids((await h.prisma.taskPage.findUniqueOrThrow({ where: { id } })).content).filter(Boolean).length, 0, "not written back yet");
+  // The assistant appends from the stored copy.
+  await run(u, "hub_update_page", { pageId: id, matchTitle: "Notebook", mode: "append", markdown: "Four" });
+  const written = ids((await h.prisma.taskPage.findUniqueOrThrow({ where: { id } })).content);
+  assert.deepEqual(written.slice(0, 3), liveIds, "the live session's names are kept");
+});

@@ -17,12 +17,14 @@ export type InkRecordKind = "page" | "project" | "meeting";
 
 /**
  * `content` as it is stored: ids unique, one on every top-level block, valid spaces, and the ids and
- * spaces a writer left out taken from the `previous` blocks it matches in order. `moved` is whether
- * the set of ids differs from `previous`'s.
+ * spaces a writer left out taken from the `previous` blocks it matches in order (the `live` document's,
+ * when the page is open for co-editing). `moved` is whether the set of ids differs from `previous`'s.
  */
-export function withBlocks(content: PageDocument, previous?: unknown): { content: PageDocument; moved: boolean } {
-  const prior = previous && typeof previous === "object" && Array.isArray((previous as PageDocument).content) ? (previous as PageDocument) : null;
-  const result = normalizeBlocks(content, { previous: prior });
+export function withBlocks(content: PageDocument, previous?: unknown, live?: PageDocument | null): { content: PageDocument; moved: boolean } {
+  const asDoc = (value: unknown) => (value && typeof value === "object" && Array.isArray((value as PageDocument).content) ? (value as PageDocument) : null);
+  const prior = asDoc(previous);
+  // An open page's ids come from its live document (`live-pages.ts`); `moved` is judged against the stored copy.
+  const result = normalizeBlocks(content, { previous: asDoc(live) ?? prior });
   return { content: result.doc, moved: !sameBlockIds(blockIdsOf(prior), result.ids) };
 }
 

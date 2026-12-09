@@ -228,3 +228,22 @@ describe("review of #518", () => {
     assert.deepEqual(normalized.doc, stored);
   });
 });
+
+describe("re-review of #518: carry-over by shared words", () => {
+  const edit = (before: string, after: string) => {
+    const stored = doc(p("Above", { blockId: "above" }), p(before, { blockId: "it" }), p("Below", { blockId: "below" }));
+    return ids(normalizeBlocks(doc(p("Above"), after.startsWith("# ") ? h(after.slice(2)) : p(after), p("Below")), { previous: stored, newId: counter() }).doc)[1];
+  };
+  it("keeps the id through ordinary edits, even at both ends of a sentence", () => {
+    assert.equal(edit("the meeting went well", "The meeting went well."), "it");
+    assert.equal(edit("the meeting went well", '"the meeting went well"'), "it");
+    assert.equal(edit("notes from the call", "Short notes from the call today"), "it");
+    assert.equal(edit("the meetnig went well", "the meeting went well"), "it");
+    assert.equal(edit("results by region", "# Results By Region"), "it");
+    assert.equal(edit("", "typed into an empty line"), "it");
+  });
+  it("gives a rewrite a new id", () => {
+    assert.equal(edit("the meeting went well", "Budget is due on Friday"), "new1");
+    assert.equal(edit("one two three four five", "one two and more besides"), "new1", "fewer than half the stored words kept");
+  });
+});
