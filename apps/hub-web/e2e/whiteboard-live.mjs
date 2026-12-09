@@ -13,7 +13,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { account, contextFor, goto, launch, openBoard, saved, scribble, stage } from "./whiteboard.mjs";
+import { account, contextFor, goto, launch, openBoard, pickTool, saved, scribble, stage } from "./whiteboard.mjs";
 
 const WEB = process.env.HUB_WEB ?? "http://localhost:3000";
 const SHOTS = process.env.SHOTS ?? "/tmp/whiteboard-shots";
@@ -71,9 +71,10 @@ try {
   const pointer = (await frames(edaPage, "drawing.pointer")).at(-1);
   assert.equal(pointer.data.accountId, mira.id, "the cursor is Mira's");
 
-  // A stroke in progress: Eda sees it drawn over her canvas before Mira lifts the pen, and nobody saved it.
-  await miraPage.keyboard.press("p");
-  await penDown(miraPage, scribble(0.35, 0.45, 0.4, 0.12, 2));
+  // A stroke in progress: Eda sees it drawn over her canvas before Mira lifts the pen, and nobody saved it. (Strokes
+  // start right of Excalidraw's tool properties panel, which covers the left of the canvas once the pen is picked.)
+  await pickTool(miraPage, "freedraw");
+  await penDown(miraPage, scribble(0.62, 0.45, 0.4, 0.12, 2));
   await edaPage.locator("svg.wb-live-ink path").first().waitFor({ timeout: 10_000 });
   const live = await frames(edaPage, "drawing.live");
   assert.ok(live.length >= 2, `the stroke went out in frames as it was drawn (${live.length})`);
@@ -90,11 +91,12 @@ try {
   assert.equal(after.elements.filter((element) => element.type === "freedraw").length, 1);
 
   // Both draw at once: their strokes in progress cross on each other's screens.
-  await edaPage.keyboard.press("p");
+  await pickTool(edaPage, "freedraw");
   const miraBox = await stage(miraPage);
   const edaBox = await stage(edaPage);
-  const a = scribble(0.3, 0.75, 0.35, 0.08, 3);
-  const b = scribble(0.7, 0.25, 0.3, 0.1, 3).reverse();
+  // Right of Excalidraw's tool properties panel, which covers the left of the canvas while a drawing tool is picked.
+  const a = scribble(0.6, 0.75, 0.35, 0.08, 3);
+  const b = scribble(0.7, 0.3, 0.3, 0.1, 3).reverse();
   await miraPage.mouse.move(miraBox.x + a[0][0] * miraBox.width, miraBox.y + a[0][1] * miraBox.height);
   await edaPage.mouse.move(edaBox.x + b[0][0] * edaBox.width, edaBox.y + b[0][1] * edaBox.height);
   await miraPage.mouse.down();

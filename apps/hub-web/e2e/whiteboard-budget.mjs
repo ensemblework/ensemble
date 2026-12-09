@@ -9,7 +9,7 @@
  * Same set-up as e2e/whiteboard.mjs. Prints a Markdown table (docs/stylus-drawing-feature-plan.md, "Whiteboard
  * stroke budget"). Chromium on this computer, not an iPad: the iPad numbers come from the owner's device.
  */
-import { account, contextFor, launch, openBoard, stage } from "./whiteboard.mjs";
+import { account, contextFor, launch, openBoard, pickTool, stage } from "./whiteboard.mjs";
 
 const API = process.env.HUB_API ?? "http://127.0.0.1:4000";
 const SIZES = (process.env.SIZES ?? "500,1000,2000,4000").split(",").map(Number);
@@ -146,7 +146,7 @@ try {
         await page.keyboard.up("Control");
       }),
     );
-    await page.keyboard.press("p");
+    await pickTool(page, "freedraw");
     const draw = summary(
       await frames(page, async () => {
         await page.mouse.move(cx - 200, cy);
@@ -155,6 +155,11 @@ try {
         await page.mouse.up();
       }),
     );
+    // The stroke drawn on top was a real stroke: it is saved next to the others.
+    await page.waitForFunction(() => document.querySelector(".wb-save")?.getAttribute("data-state") === "saved", null, { timeout: 60_000 });
+    await page.waitForTimeout(1_500);
+    const after = await owner.call(`/api/drawings/whiteboard/${board.id}/pages/${board.pageId}`);
+    if (after.elements.filter((element) => !element.isDeleted).length !== size + 1) throw new Error(`the stroke drawn on the ${size}-stroke board was not saved`);
     rows.push({ size, bytes: body.length, readMs, loadMs, pan, draw });
     console.log(JSON.stringify(rows.at(-1)));
     await context.close();
