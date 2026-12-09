@@ -9,6 +9,7 @@ import { drawMath, loadKatex } from "@/lib/math";
 import { editorExtensions } from "./extensions";
 import { applyBlock } from "./editor-commands";
 import { markdownFragment, plainTextOf } from "./clipboard";
+import { withoutInkAttrs } from "./ink-attrs-testing";
 
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
 
@@ -32,7 +33,8 @@ function type(editor: Editor, text: string) {
     if (!handled) editor.view.dispatch(editor.state.tr.insertText(char, from, to));
   }
 }
-const json = (editor: Editor) => JSON.parse(JSON.stringify(editor.getJSON().content)) as Json[];
+/** The page's blocks without block ids, which this file does not test (`block-ids.test.ts` does). */
+const json = (editor: Editor) => withoutInkAttrs(JSON.parse(JSON.stringify(editor.getJSON().content))) as Json[];
 const field = (editor: Editor) => editor.view.dom.querySelector<HTMLTextAreaElement>(".page-math-source");
 const key = (target: HTMLElement, name: string, shiftKey = false) => target.dispatchEvent(new KeyboardEvent("keydown", { key: name, shiftKey, bubbles: true, cancelable: true }));
 function typeTex(target: HTMLTextAreaElement, value: string) {

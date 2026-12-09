@@ -18,6 +18,7 @@ import { lockUserTransaction } from "./user-lock.js";
 import { actorFor, currentScope, isVisitor, nodeActingIn, type RequestScope } from "../sharing/context.js";
 import { syncFileText } from "../files/visibility.js";
 import { tidyUndoLabel } from "./undo-label.js";
+import { judgePageInk } from "../drawings/store.js";
 import { actingAccount, assigneeOf, taskAssignmentChanged } from "../services/task-assignee.js";
 import { notifySkillsChanged } from "../skills/notify.js";
 import { returningRole, RoleRoomError } from "../roles/store.js";
@@ -480,6 +481,9 @@ function mismatch(patch: UndoPatch, row: Record<string, unknown> | null, directi
   return null;
 }
 
+/** Records whose `content` is a page body with ink anchored to its blocks. */
+const INK_RECORDS: Partial<Record<string, "page" | "project" | "meeting">> = { taskPage: "page", project: "project", meetingSession: "meeting" };
+
 async function applyPatch(db: Db, userId: string, patch: UndoPatch, direction: "undo" | "redo"): Promise<void> {
   const now = new Date();
   const rowDelegate = delegate(db, patch.model);
@@ -516,6 +520,9 @@ async function applyPatch(db: Db, userId: string, patch: UndoPatch, direction: "
   const reassigns = patch.model === "task" && ["owner", "assigneeNodeId", "assigneeRoomId"].some((key) => key in patch.fields);
   const held = reassigns ? await db.task.findUnique({ where: { id: patch.id }, select: { owner: true, assigneeNodeId: true, assigneeRoomId: true } }) : null;
   await rowDelegate.update({ where: { id: patch.id }, data: decoded });
+  // A page body put back is a snapshot the block rules already made; its ink is judged against it.
+  const inkKind = INK_RECORDS[patch.model];
+  if (inkKind && "content" in patch.fields) await judgePageInk(db, { space: userId, target: { kind: inkKind, id: patch.id } });
   if (held) {
     const fresh = await db.task.findUnique({ where: { id: patch.id }, select: { owner: true, assigneeNodeId: true, assigneeRoomId: true, updatedAt: true } });
     if (fresh) taskAssignmentChanged({ taskId: patch.id, spaceId: userId, at: fresh.updatedAt, before: assigneeOf(held), after: assigneeOf(fresh), byAccountId: await actingAccount(db, userId), byNodeId: nodeActingIn(userId) });

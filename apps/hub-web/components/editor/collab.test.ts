@@ -320,7 +320,8 @@ function assertConverged(server: Server, tabs: Tab[]): void {
   assert.deepEqual(pageDoc(server.stored).toJSON(), json, "the written-back page is the live one");
 }
 
-const START: PageDocument = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Agenda " }] }, { type: "paragraph", content: [{ type: "text", text: "Notes " }] }] };
+// Saved pages hold block ids (`page-blocks.ts`), so typing here sends only the typing.
+const START: PageDocument = { type: "doc", content: [{ type: "paragraph", attrs: { blockId: "agenda" }, content: [{ type: "text", text: "Agenda " }] }, { type: "paragraph", attrs: { blockId: "notes" }, content: [{ type: "text", text: "Notes " }] }] };
 
 for (const seed of [1, 2, 3]) {
   test(`three tabs typing and pressing Enter at the same spot converge and keep every word (seed ${seed})`, async () => {

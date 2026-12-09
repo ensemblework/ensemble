@@ -12,6 +12,7 @@ import { lockSave } from "../lib/save-conflict.js";
 import { sseHub } from "../lib/sse.js";
 import { fingerprint } from "./markdown.js";
 import { writePageContent, type PageTarget } from "./store.js";
+import { isBlankLine } from "@ensemble/shared-types/page-blocks";
 
 export type AgentOutputMeta = {
   /** What wrote it: `code-agent` for a thread of the Code tab's agent. */
@@ -70,7 +71,7 @@ export async function keepAgentOutput(prisma: PrismaClient, userId: string, targ
 
 /** The block in place of the one the same run wrote there before, or after everything else. */
 function withBlock(base: PageNode[], block: PageNode, jobId: string): PageNode[] {
-  const kept = base.filter((node) => !(node.type === "paragraph" && !node.content?.length && base.length === 1));
+  const kept = base.filter((node) => !(isBlankLine(node) && base.length === 1));
   const index = kept.findIndex((node) => node.type === "agentBlock" && node.attrs?.jobId === jobId);
   return index >= 0 ? kept.map((node, at) => (at === index ? block : node)) : [...kept, block];
 }

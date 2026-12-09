@@ -26,6 +26,7 @@ import {
 } from "./editor-commands";
 import { PageLink, Underline, NotionColor } from "./imported-blocks";
 import { TrailingBlock } from "./trailing-block";
+import { BlockIds } from "./block-ids";
 import { BlockEscape, BlockSelectionExtension } from "./block-selection";
 import { canNestPages, livePageLink, NestedPage, type NestedPageOptions } from "./nested-page";
 import { PageImage } from "./page-image";
@@ -268,6 +269,7 @@ export function editorExtensions(
     BlockMath,
     MathKeys,
     TrailingBlock,
+    BlockIds,
     BlockSelectionExtension,
     BlockEscape,
     FileAttach.configure(files),

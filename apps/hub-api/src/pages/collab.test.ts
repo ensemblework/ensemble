@@ -8,7 +8,8 @@ import { diffSteps } from "./page-diff.js";
 import { CollabHub, STEPS_EVENT, TIMING, type CollabStore, type DocKey, type StoredDoc } from "./collab.js";
 import { pageDoc, pageSchema } from "./schema.js";
 
-const p = (...texts: string[]): PageDocument => ({ type: "doc", content: texts.map((text) => (text ? { type: "paragraph", content: [{ type: "text", text }] } : { type: "paragraph" })) });
+/** Paragraphs with block ids, as every page holds them once saved (`page-blocks.ts`). */
+const p = (...texts: string[]): PageDocument => ({ type: "doc", content: texts.map((text, index) => ({ type: "paragraph", attrs: { blockId: `b${index}` }, ...(text ? { content: [{ type: "text", text }] } : {}) })) });
 const lines = (doc: Node | PageDocument): string[] => {
   const node = "nodeSize" in doc ? doc : pageDoc(doc);
   const out: string[] = [];
@@ -368,7 +369,7 @@ test("steps the page store could not save are refused: a null character, an unkn
 test("a data: image over 2 MiB is refused; a small one, or moving one the page already had, is not", () => {
   const big = `data:image/png;base64,${"A".repeat(Math.ceil((2 * 1024 * 1024 + 3) / 3) * 4)}`;
   const image = (src: string) => ({ type: "image", attrs: { src, alt: "" } });
-  const old: PageDocument = { type: "doc", content: [image(big) as never, ...p("After").content] };
+  const old: PageDocument = { type: "doc", content: [{ ...image(big), attrs: { src: big, alt: "", blockId: "img" } } as never, ...p("After").content.map((node) => ({ ...node, attrs: { blockId: "after" } }))] };
   // Large steps and pages are allowed here, so the refusal is the image rule's own.
   const limits = { ...LIMITS, stepBytes: 50_000_000, docBytes: 50_000_000, logBytes: 50_000_000 };
   const authority = new Authority(pageSchema, { doc: pageDoc(old), revision: 1, raw: old }, limits);
@@ -388,7 +389,8 @@ test("a data: image over 2 MiB is refused; a small one, or moving one the page a
   const moved = new Transform(authority.doc);
   const first = moved.doc.child(0);
   moved.delete(0, first.nodeSize).insert(moved.doc.content.size, first);
-  assert.equal(refusal(() => authority.receive(1, moved.steps.map((step) => step.toJSON()), "tab")), "accepted");
+  // The image inserted without an id got one from the server: the move is made on that version.
+  assert.equal(refusal(() => authority.receive(authority.version, moved.steps.map((step) => step.toJSON()), "tab")), "accepted");
   assert.equal(authority.doc.lastChild?.attrs.src, big);
 });
 
@@ -553,4 +555,40 @@ test("a batch larger than the log can hold is answered with its steps, not with 
   const batch = authority.receive(0, tr.steps.map((step) => step.toJSON()), "me/a");
   assert.deepEqual([batch.from, batch.version, batch.steps.length, batch.clientIDs.length], [0, 5, 5, 5]);
   assert.equal(authority.first, 2, "the log keeps three steps");
+});
+
+test("blocks an editor makes without an id, or with a copied one, get theirs from the server in the same answer", () => {
+  const authority = new Authority(pageSchema, { doc: pageDoc(p("One", "Two")), revision: 1, raw: p("One", "Two") });
+  // An editor that does not know block ids adds a paragraph: the server names it.
+  const added = new Transform(authority.doc).insert(authority.doc.content.size, pageSchema.nodes.paragraph!.create(null, pageSchema.text("Three")));
+  const batch = authority.receive(0, added.steps.map((step) => step.toJSON()), "old-tab");
+  assert.deepEqual(batch.clientIDs, ["old-tab", "server"]);
+  assert.equal(batch.version, 2);
+  assert.deepEqual(batch.steps[1], { stepType: "attr", pos: authority.doc.child(0).nodeSize + authority.doc.child(1).nodeSize, attr: "blockId", value: authority.doc.child(2).attrs.blockId });
+  const ids = () => { const out: unknown[] = []; authority.doc.forEach((node) => out.push(node.attrs.blockId)); return out; };
+  assert.equal(new Set(ids()).size, 3);
+  assert.deepEqual(ids().slice(0, 2), ["b0", "b1"]);
+  // Enter at the start of "Two" in an editor that copies the id: the words keep it, the empty line is renamed.
+  const split = new Transform(authority.doc).split(authority.doc.child(0).nodeSize + 1, 1, [{ type: pageSchema.nodes.paragraph!, attrs: { blockId: "b1" } }]);
+  const answer = authority.receive(2, split.steps.map((step) => step.toJSON()), "tab");
+  assert.deepEqual(answer.clientIDs, ["tab", "server"]);
+  assert.deepEqual(lines(authority.doc), ["One", "", "Two", "Three"]);
+  assert.equal(authority.doc.child(2).attrs.blockId, "b1");
+  assert.notEqual(authority.doc.child(1).attrs.blockId, "b1");
+  // A batch that keeps the rules gets no server steps.
+  assert.deepEqual(authority.receive(answer.version, typing(authority.doc, 4, "!").steps, "tab").clientIDs, ["tab"]);
+});
+
+test("a stored copy written without ids (a version from before them) is taken in, and the server gives its blocks ids", () => {
+  const authority = new Authority(pageSchema, { doc: pageDoc(p("Keep")), revision: 1, raw: p("Keep") });
+  const bare: PageDocument = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Keep" }] }, { type: "paragraph", content: [{ type: "text", text: "New" }] }] };
+  const batch = authority.absorb(bare, 2, pageDoc(bare));
+  assert.ok(batch);
+  assert.ok(batch.clientIDs.every((id) => id === "server"));
+  assert.deepEqual(lines(authority.doc), ["Keep", "New"]);
+  const ids: unknown[] = [];
+  authority.doc.forEach((node) => ids.push(node.attrs.blockId));
+  assert.ok(ids.every((id) => typeof id === "string" && id.length > 0));
+  assert.equal(new Set(ids).size, 2);
+  assert.equal(authority.unsaved, true, "the ids are written back with the next save");
 });

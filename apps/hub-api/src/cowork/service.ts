@@ -53,6 +53,7 @@ import { currentScope, isGuestIn } from "../sharing/context.js";
 import { markdownPlainText } from "@ensemble/shared-types";
 import { MORNING_BRIEF_KEY } from "../routines/service.js";
 import { proposalsOf } from "../connectors/meetings/proposals.js";
+import { idsMoved, judgeInk, withBlocks } from "../pages/blocks.js";
 
 type Db = PrismaClient;
 /** Meeting-session writes also run inside the assistant's Apply transaction. */
@@ -290,14 +291,15 @@ export function meetingContent(row: { content?: unknown; notes: string }): PageD
 
 /**
  * What a save writes: a document from the editor becomes `content` with its Markdown in `notes`;
- * Markdown alone (the assistant, older clients) becomes both.
+ * Markdown alone (the assistant, older clients) becomes both. Either keeps the block rules, with the
+ * ids and writing spaces of the `previous` content's blocks it still has (`withBlocks`).
  */
-export function meetingNotesFields(input: { notes?: string; content?: unknown }): { notes: string; content: Prisma.InputJsonValue } | null {
+export function meetingNotesFields(input: { notes?: string; content?: unknown }, previous?: unknown): { notes: string; content: Prisma.InputJsonValue } | null {
   if (input.content !== undefined) {
-    const doc = restoreMentionLinks(PageDocument.parse(input.content));
+    const doc = withBlocks(restoreMentionLinks(PageDocument.parse(input.content)), previous).content;
     return { notes: pageMarkdown(doc, "").slice(0, 100_000), content: doc as Prisma.InputJsonValue };
   }
-  if (input.notes !== undefined) return { notes: input.notes, content: notesDocument(input.notes) as Prisma.InputJsonValue };
+  if (input.notes !== undefined) return { notes: input.notes, content: withBlocks(notesDocument(input.notes), previous).content as Prisma.InputJsonValue };
   return null;
 }
 
@@ -578,7 +580,9 @@ export async function setMeetingProject(db: Tx, userId: string, id: string, proj
 
 export async function saveMeetingNotes(db: Tx, userId: string, id: string, change: { notes?: string; content?: unknown; title?: string }) {
   const session = await ownedSession(db, userId, id);
-  await db.meetingSession.update({ where: { id: session.id }, data: { ...meetingNotesFields(change), title: change.title } });
+  const fields = meetingNotesFields(change, session.content);
+  await db.meetingSession.update({ where: { id: session.id }, data: { ...fields, title: change.title } });
+  if (fields) await judgeInk(db, userId, "meeting", session.id, idsMoved(session.content, fields.content));
   if (session.status === "ended") {
     const refreshed = await refreshMeetingRecap(db, userId, id);
     const updated = await ownedSession(db, userId, id);

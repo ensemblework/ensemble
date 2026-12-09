@@ -1,0 +1,102 @@
+import "../ui-test-dom.js";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { Editor, getSchema } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import { history, undo } from "@tiptap/pm/history";
+import { Slice } from "@tiptap/pm/model";
+import { BLOCK_TYPES, BlockIds } from "./block-ids";
+import { editorExtensions } from "./extensions";
+import { duplicateBlock } from "./block-move";
+
+Object.defineProperty(globalThis, "self", { configurable: true, value: window });
+
+type Json = Record<string, unknown>;
+const p = (text = "", attrs?: Json): Json => ({ type: "paragraph", ...(attrs ? { attrs } : {}), ...(text ? { content: [{ type: "text", text }] } : {}) });
+const make = (...content: Json[]) => new Editor({ extensions: [StarterKit, BlockIds], content: { type: "doc", content } });
+const ids = (editor: Editor) => editor.getJSON().content!.map((node) => node.attrs?.blockId ?? null);
+const texts = (editor: Editor) => editor.getJSON().content!.map((node) => (node.content ?? []).map((child) => child.text ?? "").join(""));
+const press = (editor: Editor, key: string) => editor.view.someProp("handleKeyDown", (handle) => handle(editor.view, new KeyboardEvent("keydown", { key, cancelable: true })));
+
+test("every block that can sit at the top of a page has a block id, and only paragraphs a space", () => {
+  const schema = getSchema(editorExtensions(() => [], ""));
+  const blocks = Object.values(schema.nodes).filter((type) => type.isInGroup("block"));
+  assert.deepEqual(blocks.map((type) => type.name).sort(), [...BLOCK_TYPES].sort(), "a new block type joins BLOCK_TYPES");
+  for (const type of blocks) assert.ok("blockId" in type.spec.attrs!, `${type.name} has blockId`);
+  assert.deepEqual(Object.values(schema.nodes).filter((type) => type.spec.attrs && "space" in type.spec.attrs).map((type) => type.name), ["paragraph"]);
+});
+
+test("a page opened without ids stays as it was until something is typed here", () => {
+  const editor = make(p("one"), p("two"));
+  try {
+    assert.deepEqual(ids(editor), [null, null], "opening writes nothing");
+    editor.commands.setContent({ type: "doc", content: [p("one"), p("two"), p("three")] }, false);
+    assert.deepEqual(ids(editor), [null, null, null], "a document swapped in without saving is left alone");
+    editor.view.dispatch(editor.state.tr.insertText("!", 4).setMeta("collab$", { version: 1 }));
+    assert.deepEqual(ids(editor), [null, null, null], "steps from the server are left alone");
+    editor.commands.insertContentAt(1, "x");
+    const made = ids(editor);
+    assert.ok(made.every((id) => typeof id === "string" && /^[A-Za-z0-9]{12}$/.test(id)), "a change typed here gives every block an id");
+    assert.equal(new Set(made).size, 3);
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("Enter keeps the id with the words: the first half at the end or middle of a line, the moved words at its start", () => {
+  const editor = make(p("Hello world", { blockId: "hello" }), p("Next", { blockId: "next" }));
+  try {
+    editor.commands.setTextSelection(7);
+    press(editor, "Enter");
+    assert.deepEqual(texts(editor), ["Hello ", "world", "Next"]);
+    assert.equal(ids(editor)[0], "hello", "a split keeps the id on the first half");
+    assert.ok(ids(editor)[1] && ids(editor)[1] !== "hello");
+    const second = ids(editor)[1];
+    // Enter at the start of "world": the empty line comes first, the words keep their id.
+    editor.commands.setTextSelection(editor.state.doc.child(0).nodeSize + 1);
+    press(editor, "Enter");
+    assert.deepEqual(texts(editor), ["Hello ", "", "world", "Next"]);
+    assert.equal(ids(editor)[2], second);
+    assert.notEqual(ids(editor)[1], second);
+    // Enter at the end of "Next": the new empty line is the new block.
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    press(editor, "Enter");
+    assert.equal(ids(editor)[3], "next");
+    assert.equal(new Set(ids(editor)).size, 5);
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("a pasted or duplicated copy of a block gets its own id; undo takes the change back whole", () => {
+  const editor = new Editor({ extensions: [StarterKit.configure({ history: false }), BlockIds], content: { type: "doc", content: [p("one", { blockId: "one" }), p("two", { blockId: "two" })] } });
+  try {
+    editor.registerPlugin(history());
+    const copy = editor.state.doc.slice(0, editor.state.doc.child(0).nodeSize);
+    editor.view.dispatch(editor.state.tr.replace(editor.state.doc.content.size, editor.state.doc.content.size, new Slice(copy.content, 0, 0)));
+    assert.deepEqual(ids(editor).slice(0, 2), ["one", "two"]);
+    assert.ok(ids(editor)[2] && ids(editor)[2] !== "one", "the later copy is renamed");
+    assert.ok(undo(editor.state, editor.view.dispatch));
+    assert.deepEqual(ids(editor), ["one", "two"]);
+    const tr = duplicateBlock(editor.state, 0);
+    assert.ok(tr);
+    editor.view.dispatch(tr);
+    assert.equal(ids(editor)[0], "one");
+    assert.ok(ids(editor)[1] && ids(editor)[1] !== "one");
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("ids and spaces go into the page's HTML and come back from it", () => {
+  const editor = make(p("text", { blockId: "abc123", space: 0.5 }));
+  try {
+    const html = editor.getHTML();
+    assert.match(html, /data-block-id="abc123"/);
+    assert.match(html, /data-space="0.5"/);
+    editor.commands.setContent(html, false);
+    assert.deepEqual({ ...editor.getJSON().content![0]!.attrs }, { blockId: "abc123", space: 0.5 });
+  } finally {
+    editor.destroy();
+  }
+});

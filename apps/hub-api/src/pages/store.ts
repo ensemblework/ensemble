@@ -14,6 +14,7 @@ import {
 } from "@ensemble/shared-types";
 import { markdownToNodes, pageSearchText } from "./markdown.js";
 import { storable } from "./content.js";
+import { idsMoved, judgeInk, withBlocks } from "./blocks.js";
 import { assertNewPageImages } from "../files/page-image.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
 import { recordUndoInTransaction, withUndoGroup } from "../lib/undo.js";
@@ -120,7 +121,7 @@ export async function saveTaskPage(
   input: unknown,
 ): Promise<TaskPageContent> {
   const body = SaveTaskPage.parse(input);
-  const content = storable(restoreMentionLinks(body.content));
+  const incoming = storable(restoreMentionLinks(body.content));
   return prisma.$transaction(
     async (db) => {
       const task = await taskForPage(db, userId, taskId, true);
@@ -128,6 +129,7 @@ export async function saveTaskPage(
       if (existing && existing.revision !== body.revision) {
         throw new TaskPageError("REVISION_CONFLICT", "This page changed in another tab.", 409);
       }
+      const { content, moved } = withBlocks(incoming, existing?.content);
       await assertNewPageImages(db, userId, content, existing?.content ?? null);
       if (existing) await checkpointPage(db, existing, existing.title || task.title);
       const notes = body.notes ?? task.notes;
@@ -149,6 +151,7 @@ export async function saveTaskPage(
             include: { mentions: true },
           })
         : await db.taskPage.create({ data, include: { mentions: true } });
+      if (existing) await judgeInk(db, userId, "page", page.id, moved);
 
       await db.taskPageMention.deleteMany({ where: { pageId: page.id } });
       if (mentions.length) {
@@ -349,7 +352,7 @@ export async function createStandalonePage(
   options: { parentId?: string | null } = {},
 ): Promise<StandalonePageSummary> {
   const title = from?.title.trim() || "Untitled";
-  const content = from ? storable(restoreMentionLinks(PageDocument.parse(from.content))) : EMPTY_PAGE;
+  const content = withBlocks(from ? storable(restoreMentionLinks(PageDocument.parse(from.content))) : EMPTY_PAGE).content;
   const mentions = from ? collectMentions(content) : [];
   const page = await prisma.taskPage.create({
     data: {
@@ -436,13 +439,14 @@ export async function saveStandalonePage(
   input: unknown,
 ): Promise<StandalonePageContent> {
   const body = SaveTaskPage.parse(input);
-  const content = storable(restoreMentionLinks(body.content));
+  const incoming = storable(restoreMentionLinks(body.content));
   return prisma.$transaction(async (db) => {
     const existing = await ownedStandalone(db, userId, id, true);
     if (!existing) throw new TaskPageError("PAGE_NOT_FOUND", "Page not found.", 404);
     if (existing.revision !== body.revision) {
       throw new TaskPageError("REVISION_CONFLICT", "This page changed in another tab.", 409);
     }
+    const { content, moved } = withBlocks(incoming, existing.content);
     await assertNewPageImages(db, userId, content, existing.content);
     await checkpointPage(db, existing);
     const notes = body.notes ?? existing.notesSnapshot;
@@ -459,6 +463,7 @@ export async function saveStandalonePage(
       },
       include: { mentions: true },
     });
+    await judgeInk(db, userId, "page", page.id, moved);
     await db.taskPageMention.deleteMany({ where: { pageId: page.id } });
     if (mentions.length) {
       await db.taskPageMention.createMany({
@@ -559,7 +564,7 @@ export async function writePageContent(
   const wanted = next({ title: currentTitle, taskId: task?.id ?? null, content: found.page?.content ? PageDocument.parse(found.page.content) : null, notes: notesNow });
   const page = found.page ?? (task ? await db.taskPage.create({ data: { userId, taskId: task.id, notesSnapshot: task.notes, searchText: pageSearchText(task.title, null, task.notes) }, include: PAGE_INCLUDE }) : null);
   if (!page) throw new TaskPageError("PAGE_NOT_FOUND", "Page not found.", 404);
-  const content = storable(restoreMentionLinks(PageDocument.parse(wanted.content)));
+  const { content, moved } = withBlocks(storable(restoreMentionLinks(PageDocument.parse(wanted.content))), page.content);
   if (!options.restoring) await assertNewPageImages(db, userId, content, found.page?.content ?? null);
   const title = task ? task.title : wanted.title?.trim() || currentTitle;
   await checkpointPage(db, page, currentTitle, options.checkpoint === true);
@@ -573,6 +578,7 @@ export async function writePageContent(
       ...(task ? {} : { title }),
     },
   });
+  await judgeInk(db, userId, "page", page.id, moved);
   await db.taskPageMention.deleteMany({ where: { pageId: page.id } });
   const mentions = collectMentions(content);
   if (mentions.length) {
@@ -639,7 +645,8 @@ export async function convertPage(
     }
     const title = task?.title ?? page!.title;
     const notes = task?.notes ?? page!.notesSnapshot;
-    const content = page?.content ? PageDocument.parse(page.content) : { type: "doc" as const, content: markdownToNodes(notes) };
+    // The page row moves between the task and the note, so its ink stays with it.
+    const content = withBlocks(page?.content ? PageDocument.parse(page.content) : { type: "doc" as const, content: markdownToNodes(notes) }, page?.content).content;
     let targetId: string;
     const targetKind = task ? "page" as const : "task" as const;
     if (task) {
@@ -772,6 +779,8 @@ export async function writeCollabPage(
       await db.taskPageMention.createMany({ data: mentions.map((mention) => ({ pageId: saved.id, kind: mention.kind, entityId: mention.entityId, label: mention.label })) });
     }
     await db.$executeRaw`UPDATE task_pages SET collab_epoch = ${marker.epoch}, collab_version = ${marker.version}, collab_revision = ${revision} WHERE id = ${saved.id}`;
+    // The authority keeps the block rules as steps; here only the ink of blocks that came or went is judged.
+    await judgeInk(db, userId, "page", saved.id, idsMoved(found.row.content, content));
     return { revision, wrote: true };
   });
 }

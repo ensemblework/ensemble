@@ -11,6 +11,8 @@ import { nodeActingIn } from "../sharing/context.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { escapeMathBlockStarts, escapeMathText, imageMarkdown, markdownToNodes, mathMarkdown, notesDocument, PageDocument, type PageNode } from "@ensemble/shared-types";
 import { sseHub } from "../lib/sse.js";
+import { judgeInk, withBlocks } from "./blocks.js";
+import { isBlankLine } from "@ensemble/shared-types/page-blocks";
 
 export { markdownToNodes };
 
@@ -199,15 +201,16 @@ export async function writeAgentBlock(prisma: PrismaClient, userId: string, task
           const page = await db.taskPage.findFirst({ where: { userId, taskId } });
           const current = page?.content ? PageDocument.parse(page.content) : null;
           const base: PageNode[] = current?.content ?? (task.notes.trim() ? notesDocument(task.notes).content : []);
-          const kept = base.filter((node) => !(node.type === "paragraph" && !node.content?.length && base.length === 1));
+          const kept = base.filter((node) => !(isBlankLine(node) && base.length === 1));
           const index = kept.findIndex((node) => node.type === "agentBlock" && node.attrs?.jobId === meta.jobId);
           const next = index >= 0 ? kept.map((node, at) => (at === index ? block : node)) : [...kept, block];
-          const parsed = PageDocument.parse({ type: "doc", content: next });
+          const { content: parsed, moved } = withBlocks(PageDocument.parse({ type: "doc", content: next }), page?.content);
           const doc = parsed as Prisma.InputJsonValue;
           const searchText = pageSearchText(page?.title || task.title, parsed, task.notes);
           if (page) {
             await checkpointPage(db, page, page.title || task.title);
             await db.taskPage.update({ where: { id: page.id }, data: { content: doc, revision: page.revision + 1, searchText, editorAccountId: await pageEditor(db, userId), editorNodeId: nodeActingIn(userId) } });
+            await judgeInk(db, userId, "page", page.id, moved);
           } else {
             await db.taskPage.create({
               data: { userId, taskId, content: doc, revision: 1, annotations: [], notesSnapshot: task.notes, searchText },

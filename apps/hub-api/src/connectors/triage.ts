@@ -17,6 +17,7 @@ import type { StoredArtifact } from "./ingest.js";
 import { heuristicTodo, triageTodosFromReply, warnTriageFallback, type ModelTodo } from "./triage-todos.js";
 import type { Proposal } from "./types.js";
 import { ENSEMBLE_KEY, resolveLabels } from "../labels/board-labels.js";
+import { withBlocks } from "../pages/blocks.js";
 
 export const TRIAGE_PROMPT = `Identify actionable requests in items the person explicitly chose.
 
@@ -107,7 +108,7 @@ export async function createProposals(userId: string, proposals: Proposal[], via
         userId,
         title: proposal.title.slice(0, 200),
         description: "",
-        ...(proposal.description?.trim() ? { page: { create: { userId, notesSnapshot: proposal.description, searchText: `${proposal.title}\n${proposal.description}`, content: { type: "doc", content: markdownToNodes(proposal.description) } as unknown as Prisma.InputJsonValue } } } : {}),
+        ...(proposal.description?.trim() ? { page: { create: { userId, notesSnapshot: proposal.description, searchText: `${proposal.title}\n${proposal.description}`, content: withBlocks({ type: "doc", content: markdownToNodes(proposal.description) }).content as unknown as Prisma.InputJsonValue } } } : {}),
         sourceKind: proposal.sourceKind,
         sourceRef: proposal.sourceRef,
         sourceUrl: proposal.sourceUrl ?? null,

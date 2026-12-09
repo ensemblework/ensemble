@@ -18,6 +18,7 @@ import { markdownToNodes, pageMarkdown } from "../../pages/markdown.js";
 import { createStandalonePage, editablePage, resolvePageParent, trashStandalonePage, trashStandalonePages, writePageContent, type PageTarget } from "../../pages/store.js";
 import { titlesMatch } from "../../services/tasks.js";
 import { defineTool, inTransaction, toolOk, type ToolContext } from "../types.js";
+import { isBlankLine } from "@ensemble/shared-types/page-blocks";
 
 type Db = ToolContext["prisma"] | Prisma.TransactionClient;
 
@@ -127,7 +128,7 @@ function titleGuard(matchTitle: string, title: string): void {
 /** The page's blocks now, for appending: a task with no page starts from its notes. */
 function currentBlocks(content: PageDocument | null, notes: string): PageNode[] {
   const base = content?.content ?? (notes.trim() ? markdownToNodes(notes) : []);
-  return base.filter((node) => !(node.type === "paragraph" && !node.content?.length && base.length === 1));
+  return base.filter((node) => !(isBlankLine(node) && base.length === 1));
 }
 
 /**

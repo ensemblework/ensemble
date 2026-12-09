@@ -13,6 +13,7 @@ import type { Fragment, Node, Schema } from "prosemirror-model";
 import { AttrStep, ReplaceAroundStep, ReplaceStep, Step } from "prosemirror-transform";
 import { PAGE_IMAGE_MAX_BYTES, PAGE_IMAGE_MAX_LABEL, PageMention, dataUrlBytes, type PageDocument } from "@ensemble/shared-types";
 import { mergeDocs } from "@ensemble/shared-types/page-merge";
+import { blockAttrChanges } from "@ensemble/shared-types/page-blocks";
 import { diffSteps, rebaseSteps } from "./page-diff.js";
 import { LONE_SURROGATE } from "./content.js";
 
@@ -247,9 +248,42 @@ export class Authority {
       this.docBytes = measured;
       this.grown = 0;
     } else this.grown += bytes;
+    const fixed = this.keepBlockRules();
     // The answer is the steps just taken, even when the log (by steps or bytes) cannot hold them
     // all: answered from the log, a large batch would read as "start over" after it was taken.
-    return { epoch: this.epoch, from: version, version: this.version, steps: parsed.map((step) => step.toJSON()), clientIDs: parsed.map(() => clientID), saved: this.saved };
+    return {
+      epoch: this.epoch,
+      from: version,
+      version: this.version,
+      steps: [...parsed, ...fixed].map((step) => step.toJSON()),
+      clientIDs: [...parsed.map(() => clientID), ...fixed.map(() => SERVER_CLIENT)],
+      saved: this.saved,
+    };
+  }
+
+  /**
+   * Block ids and writing spaces (`page-blocks.ts` in shared-types) for steps that broke them: an
+   * editor that does not know the attributes, a merge that kept both copies of a block. Taken as
+   * server steps after the change, so every editor gets the same ids.
+   */
+  private keepBlockRules(): Step[] {
+    const changes = blockAttrChanges(this.doc);
+    if (!changes.length) return [];
+    let doc = this.doc;
+    const steps: Step[] = [];
+    for (const change of changes) {
+      const step = new AttrStep(change.pos, change.attr, change.value);
+      const result = step.apply(doc);
+      if (!result.doc) continue;
+      doc = result.doc;
+      steps.push(step);
+    }
+    if (steps.length) {
+      const sizes = steps.map((step) => JSON.stringify(step.toJSON()).length);
+      this.commit(steps, SERVER_CLIENT, doc, sizes);
+      for (const size of sizes) this.grown += size;
+    }
+    return steps;
   }
 
   /** Why a step is refused before it is applied: a mention the store cannot index, or a `data:` image over the limit. */
@@ -320,6 +354,7 @@ export class Authority {
       this.commit(applied, SERVER_CLIENT, doc);
       this.docBytes = JSON.stringify(doc.toJSON()).length;
       this.grown = 0;
+      this.keepBlockRules();
     }
     const exact = this.doc.eq(theirs);
     this.known = { revision, raw, doc: theirs, version: this.version, exact };
