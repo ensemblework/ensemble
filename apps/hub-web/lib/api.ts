@@ -1712,7 +1712,7 @@ export type ProfileInput = {
 };
 
 export type Me = {
-  user: { id: string; email: string; name: string; avatar?: string | null; emailVerified?: boolean; hasPassword?: boolean; profile: Profile };
+  user: { id: string; email: string; name: string; avatar?: string | null; emailVerified?: boolean; hasPassword?: boolean; profile: Profile; handwritingAi?: boolean };
   via: "session" | "token" | "internal" | "bypass" | "desktop";
   modules?: string | null;
   verificationRequired?: boolean;
@@ -2000,7 +2000,7 @@ export const api = bindClient({
     post<{ user: Me["user"]; firstAccount: boolean; verificationSent: boolean; verificationRequired: boolean }>("/api/auth/signup", data),
   login: (data: { email: string; password: string }) => post<{ user: Me["user"] }>("/api/auth/login", data),
   logout: () => post<void>("/api/auth/logout"),
-  updateMe: (data: { name?: string; password?: string; current?: string; avatar?: string | null }) => patch<{ user: Me["user"] }>("/api/auth/me", data),
+  updateMe: (data: { name?: string; password?: string; current?: string; avatar?: string | null; handwritingAi?: boolean }) => patch<{ user: Me["user"] }>("/api/auth/me", data),
   updateProfile: (data: ProfileInput) => put<{ user: Me["user"]; profile: Profile }>("/api/auth/profile", data),
   verifyEmail: (code: string) => post<{ verified: boolean }>("/api/auth/verify-email", { code }),
   resendVerification: () => post<{ sent: boolean }>("/api/auth/resend-verification"),

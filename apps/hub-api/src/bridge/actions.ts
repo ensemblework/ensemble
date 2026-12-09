@@ -35,6 +35,7 @@ export const ACTION_GROUPS = [
   "pages",
   "boards",
   "diagrams",
+  "drawings",
   "plots",
   "files",
   "projects",
@@ -111,6 +112,10 @@ export const BRIDGE_ACTIONS: Readonly<Record<string, Allowed>> = {
   hub_create_diagram: { group: "diagrams" },
   hub_update_diagram: { group: "diagrams" },
   hub_edit_diagram: { group: "diagrams" },
+
+  // Reading ink only: writing waits for the ink spec (docs/stylus-drawing-build.md, D6).
+  hub_list_drawings: { group: "drawings" },
+  hub_get_drawing: { group: "drawings" },
 
   hub_list_plots: { group: "plots" },
   hub_get_plot: { group: "plots" },

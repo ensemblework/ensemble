@@ -34,6 +34,7 @@ import {
   Workflow,
   PenLine,
 } from "lucide-react";
+import { PenLine as WhiteboardIcon } from "lucide-react";
 import { formatChord, type ShortcutBinding } from "@ensemble/shared-types";
 
 /** Sections of Search and jump, in the order they are drawn. */
@@ -57,6 +58,7 @@ const HIT_KIND: Record<string, { icon: LucideIcon; label: string; tint?: string 
   skill: { icon: BookOpen, label: "Skill", tint: "skill" },
   diagram: { icon: Workflow, label: "Diagram", tint: "diagram" },
   plot: { icon: ChartSpline, label: "Plot", tint: "diagram" },
+  whiteboard: { icon: WhiteboardIcon, label: "Whiteboard", tint: "diagram" },
 };
 
 export function hitKind(kind: string): { icon: LucideIcon; label: string; tint?: string } {

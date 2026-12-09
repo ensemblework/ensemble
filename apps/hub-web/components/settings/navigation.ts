@@ -4,10 +4,10 @@ import type { SettingsTab } from "./url-state";
  * What a section needs before Settings draws it: the desktop app, a watcher, an import, or meeting
  * automations switched on. Search leaves out what the page would not show.
  */
-export type SettingsCondition = "desktop" | "watchers" | "imports" | "meetings" | "zoom";
+export type SettingsCondition = "desktop" | "watchers" | "imports" | "meetings" | "zoom" | "drawings";
 export type SettingsDestination = { id: string; tab: SettingsTab; section: string; heading?: string; label: string; target: string; keywords: string; ownerOnly?: boolean; dialog?: "keys" | "changes"; requires?: SettingsCondition };
 const groups: Array<[SettingsTab, string, string, Array<string | [string, string, string?]>]> = [
-  ["account", "account", "Account", ["Profile", ["Sign out", "logout log out signout"], ["Full name", "name identity"], ["Gender", "identity optional"], ["Profession", "job role occupation"], "Organization", "How did you hear about Ensemble?", ["Change password", "add password security login", "Change password"], ["Linked login methods", "login google github microsoft oauth authentication"], ["Export account data (JSON)", "download export backup gdpr json", "Export account data"]]],
+  ["account", "account", "Account", ["Profile", ["Sign out", "logout log out signout"], ["Full name", "name identity"], ["Gender", "identity optional"], ["Profession", "job role occupation"], "Organization", "How did you hear about Ensemble?", ["Change password", "add password security login", "Change password"], ["Linked login methods", "login google github microsoft oauth authentication"], ["Export account data (JSON)", "download export backup gdpr json", "Export account data"], ["Let Ensemble's AI read and learn my handwriting", "handwriting ink pen stylus drawing ai read transcription consent privacy"]]],
   ["account", "avatar", "Avatar", [["Avatar", "profile picture initials face photo"], "Use initials"]],
   ["account", "you", "Time zone and email", [["Time zone", "timezone scheduling local time"], ["Email", "confirm confirmations sensitive changes address"]]],
   ["account", "features", "Features", [["Features", "modules enable disable code workspace runs metrics skills diagrams plots"], ["Desk extras", "optional tiles deadlines learning"]]],
@@ -60,7 +60,7 @@ const anchorSuffix: Record<string, string> = {
 export const SETTINGS_DESTINATIONS: SettingsDestination[] = groups.flatMap(([tab, section, heading, entries]) => (entries.some(entry => (typeof entry === "string" ? entry : entry[0]) === heading) ? entries : [heading, ...entries]).map((entry) => {
   const [label, keywords = "", target = label] = typeof entry === "string" ? [entry] : entry;
   // A guest's own computers are theirs in any space; the rest of Connections is the owner's.
-  return { id: `jump-${section}-${anchorSuffix[label!] ?? slug(label!)}`, tab, section, heading, label: label!, target: target!, keywords: `${heading} ${keywords}`, ownerOnly: (tab === "connections" && section !== "devices") || tab === "data" || section === "features" || section === "this-mac" || section === "terminal", requires: REQUIRES[section] ?? (label === "Brief before a meeting" ? "meetings" : undefined) };
+  return { id: `jump-${section}-${anchorSuffix[label!] ?? slug(label!)}`, tab, section, heading, label: label!, target: target!, keywords: `${heading} ${keywords}`, ownerOnly: (tab === "connections" && section !== "devices") || tab === "data" || section === "features" || section === "this-mac" || section === "terminal", requires: REQUIRES[section] ?? (label === "Brief before a meeting" ? "meetings" : label === "Let Ensemble's AI read and learn my handwriting" ? "drawings" : undefined) };
 }));
 SETTINGS_DESTINATIONS.push(
   { id: "jump-model-keys", tab:"assistant", section:"models", label:"API keys", target:"API keys", keywords:"api keys model providers credentials anthropic openai google gemini github copilot ollama provider", dialog:"keys" },

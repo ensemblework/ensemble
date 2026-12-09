@@ -677,6 +677,8 @@ export async function writeElements(
     // After the commit and outside the page lock: a purge deletes the document before its pages, so the write
     // must not take the document's row while it holds a page's.
     await db.drawingDocument.updateMany({ where: { id: input.documentId }, data: { updatedBy: input.account, updatedAt: new Date() } });
+    // Handwriting read from strokes this write changed or erased is read again when next asked (drawings/transcribe.ts).
+    if (result.result.accepted.length) await db.drawingTranscription.deleteMany({ where: { pageId: input.pageId, elementIds: { hasSome: result.result.accepted } } });
   }
   return result.result;
 }

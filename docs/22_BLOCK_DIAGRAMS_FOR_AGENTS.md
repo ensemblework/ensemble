@@ -19,6 +19,7 @@ Reads:
 
 - `hub_list_diagrams`: diagrams this person already has.
 - `hub_get_diagram`: one diagram’s text, so you can edit it.
+- `hub_get_drawing` with `kind: "diagram"`: the pen ink on a diagram, block by block (with the `drawings` module).
 - `hub_validate_diagram`: parse the text and return diagnostics. It does not save.
 - `hub_explain_diagram`: a plain-language reading of one diagram. Use it when they ask what a diagram says, including someone who does not write software.
 - `hub_diagram_context`: the bounded text of a task, project, deliverable, or page: title, notes, page text, deliverables, tasks, meeting notes, and linked repo ids. Call this before drawing from a task, project, deliverable, or page.

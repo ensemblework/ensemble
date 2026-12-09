@@ -334,9 +334,9 @@ export function buildServer(deps: BridgeDeps = {}): McpServer {
     {
       title: "Read one Ensemble item",
       description:
-        "Read one cited Ensemble item's full text: a task with its page, a meeting note with its whole transcript, a project page, a skill. kind is task, project, repo, skill, deliverable, person, artifact, document, meeting_note (or meeting), approval, decision, diagram, plot, or page. A document is a file the person uploaded or brought in: its name, format, page count and summary; ensemble_get_file gives its text and the file itself. Use the id from a brief, search hit, list, or a [file: … (id …)] on a page. Paginate with offset and limit (characters) when the body is truncated. For what an item links to, use ensemble_context. Does not modify anything.",
+        "Read one cited Ensemble item's full text: a task with its page, a meeting note with its whole transcript, a project page, a skill. kind is task, project, repo, skill, deliverable, person, artifact, document, meeting_note (or meeting), approval, decision, diagram, plot, page, or whiteboard (its text, shapes, arrows and handwriting already read). A document is a file the person uploaded or brought in: its name, format, page count and summary; ensemble_get_file gives its text and the file itself. Use the id from a brief, search hit, list, or a [file: … (id …)] on a page. Paginate with offset and limit (characters) when the body is truncated. For what an item links to, use ensemble_context. Does not modify anything.",
       inputSchema: {
-        kind: z.string().describe("One of: task, project, repo, skill, deliverable, person, artifact, document, meeting_note (or meeting), approval, decision, diagram, plot, page."),
+        kind: z.string().describe("One of: task, project, repo, skill, deliverable, person, artifact, document, meeting_note (or meeting), approval, decision, diagram, plot, page, whiteboard."),
         id: z.string().describe("Ensemble id from a citation."),
         offset: z.number().int().min(0).optional().describe("Character offset. Default 0."),
         limit: z.number().int().min(1).max(8000).optional().describe("Character page size. Default 4000."),
@@ -820,7 +820,7 @@ function registerActionTools(tool: RegisterTool, hub: HubClient, canWrite: boole
     {
       title: "List what you can do in Ensemble",
       description:
-        "List the actions you can run in the person's Ensemble with ensemble_act, by group (tasks, pages, boards, diagrams, plots, files, projects, people, meetings, comments, context, skills, routines, reminders, desk, calendar, runs, agents, code, settings, layouts, imports, relationships, guides), each with write, allowed and, when an allowed action refuses some inputs, limit. Without names: each action's name and what it does. With names: their full descriptions and inputSchema, which ensemble_act's input must match. Call it before your first ensemble_act of a kind.",
+        "List the actions you can run in the person's Ensemble with ensemble_act, by group (tasks, pages, boards, diagrams, drawings, plots, files, projects, people, meetings, comments, context, skills, routines, reminders, desk, calendar, runs, agents, code, settings, layouts, imports, relationships, guides), each with write, allowed and, when an allowed action refuses some inputs, limit. Without names: each action's name and what it does. With names: their full descriptions and inputSchema, which ensemble_act's input must match. Call it before your first ensemble_act of a kind.",
       inputSchema: {
         groups: z.array(z.string()).optional().describe("Only these groups."),
         names: z.array(z.string()).optional().describe("Action names to describe in full, with their inputSchema."),

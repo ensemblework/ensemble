@@ -1,0 +1,18 @@
+import type { PrismaClient } from "@prisma/client";
+
+// The account's consent to have its handwriting read (docs/stylus-drawing-build.md, D6 "Consent"): off by
+// default, kept on the account row (`users.handwriting_ai_at`), never on a space, so it is the writer's own
+// choice wherever their ink is.
+
+/** Turning the setting off: every reading of the account's handwriting goes, in every space. */
+export async function forgetHandwriting(db: PrismaClient, account: string): Promise<number> {
+  return (await db.drawingTranscription.deleteMany({ where: { authorId: account } })).count;
+}
+
+/** Accounts among `ids` that let Ensemble's AI read their handwriting. */
+export async function handwritingAllowed(db: PrismaClient, ids: Iterable<string | null | undefined>): Promise<Set<string>> {
+  const wanted = [...new Set([...ids].filter((id): id is string => Boolean(id)))];
+  if (!wanted.length) return new Set();
+  const rows = await db.user.findMany({ where: { id: { in: wanted }, handwritingAiAt: { not: null } }, select: { id: true } });
+  return new Set(rows.map((row) => row.id));
+}

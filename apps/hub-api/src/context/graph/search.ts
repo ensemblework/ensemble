@@ -13,7 +13,7 @@ import { isLearned, LEARNED_ONLY } from "../../lib/skill-kinds.js";
 import { itemNeighbors, iso, type GraphCtx } from "./neighbors.js";
 import { hubPath, refOf, type ItemRef } from "./refs.js";
 
-export const SEARCH_KINDS = ["task", "project", "person", "repo", "deliverable", "meeting", "page", "file", "artifact", "skill", "diagram", "plot"] as const;
+export const SEARCH_KINDS = ["task", "project", "person", "repo", "deliverable", "meeting", "page", "file", "artifact", "skill", "diagram", "plot", "whiteboard"] as const;
 export type SearchKind = (typeof SEARCH_KINDS)[number];
 
 export interface SearchHit {
@@ -139,6 +139,88 @@ export interface SearchOptions {
   learnedSkillsOnly?: boolean;
 }
 
+/** Kinds whose records are found by the text of their ink as well as their own (docs/stylus-drawing-build.md, D6). */
+const INK_FINDS: readonly SearchKind[] = ["page", "task", "project", "meeting", "diagram", "file", "whiteboard"];
+const INK_TEXTS = 40;
+
+/**
+ * Drawings whose ink text matches any term: a whiteboard's typed text and title, and handwriting read with its
+ * writer's consent (`drawing_transcriptions`). Pen strokes on pages, diagrams and files carry no text of their
+ * own until read, so the record they are on is found by its own text as before, or by its ink's readings.
+ */
+function inkDocuments(ctx: GraphCtx, terms: string[], per: number) {
+  const words = (field: string) => terms.map((term) => ({ [field]: { contains: term, mode: "insensitive" as const } }));
+  return ctx.db.drawingDocument.findMany({
+    where: {
+      userId: ctx.userId,
+      archivedAt: null,
+      targetKind: { in: ["page", "project", "meeting", "diagram", "file", "whiteboard"] },
+      OR: [
+        { pages: { some: { archivedAt: null, OR: words("searchText") } } },
+        { transcriptions: { some: { OR: words("text") } } },
+        { targetKind: "whiteboard", OR: words("title") },
+      ],
+    },
+    orderBy: { updatedAt: "desc" },
+    take: per * 2,
+    select: {
+      id: true,
+      targetKind: true,
+      targetId: true,
+      title: true,
+      updatedAt: true,
+      pages: { where: { archivedAt: null }, select: { searchText: true }, take: 4 },
+      transcriptions: { where: { text: { not: "" } }, select: { text: true }, orderBy: { createdAt: "asc" }, take: INK_TEXTS },
+    },
+  });
+}
+
+/**
+ * Adds what ink found: its text joins the record's own when the record is already a candidate, and otherwise
+ * the record (still not in Trash, its module on) becomes one. Whiteboards are their own kind.
+ */
+async function addInk(ctx: GraphCtx, candidates: Candidate[], documents: Awaited<ReturnType<typeof inkDocuments>>, on: (kind: SearchKind) => boolean): Promise<void> {
+  const { db, userId } = ctx;
+  const texts = new Map<string, string>();
+  const ids: Record<string, string[]> = { page: [], project: [], meeting: [], diagram: [], file: [] };
+  for (const document of documents) {
+    const text = [...document.pages.map((page) => page.searchText), ...document.transcriptions.map((row) => row.text)].filter((part) => part.trim()).join("\n");
+    if (document.targetKind === "whiteboard") {
+      if (on("whiteboard")) candidates.push({ kind: "whiteboard", id: document.id, title: document.title || "Untitled whiteboard", texts: [{ text, weight: 1.5 }], status: null, when: document.updatedAt });
+      continue;
+    }
+    if (!document.targetId || !ids[document.targetKind]) continue;
+    ids[document.targetKind]!.push(document.targetId);
+    texts.set(`${document.targetKind}:${document.targetId}`, text);
+  }
+  const known = new Map(candidates.map((candidate) => [`${candidate.kind}:${candidate.id}`, candidate]));
+  const add = (kind: SearchKind, id: string, ink: string, fresh: () => Candidate) => {
+    if (!ink || !on(kind)) return;
+    const existing = known.get(`${kind}:${id}`);
+    if (existing) existing.texts.push({ text: ink, weight: 1 });
+    else candidates.push(fresh());
+  };
+  const none = Promise.resolve([] as never[]);
+  const [pages, projects, sessions, diagrams, files] = await Promise.all([
+    ids.page!.length ? db.taskPage.findMany({ where: { id: { in: ids.page }, userId, deletedAt: null }, select: { id: true, title: true, updatedAt: true, task: { select: { id: true, title: true, status: true, deletedAt: true, updatedAt: true, projectId: true } } } }) : none,
+    ids.project!.length ? db.project.findMany({ where: { id: { in: ids.project }, userId, deletedAt: null }, select: { id: true, name: true, status: true, updatedAt: true } }) : none,
+    ids.meeting!.length ? db.meetingSession.findMany({ where: { id: { in: ids.meeting }, userId, deletedAt: null }, select: { id: true, title: true, startedAt: true, projectId: true } }) : none,
+    ids.diagram!.length && hasModule(ctx.modules ?? null, "diagrams") ? db.blockDiagram.findMany({ where: { id: { in: ids.diagram }, userId, deletedAt: null }, select: { id: true, title: true, updatedAt: true } }) : none,
+    ids.file!.length ? db.document.findMany({ where: { id: { in: ids.file }, userId, deletedAt: null }, select: { id: true, filename: true, updatedAt: true, projectIds: true } }) : none,
+  ]);
+  for (const page of pages) {
+    const ink = texts.get(`page:${page.id}`) ?? "";
+    // A task's page is found as its task, as its typed text is.
+    if (page.task) {
+      if (!page.task.deletedAt) add("task", page.task.id, ink, () => ({ kind: "task", id: page.task!.id, title: page.task!.title, texts: [{ text: ink, weight: 1 }], status: page.task!.status, when: page.task!.updatedAt, open: !["done", "dropped"].includes(page.task!.status), projectId: page.task!.projectId }));
+    } else add("page", page.id, ink, () => ({ kind: "page", id: page.id, title: page.title || "Untitled page", texts: [{ text: ink, weight: 1 }], status: null, when: page.updatedAt }));
+  }
+  for (const row of projects) add("project", row.id, texts.get(`project:${row.id}`) ?? "", () => ({ kind: "project", id: row.id, title: row.name, texts: [{ text: texts.get(`project:${row.id}`) ?? "", weight: 1 }], status: row.status, when: row.updatedAt, open: row.status === "active", projectId: row.id }));
+  for (const row of sessions) add("meeting", row.id, texts.get(`meeting:${row.id}`) ?? "", () => ({ kind: "meeting", id: row.id, title: row.title, texts: [{ text: texts.get(`meeting:${row.id}`) ?? "", weight: 1 }], status: null, when: row.startedAt, path: hubPath("session", row.id), projectId: row.projectId }));
+  for (const row of diagrams) add("diagram", row.id, texts.get(`diagram:${row.id}`) ?? "", () => ({ kind: "diagram", id: row.id, title: row.title, texts: [{ text: texts.get(`diagram:${row.id}`) ?? "", weight: 1 }], status: null, when: row.updatedAt }));
+  for (const row of files) add("file", row.id, texts.get(`file:${row.id}`) ?? "", () => ({ kind: "file", id: row.id, title: row.filename, texts: [{ text: texts.get(`file:${row.id}`) ?? "", weight: 1 }], status: null, when: row.updatedAt, projectId: row.projectIds[0] ?? null }));
+}
+
 export async function rankedSearch(ctx: GraphCtx, query: string, options: SearchOptions = {}): Promise<{ terms: string[]; hits: SearchHit[] }> {
   const { terms, phrase } = queryTerms(query);
   if (!terms.length) return { terms, hits: [] };
@@ -149,6 +231,7 @@ export async function rankedSearch(ctx: GraphCtx, query: string, options: Search
   const or = (fields: string[]) => anyTerm(fields, terms) as never;
   const none = Promise.resolve([] as never[]);
 
+  const inked = hasModule(ctx.modules ?? null, "drawings") && INK_FINDS.some(on) ? inkDocuments(ctx, terms, per) : Promise.resolve([]);
   const [tasks, projects, people, repos, deliverables, notes, sessions, pages, documents, artifacts, skills, diagrams, plots, nearHood] = await Promise.all([
     // A task's page (its body) is searched with the task: a hit opens the task.
     on("task") ? db.task.findMany({ where: { userId, deletedAt: null, ...ON_BOARD, OR: [...or(["title", "description", "notes", "excerpt"]), { page: { is: { deletedAt: null, OR: or(["searchText"]) } } }] }, orderBy: { updatedAt: "desc" }, take: per, select: { id: true, title: true, description: true, notes: true, excerpt: true, status: true, updatedAt: true, projectId: true, labels: true, page: { select: { title: true, searchText: true, deletedAt: true } } } }) : none,
@@ -182,6 +265,8 @@ export async function rankedSearch(ctx: GraphCtx, query: string, options: Search
     ...diagrams.map((row) => ({ kind: "diagram" as const, id: row.id, title: row.title, texts: [{ text: row.source, weight: 1 }], status: null, when: row.updatedAt })),
     ...plots.map((row) => ({ kind: "plot" as const, id: row.id, title: row.title, texts: [], status: null, when: row.updatedAt })),
   ];
+  const ink = await inked;
+  if (ink.length) await addInk(ctx, candidates, ink, on);
 
   const near = nearHood
     ? {

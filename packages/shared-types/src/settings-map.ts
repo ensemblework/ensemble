@@ -79,6 +79,7 @@ export const SETTINGS_MAP: readonly SettingsMapEntry[] = [
     { id: "account.logins", label: "Linked login methods", keywords: "google github microsoft oauth sign in login", about: "Sign in with Google, GitHub or Microsoft; link or unlink them.", href: at("account", "jump-account-linked-login-methods") },
     { id: "account.sign-out", label: "Sign out", keywords: "logout log out signout", about: "Sign out of Ensemble on this browser.", href: at("account", "jump-account-sign-out") },
     { id: "account.export", label: "Export account data (JSON)", keywords: "download export backup gdpr", about: "Download everything in your account as JSON.", href: at("account", "jump-account-export-account-data-json") },
+    { id: "account.handwriting", label: "Let Ensemble's AI read and learn my handwriting", keywords: "handwriting ink pen stylus drawing ai read transcription consent privacy", about: "Off by default. On, agents also read your handwriting, shown as uncertain; off deletes what was read.", href: at("account", "jump-account-let-ensemble-s-ai-read-and-learn-my-handwriting") },
     { id: "account.delete", tab: "data", section: "Danger zone", label: "Delete account", keywords: "close remove account erase", about: "Deletes your account and every space. It cannot be undone.", href: at("data", "jump-danger-delete-account") },
   ]),
   ...group("account", "Avatar", [
