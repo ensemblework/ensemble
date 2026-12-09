@@ -63,6 +63,16 @@ export class InkHistory {
     this.undone = [];
   }
 
+  /**
+   * Forgets changes to elements that can never be saved (`ids`), or every change on a frame whose contents
+   * were replaced whole (no `ids`), so undo never writes them back. Steps left empty go too.
+   */
+  forget(frameId: string, ids?: ReadonlySet<string>): void {
+    const keep = (step: InkStep) => step.filter((change) => change.frameId !== frameId || (ids ? !ids.has(change.id) : false));
+    this.done = this.done.map(keep).filter((step) => step.length > 0);
+    this.undone = this.undone.map(keep).filter((step) => step.length > 0);
+  }
+
   /** The step to reverse, moved to the redo list. Apply each change's `before` (or delete when null). */
   undo(): InkStep | null {
     const step = this.done.pop();

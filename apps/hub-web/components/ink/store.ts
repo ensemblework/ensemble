@@ -261,6 +261,46 @@ export class InkStore {
     this.publish(frameId);
   }
 
+  /**
+   * Sets these copies exactly as given, whatever their version: what the sync layer says the store now
+   * holds (another tab's or person's edit, or the stored copy that comes back when the server refuses an
+   * edit, which can be older than this tab's). Nothing is recorded or emitted.
+   */
+  replace(frameId: string, elements: readonly InkElement[]): void {
+    if (!elements.length) return;
+    const record = this.record(frameId);
+    for (const element of elements) record.elements.set(element.id, element);
+    this.rebuild(record);
+    this.pruneSelection(frameId);
+    this.publish(frameId);
+  }
+
+  /** Replaces a frame's elements whole (the page was read again). Undo forgets the frame's old steps. */
+  reset(frameId: string, elements: readonly InkElement[]): void {
+    const record = this.record(frameId);
+    record.elements = new Map(elements.map((element) => [element.id, element]));
+    this.history.forget(frameId);
+    this.syncHistory();
+    this.rebuild(record);
+    this.pruneSelection(frameId);
+    this.publish(frameId);
+  }
+
+  /**
+   * Takes elements the store will never accept off the frame, without writing anything, and out of undo so
+   * it never writes them back.
+   */
+  drop(frameId: string, ids: readonly string[]): void {
+    if (!ids.length) return;
+    const record = this.record(frameId);
+    for (const id of ids) record.elements.delete(id);
+    this.history.forget(frameId, new Set(ids));
+    this.syncHistory();
+    this.rebuild(record);
+    this.pruneSelection(frameId);
+    this.publish(frameId);
+  }
+
   private rebuild(record: FrameRecord): void {
     record.ordered = ordered(record.elements.values());
   }

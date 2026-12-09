@@ -159,7 +159,7 @@ Engine A lives in `apps/hub-web/components/ink/`. A host composes it around its 
 
 | Prop | Meaning |
 | --- | --- |
-| `id`, `elements`, `onChange(changed, { input })` | The page's elements from the sync layer, and the person's changes back: whole elements with `version + 1` and a new `versionNonce`, deletions as `isDeleted: true`, one call per gesture, `input` `pen` or `pointer` for `lastInput`. Incoming elements merge by Excalidraw's rule |
+| `id`, `elements`, `onChange(changed, { input })` | The page's elements from the sync layer (`snapshot.elements` once loaded), merged by Excalidraw's rule, and the person's changes back: whole elements with `version + 1` and a new `versionNonce`, deletions as `isDeleted: true`, one call per gesture, `input` `pen` or `pointer` for `lastInput` |
 | `size` | A fixed-size frame (PDF points, image pixels, slide units): frame units stretch over the parent, and only pointers over it draw there. Without it one frame unit is one CSS pixel of the parent and ink may go anywhere |
 | `scheme` | `light` for content that stays light in the dark theme (PDF pages, pictures) |
 | `toFrame`, `area` | Optional: client pixels to frame units (default: the inverse of the frame's screen transform, which covers CSS transforms such as React Flow's viewport), and where an unbounded frame takes ink (default: its nearest ancestor with a size). The smallest frame under the pointer wins |
@@ -171,7 +171,17 @@ The parent of a frame is positioned; the frame draws two SVGs into it, the finis
 
 **Renderer on its own.** `InkOverlay` draws freedraw elements through an SVG `transform` with no Root, context, or measuring (`inProgress` draws them without a finished end; `color` overrides the shown colour). The whiteboard (W6) uses it inside Excalidraw's scroll and zoom for other people's strokes in progress.
 
-**Hooks.** `useInk()` gives the tool state (`mode`, `tool`, `styles`, `penSeen`, `fingerDraws`, `canUndo`, `canRedo`, `selection`) and actions (`setMode`, `setTool`, `setStyle`, `setFingerDraws`, `undo`, `redo`, `deleteSelection`, `recolourSelection`, `restyleSelection`, `clearSelection`, `relayout`, `releaseLost`, `deleteElements`). `useLostInk(frameId)` lists hidden ink for "N marks lost their place"; `releaseLost` is Show (free ink at `at`), `deleteElements` is Delete. `useSelectedStrokes()` gives the lasso's strokes.
+**Hooks.** `useInk()` gives the tool state (`mode`, `tool`, `styles`, `penSeen`, `fingerDraws`, `canUndo`, `canRedo`, `selection`) and actions (`setMode`, `setTool`, `setStyle`, `setFingerDraws`, `undo`, `redo`, `deleteSelection`, `recolourSelection`, `restyleSelection`, `clearSelection`, `relayout`, `releaseLost`, `deleteElements`). `useLostInk(frameId)` lists hidden ink for "N marks lost their place"; `releaseLost` is Show (free ink at `at`), `deleteElements` is Delete. `useSelectedStrokes()` gives the lasso's strokes. `replace`, `reset`, and `drop` take the sync layer's callbacks:
+
+```tsx
+const { replace, reset, drop } = useInk();
+const { sync, snapshot } = useDrawingSync(kind, id, {
+  onRemote: (elements) => replace(pageId, elements), // by id, whatever the version: a refused edit reverts
+  onReset: (elements) => reset(pageId, elements),
+  onRefused: (refusals) => drop(pageId, refusals.map((refusal) => refusal.id)), // never stored: off the canvas
+});
+<InkLayer.Frame id={pageId} elements={snapshot.loaded ? snapshot.elements : []} onChange={(changed) => sync?.update(changed)} … />
+```
 
 **Surface.** `onTap(target)` receives a pen tap on a link, button, form control, or mention (default `defaultInkTap`: focus for a text field, a click otherwise); a page routes mentions to its own handler, since ProseMirror opens them from mouse events, not from a click.
 

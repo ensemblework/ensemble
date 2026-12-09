@@ -73,6 +73,9 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
       lostElements: (frameId) => store.lostElements(frameId),
       releaseLost: (frameId, ids) => store.releaseLost(frameId, ids),
       deleteElements: (frameId, ids) => store.deleteElements(frameId, ids),
+      replace: (frameId, elements) => store.replace(frameId, elements),
+      reset: (frameId, elements) => store.reset(frameId, elements),
+      drop: (frameId, ids) => store.drop(frameId, ids),
     }),
     [controlled, store],
   );

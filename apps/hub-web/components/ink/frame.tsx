@@ -11,7 +11,12 @@ import { type InkScheme, displayColor } from "./theme";
 export type InkFrameProps = {
   /** Stable id of this frame: the drawing page it shows. */
   id: string;
-  /** The frame's elements as the host's sync layer has them. Newer local copies win. */
+  /**
+   * The frame's elements as the host's sync layer has them (`snapshot.elements` once loaded), merged by
+   * version: newer local copies win. The sync layer's callbacks go to `useInk()`'s `replace` (`onRemote`,
+   * applied by id whatever the version, so a refused edit reverts), `reset` (`onReset`), and `drop`
+   * (`onRefused`).
+   */
   elements: readonly InkElement[];
   /** The person's changes: whole elements with a new `version`, deletions as `isDeleted: true`. */
   onChange?: (changed: InkElement[], meta: InkChangeMeta) => void;

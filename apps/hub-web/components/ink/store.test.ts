@@ -399,3 +399,32 @@ test("every element the layer writes passes the store's own validation", () => {
     assert.ok(sanitizeForSave(element).ok);
   }
 });
+
+test("the sync contract: onRemote copies replace by id even when older, onRefused drops never-stored ink, onReset replaces whole", () => {
+  const store = new InkStore();
+  const out: Emitted[] = [];
+  store.attach("p", host({ out }));
+  const kept = stroke([[0, 0], [30, 0]]);
+  store.sync("p", [kept]);
+  store.commit("p", [bump(kept, { strokeColor: "#e03131", points: [[0, 0], [300, 0]] })], { input: "pen" });
+  // The server refused the edit (the page's byte budget) and sync hands back the stored copy, older than ours.
+  store.replace("p", [kept]);
+  const shown = store.element("p", kept.id) as FreedrawElement;
+  assert.equal(shown.version, kept.version, "the stored copy is shown, not this tab's refused edit");
+  assert.equal(shown.strokeColor, kept.strokeColor);
+  assert.equal(shown.isDeleted, false, "reverted, never deleted");
+
+  const fresh = stroke([[0, 50], [30, 50]], "a1");
+  store.commit("p", [fresh], { input: "pen" });
+  store.drop("p", [fresh.id]);
+  assert.equal(store.element("p", fresh.id), undefined, "a never-stored stroke leaves the canvas");
+  const before = out.length;
+  store.undo();
+  assert.equal(store.element("p", fresh.id), undefined, "and undo does not write it back");
+  assert.ok(out.slice(before).every((entry) => entry.changed.every((element) => element.id !== fresh.id)));
+
+  const other = stroke([[0, 90], [30, 90]], "a2");
+  store.reset("p", [other]);
+  assert.deepEqual(store.elements("p").map((element) => element.id), [other.id]);
+  assert.equal(store.ui().canUndo, false, "a page read again whole starts a fresh undo history");
+});

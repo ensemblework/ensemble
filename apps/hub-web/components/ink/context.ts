@@ -25,6 +25,12 @@ export type InkActions = {
   /** Show: turns lost ink into free ink where it last was. Without ids, all of the frame's lost ink. */
   releaseLost(frameId: string, ids?: readonly string[]): void;
   deleteElements(frameId: string, ids: readonly string[]): void;
+  /** The sync layer's `onRemote`: set these copies exactly as given, by id, whatever their version. */
+  replace(frameId: string, elements: readonly InkElement[]): void;
+  /** The sync layer's `onReset`: the frame's elements, whole. */
+  reset(frameId: string, elements: readonly InkElement[]): void;
+  /** The sync layer's `onRefused`: take never-stored elements off the frame and out of undo. */
+  drop(frameId: string, ids: readonly string[]): void;
 };
 
 export type InkContextValue = { store: InkStore; actions: InkActions };
