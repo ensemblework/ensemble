@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { AccentPreset } from "@ensemble/shared-types";
-import { OPTIONAL_MODULES } from "@ensemble/shared-types/modules";
+import { OFFERED_MODULES, type OfferedModule } from "@ensemble/shared-types/modules";
 import { MARKETPLACE, textSafe, type MarketTemplate } from "@ensemble/shared-types/marketplace";
 import { validateLayout } from "@ensemble/shared-types/widgets";
 
@@ -75,7 +75,7 @@ export const MarketplaceTemplate = z
     accent: AccentPreset.optional(),
     actAs: z.enum(["general", "student", "engineer", "teacher", "lawyer", "researcher", "manager", "aspirant", "maker"]),
     highlights: z.array(plain(80)).max(4),
-    modules: z.array(z.enum(OPTIONAL_MODULES)).max(OPTIONAL_MODULES.length),
+    modules: z.array(z.enum(OFFERED_MODULES as [OfferedModule, ...OfferedModule[]])).max(OFFERED_MODULES.length),
     labels: z
       .object({
         project: plain(24).optional(),

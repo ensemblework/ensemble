@@ -1,11 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { STARTER_SOURCE, explainDiagram, looksLikeMermaid, parseDiagram, printDiagram, renderDiagramSvg, toMermaid, type DiagramModel } from "@ensemble/block-diagrams";
+import { STARTER_SOURCE, allIds, explainDiagram, looksLikeMermaid, parseDiagram, printDiagram, renderDiagramSvg, toMermaid, type DiagramModel } from "@ensemble/block-diagrams";
 import { placeMissing } from "@ensemble/block-diagrams/layout";
 import { rememberRevision } from "../diagrams/history.js";
 import { declareModule } from "../lib/module-gate.js";
 import { sseHub } from "../lib/sse.js";
+import { copyInk, markLostInk } from "../drawings/store.js";
+import { accountIdOf } from "../lib/auth.js";
 
 const writeBody = z.object({
   title: z.string().trim().max(200).optional(),
@@ -72,6 +74,10 @@ const svgCache = new Map<string, string>();
 export async function diagramRoutes(app: FastifyInstance): Promise<void> {
   declareModule(app, "diagrams");
   const db = app.prisma;
+
+  /** Ink anchored to a block that a save removed is marked lost, and found again when the block returns. */
+  const judgeInk = (space: string, id: string, model: unknown) =>
+    markLostInk(db, { space, target: { kind: "diagram", id }, ids: model && typeof model === "object" && "nodes" in model ? allIds(model as DiagramModel) : [] });
 
   app.get("/api/diagrams/links", async (request) => {
     const query = z
@@ -247,6 +253,7 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
     }
     const row = await db.blockDiagram.findFirst({ where: { id, userId: request.userId, deletedAt: null } });
     if (!row) return notFound(reply);
+    if (normalized) await judgeInk(request.userId, id, row.document);
     // Anyone else with it open (another tab, or someone it is shared with) picks up the change.
     sseHub.publish(request.userId, { event: "diagram", data: { id, version: row.version }, about: { kind: "diagram", id } });
     return { diagram: present(row) };
@@ -292,6 +299,7 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
         version: { increment: 1 },
       },
     });
+    await judgeInk(request.userId, id, updated.document);
     sseHub.publish(request.userId, { event: "diagram", data: { id, version: updated.version }, about: { kind: "diagram", id } });
     return { diagram: present(updated) };
   });
@@ -300,13 +308,18 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string };
     const current = await db.blockDiagram.findFirst({ where: { id, userId: request.userId, deletedAt: null } });
     if (!current) return notFound(reply);
-    const created = await db.blockDiagram.create({
-      data: {
-        userId: request.userId,
-        title: `Copy of ${current.title}`.slice(0, 200),
-        source: current.source,
-        document: current.document as object,
-      },
+    const created = await db.$transaction(async (tx) => {
+      const copy = await tx.blockDiagram.create({
+        data: {
+          userId: request.userId,
+          title: `Copy of ${current.title}`.slice(0, 200),
+          source: current.source,
+          document: current.document as object,
+        },
+      });
+      // The diagram's ink comes along, anchored to the same node ids (docs/stylus-drawing-build.md).
+      await copyInk(tx, { space: request.userId, account: accountIdOf(request), from: { kind: "diagram", id: current.id }, to: { kind: "diagram", id: copy.id } });
+      return copy;
     });
     return reply.code(201).send({ diagram: present(created) });
   });

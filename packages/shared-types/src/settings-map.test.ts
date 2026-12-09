@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_SETTINGS, Settings } from "./assistant.js";
-import { OPTIONAL_MODULES } from "./modules.js";
+import { OFFERED_MODULES, OPTIONAL_MODULES, PREVIEW_MODULES } from "./modules.js";
 import { ASSISTANT_SETTING_KEYS, findSettings, parseSettingValue, SETTINGS_MAP, type SettingRule } from "./settings-map.js";
 
 function sample(rule: SettingRule): unknown {
@@ -51,7 +51,9 @@ test("every changeable key exists in Settings and a valid value saves", () => {
     const stored = key.split(".").reduce<unknown>((node, part) => (node as Record<string, unknown>)[part], next);
     assert.deepEqual(stored, parsed.value, key);
   }
-  for (const id of OPTIONAL_MODULES) assert.ok(ASSISTANT_SETTING_KEYS.has(`features.${id}`), id);
+  for (const id of OFFERED_MODULES) assert.ok(ASSISTANT_SETTING_KEYS.has(`features.${id}`), id);
+  // A preview module is switched by an operator, never by the assistant.
+  for (const id of PREVIEW_MODULES) assert.equal(ASSISTANT_SETTING_KEYS.has(`features.${id}`), false, id);
 });
 
 test("secrets, permissions, sandbox, folders and retention are never changeable", () => {

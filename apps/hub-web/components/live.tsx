@@ -5,7 +5,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { HUB_API, api } from "@/lib/api";
 import { loadFailureKind } from "@/lib/load-failure";
 import { isSilentCancellation } from "@/lib/fetch-cancel";
-import { LIVE_OPENED_EVENT, LIVE_REOPENED_EVENT, PAGE_STEPS_EVENT, eventSourceInit, eventsStreamUrl } from "@/lib/events";
+import { DRAWING_CHANGED_EVENT, LIVE_OPENED_EVENT, LIVE_REOPENED_EVENT, PAGE_STEPS_EVENT, eventSourceInit, eventsStreamUrl } from "@/lib/events";
 import { invalidateSoon, invalidateThrottled, invalidateWhereSoon } from "@/lib/invalidate";
 import { fileListOrRecord } from "@/lib/api-files";
 import { notify, notifyDecision } from "@/lib/notify";
@@ -212,6 +212,14 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       source.addEventListener("diagram", (event) => {
         try {
           window.dispatchEvent(new CustomEvent("ensemble:diagram", { detail: JSON.parse((event as MessageEvent<string>).data) }));
+        } catch {
+          // ignore malformed frames
+        }
+      });
+      // Drawing notices carry no elements: an open page fetches what changed (lib/draw/sync.ts).
+      source.addEventListener("drawing.changed", (event) => {
+        try {
+          window.dispatchEvent(new CustomEvent(DRAWING_CHANGED_EVENT, { detail: JSON.parse((event as MessageEvent<string>).data) }));
         } catch {
           // ignore malformed frames
         }

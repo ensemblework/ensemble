@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { usePathname } from "next/navigation";
 import { useEffect, useSyncExternalStore } from "react";
-import { hasModule, moduleFitsProfile, moduleForPath, type OptionalModule } from "@ensemble/shared-types/modules";
+import { hasModule, isPreviewModule, moduleFitsProfile, moduleForPath, type OptionalModule } from "@ensemble/shared-types/modules";
 import { shellProfile } from "@/components/desk/tile-catalog";
 import { SkeletonRows } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -66,6 +66,10 @@ export function FeatureGate({ children }: { children: React.ReactNode }) {
         <SkeletonRows count={5} />
       </div>
     );
+  }
+  // A module before launch has nothing to turn on here: without it the page is simply not there.
+  if (isPreviewModule(gate)) {
+    return hasModule(modules, gate) ? children : <Closed title="This page isn't here." detail="Check the link and try again." />;
   }
   // Code, agent execution, Runs and Skills are for people who build software: a lawyer's or teacher's
   // profile is not offered them, so there is nothing to turn on here.

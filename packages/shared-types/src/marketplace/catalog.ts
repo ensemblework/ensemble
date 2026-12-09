@@ -2,7 +2,7 @@
  * Marketplace templates. The web should import ./manifest, which has no starter rows.
  * Apply reads this module on the server and ignores any body the client sends.
  */
-import { OPTIONAL_MODULES, serializeModules, type OptionalModule } from "../modules.js";
+import { OFFERED_MODULES, serializeModules, type OfferedModule } from "../modules.js";
 import type { AccentPreset, ActAs } from "../assistant.js";
 import type { LayoutDocument, Size, WidgetId } from "../widgets.js";
 
@@ -51,7 +51,7 @@ export type MarketTemplate = {
   accent?: AccentPreset;
   actAs: ActAs;
   highlights: string[];
-  modules: OptionalModule[];
+  modules: OfferedModule[];
   labels?: ChromeLabels;
   lens?: MarketLens;
   expiresInDays?: number;
@@ -60,8 +60,8 @@ export type MarketTemplate = {
 };
 
 /** Desks drop the engineering modules but keep diagrams, which suit every role. */
-const DESK: OptionalModule[] = ["diagrams"];
-const ALL: OptionalModule[] = ["code", "workspace", "runs", "metrics", "skills", "diagrams"];
+const DESK: OfferedModule[] = ["diagrams"];
+const ALL: OfferedModule[] = ["code", "workspace", "runs", "metrics", "skills", "diagrams"];
 
 function lay(rows: Array<[WidgetId, Size]>, config?: LayoutDocument["config"]): LayoutDocument {
   return { v: 2, placements: rows.map(([type, size]) => ({ type, size })), ...(config ? { config } : {}) };
@@ -448,9 +448,10 @@ export function templateByMarketId(id: string): MarketTemplate | undefined {
   return MARKETPLACE.find((row) => row.id === id);
 }
 
-export function modulesRemoved(template: MarketTemplate): OptionalModule[] {
-  const on = new Set(template.modules);
-  return OPTIONAL_MODULES.filter((id) => !on.has(id));
+/** Modules a template leaves off. Preview modules are not a template's to remove. */
+export function modulesRemoved(template: MarketTemplate): OfferedModule[] {
+  const on = new Set<string>(template.modules);
+  return OFFERED_MODULES.filter((id) => !on.has(id));
 }
 
 export function moduleSetFor(template: MarketTemplate): string {

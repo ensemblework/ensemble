@@ -4,8 +4,29 @@
  */
 
 /** `diagrams` is on for every template and Default; a template can still leave it out. */
-export const OPTIONAL_MODULES = ["code", "workspace", "runs", "metrics", "skills", "diagrams", "plots"] as const;
+export const OPTIONAL_MODULES = ["code", "workspace", "runs", "metrics", "skills", "diagrams", "plots", "drawings"] as const;
 export type OptionalModule = (typeof OPTIONAL_MODULES)[number];
+
+/**
+ * Modules before launch: in no template, not offered in Features or by the assistant, refused by
+ * `setOwnModule`, and kept as they are when a template is applied. An operator turns one on for a
+ * space with `pnpm --filter @ensemble/hub-api module:preview`.
+ */
+export const PREVIEW_MODULES = ["drawings"] as const satisfies readonly OptionalModule[];
+export type PreviewModule = (typeof PREVIEW_MODULES)[number];
+/** The modules a person can switch themselves. */
+export type OfferedModule = Exclude<OptionalModule, PreviewModule>;
+export const OFFERED_MODULES = OPTIONAL_MODULES.filter((id): id is OfferedModule => !(PREVIEW_MODULES as readonly string[]).includes(id));
+
+export function isPreviewModule(id: string): id is PreviewModule {
+  return (PREVIEW_MODULES as readonly string[]).includes(id);
+}
+
+/** `next` with the preview modules of `current` kept: applying a template does not touch them. */
+export function keepPreviewModules(next: string, current: string | null | undefined): string {
+  const kept = [...parseModules(current)].filter(isPreviewModule);
+  return kept.length ? serializeModules([...parseModules(next), ...kept]) : next;
+}
 
 /** Sorted, stable, and short enough for a session column. */
 export const FULL_MODULE_SET = "code,diagrams,metrics,runs,skills,workspace";
@@ -163,6 +184,16 @@ export function moduleForPath(path: string): OptionalModule | null {
     return "skills";
   }
   if (
+    raw === "/whiteboard" ||
+    raw.startsWith("/whiteboard/") ||
+    raw === "/api/drawings" ||
+    raw.startsWith("/api/drawings/") ||
+    raw === "/api/whiteboards" ||
+    raw.startsWith("/api/whiteboards/")
+  ) {
+    return "drawings";
+  }
+  if (
     raw === "/plots" ||
     raw.startsWith("/plots/") ||
     raw === "/api/plots" ||
@@ -193,6 +224,7 @@ export function moduleForKind(kind: string): OptionalModule | null {
   if (kind === "review" || kind === "code") return "code";
   if (kind === "diagram" || kind === "diagrams") return "diagrams";
   if (kind === "plot" || kind === "plots") return "plots";
+  if (kind === "drawing" || kind === "drawings") return "drawings";
   if (kind === "workspace" || kind === "job" || kind === "session") return "workspace";
   if (kind === "metric" || kind === "metrics" || kind === "ledger") return "metrics";
   return null;

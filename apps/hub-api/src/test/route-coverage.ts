@@ -445,7 +445,22 @@ export const teamRouteCoverage: Readonly<Record<string, readonly RouteCheck[]>> 
   "POST /api/agent/threads/:id/team/stop": ["happy-path", "isolation", "unknown-id"],
 };
 
+/** Ink on each kind of target (routes/drawings.ts): `routes/drawings.integration.test.ts` exercises every kind. */
+export const drawingRouteCoverage: Readonly<Record<string, readonly RouteCheck[]>> = Object.fromEntries(
+  ["page", "task", "project", "meeting", "diagram", "file", "whiteboard"].flatMap((kind) => {
+    const base = `/api/drawings/${kind}/:id`;
+    return [
+      [`GET ${base}`, ["happy-path", "isolation"]],
+      [`POST ${base}`, ["happy-path", "isolation", "unknown-id"]],
+      [`GET ${base}/pages/:pageId`, ["happy-path", "isolation", "unknown-id"]],
+      [`GET ${base}/pages/:pageId/elements`, ["happy-path", "isolation"]],
+      [`POST ${base}/pages/:pageId/elements`, ["happy-path", "isolation"]],
+    ] as const;
+  }),
+);
+
 export const routeCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
+  ...drawingRouteCoverage,
   "POST /api/email/inbound": ["happy-path", "invalid-input"],
   "GET /api/docs/session": ["happy-path", "isolation"],
   "GET /api/docs/chats": ["happy-path", "isolation", "invalid-input"],

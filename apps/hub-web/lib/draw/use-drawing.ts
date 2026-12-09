@@ -1,0 +1,124 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { Refusal, StoredElement } from "@ensemble/drawing";
+import { api } from "../api";
+import { drawApi, type DrawApi, type DrawingChangedNotice, type DrawingRouteKind } from "../api-draw";
+import { DRAWING_CHANGED_EVENT, LIVE_REOPENED_EVENT } from "../events";
+import { useLeaveGuard } from "../leave-guard";
+import { openOutbox } from "./outbox";
+import { DrawingSync, type SyncSnapshot } from "./sync";
+
+export type DrawingSyncOptions = {
+  /** Which page of a file (its source page); 0 for every other target. */
+  pageIndex?: number;
+  /** A file's page sizes, sent when its drawing document is made on the first stroke. */
+  pageSizes?: Array<{ width: number; height: number }>;
+  /** Elements from elsewhere: apply them to the canvas without an undo step. */
+  onRemote?: (elements: StoredElement[]) => void;
+  /** The page was read again whole: replace what the canvas shows. */
+  onReset?: (elements: StoredElement[]) => void;
+  /** Elements that can never be saved: take them off the canvas and say why. */
+  onRefused?: (refusals: Refusal[]) => void;
+  /** The input of the last stroke, sent with the next save. */
+  lastInput?: () => "pen" | "pointer" | undefined;
+  /** For tests and the phone bridge: another client of the drawing routes. */
+  client?: DrawApi;
+};
+
+const EMPTY: SyncSnapshot = {
+  loaded: false,
+  status: "saved",
+  reason: null,
+  elements: [],
+  seq: 0,
+  document: null,
+  page: null,
+  refused: [],
+  replaced: 0,
+  unsent: 0,
+  stale: [],
+  stopped: false,
+};
+const idle = () => () => {};
+const empty = () => EMPTY;
+
+/**
+ * The ink on one target, for the ink layer and the whiteboard. Mount the canvas with `snapshot.elements` once
+ * `snapshot.loaded`, call `sync.update(changed)` when a stroke ends or a change settles, and show
+ * `SAVE_LABELS[snapshot.status]`. A target with no ink yet loads empty; its drawing is made on the first
+ * stroke. Unmounting sends what waits in the background; it is already in the outbox.
+ */
+export function useDrawingSync(kind: DrawingRouteKind | null, id: string | null, options: DrawingSyncOptions = {}) {
+  const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000 });
+  const account = shell.data?.user.id;
+  const scope = account ? `${account}:${shell.data?.space?.id ?? account}` : null;
+  const handlers = useRef(options);
+  handlers.current = options;
+  const pageIndex = options.pageIndex ?? 0;
+  const client = options.client ?? drawApi;
+  const [sync, setSync] = useState<DrawingSync | null>(null);
+  const [outboxMissing, setOutboxMissing] = useState(false);
+
+  useEffect(() => {
+    if (!kind || !id || !scope) return;
+    let current: DrawingSync | null = null;
+    let cancelled = false;
+    void openOutbox().then((outbox) => {
+      if (cancelled) return;
+      setOutboxMissing(outbox === null);
+      current = new DrawingSync({
+        target: { kind, id },
+        pageIndex,
+        scope,
+        api: client,
+        outbox,
+        pageSizes: () => handlers.current.pageSizes,
+        onRemote: (elements) => handlers.current.onRemote?.(elements),
+        onReset: (elements) => handlers.current.onReset?.(elements),
+        onRefused: (refusals) => handlers.current.onRefused?.(refusals),
+        lastInput: () => handlers.current.lastInput?.(),
+      });
+      setSync(current);
+      void current.load();
+    });
+    return () => {
+      cancelled = true;
+      if (current) {
+        void current.flush();
+        current.dispose();
+      }
+      setSync(null);
+    };
+  }, [kind, id, pageIndex, scope, client]);
+
+  useEffect(() => {
+    if (!sync) return;
+    const onChanged = (event: Event) => sync.notice((event as CustomEvent<DrawingChangedNotice>).detail);
+    const onResume = () => sync.resume();
+    const onHide = () => void sync.flush({ keepalive: true });
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") onHide();
+      else onResume();
+    };
+    window.addEventListener(DRAWING_CHANGED_EVENT, onChanged);
+    window.addEventListener(LIVE_REOPENED_EVENT, onResume);
+    window.addEventListener("online", onResume);
+    window.addEventListener("pagehide", onHide);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener(DRAWING_CHANGED_EVENT, onChanged);
+      window.removeEventListener(LIVE_REOPENED_EVENT, onResume);
+      window.removeEventListener("online", onResume);
+      window.removeEventListener("pagehide", onHide);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [sync]);
+
+  const snapshot = useSyncExternalStore(sync?.subscribe ?? idle, sync?.getSnapshot ?? empty, empty);
+  // The outbox is what keeps unsent marks when the tab goes; without one, leaving asks first.
+  const atRisk = outboxMissing && snapshot.unsent > 0;
+  useLeaveGuard(`drawing:${kind ?? ""}:${id ?? ""}:${pageIndex}`, atRisk ? "Some of your marks are not saved yet. Leave anyway?" : null);
+  return { sync, snapshot };
+}

@@ -171,3 +171,22 @@ test("code off with diagrams on: diagrams work, repo reads and themes do not", (
   assert.match(prompt, /hub_how_to with its name \(.*diagrams/);
   assert.doesNotMatch(prompt, /hub_repo_overview/);
 });
+
+test("drawings is a preview module: gated, never offered, kept when a template applies", async () => {
+  const { OFFERED_MODULES, PREVIEW_MODULES, isPreviewModule, keepPreviewModules, moduleForKind } = await import("@ensemble/shared-types");
+  for (const path of ["/whiteboard", "/whiteboard/abc", "/api/drawings", "/api/drawings/pages/abc/elements", "/api/%64rawings"]) {
+    assert.equal(moduleForPath(path), "drawings", path);
+    assert.equal(moduleDenied(path, FULL_MODULE_SET), true, path);
+    assert.equal(moduleDenied(path, `${FULL_MODULE_SET},drawings`), false, path);
+  }
+  assert.equal(moduleForPath("/whiteboards"), null);
+  assert.equal(moduleForKind("drawing"), "drawings");
+  assert.deepEqual([...PREVIEW_MODULES], ["drawings"]);
+  assert.equal(isPreviewModule("drawings"), true);
+  assert.equal(isPreviewModule("diagrams"), false);
+  assert.equal((OFFERED_MODULES as readonly string[]).includes("drawings"), false);
+  assert.equal(FULL_MODULE_SET.split(",").includes("drawings"), false);
+  assert.equal(keepPreviewModules("diagrams", "code,drawings"), "diagrams,drawings");
+  assert.equal(keepPreviewModules("diagrams", "code"), "diagrams");
+  assert.equal(keepPreviewModules("diagrams", null), "diagrams");
+});

@@ -135,6 +135,8 @@ const RULES: Rule[] = [
   ["*", "/api/projects*", "shared"],
   ["*", "/api/deliverables*", "shared"],
   ["*", "/api/diagrams*", "shared"],
+  // Ink is its target's content: pages, tasks, projects, meetings, diagrams and files are all shared.
+  ["*", "/api/drawings/*", "shared"],
   ["*", "/api/plots*", "shared"],
   ["*", "/api/skills*", "shared"],
   ["*", "/api/roles*", "shared"],
@@ -224,7 +226,23 @@ const PAGE: ShareRule[] = [
   // Your own comments on it. The handler checks the comment belongs to the shared item.
   { method: "PATCH", url: "/api/comments/:id", role: "edit" },
   { method: "DELETE", url: "/api/comments/:id", role: "edit" },
+  ...inkRules("page", "edit"),
 ];
+
+/** A shared item's ink, routes/drawings.ts: read with the item, written where the item can be edited. */
+function inkRules(kind: "page" | "task" | "diagram" | "meeting", write: "edit" | null, bound = true): ShareRule[] {
+  const bind = bound ? { param: "id" } : undefined;
+  const base = `/api/drawings/${kind}/:id`;
+  const rules: ShareRule[] = [
+    { method: "GET", url: base, role: "view", bind },
+    { method: "GET", url: `${base}/pages/:pageId`, role: "view", bind },
+    { method: "GET", url: `${base}/pages/:pageId/elements`, role: "view", bind },
+  ];
+  if (write) {
+    rules.push({ method: "POST", url: base, role: write, bind }, { method: "POST", url: `${base}/pages/:pageId/elements`, role: write, bind });
+  }
+  return rules;
+}
 
 const TASK: ShareRule[] = [
   { method: "GET", url: "/api/tasks/:id", role: "view", bind: { param: "id" } },
@@ -239,6 +257,7 @@ const TASK: ShareRule[] = [
   { method: "POST", url: "/api/pages/:kind/:id/comments", role: "edit", bind: { param: "id", kind: "task" } },
   { method: "PATCH", url: "/api/comments/:id", role: "edit" },
   { method: "DELETE", url: "/api/comments/:id", role: "edit" },
+  ...inkRules("task", "edit"),
 ];
 
 const SHARE_RULES: Record<ShareKind, ShareRule[]> = {
@@ -254,6 +273,7 @@ const SHARE_RULES: Record<ShareKind, ShareRule[]> = {
     { method: "PUT", url: "/api/tasks/:id/page", role: "edit" },
     { method: "GET", url: "/api/tasks/:id/page/collab", role: "view" },
     { method: "POST", url: "/api/tasks/:id/page/collab", role: "edit" },
+    ...inkRules("task", "edit", false),
   ],
   diagram: [
     { method: "GET", url: "/api/diagrams/:id", role: "view", bind: { param: "id" } },
@@ -262,6 +282,7 @@ const SHARE_RULES: Record<ShareKind, ShareRule[]> = {
     { method: "GET", url: "/api/diagrams/:id/freshness", role: "view", bind: { param: "id" } },
     { method: "PATCH", url: "/api/diagrams/:id", role: "edit", bind: { param: "id" } },
     { method: "POST", url: "/api/diagrams/:id/restore", role: "edit", bind: { param: "id" } },
+    ...inkRules("diagram", "edit"),
   ],
   plot_space: [
     { method: "GET", url: "/api/plots/workspace", role: "view", bind: { query: "id" } },
@@ -274,6 +295,7 @@ const SHARE_RULES: Record<ShareKind, ShareRule[]> = {
   meeting: [
     { method: "GET", url: "/api/meetings/sessions/:id", role: "view", bind: { param: "id" } },
     { method: "GET", url: "/api/meetings/notes/:id", role: "view", bind: { param: "id" } },
+    ...inkRules("meeting", null),
   ],
   skill: [
     { method: "GET", url: "/api/skills/:id", role: "view", bind: { param: "id" } },

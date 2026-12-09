@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { OPTIONAL_MODULES, hasModule, type OptionalModule } from "@ensemble/shared-types/modules";
+import { OFFERED_MODULES, hasModule, type OfferedModule } from "@ensemble/shared-types/modules";
 import { isWidgetId, WIDGET_REGISTRY, type WidgetId } from "@ensemble/shared-types/widgets";
 import { deskIdFromTemplate, type DeskId } from "@/components/desk/desks";
 import { placeDeskTile } from "@/components/desk/place-tile";
@@ -17,7 +17,7 @@ const LAYOUT_TILE: Partial<Record<WidgetId, { key: string; name: string }>> = {
 };
 
 /** The starters a feature can put on this Today. A layout tile needs a desk. */
-export function startersFor(id: OptionalModule, desk: DeskId | null): WidgetId[] {
+export function startersFor(id: OfferedModule, desk: DeskId | null): WidgetId[] {
   return featureCopy(id).starters.filter((item): item is WidgetId => isWidgetId(item) && (!LAYOUT_TILE[item] || desk !== null));
 }
 
@@ -29,7 +29,7 @@ export function starterQuestion(id: WidgetId): string {
 export function FeatureTour() {
   const client = useQueryClient();
   const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000 });
-  const [feature, setFeatureId] = useState<OptionalModule | null>(null);
+  const [feature, setFeatureId] = useState<OfferedModule | null>(null);
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -38,8 +38,8 @@ export function FeatureTour() {
   useEffect(() => {
     const open = (event: Event) => {
       const id = (event as CustomEvent<{ id?: string }>).detail?.id;
-      if (!id || !(OPTIONAL_MODULES as readonly string[]).includes(id)) return;
-      setFeatureId(id as OptionalModule);
+      if (!id || !(OFFERED_MODULES as readonly string[]).includes(id)) return;
+      setFeatureId(id as OfferedModule);
       setStep(0);
       setError("");
       setBusy(false);

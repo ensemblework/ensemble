@@ -602,32 +602,39 @@ The diagram editor (`apps/hub-web/components/diagrams/editor.tsx`) is the model 
 - Thumbnails are a second, slower pass and never block a save.
 - Switching pages writes the dirty set to the outbox (fast), lets the request finish in the background, and mounts the next page with `key={pageId}`.
 
-### API, sketched
+### Drawings API and sync
 
-These routes do not exist. They sit beside `/api/pages` and `/api/diagrams`.
+Built (session W1), following [stylus-drawing-build.md](stylus-drawing-build.md#data-model-and-routes), which replaced the earlier sketch of `/api/drawings/pages/:pageId/…` routes. Element types, validation, the merge and anchors are `@ensemble/drawing` ([packages/drawing/README.md](../packages/drawing/README.md)).
+
+**Tables** (migration `20261218100000_drawings`): `drawing_documents` (`target_kind` `page`, `project`, `meeting`, `diagram`, `file`, `template` for a page template's ink, or `whiteboard`; `target_id` unique per space and kind, null for a whiteboard; `source_sha256`), `drawing_pages` (`position` and `seq`, `settings`, file page index and size, counts, `search_text`, `last_input`, `swept_through_seq`), `drawing_elements` (key `page_id`, `element_id`; `version`, `version_nonce`, `z_index`, `is_deleted`, `data`, `size`, `seq`, `anchor_lost_at`) and `drawing_blobs` (no routes yet). `position` and `z_index` are `COLLATE "C"`. Every table has `user_id` with a cascading relation to `User`, so account export and deletion cover them. Triggers delete a target's documents when the page, project, meeting, diagram, file or page template row is deleted.
+
+**Routes** (`apps/hub-api/src/routes/drawings.ts`, store `src/drawings/store.ts`). `:kind` is a literal segment, one route pattern each: `page`, `task` (a task's page, by the task's id), `project`, `meeting`, `diagram`, `file`, `whiteboard` (the document's own id).
 
 | Route | Does |
 | --- | --- |
-| `GET /api/drawings?surface=notes` | Documents in the space, with page count and the first page's thumbnail |
-| `POST /api/drawings` | `{ surface, title }`: creates a document and its first page |
-| `POST /api/drawings/annotations` | `{ sourceFileId, pages: [{ width, height }] }`: returns the file's annotation document, creating it and one page per source page if needed. The page count is capped |
-| `GET /api/drawings/:documentId` | The document and its pages in order: title, `seq`, `thumbnail_seq`, `last_input`, sizes. No elements |
-| `PATCH /api/drawings/:documentId` | Title, archive |
-| `POST /api/drawings/:documentId/pages` | `{ after }`: a new page at that position |
-| `PATCH /api/drawings/pages/:pageId` | Title, position, settings, archive |
-| `POST /api/drawings/pages/:pageId/duplicate` | Copies the page's live elements with the same element ids (the key is page and element), so every group, binding, and link inside the page stays valid |
-| `GET /api/drawings/pages/:pageId` | Page row, live elements, `seq`, image list |
-| `GET /api/drawings/pages/:pageId/elements?since=` | Rows written after `seq`, tombstones included |
-| `POST /api/drawings/pages/:pageId/elements` | The element write above |
-| `POST /api/drawings/pages/:pageId/watch` | Milestone 5: `{ open, client }`, who is on the page, for presence and for routing pointer frames. The same body as the room and thread watch routes |
-| `POST /api/drawings/pages/:pageId/pointer` | Milestone 5: a throttled cursor, broadcast and never stored |
-| `PUT`/`GET /api/drawings/:documentId/files/:fileId` | Inserted images |
-| `PUT`/`GET /api/drawings/pages/:pageId/thumbnail` | Thumbnail |
-| `PUT`/`GET /api/drawings/pages/:pageId/snapshot` | Reading-size picture for agents |
+| `GET /api/drawings/:kind/:id` | `{ document }`: the target's document and its pages (no elements), or `null` when nothing is drawn there |
+| `POST /api/drawings/:kind/:id` | Find or make the document: 201 when made, 200 when found. A file sends `{ pages: [{ width, height }] }` (page coordinates, at most 2,000) and gains pages when a longer list arrives. A task whose page was never written answers 409 `no_page`; a whiteboard is made by W6's routes (`createWhiteboard` in the store) |
+| `GET …/pages/:pageId` | `{ document, page, seq, elements }`: the live elements in z-order (lost ink included; the host hides it) and the `seq` they reflect, read as one snapshot. `page` has `settings`, `elementCount`, `lastInput`, `budget` |
+| `GET …/pages/:pageId/elements?since=<seq>` | `{ seq, elements }`: rows written after `since`, tombstones included. 410 `reload` when tombstones past `since` were swept or more than 5,000 rows changed: read the page again |
+| `POST …/pages/:pageId/elements` | The element write: `{ clientId, elements, lastInput? }` → `{ seq, accepted, superseded, refused }`. At most 1,000 elements and 2 MiB (400 `too_many`, 413 `too_large`); each element is validated on its own (`refused: [{ id, code, reason }]`), new elements past `INK_PAGE_LIMIT` are refused (`budget`), images need their `fileId` in `drawing_blobs` (`file`). Under the page's row lock each element is upserted only when it wins the merge; an identical copy counts as accepted. `seq` rises by one when anything was written. 404 `archived` on an archived document or page |
 
-Authorization: the signed-in account (session cookie, desktop bearer token, or the phone's `mobile` key), and the space the request names. Until `apps/hub-api/src/sharing/policy.ts` lists the routes, they are owner-only. Pages and diagrams are class `shared`, with `SHARE_RULES` for a single shared item. Matching that for drawings is decided when boards are shared, not in the first schema. There is no `ShareableItem` type to extend. Reads the phone app needs accept `mobile` keys (`requireBrowserOrPhone` in `apps/hub-api/src/bridge/auth.ts`).
+Every route resolves the target in the request's space (not in Trash) and checks that the page belongs to that target's document, so a page id from elsewhere is 404. The routes are class `shared` in `sharing/policy.ts`, like their targets; `SHARE_RULES` give page, task and diagram shares their item's ink at their role, a meeting share read-only, and a board share task pages' ink ([29](29_SHARING.md)). Element writes share a rate limit per space and page (`ENSEMBLE_RATE_DRAWINGS_LIMIT` per `ENSEMBLE_RATE_DRAWINGS_WINDOW_SEC`, 600 a minute).
 
-New routes go in both inventories: `apps/hub-api/scripts/route-inventory.json` (`pnpm -F @ensemble/hub-api route:inventory:check`, with the route-class test in `policy.test.ts`) and `apps/hub-api/src/test/route-coverage.ts` (`pnpm -F @ensemble/hub-api test:inventory:check`).
+**Notice.** After a write, `drawing.changed` goes on `/api/events` with `{ kind, id, taskId, documentId, pageId, seq, clientId }` and `about: { kind, id }` naming the target (`id` is the document's for a whiteboard). It carries no elements. `shareSees` in `lib/sse.ts` sends it to page, diagram and meeting shares of that item, task shares of that task, and board shares for task pages. hub-web re-dispatches it on `window` as `DRAWING_CHANGED_EVENT` (`lib/events.ts`).
+
+**Lifecycle.** A target in Trash hides its ink; restoring brings it back; purging deletes it (triggers). Duplicating a page or diagram, saving a page as a template and making a page from one copy the live ink with its element ids (`copyInk`). `markLostInk(db, { space, target, ids })` marks ink whose block (text and block anchors) or node is not in `ids` and clears the mark when it is back; diagram saves and restores call it with the diagram's ids, and page, project and meeting saves call it once the editor writes block ids (W3). The retention pass deletes ink lost for 30 days (as tombstones one version up, so open tabs drop it) and removes tombstones older than 30 days, moving `swept_through_seq`.
+
+**Sync in the Hub** (`apps/hub-web/lib/draw/`). `useDrawingSync(kind, id, { pageIndex, pageSizes, onRemote, onReset, onRefused, lastInput })` returns `{ sync, snapshot }` for one canvas: a target, and for a file its page index. The canvas mounts with `snapshot.elements` once `snapshot.loaded` and calls `sync.update(changed)` when a stroke ends or a change settles (the whole scene works too: only elements whose `version`/`versionNonce` moved are taken). `onRemote(elements)` applies other tabs' and people's elements and the server's winning copies without an undo step; `onReset(elements)` replaces the scene after a page is read again; `onRefused(refusals)` removes elements that can never be saved. Show `SAVE_LABELS[snapshot.status]`:
+
+| `status` | Label | When |
+| --- | --- | --- |
+| `saving` | Saving | Changes are in the outbox and on their way |
+| `saved` | Saved | Nothing waits |
+| `device` | Saved on this device | The server cannot be reached or refused for now (with `reason`); retried, and on `online` and a reopened stream |
+| `failed` | Couldn't save | Refused for good (401, 403, 404, 410), or the server is away and this browser has no outbox. `sync.exportFile()` builds "Download my version" |
+| `off` | Drawing is turned off in this space | The module is off: nothing is sent and the outbox keeps the changes |
+
+Inside, `DrawingSync` (`sync.ts`) reads the target's document if it has one, replays this device's outbox over the server's elements with the merge rule (`snapshot.replaced` counts changes that lost to newer edits; entries past 30 days are not sent but offered in `snapshot.stale` and `exportFile`), and makes the document on the first stroke. A change goes through `sanitizeForSave`, into the IndexedDB outbox (`outbox.ts`, database `ensemble-draw`, one entry per account and space, canvas and element), and to the server 250 ms later, one request at a time, split into batches the server accepts. A notice for its canvas with a higher `seq` triggers `?since=`; a write answer that skips past the applied `seq` does too; 410 reads the page again. Its own notices (same `clientId`) are skipped. When the tab is hidden or closed, a batch under the 48 KB keepalive limit is sent with `keepalive`; anything larger waits in the outbox for the next open. Without IndexedDB, leaving the page with unsent marks asks first (`useLeaveGuard`). Tests: `lib/draw/sync.test.ts`.
 
 ## Security
 

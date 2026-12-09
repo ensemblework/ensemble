@@ -39,8 +39,30 @@ function ids(data: unknown): string[] {
   return [row.id, row.taskId, row.pageId, row.resourceId].filter((value): value is string => typeof value === "string");
 }
 
+/**
+ * Ink on a target (`drawing.changed`, routes/drawings.ts): a page, diagram or meeting share hears about its own
+ * item's ink, a task share about its task page's ink, and a board share about any task page's ink, as it opens
+ * those pages today.
+ */
+function drawingSees(share: NonNullable<Listener["share"]>, data: unknown): boolean {
+  const notice = (data ?? {}) as { kind?: unknown; id?: unknown; taskId?: unknown };
+  switch (share.kind) {
+    case "page":
+    case "diagram":
+    case "meeting":
+      return notice.kind === share.kind && notice.id === share.resourceId;
+    case "task":
+      return typeof notice.taskId === "string" && notice.taskId === share.resourceId;
+    case "board":
+      return typeof notice.taskId === "string";
+    default:
+      return false;
+  }
+}
+
 /** Whether one shared item's viewer may see a frame. Unknown frames stay out. */
 function shareSees(share: NonNullable<Listener["share"]>, frame: Frame): boolean {
+  if (frame.event === "drawing.changed") return drawingSees(share, frame.data);
   if (frame.about) return frame.about.kind === share.kind && frame.about.id === share.resourceId;
   const about = ids(frame.data);
   switch (share.kind) {

@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { FULL_MODULE_SET, parseModules } from "@ensemble/shared-types/modules";
+import { FULL_MODULE_SET, keepPreviewModules, parseModules } from "@ensemble/shared-types/modules";
 import { templateByMarketId, type MarketTemplate } from "@ensemble/shared-types/marketplace";
 import { readOrder, ORDER_KEY } from "../context/order.js";
 import { loadSettings, saveSettings } from "../lib/settings.js";
@@ -163,7 +163,7 @@ async function applyBody(tx: Db, userId: string, template: MarketTemplate, timeZ
     await tx.user.update({ where: { id: userId }, data: { layoutBaseline: baseline as object } });
   }
   await remember(tx, userId, before);
-  const modules = [...template.modules].sort().join(",");
+  const modules = keepPreviewModules([...template.modules].sort().join(","), before.modules);
   await writeLayouts(
     tx,
     userId,
@@ -222,18 +222,19 @@ async function applyDefault(tx: Db, userId: string) {
       });
     }
   }
+  const modules = keepPreviewModules(FULL_MODULE_SET, before.modules);
   await tx.user.update({
     where: { id: userId },
     data: {
-      moduleSet: FULL_MODULE_SET,
+      moduleSet: modules,
       activeTemplateId: "default",
       appliedVersion: 1,
       chromeLabels: {},
       templateExpiresAt: null,
     },
   });
-  await tx.session.updateMany({ where: { userId }, data: { modules: FULL_MODULE_SET } });
-  return FULL_MODULE_SET;
+  await tx.session.updateMany({ where: { userId }, data: { modules } });
+  return modules;
 }
 
 /** A desk that switched the Skills module tells the owner's computers once it is saved (skills/notify.ts). */

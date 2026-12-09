@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { OPTIONAL_MODULES, hasModule, moduleFitsProfile, type OptionalModule } from "@ensemble/shared-types/modules";
+import { OFFERED_MODULES, hasModule, moduleFitsProfile, type OfferedModule } from "@ensemble/shared-types/modules";
 import { InfoTip, SectionCard, SettingRow, Toggle } from "@/components/ui";
 import { api } from "@/lib/api";
 import { featureCopy, setFeature } from "@/lib/features";
@@ -17,7 +17,7 @@ export function FeaturesSection() {
   const toast = useToast();
   const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000 });
   const prefs = useQuery({ queryKey: ["preferences"], queryFn: api.preferences, staleTime: 30_000 });
-  const [busy, setBusy] = useState<OptionalModule | null>(null);
+  const [busy, setBusy] = useState<OfferedModule | null>(null);
   const [extraBusy, setExtraBusy] = useState<DeskExtraId | null>(null);
   const deskId = deskIdFromTemplate(shell.data?.activeTemplateId ?? null);
   const extraValue = prefs.data?.preferences.find((row) => row.key === "desk.extras")?.value;
@@ -25,9 +25,9 @@ export function FeaturesSection() {
   // Only what fits this profile: no Code for a lawyer, no exam deadlines for an engineer.
   // The agent queue has no row of its own: the Runs switch turns it on and off with the run history.
   const profile = shellProfile(shell.data);
-  const modules = OPTIONAL_MODULES.filter((id) => id !== "workspace" && moduleFitsProfile(id, profile));
+  const modules = OFFERED_MODULES.filter((id) => id !== "workspace" && moduleFitsProfile(id, profile));
   const offered = extrasForProfile(profile);
-  const toggle = async (id: OptionalModule, on: boolean) => {
+  const toggle = async (id: OfferedModule, on: boolean) => {
     setBusy(id);
     try {
       await setFeature(client, id, on);
