@@ -89,7 +89,6 @@ apps/landing            static site, support contact and legal pages for ensembl
 apps/docs               static documentation for docs.ensemblework.com, generated from docs/
 apps/hub-api            Fastify + Prisma API: data, assistant, scheduler, workspace queue, SSE
 apps/agent-runtime      Python FastAPI: model adapters and plot export (port 5055)
-apps/skill-forge        Python package (stub)
 apps/context-bridge     MCP server for editors and agents; hub-api also serves it at /mcp
 apps/cli                the `ensemble` CLI, runner and `ensemble mcp` (npm name ensemblework)
 apps/quick-capture      Tauri tray app with a global shortcut

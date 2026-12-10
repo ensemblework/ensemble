@@ -240,7 +240,7 @@ Details: [05](05_MODULE_TASK_ORCHESTRATOR.md), [06](06_MODULE_WORKSPACE_AND_SURF
 | --- | --- |
 | Recurring workflows | Fixed product schedules only |
 | Semantic retrieval | Vector fields are unused; retrieval is ranked word search plus links between saved records ([03 §5](03_MODULE_CONTEXT_ENGINE.md#5-shared-retrieval-and-briefs)) |
-| Skill Forge mining | `apps/skill-forge` is a stub; no bulk mining of past work |
+| Skill learning | Learned only from completed work as it moves to Trash ([04 §4](04_MODULE_SKILL_FORGE.md#4-completed-work-learning)); older work is not mined |
 | Audio, video, scans | Ensemble performs no OCR or transcription; the selected model or agent reads the attached original within its own format support ([38](38_AGENT_READABLE_FILES.md)) |
 | File redesign | Format-specific edits only |
 | Record and settings control | Registered operations and allowlisted settings only; no SQL, secret or permission changes |

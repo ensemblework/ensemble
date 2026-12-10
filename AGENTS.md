@@ -43,7 +43,7 @@ Where a change usually needs a doc update:
 | Cloud runs in the agents' own clouds (`apps/hub-api/src/cloud`, `packages/shared-types/src/cloud-runs.ts`, `components/agent/cloud-run.tsx`, `components/settings/cloud-runs.tsx`, `lib/cloud-runs.ts`) | [`docs/43`](docs/43_CLOUD_RUNS.md), the device routes in [`docs/25` §4.1](docs/25_REMOTE_TASKS_ON_YOUR_COMPUTER.md) |
 | Agent sessions: continuing, choosing, project folders, the agents' own apps, chat sessions, deletion and clean-up (`src/workspace/sessions.ts`, `session-choice/`, `session-cleanup.ts`, `delete-session.ts`, `agent-projects.ts`, `engines/app-sessions.ts`, `src/subscriptions/turn-sessions.ts`, `src/assistant/ask-sessions.ts`, `delete-chat.ts`) | [`docs/41`](docs/41_AGENT_SESSIONS.md) |
 | Policy, ledger, metrics, retention | [`docs/07`](docs/07_MODULE_GOVERNANCE_AUDIT_METRICS.md) |
-| Skills, Skill Forge (`apps/skill-forge`, `routes/skills.ts`), Ensemble's own skills (root `skills/`) | [`docs/04`](docs/04_MODULE_SKILL_FORGE.md) |
+| Skills (`routes/skills.ts`, `src/skills`, `components/skills`), Ensemble's own skills (root `skills/`) | [`docs/04`](docs/04_MODULE_SKILL_FORGE.md) |
 | Context Bridge (`apps/context-bridge`, `apps/hub-api/src/bridge`) | [`docs/CONTEXT_BRIDGE.md`](docs/CONTEXT_BRIDGE.md) |
 | Plots (`app/(hub)/plots`, `src/plots`, `ensemble_agent/plots`) | [`docs/20_PLOTS_DESIGN.md`](docs/20_PLOTS_DESIGN.md) |
 | Block diagrams (`packages/block-diagrams`) | [`docs/21`](docs/21_BLOCK_DIAGRAMS_DSL.md), [`docs/21` cheat sheet](docs/21_BLOCK_DIAGRAMS_CHEATSHEET.md), [`docs/22`](docs/22_BLOCK_DIAGRAMS_FOR_AGENTS.md) and `skills/block-diagrams/SKILL.md` (22 and the skill are the same text) |
@@ -82,7 +82,6 @@ New docs go in `docs/` and get a row in [`docs/README.md`](docs/README.md). Plan
 | `apps/cli` | The `ensemble` CLI (npm name `ensemblework`): runner + `ensemble mcp` |
 | `apps/desktop` | Tauri desktop app (local sidecar + PGlite) |
 | `apps/quick-capture` | Tauri tray app with a global shortcut |
-| `apps/skill-forge` | Skill Forge package (stub) |
 | `packages/*` | `shared-types` (Zod), `block-diagrams`, `drawing`, `ide-theme`, `skill-library`, `prompts` |
 | `skills/` | Ensemble's own skills, the one source of their text: `<name>/SKILL.md` and `references/`, each with `metadata.audience` (`node`, `assistant`, `agent`); the Hub assistant's guides are `ensemble/references/`; built by `packages/prompts` into the API's module and each release's `share/skills` ([`docs/04` §2.1](docs/04_MODULE_SKILL_FORGE.md#21-ensembles-bundled-skills)) |
 | `packaging/` | CLI release metadata: Homebrew, Scoop, winget, nfpm, AUR |

@@ -1,4 +1,4 @@
-"""Planner (docs/05 §5) — task + context + skills → a structured plan.
+"""Planner (docs/05 §5) — task + context → a structured plan.
 
 The plan is the contract between thinking and doing. Two properties matter more
 than plan quality itself:
@@ -51,8 +51,6 @@ Context already gathered:
 Answers already supplied:
 <<ANSWERS>>
 
-Suggested personal skills: <<SKILLS>>
-
 Tools you may use:
 <<TOOLS>>
 
@@ -67,7 +65,6 @@ Return ONLY JSON:
       "tool": "<tool name or null>",
       "risk": "low|medium|high",
       "gate": "none|policy|approval",
-      "skill": "<skill id or null>",
       "query": "short topical search terms for a read step, or null"
     }
   ],
@@ -93,7 +90,6 @@ class PlannedStep:
     tool: str | None = None
     risk: str = "low"
     gate: Gate = "none"
-    skill: str | None = None
     query: str | None = None
     since_year: int | None = None
     until_year: int | None = None
@@ -105,7 +101,6 @@ class PlannedStep:
             "tool": self.tool,
             "risk": self.risk,
             "gate": self.gate,
-            "skill": self.skill,
             "query": self.query,
             "sinceYear": self.since_year,
             "untilYear": self.until_year,
@@ -178,51 +173,51 @@ def _charged(plan: Plan, cost: PlanningCost) -> Plan:
 
 def _template_plan(task_type: str, title: str, autonomy: AutonomyLevel) -> Plan:
     """The built-in plan for a task type (docs/05 §7)."""
-    templates: dict[str, list[tuple[str, str | None, str | None]]] = {
+    templates: dict[str, list[tuple[str, str | None]]] = {
         "reply_email": [
-            ("Read the thread and gather the facts", "graph.mail.read", None),
-            ("Draft the reply in your tone", "llm.draft", "email-reply.default"),
-            ("Send the reply", "graph.mail.send", None),
+            ("Read the thread and gather the facts", "graph.mail.read"),
+            ("Draft the reply in your tone", "llm.draft"),
+            ("Send the reply", "graph.mail.send"),
         ],
         "reply_teams": [
-            ("Read the chat", "graph.chat.read", None),
-            ("Draft the reply in your tone", "llm.draft", "teams-reply.default"),
-            ("Post the message", "graph.chat.post", None),
+            ("Read the chat", "graph.chat.read"),
+            ("Draft the reply in your tone", "llm.draft"),
+            ("Post the message", "graph.chat.post"),
         ],
         "open_pr": [
-            ("Apply the change", "workspace.fs.write", "coding-prefs.default"),
-            ("Run the tests", "workspace.repo.run", None),
-            ("Commit", "workspace.repo.commit", "commit-message.default"),
-            ("Push the branch", "workspace.repo.push_branch", None),
-            ("Open the pull request", "github.pr.create", "pr-description.default"),
+            ("Apply the change", "workspace.fs.write"),
+            ("Run the tests", "workspace.repo.run"),
+            ("Commit", "workspace.repo.commit"),
+            ("Push the branch", "workspace.repo.push_branch"),
+            ("Open the pull request", "github.pr.create"),
         ],
         "review_pr": [
-            ("Read the pull request and its comments", "github.pr.read", None),
-            ("Summarise what is being asked of you", "llm.summarize", None),
+            ("Read the pull request and its comments", "github.pr.read"),
+            ("Summarise what is being asked of you", "llm.summarize"),
         ],
         "write_doc": [
-            ("Gather the relevant context", "llm.summarize", None),
-            ("Draft the document", "llm.draft", None),
+            ("Gather the relevant context", "llm.summarize"),
+            ("Draft the document", "llm.draft"),
         ],
         "schedule": [
-            ("Read the calendar", "graph.calendar.read", None),
-            ("Propose a slot", "llm.draft", "day-planning.default"),
-            ("Create the event", "graph.calendar.create_event", None),
+            ("Read the calendar", "graph.calendar.read"),
+            ("Propose a slot", "llm.draft"),
+            ("Create the event", "graph.calendar.create_event"),
         ],
         "research": [
-            ("Retrieve published sources for the research question", "research.papers", None),
-            ("Summarise the findings", "llm.draft", None),
+            ("Retrieve published sources for the research question", "research.papers"),
+            ("Summarise the findings", "llm.draft"),
         ],
     }
     steps_spec = templates.get(
         task_type,
         [
-            ("Gather the related context", "llm.summarize", None),
-            ("Draft the work", "llm.draft", None),
+            ("Gather the related context", "llm.summarize"),
+            ("Draft the work", "llm.draft"),
         ],
     )
     steps: list[PlannedStep] = []
-    for title_text, tool, skill in steps_spec[:MAX_STEPS]:
+    for title_text, tool in steps_spec[:MAX_STEPS]:
         spec = TOOLS.get(tool or "")
         steps.append(
             PlannedStep(
@@ -231,20 +226,9 @@ def _template_plan(task_type: str, title: str, autonomy: AutonomyLevel) -> Plan:
                 tool=tool,
                 risk=spec.risk if spec else "low",
                 gate=gate_for(tool, autonomy) if tool else "none",
-                skill=skill,
             )
         )
     return Plan(goal=title, success_criteria=[f"{title} is done and recorded on the board."], steps=steps)
-
-
-def skill_names(skills: list[Any]) -> list[str]:
-    names: list[str] = []
-    for skill in skills:
-        if isinstance(skill, str):
-            names.append(skill)
-        elif isinstance(skill, dict):
-            names.append(str(skill.get("name") or skill.get("id") or "skill"))
-    return names
 
 
 def _parse_plan(payload: dict[str, Any], autonomy: AutonomyLevel) -> Plan:
@@ -269,7 +253,6 @@ def _parse_plan(payload: dict[str, Any], autonomy: AutonomyLevel) -> Plan:
                 tool=tool_name,
                 risk=str(raw.get("risk") or (spec.risk if spec else "low")),
                 gate=gate,
-                skill=str(raw["skill"]) if raw.get("skill") else None,
                 query=str(raw["query"]) if raw.get("query") else None,
             )
         )
@@ -300,7 +283,6 @@ async def _model_plan(
     autonomy: AutonomyLevel,
     identity: str,
     context_summary: str,
-    skills: list[Any],
     answers: list[str] | None = None,
     model: str | None = None,
     cost: PlanningCost | None = None,
@@ -316,7 +298,6 @@ async def _model_plan(
         .replace("<<AUTONOMY>>", autonomy)
         .replace("<<CONTEXT>>", context_summary or "(no context gathered)")
         .replace("<<ANSWERS>>", answers_text)
-        .replace("<<SKILLS>>", ", ".join(skill_names(skills)) or "(none)")
         .replace("<<TOOLS>>", catalog_for_prompt(allowed_tools))
         .replace("<<MAX_STEPS>>", str(MAX_STEPS))
     )
@@ -341,7 +322,6 @@ async def build_plan(
     autonomy: AutonomyLevel = "assist",
     identity: str = "",
     context_summary: str = "",
-    skills: list[Any] | None = None,
     answers: list[str] | None = None,
     model: str | None = None,
     allowed_tools: list[str] | None = None,
@@ -361,7 +341,6 @@ async def build_plan(
         autonomy=autonomy,
         identity=identity,
         context_summary=context_summary,
-        skills=skills or [],
         answers=answers or [],
         model=model,
         cost=cost,
