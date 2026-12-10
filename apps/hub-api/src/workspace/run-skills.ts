@@ -52,6 +52,11 @@ const BLOCK_SKILLS = 40;
 const WHEN_CHARS = 240;
 /** The work text the finder ranks for, at most (find-skill's own limit). */
 const WORK_CHARS = 2000;
+/**
+ * How long a run waits for the copy's sync when a skill it needs is missing or older there: a sync also fetches library
+ * skills' files from GitHub, so past this the run takes the one text from Ensemble's body route instead.
+ */
+export const SYNC_WAIT_MS = 4000;
 /** A kept text nothing has pointed to for this long goes when the runtime starts (`pruneRunSkills`). */
 const KEPT_DAYS = 30;
 
@@ -157,7 +162,23 @@ export type HereOptions = {
   sync?: () => Promise<boolean>;
   /** One skill's text from Ensemble by its id (the device's body route); null when it cannot be had. */
   body?: (id: string) => Promise<string | null>;
+  /** How long to wait for the sync (`SYNC_WAIT_MS`). */
+  syncWaitMs?: number;
 };
+
+/** The sync, waited for at most `ms`: false when it cannot run, true once it ran or the wait is over (the copy is read again). */
+async function syncFor(sync: () => Promise<boolean>, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const waited = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(true), ms);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([sync().catch(() => false), waited]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 type Found = { space: LocalSpace; skill: LocalSkill; path: string };
 
@@ -200,8 +221,8 @@ export async function ownerSkillsHere(named: readonly NamedSkill[], options: Her
   let index = await read();
   const usable = async (found: Found | null) => (found && (await exists(found.path)) ? found : null);
   let found = await Promise.all(wanted.map(async (skill) => usable(lookup(index, skill))));
-  // A skill the run carries no text of, missing or older here: one sync, then the copy again.
-  if (found.some((row, at) => !row && wanted[at]!.body === undefined) && (await (options.sync ?? syncDeviceSkillsNow)().catch(() => false))) {
+  // A skill the run carries no text of, missing or older here: one sync (waited for a few seconds at most), then the copy again.
+  if (found.some((row, at) => !row && wanted[at]!.body === undefined) && (await syncFor(options.sync ?? syncDeviceSkillsNow, options.syncWaitMs ?? SYNC_WAIT_MS))) {
     index = await read();
     found = await Promise.all(wanted.map(async (skill, at) => found[at] ?? usable(lookup(index, skill))));
   }
