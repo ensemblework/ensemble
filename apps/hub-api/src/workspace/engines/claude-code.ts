@@ -35,7 +35,7 @@ import type { JobContext } from "../tools.js";
 import type { OutsideAccess } from "../trust.js";
 import { engineStarted, engineTrust, hookScriptPath, mcpEnv, readOnlyEnv, registerEngineRun, SessionGoneError, unregisterEngineRun } from "./registry.js";
 import { windowTier } from "./observed.js";
-import { ensembleSkillRoots, skillRootsHere } from "./skills.js";
+import { skillRootsHere } from "./skills.js";
 import { addClaudeResult, CLAUDE_SETTINGS_ENV, claudeFromSubAgent, SUB_AGENT, SubAgentLog, withClaudeSubAgentLimits, type ClaudeSpend } from "./sub-agents.js";
 import { EngineTrace } from "./trace.js";
 import { addClaudeDesktopSession, helpHas, sessionTitle } from "./app-sessions.js";
@@ -95,7 +95,7 @@ export function claudeFilesystem(input: {
   /** The agents' skill folders (`engines/skills.ts`): readable in every mode, as the agent reads them itself. */
   skills?: string[];
   /**
-   * Ensemble's own skill folders among them (`ensembleSkillRoots`), which lie in folders `closed` shuts (its data
+   * The skill folders this run was given (`JobContext.skillReads`), which lie in folders `closed` shuts (Ensemble's data
    * folder, its install): opened for reading in every mode, as the narrower path decides in Claude Code's sandbox.
    */
   ensembleSkills?: string[];
@@ -239,7 +239,7 @@ export async function runClaudeCode(
     homeEntries: access === "read-write" ? await readdir(home).catch(() => []) : [],
     toolchain: (process.platform === "darwin" ? TOOLCHAIN_HOME_READS : process.platform === "linux" ? LINUX_TOOLCHAIN_HOME : []).map((name) => join(home, name)),
     skills: skillRootsHere(home),
-    ensembleSkills: ensembleSkillRoots(home),
+    ensembleSkills: ctx.skillReads ?? [],
   });
   // The model, its context window, thinking level and fast mode as Claude Code takes them (shared-types/claude-models.ts).
   const launch = claudeLaunch({ model: options.model, effort: options.effort, context: options.context ?? null, fast: options.fast === true });

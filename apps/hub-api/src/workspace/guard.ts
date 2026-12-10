@@ -17,8 +17,7 @@ import { env } from "../config.js";
 import { compileSeatbeltProfile, SECRET_HOME_PATHS } from "./sandbox/seatbelt.js";
 import { expandWord, globRegex, parseShell, programArgv } from "./shell-parse.js";
 import { capabilities } from "./sandbox/spawn.js";
-import { ensembleDataDenies, inEnsembleSkills, isEnsembleData } from "./data-denies.js";
-import { credentialPathReason } from "../evidence/limits.js";
+import { ensembleDataDenies, isEnsembleData } from "./data-denies.js";
 import { dangerousArgv, dangerousMessage } from "../device-tools/dangerous.js";
 
 export class GuardError extends Error {
@@ -270,8 +269,8 @@ export function outsideRefusal(real: string, write: boolean, home = HOME): strin
   // `/proc/self/../1/environ`, `/proc/net/../root/…`: a `..` the links before it left unresolved (tools.ts `realOutside`).
   if (/^\/(proc|dev)(\/|$)/.test(real) && real.split("/").includes("..")) return "It climbs out of a process's own files with `..`, so which file cannot be told. Name the file itself.";
   // The desktop app's data folder and this runtime's own (the testing CLI's, ENSEMBLE_DATA_HOME's): keys, database, browser profiles.
-  // Only its skill folders are read, as the skills a run is pointed to are there (data-denies.ts `ensembleSkillFolders`).
-  if (isEnsembleData(real, { home }) && (write || !inEnsembleSkills(real, { home }) || credentialPathReason(real))) return "Ensemble's own data is off limits.";
+  // A run reads only the skills it was given there, before this floor (tools.ts `runSkillRead`).
+  if (isEnsembleData(real, { home })) return "Ensemble's own data is off limits.";
   // Ensemble's git helper runs with the person's GitHub token: nothing a run starts may touch it.
   if ([knownWorkspace(), configuredWorkspace()].some((workspace) => within(join(workspace, ".askpass"), real))) return "Ensemble's git sign-in helper is off limits.";
   // Copies of the files attached to tasks, made for the run to read.
@@ -334,11 +333,7 @@ export function globRefusal(pattern: string, write: boolean, home = HOME): strin
     return from(0, 0);
   };
   for (const name of SECRET_PATHS) if (reaches(join(home, name))) return `~/${name} holds keys, sign-ins or browser data.`;
-  // A read that stays in one of Ensemble's skill folders (its words before the first glob are in it) reaches nothing else of its data.
-  const literal = parts.slice(0, Math.max(0, parts.findIndex(glob))).join("/");
-  const inSkills = !write && literal !== "" && !parts.includes("..") && inEnsembleSkills(`${pattern.startsWith("/") ? "/" : ""}${literal}`, { home });
-  if (!inSkills && ensembleDataDenies({ home }).some((folder) => reaches(folder))) return "Ensemble's own data is off limits.";
-  if ([join(knownWorkspace(), ".askpass"), join(configuredWorkspace(), ".askpass")].some((folder) => reaches(folder))) return "Ensemble's own data is off limits.";
+  if ([...ensembleDataDenies({ home }), join(knownWorkspace(), ".askpass"), join(configuredWorkspace(), ".askpass")].some((folder) => reaches(folder))) return "Ensemble's own data is off limits.";
   if (write) {
     for (const name of STARTUP_PATHS) if (reaches(join(home, name))) return `~/${name} runs at sign-in or start-up, so a run does not change it.`;
     for (const name of CONSENT_PATHS) if (reaches(join(home, name))) return `~/${name} holds consent and permissions only the owner grants. Ask your owner to allow it themselves.`;

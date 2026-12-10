@@ -11,7 +11,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { CompletionSchema, parseCompletion, saveCompletion, type Completion } from "./completion.js";
 import { steerPrompt } from "./engine-watch.js";
-import { ownerSkillsHere, recordLabel, skillBlock, skillLines, type NamedSkill, type PointedSkill } from "./run-skills.js";
+import { ownerSkillsHere, recordLabel, skillBlock, skillLines, skillReadsOf, type NamedSkill, type PointedSkill } from "./run-skills.js";
 import { pruneSkillLeftovers } from "./skill-leftovers.js";
 import { buildHandoff, HandoffRecord, renderHandoff, saveHandoff, writeHandoffFile, type HandoffReason } from "./handoff-record.js";
 import { ownWords } from "./mentioned.js";
@@ -77,6 +77,8 @@ export type CodeTurn = {
   handoff: { record: HandoffRecord; reason: HandoffReason; file: string | null } | null;
   /** The skills the turn's Skills block points to, in its order (workspace/run-skills.ts). */
   skills: PointedSkill[];
+  /** The folders its agent may read skills in (`JobContext.skillReads`). */
+  reads: string[];
 };
 
 /** A skill the thread or its role names, as the computer finds it: by its id and text (workspace/run-skills.ts). */
@@ -137,8 +139,9 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
   const roleOnly = (source.roleSkills ?? []).filter((skill) => !source.skills.some((linked) => linked.id === skill.id));
   const fromWeb = jobOrigin(job.context) === "web";
   const named = (await ownerSkillsHere([...source.skills, ...roleOnly].map(namedSkill)).catch(skipped("could not find the thread's skills on this computer"))) ?? [];
-  const skills =
-    (await skillBlock({ named, work: ownWords(job.instructions), space: fromWeb ? (source.space ?? null) : null, fromWeb, ensembleTools: true }).catch(skipped("could not list the skills for the turn"))) ?? named;
+  const space = fromWeb ? (source.space ?? null) : null;
+  const skills = (await skillBlock({ named, work: ownWords(job.instructions), space, fromWeb, ensembleTools: true }).catch(skipped("could not list the skills for the turn"))) ?? named;
+  const reads = (await skillReadsOf(skills, { space, fromWeb }).catch(skipped("could not list the folders the turn's skills are in"))) ?? [];
 
   let handoff: CodeTurn["handoff"] = null;
   if (reason && parent) {
@@ -185,7 +188,7 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
     from: role && teamStepOf(job.context) ? "lead" : teamWakeOf(job.context) ? "team" : "owner",
   });
   // A steer leads with the note that the turn at work was cut off for it, before what changed and the message.
-  return { prompt: steer && resumed ? steerPrompt(built.prompt) : built.prompt, record: { ...built.record, operation }, operation, handoff, skills };
+  return { prompt: steer && resumed ? steerPrompt(built.prompt) : built.prompt, record: { ...built.record, operation }, operation, handoff, skills, reads };
 }
 
 /**

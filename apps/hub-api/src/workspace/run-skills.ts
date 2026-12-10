@@ -12,8 +12,8 @@
  *   computer's own database, an older server's claim with the text) is kept in `<data>/run-skills` by its text's hash.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { SKILLS, type BundledSkill } from "@ensemble/prompts";
 import { cardFor, ensembleCard, findSkill, FIND_LIMIT_MAX, rankSkills, skillFinder, type SkillCard, type SkillFinder } from "@ensemble/skill-library";
@@ -297,6 +297,23 @@ export async function skillBlock(input: SkillBlockInput): Promise<PointedSkill[]
     if (out.length > before) suggested += 1;
   }
   return out.slice(0, BLOCK_SKILLS);
+}
+
+/**
+ * The folders a run may read skills in (`JobContext.skillReads`), as real paths: Ensemble's skills for agents, its own
+ * space in the copy while that space lets agents find its skills (what ensemble_find_skill may give it), and the folder
+ * of each skill it was pointed to. Never another space's skills, nor texts kept for other runs.
+ */
+export async function skillReadsOf(skills: readonly PointedSkill[], run: { space?: string | null; fromWeb: boolean }, root = deviceSkillsRoot()): Promise<string[]> {
+  const ensemble = await ensembleSkillsHere();
+  const copy = await readLocalCopy(root).catch(() => ({ root, index: null, spaces: new Map(), stamp: "" }) as LocalCopy);
+  const space = runSpace(copy, run);
+  const folders = [
+    ...[...ensemble.skills.values()].map((skill) => dirname(skill.path)),
+    ...(space?.findSkills ? [join(copy.root, space.spaceId)] : []),
+    ...skills.map((skill) => dirname(skill.path)),
+  ];
+  return [...new Set(await Promise.all(folders.map((folder) => realpath(folder).catch(() => folder))))];
 }
 
 /** The block's lines: `- name: when to use → path`. */

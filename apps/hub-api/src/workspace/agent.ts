@@ -1062,6 +1062,7 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
           // The whole packet for a new session (with a handoff record when it takes over from another), else what changed.
           codeTurn = await prepareCodeTurn(ctx, { owner: personName(user?.name), rules: engineRules(ctx), resume, head: initialHead || null, timezone: settings.timezone || "UTC", warn: harnessWarn });
           if (codeTurn.operation !== "resume") resume = null;
+          ctx.skillReads = codeTurn.reads;
           enginePromptText = codeTurn.prompt;
           await ctx.event("code_turn", { operation: codeTurn.operation, mode: codeTurn.record.mode, version: codeTurn.record.version, chars: codeTurn.record.chars, handoff: codeTurn.handoff?.record.id ?? null, skills: codeTurn.record.skills.length });
         } else {

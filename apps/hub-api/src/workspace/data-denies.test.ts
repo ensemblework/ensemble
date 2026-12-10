@@ -28,7 +28,7 @@ process.env.ENSEMBLE_SECRET_KEY_FILE = join(data, "secret.key");
 process.env.ENSEMBLE_WORKSPACE_ROOT = workspace;
 process.env.DATABASE_URL ??= "postgresql://localhost/unused";
 
-const { ensembleDataDenies, ensembleSkillFolders, isEnsembleData } = await import("./data-denies.js");
+const { ensembleDataDenies, isEnsembleData } = await import("./data-denies.js");
 const { globRefusal, holdsProtected, outsideRefusal } = await import("./guard.js");
 const { capabilities, prepareSandbox, prepareSpawn, startSandboxed } = await import("./sandbox/spawn.js");
 const { browserDeniedPaths } = await import("../browser/paths.js");
@@ -53,27 +53,15 @@ test("the guard refuses the key, the database and the cookies, and still lets ru
   assert.equal(holdsProtected(scratch), true, "nor a folder that holds it");
 });
 
-test("Ensemble's skill folders in its data folder are read, never written; the rest of the folder stays shut", () => {
+test("the floor shuts Ensemble's skill folders like the rest of its data, even before they exist: a run reads only what it was given (tools.ts runSkillRead)", () => {
   const skill = join(data, "skills", "space-1", "library", "review", "SKILL.md");
-  const given = join(data, "run-skills", "release-notes-0123456789ab", "SKILL.md");
-  for (const path of [skill, given]) {
-    mkdirSync(join(path, ".."), { recursive: true });
-    writeFileSync(path, "---\nname: review\n---\nRead the diff.\n");
+  assert.ok(ensembleDataDenies().includes(join(data, "skills")) && ensembleDataDenies().includes(join(data, "run-skills")), "named before they exist");
+  for (const write of [false, true]) {
+    assert.match(outsideRefusal(skill, write) ?? "", /Ensemble's own data/);
+    assert.match(outsideRefusal(join(data, "run-skills", "notes-0123456789ab", "SKILL.md"), write) ?? "", /Ensemble's own data/);
   }
-  writeFileSync(join(data, "skills", "space-1", "library", "review", ".env"), "TOKEN=x");
-  assert.deepEqual(ensembleSkillFolders().filter((folder) => folder.startsWith(data)).sort(), [join(data, "run-skills"), join(data, "skills")]);
-  assert.equal(outsideRefusal(skill, false), null, "the copy of the owner's skills");
-  assert.equal(outsideRefusal(given, false), null, "a skill text kept for runs");
-  assert.match(outsideRefusal(skill, true) ?? "", /Ensemble's own data/, "never written");
-  assert.match(outsideRefusal(join(data, "run-skills", "x", "SKILL.md"), true) ?? "", /Ensemble's own data/);
-  assert.match(outsideRefusal(join(data, "skills", "space-1", "library", "review", ".env"), false) ?? "", /Ensemble's own data/, "a credential file in a skill stays shut");
-  assert.match(outsideRefusal(join(data, "secret.key"), false) ?? "", /Ensemble's own data/, "and the rest of the data folder");
-  assert.match(outsideRefusal(join(data, "skills", "..", "secret.key"), false) ?? "", /Ensemble's own data/);
-  // A search that stays in a skill folder is a read of it; one that reaches past it is not.
-  assert.equal(globRefusal(join(data, "skills", "*", "library", "*", "SKILL.md"), false), null);
-  assert.match(globRefusal(join(data, "skills", "*", "library", "*", "SKILL.md"), true) ?? "", /Ensemble's own data/);
-  assert.match(globRefusal(join(data, "*", "SKILL.md"), false) ?? "", /Ensemble's own data/);
-  assert.match(globRefusal(`${data}/skills/*/../../secret.key`, false) ?? "", /Ensemble's own data/, "a `..` after the glob leaves the folder");
+  assert.match(globRefusal(join(data, "skills", "*", "library", "*", "SKILL.md"), false) ?? "", /Ensemble's own data/);
+  assert.match(globRefusal(`${data}/skills/*/../../secret.key`, false) ?? "", /Ensemble's own data/);
 });
 
 test("a data folder ENSEMBLE_DATA_HOME puts outside the home folder is refused too", () => {

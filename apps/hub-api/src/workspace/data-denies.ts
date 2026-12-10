@@ -13,8 +13,7 @@
  * entry, all but the workspace, so runs still work there. This module imports nothing from the guard
  * or the sandbox, which both import it.
  *
- * Ensemble's skill folders in it (`ensembleSkillFolders`) are the one part a run reads: the agent opens the
- * skills its packet points to there (docs/04 §9.4). Never written, and never a credential file in them.
+ * A run reads in it only the skill files it was given (`runSkillRead` in tools.ts, before this floor).
  */
 import { readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -22,7 +21,6 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { desktopDataDir } from "@ensemble/shared-types/desktop-discovery";
 import { browserDeniedPaths, ensembleDataHome } from "../browser/paths.js";
-import { stateDirOf } from "../lib/state-dir.js";
 
 /** This checkout, as guard.ts names it (`ENSEMBLE_SOURCE`): a key file kept in it is denied with the code. */
 const SOURCE = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -128,23 +126,3 @@ export function isEnsembleData(real: string, options: Options = {}): boolean {
   return ensembleDataDenies(options).some((path) => inside(path, real));
 }
 
-/**
- * Ensemble's skill folders in its data folder: the computer's copy of the owner's skills (`skills`, docs/26 §3.1)
- * and the skill texts Ensemble keeps for runs that the copy does not hold (`run-skills`, workspace/run-skills.ts).
- * Runs read them as an agent reads its own skill folders (`engines/skills.ts`); the guard never lets one write there.
- */
-export const ENSEMBLE_SKILL_FOLDERS = ["skills", "run-skills"] as const;
-
-/** Those folders, in the data folder this runtime uses and where its state really is (`stateDirOf`), as given and as they really are. */
-export function ensembleSkillFolders(options: Options = {}): string[] {
-  const env = options.env ?? process.env;
-  const home = options.home ?? homedir();
-  const platform = options.platform ?? process.platform;
-  const homes = new Set([resolve(ensembleDataHome(env, platform, home)), resolve(stateDirOf(env))]);
-  return [...new Set([...homes].flatMap((folder) => ENSEMBLE_SKILL_FOLDERS.map((name) => join(folder, name))).flatMap(withReal))];
-}
-
-/** Whether a real path is in one of Ensemble's skill folders (`ensembleSkillFolders`). */
-export function inEnsembleSkills(real: string, options: Options = {}): boolean {
-  return ensembleSkillFolders(options).some((folder) => inside(folder, real));
-}

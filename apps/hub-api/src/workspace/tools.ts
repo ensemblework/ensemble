@@ -37,6 +37,7 @@ import { requireHostAccess, requireVerifiedUser } from "../lib/hosted-access.js"
 import { commandGate, type AccessMode, type GateAction, type OutsideZone, type SandboxStrength } from "./trust.js";
 import { busyWith, copyFor, holdFolder, releaseFolder } from "./folder-claims.js";
 import { evidenceDir } from "../evidence/files.js";
+import { credentialPathReason } from "../evidence/limits.js";
 import { cardUrl, postRunDecisionCard } from "../node/run-decisions.js";
 export interface JobContext {
   prisma: PrismaClient;
@@ -93,6 +94,12 @@ export interface JobContext {
   grants?: string[];
   /** Folders the person let this run read where reading asks (Settings → No access). Never writable. */
   readGrants?: string[];
+  /**
+   * The skill folders this run was given, as real paths (workspace/run-skills.ts `skillReadsOf`): this install's
+   * `share/skills`, the run's own space in the copy of the owner's skills, and the folders of the skills it was pointed
+   * to. Read in every mode, before the floor that shuts the rest of Ensemble's data; never written.
+   */
+  skillReads?: string[];
   strength: SandboxStrength;
   /** Re-reads folder trust after the person answered (an "Always" may have trusted it). */
   refreshTrust?: () => Promise<void>;
@@ -497,10 +504,16 @@ function ownEvidence(ctx: Pick<JobContext, "job">, real: string): boolean {
   }
 }
 
+/** A read of a skill this run was given (`JobContext.skillReads`), never a credential file there. */
+export function runSkillRead(ctx: Pick<JobContext, "skillReads">, real: string): boolean {
+  return Boolean(ctx.skillReads?.some((folder) => within(folder, real))) && !credentialPathReason(real);
+}
+
 /** The hard floor as `outsidePath` holds a path outside the folder to it, asking nobody: why it is refused, else null. */
-export async function outsideFloor(ctx: Pick<JobContext, "job">, real: string, write: boolean): Promise<string | null> {
-  // The run's own evidence folder, in Ensemble's data: its screenshots and recordings, to look at, never to change.
-  if (harmlessPath(real) || (!write && ownEvidence(ctx, real))) return null;
+export async function outsideFloor(ctx: Pick<JobContext, "job" | "skillReads">, real: string, write: boolean): Promise<string | null> {
+  // The run's own evidence folder, in Ensemble's data: its screenshots and recordings, to look at, never to change. And
+  // the skills it was given, some of them in Ensemble's data too.
+  if (harmlessPath(real) || (!write && (ownEvidence(ctx, real) || runSkillRead(ctx, real)))) return null;
   return floorRefusal(real, write);
 }
 
@@ -510,7 +523,7 @@ export async function outsidePath(
   write: boolean,
   options: { command?: string; withdrawn?: AbortSignal } = {},
 ): Promise<{ held: Held | null; asked: boolean }> {
-  if (harmlessPath(real) || (!write && ownEvidence(ctx, real))) return { held: null, asked: false };
+  if (harmlessPath(real) || (!write && (ownEvidence(ctx, real) || runSkillRead(ctx, real)))) return { held: null, asked: false };
   const floor = await outsideFloor(ctx, real, write);
   if (floor) return { held: refusal(floor, "Refused: off limits"), asked: false };
   const hold = (asked = false) => (write ? holdFolder(ctx, real, options).then((verdict) => ({ held: verdict.held, asked: asked || verdict.asked })) : Promise.resolve({ held: null, asked }));
