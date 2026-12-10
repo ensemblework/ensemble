@@ -65,7 +65,11 @@ export const skillTools = [
       else {
         // To Trash, with Undo, as the Skills page does.
         result = await assistantRequest(ctx, "DELETE", `/api/skills/${input.skillId}`);
-        return toolOk(`Moved personal skill “${target?.name ?? "skill"}” to Trash.`, { id: input.skillId, undoEntryId: result.undoEntryId ?? null }, { href: "/skills", invalidate: ["skills"] });
+        return toolOk(`Moved personal skill “${target?.name ?? "skill"}” to Trash.`, { id: input.skillId, restore: "Undo in the app bar, or Trash (/trash), brings it back." }, {
+          href: "/skills",
+          invalidate: ["skills"],
+          ...(result.undoEntryId ? { undoEntryId: String(result.undoEntryId) } : {}),
+        });
       }
       const skill = result.skill;
       const verb = { create: "Created", update: "Updated", restore: "Restored" }[input.action];

@@ -1,4 +1,4 @@
-"""Planner (docs/05 §5) — task + context → a structured plan.
+"""Planner (docs/05 §5): task + context → a structured plan.
 
 The plan is the contract between thinking and doing. Two properties matter more
 than plan quality itself:

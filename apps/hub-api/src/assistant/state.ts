@@ -326,7 +326,7 @@ export async function loadOpenPage(
         ? await prisma.person.findMany({ where: { id: { in: task.people }, userId }, select: { name: true } })
         : [];
       const skills = task.skillIds.length && hasModule(modules, "skills")
-        ? await prisma.skill.findMany({ where: { id: { in: task.skillIds }, userId, ...LEARNED_ONLY }, select: { name: true } })
+        ? await prisma.skill.findMany({ where: { id: { in: task.skillIds }, userId, deletedAt: null, ...LEARNED_ONLY }, select: { name: true } })
         : [];
       const deliverables = await prisma.deliverable.findMany({
         where: { userId, deletedAt: null, OR: [{ id: task.deliverableId ?? "" }, { projectId: task.projectId ?? "" }] },

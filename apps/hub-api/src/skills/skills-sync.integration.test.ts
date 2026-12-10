@@ -641,6 +641,7 @@ test("the Skills page's delete puts a skill in Trash with Undo: the revision mov
   const ctx = { prisma: db, userId: mira.id, app: h.app, requestHeaders: { cookie: mira.cookie } } as never;
   const result = await manage.run(ctx, { action: "delete", skillId: learned.id } as never);
   assert.match(result.summary, /^Moved personal skill “Weekly digest” to Trash\.$/);
+  assert.ok(result.undoEntryId, "the result names its Undo entry, so ensemble_act says it can be undone");
   assert.ok((await db.skill.findUniqueOrThrow({ where: { id: learned.id } })).deletedAt);
   assert.equal(await revision(), before + 3);
 });

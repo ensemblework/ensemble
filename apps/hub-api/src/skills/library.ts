@@ -215,12 +215,16 @@ export async function addLibrarySkills(prisma: Db, who: LibraryActor, items: unk
     try {
       const created = await prisma.$transaction(async (tx) => {
         await lockUserTransaction(tx, who.spaceId);
-        const library = await tx.skill.findMany({ where: { userId: who.spaceId, ...LIBRARY_ONLY, deletedAt: null }, select: { id: true, name: true, source: true } });
+        // Trash too, newest deleted first: a source whose copy is in Trash brings that copy back.
+        const library = await tx.skill.findMany({ where: { userId: who.spaceId, ...LIBRARY_ONLY }, orderBy: { deletedAt: { sort: "desc", nulls: "first" } }, select: { id: true, name: true, source: true, body: true, version: true, deletedAt: true } });
         const known = new Map<string, { id: string; name: string }>();
+        const trashed = new Map<string, (typeof library)[number]>();
         for (const row of library) {
           const source = storedSource(row.source);
           const key = source ? sameSource(source) : null;
-          if (key) known.set(key, { id: row.id, name: row.name });
+          if (!key) continue;
+          if (!row.deletedAt) known.set(key, { id: row.id, name: row.name });
+          else if (!trashed.has(key)) trashed.set(key, row);
         }
         const taken = new Set((await tx.skill.findMany({ where: { userId: who.spaceId }, select: { slug: true } })).map((row) => row.slug));
         const made: Array<{ index: number; skill: Skill }> = [];
@@ -230,6 +234,34 @@ export async function addLibrarySkills(prisma: Db, who: LibraryActor, items: unk
           const existing = key ? known.get(key) : undefined;
           if (existing) {
             same.push({ index, ...existing });
+            continue;
+          }
+          const back = key ? trashed.get(key) : undefined;
+          if (back && key) {
+            // Out of Trash with its id (its roles get it again) and this text, never a second copy beside it.
+            trashed.delete(key);
+            const changed = back.body !== item.body || JSON.stringify(back.source) !== JSON.stringify(item.source);
+            const skill = await tx.skill.update({
+              where: { id: back.id },
+              data: {
+                deletedAt: null,
+                enabled: true,
+                name: read.name,
+                description: read.description,
+                license: read.license,
+                source: item.source as Prisma.InputJsonValue,
+                fetchedAt: now,
+                upstream: Prisma.DbNull,
+                edited: false,
+                ...(changed ? { body: item.body, version: back.version + 1 } : {}),
+              },
+            });
+            if (changed) {
+              await tx.skillVersion.create({ data: { skillId: back.id, version: skill.version, body: item.body, note: `Added from ${sourceLabel(item.source)}`, source: item.source as Prisma.InputJsonValue } });
+              await trimVersions(tx, back.id);
+            }
+            known.set(key, { id: skill.id, name: skill.name });
+            made.push({ index, skill });
             continue;
           }
           const slug = nextSlug(read.slugBase, [...taken].filter((one) => one.startsWith(slugStem(read.slugBase))));

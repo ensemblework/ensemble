@@ -51,7 +51,7 @@ function sources(dir: string): string[] {
 const REPO = new URL("../../../../", import.meta.url);
 
 test("only skillKind works out a skill's kind: no code compares a provenance with library itself", () => {
-  const own = /\bprovenance\s*[!=]==?\s*["']library["']|["']library["']\s*[!=]==?\s*[\w.?]*provenance\b|\bisLearned\b/;
+  const own = /\bprovenance\s*[!=]==?\s*(?:["']library["']|LIBRARY_PROVENANCE)|["']library["']\s*[!=]==?\s*[\w.?]*provenance\b|\bprovenance:\s*["']library["']|\bcase\s+["']library["']\s*:|\bisLearned\b/;
   const found: string[] = [];
   for (const path of ["apps/hub-api/src", "apps/hub-web/app", "apps/hub-web/components", "apps/hub-web/lib", "apps/cli/src", "apps/context-bridge/src", "packages"].flatMap(sources)) {
     readFileSync(new URL(path, REPO), "utf8").split("\n").forEach((line, index) => {

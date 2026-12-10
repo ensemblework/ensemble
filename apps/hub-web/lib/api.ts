@@ -2158,7 +2158,7 @@ export const api = bindClient({
    */
   saveSkillBody: (id: string, body: string, base: Pick<SkillRecord, "body">) => request<{ skill: SkillRecord }>(`/api/skills/${id}`, { method: "PATCH", json: { body }, base: { body: base.body }, surviveNavigation: true }),
   /** To Trash; `undoEntryId` undoes it (`POST /api/undo`), and Trash restores it. */
-  deleteSkill: (id: string) => del<{ undoEntryId: string | null }>(`/api/skills/${id}`),
+  deleteSkill: (id: string) => del<{ undoEntryId?: string | null } | undefined>(`/api/skills/${id}`),
   /** `expectedVersion`: the version on screen; the API refuses (409) when the skill changed since. */
   restoreSkill: (id: string, version: number, expectedVersion?: number) => post<{ skill: SkillRecord }>(`/api/skills/${id}/restore`, { version, ...(expectedVersion ? { expectedVersion } : {}) }),
   /**

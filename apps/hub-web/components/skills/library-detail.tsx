@@ -56,11 +56,13 @@ export const LibraryDetail = memo(function LibraryDetail({ skill, name, unreacha
   const { body, state, type, restore } = useSkillBody(skill);
   const [view, setView] = useSkillView();
   const remove = useTrashSkill(onRemoved, onRestored);
+  const [naming, setNaming] = useState(false);
   const removeFromLibrary = async () => {
+    setNaming(true);
     // The roles that use it: it leaves them too, and the notice says so. Without the list (roles off, offline), no note.
     const roles = await client.fetchQuery({ queryKey: ["roles"], queryFn: api.roles, staleTime: 30_000 }).then((data) => data.roles.filter((role) => role.skillIds.includes(skill.id)).map((role) => role.name), () => []);
     const left = roles.length ? ` ${joinNames(roles)} no longer ${roles.length === 1 ? "uses" : "use"} it.` : "";
-    remove.mutate({ id: skill.id, text: `Removed ${name}.${left}` });
+    remove.mutate({ id: skill.id, text: `Removed ${name}.${left}` }, { onSettled: () => setNaming(false) });
   };
   return (
     <div className="tile min-w-0 rounded-lg bg-panel p-5" data-skill-detail={skill.id}>
@@ -89,7 +91,7 @@ export const LibraryDetail = memo(function LibraryDetail({ skill, name, unreacha
       {skill.source?.kind === "github" ? <SkillFiles source={skill.source} /> : null}
       <VersionHistory skill={skill} restoring={restore.isPending} onRestore={(version) => restore.mutateAsync(version)} />
       <div className="mt-4 border-t border-line pt-3">
-        <button type="button" className="btn-ghost -ml-2 hover:text-danger" disabled={remove.isPending} onClick={() => void removeFromLibrary()}>
+        <button type="button" className="btn-ghost -ml-2 hover:text-danger" disabled={naming || remove.isPending} onClick={() => void removeFromLibrary()}>
           <Trash2 size={13} aria-hidden /> Remove from library
         </button>
       </div>

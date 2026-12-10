@@ -9,7 +9,7 @@ import { abortAll, beginNavigation, resetFetchCancelState } from "@/lib/fetch-ca
 import { ToastProvider } from "../toast.js";
 import { answerSaveChoice, pendingSaveChoice } from "@/lib/save-conflict";
 import { SAVE_DELAY_MS, SkillDetail, SkillList, SkillPane, matchSkills, skillOrigin, stableOrder } from "./learned-skills.js";
-import { SKILL_LIST_KEY, applySkill, skillKey, summaryOf, useSkillList } from "./skill-data.js";
+import { SKILL_LIST_KEY, applySkill, skillKey, summaryOf, useSkillList, useWhileShown } from "./skill-data.js";
 import { skillServer } from "./test-github.js";
 
 (globalThis as { React?: typeof React }).React = React;
@@ -103,6 +103,39 @@ test("delete moves a skill to Trash at once; the notice offers Undo, which bring
     fetch.restore();
     await view.done();
   }
+});
+
+test("a delete answered without an Undo entry still leaves the list, with a notice that offers no Undo", async () => {
+  const fetch = stubFetch((call) => (call.method === "DELETE" ? new Response(null, { status: 204 }) : undefined));
+  const query = { isLoading: false, error: null, refetch: async () => undefined } as never;
+  const deleted: string[] = [];
+  const view = await mount(<SkillList query={query} skills={[row()]} selectedId="s1" search="" onDeleted={(id) => deleted.push(id)} onRestored={() => {}} />);
+  try {
+    await act(async () => (view.host.querySelector('button[aria-label="Delete Partner status update"]') as HTMLButtonElement).click());
+    await wait(20);
+    assert.deepEqual(deleted, ["s1"]);
+    assert.match(document.body.textContent ?? "", /Deleted Partner status update\./);
+    assert.equal([...document.body.querySelectorAll("button")].some((button) => button.textContent === "Undo"), false, "never an Undo of whatever came last");
+    assert.equal(fetch.calls.some((call) => call.path === "/api/undo"), false);
+  } finally {
+    fetch.restore();
+    await view.done();
+  }
+});
+
+test("an Undo pressed after the person left opens nothing", async () => {
+  const opened: string[] = [];
+  let open: (id: string) => void = () => {};
+  function Holder() {
+    open = useWhileShown((id: string) => opened.push(id));
+    return null;
+  }
+  const view = await mount(<Holder />);
+  open("s1");
+  await view.render(null);
+  open("s2");
+  assert.deepEqual(opened, ["s1"]);
+  await view.done();
 });
 
 test("the list says when a search has no match, never that there are no skills; chips are words, not internal values", async () => {

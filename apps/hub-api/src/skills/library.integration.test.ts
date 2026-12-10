@@ -125,6 +125,21 @@ test("the same source twice comes back as already there; a name in use gets a nu
   assert.equal(empty.statusCode, 400);
 });
 
+test("adding a source whose copy is in Trash brings that copy back, with its id and the new text, never a second one", async () => {
+  const user = await h.asUser();
+  const [first] = (await add(user, [{ body: skillMd("triage"), source: github("skills/triage") }])).added;
+  const trashed = await user.inject({ method: "DELETE", url: `/api/skills/${first!.id}` });
+  assert.equal(trashed.statusCode, 200, trashed.body);
+  const newer = skillMd("triage", "Use when a bug needs sorting.");
+  const again = await add(user, [{ body: newer, source: github("skills/triage", { commit: "d".repeat(40) }) }]);
+  assert.deepEqual([again.added.map((row) => row.id), again.already], [[first!.id], []], "the same skill, added again");
+  const back = await h.prisma.skill.findUniqueOrThrow({ where: { id: first!.id } });
+  assert.deepEqual([back.deletedAt, back.slug, back.body, back.version, back.description], [null, first!.slug, newer, 2, "Use when a bug needs sorting."]);
+  assert.equal(await h.prisma.skill.count({ where: { userId: user.id } }), 1, "no triage-2 beside it");
+  const same = await add(user, [{ body: newer, source: github("skills/triage", { commit: "d".repeat(40) }) }]);
+  assert.deepEqual(same.already.map((row) => row.id), [first!.id], "once back, it is already there");
+});
+
 test("update from the source: a new version with its source, a stale screen is refused, learned skills are not updated", async () => {
   const user = await h.asUser();
   const [added] = (await add(user, [{ body: skillMd("writing-plans"), source: github("skills/writing-plans") }])).added;
@@ -268,6 +283,16 @@ test("the Hub assistant uses learned skills only: state, task state, mentions an
   const task = await h.prisma.task.create({ data: { userId: user.id, title: "Ship the page", createdBy: "me", skillIds: [learned.id, library!.id] } });
   const open = await loadOpenPage(h.prisma, user.id, { path: `/tasks/${task.id}` }, "UTC", "2026-12-02", "Wednesday", FULL_MODULE_SET);
   assert.deepEqual(open?.open?.skills, ["Release notes"], "the open task names its learned skills only");
+});
+
+test("the open task never names a linked skill that is in Trash", async () => {
+  const user = await h.asUser();
+  const kept = (await user.inject({ method: "POST", url: "/api/skills", payload: { name: "Release notes" } })).json().skill;
+  const gone = (await user.inject({ method: "POST", url: "/api/skills", payload: { name: "Old checklist" } })).json().skill;
+  assert.equal((await user.inject({ method: "DELETE", url: `/api/skills/${gone.id}` })).statusCode, 200);
+  const task = await h.prisma.task.create({ data: { userId: user.id, title: "Ship the page", createdBy: "me", skillIds: [kept.id, gone.id] } });
+  const open = await loadOpenPage(h.prisma, user.id, { path: `/tasks/${task.id}` }, "UTC", "2026-12-02", "Wednesday", FULL_MODULE_SET);
+  assert.deepEqual(open?.open?.skills, ["Release notes"]);
 });
 
 test("the miner neither reads nor writes a library skill: a draft with its slug becomes a skill of its own", async () => {
