@@ -16,7 +16,10 @@ import { jsonBytes, validateElement } from "./validate.js";
  * Its output is bounded whatever the profile: every element is checked with `validateElement`, a stroke has at
  * most `STROKE_POINTS_MAX` points, a render at most `INK_SPEC_ELEMENTS_MAX` elements (fewer with `room`) and
  * `INK_SPEC_BYTES_MAX` bytes, and a writing space at most `WRITING_SPACE_MAX` column widths (longer writing takes
- * several). An item that would pass any of them is typed text instead.
+ * several). An item that would pass any of them is typed text instead. Its time is bounded too: an item's points are
+ * estimated before it is laid out, and one that would not fit, or would take the render past `INK_SPEC_WORK_MAX`
+ * points in all, is typed without being laid out. Each line of writing reaches as high and as low as its ink, so
+ * ink never runs outside its writing space.
  */
 
 /** Elements one render may make: one element write (`BATCH_MAX_ELEMENTS`). */
@@ -25,6 +28,11 @@ export const INK_SPEC_ELEMENTS_MAX = 1_000;
 export const INK_SPEC_BYTES_MAX = BATCH_MAX_BYTES - 64 * 1024;
 /** Points in one drawn stroke: a long stroke is filled in more sparsely rather than past this. */
 export const STROKE_POINTS_MAX = 2_000;
+/**
+ * Points one render may lay out in all, drawn or not, as estimated before each item: it bounds the render's time
+ * whatever the profile and spec (about half a second on a laptop). Writing that fits one change takes well under it.
+ */
+export const INK_SPEC_WORK_MAX = 250_000;
 /** A writing space's height in column widths, as the page schema keeps it (`SPACE_MIN`, `SPACE_MAX` in page-blocks). */
 export const WRITING_SPACE_MIN = 0.05;
 export const WRITING_SPACE_MAX = 10;
@@ -47,6 +55,11 @@ const WRITE_STEP = 1.5;
 const MARK_STEP = 3;
 /** Bytes an element's z-order key adds once it is given one. */
 const INDEX_BYTES = 24;
+/** Bytes a drawn point adds to an element (a point and its pressure): 17.8 to 19.2 measured on real writing. */
+const POINT_BYTES = 18;
+/** Most a letter grows and leans in layout (its size varies by at most 6.25%, its lean by 0.0875 past the shear). */
+const GROWTH = 1.0625;
+const LEAN = 0.0875;
 const ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
 /** An element id, as `validateElement` takes one. */
 const CHANGE_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
@@ -309,6 +322,43 @@ function wordsOf(text: string, profile: StyleProfile): { lines: Word[][]; stroke
   return { lines, strokes };
 }
 
+/** Each stroke of a glyph as its point count and ink length in em, worked out once per glyph. */
+const strokeStats = new WeakMap<Glyph, Array<[number, number]>>();
+
+function statsOf(glyph: Glyph): Array<[number, number]> {
+  let stats = strokeStats.get(glyph);
+  if (!stats) {
+    stats = glyph.strokes.map((stroke) => [stroke.points.length, strokeLength(stroke.points)] as [number, number]);
+    strokeStats.set(glyph, stats);
+  }
+  return stats;
+}
+
+/**
+ * How many points the words take once laid out at `em` and filled in (`densifyStroke`), without laying them out:
+ * filling in adds a point per `WRITE_STEP` of a stroke's ink, up to `STROKE_POINTS_MAX`. `likely` takes the ink at
+ * its own size (within a few per cent of what is drawn); `most` is a bound, the ink grown by the most a letter's size
+ * and lean vary, and a dot's extra point.
+ */
+function pointsOf(lines: Word[][], em: number, shear: number): { likely: number; most: number } {
+  const likelyPerEm = ((1 + Math.abs(shear)) * em) / WRITE_STEP;
+  const mostPerEm = (GROWTH * (1 + Math.abs(shear) + LEAN) * em) / WRITE_STEP;
+  let likely = 0;
+  let most = 0;
+  for (const words of lines) {
+    for (const word of words) {
+      for (const glyph of word.glyphs) {
+        for (const [count, length] of statsOf(glyph)) {
+          likely += Math.max(count, Math.min(STROKE_POINTS_MAX, count + length * likelyPerEm));
+          most += Math.max(count, Math.min(STROKE_POINTS_MAX, count + Math.ceil(length * mostPerEm))) + 1;
+        }
+      }
+    }
+  }
+  return { likely: Math.ceil(likely), most };
+}
+
+/** A line's strokes, and how high and low it reaches: its nominal ascent and descent, or its ink where that is further. */
 type Line = { top: number; bottom: number; strokes: Stroke[] };
 
 /**
@@ -348,6 +398,10 @@ function layoutWriting(lines: Word[][], size: InkSpecSize, profile: StyleProfile
         const origin = x - (glyph.left ?? 0) * scale * em;
         for (const stroke of glyph.strokes) {
           const points = stroke.points.map(([gx, gy]) => [origin + (gx - gy * lean) * scale * em, baseline + drop + gy * scale * em] as Point);
+          for (const [, py] of points) {
+            if (py < current.top) current.top = py;
+            if (py > current.bottom) current.bottom = py;
+          }
           current.strokes.push(densifyStroke({ points, pressures: stroke.pressures }, WRITE_STEP));
         }
         x += (glyph.advance * scale + pen.letterSpacing) * em;
@@ -358,18 +412,32 @@ function layoutWriting(lines: Word[][], size: InkSpecSize, profile: StyleProfile
   return out;
 }
 
-/** Lines packed into writing spaces of at most `WRITING_SPACE_MAX` column widths, each space's strokes from its top. */
+/**
+ * Lines packed into writing spaces of at most `WRITING_SPACE_MAX` column widths, each space's strokes from its top.
+ * A space reaches from the highest ink of its lines to the lowest (a tall letter on a later line can reach above the
+ * first), with `PAD` around.
+ */
 function spacesOf(lines: Line[], column: number): Array<{ strokes: Stroke[]; height: number }> | null {
   const most = WRITING_SPACE_MAX * column;
   const out: Array<{ strokes: Stroke[]; height: number }> = [];
   let start = 0;
   while (start < lines.length) {
-    const top = lines[start]!.top - PAD;
+    let top = lines[start]!.top;
+    let bottom = lines[start]!.bottom;
     let end = start;
-    while (end + 1 < lines.length && lines[end + 1]!.bottom + PAD - top <= most) end += 1;
-    const height = lines[end]!.bottom + PAD - top;
+    while (end + 1 < lines.length) {
+      const next = lines[end + 1]!;
+      const higher = Math.min(top, next.top);
+      const lower = Math.max(bottom, next.bottom);
+      if (lower - higher + 2 * PAD > most) break;
+      top = higher;
+      bottom = lower;
+      end += 1;
+    }
+    const height = bottom - top + 2 * PAD;
     if (height > most) return null;
-    const strokes = lines.slice(start, end + 1).flatMap((line) => line.strokes.map((stroke) => ({ points: stroke.points.map(([px, py]) => [px, py - top] as Point), pressures: stroke.pressures })));
+    const origin = top - PAD;
+    const strokes = lines.slice(start, end + 1).flatMap((line) => line.strokes.map((stroke) => ({ points: stroke.points.map(([px, py]) => [px, py - origin] as Point), pressures: stroke.pressures })));
     out.push({ strokes, height });
     start = end + 1;
   }
@@ -397,17 +465,55 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
   const most = Math.max(0, Math.min(INK_SPEC_ELEMENTS_MAX, room));
   const out: InkSpecRender = { elements: [], spaces: [], typed: [], edges: [], skipped: [] };
   let bytes = 0;
+  /** Points laid out so far, as estimated before each item (`pointsOf`). */
+  let work = 0;
   const lastSpace = new Map<string, string>();
   const glyphs = Object.values(profile.glyphs);
   // The glyphs already lean the way the person wrote them in the boxes; only the difference to their usual
   // slant (learned from their notes) is added.
   const shear = glyphs.length ? Math.tan(((profile.pen.slant - measureSlant(glyphs)) * Math.PI) / 180) : 0;
 
-  /** The strokes as elements, each checked; null when one fails or they would pass the render's bounds. */
+  const element = (points: readonly Point[], pressures: readonly number[], x: number, y: number, ensemble: EnsembleData, highlighter: boolean, id: string, seed: number, nonce: number) =>
+    newFreedraw({
+      id,
+      x: r2(x),
+      y: r2(y),
+      points,
+      pressures,
+      strokeColor: highlighter ? profile.highlighter.color : profile.pen.color,
+      strokeWidth: highlighter ? profile.highlighter.width : profile.pen.width,
+      opacity: highlighter ? 40 : 100,
+      roughness: 0,
+      seed,
+      versionNonce: nonce,
+      index: null,
+      updated,
+      customData: { ensemble: { ...ensemble } },
+    });
+  /** An element's bytes before its points, with the largest numbers its fields take. */
+  const elementBytes = (ensemble: EnsembleData, highlighter: boolean) =>
+    jsonBytes(element([], [], -1_000_000.01, -1_000_000.01, ensemble, highlighter, "x".repeat(21), 2 ** 31 - 1, 2 ** 31 - 1)) + INDEX_BYTES;
+  /**
+   * Whether an item of `strokes` elements may be laid out: its likely size fits the bytes still free (`build` holds
+   * the exact bound), and its most points keep the render's work under `INK_SPEC_WORK_MAX`. If so, those points count
+   * as work, drawn or not.
+   */
+  const afford = (points: { likely: number; most: number }, strokes: number, ensemble: EnsembleData, highlighter: boolean): boolean => {
+    if (work + points.most > INK_SPEC_WORK_MAX) return false;
+    if (bytes + strokes * elementBytes(ensemble, highlighter) + points.likely * POINT_BYTES > INK_SPEC_BYTES_MAX) return false;
+    work += points.most;
+    return true;
+  };
+
+  /**
+   * The strokes as elements, each checked; null when one fails or they would pass the render's bounds, found as soon
+   * as they pass, without making the rest.
+   */
   const build = (placed: readonly Placed[], ensemble: EnsembleData, highlighter: boolean, pending = 0): FreedrawElement[] | null => {
     const made: FreedrawElement[] = [];
     let size = 0;
     for (const { stroke, x, y } of placed) {
+      if (out.elements.length + pending + made.length >= most) return null;
       // Points relative to the first, as the ink layer stores a stroke; a dot keeps two points apart so it draws.
       const [ox, oy] = stroke.points[0]!;
       const points = stroke.points.map(([px, py]) => [r2(px - ox), r2(py - oy)] as Point);
@@ -416,29 +522,26 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
         points.push([0.01, 0.01]);
         pressures = [pressures[0]!, pressures[0]!];
       } else if (points.every(([px, py]) => px === 0 && py === 0)) points[points.length - 1] = [0.01, 0.01];
-      const element = newFreedraw({
-        id: seededId(rand),
-        x: r2(x),
-        y: r2(y),
-        points,
-        pressures,
-        strokeColor: highlighter ? profile.highlighter.color : profile.pen.color,
-        strokeWidth: highlighter ? profile.highlighter.width : profile.pen.width,
-        opacity: highlighter ? 40 : 100,
-        roughness: 0,
-        seed: Math.floor(rand() * 2 ** 31),
-        versionNonce: Math.floor(rand() * 2 ** 31),
-        index: null,
-        updated,
-        customData: { ensemble: { ...ensemble } },
-      });
-      if (!validateElement(element).ok) return null;
-      size += jsonBytes(element) + INDEX_BYTES;
-      made.push(element);
+      const drawn = element(points, pressures, x, y, ensemble, highlighter, seededId(rand), Math.floor(rand() * 2 ** 31), Math.floor(rand() * 2 ** 31));
+      if (!validateElement(drawn).ok) return null;
+      size += jsonBytes(drawn) + INDEX_BYTES;
+      if (bytes + size > INK_SPEC_BYTES_MAX) return null;
+      made.push(drawn);
     }
-    if (out.elements.length + pending + made.length > most || bytes + size > INK_SPEC_BYTES_MAX) return null;
     bytes += size;
     return made;
+  };
+
+  /** Where writing that is not in a writing space goes: under its diagram block (anchored to it), or at a point. */
+  const freeEnsemble = (at: { node: string } | { x: number; y: number }): { ensemble: EnsembleData; dx: number; dy: number } => {
+    if ("node" in at) {
+      // Under its block, anchored to it, so the note moves and scales with the block.
+      const box = options.layout?.nodes?.(at.node);
+      const w = box && box.w > 0 ? box.w : NODE_SIZE.w;
+      const h = box && box.h > 0 ? box.h : NODE_SIZE.h;
+      return { ensemble: { anchor: { kind: "node", id: at.node, w, h }, by: "agent", change: options.change }, dx: 0, dy: h + 4 };
+    }
+    return { ensemble: { by: "agent", change: options.change }, dx: at.x, dy: at.y };
   };
 
   spec.items.forEach((item, index) => {
@@ -453,10 +556,17 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
         return;
       }
       const highlighter = item.type === "highlight";
-      const { points } = densifyStroke({ points: markPoints(item.type, found.anchor.w, found.anchor.h, rand), pressures: [] }, MARK_STEP);
-      const pressures = highlighter ? points.map(() => 0.5) : taper(points.length, profile, rand);
       const ensemble: EnsembleData = { anchor: found.anchor, by: "agent", change: options.change };
       if (highlighter) ensemble.role = "highlighter";
+      const shape = markPoints(item.type, found.anchor.w, found.anchor.h, rand);
+      if (out.elements.length >= most) return void out.skipped.push({ item: index, reason: "There is no room for more ink here." });
+      // Filling the mark in adds a point per MARK_STEP of it, up to STROKE_POINTS_MAX.
+      const filled = Math.min(STROKE_POINTS_MAX, shape.length + Math.ceil(strokeLength(shape) / MARK_STEP)) + 1;
+      if (!afford({ likely: filled, most: filled }, 1, ensemble, highlighter)) {
+        return void out.skipped.push({ item: index, reason: "Too much ink for one change." });
+      }
+      const { points } = densifyStroke({ points: shape, pressures: [] }, MARK_STEP);
+      const pressures = highlighter ? points.map(() => 0.5) : taper(points.length, profile, rand);
       const made = build([{ stroke: { points, pressures }, x: points[0]![0], y: points[0]![1] }], ensemble, highlighter);
       if (!made) out.skipped.push({ item: index, reason: out.elements.length >= most ? "There is no room for more ink here." : "The mark could not be drawn." });
       else out.elements.push(...made);
@@ -467,9 +577,12 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
     if (!glyphs.length) return typed("No handwriting has been taught yet.");
     const words = wordsOf(item.text, profile);
     if ("missing" in words) return typed(`No handwriting for ${JSON.stringify(words.missing)} yet.`);
-    // Counted before any layout: writing that cannot fit is never drawn.
+    // Counted and estimated before any layout: writing that cannot fit is never laid out.
     if (out.elements.length + words.strokes > most) return typed(out.elements.length >= most || most < INK_SPEC_ELEMENTS_MAX ? "There is no room for that much ink here." : "Too long to handwrite in one change.");
     const at = item.at;
+    const free = "after" in at ? null : freeEnsemble(at);
+    const estimated: EnsembleData = free?.ensemble ?? { anchor: { kind: "block", id: "x".repeat(21) }, w: column, by: "agent", change: options.change };
+    if (!afford(pointsOf(words.lines, profile.pen.size * SIZE_SCALE[size], shear), words.strokes, estimated, false)) return typed("Too long to handwrite in one change.");
     if ("after" in at) {
       const spaces = spacesOf(layoutWriting(words.lines, size, profile, column, shear, rand), column);
       if (!spaces) return typed("Too large to handwrite here.");
@@ -498,22 +611,9 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
       return;
     }
     const lines = layoutWriting(words.lines, size, profile, FREE_COLUMN, shear, rand);
-    let ensemble: EnsembleData;
-    let dx: number;
-    let dy: number;
-    if ("node" in at) {
-      // Under its block, anchored to it, so the note moves and scales with the block.
-      const box = options.layout?.nodes?.(at.node);
-      const w = box && box.w > 0 ? box.w : NODE_SIZE.w;
-      const h = box && box.h > 0 ? box.h : NODE_SIZE.h;
-      ensemble = { anchor: { kind: "node", id: at.node, w, h }, by: "agent", change: options.change };
-      dx = 0;
-      dy = h + 4;
-    } else {
-      ensemble = { by: "agent", change: options.change };
-      dx = at.x;
-      dy = at.y;
-    }
+    const { ensemble, dx } = free!;
+    // The writing hangs below its point (or its block): ink reaching above the first line moves it all down.
+    const dy = free!.dy + Math.max(0, PAD - Math.min(...lines.map((line) => line.top)));
     const made = build(
       lines.flatMap((line) => line.strokes.map((stroke) => ({ stroke, x: stroke.points[0]![0] + dx, y: stroke.points[0]![1] + dy }))),
       ensemble,
