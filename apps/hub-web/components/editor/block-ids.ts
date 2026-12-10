@@ -2,7 +2,7 @@ import { Extension } from "@tiptap/core";
 import { Fragment, Slice, type Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
-import { BLOCK_ID_ATTR, SPACE_ATTR, blockAttrChanges, isBlockId, spaceHeight } from "@ensemble/shared-types/page-blocks";
+import { BLOCK_ID_ATTR, SPACE_ATTR, blockAttrChanges, isBlockId, spaceHeight, type BlockAttrChange } from "@ensemble/shared-types/page-blocks";
 
 /**
  * Block ids and writing spaces (docs/stylus-drawing-build.md, D2). Every block that can sit at the
@@ -31,6 +31,13 @@ export const BLOCK_TYPES = [
 ] as const;
 
 export const BLOCK_IDS_KEY = new PluginKey("blockIds");
+export const BLOCK_RENAMES_KEY = new PluginKey("blockRenames");
+
+/** Naming a block that had no id (with the space its split leaves behind), apart from every other fix. */
+function sorted(changes: readonly BlockAttrChange[], doc: PMNode): { namings: BlockAttrChange[]; renames: BlockAttrChange[] } {
+  const named = new Set(changes.filter((change) => change.attr === BLOCK_ID_ATTR && !isBlockId(doc.nodeAt(change.pos)?.attrs[BLOCK_ID_ATTR])).map((change) => change.pos));
+  return { namings: changes.filter((change) => named.has(change.pos)), renames: changes.filter((change) => !named.has(change.pos)) };
+}
 
 /** The drop being handled in each editor, for `transformPasted`, which ProseMirror calls without the event. */
 const drops = new WeakMap<EditorView, DragEvent>();
@@ -114,16 +121,16 @@ export const BlockIds = Extension.create({
         key: BLOCK_IDS_KEY,
         // Only after a change typed here: steps from the server already follow the server's rules, and two
         // editors naming the same block differently would never agree. Only the top-level blocks the change
-        // touched are named (copies anywhere are renamed): the server names the rest of a page saved before
-        // ids, in one pass, so the first keystroke on a long page stays cheap. Out of the undo history, so
-        // Undo never strips ids the plugin would then give out again.
+        // touched are named: the server names the rest of a page saved before ids, in one pass, so the first
+        // keystroke on a long page stays cheap. Naming stays out of the undo history, so Undo never strips an
+        // id the plugin would then give out anew. Renames are the next plugin's (`BLOCK_RENAMES_KEY`).
         appendTransaction(transactions, _old, state) {
           if (!transactions.some(typedHere)) return null;
           const touched = touchedBlocks(transactions, state.doc);
-          const changes = blockAttrChanges(state.doc, { name: (index) => touched.has(index) });
-          if (!changes.length) return null;
+          const { namings } = sorted(blockAttrChanges(state.doc, { name: (index) => touched.has(index) }), state.doc);
+          if (!namings.length) return null;
           const tr = state.tr;
-          for (const change of changes) tr.setNodeAttribute(change.pos, change.attr, change.value);
+          for (const change of namings) tr.setNodeAttribute(change.pos, change.attr, change.value);
           return tr.setMeta("addToHistory", false);
         },
         props: {
@@ -165,6 +172,19 @@ export const BlockIds = Extension.create({
             const content = strip(slice.content);
             return content === slice.content ? slice : new Slice(content, slice.openStart, slice.openEnd);
           },
+        },
+      }),
+      new Plugin({
+        key: BLOCK_RENAMES_KEY,
+        // A copy's new id (a paste, the empty half of a split) and a space taken off are part of the change
+        // they follow: Undo takes them back with it, so the joined line keeps its id and a space its room.
+        appendTransaction(transactions, _old, state) {
+          if (!transactions.some(typedHere)) return null;
+          const { renames } = sorted(blockAttrChanges(state.doc, { name: () => false }), state.doc);
+          if (!renames.length) return null;
+          const tr = state.tr;
+          for (const change of renames) tr.setNodeAttribute(change.pos, change.attr, change.value);
+          return tr;
         },
       }),
     ];

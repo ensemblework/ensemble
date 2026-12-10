@@ -136,6 +136,50 @@ test("a pasted copy of a block on the page gets its own id; the original keeps i
   }
 });
 
+test("Enter at the start of a line, then Undo: the line keeps its id, and a space its room", () => {
+  for (const attrs of [{ blockId: "words" }, { blockId: "words", space: 0.5 }]) {
+    const editor = make(p("Before", { blockId: "before" }), p("Hand notes", attrs), p("After", { blockId: "after" }));
+    try {
+      const start = editor.state.doc.child(0).nodeSize + 1;
+      editor.commands.setTextSelection(start);
+      press(editor, "Enter");
+      assert.deepEqual(texts(editor), ["Before", "", "Hand notes", "After"]);
+      assert.equal(ids(editor)[2], "words", "the words keep their id");
+      const fresh = ids(editor)[1];
+      assert.ok(fresh && fresh !== "words");
+      assert.ok(editor.commands.undo());
+      assert.deepEqual(texts(editor), ["Before", "Hand notes", "After"]);
+      assert.deepEqual(editor.getJSON().content!.map((node) => [node.attrs?.blockId, node.attrs?.space ?? null]), [["before", null], ["words", attrs.space ?? null], ["after", null]]);
+      assert.ok(editor.commands.redo());
+      assert.deepEqual(ids(editor), ["before", fresh, "words", "after"], "Redo brings back the same ids");
+      assert.ok(editor.commands.undo());
+      assert.deepEqual(ids(editor), ["before", "words", "after"]);
+    } finally {
+      editor.destroy();
+    }
+  }
+});
+
+test("Enter in the middle of a line, then Undo: the joined line keeps its id; naming in the same change stays", () => {
+  const editor = make(p("Hello world", { blockId: "hello" }), p("Unnamed"));
+  try {
+    // One change splits a named line and types into an unnamed one: the rename goes with the change, the
+    // naming stays when Undo takes the change back.
+    const tr = editor.state.tr.split(7);
+    tr.insertText("!", tr.doc.content.size - 1);
+    editor.view.dispatch(tr);
+    assert.deepEqual(texts(editor), ["Hello ", "world", "Unnamed!"]);
+    const named = ids(editor)[2];
+    assert.ok(named && new Set(ids(editor)).size === 3);
+    assert.ok(editor.commands.undo());
+    assert.deepEqual(texts(editor), ["Hello world", "Unnamed"]);
+    assert.deepEqual(ids(editor), ["hello", named]);
+    assert.ok(!editor.can().undo(), "nothing else to undo");
+  } finally {
+    editor.destroy();
+  }
+});
+
 test("a writing space split in the middle stays one space: the second half is an ordinary line", () => {
   const editor = make(p("Hand notes", { blockId: "room", space: 0.5 }));
   try {
