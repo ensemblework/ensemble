@@ -182,11 +182,16 @@ async function syncFor(sync: () => Promise<boolean>, ms: number): Promise<boolea
 
 type Found = { space: LocalSpace; skill: LocalSkill; path: string };
 
-/** The copy's skills by id and by the hash of their text, each with the path of its SKILL.md. */
+/**
+ * The copy's skills by id and by the hash of their text, each with the path of its SKILL.md: only the spaces this
+ * computer's own credential synced (the device's), never those an editor's key of another account keeps in the same copy.
+ */
 function indexOf(copy: LocalCopy): { byId: Map<string, Found>; bySha: Map<string, Found> } {
   const byId = new Map<string, Found>();
   const bySha = new Map<string, Found>();
+  const own = new Set(credentialIn(copy, "device")?.spaces ?? []);
   for (const space of copy.spaces.values()) {
+    if (!own.has(space.spaceId)) continue;
     for (const skill of space.skills) {
       const found = { space, skill, path: join(skillFolderPath(copy, space, skill), "SKILL.md") };
       if (!byId.has(skill.id)) byId.set(skill.id, found);
