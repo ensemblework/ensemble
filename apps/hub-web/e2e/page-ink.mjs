@@ -411,8 +411,11 @@ try {
     const block = blocks[i % blocks.length];
     const textual = i % 5 === 0;
     const start = block.text.indexOf("beans");
-    const anchor = textual ? { kind: "text", block: block.id, quote: "beans", prefix: block.text.slice(Math.max(0, start - 20), start), suffix: block.text.slice(start + 5, start + 25), start, end: start + 5 } : { kind: "block", id: block.id };
     const template = textual ? textStroke : blockStroke;
+    // The template's own anchor fields (a mark's lines, w and h when drawn) with this block's words.
+    const anchor = textual
+      ? { ...template.customData.ensemble.anchor, block: block.id, quote: "beans", prefix: block.text.slice(Math.max(0, start - 20), start), suffix: block.text.slice(start + 5, start + 25), start, end: start + 5 }
+      : { ...template.customData.ensemble.anchor, id: block.id };
     return { ...template, id: `many-${i}`, version: 1, versionNonce: i + 1, index: null, seed: i + 1, x: template.x + (i % 7) * 30, customData: { ...template.customData, ensemble: { ...template.customData.ensemble, anchor } } };
   });
   for (let i = 0; i < MANY; i += 500) {
