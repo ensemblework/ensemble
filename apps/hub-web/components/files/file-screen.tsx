@@ -2,25 +2,25 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource react */
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Download, ExternalLink, FilePlus2, Info, Maximize2, MoreHorizontal, Paperclip, Presentation, Trash2, Upload, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { fileFormat, type FileRecord } from "@ensemble/shared-types";
-import { hasModule } from "@ensemble/shared-types/modules";
 import type { InkMode } from "@/components/ink";
 import { useSpaceAccess } from "@/lib/access";
-import { api, ApiError } from "@/lib/api";
+import { ApiError } from "@/lib/api";
 import { FILE_QUERY, filesApi, formatBytes } from "@/lib/api-files";
 import { pageWay, viewerFor, type ViewerKind } from "@/lib/files/formats";
 import { relative } from "@/lib/format";
 import { useFullscreen } from "@/lib/fullscreen";
 import { useLeaveHeld } from "@/lib/leave-guard";
+import { useModuleOn } from "@/lib/use-module";
 import { BrandLogo, brandName } from "../connectors/brand-logo";
 import { useToast } from "../toast";
 import { Dialog, InfoTip, MenuItem, Popover, Spinner, cx } from "../ui";
-import { AnnotateButton, FileAnnotation, FileInkNotice, annotatable } from "./annotate";
+import { AnnotateButton, FileAnnotation, annotatable, type InkReadiness } from "./annotate";
 import { AttachToPage } from "./attach-to-page";
 import { FileIcon } from "./file-icon";
 import { FilePreview } from "./file-preview";
@@ -65,9 +65,10 @@ export function FileScreen({ id }: { id: string }) {
   );
   const file = record.data?.file;
   const pages = record.data?.pages ?? [];
-  const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000 });
+  const drawingsOn = useModuleOn("drawings");
   // A pen draws on a PDF, a picture or a deck at once; Annotate lets a mouse or a finger draw too.
   const [inkMode, setInkMode] = useState<InkMode>("pen");
+  const [inkReadiness, setInkReadiness] = useState<InkReadiness>("unknown");
 
   if (record.error) {
     const missing = record.error instanceof ApiError && (record.error.status === 404 || record.error.status === 410);
@@ -95,8 +96,10 @@ export function FileScreen({ id }: { id: string }) {
   const viewer = viewerFor(format);
   const show = viewer === "pptx" ? "present" : FULL_SCREEN.has(viewer) ? "full" : null;
   const full = show === "full" && screen.active;
-  // Marks on the file's pages: anyone who can read it sees them, anyone who can edit it draws.
-  const annotation = annotatable(format) && hasModule(shell.data?.modules, "drawings");
+  // Marks on the file's pages: anyone who can read it sees them, anyone who can edit it draws. Annotate hides
+  // where the viewer cannot take ink (a PDF past INK_PAGES_MAX, a preview that failed).
+  const inkable = annotatable(format);
+  const annotation = inkable && drawingsOn;
   const mode: InkMode = canEdit ? inkMode : "off";
 
   const convert = async (again = false) => {
@@ -199,7 +202,7 @@ export function FileScreen({ id }: { id: string }) {
               <span className="max-lg:hidden">{keepsFormatting ? "Convert to a page" : "Make a page"}</span>
             </button>
           ) : null}
-          {annotation && canEdit ? <AnnotateButton active={mode === "draw"} onToggle={() => setInkMode(mode === "draw" ? "pen" : "draw")} /> : null}
+          {annotation && canEdit && inkReadiness !== "none" ? <AnnotateButton active={mode === "draw"} onToggle={() => setInkMode(mode === "draw" ? "pen" : "draw")} /> : null}
           {show === "present" ? (
             <button
               type="button"
@@ -275,7 +278,7 @@ export function FileScreen({ id }: { id: string }) {
         role={full ? "dialog" : undefined}
         aria-modal={full || undefined}
         aria-label={full ? file.filename : undefined}
-        className={cx("relative min-h-[420px] flex-1", full && "fixed inset-0 z-[60] flex min-h-0 flex-col overscroll-contain bg-bg outline-none")}
+        className={cx("min-h-[420px] flex-1", full ? "fixed inset-0 z-[60] flex min-h-0 flex-col overscroll-contain bg-bg outline-none" : "relative")}
         data-file-full-screen={full ? "true" : undefined}
         data-window-layer={full ? "" : undefined}
       >
@@ -293,10 +296,10 @@ export function FileScreen({ id }: { id: string }) {
         ) : null}
         <PresentContext.Provider value={show === "present" ? present : null}>
           <ToolbarSlot.Provider value={full ? null : toolbarSlot}>
-            {annotation ? (
-              <FileAnnotation fileId={file.id} mode={mode} onModeChange={setInkMode}>
-                <FilePreview fileId={file.id} className={full ? "min-h-0 flex-1" : undefined} />
-                <FileInkNotice />
+            {inkable ? (
+              // One tree for files that can take ink, drawing on or off, so the preview never mounts twice.
+              <FileAnnotation fileId={file.id} enabled={annotation} mode={mode} onModeChange={setInkMode} onReadiness={setInkReadiness} className={full ? "min-h-0 flex-1" : "h-full"}>
+                <FilePreview fileId={file.id} className="min-h-0 flex-1" />
               </FileAnnotation>
             ) : (
               <FilePreview fileId={file.id} className={full ? "min-h-0 flex-1" : undefined} />

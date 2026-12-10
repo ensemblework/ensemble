@@ -5,7 +5,7 @@
 import { Minus, Plus, Scan } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { stepZoom } from "@/lib/files/zoom";
-import { FileInkDock, FileInkSurface, FilePageInk, useFileInk } from "../annotate";
+import { FileInkDock, FileInkSurface, FilePageInk, useFileInk, useInkRowSpace } from "../annotate";
 import { useBlobUrl } from "../use-file";
 import { Toolbar, ViewerNote, type ViewerProps } from "./shared";
 import "./image-viewer.css";
@@ -20,12 +20,13 @@ export default function ImageViewer({ file, format, bytes, compact }: ViewerProp
   const picture = useRef<HTMLImageElement>(null);
   const shown = useShownScale(picture, natural?.width ?? 0);
   // Annotation: one page, in the picture's own pixels.
-  const setInkSizes = useFileInk()?.setSizes;
+  const setInkPages = useFileInk()?.setPages;
   useEffect(() => {
-    if (!setInkSizes || !natural || compact) return;
-    setInkSizes([natural]);
-    return () => setInkSizes(null);
-  }, [setInkSizes, natural, compact]);
+    if (!setInkPages || compact) return;
+    if (failed) setInkPages(false);
+    else if (natural) setInkPages(() => Promise.resolve([natural]));
+    return () => setInkPages(null);
+  }, [setInkPages, natural, failed, compact]);
   if (failed) {
     return (
       <ViewerNote title="This picture could not be shown" file={file} bytes={bytes} compact={compact}>
@@ -89,7 +90,14 @@ function PictureInk({ picture, natural, zoom }: { picture: React.RefObject<HTMLI
   useEffect(() => {
     const element = picture.current;
     if (!element) return;
-    const measure = () => setBox({ left: element.offsetLeft, top: element.offsetTop, width: element.offsetWidth, height: element.offsetHeight });
+    // The picture's box as drawn, to the fraction of a pixel, in its positioned parent's scrolled coordinates.
+    const measure = () => {
+      const parent = (element.offsetParent ?? element.parentElement) as HTMLElement | null;
+      if (!parent) return;
+      const own = element.getBoundingClientRect();
+      const base = parent.getBoundingClientRect();
+      setBox({ left: own.left - base.left - parent.clientLeft + parent.scrollLeft, top: own.top - base.top - parent.clientTop + parent.scrollTop, width: own.width, height: own.height });
+    };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
@@ -165,13 +173,15 @@ function Stage({ url, look, fit, compact, ink, children }: { url: string | null;
   const ambient = Boolean(url && look && !look.clear);
   const frame = fit ? "image-stage-frame" : "image-stage-frame image-stage-scroll";
   const annotated = Boolean(useFileInk()) && ink;
+  // The tool row floats over the stage's top while it shows: the picture is laid out below it.
+  const rowSpace = useInkRowSpace();
   return (
     <div
       className="image-stage"
       data-ambient={ambient ? "true" : "false"}
       data-compact={compact ? "true" : undefined}
       data-tone={look ? (look.dark ? "dark" : "light") : undefined}
-      style={look ? ({ "--image-tone": look.tone } as CSSProperties) : undefined}
+      style={{ ...(look ? { "--image-tone": look.tone } : {}), ...(annotated && rowSpace ? { "--ink-row-space": `${rowSpace}px` } : {}) } as CSSProperties}
     >
       {ambient ? <img src={url!} alt="" aria-hidden draggable={false} className="image-stage-glow" /> : null}
       {annotated ? (

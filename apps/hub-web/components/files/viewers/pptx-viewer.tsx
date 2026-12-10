@@ -6,7 +6,7 @@ import { BarChart3, ChevronLeft, ChevronRight, EyeOff } from "lucide-react";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parsePptx, type PptxDeck, type PptxFill, type PptxParagraph, type PptxShape, type PptxSlide, type PptxText } from "@/lib/files/pptx";
 import { Spinner, cx } from "../../ui";
-import { FileInkDock, FileInkSurface, FilePageInk, useFileInk } from "../annotate";
+import { FileInkDock, FileInkSurface, FilePageInk, useFileInk, useInkRowSpace } from "../annotate";
 import { Presenter } from "./present";
 import { PresentContext, Toolbar, ViewerNote, type ViewerProps } from "./shared";
 
@@ -260,21 +260,29 @@ export default function PptxViewer({ file, bytes, compact }: ViewerProps) {
   useEffect(() => {
     strip.current?.querySelector<HTMLElement>(`[data-thumb="${index}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [index]);
+  // The ink tool row floats over the stage's top while it shows: the slide is laid out below it.
+  const rowSpace = useInkRowSpace();
   const slideWidth = useMemo(() => {
     if (!deck || !size.width) return 0;
     const pad = compact ? 0 : narrow ? 24 : 32;
     // Narrow, the stage is as tall as the slide, so only the viewer's own height limits a tall slide.
-    const height = narrow ? bodySize.height * 0.7 : size.height;
+    const height = (narrow ? bodySize.height * 0.7 : size.height) - rowSpace;
     return Math.max(80, Math.min(size.width - pad, ((height - pad) * deck.width) / deck.height));
-  }, [deck, size, compact, narrow, bodySize.height]);
+  }, [deck, size, compact, narrow, bodySize.height, rowSpace]);
 
   // Annotation: one page per slide, in the deck's own units (every slide is the same size).
-  const setInkSizes = useFileInk()?.setSizes;
+  const setInkPages = useFileInk()?.setPages;
   useEffect(() => {
-    if (!setInkSizes || !deck || compact) return;
-    setInkSizes(deck.slides.map(() => ({ width: deck.width, height: deck.height })));
-    return () => setInkSizes(null);
-  }, [setInkSizes, deck, compact]);
+    if (!setInkPages || compact) return;
+    if (error) setInkPages(false);
+    else if (deck) setInkPages(() => Promise.resolve(deck.slides.map(() => ({ width: deck.width, height: deck.height }))));
+    return () => setInkPages(null);
+  }, [setInkPages, deck, error, compact]);
+  // The slide's ink, kept as one element while the slide and its size stay, so SlideView's memo holds.
+  const slideInk = useMemo(
+    () => (deck && count ? <FilePageInk key={index} page={Math.min(index, count - 1)} size={{ width: deck.width, height: deck.height }} /> : null),
+    [deck, count, index],
+  );
 
   const context = useContext(PresentContext);
   const present = compact ? null : context;
@@ -323,7 +331,7 @@ export default function PptxViewer({ file, bytes, compact }: ViewerProps) {
     <div
       ref={stage}
       {...swipeHandlers}
-      style={{ touchAction: "pan-y pinch-zoom" }}
+      style={{ touchAction: "pan-y pinch-zoom", ...(rowSpace ? { paddingTop: (narrow ? 12 : 16) + rowSpace } : {}) }}
       className={cx("relative flex min-h-0 min-w-0 justify-center overflow-hidden bg-raised", narrow ? "flex-none items-start p-3" : "flex-1 items-center", compact ? null : narrow ? null : "p-4")}
     >
       {compact ? null : <FileInkDock />}
@@ -333,7 +341,7 @@ export default function PptxViewer({ file, bytes, compact }: ViewerProps) {
         ) : (
           <FileInkSurface>
             <SlideView deck={deck} slide={slide} urls={urls} width={slideWidth}>
-              <FilePageInk key={index} page={Math.min(index, count - 1)} size={{ width: deck.width, height: deck.height }} />
+              {slideInk}
             </SlideView>
           </FileInkSurface>
         )

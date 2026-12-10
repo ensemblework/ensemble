@@ -177,13 +177,40 @@ test("Annotate is on the bar of a picture, a PDF and a deck when drawing is on i
   ] as const) {
     const view = await mount("a1", { file: record("a1", name, { kind, mediaType }), bytes: PNG }, { shell: SHELL_DRAWING });
     try {
+      if (kind !== "image") {
+        // These bytes are a PNG: the PDF and the deck do not open, and Annotate goes, as on any failed preview.
+        await waitFor(() => Boolean(document.querySelector("[data-file-screen]")) && /stopped working|could not|couldn't|can read/i.test(text()), `${name}'s failed preview`);
+        await waitFor(() => !find(/^Annotate$/), `Annotate gone from ${name}'s failed preview`);
+        continue;
+      }
       await waitFor(() => Boolean(find(/^Annotate$/)), `Annotate on ${name}`);
       const button = document.querySelector("[data-annotate]")!;
       assert.equal(button.getAttribute("aria-pressed"), "false");
       await click(button);
       assert.equal(button.getAttribute("aria-pressed"), "true", "Annotate lets a mouse draw until it is pressed again");
+      await fire(button, new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      assert.equal(button.getAttribute("aria-pressed"), "false", "Esc on the button turns it off");
       assert.ok(!view.calls.some((call) => call.method !== "GET"), "turning it on writes nothing");
       assert.ok(!view.calls.some((call) => call.path.startsWith("/api/documents") && call.method !== "GET"), "no file is made or changed");
+    } finally {
+      await view.done();
+    }
+  }
+});
+
+test("Full screen lifts the preview out of the page: the container is fixed, never relative and fixed at once", async () => {
+  for (const shell of [undefined, SHELL_DRAWING]) {
+    const view = await mount("f1", { file: record("f1", "Site plan.png", { kind: "image", mediaType: "image/png" }), bytes: PNG }, { shell });
+    try {
+      await waitFor(() => Boolean(find(/^Full screen$/)), "Full screen");
+      const container = () => document.querySelector<HTMLElement>("[data-file-screen] [data-window-layer], [data-file-screen] .min-h-\\[420px\\]")!;
+      const classes = () => container().className.split(/\s+/);
+      assert.ok(classes().includes("relative") && !classes().includes("fixed"), `in the page: ${container().className}`);
+      await click(find(/^Full screen$/)!);
+      await waitFor(() => document.querySelector("[data-file-full-screen]") !== null, "full screen");
+      const full = document.querySelector<HTMLElement>("[data-file-full-screen]")!.className.split(/\s+/);
+      assert.ok(full.includes("fixed") && full.includes("inset-0"), "fixed over the window");
+      assert.ok(!full.includes("relative"), "relative would win over fixed and keep it in the page");
     } finally {
       await view.done();
     }

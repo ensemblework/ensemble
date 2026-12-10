@@ -7,7 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { loadPdfjs } from "@/lib/files/pdfjs";
 import { Spinner } from "../../ui";
-import { FileInkSurface, FilePageInk, useFileInk } from "../annotate";
+import { FileInkDock, FileInkSurface, FilePageInk, INK_PAGES_MAX, useFileInk, useInkRowSpace, useKeptPage } from "../annotate";
 import { Toolbar, ViewerNote, type ViewerProps } from "./shared";
 
 type Size = { width: number; height: number };
@@ -65,8 +65,6 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
   return [ref, width];
 }
 
-/** Pages a PDF's ink can be stored for (the drawing routes' FILE_PAGES_MAX); a longer PDF shows no ink. */
-const INK_PAGES_MAX = 2_000;
 
 /** Every page's size in points, read once from the document (pdf.js reads each page's box, not its content). */
 async function pageSizes(doc: PDFDocumentProxy): Promise<Size[]> {
@@ -87,6 +85,9 @@ function PdfPage({ doc, number, scale, size, root, onSize }: { doc: PDFDocumentP
   const canvas = useRef<HTMLCanvasElement>(null);
   const [near, setNear] = useState(false);
   const [drawn, setDrawn] = useState(false);
+  // The page's own size, read when it first comes near: its ink frame waits for it, so ink is never laid on a guess.
+  const [own, setOwn] = useState<Size | null>(null);
+  const kept = useKeptPage(number - 1);
   useEffect(() => {
     const node = holder.current;
     if (!node) return;
@@ -112,6 +113,7 @@ function PdfPage({ doc, number, scale, size, root, onSize }: { doc: PDFDocumentP
         if (!live) return;
         const base = page.getViewport({ scale: 1 });
         if (Math.abs(base.width - size.width) > 0.5 || Math.abs(base.height - size.height) > 0.5) onSize?.(number, { width: base.width, height: base.height });
+        setOwn((was) => (was && was.width === base.width && was.height === base.height ? was : { width: base.width, height: base.height }));
         let density = Math.min(2, window.devicePixelRatio || 1);
         const cssScale = scale;
         while (base.width * base.height * (cssScale * density) ** 2 > MAX_PIXELS && density > 0.5) density /= 1.5;
@@ -138,7 +140,7 @@ function PdfPage({ doc, number, scale, size, root, onSize }: { doc: PDFDocumentP
           <Spinner size={14} />
         </span>
       ) : null}
-      {near ? <FilePageInk page={number - 1} size={size} /> : null}
+      {(near || kept) && own ? <FilePageInk page={number - 1} size={own} /> : null}
     </div>
   );
 }
@@ -211,25 +213,21 @@ export default function PdfViewer({ file, bytes, compact }: ViewerProps) {
   const [current, setCurrent] = useState(1);
   const [draft, setDraft] = useState<string | null>(null);
   const onSize = useCallback((number: number, size: Size) => setSizes((all) => (all[number] ? all : { ...all, [number]: size })), []);
-  const ink = useFileInk();
-  const setInkSizes = ink?.setSizes;
+  const setInkPages = useFileInk()?.setPages;
+  const rowSpace = useInkRowSpace();
   const inkDoc = state && "doc" in state ? state.doc : null;
-  // Annotation: every page's size, for the file's drawing (made on the first stroke) and for the layout.
+  const failed = Boolean(state && "error" in state);
+  // Annotation: every page's size is read only when the first stroke makes the file's drawing (pageSizes walks
+  // every page); a PDF past INK_PAGES_MAX, or one that did not open, takes no ink.
   useEffect(() => {
-    if (!setInkSizes || !inkDoc || compact || inkDoc.numPages > INK_PAGES_MAX) return;
-    let live = true;
-    void pageSizes(inkDoc)
-      .then((all) => {
-        if (!live) return;
-        setSizes(Object.fromEntries(all.map((size, index) => [index + 1, size])));
-        setInkSizes(all);
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-      setInkSizes(null);
-    };
-  }, [setInkSizes, inkDoc, compact]);
+    if (!setInkPages || compact) return;
+    if (failed || (inkDoc && inkDoc.numPages > INK_PAGES_MAX)) setInkPages(false);
+    else if (inkDoc) {
+      let all: Promise<Size[]> | null = null;
+      setInkPages(() => (all ??= pageSizes(inkDoc)));
+    }
+    return () => setInkPages(null);
+  }, [setInkPages, inkDoc, failed, compact]);
 
   if (state && "error" in state) return <ViewerNote title={state.error} file={file} bytes={bytes} compact={compact} />;
   const doc = state?.doc;
@@ -258,14 +256,15 @@ export default function PdfViewer({ file, bytes, compact }: ViewerProps) {
     const next = direction > 0 ? ZOOMS.find((value) => value > now + 0.01) : [...ZOOMS].reverse().find((value) => value < now - 0.01);
     setZoom(next ?? (direction > 0 ? ZOOMS.at(-1)! : ZOOMS[0]!));
   };
+  // The tool row floats over the top of the pages while it shows: the pages start below it, and so does a jump.
   const goTo = (number: number) => {
     const target = scroller?.querySelector<HTMLElement>(`[data-pdf-page="${number}"]`);
-    if (target && scroller) scroller.scrollTo({ top: target.offsetTop - gap });
+    if (target && scroller) scroller.scrollTo({ top: target.offsetTop - gap - rowSpace });
   };
   const onScroll = () => {
     if (!scroller) return;
     const middle = scroller.scrollTop + scroller.clientHeight / 3;
-    let top = gap;
+    let top = gap + rowSpace;
     for (let number = 1; number <= pages; number += 1) {
       const height = sizeOf(number).height * scale + gap;
       if (middle < top + height) {
@@ -314,11 +313,19 @@ export default function PdfViewer({ file, bytes, compact }: ViewerProps) {
           </button>
         </span>
       </Toolbar>
-      <div ref={frame} className="min-h-0 flex-1">
-        <div ref={setScroller} onScroll={onScroll} className="h-full overflow-auto bg-raised" tabIndex={0} aria-label={`${file.filename}, ${pages} pages`}>
+      <div ref={frame} className="relative min-h-0 flex-1">
+        <FileInkDock />
+        <div
+          ref={setScroller}
+          onScroll={onScroll}
+          className="h-full overflow-auto bg-raised"
+          style={rowSpace ? { scrollPaddingTop: rowSpace } : undefined}
+          tabIndex={0}
+          aria-label={`${file.filename}, ${pages} pages`}
+        >
           {doc && first && width ? (
-            <FileInkSurface dock>
-              <div className="flex min-w-max flex-col items-center sm:min-w-0" style={{ gap, padding: gap }}>
+            <FileInkSurface>
+              <div className="flex min-w-max flex-col items-center sm:min-w-0" style={{ gap, padding: gap, paddingTop: gap + rowSpace }}>
                 {Array.from({ length: pages }, (_, index) => (
                   <PdfPage key={index + 1} doc={doc} number={index + 1} scale={scale} size={sizeOf(index + 1)} root={scroller} onSize={onSize} />
                 ))}

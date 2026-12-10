@@ -48,12 +48,13 @@ export function samplePdf(pages = 3): Uint8Array {
   return strToU8(out);
 }
 
-/** A 1200 × 800 PNG: a soft gradient, a grid, and a caption, drawn on a canvas. */
-export async function samplePng(): Promise<Uint8Array> {
+/** A PNG `width` pixels wide (3:2; 1200 by default, 4000 for a phone photo's size): a soft gradient, a grid, and a caption. */
+export async function samplePng(width = 1200): Promise<Uint8Array> {
   const canvas = document.createElement("canvas");
-  canvas.width = 1200;
-  canvas.height = 800;
+  canvas.width = width;
+  canvas.height = Math.round((width * 2) / 3);
   const context = canvas.getContext("2d")!;
+  context.scale(width / 1200, width / 1200);
   const gradient = context.createLinearGradient(0, 0, 1200, 800);
   gradient.addColorStop(0, "#dbe7f3");
   gradient.addColorStop(1, "#f4e6d6");

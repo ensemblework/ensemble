@@ -43,6 +43,11 @@ export type InkFrameHost = {
   /** The client box where this frame takes ink: a page's own box, or the area around an unbounded frame. */
   hitArea(): DOMRect | null;
   toFrame(clientX: number, clientY: number): Point;
+  /**
+   * Frame units per screen pixel at a client point, when the pen's width is chosen on screen (`screenWidth`):
+   * a stroke's width is multiplied by it at pen-down. Absent: the width is in frame units, as on a page.
+   */
+  widthScale?(clientX: number, clientY: number): number;
   anchorFor?(stroke: InkStrokeShape): InkAnchor | null;
   frameFor?(anchor: InkAnchor, element: FreedrawElement): InkAnchorFrame;
   onChange?(changed: InkElement[], meta: InkChangeMeta): void;

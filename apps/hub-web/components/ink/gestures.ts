@@ -69,6 +69,8 @@ export class StrokeGesture implements Gesture {
   private readonly simulate: boolean;
   private readonly highlighter: boolean;
   private readonly map: (clientX: number, clientY: number) => Point;
+  /** The stroke's width in frame units: the tool's, scaled at pen-down where the host chooses it on screen. */
+  private readonly width: number;
   private dirty = true;
 
   constructor(
@@ -81,6 +83,7 @@ export class StrokeGesture implements Gesture {
     first: Sample,
   ) {
     this.map = frozenMapping(host, first.clientX, first.clientY);
+    this.width = style.width * (host.widthScale?.(first.clientX, first.clientY) ?? 1);
     this.highlighter = tool === "highlighter";
     // Excalidraw simulates pressure when the first pressure is exactly 0.5, the value a browser sends for
     // a pointer without pressure. A mouse or finger has none worth reading.
@@ -130,7 +133,7 @@ export class StrokeGesture implements Gesture {
       pressures: this.pressures,
       simulatePressure: this.simulate,
       strokeColor: this.style.color,
-      strokeWidth: this.style.width,
+      strokeWidth: this.width,
       opacity: this.highlighter ? HIGHLIGHTER_OPACITY : 100,
       role: this.highlighter ? "highlighter" : undefined,
       index: indexAbove(this.store.elements(this.frameId)),
@@ -162,7 +165,7 @@ export class StrokeGesture implements Gesture {
     const predicted = this.predicted;
     const points = this.relative(predicted.length ? [...this.points, ...predicted] : this.points);
     const pressures = predicted.length ? [...this.pressures, ...predicted.map(() => this.pressures[this.pressures.length - 1] ?? 0.5)] : this.pressures;
-    const d = strokeSvgPath({ points, pressures, simulatePressure: this.simulate, strokeWidth: this.style.width }, false);
+    const d = strokeSvgPath({ points, pressures, simulatePressure: this.simulate, strokeWidth: this.width }, false);
     live.setAttribute("transform", `translate(${origin.x} ${origin.y})`);
     live.setAttribute("d", d);
   }
