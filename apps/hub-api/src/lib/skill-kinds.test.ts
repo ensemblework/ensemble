@@ -54,8 +54,8 @@ const SITES: Record<string, { learnedOnly: number; checked?: number; everyKind?:
   "node/skills.ts": { learnedOnly: 2, raw: 3 },
   // Ranked search: learned skills only when asked (`learnedSkillsOnly`), else library hits marked as such.
   "context/graph/search.ts": { learnedOnly: 1, checked: 1 },
-  // The bridge brief's howIWork reads learned skills only; ensemble_skills lists and reads both kinds, labelled.
-  "bridge/service.ts": { learnedOnly: 1, everyKind: 2 },
+  // The bridge brief's howIWork ranks learned skills only (and reads a linked one older than those); ensemble_skills lists and reads both kinds, labelled.
+  "bridge/service.ts": { learnedOnly: 2, everyKind: 2 },
 };
 
 test("each learned-only consumer uses the rule in every skill query", () => {

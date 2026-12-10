@@ -25,6 +25,7 @@ const { skillsToWrite, writeSkillFolder } = await import("../workspace/engines/s
 const { keepRunContext } = await import("../workspace/run-context.js");
 const { addLibrarySkills } = await import("./library.js");
 const { catalogSkill } = await import("@ensemble/skill-library/catalog");
+const { saveSettings } = await import("../lib/settings.js");
 
 const COMMIT = "22f0b463e7a5e579904dd6211a520321035526f7";
 const NEWER = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
@@ -319,6 +320,36 @@ test("the Context Bridge says which kind a skill is, where it came from and its 
   const howIWork = (brief as { howIWork: Array<{ skill: string; skillKind: string }> }).howIWork;
   assert.ok(howIWork.length > 0 && howIWork.every((row) => row.skillKind === "learned"), JSON.stringify(howIWork.map((row) => row.skill)));
   assert.equal(shown.source.files, undefined);
+});
+
+test("the brief's howIWork: linked skills, then find-skill's best matches for the task from names and descriptions, no body read; none when editors may not find skills", async () => {
+  const user = await h.asUser();
+  const made = (name: string, description: string, at: number, extra: { scope?: object } = {}) =>
+    h.prisma.skill.create({ data: { userId: user.id, slug: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name, description, body: `## How\n\n${"Long instructions. ".repeat(2_000)}`, provenance: "declared", updatedAt: new Date(Date.UTC(2026, 11, 1) + at * 1000), ...extra } });
+  const old = await made("House style", "Short sentences, no jargon.", 0);
+  const feature = await made("Morning brief", "For the morning brief only.", 1, { scope: { purpose: "morning-brief" } });
+  for (let n = 0; n < 200; n += 1) await made(`Filler ${n}`, `Notes about topic ${n}.`, 10 + n);
+  const deploy = await made("Deploy checklist", "Use when you deploy the web app to production.", 500);
+  await made("Weekly digest", "The Friday summary.", 501);
+  await add(user, [{ body: skillMd("deploy-to-production", "Use when you deploy the web app to production."), source: github("skills/deploy-to-production") }]);
+  const task = await h.prisma.task.create({ data: { userId: user.id, title: "Deploy the web app to production", createdBy: "me", skillIds: [old.id, feature.id] } });
+
+  const asked: Array<{ select?: Record<string, unknown> }> = [];
+  const db = new Proxy(h.prisma, {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver);
+      if (key !== "skill") return value;
+      return new Proxy(value, { get: (skill, name) => (name === "findMany" ? (args: { select?: Record<string, unknown> }) => (asked.push(args), skill.findMany(args)) : Reflect.get(skill, name)) });
+    },
+  });
+  const brief = (await buildBrief(db, user.id, { task: task.id, limit: 8 }, FULL_MODULE_SET)) as { howIWork: Array<Record<string, unknown>> };
+  assert.deepEqual(brief.howIWork.map((row) => [row.skill, row.why]), [["House style", "linked on the task"], ["Deploy checklist", "matches the work (name: deploy; description: web, app, production)"]], JSON.stringify(brief.howIWork));
+  assert.ok(asked.length >= 2 && asked.every((args) => !args.select?.body), "no body read");
+  const row = brief.howIWork[1]!;
+  assert.deepEqual([row.id, row.description, row.load, row.skillKind, row.body], [deploy.id, "Use when you deploy the web app to production.", { tool: "ensemble_load_skill", id: deploy.id }, "learned", undefined]);
+
+  await saveSettings(h.prisma, user.id, { skills: { findInEditors: false } });
+  assert.deepEqual(((await buildBrief(h.prisma, user.id, { task: task.id, limit: 8 }, FULL_MODULE_SET)) as { howIWork: unknown[] }).howIWork, [], "the owner keeps their skills from editors");
 });
 
 test("Code tab: a library skill linked or mentioned is written as library-<slug>, with its own front matter, marked, and recorded as library", async () => {

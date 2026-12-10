@@ -3,7 +3,10 @@ import { collapseEventRows, EVENT_ROW_SELECT } from "../calendar/read.js";
 import { NOT_UPLOADED } from "../context/artifacts.js";
 import { EXTRACTED_TEXT_TO_MODELS } from "../files/extracted-text-policy.js";
 import { fileFormat, hasModule, PageDocument, SkillSource, skillKind } from "@ensemble/shared-types";
+import { buildSkillIndex, rankSkills } from "@ensemble/skill-library/rank";
 import { LEARNED_ONLY } from "../lib/skill-kinds.js";
+import { purposeOf } from "../lib/skill-purpose.js";
+import { findSkillsOn, reposOf } from "../skills/manifest.js";
 import { describeFile, filesOnPage, filesOnTask, type AttachedFile } from "../files/attached.js";
 import { pageAgentText } from "../pages/agent-context.js";
 import { pageText as pageDocumentText } from "../pages/markdown.js";
@@ -1137,63 +1140,46 @@ export async function searchHub(
   };
 }
 
-interface SkillRow {
-  id: string;
-  slug: string;
-  name: string;
-  description: string;
-  version: number;
-  body: string;
-  scope: Prisma.JsonValue;
-  confidence: number;
-  provenance: string;
-}
+/** Skills in a brief's `howIWork`, and the learned skills ranked for it: the ones changed last. */
+const BRIEF_SKILLS = 3;
+const BRIEF_CANDIDATES = 200;
 
-function rankSkills(
-  skills: SkillRow[],
-  task: { id: string; skillIds: string[]; taskType: string | null; people: string[] } | null,
-  repoFullName: string | null,
-  projectName: string | null,
-) {
-  const ranked = skills.map((skill) => {
-    let score = 0;
-    const reasons: string[] = [];
-    if (task?.skillIds.includes(skill.id)) {
-      score += 5;
-      reasons.push("linked on the task");
-    }
-    const scope = JSON.stringify(skill.scope ?? {}).toLowerCase();
-    if (repoFullName && scope.includes(repoFullName.toLowerCase())) {
-      score += 3;
-      reasons.push("scope mentions this repository");
-    }
-    if (projectName && scope.includes(projectName.toLowerCase())) {
-      score += 2;
-      reasons.push("scope mentions this project");
-    }
-    if (task?.taskType && scope.includes(task.taskType.toLowerCase())) {
-      score += 2;
-      reasons.push(`scope matches task type ${task.taskType}`);
-    }
-    if (reasons.length === 0) reasons.push("enabled skill; no tighter match in its scope");
-    return { skill, score, why: reasons.join("; ") };
-  });
-  ranked.sort((a, b) => b.score - a.score || a.skill.name.localeCompare(b.skill.name));
-  const strong = ranked.filter((row) => row.score > 0);
-  const chosen = (strong.length > 0 ? strong : ranked).slice(0, 3);
-  return chosen.map((row) => {
-    const body = excerpt(row.skill.body, 1800);
+const BRIEF_SKILL_SELECT = { id: true, slug: true, name: true, description: true, version: true, provenance: true, scope: true } satisfies Prisma.SkillSelect;
+
+/**
+ * `howIWork`: the owner's learned skills for this work, without reading a body: those linked on the task first, then
+ * find-skill's best matches (`rankSkills`) for the task's words and the repository over names and descriptions, at
+ * most three, each with its description and how to load it. None while the owner keeps their skills from editors
+ * (“Let editors find my skills”).
+ */
+async function briefSkills(db: Db, userId: string, work: { task: { title: string; description: string | null; skillIds: string[] } | null; query?: string; repo: string | null }) {
+  if (!(await findSkillsOn(db, userId))) return [];
+  // Learned skills only: library ones reach editors through find-skill (§5.6), never in place of these.
+  const rows = await db.skill.findMany({ where: { userId, deletedAt: null, enabled: true, ...LEARNED_ONLY }, select: BRIEF_SKILL_SELECT, orderBy: [{ updatedAt: "desc" }, { id: "asc" }], take: BRIEF_CANDIDATES });
+  const linked = work.task?.skillIds ?? [];
+  const missing = linked.filter((id) => !rows.some((row) => row.id === id));
+  if (missing.length) rows.push(...(await db.skill.findMany({ where: { userId, deletedAt: null, enabled: true, id: { in: missing }, ...LEARNED_ONLY }, select: BRIEF_SKILL_SELECT })));
+  const skills = new Map(rows.filter((row) => !purposeOf(row.scope)).map((row) => [row.id, row]));
+  const words = [work.task?.title, work.task?.description, work.query].filter(Boolean).join("\n");
+  const index = buildSkillIndex([...skills.values()].map((row) => ({ id: row.id, name: row.name, slug: row.slug, kind: "learned" as const, description: row.description, repos: reposOf(row.scope, undefined) })));
+  const matched = words || work.repo ? rankSkills(index, { task: words, ...(work.repo ? { repo: work.repo } : {}) }) : [];
+  const chosen = [...linked.filter((id) => skills.has(id)).map((id) => ({ id, why: "linked on the task" })), ...matched.map((row) => ({ id: row.id, why: `matches the work (${row.why.join("; ")})` }))]
+    .filter((row, at, all) => all.findIndex((other) => other.id === row.id) === at)
+    .slice(0, BRIEF_SKILLS);
+  return chosen.map(({ id, why }) => {
+    const skill = skills.get(id)!;
+    const line = excerpt(skill.description, 300).excerpt;
     return {
-      id: row.skill.id,
-      skill: row.skill.name,
-      slug: row.skill.slug,
-      version: row.skill.version,
-      provenance: row.skill.provenance,
-      skillKind: skillKind(row.skill.provenance),
-      why: row.why,
-      body: body.excerpt,
-      bodyTruncated: body.truncated,
-      url: hubUrl(`/skills?skill=${row.skill.id}`),
+      id,
+      skill: skill.name,
+      slug: skill.slug,
+      version: skill.version,
+      provenance: skill.provenance,
+      skillKind: skillKind(skill.provenance),
+      why,
+      ...(line ? { description: line } : {}),
+      load: { tool: "ensemble_load_skill" as const, id },
+      url: hubUrl(`/skills?skill=${id}`),
       trust: "trusted" as const,
       trustLabel: "A skill you approved about how you work. Not third-party content.",
     };
@@ -1418,16 +1404,8 @@ export async function buildBrief(
     artifactOr.push({ text: { contains: query, mode: "insensitive" } });
   }
 
-  const [skills, people, deliverables, artifacts, meetingNotes, files, packet] = await Promise.all([
-    hasModule(modules, "skills")
-      ? db.skill.findMany({
-          // Learned skills only, newest first: library ones reach editors through find-skill (§5.6), never in place of these.
-          where: { userId, deletedAt: null, enabled: true, ...LEARNED_ONLY },
-          orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
-          take: 40,
-          select: { id: true, slug: true, name: true, description: true, version: true, body: true, scope: true, confidence: true, provenance: true },
-        })
-      : Promise.resolve([]),
+  const [howIWork, people, deliverables, artifacts, meetingNotes, files, packet] = await Promise.all([
+    hasModule(modules, "skills") ? briefSkills(db, userId, { task, query, repo: resolvedRepo?.fullName ?? null }) : Promise.resolve([]),
     peopleFor(db, userId, task),
     project
       ? db.deliverable.findMany({
@@ -1463,11 +1441,6 @@ export async function buildBrief(
     task ? filesOnTask(db, userId, task.id) : Promise.resolve([]),
     task ? workContext({ db, userId, modules }, { kind: "task", id: task.id }, { budget: 7000, moreTool: "ensemble_context" }) : Promise.resolve(null),
   ]);
-
-  const howIWork = rankSkills(skills, task, resolvedRepo?.fullName ?? null, project?.name ?? null).filter((skill) => {
-    if (resolution.kind === "task" || resolution.kind === "repo_only" || project) return true;
-    return skill.why !== "enabled skill; no tighter match in its scope";
-  });
 
   const context = [
     ...(task
