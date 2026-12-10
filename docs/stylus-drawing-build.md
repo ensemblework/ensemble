@@ -136,6 +136,18 @@ As built (W7, `apps/hub-api/src/drawings/read.ts`, `view.ts`, `transcribe.ts`, `
 - In diagrams the agent writes the block-diagram DSL it already writes, styled from the profile: blocks and real edges (an `edge` is a DSL edge drawn in a hand style, so it stays connected when blocks move), with handwritten labels and notes as node-anchored ink.
 - The spec has a schema with limits in `@ensemble/drawing` (W8): a capped number of items, capped text per item, ids that must exist on the target. A spec that fails it is refused whole.
 - `renderInkSpec(spec, profile)` in `@ensemble/drawing` produces the elements; they pass `validateElement`, are marked `by: "agent"`, and appear only after the person confirms.
+- **As built (W8, one undoable change).** The pieces an Apply uses to write an agent's ink as one change:
+  - `writeElementsTx(tx, …)` (`drawings/store.ts`) is the element write inside the caller's transaction. It checks the elements as a request's are (`validateBatch`) and keeps one per id (`dedupeById`); a second row for an id would abort the caller's transaction. It returns `after(db)` for the caller to run once it commits: the space's cached total, the document's last writer, and the page's one `drawing.changed` when it wrote. Inside a transaction the space's total is read but not cached, as it may hold that transaction's own writes. `writeElements` is now a thin wrapper with the same behaviour.
+  - `insertWritingSpaces(doc, inserts)` (`@ensemble/shared-types/page-blocks`) adds the writing spaces. Each goes after the top-level block holding `after`, and a chain stays in order. A missing block, an id that is taken (even only by a nested block) or not a block id, a forward reference, or a height that is not a space's adds nothing. The page edit is recorded as the usual `taskPage` `content` patch.
+  - `recordInkUndo(tx, { pageId, change, written })` (`lib/undo.ts`) records a `drawingInk` patch (`${pageId}|${change}`) from the write's result, in the same undo group.
+    - An agent change is all or nothing: a refused or superseded element throws, so the caller's transaction rolls back.
+    - Nothing written records nothing.
+    - The patch's fingerprint is each element's version and nonce, read from the rows as written, so a same-version change that wins on its nonce also shows.
+    - Grouped labels are deduplicated.
+  - Undo erases the change's elements and Redo puts them back, each as an ordinary write (`flipChangeInk`, which checks the page belongs to the entry's space). Erased agent ink is kept whole, unlike a person's erase, which stores a bare tombstone, so Redo can put it back until the tombstone sweep removes it. Put back, page ink is judged against its page again, so ink whose block is gone stays lost. Open drawings are told once, after the commit, and never for a conflict.
+  - Any of the change's strokes that someone moved, recoloured, swapped or erased since holds the whole entry as a conflict, as for any other undo. So does a page that is archived, full, or whose erased ink was swept.
+  - **Lock order.** `runEntry` checks every other patch first, then ink patches by page id, whatever the direction (`lockOrder`). A page body's record (`task_pages`, `projects`, `meeting_sessions`) is locked `FOR UPDATE` when checked, so it is always locked before its drawing page, as those records' own writes lock them. An entry with ink runs in a 30-second transaction. Redo checks each element against today's rules (`validateElement`), so a rule tightened since makes it a conflict.
+  - Undoing the page edit also re-judges the page's ink, as before.
 
 **The style profile**, one per account (personal even in a shared space), only with the setting on:
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { PageDocument, PageNode } from "./domain.js";
-import { blockAttrChanges, blockIdsOf, isBlockId, newBlockId, normalizeBlocks, sameBlockIds, spaceHeight, withoutEmptyInk, SPACE_MAX, SPACE_MIN, type BlockNode } from "./page-blocks.js";
+import { blockAttrChanges, blockIdsOf, insertWritingSpaces, isBlockId, newBlockId, normalizeBlocks, sameBlockIds, spaceHeight, withoutEmptyInk, SPACE_MAX, SPACE_MIN, type BlockNode } from "./page-blocks.js";
 
 const p = (text: string, attrs?: Record<string, unknown>): PageNode => ({ type: "paragraph", ...(attrs ? { attrs } : {}), ...(text ? { content: [{ type: "text", text }] } : {}) });
 const h = (text: string, attrs?: Record<string, unknown>): PageNode => ({ type: "heading", attrs: { level: 2, ...attrs }, content: [{ type: "text", text }] });
@@ -301,5 +301,46 @@ describe("a space is only a top-level paragraph", () => {
     const changes = blockAttrChanges(pm(nested), { newId: counter() });
     assert.deepEqual(changes.filter((change) => change.attr === "space"), [{ pos: 2, attr: "space", value: null }]);
     assert.deepEqual(blockAttrChanges(pm(result.doc)), [], "and then the rules hold");
+  });
+});
+
+describe("insertWritingSpaces", () => {
+  const para = (id: string, text = "x"): PageNode => ({ type: "paragraph", attrs: { blockId: id }, content: [{ type: "text", text }] });
+  const doc: PageDocument = {
+    type: "doc",
+    content: [para("b1"), { type: "bulletList", attrs: { blockId: "l1" }, content: [{ type: "listItem", content: [para("inner")] }] }, para("b2")],
+  };
+  const ids = (out: PageDocument | null) => out?.content?.map((node) => `${node.attrs?.blockId}${node.attrs?.space ? `:${node.attrs.space}` : ""}`);
+
+  it("adds each space after its block, a chain in order, and a block inside a list after the list", () => {
+    const out = insertWritingSpaces(doc, [
+      { after: "b1", id: "s1", space: 2 },
+      { after: "s1", id: "s2", space: 10 },
+      { after: "inner", id: "s3", space: 0.5 },
+      { after: "b1", id: "s4", space: 1 },
+    ]);
+    assert.deepEqual(ids(out), ["b1", "s1:2", "s2:10", "s4:1", "l1", "s3:0.5", "b2"]);
+    assert.deepEqual(out!.content![1], { type: "paragraph", attrs: { blockId: "s1", space: 2 } });
+    assert.equal(doc.content!.length, 3, "the page given is unchanged");
+  });
+
+  it("never changes the page it is given, and adds nothing for no spaces", () => {
+    const before = structuredClone(doc);
+    insertWritingSpaces(doc, [{ after: "b1", id: "s1", space: 2 }, { after: "inner", id: "s2", space: 1 }]);
+    assert.deepEqual(doc, before);
+    assert.deepEqual(insertWritingSpaces(doc, []), before);
+  });
+
+  it("adds nothing when a block is missing, an id is taken or bad, or a height is not a space's", () => {
+    assert.equal(insertWritingSpaces(doc, [{ after: "nope", id: "s1", space: 1 }]), null);
+    assert.equal(insertWritingSpaces(doc, [{ after: "b1", id: "b2", space: 1 }]), null);
+    assert.equal(insertWritingSpaces(doc, [{ after: "b1", id: "s1", space: 1 }, { after: "b2", id: "s1", space: 1 }]), null);
+    assert.equal(insertWritingSpaces(doc, [{ after: "b1", id: "not ok", space: 1 }]), null);
+    assert.equal(insertWritingSpaces(doc, [{ after: "b1", id: "s1", space: 0 }]), null);
+    // An id only a block inside a list has is taken; a chain may not name a space added after it.
+    assert.equal(insertWritingSpaces(doc, [{ after: "b1", id: "inner", space: 1 }]), null);
+    assert.equal(insertWritingSpaces(doc, [{ after: "s2", id: "s1", space: 1 }, { after: "b1", id: "s2", space: 1 }]), null);
+    // A height past the page schema's bounds is kept within them, as every stored space is.
+    assert.deepEqual(ids(insertWritingSpaces(doc, [{ after: "b2", id: "s1", space: 30 }])), ["b1", "l1", "b2", "s1:10"]);
   });
 });
