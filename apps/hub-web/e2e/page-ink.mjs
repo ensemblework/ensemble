@@ -244,6 +244,28 @@ try {
     assert.ok(Math.abs(mark.y + mark.height / 2 - (words.y + words.h / 2)) < 12, `${name}: on their line`);
   }
 
+  // ── Words that move with no edit and no resize take their marks: type settings, a web font arriving ──
+  const onWords = async (what) => {
+    await page.waitForTimeout(500);
+    const words = await wordBox(page, "the north", true);
+    const mark = await boxOfStroke(page, 0);
+    assert.ok(mark.x <= words.x + 4 && mark.x + mark.width >= words.x + words.w - 4 && Math.abs(mark.y + mark.height / 2 - (words.y + words.h / 2)) < 12, `${what}: the loop still holds the words`);
+  };
+  await page.evaluate(() => (document.documentElement.style.letterSpacing = "2px"));
+  await onWords("the page's letter spacing changed");
+  // A font arriving moves words without touching the page's settings: the editor's own spacing stands in for it.
+  await page.evaluate(() => {
+    document.documentElement.style.letterSpacing = "";
+    document.querySelector(".ProseMirror").style.letterSpacing = "3px";
+    document.fonts.dispatchEvent(new Event("loadingdone"));
+  });
+  await onWords("a font arrived");
+  await page.evaluate(() => {
+    document.querySelector(".ProseMirror").style.letterSpacing = "";
+    document.fonts.dispatchEvent(new Event("loadingdone"));
+  });
+  await onWords("back as it was");
+
   // ── Through a paragraph split ──
   const before = await wordBox(page, "the north");
   await page.mouse.click(before.x - 2, before.y + before.h / 2);
