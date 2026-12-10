@@ -23,6 +23,7 @@ const VIEWS: NavigationDestination[] = [
   {href:"/code#reviews",label:"Code reviews",hint:"Agents › Changes to review",keywords:"diff review accept reject agent changes code"},
   {href:"/nodes",label:"Nodes",hint:"Your nodes, crews and rooms",keywords:"node nodes crew crews teammates chats rooms ensemble node",ownerOnly:true,nodes:true},
   {href:"/diagrams",label:"Diagrams",hint:"Block diagrams & flows",keywords:"diagram flowchart systems graph drawing"},
+  {href:"/whiteboard",label:"Whiteboard",hint:"Draw together on a free canvas",keywords:"whiteboard draw drawing sketch canvas pen stylus pencil board ink"},
   {href:"/plots",label:"Plots",hint:"Charts & data",keywords:"plot chart visualization table datasets figures"},
   {href:"/files",label:"Files",hint:"Uploads & previews",keywords:"documents pdf word excel spreadsheet csv powerpoint slides pictures images uploads attachments"},
   {href:"/metrics",label:"Metrics",hint:"Calls & cost",keywords:"usage credits spending tokens audit ledger",ownerOnly:true},

@@ -68,6 +68,8 @@ export const INVALIDATES: Record<string, string[][]> = {
   "sharing.changed": [["spaces"], ["sharing"], ["shared-with-me"], ["space-members"], ["item-shares"], ["notifications"]],
   notification: [["notifications"]],
   diagram: [["diagrams"]],
+  // A whiteboard was made, renamed, archived, recoloured or given a new thumbnail (hub-api routes/whiteboards.ts).
+  whiteboard: [["whiteboards"], ["whiteboard"]],
   // An agent role made, changed, reordered or deleted (hub-api routes/roles.ts).
   roles: [["roles"]],
   context: [["people"], ["projects"], ["project"], ["repos"], ["graph"], ["entities"], ["artifacts"], ["desk-live"], ["widget-feed"], ["context-item"]],

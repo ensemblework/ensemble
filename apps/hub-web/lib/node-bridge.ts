@@ -87,10 +87,10 @@ export function nodePath(path: unknown): string | null {
 export const OPEN_EXACT: ReadonlySet<string> = new Set([
   "/today", "/morning-brief", "/board", "/needs-me", "/runs", "/workspace", "/context", "/skills", "/code", "/code/review", "/metrics",
   "/meetings", "/routines", "/recap", "/completed", "/trash", "/connect", "/settings", "/spaces", "/shared", "/shared-by-me", "/diagrams",
-  "/plots", "/files", "/pages", "/marketplace", "/projects", "/tasks",
+  "/whiteboard", "/plots", "/files", "/pages", "/marketplace", "/projects", "/tasks",
 ]);
 /** One record under a page of the same group (`/files/<id>`). */
-export const OPEN_RECORDS: readonly string[] = ["/tasks/", "/pages/", "/files/", "/projects/", "/plots/", "/diagrams/", "/connect/", "/marketplace/"];
+export const OPEN_RECORDS: readonly string[] = ["/tasks/", "/pages/", "/files/", "/projects/", "/plots/", "/diagrams/", "/whiteboard/", "/connect/", "/marketplace/"];
 /**
  * `(hub)` pages `open` does not show in this tab: setup, the not-found pages and the catch-all open in a new tab, and
  * the Nodes tab is where the link came from (its own pages move the frame instead).

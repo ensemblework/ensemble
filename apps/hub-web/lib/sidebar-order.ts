@@ -9,7 +9,7 @@ export const DEFAULT_SIDEBAR_ORDER: string[][] = [
   ["/board", "/needs-me", "/marketplace"],
   ["/context", "/meetings", "/routines"],
   ["/code", "/runs", "/skills"],
-  ["/metrics", "/diagrams", "/plots", "/recap"],
+  ["/metrics", "/diagrams", "/whiteboard", "/plots", "/recap"],
 ];
 
 const KNOWN = new Map(DEFAULT_SIDEBAR_ORDER.flatMap((group, index) => group.map((href) => [href, index] as const)));

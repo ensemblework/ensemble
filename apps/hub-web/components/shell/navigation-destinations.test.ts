@@ -76,3 +76,9 @@ test("the desktop app's Zoom is listed only where the app can zoom", () => {
   assert.equal(zoom(), false, "a browser, or an app without zoom");
   assert.equal(zoom(true), true);
 });
+test("Jump to lists Whiteboard only where the space has drawings",()=>{
+  assert.ok(!navigationDestinations("whiteboard",options).some(row=>row.href==="/whiteboard"));
+  const drawn={...options,modules:`${options.modules},drawings`};
+  assert.equal(navigationDestinations("whiteboard",drawn)[0]?.href,"/whiteboard");
+  assert.equal(navigationDestinations("sketch",drawn)[0]?.href,"/whiteboard");
+});

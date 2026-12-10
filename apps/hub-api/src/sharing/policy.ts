@@ -137,6 +137,8 @@ const RULES: Rule[] = [
   ["*", "/api/diagrams*", "shared"],
   // Ink is its target's content: pages, tasks, projects, meetings, diagrams and files are all shared.
   ["*", "/api/drawings/*", "shared"],
+  // Whiteboards are space content like diagrams: viewers read them, editors make and change them.
+  ["*", "/api/whiteboards*", "shared"],
   ["*", "/api/plots*", "shared"],
   ["*", "/api/skills*", "shared"],
   ["*", "/api/roles*", "shared"],

@@ -19,6 +19,7 @@ const API_PATHS: Record<string, string[]> = {
   "/workspace": ["/api/workspace"],
   "/code": ["/api/code/repos", "/api/code/reviews"],
   "/diagrams": ["/api/diagrams"],
+  "/whiteboard": ["/api/whiteboards"],
   "/metrics": ["/api/metrics/summary"],
   "/meetings": ["/api/meetings/sessions"],
   "/recap": ["/api/recap/week"],
@@ -84,6 +85,9 @@ function jobsFor(client: QueryClient, href: string): Array<[unknown[], () => Pro
                     : []
                   : href === "/diagrams"
                     ? [[["diagrams"], api.diagrams]]
+                  : href === "/whiteboard"
+                    ? // `WHITEBOARD_QUERY.list(false)`; the client loads on demand so the shell does not carry it.
+                      [[["whiteboards", "active"], () => import("./api-whiteboards").then((module) => module.whiteboardsApi.list())]]
                   : href === "/metrics"
                     ? [[["metrics", "all", 14], () => api.metrics("all", 14)]]
                     : href === "/meetings"
@@ -137,4 +141,6 @@ export function prefetchHref(client: QueryClient, href: string): void {
   for (const [queryKey, queryFn] of jobsFor(client, href)) {
     void client.prefetchQuery({ queryKey, queryFn, staleTime: 20_000 });
   }
+  // The whiteboard editor is a large chunk of its own: start loading it on intent, never on another route's load.
+  if (prefetchRoute(href) === "/whiteboard") void import("../components/whiteboard/load").then((module) => module.preloadWhiteboard()).catch(() => undefined);
 }

@@ -4,6 +4,7 @@ import test from "node:test";
 import { icons } from "@ensemble/brand/icons";
 import { NextRequest } from "next/server";
 import { isAnonymousAsset } from "./anonymous-asset";
+import { isExcalidrawAsset } from "./excalidraw-assets";
 import { middleware, config } from "../middleware";
 
 const ASSETS = [
@@ -58,6 +59,9 @@ test("the middleware matcher skips brand files and still runs for the hub", () =
   for (const path of ASSETS) assert.equal(pattern.test(path), false, path);
   assert.equal(pattern.test("/templates/semester-desk.svg"), false);
   assert.equal(pattern.test("/fonts/figtree.woff2"), false);
+  // The whiteboard's fonts go through the middleware, which serves the copied files and answers 404 for the rest.
+  assert.equal(pattern.test("/excalidraw-assets/fonts/Excalifont/Excalifont-Regular-349fac6ca4700ffec595a7150a0d1e1d.woff2"), true);
+  assert.equal(pattern.test("/whiteboard"), true);
   assert.equal(pattern.test("/api/plots/datasets"), false);
   assert.equal(pattern.test("/api/context/documents"), false);
   assert.equal(pattern.test("/health"), false);
@@ -106,4 +110,26 @@ test("hashed icons work before login without allowing arbitrary brand routes", a
     assert.equal(response.headers.get("x-middleware-next"), "1");
   }
   for (const path of ["/brand/private", "/brand/favicon-notahash.ico", "/brand/mark-0123456789ab.svg.bak"]) assert.equal(isAnonymousAsset(path), false);
+});
+
+test("the whiteboard's copied fonts are served with no session, and anything else in their folder is a plain 404", async () => {
+  const manifest = JSON.parse(readFileSync(new URL("../public/excalidraw-assets/manifest.json", import.meta.url), "utf8")) as { paths: string[] };
+  const font = manifest.paths.find((path) => path.startsWith("Excalifont/") && path.endsWith(".woff2"));
+  assert.ok(font);
+  for (const path of [`/excalidraw-assets/fonts/${font}`, "/excalidraw-assets/fonts/Excalifont/LICENSE.txt", "/excalidraw-assets/manifest.json"]) {
+    assert.equal(isExcalidrawAsset(path), true, path);
+    const response = await middleware(new NextRequest(`http://localhost:3000${path}`));
+    assert.equal(response.headers.get("x-middleware-next"), "1", path);
+    assert.equal(response.headers.get("location"), null, path);
+  }
+  // Liberation Sans is left out of the copy: the browser gets a real 404 and never an HTML page as a font.
+  for (const path of ["/excalidraw-assets/fonts/Liberation/LiberationSans-Regular.woff2", "/excalidraw-assets/fonts/Excalifont/missing.woff2", "/excalidraw-assets/other"]) {
+    assert.equal(isExcalidrawAsset(path), false, path);
+    for (const cookie of [undefined, "ensemble_session=present"]) {
+      const response = await middleware(new NextRequest(`http://localhost:3000${path}`, { headers: { accept: "text/html", ...(cookie ? { cookie } : {}) } }));
+      assert.equal(response.status, 404, path);
+      assert.equal(response.headers.get("content-type"), "text/plain; charset=utf-8");
+      assert.equal(response.headers.get("x-middleware-rewrite"), null);
+    }
+  }
 });

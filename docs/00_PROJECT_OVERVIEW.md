@@ -100,7 +100,7 @@ What each part of Ensemble does today, and its limits.
 
 | Surface | What works | Limits | Guide |
 | --- | --- | --- | --- |
-| Web navigation | Resizable shelf, paired Pages and board shortcuts, pinnable All tools, a profile-gated Agents shortcut and the Nodes tab | Pins stay in this browser; the packaged desktop shell keeps its own layout | [Hub](02_MODULE_INTERACTION_HUB_UI.md#customize-the-web-shelf) |
+| Web navigation | Resizable shelf, paired Pages and board shortcuts (and Whiteboard under them with the `drawings` module), pinnable All tools, a profile-gated Agents shortcut and the Nodes tab | Pins stay in this browser; the packaged desktop shell keeps its own layout | [Hub](02_MODULE_INTERACTION_HUB_UI.md#customize-the-web-shelf) |
 | Nodes tab | Ensemble Node inside the Hub, below Agents: chats with deep links (`/nodes/r/<room>`), Node settings in Settings › Nodes, shared Routines, links to Ensemble records and the Hub's light or dark mode; one frame kept alive across these surfaces | Hosted web and the desktop app with an account: not local-only nor in a space shared with you; Node is live in one window at a time, here or on its own site | [02](02_MODULE_INTERACTION_HUB_UI.md#the-nodes-tab) |
 | Search and navigation | Compact search, Jump to, shortcuts, phone navigation | Bounded, access-scoped results | [02](02_MODULE_INTERACTION_HUB_UI.md) |
 | Landing site | Product pages, downloads and hosted policies with a support contact | Public, no sign-in | [ensemblework.com](https://ensemblework.com) |
@@ -134,6 +134,7 @@ What each part of Ensemble does today, and its limits.
 | Node original files | Chat-side editor, independent list, direct-change cards, owned agent-session changes, hash-checked autosave, account-persistent editor themes, Markdown/document previews and floating selected-line questions routed to the last node or directly into its editing session | Online Code API 3 runtime; text up to 1 MB; safe downloads up to 100 MB; original access stays owner-only; precise last-editor metadata needs runtime 0.6.5 | [35 §8.18](35_ENSEMBLE_NODE.md#818-original-files-in-the-node-workspace) |
 | Diagrams | Source language, layout, visual editing that changes only the statements it touched (comments and order stay), one undo history for text and canvas, several lines between two blocks, loops, labels that wrap and slide along their line, Mermaid import, SVG export | Editing needs a 1024 × 640 CSS-pixel window; smaller windows get a read-only preview | [21](21_BLOCK_DIAGRAMS_DSL.md) |
 | Plots | Datasets, figure specs, code, exports; browser runtime on the web, server/native worker elsewhere | Uploads up to 20 MB | [20](20_PLOTS_DESIGN.md) |
+| Whiteboard | Excalidraw boards in a space: list with thumbnails, rename, archive, shared background, pictures, pen first on a stylus, fonts served by Ensemble | A preview: only spaces with the `drawings` module; one page per board | [stylus plan](stylus-drawing-feature-plan.md#whiteboard) |
 
 ### Agents, skills and settings
 
