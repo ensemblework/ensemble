@@ -1,14 +1,15 @@
 "use client";
 
-import { createContext, useContext } from "react";
+import { createContext, createElement, Fragment, useContext, type ComponentType, type ReactNode } from "react";
 import type { InkMode } from "@/components/ink";
 import type { DrawApi } from "@/lib/api-draw";
 import type { SaveStatus } from "@/lib/draw/sync";
 
 /**
- * The annotation's context, apart from the ink layer (annotate.tsx): the file preview reads it in every page that
- * embeds a file, so this module imports nothing but React at run time. The page editor's bundle stays as it was
- * with drawing off; the ink layer loads with the file screen or a viewer.
+ * The annotation's context, apart from the ink layer (annotate.tsx): the file preview and the viewers read it in
+ * every page that embeds a file, so this module imports nothing but React at run time. The ink layer's parts come
+ * through the context from `FileAnnotation` (`parts`), so a file card in a page never loads them; the file screen,
+ * which holds the annotation, does.
  */
 
 /** Pages a file's ink can be stored for (the drawing routes' FILE_PAGES_MAX); a longer PDF takes no ink. */
@@ -45,6 +46,15 @@ export type FileInkValue = {
   rowShown: boolean;
   client: DrawApi;
   report: (page: number, state: PageState | null) => void;
+  /** The ink layer's parts, handed over by `FileAnnotation`: the viewers render them through the wrappers below. */
+  parts: FileInkParts;
+};
+
+/** What a viewer draws of the annotation: the input surface around its content, the tool row, and each page's ink. */
+export type FileInkParts = {
+  Surface: ComponentType<{ className?: string; children: ReactNode }>;
+  Dock: ComponentType;
+  PageInk: ComponentType<{ page: number; size: PageSize }>;
 };
 
 export const FileInkContext = createContext<FileInkValue | null>(null);
@@ -62,4 +72,28 @@ export function useInkRowSpace(): number {
 /** Whether a page's frame should stay mounted although it is far from the screen. */
 export function useKeptPage(page: number): boolean {
   return useFileInk()?.keep.has(page) ?? false;
+}
+
+/**
+ * The viewer's content, wrapped so a pen (or, with Annotate on, a mouse) draws on its pages. Without annotation
+ * (a file card in a page, drawing off) the content is returned as it is, and no ink code is loaded.
+ */
+export function FileInkSurface({ children, className }: { children: ReactNode; className?: string }) {
+  const ink = useFileInk();
+  return ink ? createElement(ink.parts.Surface, { className, children }) : createElement(Fragment, null, children);
+}
+
+/** The tool row floating over the top of a viewer, outside its scroller. Its parent is positioned. */
+export function FileInkDock() {
+  const ink = useFileInk();
+  return ink ? createElement(ink.parts.Dock) : null;
+}
+
+/**
+ * Ink on one source page (0-based `page`), in the page's own units (`size`). Its parent is the rendered page
+ * (positioned); the frame stretches over it. A viewer mounts it while the page is near the screen or kept.
+ */
+export function FilePageInk({ page, size }: { page: number; size: PageSize }) {
+  const ink = useFileInk();
+  return ink ? createElement(ink.parts.PageInk, { page, size }) : null;
 }

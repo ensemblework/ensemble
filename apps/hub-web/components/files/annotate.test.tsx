@@ -58,3 +58,45 @@ test("right after open, a refetch of the file's drawing reads the server again; 
   assert.equal(again.document?.pages[0]?.elementCount, 1, "the refetch after open is the server's, with the first stroke's page");
   assert.deepEqual(calls, ["open", "document"]);
 });
+
+test("the viewers take the ink parts from the light context, so a file card in a page loads no ink code", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const here = new URL(".", import.meta.url);
+  for (const viewer of ["pdf-viewer.tsx", "image-viewer.tsx", "pptx-viewer.tsx"]) {
+    const source = await readFile(new URL(`viewers/${viewer}`, here), "utf8");
+    assert.doesNotMatch(source, /from "\.\.\/annotate"/, `${viewer} imports nothing from annotate.tsx`);
+    assert.doesNotMatch(source, /from "@\/components\/ink"/, `${viewer} imports nothing from the ink layer`);
+  }
+});
+
+test("a resume costs one read of the drawing: pages whose seq has not moved catch up without a request", async () => {
+  const page = (id: string, seq: number) => ({ id, documentId: "d", position: "0", title: "", seq, sourcePageIndex: 0, pageWidth: 10, pageHeight: 10, elementCount: 1, lastInput: null, thumbnailSeq: null, updatedAt: "", archivedAt: null });
+  const calls: string[] = [];
+  const base = {
+    document: async () => {
+      calls.push("document");
+      return { document: { id: "d", kind: "file", targetId: "f", title: "", sourceSha256: null, sourceChanged: false, createdAt: "", updatedAt: "", archivedAt: null, pages: [page("p0", 3), page("p1", 7)] }, target: { kind: "file", id: "f", taskId: null, title: "" } };
+    },
+    open: async () => {
+      throw new Error("not expected");
+    },
+    page: async () => {
+      throw new Error("not expected");
+    },
+    changes: async (_target: unknown, pageId: string, since: number) => {
+      calls.push(`changes ${pageId} ${since}`);
+      return { seq: 7, elements: [] };
+    },
+    write: async () => {
+      throw new Error("not expected");
+    },
+  } as unknown as Parameters<typeof fileClient>[0];
+  const state: ClientState = { cache: null, reading: null, pages: null, made: () => undefined };
+  const client = fileClient(base, "f", state);
+  const target = { kind: "file" as const, id: "f" };
+  // The resume's shared read, then every kept page's catch-up at once.
+  void client.document(target);
+  const answers = await Promise.all([client.changes(target, "p0", 3), client.changes(target, "p0", 3), client.changes(target, "p1", 5)]);
+  assert.deepEqual(answers.map((answer) => answer.seq), [3, 3, 7]);
+  assert.deepEqual(calls, ["document", "changes p1 5"], "one read, and one request for the page that moved");
+});

@@ -6,7 +6,7 @@ import { BarChart3, ChevronLeft, ChevronRight, EyeOff } from "lucide-react";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parsePptx, type PptxDeck, type PptxFill, type PptxParagraph, type PptxShape, type PptxSlide, type PptxText } from "@/lib/files/pptx";
 import { Spinner, cx } from "../../ui";
-import { FileInkDock, FileInkSurface, FilePageInk, useFileInk, useInkRowSpace } from "../annotate";
+import { FileInkDock, FileInkSurface, FilePageInk, useFileInk, useInkRowSpace } from "../file-ink-context";
 import { Presenter } from "./present";
 import { PresentContext, Toolbar, ViewerNote, type ViewerProps } from "./shared";
 

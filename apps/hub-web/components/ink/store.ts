@@ -17,7 +17,8 @@ import { InkHistory, type InkChange, changeOf, same } from "./history";
 import { type InkMode, PenSense, penRemembered, rememberPen } from "./input";
 import { DEFAULT_STYLES, type DrawingTool, type InkScheme, type InkTool, type ToolStyle } from "./theme";
 
-export type InkChangeMeta = { input: "pen" | "pointer" };
+/** `source`: the change is a step undone or redone (absent for the person's own drawing, erasing and moving). */
+export type InkChangeMeta = { input: "pen" | "pointer"; source?: "undo" | "redo" };
 
 /** A finished (or moved) stroke as the host's `anchorFor` sees it, in frame units. */
 export type InkStrokeShape = {
@@ -415,7 +416,7 @@ export class InkStore {
    * Applies the person's own changed elements to a frame, emits them to the host, and records one undo
    * step unless `record` is false.
    */
-  commit(frameId: string, changed: readonly InkElement[], options: { input: InkChangeMeta["input"]; record?: boolean }): void {
+  commit(frameId: string, changed: readonly InkElement[], options: { input: InkChangeMeta["input"]; record?: boolean; source?: InkChangeMeta["source"] }): void {
     if (!changed.length) return;
     const record = this.record(frameId);
     const step: InkChange[] = [];
@@ -432,7 +433,7 @@ export class InkStore {
     this.pruneSelection(frameId);
     this.publish(frameId);
     try {
-      record.host?.onChange?.([...changed], { input: options.input });
+      record.host?.onChange?.([...changed], { input: options.input, ...(options.source ? { source: options.source } : {}) });
     } catch (error) {
       // The ink stays on the canvas and in undo; the host's failure is its own.
       console.error("The ink host's onChange failed.", error);
@@ -495,7 +496,7 @@ export class InkStore {
     }
     if (!byFrame.size) return false;
     this.clearSelection();
-    for (const [frameId, list] of byFrame) this.commit(frameId, list, { input: "pointer", record: false });
+    for (const [frameId, list] of byFrame) this.commit(frameId, list, { input: "pointer", record: false, source: side === "before" ? "undo" : "redo" });
     return true;
   }
 

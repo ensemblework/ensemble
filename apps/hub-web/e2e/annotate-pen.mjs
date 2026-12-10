@@ -259,6 +259,15 @@ const scroller = (page) => page.locator("[data-pdf-viewer] .overflow-auto");
   await page.waitForSelector('[data-ink-frame="file:harness-pdf:0"]', { state: "attached", timeout: 20_000 });
   assert.equal(await page.locator(".ink-row").count(), 0, "no tool row before a pen is seen");
 
+  // A pen that lands outside every page (the grey margin beside page 1) shows the tool row but takes no room for it.
+  const margin = await page.locator('[data-pdf-page="1"]').boundingBox();
+  await pen(cdp, line(margin.x - 14, margin.y + 40, margin.x - 12, margin.y + 60, 4));
+  await page.waitForTimeout(400);
+  assert.ok(await page.locator(".ink-row").isVisible(), "the tool row shows once a pen is seen");
+  const still = await page.locator('[data-pdf-page="1"]').boundingBox();
+  assert.ok(Math.abs(still.y - margin.y) < 0.5, `a pen outside the pages leaves the layout as it is (${margin.y} then ${still.y})`);
+  assert.equal(store.writes().length, 0, "and draws nothing");
+
   // A pen circles a clause on page 1 without pressing Annotate. The tool row shows at the first contact, but the
   // page does not move under the pen until the stroke ends.
   const box = await page.locator('[data-pdf-page="1"]').boundingBox();
@@ -452,6 +461,7 @@ const scroller = (page) => page.locator("[data-pdf-viewer] .overflow-auto");
   assert.equal(await page.locator('[data-ink-frame="file:harness-pptx:0"]').count(), 1, "slide 1's frame stays mounted while slide 2 shows");
   await page.locator('.ink-row button[aria-label^="Undo"]').click();
   await until(() => liveMarks(store, "harness-pptx", 0).length === before, "Undo on slide 2 undoes slide 1's last stroke, and it is saved");
+  await page.getByRole("status").filter({ hasText: "Undid a mark on slide 1." }).waitFor({ timeout: 5_000 });
   // A pen on slide 2 draws on slide 2, never on the hidden slide 1.
   const s2 = await page.locator('[data-slide="2"]:has([data-ink-frame])').boundingBox();
   await pen(cdp, line(s2.x + s2.width * 0.3, s2.y + s2.height * 0.5, s2.x + s2.width * 0.7, s2.y + s2.height * 0.5));
@@ -537,12 +547,21 @@ const scroller = (page) => page.locator("[data-pdf-viewer] .overflow-auto");
   assert.equal(await page.locator('[data-ink-frame="file:harness-pdf:0"]').count(), 1, "the page drawn on keeps its frame while far away");
   await page.locator('.ink-row button[aria-label^="Undo"]').click();
   await until(() => store.elements("harness-pdf", 0).every((e) => e.isDeleted), "undo of the far page's stroke is saved");
+  // Back online with pages kept (page 1 far away, page 20 here): one read of the drawing, and no page's own catch-up
+  // when nothing moved, however many pages are kept.
+  await page.waitForTimeout(500);
+  const callsBefore = store.calls.length;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.waitForTimeout(1500);
+  const resumed = store.calls.slice(callsBefore).filter((call) => call.path.startsWith("/api/drawings/file/harness-pdf"));
+  const kept = await page.locator("[data-ink-frame]").count();
+  assert.ok(resumed.length <= 2, `a resume over ${kept} frames reads the drawing once (${resumed.map((call) => call.method + " " + call.path.replace("/api/drawings/file/harness-pdf", "") + call.search).join(", ")})`);
   await page.locator('input[aria-label="Page number"]').fill("1");
   await page.locator('input[aria-label="Page number"]').press("Enter");
   await page.waitForTimeout(500);
   assert.equal(await page.locator('[data-ink-frame="file:harness-pdf:0"] path[d]').count(), 0, "and it is gone when scrolled back");
   await context.close();
-  console.log("ok  Undo: a stroke on a page scrolled far away is undone and saved");
+  console.log("ok  Undo: a stroke on a page scrolled far away is undone and saved; coming back online reads the drawing once");
 }
 
 // ── View-only: the marks show, nothing draws ───────────────────────

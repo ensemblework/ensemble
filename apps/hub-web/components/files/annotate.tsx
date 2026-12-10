@@ -4,7 +4,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PenLine } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { INK_PAGE_BUDGET, pageLimit, type StoredElement } from "@ensemble/drawing";
 import type { FileFormat } from "@ensemble/shared-types";
 import { InkLayer, useInk, useInkBusy, type InkElement, type InkMode } from "@/components/ink";
@@ -12,11 +12,11 @@ import { useToast } from "@/components/toast";
 import { drawApi, type DrawApi, type DrawingChangedNotice, type DrawingTarget } from "@/lib/api-draw";
 import { canvasKey, SAVE_LABELS, type SaveStatus } from "@/lib/draw/sync";
 import { useDrawingSync } from "@/lib/draw/use-drawing";
-import { DRAWING_CHANGED_EVENT } from "@/lib/events";
+import { DRAWING_CHANGED_EVENT, LIVE_REOPENED_EVENT } from "@/lib/events";
 import { cx } from "@/components/ui";
-import { FileInkContext, useFileInk, type FileInkValue, type InkPages, type InkReadiness, type PageSize, type PageState } from "./file-ink-context";
+import { FileInkContext, useFileInk, type FileInkParts, type FileInkValue, type InkPages, type InkReadiness, type PageSize, type PageState } from "./file-ink-context";
 
-export { INK_PAGES_MAX, INK_ROW_SPACE, useFileInk, useInkRowSpace, useKeptPage, type InkPages, type InkReadiness, type PageSize } from "./file-ink-context";
+export { FileInkDock, FileInkSurface, FilePageInk, INK_PAGES_MAX, INK_ROW_SPACE, useFileInk, useInkRowSpace, useKeptPage, type InkPages, type InkReadiness, type PageSize } from "./file-ink-context";
 
 /**
  * Annotation on a file's own screen (docs/stylus-drawing-build.md, D5): the ink layer over the viewers that
@@ -79,6 +79,16 @@ export function fileClient(base: DrawApi, fileId: string, state: ClientState): D
       state.made();
       return made;
     },
+    // After a resume (see FileAnnotation) one shared read of the drawing answers every kept page: a page whose seq
+    // has not moved since this tab's needs no request of its own. A copy from `open` never answers this.
+    changes: async (target, pageId, since) => {
+      if (!mine(target)) return base.changes(target, pageId, since);
+      if (state.reading) await state.reading.catch(() => undefined);
+      const hit = state.cache?.opened ? null : fresh();
+      const page = hit?.document?.pages.find((each) => each.id === pageId);
+      if (page && page.seq <= since) return { seq: since, elements: [] };
+      return base.changes(target, pageId, since);
+    },
     page: (target, pageId) => {
       const hit = mine(target) ? fresh() : null;
       const page = hit?.document?.pages.find((each) => each.id === pageId);
@@ -131,6 +141,28 @@ export function FileAnnotation({ fileId, enabled, mode, onModeChange, onReadines
     return () => window.removeEventListener(DRAWING_CHANGED_EVENT, onNotice, true);
   }, [enabled, fileId, queryClient, queryKey]);
 
+  // Back online, back in view, or the stream reopened: every kept page's sync catches up. One read of the drawing
+  // goes first (capture runs before their listeners), and each page asks for its rows only if its seq moved.
+  useEffect(() => {
+    if (!enabled) return;
+    const refresh = () => {
+      if (state.current.reading) return;
+      state.current.cache = null;
+      void client.document(target).catch(() => undefined);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener(LIVE_REOPENED_EVENT, refresh, true);
+    window.addEventListener("online", refresh, true);
+    document.addEventListener("visibilitychange", onVisibility, true);
+    return () => {
+      window.removeEventListener(LIVE_REOPENED_EVENT, refresh, true);
+      window.removeEventListener("online", refresh, true);
+      document.removeEventListener("visibilitychange", onVisibility, true);
+    };
+  }, [enabled, client, target]);
+
   const inked = useMemo(() => {
     const pages = drawing.data?.document?.pages ?? [];
     return new Set(pages.filter((page) => page.elementCount > 0 && page.sourcePageIndex !== null).map((page) => page.sourcePageIndex!));
@@ -160,7 +192,7 @@ export function FileAnnotation({ fileId, enabled, mode, onModeChange, onReadines
   const [rowShown, setRowShown] = useState(false);
   const changed = (drawing.data?.document?.sourceChanged ?? false) && inked.size > 0;
   const value = useMemo<FileInkValue>(
-    () => ({ fileId, mode, inked, keep, keepPage, setPages, ready: readiness === "ready", changed, rowShown, client, report }),
+    () => ({ fileId, mode, inked, keep, keepPage, setPages, ready: readiness === "ready", changed, rowShown, client, report, parts: PARTS }),
     [fileId, mode, inked, keep, keepPage, setPages, readiness, changed, rowShown, client, report],
   );
   return (
@@ -190,10 +222,30 @@ function RowWatch({ onChange }: { onChange: (shown: boolean) => void }) {
   const ink = useInk();
   const busy = useInkBusy();
   const shown = ink.mode !== "off" && (ink.penSeen || ink.mode === "draw");
+  // A pen first seen in this visit takes the row's room only once it has drawn, erased or moved ink on a page (a
+  // gesture ran): one that lands outside every page (a margin, the toolbar) leaves the layout as it is. A pen
+  // remembered from earlier in the session takes it at once.
+  const penSeen = useRef(ink.penSeen);
+  useLayoutEffect(() => {
+    penSeen.current = ink.penSeen;
+  });
+  const [firstHere, setFirstHere] = useState(false);
+  const [gestured, setGestured] = useState(false);
+  useEffect(() => {
+    // Capture on the window runs before the ink layer marks the pen seen.
+    const onDown = (event: PointerEvent) => {
+      if (event.pointerType === "pen" && !penSeen.current) setFirstHere(true);
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    return () => window.removeEventListener("pointerdown", onDown, true);
+  }, []);
+  useEffect(() => {
+    if (busy) setGestured(true);
+  }, [busy]);
   useEffect(() => {
     if (!shown) onChange(false);
-    else if (!busy) onChange(true);
-  }, [shown, busy, onChange]);
+    else if (!busy && (ink.mode === "draw" || !firstHere || gestured)) onChange(true);
+  }, [shown, busy, ink.mode, firstHere, gestured, onChange]);
   return null;
 }
 
@@ -223,20 +275,13 @@ function FileInkStatus({ states, changed }: { states: ReadonlyMap<number, PageSt
   );
 }
 
-/**
- * The viewer's content, wrapped so a pen (or, with Annotate on, a mouse) draws on its pages. Without
- * annotation the content is returned as it is.
- */
-export function FileInkSurface({ children, className }: { children: ReactNode; className?: string }) {
-  const ink = useFileInk();
-  if (!ink) return <>{children}</>;
+/** The input surface around the viewer's content (`FileInkSurface` renders it while annotating). */
+function InkSurfacePart({ children, className }: { children: ReactNode; className?: string }) {
   return <InkLayer.Surface className={className}>{children}</InkLayer.Surface>;
 }
 
 /** The tool row floating over the top of a viewer, outside its scroller, so it never scrolls away. Its parent is positioned. */
-export function FileInkDock() {
-  const ink = useFileInk();
-  if (!ink) return null;
+function InkDockPart() {
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 z-30">
       <InkLayer.ToolRow />
@@ -251,10 +296,24 @@ const NO_ELEMENTS: readonly InkElement[] = [];
  * page (positioned); the frame stretches over it, so the viewer's zoom scales the ink with the page. A viewer
  * mounts it while the page is near the screen or kept (`keep`).
  */
-export function FilePageInk({ page, size }: { page: number; size: PageSize }) {
+function PageInkPart({ page, size }: { page: number; size: PageSize }) {
   const ink = useFileInk();
   if (!ink || !ink.ready || (ink.mode === "off" && !ink.inked.has(page))) return null;
   return <PageFrame ink={ink} page={page} size={size} />;
+}
+
+/** The parts `FileAnnotation` hands the viewers through the context (file-ink-context.ts). */
+const PARTS: FileInkParts = { Surface: InkSurfacePart, Dock: InkDockPart, PageInk: PageInkPart };
+
+/** "page" or "slide" when a frame is out of view (a slide waiting off-screen, a page scrolled away), else null. */
+function outOfView(frameId: string): "page" | "slide" | null {
+  if (typeof document === "undefined") return null;
+  const frame = document.querySelector(`[data-ink-frame="${CSS.escape(frameId)}"]`);
+  if (!frame) return null;
+  const slide = frame.closest("[data-slide-ink]");
+  const box = frame.getBoundingClientRect();
+  const hidden = getComputedStyle(slide ?? frame).visibility === "hidden" || box.bottom < 0 || box.right < 0 || box.top > window.innerHeight || box.left > window.innerWidth;
+  return hidden ? (slide ? "slide" : "page") : null;
 }
 
 function PageFrame({ ink, page, size }: { ink: FileInkValue; page: number; size: PageSize }) {
@@ -292,6 +351,11 @@ function PageFrame({ ink, page, size }: { ink: FileInkValue; page: number; size:
         lastInput.current = meta.input;
         keepPage(page);
         sync.update(changed as unknown as StoredElement[]);
+        // Undo and redo reach pages out of view (a page scrolled away, a slide left behind): say where it went.
+        if (meta.source) {
+          const where = outOfView(frameId);
+          if (where) toast(`${meta.source === "undo" ? "Undid" : "Redid"} a mark on ${where} ${page + 1}.`);
+        }
       }}
       size={size}
       screenWidth
