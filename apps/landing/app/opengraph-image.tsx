@@ -2,7 +2,7 @@ import { staticSVG } from "@ensemble/brand";
 import { ImageResponse } from "next/og";
 
 export const dynamic = "force-static";
-export const alt = "Ensemble: you and your agent, in the same key";
+export const alt = "Ensemble: write it down once, and every agent you run will know it";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -35,9 +35,10 @@ export default function OpenGraphImage() {
           <img src={`data:image/svg+xml;base64,${Buffer.from(staticSVG(104, { id: "og" })).toString("base64")}`} width={64} height={64} alt="" />
           Ensemble
         </div>
-        <div style={{ display: "flex", flexDirection: "column", fontSize: 84, lineHeight: 1.05, letterSpacing: -2 }}>
-          <span>You and your agent,</span>
-          <span style={{ color: "#D7B56F", fontStyle: "italic" }}>in the same key.</span>
+        <div style={{ display: "flex", flexDirection: "column", fontSize: 76, lineHeight: 1.05, letterSpacing: -2 }}>
+          <span>Write it down once.</span>
+          <span style={{ color: "#D7B56F" }}>Every agent you run</span>
+          <span style={{ color: "#D7B56F" }}>will know it.</span>
         </div>
         <svg width="1200" height="180" viewBox="0 0 1200 180" style={{ marginLeft: -80 }}>
           <path d={wave(0)} fill="none" stroke="rgba(243,238,230,0.6)" strokeWidth="3" />

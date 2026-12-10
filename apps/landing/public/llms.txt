@@ -1,12 +1,12 @@
 # Ensemble
 
-> Ensemble (also called Ensemble Work, at ensemblework.com) is an AI notes app and shared workspace where people and their AI agents work from the same context. It plans your day from your mail, chat, meetings and calendar, keeps your context (people, projects, notes, decisions and skills) in one place, and hands work to AI agents that ask before anything leaves.
+> Ensemble (also called Ensemble Work, at ensemblework.com) is a workspace for notes, meetings, diagrams, files and tasks that AI agents can read. It turns that context into briefs, hands work to the coding agents people already use (Claude Code, Codex, Cursor and more) on their own computer, and records evidence of what each agent did, with Apply and Undo.
 
-Ensemble runs in the browser at https://app.ensemblework.com and as a CLI on macOS, Windows and Linux. Accounts are free; model features use the person's own key for Gemini, OpenAI, Claude, OpenRouter, Ollama or GitHub Copilot. The source is available on GitHub under FSL-1.1-MIT.
+Ensemble runs in the browser at https://app.ensemblework.com, as a desktop app for macOS, Windows and Linux (with an account, or fully local), and as a CLI. Ensemble Node, persistent AI teammates, is at https://node.ensemblework.com and in the app's Nodes tab. Accounts are free and include monthly AI credits on small models; people can also bring their own model keys or AI subscriptions, billed by the provider with no markup. The source is available on GitHub under FSL-1.1-MIT. Documentation: https://docs.ensemblework.com.
 
 ## Pages
 
-- [Home](https://ensemblework.com/): what Ensemble is, a day with it, features, and FAQ
+- [Home](https://ensemblework.com/): what Ensemble is, how a task goes from a meeting to a reviewed change, a tour of the product, Ensemble Node, connected apps, roles, trust, and FAQ
 - [AI notes app](https://ensemblework.com/ai-notes-app): notes, meeting notes and pages that the assistant and coding agents read as context; imports from Notion and others
 - [Plan your day with AI](https://ensemblework.com/plan-your-day-with-ai): a Today page where mail, chat and meetings become proposed todos next to your calendar
 - [AI context management](https://ensemblework.com/ai-context-management): people, projects, notes and skills kept once and given to every LLM and agent over MCP
@@ -15,12 +15,16 @@ Ensemble runs in the browser at https://app.ensemblework.com and as a CLI on mac
 
 ## Facts
 
-- Notes: block editor, standalone notes, task pages, meeting notes, search, Trash with undo, downloads as PDF, Word, Markdown, HTML or text
-- Imports: Notion, Linear, Jira, Trello, Asana, Todoist, ClickUp, monday.com, GitHub Issues and spreadsheets
-- Connectors (read-only): Gmail, Google Calendar, Outlook mail and calendar, Microsoft Teams, Slack, GitHub, Linear, and meeting-notes tools such as Fireflies, Fathom, Granola and Otter
-- Context for editors: an MCP server that reads Ensemble and, with a key that allows it, makes changes; `ensemble mcp setup` configures VS Code, Cursor, Claude Code, Codex, Gemini CLI, Windsurf, Zed and others
-- Agents: Ensemble's own agent with your model key, or Claude Code with your own sign-in; tasks run in the operating system's sandbox (Seatbelt on macOS, bubblewrap or Landlock on Linux, a sandbox account on Windows), no Docker
-- Safety: connectors read; anything that leaves the workspace waits for approval; every agent action is in a hash-chained audit ledger
+- Notes and pages: block editor with Markdown, LaTeX, comments, co-editing and history; downloads as PDF, Word, Markdown, web page or text
+- Ink (preview): write and draw in pages, meeting notes and diagrams with a stylus; marks on typed text follow the words; annotate PDFs, pictures and slide decks; a live whiteboard for up to five people; with the person's consent the AI reads their handwriting and can write in their hand when asked
+- Meetings: transcripts from Teams, Google Meet, Zoom and meeting-notes apps such as Granola, Otter and Fireflies, or files and pastes; the work people asked for becomes proposed tasks quoted in their words; prep briefs before the next meeting in a series
+- Diagrams: a text language agents can write and people can edit on a canvas, Mermaid import, SVG export
+- Today and boards: calendar from Google and Outlook, reminders, morning brief, boards with lanes for you, your agents and what needs you; imports from Notion, Linear, Jira, Trello, Asana, Todoist, ClickUp, monday.com, GitHub Issues and spreadsheets
+- Agents: Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, Grok Build, OpenCode, Antigravity, Mistral Vibe, Qwen Code and Kimi Code on the person's computer with their own sign-in, or Ensemble's own agent; each AI plan's limits in one place; runs in the agent's own cloud on the person's plan
+- Ensemble Node: persistent AI teammates with a role, memory and the owner's permissions; direct chats, crews of up to 24, and rooms shared with other people's nodes
+- Connected apps: more than 70, including Gmail, Google Calendar and Drive, Outlook, Teams, Slack, GitHub, Linear, Jira, Notion, Figma and Zoom, plus any MCP server; read when asked, and writes wait for Apply
+- Context for editors and AI apps: an MCP server that Claude, ChatGPT, Cursor, VS Code and others read; `ensemble mcp setup` configures editors
+- Safety: Apply and Undo, run evidence and traces, a hash-linked audit ledger, sealed credentials, an OS sandbox in beta (Seatbelt on macOS, bubblewrap or Landlock on Linux, a sandbox account on Windows)
 
 ## Optional
 
