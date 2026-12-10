@@ -11,7 +11,7 @@ import { defaultStyleProfile, newFreedraw, validateStyleProfile, type FreedrawEl
 import { createHttpHarness, type HttpUser } from "../test/http.js";
 
 const h = await createHttpHarness();
-const { documentForTarget, findTarget, writeElements } = await import("./store.js");
+const { documentForTarget, findTarget, writeElements, writeElementsTx } = await import("./store.js");
 const { learnDiagramStyle, learnDrawingStyle, learningDue, learningView, STYLE_LEARNING, STYLE_LEARNING_STATE } = await import("./style-learning.js");
 after(() => h.close());
 
@@ -59,10 +59,22 @@ const note = (node: string, agent = false) =>
     customData: { ensemble: { anchor: { kind: "node", id: node, w: 160, h: 60 }, ...(agent ? { by: "agent" as const } : {}) } },
   }) as FreedrawElement;
 
+/** Notes on a diagram: the person's through the drawing routes' write, an agent's as Ensemble writes its own ink. */
 async function writeNotes(space: string, diagram: string, elements: FreedrawElement[]) {
   const target = (await findTarget(h.prisma, space, "diagram", diagram, MODULES))!;
   const made = await documentForTarget(h.prisma, { space, account: space, target });
-  await writeElements(h.prisma, { space, account: space, pageId: made.pages[0]!.id, documentId: made.document.id, targetKind: target.kind, elements, refused: [] });
+  const input = { space, account: space, pageId: made.pages[0]!.id, documentId: made.document.id, targetKind: target.kind };
+  const agents = elements.filter((element) => element.customData?.ensemble?.by === "agent");
+  const mine = elements.filter((element) => !agents.includes(element));
+  if (mine.length) {
+    const written = await writeElements(h.prisma, { ...input, elements: mine, refused: [] });
+    assert.equal(written.accepted.length, mine.length, JSON.stringify(written.refused));
+  }
+  if (agents.length) {
+    const done = await h.prisma.$transaction((tx) => writeElementsTx(tx, { ...input, elements: agents }));
+    await done.after(h.prisma);
+    assert.equal(done.result.accepted.length, agents.length, JSON.stringify(done.result.refused));
+  }
 }
 
 test("habits come from the person's own diagrams only, and Learn now keeps them on the profile", async () => {
