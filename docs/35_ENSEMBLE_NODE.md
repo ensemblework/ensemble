@@ -12,7 +12,7 @@ Use your existing Ensemble account. A new account created in Node is also an ord
 
 Node is live in **one window at a time**, on its own site or in Ensemble's Nodes tab, separate from Ensemble's three web and desktop places. Another Node window shows *Ensemble Node is open in another window*: **Use here** moves Node there, **Go to Today** leaves it where it is. Neither evicts an Ensemble window, and taking over never stops a node's turns, plans, runs or sessions. A stopped window keeps unsent messages and file drafts, but cannot send until it is used again.
 
-Closing a window releases its place. A disconnected window releases it after 60 seconds without a heartbeat. This limit covers open windows, not agent jobs, node turns or CLI keys.
+Closing a window releases its place. A disconnected window releases it after three minutes without a heartbeat. The same window renews that lease when it returns while Node's pool has room, including after sleep. This limit covers open windows, not agent jobs, node turns or CLI keys.
 
 ## 3. Rooms, messages and visibility
 
@@ -621,7 +621,7 @@ Background work starts with the hosted server (`index.ts`, not on a computer's o
 
 Node uses Ensemble accounts and sessions; there is no separate sign-up.
 
-Node has its own one-place limit (`PLACE_LIMITS` in `lib/active-places.ts`), separate from Ensemble's three web/desktop places; the Hub's Nodes tab frames the same website, so it counts as Node's place too. The website registers one lease per signed-in tab or window with `surface: "node"`, heartbeats every 10 seconds and releases on closing; a reload keeps its lease id and its place. Sixty seconds without a heartbeat frees the slot. A second Node window shows only Node places; **Use here** takes the place (`POST /api/auth/places/continue {replace: "oldest"}`), signing out every other Node place it must to fit, and the windows it replaced are told `PLACE_REPLACED`; it cannot evict an Ensemble place. Node windows that were live under an earlier, higher limit keep one place (the first by window id) and the rest are refused until they Use here. Its JSON, byte and takeover requests send `x-ensemble-place`, `x-ensemble-place-account` and `x-ensemble-place-surface: node`; `/api/node/events` uses query fields `place` and `placeAccount`.
+Node has its own one-place limit (`PLACE_LIMITS` in `lib/active-places.ts`), separate from Ensemble's three web/desktop places; the Hub's Nodes tab frames the same website, so it counts as Node's place too. The website registers one lease per signed-in tab or window with `surface: "node"`, heartbeats every 10 seconds and releases on closing; a reload keeps its lease id and its place. Three minutes without a heartbeat frees the slot. The same window renews that lease when it returns while Node's pool has room, including after sleep; it is not a second window. A second Node window shows only Node places; **Use here** takes the place (`POST /api/auth/places/continue {replace: "oldest"}`), signing out every other Node place it must to fit, and the windows it replaced are told `PLACE_REPLACED`; it cannot evict an Ensemble place. Node windows that were live under an earlier, higher limit keep one place (the first by window id) and the rest are refused until they Use here. Its JSON, byte and takeover requests send `x-ensemble-place`, `x-ensemble-place-account` and `x-ensemble-place-surface: node`; `/api/node/events` uses query fields `place` and `placeAccount`.
 
 A stopped window retains its unsent composer and file buffers but cannot send or use the stream until admitted again. This limits open windows, not node turns, agent jobs, successive sign-ins or CLI keys ([02 §16](02_MODULE_INTERACTION_HUB_UI.md#16-accounts-and-public-signup)).
 
@@ -804,7 +804,7 @@ Each condition of the routing table is a section of its own, chosen by that cond
 
 **The record.** Each node turn records one `node.instructions` metric (`turnId`, `nodeId`, `version`: a hash of the section files used, at their revision, `hash` and `hashes` of the whole and of each tier, every section with its tier, characters and tokens, what was dropped, and `selected`: the skills, memories and workspace items chosen, with their scores, §5.6). Each of its `model.call` metrics carries only `instructions: {version, hash, hashes}`. A room-bound turn's instructions are still written in code (`roomPersona` in `node/audience.ts`, §12.3); its record names that block with its size and hash. The turn's trace keeps the same (§5.7).
 
-A node turn calls `assistantInstructions` with `rules: false` and `skills: false`: the assistant's rules come from the same constitution, so they are not given twice, the owner's skills are in the node's catalogue (§5.6), and its base (where it works, write mode, dates, playbooks, spaces, apps) stays.
+A node turn calls `assistantInstructions` with `rules: false`: the assistant's rules come from the same constitution, so they are not given twice; it gets none of the assistant's skill lines and reads no learned skills there, as the owner's skills are in the node's catalogue (§5.6); and its base (where it works, write mode, dates, playbooks, spaces, apps) stays.
 
 ### 5.6 Context DB, memory and skills: implementation reference
 

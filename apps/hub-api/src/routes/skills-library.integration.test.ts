@@ -7,9 +7,8 @@ import { createHttpHarness } from "../test/http.js";
 const h = await createHttpHarness();
 const user = await h.asUser();
 const { NEW_SKILL_BODY } = await import("./skills.js");
-const { taskSkills } = await import("../workspace/agent.js");
+const { ownerSkills } = await import("../workspace/turn-packet.js");
 const { keepRunContext } = await import("../workspace/run-context.js");
-const { skillsToWrite } = await import("../workspace/engines/skill-folders.js");
 after(() => h.close());
 
 const create = async (name: string) => {
@@ -80,7 +79,7 @@ test("a skill turned off is not given to a task's runs; a run marks the skills i
   const on = await create("Review checklist");
   const off = await create("Old checklist");
   await h.prisma.skill.update({ where: { id: off.id }, data: { enabled: false } });
-  const given = await taskSkills(h.prisma, user.id, [on.id, off.id]);
+  const given = await ownerSkills(h.prisma, user.id, [on.id, off.id], { refs: false, take: 6 });
   assert.deepEqual(given.map((row) => row.id), [on.id]);
 
   const task = await h.prisma.task.create({ data: { userId: user.id, title: "Ship it", createdBy: "me" } });
@@ -94,13 +93,6 @@ test("a skill turned off is not given to a task's runs; a run marks the skills i
   const used = await h.prisma.skill.findUniqueOrThrow({ where: { id: on.id } });
   assert.ok(used.lastUsedAt, "Last used is written");
   assert.equal((await h.prisma.skill.findUniqueOrThrow({ where: { id: off.id } })).lastUsedAt, null);
-});
-
-test("a coding agent's SKILL.md has one front matter block, Ensemble's, even for an old body that had its own", () => {
-  const [written] = skillsToWrite([], [{ id: "s1", slug: "release-notes", name: "Release notes", description: "", body: "---\nid: release-notes.declared\nname: Release notes\n---\n\n## When to use\n\nAfter a deploy." }]);
-  assert.equal(written!.text.match(/^---$/gm)?.length, 2, "one block: an opening and a closing fence");
-  assert.match(written!.text, /## When to use\n\nAfter a deploy\./);
-  assert.doesNotMatch(written!.text, /release-notes\.declared/);
 });
 
 test("the migration removes exactly the old generated block and leaves an edited one alone", async () => {

@@ -66,7 +66,7 @@ import { MISSING_SECRET_RULE, secretRules } from "../lib/run-secrets.js";
 import { runCredentials } from "../credentials/run-env.js";
 import { evidenceDir } from "../evidence/files.js";
 import { collectRunResult, RESULT_FILE } from "../evidence/run-tools.js";
-import { keepCodeTurn, keepCodeTurnContext, prepareCodeTurn, settleCodeTurnSkills, type CodeTurn } from "./code-turn.js";
+import { keepCodeTurn, keepCodeTurnContext, prepareCodeTurn, type CodeTurn } from "./code-turn.js";
 import { isTeamChildTurn, isTeamLeadTurn } from "../roles/orchestration.js";
 import { leadTurnWorktrees, TEAM_WORKTREES_EVENT, teamOffWorktrees } from "../roles/team-worktrees.js";
 import { contextPart, instructionHash, keepRunContext, runContextOf, type RunSkill } from "./run-context.js";
@@ -76,6 +76,9 @@ import { acceptanceChecksFor, acceptanceInContext, type AcceptanceCheck } from "
 import { parseReport } from "../node/report.js";
 import { jobOrigin } from "../remote/origin.js";
 import { LOCAL_ACCOUNT_NAME } from "../lib/desktop-user.js";
+import { renderSection } from "@ensemble/prompts";
+import { FIND_MORE, linkedSkillsOf, ownerSkills, SKILLS_COME_AFTER } from "./turn-packet.js";
+import { namedSkill, ownerSkillsHere, skillBlock, skillLines, skillReadsOf, type PointedSkill } from "./run-skills.js";
 import { purposeOf } from "../lib/skill-purpose.js";
 import { skillInstructions } from "../lib/skill-body.js";
 import { requireHostAccess, requireVerifiedUser } from "../lib/hosted-access.js";
@@ -472,8 +475,9 @@ function failureOf(failure: unknown): { kind: string; retryAfterSeconds?: number
 }
 
 /**
- * The skills a task run's brief carries: only the ones picked for the task and still on (a skill
- * turned off on the Skills page is never given), never one kept for other work (the morning brief).
+ * The skills a session Ensemble Node started gets in its brief, as before the Skills block: only the ones picked for the
+ * task and still on (a skill turned off on the Skills page is never given), never one kept for other work (the morning
+ * brief), each body cut to 900 characters. Node's own runs are left as they are.
  */
 export async function taskSkills(db: Pick<PrismaClient, "skill">, userId: string, skillIds: string[]): Promise<Array<{ id: string; name: string; body: string; scope: Prisma.JsonValue; provenance: string }>> {
   if (!skillIds.length) return [];
@@ -482,14 +486,56 @@ export async function taskSkills(db: Pick<PrismaClient, "skill">, userId: string
   return rows.filter((skill) => !purposeOf(skill.scope)).map((skill) => (skill.provenance === "library" ? { ...skill, body: skillInstructions(skill.body) } : skill));
 }
 
-async function brief(app: FastifyInstance, ctx: JobContext, settings: Settings, files: AttachedFile[] = [], copies: EngineCopies | null = null, pictures?: ContentPart[]): Promise<{ text: string; skills: RunSkill[] }> {
+/** A run Ensemble Node started (its own sessions and plan steps), not one a person or the assistant assigned. */
+const nodeRunOf = (context: unknown): boolean => {
+  const value = (context && typeof context === "object" ? context : {}) as { node?: unknown; mission?: unknown };
+  return Boolean(value.node || value.mission);
+};
+
+/**
+ * A task run's Skills block (workspace/run-skills.ts) and the folders its agent may read them in: the skills linked on its
+ * task, from its claim for a run from the web, else this computer's database (enabled, while the space has Skills on);
+ * Ensemble's `ensemble` skill for an agent with Ensemble's tools; then the finder's best few for the task. A node's run,
+ * and a run from a web that sent no skills, get none.
+ */
+export async function taskSkillBlock(app: FastifyInstance, ctx: JobContext, task: { title: string; description: string | null; skillIds: string[] } | null, moduleSet: string | null | undefined): Promise<{ skills: PointedSkill[]; reads: string[] }> {
+  const context = (ctx.job.context && typeof ctx.job.context === "object" ? ctx.job.context : {}) as { linkedSkills?: unknown; skillSpace?: unknown };
+  if (nodeRunOf(ctx.job.context)) return { skills: [], reads: [] };
+  const fromWeb = jobOrigin(ctx.job.context) === "web";
+  const linked = fromWeb ? linkedSkillsOf({ space: context.skillSpace, skills: context.linkedSkills }) : null;
+  if (fromWeb && !linked) return { skills: [], reads: [] };
+  const own = linked ? linked.skills : task && hasModule(moduleSet, "skills") ? await ownerSkills(app.prisma, ctx.userId, task.skillIds.slice(0, 12), { refs: false, take: 6 }) : [];
+  const named = await ownerSkillsHere(own.map(namedSkill));
+  const work = [task?.title ?? ctx.taskTitle, task?.description ?? "", ctx.job.instructions].filter(Boolean).join("\n");
+  const run = { space: linked?.space ?? null, fromWeb };
+  const skills = await skillBlock({ named, work, ...run, ensembleTools: isCodeEngine(ctx.job.provider) });
+  return { skills, reads: await skillReadsOf(skills, run) };
+}
+
+/** A run's Skills block, made once: an engine's run asks for its brief twice (before and after copying attached files). */
+const blocks = new WeakMap<JobContext, Promise<{ skills: PointedSkill[]; reads: string[] }>>();
+function blockOnce(ctx: JobContext, make: () => Promise<{ skills: PointedSkill[]; reads: string[] }>): Promise<{ skills: PointedSkill[]; reads: string[] }> {
+  let made = blocks.get(ctx);
+  if (!made) {
+    made = make();
+    blocks.set(ctx, made);
+  }
+  return made;
+}
+
+export async function brief(app: FastifyInstance, ctx: JobContext, settings: Settings, files: AttachedFile[] = [], copies: EngineCopies | null = null, pictures?: ContentPart[]): Promise<{ text: string; skills: RunSkill[]; reads: string[] }> {
   const task = await app.prisma.task.findFirst({
     where: { id: ctx.taskId },
     include: { page: true, project: { select: { name: true, notes: true } }, repo: { select: { fullName: true } } },
   });
   const doc = task?.page?.content ? PageDocument.parse(task.page.content) : null;
   const owner = await app.prisma.user.findUnique({ where: { id: ctx.userId }, select: { moduleSet: true } });
-  const skills = hasModule(owner?.moduleSet, "skills") && task?.skillIds.length ? await taskSkills(app.prisma, ctx.userId, task.skillIds) : [];
+  // A session Node started keeps its task's skills pasted, as it always had them; any other run is pointed to them.
+  const node = nodeRunOf(ctx.job.context);
+  const pasted = node && hasModule(owner?.moduleSet, "skills") && task?.skillIds.length ? await taskSkills(app.prisma, ctx.userId, task.skillIds) : [];
+  const block = node ? { skills: [], reads: [] } : await blockOnce(ctx, () => taskSkillBlock(app, ctx, task, owner?.moduleSet).catch((failure: unknown) => (app.log.warn({ err: failure }, "could not list the skills for the run"), { skills: [] as PointedSkill[], reads: [] as string[] })));
+  const skills = block.skills;
+  const more = [isCodeEngine(ctx.job.provider) ? FIND_MORE : "", skills.some((skill) => skill.run.source === "library") ? SKILLS_COME_AFTER : ""].filter(Boolean).join("\n");
   const previous = ctx.job.continueFromJobId
     ? await app.prisma.workspaceJob.findUnique({ where: { id: ctx.job.continueFromJobId }, include: { task: { select: { title: true } } } })
     : null;
@@ -518,12 +564,14 @@ async function brief(app: FastifyInstance, ctx: JobContext, settings: Settings, 
     previous
       ? `## This continues an earlier task\n“${previous.task.title}” worked in this same folder and ended ${previous.status}.\n${previous.summary ?? ""}`
       : "",
-    skills.length ? `## Skills picked for this task (follow them where they apply)\n${skills.map((skill) => `### ${skill.name}\n${skill.body.slice(0, 900)}`).join("\n\n")}` : "",
+    pasted.length ? `## Skills picked for this task (follow them where they apply)\n${pasted.map((skill) => `### ${skill.name}\n${skill.body.slice(0, 900)}`).join("\n\n")}` : "",
+    skills.length ? renderSection("code/11-skills", { skills: skillLines(skills), more }) : "",
     todayLine(settings.timezone),
   ];
   return {
     text: parts.filter(Boolean).join("\n\n"),
-    skills: skills.map((skill) => ({ id: skill.id, name: skill.name, source: skill.provenance === "library" ? "library" : "owner", sha256: instructionHash(skill.body.slice(0, 900)) })),
+    skills: pasted.length ? pasted.map((skill) => ({ id: skill.id, name: skill.name, source: skill.provenance === "library" ? "library" : "owner", sha256: instructionHash(skill.body.slice(0, 900)) })) : skills.map((skill) => skill.run),
+    reads: block.reads,
   };
 }
 
@@ -1030,6 +1078,7 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
     const files = await filesOnTask(prisma, userId, job.taskId).catch(() => []);
     const pictures: ContentPart[] = [];
     const briefed = await brief(app, ctx, settings, files, null, pictures);
+    ctx.skillReads = briefed.reads;
     const system = ownAgentPrompt(job.kind, ctx, settings, personName(user?.name));
     const messages: ModelMessage[] = [
       { role: "system", content: system },
@@ -1062,6 +1111,7 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
           // The whole packet for a new session (with a handoff record when it takes over from another), else what changed.
           codeTurn = await prepareCodeTurn(ctx, { owner: personName(user?.name), rules: engineRules(ctx), resume, head: initialHead || null, timezone: settings.timezone || "UTC", warn: harnessWarn });
           if (codeTurn.operation !== "resume") resume = null;
+          ctx.skillReads = codeTurn.reads;
           enginePromptText = codeTurn.prompt;
           await ctx.event("code_turn", { operation: codeTurn.operation, mode: codeTurn.record.mode, version: codeTurn.record.version, chars: codeTurn.record.chars, handoff: codeTurn.handoff?.record.id ?? null, skills: codeTurn.record.skills.length });
         } else {
@@ -1078,6 +1128,7 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
           return null;
         });
         const prepared = await brief(app, ctx, settings, files, copies);
+        ctx.skillReads = prepared.reads;
         skills = prepared.skills;
         fullSkills = prepared.skills;
         fullPrompt = enginePrompt(ctx, prepared.text);
@@ -1634,8 +1685,6 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
     }
   }
 
-  // The role's own skills leave the skill folder with its turn, before the folder is free for the next run (code-turn.ts).
-  if (codeTurn) await settleCodeTurnSkills(ctx, codeTurn).catch((failure: unknown) => harnessWarn(failure, "could not take the role's skills out of the skill folder"));
   // A Code tab turn the agent got: its packet is kept even when the turn then failed, as its session has it now.
   if (codeTurn && !codeTurnKept && (await engineSessionOf(prisma, job.id).catch(() => null))) await keepCodeTurn(prisma, run.id, codeTurn).catch((failure: unknown) => app.log.warn({ err: failure }, "could not keep the turn's packet"));
   // Ensemble runs the checks the agent reported again, and an assigned run's acceptance commands, and keeps each state of the run apart (completion.ts).

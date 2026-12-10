@@ -172,6 +172,9 @@ export async function deviceCapabilities(app: FastifyInstance): Promise<Record<s
     team: 1,
     // A permission answered on the web "for this run" becomes a rule of the run here (remote/policy.ts `judgeAnswer`).
     runAnswers: 1,
+    // The skills a run names come as references (id and the hash of their text) that this computer finds in its copy of the
+    // owner's skills, syncing or fetching a missing one (workspace/run-skills.ts): the claim's `packet.skills` and `skills`.
+    skillRefs: 1,
     // An assigned run's checks (the agent's, and the commands the claim's `acceptance` names) run again here when the
     // agent says it is done, and its end carries what they showed (`completion`): the web marks the task done only then.
     runVerification: 1,

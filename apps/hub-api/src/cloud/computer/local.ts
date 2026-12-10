@@ -15,7 +15,7 @@ import { sseHub } from "../../lib/sse.js";
 import { pageAgentText } from "../../pages/agent-context.js";
 import { RemoteError } from "../../remote/client.js";
 import { timing } from "../../remote/contract.js";
-import { cloudRequestOf, LOCAL_CLOUD_OWNER } from "../request.js";
+import { cloudRequestOf, cloudSkills, LOCAL_CLOUD_OWNER } from "../request.js";
 import { contextTierOf, fastOf } from "../../workspace/trust.js";
 import { startCloudRun, syncCloudRuns, type CloudSink } from "./run.js";
 import { useCopilotWebCheck, type CopilotWeb } from "./copilot.js";
@@ -122,6 +122,7 @@ export async function startLocalCloudRun(prisma: PrismaClient, jobId: string, lo
   const request = job ? cloudRequestOf(job.context) : null;
   if (!job || !request || !job.leaseToken) return;
   const page = await pageAgentText(prisma, job.userId, job.task.page?.content ?? null, job.task.notes, 6000, 9500).catch(() => job.task.notes ?? "");
+  const skills = await cloudSkills(prisma, job).catch(() => []);
   await startCloudRun(
     localCloudSink(prisma),
     {
@@ -139,7 +140,7 @@ export async function startLocalCloudRun(prisma: PrismaClient, jobId: string, lo
       contextTier: contextTierOf(job.context),
       fast: fastOf(job.context),
     },
-    request,
+    skills.length ? { ...request, skills } : request,
     log,
   );
 }

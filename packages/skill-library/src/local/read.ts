@@ -137,17 +137,3 @@ export async function recordUse(root: string, ids: readonly string[], now = new 
   for (const id of ids) usage[id] = { count: (usage[id]?.count ?? 0) + 1, lastAt: now.toISOString() };
   await writeJsonInStore(root, [USAGE_FILE], usage).catch(() => undefined);
 }
-
-/**
- * A library skill's files on this computer, by the skill's id in any space of the copy: what the
- * Agents tab copies beside the SKILL.md it writes for a turn. Null when the copy has none.
- */
-export async function storedSkillFiles(root: string, skillId: string): Promise<{ folder: string; files: Array<{ path: string; sha: string; size: number }> } | null> {
-  const copy = await readLocalCopy(root);
-  for (const space of copy.spaces.values()) {
-    const skill = space.skills.find((row) => row.id === skillId);
-    const files = skill?.files?.filter((file) => file.ok) ?? [];
-    if (skill && files.length) return { folder: skillFolderPath(copy, space, skill), files: files.map(({ path, sha, size }) => ({ path, sha, size })) };
-  }
-  return null;
-}

@@ -2,9 +2,10 @@
  * The folders where coding agents keep the skills they load for the person: the shared
  * `~/.agents/skills`, each agent's own skill folder, and the plugins and marketplaces their skills
  * come from. A run reads them in every mode, as the agent itself does when it loads a skill, and a
- * script there runs without counting as a change to its folder (`judge.ts`). Writing there is judged
- * like writing any other folder outside the run's. Credential files (`.env`, keys) and git's own
- * files inside them are left to the run's usual rules. docs/30 §10.
+ * script there runs without counting as a change to its folder (`judge.ts`); so do the skill folders a
+ * run was given (`JobContext.skillReads`, workspace/run-skills.ts). Writing there is judged like writing
+ * any other folder outside the run's. Credential files (`.env`, keys) and git's own files inside them
+ * are left to the run's usual rules. docs/30 §10.
  */
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";

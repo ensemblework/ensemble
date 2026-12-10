@@ -342,7 +342,7 @@ Off, no other editor tool gives a skill either. `GET /api/bridge/skills`, `/api/
 - The bridge returns stored text without a new redaction pass; ingest and file paths have their own redaction.
 - OAuth is authorization-code/PKCE only. A static key or stdio remains available; anonymous access to workspace tools is not offered.
 
-The task-scoped `scripts/ensemble-ask-mcp.mjs` server used inside managed engine runs asks questions for its run and runs the everyday actions under the job's lease. It is not the Context Bridge and does not widen an editor's `ens_` key ([30](30_ENGINES.md)).
+The task-scoped `scripts/ensemble-ask-mcp.mjs` server used inside managed engine runs asks questions for its run and runs the everyday actions under the job's lease. Its `ensemble_find_skill` and `ensemble_load_skill` take the shapes of §5.6 and are answered by the computer's runtime from its files, never by this server ([04 §2.3](04_MODULE_SKILL_FORGE.md#23-the-skills-block-pointers-not-copies)). It is not the Context Bridge and does not widen an editor's `ens_` key ([30](30_ENGINES.md)).
 
 ## 7. What `ensemble_gaps` says
 

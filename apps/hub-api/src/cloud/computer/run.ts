@@ -151,7 +151,7 @@ export async function startCloudRun(client: CloudSink, spec: CloudStart, request
   try {
     if (spec.folderProblem) throw new CloudStartError(spec.folderProblem);
     const repo = await cloudRepo({ repoUrl: spec.repoUrl, folderLabel: spec.folderLabel, folder: spec.folder, taskRepo: request.repo, base: request.base });
-    const prompt = cloudPrompt(spec, request.agent, repo.repo, request.thread);
+    const prompt = cloudPrompt(spec, request.agent, repo.repo, request.thread, request.skills);
     const tuning = cloudTuning(spec);
     if (request.agent === "codex") {
       const checked = cachedCloudAgents()?.find((row) => row.id === "codex");

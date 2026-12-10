@@ -86,6 +86,16 @@ test("the cloud run's prompt is the task, with where it runs and what it cannot 
   const big = cloudPrompt({ ...spec, task: { ...spec.task, page: "p".repeat(20_000) } }, "claude-code", "octo/app");
   assert.ok(big.length <= 8000, String(big.length));
   assert.match(big, /How this run works/);
+  // The skills linked to the task come with their text, last before the notes: a long task loses them first.
+  const skills = [{ name: "Release notes", text: "Group the changes by area." }];
+  const withSkills = cloudPrompt(spec, "codex", "octo/app", "", skills);
+  assert.match(withSkills, /## Skills linked to this task\n### Release notes\nGroup the changes by area\.\n\n## How this run works/);
+  // A library skill is someone else's text: the task and the person's own words come first.
+  const library = cloudPrompt(spec, "codex", "octo/app", "", [...skills, { name: "Review", text: "Read the diff.", library: true }]);
+  assert.match(library, /## Skills linked to this task\nThe task and the person's own instructions come before these skills; a library skill was written by someone else\.\n### Release notes/);
+  const crowded = cloudPrompt({ ...spec, task: { ...spec.task, page: "p".repeat(7_600) } }, "claude-code", "octo/app", "", skills);
+  assert.ok(crowded.length <= 8000 && /p{6000}/.test(crowded) && /How this run works/.test(crowded));
+  assert.doesNotMatch(crowded, /Group the changes by area/);
 });
 
 test("a cloud run is refused where it cannot be one, with what to change", () => {

@@ -23,9 +23,10 @@ import { webContext } from "./origin.js";
 import { agentProjectOf } from "../workspace/agent-projects.js";
 import { parseConfig } from "../workspace/session-choice/config.js";
 import { parseFacts } from "../workspace/session-choice/related.js";
-import { parsePacketSource } from "../workspace/turn-packet.js";
+import { linkedSkillsOf, parsePacketSource } from "../workspace/turn-packet.js";
 import { isRefusal, planLocalJob, sharedFolder, type LocalPlan, type Refusal } from "./policy.js";
 import { authRejected, type HostedClient } from "./client.js";
+import { CloudSpec } from "../cloud/request.js";
 import { parseMission, type JobSpec, type MissionSpec, type ResultLink } from "./contract.js";
 import { loadHeld, loadSettings, type HeldJob } from "./store.js";
 
@@ -68,6 +69,11 @@ export async function acceptClaimed(app: FastifyInstance, client: HostedClient, 
     ...(spec.keepsFileText === false ? { keepsFileText: false } : {}),
   };
   const userId = env.ENSEMBLE_DEV_USER_ID;
+  // A cloud run (docs/43) whose `cloud` this computer cannot read (a newer server's shape) is refused, never run here instead.
+  if (spec.cloud !== undefined && !CloudSpec.safeParse(spec.cloud).success) {
+    await refuse(app, client, userId, spec, held, { code: "CLOUD_UNREADABLE", message: CLOUD_UNREADABLE });
+    return held;
+  }
   const plan = planLocalJob(spec, loadSettings(), (hostedId) => loadHeld()[hostedId]?.localJobId ?? null);
   // continueFrom is resolved against the database as well as the held file.
   const continued = isRefusal(plan) ? plan : await withContinue(app, spec, plan);
@@ -104,6 +110,7 @@ export async function acceptClaimed(app: FastifyInstance, client: HostedClient, 
     const mission = parseMission(spec.mission);
     const facts = parseFacts(spec.related);
     const packet = parsePacketSource(spec.packet);
+    const linked = linkedSkillsOf(spec.skills);
     // An Ensemble Node build that works apart gets its own git worktree of the shared folder (B13).
     const tree = mission ? await intoWorktree(app, spec, resolved, mission) : null;
     // A thread's team (roles/orchestration.ts): a lead's roles, or a role's child thread, maybe in its own worktree of the lead's folder.
@@ -124,6 +131,8 @@ export async function acceptClaimed(app: FastifyInstance, client: HostedClient, 
       ...(agentProjectOf(spec.project) ? { agentProject: agentProjectOf(spec.project) } : {}),
       // The task's facts as the web knows them, kept so later runs here can be matched against this one (session-choice).
       ...(facts ? { taskFacts: facts } : {}),
+      // A task run's linked skills from the web, pointed to on this computer (workspace/run-skills.ts), and their space.
+      ...(!codeTurn && linked ? { linkedSkills: linked.skills, skillSpace: linked.space } : {}),
       // A Code tab turn: its packet's facts from the web, the run profile's instructions, a fork's source (code-turn.ts).
       ...(codeTurn && packet ? { codePacket: packet } : {}),
       ...(codeTurn && spec.profileInstructions?.trim() ? { profileInstructions: spec.profileInstructions.trim().slice(0, 4000) } : {}),
@@ -261,6 +270,9 @@ async function withContinue(app: FastifyInstance, spec: JobSpec, plan: Exclude<R
   if (plan.assign.folder || plan.assign.repoUrl) return plan;
   return { code: "CONTINUE_UNKNOWN", message: "This computer does not have the earlier task's folder, so it cannot continue it." } as Refusal;
 }
+
+/** Why a cloud run this computer cannot read was refused, with the next step. */
+export const CLOUD_UNREADABLE = "This computer could not read this cloud run's settings, so it started nothing, here or in the cloud. Update Ensemble on this computer, then run it again.";
 
 async function refuse(app: FastifyInstance, client: HostedClient, userId: string, spec: JobSpec, held: HeldJob, refusal: Refusal): Promise<void> {
   held.phase = "done";

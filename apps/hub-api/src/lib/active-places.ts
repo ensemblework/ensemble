@@ -7,7 +7,13 @@ import { lockUserTransaction } from "./user-lock.js";
 export const PLACE_HEADER = "x-ensemble-place";
 export const PLACE_ACCOUNT_HEADER = "x-ensemble-place-account";
 export const PLACE_SURFACE_HEADER = "x-ensemble-place-surface";
-export const PLACE_LEASE_MS = 60_000;
+/**
+ * How long a place stays occupied with no heartbeat. Three minutes covers a short sleep and a
+ * background tab whose timers are clamped to about a minute, so those are not a new session.
+ * A tab that actually went away still frees its slot. The same window id renews after this
+ * without counting as another place.
+ */
+export const PLACE_LEASE_MS = 180_000;
 /** Open places per pool: Ensemble's web and desktop windows share three; Ensemble Node is live in one window at a time. */
 export const PLACE_LIMITS = { ensemble: 3, node: 1 } as const;
 export const PlaceInput = z.object({
@@ -86,8 +92,9 @@ export async function heartbeatPlace(db: PrismaClient, request: FastifyRequest, 
       return { allowed: false, code: "PLACE_REPLACED", places };
     }
     const others = (await activePlaces(tx, userId, input.surface, now)).filter((place) => place.windowId !== input.id);
-    // A place already live keeps its slot unless `limit` live places rank before it (by window id: stable, so the same
-    // ones keep theirs on every heartbeat); the rest lapse in a minute. Joining needs a free slot.
+    // This window's own row is one place even when its lease has lapsed: only other live places count, so coming
+    // back does not add a second row. A place already live keeps its slot unless `limit` live places rank before it
+    // (by window id: stable, so the same ones keep theirs on every heartbeat). A new window needs a free slot.
     const ahead = held && replace === undefined ? others.filter((place) => place.windowId < input.id) : others;
     if (ahead.length >= limit) return { allowed: false, code: "PLACE_LIMIT", places: others };
     const label = placeLabel(String(request.headers["user-agent"] ?? ""));
@@ -117,17 +124,37 @@ export async function releasePlace(db: PrismaClient, request: FastifyRequest, in
   });
 }
 
+const placeRefusal = (code: "PLACE_WRONG_SURFACE" | "PLACE_REPLACED" | "PLACE_EXPIRED" | "PLACE_LIMIT", places: Awaited<ReturnType<typeof activePlaces>>) => ({
+  error: code === "PLACE_WRONG_SURFACE" ? "Choose a place in this app." : "Choose an open place to continue here.",
+  code,
+  places,
+});
+
 export async function checkPlace(db: PrismaClient, request: FastifyRequest) {
   const id = request.headers[PLACE_HEADER] ?? streamPlace(request)?.place;
   if (request.authVia !== "session" || id === undefined) return null;
   const userId = accountIdOf(request);
   const surface = requestSurface(request);
-  const place = typeof id === "string" && z.string().uuid().safeParse(id).success
-    ? await db.activePlace.findUnique({ where: { userId_windowId: { userId, windowId: id } } })
-    : null;
-  if (place && poolOf(place.surface) !== poolOf(surface)) return { error: "Choose a place in this app.", code: "PLACE_WRONG_SURFACE", places: await activePlaces(db, userId, surface) };
-  if (place && !place.revoked && !place.released && place.lastSeen.getTime() > Date.now() - PLACE_LEASE_MS) return null;
-  return { error: "Choose an open place to continue here.", code: place?.revoked ? "PLACE_REPLACED" : "PLACE_EXPIRED", places: await activePlaces(db, userId, surface) };
+  const windowId = typeof id === "string" && z.string().uuid().safeParse(id).success ? id : null;
+  const place = windowId ? await db.activePlace.findUnique({ where: { userId_windowId: { userId, windowId } } }) : null;
+  if (place && poolOf(place.surface) !== poolOf(surface)) return placeRefusal("PLACE_WRONG_SURFACE", await activePlaces(db, userId, surface));
+  if (place?.revoked) return placeRefusal("PLACE_REPLACED", await activePlaces(db, userId, surface));
+  // A live lease needs no write. A lapsed one on this same window is still that place: renew it when the
+  // other live places leave room, so a wake-up request is not mistaken for a session that has to choose.
+  if (place && !place.released && place.lastSeen.getTime() > Date.now() - PLACE_LEASE_MS) return null;
+  if (!place || place.released) return placeRefusal("PLACE_EXPIRED", await activePlaces(db, userId, surface));
+  return db.$transaction(async (tx) => {
+    await lockUserTransaction(tx, userId);
+    const now = new Date();
+    const current = await tx.activePlace.findUnique({ where: { userId_windowId: { userId, windowId: place.windowId } } });
+    if (!current || current.released || poolOf(current.surface) !== poolOf(surface)) return placeRefusal("PLACE_EXPIRED", await activePlaces(tx, userId, surface, now));
+    if (current.revoked) return placeRefusal("PLACE_REPLACED", await activePlaces(tx, userId, surface, now));
+    if (current.lastSeen.getTime() > now.getTime() - PLACE_LEASE_MS) return null;
+    const others = (await activePlaces(tx, userId, surface, now)).filter((row) => row.windowId !== current.windowId);
+    if (others.length >= placeLimit(surface)) return placeRefusal("PLACE_LIMIT", others);
+    await tx.activePlace.update({ where: { userId_windowId: { userId, windowId: current.windowId } }, data: { lastSeen: now } });
+    return null;
+  });
 }
 
 export function checkPlaceAccount(request: FastifyRequest) {
