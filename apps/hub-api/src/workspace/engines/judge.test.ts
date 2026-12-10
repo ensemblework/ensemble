@@ -975,6 +975,14 @@ test("Claude Code's own sandbox follows the outside-folder setting", () => {
   const both = claudeFilesystem({ ...base, access: "read-write", homeEntries: ["Documents", "code", ".zshrc", ".ssh", "Library", "AppData"] });
   assert.deepEqual(both.allowWrite, [...base.writable, "/h/Documents", "/h/code"]);
   assert.deepEqual(both.denyWrite, base.closed);
+  // Ensemble's skill folders lie in its data folder, which stays closed: they alone open for reading, in every mode.
+  const data = { ...base, closed: [...base.closed, "/h/.local/share/ensemble"], ensembleSkills: ["/h/.local/share/ensemble/skills", "/h/.local/share/ensemble/run-skills"] };
+  for (const access of ["read", "read-write", "none"] as const) {
+    const fs = claudeFilesystem({ ...data, access });
+    assert.ok(fs.denyRead.includes("/h/.local/share/ensemble"), access);
+    assert.ok(fs.allowRead?.includes("/h/.local/share/ensemble/skills") && fs.allowRead.includes("/h/.local/share/ensemble/run-skills"), access);
+    assert.ok(!fs.allowWrite.some((path) => path.startsWith("/h/.local/share/ensemble")), access);
+  }
 });
 
 test("Ensemble's own board tools go ahead without a prompt, even in Ask in an untrusted folder; other MCP tools follow the mode", async () => {
@@ -1168,6 +1176,56 @@ test("the agents' skill folders are read in every mode, and running a skill's sc
   } finally {
     if (saved === undefined) delete process.env.CODEX_HOME;
     else process.env.CODEX_HOME = saved;
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("the skills a run's packet points to are read in every mode and never written: Ensemble's skill folders in its data folder", async () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "ensemble-own-skills-")));
+  const saved = process.env.ENSEMBLE_REMOTE_STATE_DIR;
+  try {
+    process.env.ENSEMBLE_REMOTE_STATE_DIR = join(base, "data");
+    const skill = join(base, "data", "skills", "space-1", "library", "review");
+    mkdirSync(join(skill, "scripts"), { recursive: true });
+    writeFileSync(join(skill, "SKILL.md"), "# review");
+    writeFileSync(join(skill, "scripts", "check.py"), "print('ok')");
+    const given = join(base, "data", "run-skills", "notes-0123456789ab");
+    mkdirSync(given, { recursive: true });
+    writeFileSync(join(given, "SKILL.md"), "# notes");
+    writeFileSync(join(base, "data", "secret.key"), "key");
+    const folder = join(base, "runs", "job-1");
+    mkdirSync(folder, { recursive: true });
+    for (const [mode, run] of Object.entries(allModes(folder))) {
+      for (const [tool, input] of [
+        ["Read", { file_path: join(skill, "SKILL.md") }],
+        ["Read", { file_path: join(given, "SKILL.md") }],
+        ["Grep", { pattern: "review", path: join(base, "data", "skills") }],
+      ] as const) {
+        const answer = await judgeEngineCall(run, { tool, input });
+        assert.equal(answer.decision, "allow", `${mode}: ${tool} ${JSON.stringify(input)}: ${answer.message}`);
+      }
+      for (const [tool, input] of [
+        ["Write", { file_path: join(skill, "SKILL.md") }],
+        ["Bash", { command: `echo x >> ${join(given, "SKILL.md")}` }],
+        ["Read", { file_path: join(base, "data", "secret.key") }],
+        ["Grep", { pattern: "key", path: join(base, "data") }],
+      ] as const) {
+        const answer = await judgeEngineCall(run, { tool, input });
+        assert.equal(answer.decision, "deny", `${mode}: ${tool} ${JSON.stringify(input)}`);
+        assert.match(answer.message ?? "", /Ensemble's own data|holds/, `${mode}: ${tool}: ${answer.message}`);
+      }
+    }
+    // Read by a command, and a library skill's script there run as a read of its folder, without a question; No access too.
+    for (const over of [{ accessMode: "auto" }, { accessMode: "auto", outsideAccess: "none" }] as const) {
+      const { run, asked } = answering("allow", { root: folder, workspace: join(base, "runs"), job: { unattended: false }, ...over });
+      assert.equal((await judgeEngineCall(run, { tool: "Bash", input: { command: `cat ${join(skill, "SKILL.md")} ${join(given, "SKILL.md")}` } })).decision, "allow");
+      assert.equal((await judgeEngineCall(run, { tool: "Bash", input: { command: `python3 ${join(skill, "scripts", "check.py")}` } })).decision, "allow");
+      assert.equal((await judgeEngineCall(run, { tool: "Read", input: { file_path: join(skill, "SKILL.md") } })).decision, "allow");
+      assert.deepEqual(asked, [], JSON.stringify(over));
+    }
+  } finally {
+    if (saved === undefined) delete process.env.ENSEMBLE_REMOTE_STATE_DIR;
+    else process.env.ENSEMBLE_REMOTE_STATE_DIR = saved;
     rmSync(base, { recursive: true, force: true });
   }
 });

@@ -62,12 +62,15 @@ function parsed(text: string, dir: string): SharedSkills | null {
 function layoutFolder(code: string): string | null {
   // lib/ensemble.mjs of an archive (Homebrew, Scoop, winget, the install scripts), dist/ensemble.mjs of the npm package.
   if (["lib", "dist"].includes(basename(code))) return join(dirname(code), "share", "skills");
-  // The nearest src/ above decides: <sidecar>/app/src/… of a sidecar, apps/cli/src/… of a checkout (once the CLI is built).
+  // The nearest src/ above decides: <sidecar>/app/src/… of a sidecar, apps/cli/src/… of a checkout (once the CLI is built),
+  // and the API run from the same checkout (apps/hub-api/src/…, a runner started from source) reads that build's too.
   for (let at = code; dirname(at) !== at; at = dirname(at)) {
     if (basename(at) !== "src") continue;
     const owner = dirname(at);
     if (basename(owner) === "app") return join(dirname(owner), "share", "skills");
-    if (basename(owner) === "cli" && basename(dirname(owner)) === "apps") return join(owner, "share", "skills");
+    if (basename(dirname(owner)) !== "apps") return null;
+    if (basename(owner) === "cli") return join(owner, "share", "skills");
+    if (basename(owner) === "hub-api") return join(dirname(owner), "cli", "share", "skills");
     return null;
   }
   return null;
@@ -76,7 +79,7 @@ function layoutFolder(code: string): string | null {
 /**
  * The `share/skills` folder of the install the code at `from` runs in (its `import.meta.url` or path), in its known
  * layout only: `<install>/share/skills` beside an archive's `lib/` or the npm package's `dist/`, `<sidecar>/share/skills`
- * for a sidecar's `app/src/…`, `apps/cli/share/skills` for a checkout. Never another folder above it, so another install's
+ * for a sidecar's `app/src/…`, `apps/cli/share/skills` for a checkout's CLI and API. Never another folder above it, so another install's
  * skills are never picked up. Null when that folder is missing; a folder whose manifest is broken is still the answer
  * (`readSharedSkills` then reads nothing).
  */

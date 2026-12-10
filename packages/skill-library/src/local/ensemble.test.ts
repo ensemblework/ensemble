@@ -36,6 +36,11 @@ test("an install finds its own share/skills from where its code runs: an archive
   assert.equal(sharedSkillsDir(pathToFileURL(join(checkout, "src", "skills", "local.ts"))), null, "a checkout before the CLI is built has none");
   file(join(checkout, "share", "skills", "manifest.json"), manifest());
   assert.equal(sharedSkillsDir(pathToFileURL(join(checkout, "src", "skills", "local.ts"))), join(checkout, "share", "skills"), "and its build's once built");
+  // The API run from the same checkout reads the CLI build's folder; another app's code reads none.
+  file(join(scratch, "repo", "apps", "hub-api", "src", "workspace", "run-skills.ts"));
+  assert.equal(sharedSkillsDir(pathToFileURL(join(scratch, "repo", "apps", "hub-api", "src", "workspace", "run-skills.ts"))), join(checkout, "share", "skills"));
+  file(join(scratch, "repo", "apps", "hub-web", "src", "page.ts"));
+  assert.equal(sharedSkillsDir(pathToFileURL(join(scratch, "repo", "apps", "hub-web", "src", "page.ts"))), null);
 });
 
 test("only the install's own folder: never another install's above it, and a broken one is still the answer", async () => {
