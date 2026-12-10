@@ -37,6 +37,7 @@ import {
   quietArgs,
   realOutside,
   RUN_RULE_SOURCE,
+  runSkillRead,
   segmentReadsOnly,
   unseenMessage,
   unseenPath,
@@ -68,12 +69,13 @@ export type EngineAnswer = { decision: "allow" | "deny"; message?: string; updat
  */
 /**
  * The run's own Ensemble tools that pass without a prompt; ensemble_act and ensemble_app_call change things and are
- * asked about like a command. web_search, web_read and web_map only read the public web, in this computer's own browser,
+ * asked about like a command. ensemble_find_skill and ensemble_load_skill read skills on this computer (workspace/run-skills.ts).
+ * web_search, web_read and web_map only read the public web, in this computer's own browser,
  * and refuse by themselves when the run has the internet off (its browser operation is loopback-only). A team lead's
  * run tools start its roles' threads, which the person turned on with the team and which ask for their own calls in
  * the lead's mode or a narrower one (roles/team-run.ts).
  */
-export const ENSEMBLE_OWN_TOOLS = ["ask_person", "report_result", "attach_evidence", "ensemble_list_tasks", "ensemble_search", "ensemble_create_task", "ensemble_context", "ensemble_actions", "ensemble_apps", "secret_http", "web_search", "web_read", "web_map", "ensemble_delegate", "ensemble_message_role", "ensemble_team"] as const;
+export const ENSEMBLE_OWN_TOOLS = ["ask_person", "report_result", "attach_evidence", "ensemble_list_tasks", "ensemble_search", "ensemble_create_task", "ensemble_context", "ensemble_actions", "ensemble_apps", "ensemble_find_skill", "ensemble_load_skill", "secret_http", "web_search", "web_read", "web_map", "ensemble_delegate", "ensemble_message_role", "ensemble_team"] as const;
 
 const ALLOW: EngineAnswer = { decision: "allow" };
 const READS = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead"]);
@@ -106,8 +108,9 @@ function refused(result: { result: unknown } | null): EngineAnswer {
 async function outside(ctx: JobContext, path: string, write: boolean, options: { command?: string; withdrawn?: AbortSignal } = {}): Promise<EngineAnswer & { asked?: boolean }> {
   const real = await realOutside(path);
   if (harmlessPath(real) || harmlessPath(path)) return ALLOW;
-  // The agents' own skill folders are read in every mode, as the agent reads them when it loads a skill.
-  if (!write && inSkillFolder(real) && !outsideRefusal(real, false)) return ALLOW;
+  // The agents' own skill folders are read in every mode, as the agent reads them when it loads a skill; so are the skills
+  // this run was given (some in Ensemble's data, which the floor shuts otherwise).
+  if (!write && ((inSkillFolder(real) && !outsideRefusal(real, false)) || runSkillRead(ctx, real))) return ALLOW;
   // The run's own agent's state for its own session, like its temporary folder: read anywhere in it, written only in its
   // scratch (Copilot's session-state files, Claude Code's folder for the session), and each write kept with the run's outside changes.
   if (inAgentState(ctx, real, write) && !(await floorRefusal(real, write))) {
@@ -124,11 +127,21 @@ export function pathsOf(input: Record<string, unknown>): string[] {
   return [str(input.file_path), str(input.path), str(input.notebook_path), str(input.filePath), ...many.map(str)].filter((value): value is string => Boolean(value));
 }
 
-/** Where a glob that names its place looks (`~/notes/*.md`, `/srv/app/src`): the folder before its first wildcard. */
+/**
+ * Where a glob that names its place looks (`~/notes/*.md`, `/srv/app/src`): the folder before its first wildcard, once
+ * each `..` has taken the part before it: `/data/skills/<a wildcard>/../../<a wildcard>.json` looks in `/data`.
+ */
 export function globRoot(pattern: unknown): string | null {
   const text = str(pattern)?.trim();
   if (!text || !/^(?:~(?=[\\/]|$)|[\\/]|[A-Za-z]:[\\/])/.test(text)) return null;
-  return text.split(/[*?[{]/)[0]!.replace(/[^\\/]*$/, "") || "/";
+  const [first, ...rest] = text.split(/[\\/]/);
+  const parts: string[] = [];
+  for (const part of rest) {
+    if (part === "..") parts.pop();
+    else if (part !== ".") parts.push(part);
+  }
+  const climbed = [first, ...parts].join("/") || "/";
+  return climbed.split(/[*?[{]/)[0]!.replace(/[^\\/]*$/, "") || "/";
 }
 
 /** The files a patch in the apply_patch form adds, changes, deletes or moves to (`*** Update File: …`, `*** Move to: …`). */
@@ -417,7 +430,7 @@ async function judgeShell(ctx: JobContext, command: string, withdrawn: AbortSign
   const scratch: string[] = [];
   const mark = (path: string, write: boolean) => touched.set(path, (touched.get(path) ?? false) || write);
   const writesIn: string[] = [];
-  const roots = skillRootsHere();
+  const roots = [...skillRootsHere(), ...(ctx.skillReads ?? [])];
   // Paths are judged where they really are: a link in the folder can lead out of it, a `..` after one back in.
   const realRoot = await realOutside(ctx.root);
   const placed = atEachPlace(parsed);

@@ -66,7 +66,7 @@ import { MISSING_SECRET_RULE, secretRules } from "../lib/run-secrets.js";
 import { runCredentials } from "../credentials/run-env.js";
 import { evidenceDir } from "../evidence/files.js";
 import { collectRunResult, RESULT_FILE } from "../evidence/run-tools.js";
-import { keepCodeTurn, keepCodeTurnContext, prepareCodeTurn, settleCodeTurnSkills, type CodeTurn } from "./code-turn.js";
+import { keepCodeTurn, keepCodeTurnContext, prepareCodeTurn, type CodeTurn } from "./code-turn.js";
 import { isTeamChildTurn, isTeamLeadTurn } from "../roles/orchestration.js";
 import { leadTurnWorktrees, TEAM_WORKTREES_EVENT, teamOffWorktrees } from "../roles/team-worktrees.js";
 import { contextPart, instructionHash, keepRunContext, runContextOf, type RunSkill } from "./run-context.js";
@@ -1062,6 +1062,7 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
           // The whole packet for a new session (with a handoff record when it takes over from another), else what changed.
           codeTurn = await prepareCodeTurn(ctx, { owner: personName(user?.name), rules: engineRules(ctx), resume, head: initialHead || null, timezone: settings.timezone || "UTC", warn: harnessWarn });
           if (codeTurn.operation !== "resume") resume = null;
+          ctx.skillReads = codeTurn.reads;
           enginePromptText = codeTurn.prompt;
           await ctx.event("code_turn", { operation: codeTurn.operation, mode: codeTurn.record.mode, version: codeTurn.record.version, chars: codeTurn.record.chars, handoff: codeTurn.handoff?.record.id ?? null, skills: codeTurn.record.skills.length });
         } else {
@@ -1634,8 +1635,6 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
     }
   }
 
-  // The role's own skills leave the skill folder with its turn, before the folder is free for the next run (code-turn.ts).
-  if (codeTurn) await settleCodeTurnSkills(ctx, codeTurn).catch((failure: unknown) => harnessWarn(failure, "could not take the role's skills out of the skill folder"));
   // A Code tab turn the agent got: its packet is kept even when the turn then failed, as its session has it now.
   if (codeTurn && !codeTurnKept && (await engineSessionOf(prisma, job.id).catch(() => null))) await keepCodeTurn(prisma, run.id, codeTurn).catch((failure: unknown) => app.log.warn({ err: failure }, "could not keep the turn's packet"));
   // Ensemble runs the checks the agent reported again, and an assigned run's acceptance commands, and keeps each state of the run apart (completion.ts).

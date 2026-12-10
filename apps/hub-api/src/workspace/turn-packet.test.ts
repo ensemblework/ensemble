@@ -78,15 +78,27 @@ test("of two facts with the same label, the one removed is named and the other l
   assert.doesNotMatch(back.prompt, /semicolons|No longer listed/);
 });
 
-test("a turn that leaves the skill folder as it was (read-only) reports the skills unchanged", () => {
-  const skills = { folder: ".claude/skills", list: [{ name: "ensemble-debugging", description: "Use when a test fails." }] };
-  const first = buildPacket(input({ skills }));
-  const kept = buildPacket(input({ skills: "unchanged", message: "Look again.", previous: first.record.delivered }));
-  assert.deepEqual([kept.record.mode, kept.prompt], ["none", "Look again."]);
-  assert.deepEqual(kept.record.delivered.skills, ["ensemble-debugging"]);
-  // Skills Ensemble did take away are still said to be gone.
-  const gone = buildPacket(input({ skills: null, message: "Go on.", previous: kept.record.delivered }));
-  assert.match(gone.prompt, /The skills listed earlier are no longer in your skill folder/);
+const DEBUGGING = { name: "debugging", line: "- debugging: Use when a test fails. → /home/mira/.local/share/ensemble/skills/space/learned/debugging/SKILL.md" };
+const ENSEMBLE = { name: "ensemble", line: "- ensemble: Read the person's Ensemble workspace. → /opt/ensemble/share/skills/ensemble/SKILL.md" };
+
+test("the Skills block points to each skill's SKILL.md on the computer and says how to find more; nothing is said of a skill folder", () => {
+  const first = buildPacket(input({ skills: [DEBUGGING, ENSEMBLE] }));
+  assert.match(first.prompt, /Skills for this work \(read the file before you start that kind of work\):\n- debugging: Use when a test fails\. → \/home\/mira\/[^\n]+\/SKILL\.md\n- ensemble: [^\n]+ → \/opt\/ensemble\/share\/skills\/ensemble\/SKILL\.md\nFind more with ensemble_find_skill\./);
+  assert.doesNotMatch(first.prompt, /skill folder|\.claude\/skills/);
+  assert.deepEqual(first.record.skills, ["debugging", "ensemble"]);
+  // The same lines: nothing is said again. A path that moved (a new install) is a change, and the whole block comes again.
+  const same = buildPacket(input({ skills: [DEBUGGING, ENSEMBLE], message: "Look again.", previous: first.record.delivered }));
+  assert.deepEqual([same.record.mode, same.prompt], ["none", "Look again."]);
+  const moved = buildPacket(input({ skills: [DEBUGGING, { ...ENSEMBLE, line: ENSEMBLE.line.replace("/opt/ensemble", "/opt/ensemble-0.9.20") }], message: "Go on.", previous: same.record.delivered }));
+  assert.match(moved.prompt, /The skills for this work changed \(read the file before you start that kind of work\):\n- debugging: [^\n]+\n- ensemble: [^\n]+\/opt\/ensemble-0\.9\.20\//);
+  // None left: said once.
+  const gone = buildPacket(input({ skills: [], message: "Go on.", previous: moved.record.delivered }));
+  assert.match(gone.prompt, /The skills listed earlier no longer apply/);
+  const after = buildPacket(input({ skills: [], message: "Thanks.", previous: gone.record.delivered }));
+  assert.deepEqual([after.record.mode, after.prompt], ["none", "Thanks."]);
+  // A session an older release started knows no lines yet: they come with its next turn.
+  const older = { ...first.record.delivered, skillLines: null };
+  assert.match(buildPacket(input({ skills: [DEBUGGING], message: "Go on.", previous: older })).prompt, /The skills for this work changed/);
 });
 
 test("the first turn gets the whole packet; a later turn gets the message and only the facts that changed", () => {
@@ -120,16 +132,16 @@ test("the first turn gets the whole packet; a later turn gets the message and on
 });
 
 test("a later turn repeats the run's rules, profile, skills and acceptance only when they changed", () => {
-  const first = buildPacket(input({ profile: "Use tabs.", skills: { folder: ".claude/skills", list: [{ name: "ensemble-debugging", description: "Use when a test fails." }] } }));
+  const first = buildPacket(input({ profile: "Use tabs.", skills: [DEBUGGING] }));
   assert.match(first.prompt, /Standing instructions from Mira[\s\S]*Use tabs\./);
-  assert.match(first.prompt, /Skills for this run are in \.claude\/skills[\s\S]*- ensemble-debugging: Use when a test fails\./);
+  assert.match(first.prompt, /Skills for this work[\s\S]*- debugging: Use when a test fails\./);
   const rules = ["- You're in /work/fieldnote.", "- There is no internet in this run."];
-  const later = buildPacket(input({ rules, profile: "Use spaces.", skills: { folder: ".claude/skills", list: [{ name: "ensemble-debugging", description: "Use when a test fails." }] }, acceptance: [{ id: "AC-1", text: "XLSX keeps the order." }], previous: first.record.delivered }));
+  const later = buildPacket(input({ rules, profile: "Use spaces.", skills: [DEBUGGING], acceptance: [{ id: "AC-1", text: "XLSX keeps the order." }], previous: first.record.delivered }));
   assert.match(later.prompt, /How this run works now[\s\S]*There is no internet/);
   assert.match(later.prompt, /changed\. They now read:\nUse spaces\./);
   assert.match(later.prompt, /- AC-1: XLSX keeps the order\./);
-  assert.doesNotMatch(later.prompt, /Skills for this run|skills for this run changed/);
-  const again = buildPacket(input({ rules, profile: "Use spaces.", skills: { folder: ".claude/skills", list: [{ name: "ensemble-debugging", description: "Use when a test fails." }] }, acceptance: [{ id: "AC-1", text: "XLSX keeps the order." }], previous: later.record.delivered }));
+  assert.doesNotMatch(later.prompt, /Skills for this work|skills for this work changed/);
+  const again = buildPacket(input({ rules, profile: "Use spaces.", skills: [DEBUGGING], acceptance: [{ id: "AC-1", text: "XLSX keeps the order." }], previous: later.record.delivered }));
   assert.equal(again.record.mode, "none");
 });
 
@@ -186,14 +198,10 @@ test("a role's thread is framed as its role, with the worker contract; its messa
   assert.doesNotMatch(child.prompt, /ensemble_delegate/, "a role never gets the team's tools");
   const tree = buildPacket(input({ role: { name: "Builder", instructions: "", branch: "team/builder-1a2b" }, from: "lead" }));
   assert.match(tree.prompt, /on the branch team\/builder-1a2b: commit your work there before you report/);
-  assert.doesNotMatch(tree.prompt, /your skills follow here/);
-  // A read-only turn's skills come in the message, in their order, each at most 3,000 characters and 9,000 in all.
-  const long = "x".repeat(5000);
-  const reader = buildPacket(input({ role: { name: "Reviewer", instructions: "" }, inlineSkills: [{ name: "Review checklist", body: "Read the diff." }, { name: "A", body: long }, { name: "B", body: long }, { name: "C", body: long }, { name: "D", body: "Never reached." }], from: "lead" }));
-  assert.match(reader.prompt, /This run is read only, so Ensemble writes nothing in its folder: your skills follow here[\s\S]*Review checklist:\nRead the diff\./);
-  assert.match(reader.prompt, /\nA:\nx{2999}…/);
-  assert.match(reader.prompt, /\nB:\n/);
-  assert.doesNotMatch(reader.prompt, /\nC:\n|Never reached/, "the whole is full");
+  // A read-only role gets the same Skills block as any other turn: no skill text in the packet.
+  const reader = buildPacket(input({ role: { name: "Reviewer", instructions: "" }, skills: [{ name: "review-checklist", line: "- review-checklist: Use when reviewing a diff. → /data/skills/s/library/review-checklist/SKILL.md" }], from: "lead" }));
+  assert.match(reader.prompt, /Skills for this work[^\n]*\n- review-checklist: Use when reviewing a diff\. → \/data\/skills\/s\/library\/review-checklist\/SKILL\.md/);
+  assert.doesNotMatch(reader.prompt, /your skills follow here|Read the diff\./);
   const plain = buildPacket(input({ role: { name: "Builder", instructions: "" }, from: "lead" }));
   assert.doesNotMatch(plain.prompt, /Your role's instructions, from/);
   const wake = buildPacket(input({ team: { roles: ["- Builder (`builder`): x."], how: ["y"] }, from: "team", message: "Ensemble: your team finished round 1." }));

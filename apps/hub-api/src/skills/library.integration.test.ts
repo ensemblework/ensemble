@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
@@ -21,7 +20,7 @@ const { applyMinedSkills } = await import("../jobs/skill-mining.js");
 const { ownerSkills, skillTool } = await import("../node/skills.js");
 const { buildBrief, listSkills, readItem, searchHub } = await import("../bridge/service.js");
 const { packetSource } = await import("../workspace/turn-packet.js");
-const { skillsToWrite, writeSkillFolder } = await import("../workspace/engines/skill-folders.js");
+const { ownerSkillsHere } = await import("../workspace/run-skills.js");
 const { keepRunContext } = await import("../workspace/run-context.js");
 const { addLibrarySkills } = await import("./library.js");
 const { catalogSkill } = await import("@ensemble/skill-library/catalog");
@@ -375,7 +374,7 @@ test("an Agents-tab turn in the agent's cloud is claimed without the packet it w
   assert.deepEqual(claimed.get(here.id)?.packet?.skills?.map((skill) => skill.name), ["House style"], "the same turn on the computer gets its packet");
 });
 
-test("Code tab: a library skill linked or mentioned is written as library-<slug>, with its own front matter, marked, and recorded as library", async () => {
+test("Code tab: a library skill linked or mentioned is pointed to with its own SKILL.md as fetched, and recorded as library", async () => {
   const user = await h.asUser();
   const body = skillMd("systematic-debugging", "Use when a bug needs its cause.", "allowed-tools: Bash(git:*) Read\ndisable-model-invocation: true\n");
   const [library] = (await add(user, [{ body, source: github("skills/systematic-debugging") }])).added;
@@ -387,28 +386,24 @@ test("Code tab: a library skill linked or mentioned is written as library-<slug>
   assert.equal(packet.body, body, "the SKILL.md as fetched");
   assert.equal(source.skills.find((skill) => skill.id === learned.id)!.kind, undefined);
 
-  const root = join(scratch, "run");
-  execFileSync("git", ["init", "-q", root]);
-  const written = await writeSkillFolder(root, "claude-code", skillsToWrite([], source.skills), { home: join(scratch, "home") });
-  assert.deepEqual(written!.skills.map((skill) => [skill.name, skill.source]).sort(), [["library-systematic-debugging", "library"], ["owner-house-style", "owner"]]);
-  const text = readFileSync(join(root, ".claude/skills/library-systematic-debugging/SKILL.md"), "utf8");
-  assert.match(text, /^---\nname: library-systematic-debugging\ndescription: "Use when a bug needs its cause\."\nlicense: "MIT"\ndisable-model-invocation: true\nmetadata:\n {2}ensemble\.source: "library"\n {2}ensemble\.id: "[^"]+"\n {2}ensemble\.repo: "obra\/superpowers"\n {2}ensemble\.commit: "22f0b46[0-9a-f]+"\n {2}ensemble\.path: "skills\/systematic-debugging"\n---\n\n# systematic-debugging/);
-  assert.doesNotMatch(text, /allowed-tools|Bash/, "a skill written elsewhere never pre-approves tools");
-  const record = JSON.parse(readFileSync(join(root, ".ensemble/skills.json"), "utf8"));
-  assert.ok(record.folders[".claude/skills"]["library-systematic-debugging"]);
-  assert.deepEqual(record.library[".claude/skills"]["library-systematic-debugging"], { "ensemble.source": "library", id: library!.id, repo: "obra/superpowers", commit: COMMIT, path: "skills/systematic-debugging" });
+  // This computer's copy does not hold them (its own database): each text is kept for the run, outside its folder.
+  const written = await ownerSkillsHere(source.skills.map((skill) => ({ ...skill, kind: skill.kind ?? "learned" })), { copy: join(scratch, "copy"), kept: join(scratch, "run-skills"), sync: async () => false, body: async () => null });
+  assert.deepEqual(written.map((skill) => [skill.name, skill.run.source]).sort(), [["House style", "owner"], ["systematic-debugging", "library"]]);
+  const text = readFileSync(written.find((skill) => skill.run.source === "library")!.path, "utf8");
+  assert.equal(text, body, "the library skill's own text, never edited");
+  assert.ok(written.every((skill) => skill.path.startsWith(join(scratch, "run-skills"))));
 
   const run = await h.prisma.run.create({ data: { userId: user.id, taskId: task.id, worker: "workspace" } });
-  await keepRunContext(h.prisma, run.id, { schema: "ensemble.run-context/1", promptVersion: "a".repeat(12), skills: written!.skills.map(({ id, name, source: kind, sha256 }) => ({ id, name, source: kind, sha256 })), parts: [] });
+  await keepRunContext(h.prisma, run.id, { schema: "ensemble.run-context/1", promptVersion: "a".repeat(12), skills: written.map((skill) => skill.run), parts: [] });
   const kept = await h.prisma.run.findUniqueOrThrow({ where: { id: run.id } });
-  assert.deepEqual((kept.skillSignatures as Array<{ name: string; source: string }>).map((row) => `${row.source}:${row.name}`).sort(), ["library:library-systematic-debugging", "owner:owner-house-style"]);
+  assert.deepEqual((kept.skillSignatures as Array<{ name: string; source: string }>).map((row) => `${row.source}:${row.name}`).sort(), ["library:systematic-debugging", "owner:House style"]);
   assert.ok((await h.prisma.skill.findUniqueOrThrow({ where: { id: library!.id } })).lastUsedAt, "Last used is written for library skills too");
 
-  // Run only by hand, as its source's agents/openai.yaml says: the packet carries it and Claude Code gets it.
+  // Run only by hand, as its source's agents/openai.yaml says: the packet carries it, and so does what the agent is pointed to.
   const [codexOnly] = (await add(user, [{ body: skillMd("codex-only"), source: github("skills/codex-only", { manualOnly: true }) }])).added;
   const manual = (await packetSource(h.prisma, user.id, { taskId: task.id, instructions: `Go.\n\n(Mentioned in Ensemble: @codex-only [skill] ensemble://skill/${codexOnly!.id})` })).skills.find((skill) => skill.id === codexOnly!.id)!;
   assert.equal(manual.manualOnly, true);
-  assert.match(skillsToWrite([], [manual])[0]!.text, /^disable-model-invocation: true$/m);
+  assert.equal((await ownerSkillsHere([manual], { copy: join(scratch, "copy"), kept: join(scratch, "run-skills"), sync: async () => false }))[0]!.manualOnly, true);
 
   // A library skill longer than the packet carries is cut there, and says so with its source link.
   const long = `${skillMd("long-skill")}${"Step.\n".repeat(8_000)}`;
