@@ -86,7 +86,7 @@ runs:
         # The judge and the floor (Ensemble's data shut, a run's own skill folders read), the task run's Skills block, cloud prompts.
         DATABASE_URL=postgresql://localhost/unused pnpm --filter @ensemble/hub-api exec tsx --test src/workspace/engines/judge.test.ts src/workspace/data-denies.test.ts src/workspace/task-skill-block.test.ts src/cloud/cloud.test.ts
         # Skill references in claims (old and new computers, cloud), and a task run's brief.
-        pnpm --filter @ensemble/hub-api exec tsx --test --test-concurrency=1 src/devices/skill-claims.integration.test.ts src/workspace/task-brief.integration.test.ts
+        pnpm --filter @ensemble/hub-api exec tsx --test --test-concurrency=1 src/devices/skill-claims.integration.test.ts src/workspace/task-brief.integration.test.ts src/remote/cloud-claim.integration.test.ts
     - name: Sessions, Node plans and agent apps
       if: inputs.part == 'all' || inputs.part == 'sessions'
       shell: bash

@@ -82,6 +82,8 @@ The computer that started it reads it from the vendor every minute while it is o
 
 **Stop** ends a Cursor cloud agent in Cursor. Codex and Copilot cannot be stopped from outside their own apps: their button is **Stop following**, which ends the run in Ensemble, says so, and links to it there.
 
+A claim whose `cloud` part the computer cannot read (a newer server's shape) is refused there and reported to the web as failed, with an update as the next step; it never runs on the computer instead (`acceptClaimed` in `remote/accept.ts`, code `CLOUD_UNREADABLE`).
+
 A cloud run has no Needs me questions: the vendor asks in its own app. It cannot reach Ensemble's tools, your computer or the files attached to the task, and its prompt says so. Its prompt carries the text of at most two skills linked to the task or @mentioned in the message, each cut to 3,000 characters (a name to 200), with a line that the task and the person's own instructions come before them when one is a library skill, just before those notes, so a long task cuts them first (`cloudSkills` in `cloud/request.ts`; the claim's `cloud.skills`, only for a computer reporting `capabilities.skillRefs`, [04 §2](04_MODULE_SKILL_FORGE.md#2-using-skills)).
 
 **Claude Code cloud** opens a terminal window on the computer that runs `claude --cloud "<task>"` in the folder; finish anything Claude asks there. The run then ends in Ensemble as *Opened in Claude Code cloud*, and the task waits for you: follow the session and open its pull request at claude.ai/code, then mark the task done.
