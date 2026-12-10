@@ -1,0 +1,4 @@
+# Ensemble's own skills and the modules compiled from them are compared byte for byte (hashes, prompts:check,
+# share/skills): LF on every checkout, Windows included.
+skills/** text eol=lf
+packages/prompts/src/*.generated.ts text eol=lf
