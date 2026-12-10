@@ -290,7 +290,7 @@ App content (MCP tools included) is read only when the person asks for that app'
 
 ### Playbook routing
 
-- `routePlaybooks` (`skills/index.ts`) scores playbooks by `match` words (2–3) and mention kinds (2); the open path adds 1, which only breaks ties: a page alone loads nothing. At most **two** are preloaded, as guides in the message's context. The instructions name every playbook; `hub_how_to`'s description says what each covers, and `hub_how_to` with `map` returns `map.md`.
+- `routePlaybooks` (`skills/index.ts`) scores playbooks by `match` words (2–3) and mention kinds (2); the open path adds 1, which only breaks ties: a page alone loads nothing. At most **two** are preloaded, as guides in the message's context. The instructions name the playbooks this space can use (`playbooksFor`: a `module` playbook needs its module, a `requires` playbook its tools); `hub_how_to` offers the same ones, its names and its description saying what each covers (`howToFor` in `tools/howto.ts`, which `toolsFor` and `getTool` in `registry.ts` give each turn and each editor's `ensemble_act`), and `hub_how_to` with `map` returns `map.md`.
 - On a custom board (the surface's `customBoard` filter), a message that loads `tasks` also loads `boards`, so "move this to Done" moves the board's card.
 - A message naming an app connected in this space also loads `apps` as a third. Names come from that turn's connections (`appNames`: catalog name, id, vendor, parts of a combined name like "Jira & Confluence"); everyday-word names ("Box", "Close", "Front") count only capitalised. A meeting-notes request with a meeting-notes app connected loads it too.
 - `hub_how_to` loads another playbook and adds its tools for the rest of the loop.
