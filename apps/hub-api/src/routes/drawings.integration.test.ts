@@ -252,12 +252,12 @@ test("each target takes only its own anchor kinds, and a full page refuses only 
   assert.deepEqual(full.accepted, ["blk", "mark"]);
   assert.deepEqual(full.refused.map((row) => [row.id, row.code]), [["new1", "budget"]]);
 
-  // A whiteboard has its own limit until W6 measures one: past the ink limit it still takes new elements.
+  // A whiteboard has its own limit (from its own stroke budget): it takes new elements up to it.
   const board = await createWhiteboard(h.prisma, { space: mira.id, account: mira.id, title: "Wall" });
   await takePlace(mira, board.document.id);
   const boardDoc = await ink(mira, "whiteboard", board.document.id);
   const boardUrl = `/api/drawings/whiteboard/${board.document.id}/pages/${boardDoc.pages[0]!.id}`;
-  await h.prisma.drawingPage.update({ where: { id: boardDoc.pages[0]!.id }, data: { elementCount: INK_PAGE_LIMIT } });
+  await h.prisma.drawingPage.update({ where: { id: boardDoc.pages[0]!.id }, data: { elementCount: WHITEBOARD_PAGE_LIMIT - 1 } });
   assert.deepEqual((await write(mira, boardUrl, [stroke("wb1", 1, 1, "a0")])).accepted, ["wb1"]);
   const boardRead = (await mira.inject({ method: "GET", url: boardUrl })).json() as { page: { budget: { limit: number } } };
   assert.equal(boardRead.page.budget.limit, WHITEBOARD_PAGE_LIMIT, "a whiteboard page reports its own limit");

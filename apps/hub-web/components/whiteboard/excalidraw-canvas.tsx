@@ -6,13 +6,15 @@
 // interface below, which is also the upgrade seam: a move past 0.18.1 changes this file and its tests only.
 
 import "@excalidraw/excalidraw/index.css";
-import { CaptureUpdateAction, Excalidraw, MainMenu, exportToBlob, getFreeDrawSvgPath, newElementWith, restoreElements } from "@excalidraw/excalidraw";
-import type { ExcalidrawElement, ExcalidrawFreeDrawElement, ExcalidrawImageElement, ExcalidrawTextElement, FileId, OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+import { CaptureUpdateAction, Excalidraw, MainMenu, exportToBlob, newElementWith, restoreElements } from "@excalidraw/excalidraw";
+import type { ExcalidrawElement, ExcalidrawImageElement, ExcalidrawTextElement, FileId, OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFileData, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { orderElements, type StoredElement } from "@ensemble/drawing";
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { LAUNCHER_FLOOR_EVENT } from "@/components/assistant/ask-launcher";
+import type { FreedrawElement } from "@/components/ink/element";
+import { InkOverlay } from "@/components/ink/overlay";
 import { plainPicture } from "./images";
 import { CANVAS_ACTIONS, SETTLE_MS, changedHere, isBusy, mergeRemote, settleHeld, sha256Hex, type CanvasFile, type CanvasHandle, type CanvasMenuEntry, type CanvasPointer, type CanvasViewport } from "./canvas-types";
 import type { LiveStroke } from "./live";
@@ -150,28 +152,19 @@ function viewportStore() {
 type ViewportStore = ReturnType<typeof viewportStore>;
 
 /**
- * Other people's strokes in progress, drawn with Excalidraw's own freehand outline so a stroke looks the same
- * before and after it lands. Dark theme turns them the way Excalidraw turns its canvas.
+ * Other people's strokes in progress, drawn by the ink renderer (`InkOverlay`, #516), which draws Excalidraw's own
+ * freehand outline: a stroke looks the same before and after it lands (copies that arrive are restored without a
+ * finished end, as a stroke in progress is drawn). Raw colours under the filter Excalidraw puts on its canvas in
+ * the dark theme (whiteboard.css), so they turn the same way.
  */
 const LiveInk = memo(function LiveInk({ strokes, view, theme }: { strokes: readonly LiveStroke[]; view: ViewportStore; theme: "light" | "dark" }) {
   const { scrollX, scrollY, zoom } = useSyncExternalStore(view.subscribe, view.get, view.get);
-  if (!strokes.length) return null;
-  return (
-    <svg className="wb-live-ink" data-theme={theme} aria-hidden="true" focusable="false">
-      <g transform={`scale(${zoom}) translate(${scrollX} ${scrollY})`}>
-        {strokes.map((stroke) => {
-          const element = { ...stroke.element, lastCommittedPoint: null, angle: 0 } as unknown as ExcalidrawFreeDrawElement;
-          let path = "";
-          try {
-            path = getFreeDrawSvgPath(element);
-          } catch {
-            return null;
-          }
-          return <path key={stroke.key} d={path} transform={`translate(${stroke.element.x} ${stroke.element.y})`} fill={stroke.element.strokeColor} fillOpacity={stroke.element.opacity / 100} />;
-        })}
-      </g>
-    </svg>
+  const elements = useMemo(
+    () => strokes.map((stroke) => ({ ...stroke.element, id: stroke.key, angle: 0, isDeleted: false, lastCommittedPoint: null }) as unknown as FreedrawElement),
+    [strokes],
   );
+  if (!elements.length) return null;
+  return <InkOverlay elements={elements} inProgress transform={`scale(${zoom}) translate(${scrollX} ${scrollY})`} className={theme === "dark" ? "wb-live-ink is-dark" : "wb-live-ink"} />;
 });
 
 export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {

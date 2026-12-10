@@ -17,10 +17,12 @@ export const INK_PAGE_BUDGET = 2_000;
 /** Past this many live elements a page refuses new elements. Edits and deletes, erasing included, still go through. */
 export const INK_PAGE_LIMIT = 2 * INK_PAGE_BUDGET;
 /**
- * A whiteboard page's limit instead: Excalidraw draws it, not the ink layer, so the ink budget does not apply.
- * The plan's 10,000 until the whiteboard (W6) measures its own.
+ * A whiteboard page's limit instead: Excalidraw draws it, not the ink layer. Set from the whiteboard's own measured
+ * stroke budget (docs/stylus-drawing-feature-plan.md, "Whiteboard stroke budget"): panning stays smooth to 2,000
+ * handwritten strokes and one frame in five is slow at 4,000, with 8.7 MB to read. The same number as the ink
+ * limit by measurement; the owner's iPad run confirms or moves it.
  */
-export const WHITEBOARD_PAGE_LIMIT = 10_000;
+export const WHITEBOARD_PAGE_LIMIT = 4_000;
 
 /** Live elements a page of this kind of target may hold. */
 export function pageLimit(kind: string): number {

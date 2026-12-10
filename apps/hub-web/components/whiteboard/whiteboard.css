@@ -160,7 +160,7 @@ input.wb-title:focus {
   overflow: visible;
   pointer-events: none;
 }
-.wb-live-ink[data-theme="dark"] {
+.wb-live-ink.is-dark {
   filter: invert(93%) hue-rotate(180deg);
 }
 /* Who is on the board shows in the editor bar (people.tsx). Excalidraw's own avatar row would say it twice and
