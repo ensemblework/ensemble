@@ -78,6 +78,13 @@ class HourlyLimit {
 }
 const limits = new HourlyLimit();
 
+/** Whether `key` may spend one more of its `limit` this hour (and spends it), or how long to wait. */
+export function takeHourly(key: string, limit: number): number | null {
+  const wait = limits.wait(key, limit);
+  if (wait === null) limits.spend(key);
+  return wait;
+}
+
 /** Whether `account` may have one more picture of a drawing this hour (and spends it), or how long to wait. */
 export function takePicture(account: string): number | null {
   const wait = limits.wait(`ink-picture:${account}`, PICTURES_PER_HOUR);

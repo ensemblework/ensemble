@@ -53,7 +53,7 @@ function learnedNote(habits: DiagramHabits, last: DiagramLearning | null | undef
 const ROWS: Array<{ habit: Settable; title: string; description: string }> = [
   { habit: "direction", title: "Layout", description: "Which way your diagrams run." },
   { habit: "edge", title: "Edges", description: "How the lines between blocks bend." },
-  { habit: "labels", title: "Labels", description: "Handwritten: Ensemble adds a diagram's notes in your handwriting after drawing it." },
+  { habit: "labels", title: "Labels", description: "Handwritten: Ensemble offers to add a diagram's notes in your handwriting after drawing it. The diagram's labels stay typed." },
 ];
 
 export function DiagramHabitsCard({

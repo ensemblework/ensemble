@@ -51,7 +51,8 @@ export function plainToolName(name: string): string {
   return name
     .trim()
     .replace(/^(?:functions|default_api|tools?)[.:]/i, "")
-    .replace(/^mcp__[a-z0-9-]+__/i, "")
+    // A server's prefix, Ensemble's by any name it has in the turn (mcp__ensemble__, mcp__ensemble_run__).
+    .replace(/^mcp__[a-z0-9_-]+?__/i, "")
     .replace(/^(?:ensemble|hub)[.:/]/i, "")
     .replace(/[\s-]+/g, "_")
     .toLowerCase();

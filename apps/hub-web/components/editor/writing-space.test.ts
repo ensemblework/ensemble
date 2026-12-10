@@ -351,3 +351,39 @@ test("Undo after removing a space with Backspace brings back the space and nothi
     editor.destroy();
   }
 });
+
+test("cut over a selection from above into a space's text puts it on the clipboard and leaves the space and its room", () => {
+  const editor = make([p("Above the room", { blockId: "a" }), space("Room text"), p("Below", { blockId: "c" })]);
+  try {
+    const at = editor.state.doc.child(0).nodeSize;
+    editor.commands.setTextSelection({ from: 1 + "Above ".length, to: at + 1 + "Room ".length });
+    const data: Record<string, string> = {};
+    let prevented = false;
+    const event = { type: "cut", clipboardData: { clearData: () => undefined, setData: (type: string, value: string) => (data[type] = value) }, preventDefault: () => (prevented = true) };
+    const handled = editor.view.someProp("handleDOMEvents", (handlers) => handlers.cut?.(editor.view, event as unknown as ClipboardEvent));
+    assert.ok(handled && prevented, "the cut is the guard's");
+    assert.match(data["text/plain"] ?? "", /the room[\s\S]*Room/, "what was selected is on the clipboard");
+    assert.deepEqual(texts(editor), ["Above ", "text", "Below"]);
+    assert.deepEqual(spaces(editor), [null, 0.5, null]);
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("the browser's deletion of a blank line below an empty space leaves the caret in the space, whatever caret the editor last saw", () => {
+  const editor = make([p("Above", { blockId: "a" }), space(), p("", { blockId: "blank" }), p("Below", { blockId: "c" })]);
+  try {
+    const at = editor.state.doc.child(0).nodeSize;
+    // The editor still thinks the caret is in the first line (Android, or a key before it saw the caret move).
+    editor.commands.setTextSelection(2);
+    const from = editor.view.domAtPos(at + 1);
+    const to = editor.view.domAtPos(at + editor.state.doc.child(1).nodeSize + 1);
+    const event = { inputType: "deleteContentBackward", getTargetRanges: () => [{ startContainer: from.node, startOffset: from.offset, endContainer: to.node, endOffset: to.offset }], preventDefault: () => undefined };
+    assert.ok(editor.view.someProp("handleDOMEvents", (handlers) => handlers.beforeinput?.(editor.view, event as unknown as InputEvent)));
+    assert.deepEqual(texts(editor), ["Above", "", "Below"]);
+    assert.deepEqual(spaces(editor), [null, 0.5, null], "the blank line went, the space stayed");
+    assert.equal(editor.state.selection.from, at + 1, "the caret is in the space");
+  } finally {
+    editor.destroy();
+  }
+});

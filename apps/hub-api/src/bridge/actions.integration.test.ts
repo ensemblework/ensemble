@@ -24,13 +24,29 @@ async function keyFor(grants: { canWrite?: boolean; canUseApps?: boolean } = {})
 const act = (key: Key, name: string, input: Record<string, unknown> = {}) => key.inject({ method: "POST", url: `/api/bridge/act/${name}`, payload: { input } });
 
 /** What stays with the person in Ensemble: off the list, whatever a key's grants. */
-const KEPT = ["hub_update_settings", "hub_choose_model", "hub_edit_layout", "hub_stop_activity", "hub_assign_to_agent", "hub_run_workflow", "hub_create_watcher", "hub_cancel_watcher", "hub_edit_file"];
+/** Writing in the person's own hand: only the assistant offers it, held for the person to confirm in Ensemble. */
+const HAND = ["hub_write_like_me", "hub_draw_like_me"];
+const KEPT = [...HAND, "hub_update_settings", "hub_choose_model", "hub_edit_layout", "hub_stop_activity", "hub_assign_to_agent", "hub_run_workflow", "hub_create_watcher", "hub_cancel_watcher", "hub_edit_file"];
 
 test("every allowlisted action is a tool the assistant has; settings, layouts, runs, agents, workflows, watchers and file edits are not on the list", () => {
   for (const name of Object.keys(BRIDGE_ACTIONS)) assert.ok(getTool(name), name);
   for (const name of [...KEPT, "hub_view_file"]) assert.equal(BRIDGE_ACTIONS[name], undefined, name);
   for (const name of ["hub_manage_skill", "hub_delete_tasks", "hub_delete_pages", "hub_delete_board", "hub_create_routine", "hub_update_routine", "hub_create_reminder", "hub_get_settings", "hub_read_layout", "hub_list_runs", "hub_list_agent_sessions", "hub_save_file"]) {
     assert.ok(BRIDGE_ACTIONS[name], name);
+  }
+});
+
+test("writing in the person's own hand is never a bridge action, whatever the key may do", async () => {
+  for (const name of Object.keys(BRIDGE_ACTIONS)) assert.ok(!getTool(name)?.asProposed, `${name} applies only as its proposal`);
+  for (const name of HAND) {
+    assert.ok(getTool(name)?.asProposed, name);
+    assert.equal(BRIDGE_ACTIONS[name], undefined, name);
+  }
+  const { key } = await keyFor({ canWrite: true });
+  for (const name of HAND) {
+    const refused = await act(key, name, { route: "page", id: "x", items: [] });
+    assert.equal(refused.statusCode, 404, refused.body);
+    assert.match(refused.json<{ error: string }>().error, /writes in the person's own hand/);
   }
 });
 

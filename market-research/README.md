@@ -16,6 +16,7 @@ Written 10 December 2026 (open-source and category sweep added the same day). Co
 | 8 | `05-sources.md` | Every link used | — |
 | 9 | `selling-to-companies/selling-to-startups-and-companies.md` | **Selling to startups and companies:** audit of business readiness, what buyers care about and pay for, trust without certifications, pricing, a phased feature plan | 20 min |
 | 10 | `professions/README.md` | **Ensemble by profession:** lawyers, teachers and edtech, students, design and site engineers (new role), managers and agencies, software engineers, and professions to add (accountants, researchers). Competitors, features, how to sell, priority. | 45 min |
+| 11 | `go-to-market/README.md` | **Go-to-market playbooks:** how to reach each segment (individual developers; tech startups 5–20, 20–100, 100+; non-tech businesses small, mid, large; law firms small and mid; edtech; researchers), plus shared offers and pricing, sales assets, hosting and scaling, pipeline metrics, and a 12-month plan | 60 min |
 
 ## A note on method
 

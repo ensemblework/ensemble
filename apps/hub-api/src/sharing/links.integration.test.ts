@@ -62,8 +62,15 @@ test("anyone with a view link reads that page and nothing else", async () => {
   );
   assert.deepEqual([opened.kind, opened.resourceId, opened.role, opened.owner.name, opened.you.signedIn], ["page", page.page.id, "view", "Mira Chen", false]);
   assert.match(opened.you.name, /^[A-Z][a-z]+ [A-Z][a-z]+$/, "an adjective and a creature");
-  const again = await ok<{ you: { name: string } }>(anon(token, { method: "GET", url: "/api/links/open" }));
+  const again = await ok<{ you: { name: string }; drawings: boolean }>(anon(token, { method: "GET", url: "/api/links/open" }));
   assert.equal(again.you.name, opened.you.name, "the same visitor keeps the same name");
+  // Whether the owner's space has drawings, so the page shows its ink (read only) or none.
+  const { moduleSet } = await db.user.findUniqueOrThrow({ where: { id: mira.id }, select: { moduleSet: true } });
+  await db.user.update({ where: { id: mira.id }, data: { moduleSet: "diagrams" } });
+  assert.equal((await ok<{ drawings: boolean }>(anon(token, { method: "GET", url: "/api/links/open" }))).drawings, false);
+  await db.user.update({ where: { id: mira.id }, data: { moduleSet: "diagrams,drawings" } });
+  assert.equal((await ok<{ drawings: boolean }>(anon(token, { method: "GET", url: "/api/links/open" }))).drawings, true);
+  await db.user.update({ where: { id: mira.id }, data: { moduleSet } });
   claim("GET /api/links/open", "happy-path");
 
   await ok(anon(token, { method: "GET", url: `/api/pages/${page.page.id}` }));

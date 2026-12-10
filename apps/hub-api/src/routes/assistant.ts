@@ -183,10 +183,16 @@ export async function assistantRoutes(app: FastifyInstance): Promise<void> {
     }
     // A call this conversation already applied never runs again: not on a resend, and not after its lock expires.
     const stored = body.conversationId ? await storedCalls(app, request.userId, body.conversationId) : new Map<string, Record<string, unknown>>();
-    for (const item of planned.filter(row => row.tool.name === "hub_run_workflow")) {
+    // A workflow, and writing in the person's own hand, apply only as their saved proposal: the input its held call
+    // stored, never one a client sends (no key may forge a person's hand).
+    for (const item of planned.filter(row => row.tool.name === "hub_run_workflow" || row.tool.asProposed)) {
       const original = item.call.callId ? stored.get(item.call.callId) : undefined;
       if (!original || original.name !== item.tool.name || !isDeepStrictEqual(item.tool.input.parse(original.input), item.input)) {
-        return reply.code(409).send({ error: "This workflow does not match its saved proposal. Ask the assistant to propose the changed plan." });
+        return reply.code(409).send({
+          error: item.tool.name === "hub_run_workflow"
+            ? "This workflow does not match its saved proposal. Ask the assistant to propose the changed plan."
+            : "This does not match its saved proposal. Ask Ensemble again.",
+        });
       }
     }
     const done = planned.filter((item) => item.call.callId && stored.get(item.call.callId)?.state === "ok");

@@ -137,6 +137,17 @@ export interface AnyHubTool {
   outsideTransaction?: boolean;
   /** Waits for Apply even when the person lets the assistant write without asking (settings changes). */
   alwaysHold?: boolean;
+  /**
+   * Applies only as its saved proposal: Apply runs the input its held call stored (conversation and call id, input
+   * equal), never one a client sends, and it is never a workflow step or a bridge action. For writing in the person's
+   * own hand, which nothing may forge.
+   */
+  asProposed?: boolean;
+  /**
+   * Offered only when it could run (`toolsForTurn`): "handwriting", the acting person's consent and a taught hand;
+   * "style", their consent and a style profile (diagram habits need no glyphs).
+   */
+  needs?: "handwriting" | "style";
   /** Never waits for Apply: it only adds what its owner asked for (a node saving a file to Files). Write checks still apply. */
   immediate?: boolean;
   /**
@@ -172,6 +183,8 @@ export function defineTool<I extends z.ZodTypeAny>(tool: {
   app?: AppToolMeta;
   outsideTransaction?: boolean;
   alwaysHold?: boolean;
+  asProposed?: boolean;
+  needs?: "handwriting" | "style";
   immediate?: boolean;
   parallelSafe?: boolean;
   readOnly?: boolean;

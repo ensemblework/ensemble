@@ -20,6 +20,7 @@ import { MakeDiagramButton, projectDiagramPrompt } from "@/components/diagrams/m
 import { ProjectBody } from "./project-body";
 import { LinkedWork } from "./linked-work";
 import { isNewProject, UNTITLED_PROJECT } from "./new-project";
+import { DrawButton } from "../editor/page-ink/draw-button";
 
 
 export function ProjectPage({ id, variant = "page" }: { id: string; variant?: "page" | "peek" }) {
@@ -58,13 +59,13 @@ export function ProjectPage({ id, variant = "page" }: { id: string; variant?: "p
   const repoIds = data.repoLinks.map((row) => row.repo.id);
 
   return (
-    <div data-project-page className={`project-page mx-auto w-full max-w-[860px] px-4 pb-24 ${variant === "peek" ? "pt-6 sm:px-8" : "pt-10 sm:px-14"}`}>
+    <div data-project-page data-ink-area className={`project-page mx-auto w-full max-w-[860px] px-4 pb-24 ${variant === "peek" ? "pt-6 sm:px-8" : "pt-10 sm:px-14"}`}>
       <div className="mb-4 flex items-center justify-between gap-2 text-[12.5px] text-muted">
         <span className="flex min-w-0 items-center gap-1.5"><Link href="/context?tab=projects" className="hover:text-ink">Projects</Link><span className="text-faint">/</span><span className="truncate">{data.name === UNTITLED_PROJECT ? "Untitled" : data.name}</span></span>
-        {access.canEdit ? <Popover align="right" trigger={(open, toggle) => <button type="button" className="icon-btn" aria-label="More project actions" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></button>}>{close => <div onClick={close}>
+        {access.canEdit ? <span className="flex items-center gap-1"><DrawButton page={{ kind: "project", id }} /><Popover align="right" trigger={(open, toggle) => <button type="button" className="icon-btn" aria-label="More project actions" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></button>}>{close => <div onClick={close}>
           <MenuItem onClick={() => save.mutate({ status: data.status === "active" ? "done" : "active" })}>{data.status === "active" ? "Mark project done" : "Reopen project"}</MenuItem>
           <MakeDiagramButton text={projectDiagramPrompt(id, data.name)} />
-        </div>}</Popover> : null}
+        </div>}</Popover></span> : null}
       </div>
       {access.canEdit ? <PageTitleField label="Project name" untitled={UNTITLED_PROJECT} autoFocus={focusTitle} value={data.name} onSave={name => save.mutate({ name })} /> : <h1 className="text-[34px] font-bold">{data.name}</h1>}
       <HumanDescription value={data.summary} editing={summaryEditing} onEditing={setSummaryEditing} onSave={summary => save.mutate({ summary })} readOnly={!access.canEdit} />

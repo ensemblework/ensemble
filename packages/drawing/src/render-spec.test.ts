@@ -345,6 +345,19 @@ test("a render never makes more than the target has room for, and checks its cha
   assert.throws(() => renderInkSpec({ items: [{ kind: "write", text: "hello", at: { after: "b1" } }] }, handProfile(), { ...options, change: "two words" }), TypeError);
 });
 
+test("a render never makes more bytes than its page and space can still hold", () => {
+  const spec = { items: [{ kind: "write" as const, text: "hello", at: { after: "b1" } }, { kind: "mark" as const, type: "circle" as const, target: { block: "b2", quote: "x" } }] };
+  const all = renderInkSpec(spec, handProfile(), options);
+  const used = all.elements.reduce((sum, element) => sum + JSON.stringify(element).length, 0);
+  const none = renderInkSpec(spec, handProfile(), { ...options, bytes: 100 });
+  assert.deepEqual(none.elements, []);
+  assert.equal(none.typed[0]?.reason, "There is no room for that much ink here.");
+  assert.equal(none.skipped[0]?.reason, "There is no room for that much ink here.");
+  const plenty = renderInkSpec(spec, handProfile(), { ...options, bytes: used * 4 });
+  assert.equal(plenty.elements.length, all.elements.length, "a budget it fits under changes nothing");
+  assert.deepEqual(renderInkSpec(spec, handProfile(), { ...options, bytes: Number.NaN }).elements, [], "NaN leaves no room, never an unlimited one");
+});
+
 test("writing taller than a writing space may be goes into several, one after the other", () => {
   const big = handProfile({ pen: { ...defaultStyleProfile().pen, size: 40 } });
   const text = Array.from({ length: 60 }, () => "hello world").join("\n");

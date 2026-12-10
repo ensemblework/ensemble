@@ -46,7 +46,9 @@ export async function drawingStyleRoutes(app: FastifyInstance): Promise<void> {
   const account = (request: FastifyRequest) => accountIdOf(request);
   const select = { version: true, profile: true, glyphCount: true, updatedAt: true } as const;
 
+  // The person's own hand: read, as it is written, only from their own session, desktop app or phone, never by a key.
   app.get("/api/drawings/style", async (request) => {
+    requireBrowserOrPhone(request);
     const userId = account(request);
     const [row, learning] = await Promise.all([db.drawingStyleProfile.findUnique({ where: { userId }, select }), learningView(db, userId)]);
     return { ...view(row), learning };

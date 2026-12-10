@@ -189,6 +189,44 @@ test("block ink is stored relative to its block, scales with the column, follows
   assert.equal(store.lostElements("p").length, 1, "Show is one undo step");
 });
 
+test("reflow asks the host once per stroke and re-renders the frame only when a stroke moved", () => {
+  const blocks = new Map([["b1", { x: 0, y: 100 }]]);
+  let asked = 0;
+  const reflowHost = host({
+    anchorFor: () => ({ kind: "block", id: "b1" }),
+    frameFor: (anchor) => {
+      asked += 1;
+      const block = anchor.kind === "block" ? blocks.get(anchor.id) : undefined;
+      return block ? { ...block, w: 600 } : null;
+    },
+  });
+  const store = new InkStore();
+  store.attach("p", reflowHost);
+  const drawn = [stroke([[40, 120], [80, 130]]), stroke([[40, 140], [90, 150]], "a1")];
+  const anchored = drawn.map((element) => store.anchored(reflowHost, element, own(element)));
+  store.commit("p", anchored, { input: "pen" });
+  const placed = anchored.map((element) => store.placement("p", element));
+  let renders = 0;
+  store.subscribeFrame("p", () => (renders += 1));
+
+  asked = 0;
+  store.reflow("p");
+  assert.equal(renders, 0, "nothing moved: the frame is not told");
+  assert.equal(asked, 2, "one question per stroke");
+  assert.deepEqual(anchored.map((element) => store.placement("p", element)), placed, "the same placements");
+  assert.equal(asked, 2, "and none again when the frame reads them");
+
+  blocks.set("b1", { x: 0, y: 140 });
+  store.reflow("p");
+  assert.equal(renders, 1, "a moved block: the frame draws once");
+  assert.equal(store.placement("p", anchored[0]!)!.y, 160);
+
+  blocks.delete("b1");
+  store.reflow("p");
+  assert.equal(renders, 2, "gone: told, and the ink is lost");
+  assert.equal(store.lostElements("p").length, 2);
+});
+
 test("node ink scales with the node, and moving it keeps its on-screen size", () => {
   const node = { x: 100, y: 50, w: 200, h: 80 };
   const store = new InkStore();
