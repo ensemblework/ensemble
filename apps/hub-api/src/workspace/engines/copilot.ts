@@ -31,6 +31,7 @@ import { engineStarted, EngineTransientError, hookScriptPath, SIGNED_OUT, UNREAC
 import { windowTier } from "./observed.js";
 import { RpcConnection } from "./rpc.js";
 import { copilotUpdateAgent, SUB_AGENT, SubAgentLog } from "./sub-agents.js";
+import { namesPlace } from "./search-words.js";
 import { EngineTrace } from "./trace.js";
 
 type ToolCall = { toolCallId?: string; title?: string; kind?: string; locations?: Array<{ path?: string }>; rawInput?: unknown };
@@ -80,7 +81,10 @@ export function copilotCalls(toolCall: ToolCall, announced?: string | null): Eng
     case "search": {
       const named = [raw.path, ...(Array.isArray(raw.paths) ? raw.paths : [raw.paths])].map(str);
       const paths = [...new Set([...locations, ...named.filter((path): path is string => Boolean(path))])];
-      const glob = /\bglob\b/i.test(`${announced ?? ""} ${toolCall.title ?? ""}`) ? str(raw.pattern) : null;
+      // Failing closed: a pattern that names a place (absolute, from `~`, with `..`) is judged for where it looks whatever
+      // the call is titled; a grep's regex shaped like one only makes the check wider.
+      const pattern = str(raw.pattern);
+      const glob = pattern && (/\bglob\b/i.test(`${announced ?? ""} ${toolCall.title ?? ""}`) || namesPlace(pattern)) ? pattern : null;
       return [{ tool: glob ? "Glob" : "Grep", input: { ...(paths.length ? { paths } : {}), ...(glob ? { pattern: glob } : {}) } }];
     }
     case "fetch":

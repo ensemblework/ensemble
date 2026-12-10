@@ -19,6 +19,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { checkGit, expandHome, GuardError, harmlessPath, isNeverProgram, isRemoteProgram, NETWORK_DEVICE, OTHER_ENVIRONMENTS, outsideRefusal, protectedPaths, shellPath, showsEnvironments, within } from "../guard.js";
 import { gitSubcommand } from "../clone.js";
 import { atEachPlace, braceExpand, everyValue, knownValues, MAX_COMMAND, parseShell } from "../shell-parse.js";
+import { searchedWords } from "./search-words.js";
 import {
   allowOrRefuse,
   askPerson,
@@ -127,7 +128,14 @@ export function pathsOf(input: Record<string, unknown>): string[] {
   return [str(input.file_path), str(input.path), str(input.notebook_path), str(input.filePath), ...many.map(str)].filter((value): value is string => Boolean(value));
 }
 
-/** Where a Glob looks, from each folder it names or else `root` (`globRoots`); null when its pattern cannot be judged. */
+/** At most this many places outside the folder for one search: each may need its own question. */
+export const MAX_SEARCH_PLACES = 4;
+
+/**
+ * Where a Glob looks, from each folder it names or else `root` (`globRoots`). Null when its pattern cannot be judged:
+ * too many brace words, or more than `MAX_SEARCH_PLACES` places outside `root` (`{/opt/a,…,/opt/z}/*` would otherwise
+ * ask once for each).
+ */
 export function searchRoots(root: string, named: string[], pattern: unknown): string[] | null {
   const roots = new Set<string>();
   for (const base of named.length ? named.map((path) => toolPath(root, path)) : [root]) {
@@ -135,14 +143,16 @@ export function searchRoots(root: string, named: string[], pattern: unknown): st
     if (!found) return null;
     for (const one of found) roots.add(one);
   }
+  const home = resolve(root);
+  if ([...roots].filter((one) => !within(home, resolve(one))).length > MAX_SEARCH_PLACES) return null;
   return [...roots];
 }
 
 /** A glob's part that matches more than one name: a wildcard, a set, or braces left after expansion. */
 const WILD_PART = /[*?[{]/;
 
-/** Said when a glob has more brace lists than Ensemble can judge each place of. */
-export const GLOB_TOO_WIDE = "This pattern has too many brace lists for Ensemble to tell where it looks. Use a simpler pattern.";
+/** Said when a glob looks in more places than Ensemble judges at once. */
+export const GLOB_TOO_WIDE = "This pattern looks in more places than Ensemble judges at once. Use a simpler pattern, or search fewer folders at a time.";
 
 /**
  * The folders a glob looks in, from `base` (the folder the tool searches, a full path): one for each of its brace lists'
@@ -472,14 +482,14 @@ async function judgeShell(ctx: JobContext, command: string, withdrawn: AbortSign
   const known = knownValues(parsed);
   const values = everyValue(parsed);
   const readable = async (path: string) => !(await outsideFloor(ctx, path, false));
+  const held = protectedPaths();
   for (const each of placed) {
     const writes = each.argv.length > 0 && !(await floorReads(each, known));
     const segment = valuedSegment(each, values);
     // A search through folders (`rg KEY ~`, `grep -r KEY /`) reads every file under them, as the Grep tool does (`searchHolds`):
     // refused in every mode, whatever sandbox the agent has (only Claude Code's closes keys and Ensemble's data to its commands).
-    for (const folder of searchedFolders(segment)) {
-      if (await searchHolds(await realOutside(folder), realRoot, readable)) return searchRefused(folder);
-    }
+    const searchRefusal = await shellSearchRefusal(segment, ctx.root, realRoot, held, readable);
+    if (searchRefusal) return searchRefusal;
     // A program the command's own values name (`"${a[0]}" …`) is a file the shell opens; a glob word, with the shell's
     // glob options set, is held to what it could reach.
     for (const path of valuedProgram(each.argv, values)) {
@@ -709,6 +719,7 @@ async function floorJudged(root: string, call: EngineCall, options: { neverProgr
     const known = knownValues(parsed);
     const values = everyValue(parsed);
     const realRoot = await realOutside(root);
+    const held = protectedPaths();
     for (const each of atEachPlace(parsed)) {
       if (showsEnvironments(each.argv)) return { decision: "deny", message: OTHER_ENVIRONMENTS };
       const writes = each.argv.length > 0 && !(await floorReads(each, known));
@@ -719,9 +730,8 @@ async function floorJudged(root: string, call: EngineCall, options: { neverProgr
       const reach = optionGlobRefusal(each, writes);
       if (reach) return { decision: "deny", message: reach };
       // A search through folders (`rg KEY ~`) reads every file under them, as the Grep tool does (`searchHolds`).
-      for (const folder of searchedFolders(segment)) {
-        if (await searchHolds(await realOutside(folder), realRoot)) return searchRefused(folder);
-      }
+      const searchRefusal = await shellSearchRefusal(segment, root, realRoot, held);
+      if (searchRefusal) return searchRefusal;
       // Every path a program names (its plain arguments too, in each folder it may run in) and every redirect.
       const named = segment.argv.length
         ? [...outsideArgs(root, segment.argv, segment.cwd), ...[...plainArgs(segment.argv), ...attachedValues(segment.argv)].map((arg) => shellPath(segment.cwd, arg))]
@@ -751,10 +761,12 @@ async function floorJudged(root: string, call: EngineCall, options: { neverProgr
     const globbed = call.tool === "Glob" ? searchRoots(root, named, input.pattern) : [];
     if (!globbed) return { decision: "deny", message: GLOB_TOO_WIDE };
     const realRoot = await realOutside(root);
-    for (const path of [...named, ...globbed]) {
+    // A Glob with a pattern is searched where the pattern looks from the folder it names (`searchRoots`); that folder is a name.
+    const searched = call.tool === "Glob" && globbed.length ? globbed : named;
+    for (const path of new Set([...named, ...globbed])) {
       const refused = await guarded(path, WRITES.has(call.tool));
       if (refused) return refused;
-      if (SEARCHES.has(call.tool) && (await searchHolds(await realOutside(toolPath(root, path)), realRoot))) return searchRefused(path);
+      if (SEARCHES.has(call.tool) && searched.includes(path) && (await searchHolds(await realOutside(toolPath(root, path)), realRoot))) return searchRefused(path);
     }
   }
   return ALLOW;
@@ -771,53 +783,46 @@ const searchRefused = (path: string): EngineAnswer => ({
  * One in the run's own folder (`realRoot`) does not count, as names there pass; nor one `readable` lets the run read
  * (for a coding agent, what its floor lets it read: the skills it was given, Ensemble's code).
  */
-async function searchHolds(real: string, realRoot: string, readable: (path: string) => Promise<boolean> = async () => false): Promise<boolean> {
-  for (const path of protectedPaths()) {
+async function searchHolds(real: string, realRoot: string, readable: (path: string) => Promise<boolean> = async () => false, held: readonly string[] = protectedPaths()): Promise<boolean> {
+  for (const path of held) {
     if (within(real, path) && !within(realRoot, path) && !(await readable(path))) return true;
   }
   return false;
 }
 
-/** Programs that read every file under each folder they are given, or under the folder they run in when given none. */
-const SEARCHERS = new Set(["rg", "ag", "ack", "ack-grep"]);
-/** Programs that do so with a recursive option (`RECURSIVE`). */
-const RECURSIVE_SEARCHERS = new Set(["grep", "egrep", "fgrep", "ugrep", "ug"]);
-const RECURSIVE = /^(-[a-zA-Z]*[rR]|--recursive$|--dereference-recursive$|--directories=recurse$)/;
-/** Options that give a search its pattern, so none of its plain words is the pattern. */
-const PATTERN_GIVEN = /^(-[a-zA-Z]*[ef]|--regexp|--file)/;
 const GLOB_WORD = /[*?[]/;
 
+/** At most this many folders outside the run's for one shell search, each judged by its real path; past it, too wide. */
+export const MAX_COMMAND_SEARCH_PLACES = 32;
+
 /**
- * The words naming what a shell search reads through (`rg KEY ~`, `grep -r KEY /`): every plain word after its pattern
- * (an option's value counts as one, which only makes the check wider), none when it searches the folder it runs in.
- * Null for a command that is no such search.
+ * Why a shell search is refused (`searchedFolders`, `searchHolds`): it reads through a folder that holds what the run
+ * may not read, or names more folders outside the run's than are judged one by one (`rg x ~/a{1..1000}`). Null: it may.
  */
-export function searchedWords(argv: string[]): string[] | null {
-  const name = programName(argv[0] ?? "");
-  const args = argv.slice(1);
-  const recursive = (arg: string, index: number) => RECURSIVE.test(arg) || (/^(-d|--directories)$/.test(arg) && args[index + 1] === "recurse");
-  if (!SEARCHERS.has(name) && !(RECURSIVE_SEARCHERS.has(name) && args.some(recursive))) return null;
-  let pattern = args.some((arg) => PATTERN_GIVEN.test(arg));
-  let options = true;
-  const words: string[] = [];
-  for (const arg of args) {
-    if (options && arg === "--") options = false;
-    else if (options && arg.startsWith("-") && arg !== "-") continue;
-    else if (!pattern) pattern = true;
-    else words.push(arg);
+async function shellSearchRefusal(segment: Pick<ShellSegment, "argv" | "cwd">, root: string, realRoot: string, held: readonly string[], readable?: (path: string) => Promise<boolean>): Promise<EngineAnswer | null> {
+  const folders = searchedFolders(segment);
+  const away = folders.filter((folder) => !within(root, resolve(folder)) && !within(realRoot, resolve(folder)));
+  if (away.length > MAX_COMMAND_SEARCH_PLACES) return { decision: "deny", message: "This search names more folders outside the run's folder than Ensemble judges at once. Search fewer folders at a time." };
+  for (const folder of folders) {
+    if (await searchHolds(await realOutside(folder), realRoot, readable, held)) return searchRefused(folder);
   }
-  return words;
+  return null;
 }
 
-/** The folders a shell search reads through, as full paths: each its words name (a glob's from its wildcard: `globRoots`), else the one it runs in. */
+/**
+ * The folders a shell search reads through (`searchedWords` in engines/search-words.ts), as full paths, each once: each
+ * its words name (a glob's from its wildcard: `globRoots`), else the one it runs in.
+ */
 function searchedFolders(segment: Pick<ShellSegment, "argv" | "cwd">): string[] {
   const words = searchedWords(segment.argv);
   if (!words) return [];
   if (!words.length) return [segment.cwd];
-  return words.flatMap((word) => {
+  const folders = new Set<string>();
+  for (const word of new Set(words)) {
     const full = shellPath(segment.cwd, word);
-    return GLOB_WORD.test(word) ? (globRoots(full, segment.cwd) ?? [full]) : [full];
-  });
+    for (const folder of GLOB_WORD.test(word) ? (globRoots(full, segment.cwd) ?? [full]) : [full]) folders.add(folder);
+  }
+  return [...folders];
 }
 
 /**
@@ -856,15 +861,22 @@ export async function judgeEngineCall(ctx: JobContext, call: EngineCall): Promis
     const named = pathsOf(input);
     const globbed = tool === "Glob" ? searchRoots(ctx.root, named, input.pattern) : [];
     if (!globbed) return { decision: "deny", message: GLOB_TOO_WIDE };
-    const paths = await Promise.all([...named.map((path) => toolPath(ctx.root, path)), ...globbed].map(async (full) => ({ full, real: await realOutside(full) })));
+    const fullNamed = named.map((path) => toolPath(ctx.root, path));
+    const paths = await Promise.all([...new Set([...fullNamed, ...globbed])].map(async (full) => ({ full, real: await realOutside(full) })));
     const write = WRITES.has(tool);
     if (SEARCHES.has(tool)) {
-      // Before anyone is asked. What the floor lets the run read counts as readable (the skills it was given, Ensemble's
-      // code); keys, sign-ins and Ensemble's data do not (`searchHolds`). One that names no folder searches the run's own.
+      // Before anyone is asked. A Glob with a pattern is searched where the pattern looks from the folder it names
+      // (`Glob {path: "~", pattern: "notes/*.md"}` looks in `~/notes`), that folder judged by its name below; a Grep, in
+      // each folder it names (none: the run's own). What the floor lets the run read counts as readable (the skills it
+      // was given, Ensemble's code); keys, sign-ins and Ensemble's data do not (`searchHolds`).
+      const searched = new Set(tool === "Glob" && globbed.length ? globbed : fullNamed);
       const readable = async (path: string) => !(await outsideFloor(ctx, path, false));
+      const held = protectedPaths();
       for (const { full, real } of paths) {
-        if (await searchHolds(real, realRoot, readable)) return searchRefused(full);
+        if (searched.has(full) && (await searchHolds(real, realRoot, readable, held))) return searchRefused(full);
       }
+      // A link in the folder can lead a place out of it too: never more places outside than one question each can cover.
+      if (new Set(paths.filter(({ real }) => !within(realRoot, real)).map(({ real }) => real)).size > MAX_SEARCH_PLACES) return { decision: "deny", message: GLOB_TOO_WIDE };
     }
     const inside = paths.filter(({ real }) => within(realRoot, real));
     for (const { full, real } of paths) {

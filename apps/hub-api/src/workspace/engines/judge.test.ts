@@ -1415,7 +1415,8 @@ test("Copilot's searches and patches name every path they touch, so the hard flo
   }
 });
 
-const { globRoots, searchedWords } = await import("./judge.js");
+const { globRoots, MAX_SEARCH_PLACES } = await import("./judge.js");
+const { searchedWords } = await import("./search-words.js");
 const { copilotCalls } = await import("./copilot.js");
 const { cursorCall } = await import("./cursor.js");
 
@@ -1461,6 +1462,25 @@ test("a search never reads through a folder holding keys, sign-ins or Ensemble's
       ["Bash", { command: "cd ~ && rg KEY" }],
       ["Bash", { command: "ugrep -r KEY ~" }],
       ["Bash", { command: `ag KEY ${base}` }],
+      // GNU grep's abbreviations, other names for the same programs, and other programs that read whole folders.
+      ["Bash", { command: "grep --recur token ~/.config" }],
+      ["Bash", { command: "grep --dereference-rec token ~/.config" }],
+      ["Bash", { command: "grep --direc=recurse token ~/.config" }],
+      ["Bash", { command: "grep --directories=rec token ~/.config" }],
+      ["Bash", { command: "grep -d rec key ~/.config" }],
+      ["Bash", { command: "cd ~/.config; grep --recur token" }],
+      ["Bash", { command: "Rg token ~/.config" }],
+      ["Bash", { command: "GREP -r token ~/.config" }],
+      ["Bash", { command: "RG.EXE token ~/.config" }],
+      ["Bash", { command: "rgrep token ~/.config" }],
+      ["Bash", { command: "ggrep -r token ~/.config" }],
+      ["Bash", { command: "busybox grep -r token ~/.config" }],
+      ["Bash", { command: "git -C ~/.config grep --no-index token" }],
+      ["Bash", { command: "cd ~/.config && git grep --no-index token" }],
+      ["Bash", { command: "fd id_ ~/.config" }],
+      ["Bash", { command: "fdfind -e pem . ~/.config" }],
+      ["Bash", { command: "rg -t ts KEY ~/.config" }],
+      ["Bash", { command: "rg --glob=~/.config/** KEY" }],
     ];
     const allowed: Array<[string, Record<string, unknown>]> = [
       ["Grep", { pattern: "TODO" }],
@@ -1472,6 +1492,9 @@ test("a search never reads through a folder holding keys, sign-ins or Ensemble's
       ["Bash", { command: "rg TODO" }],
       ["Bash", { command: "grep -rn TODO src" }],
       ["Bash", { command: "grep KEY src/a.ts" }],
+      ["Bash", { command: "rg -A 3 TODO src" }],
+      // A Glob that names a folder is searched where its pattern looks from there.
+      ["Glob", { path: "~", pattern: "notes/*.md" }],
     ];
     for (const [mode, run] of Object.entries(allModes(folder))) {
       Object.assign(run, { skillReads: [space] });
@@ -1489,6 +1512,26 @@ test("a search never reads through a folder holding keys, sign-ins or Ensemble's
     const { run, asked } = answering("allow", { root: folder, trusted: false, explicitTrust: false, silentWorkspace: false, outsideAccess: "none", job: { unattended: false } });
     assert.equal((await judgeEngineCall(run, { tool: "Grep", input: { pattern: "x", path: "~" } })).decision, "deny");
     assert.deepEqual(asked, []);
+    // Option values are no pattern and no folder: the pattern after them is the pattern.
+    for (const command of ["rg -t ts '/' src", "rg -C 2 '/' src", "grep -rn -A 2 '/' src", "git grep -e TODO", "fd -e ts . src"]) {
+      assert.equal((await judgeEngineCall(ctx({ root: folder }), { tool: "Bash", input: { command } })).decision, "allow", command);
+      assert.equal((await judgeFloor(folder, { tool: "Bash", input: { command } })).decision, "allow", `floor: ${command}`);
+    }
+    // A shell search naming many folders outside the run's is too wide to judge one by one; many in it are fine.
+    assert.match((await judgeEngineCall(ctx({ root: folder }), { tool: "Bash", input: { command: "rg x /opt/a{1..40}" } })).message ?? "", /more folders outside/);
+    assert.match((await judgeFloor(folder, { tool: "Bash", input: { command: "rg x /opt/a{1..40}" } })).message ?? "", /more folders outside/);
+    assert.equal((await judgeEngineCall(ctx({ root: folder }), { tool: "Bash", input: { command: "rg x src/a{1..40}" } })).decision, "allow");
+    // One brace Glob never asks a question per place: past a few places outside the folder it is too wide.
+    const places = (count: number) => `{${Array.from({ length: count }, (_, index) => `/opt/f${index}`).join(",")}}/*.md`;
+    const many = answering("allow", { root: folder, outsideAccess: "none", job: { unattended: false } });
+    const wide = await judgeEngineCall(many.run, { tool: "Glob", input: { pattern: places(40) } });
+    assert.equal(wide.decision, "deny");
+    assert.match(wide.message ?? "", /more places than Ensemble judges at once/);
+    assert.deepEqual(many.asked, []);
+    assert.equal((await judgeFloor(folder, { tool: "Glob", input: { pattern: places(MAX_SEARCH_PLACES + 1) } })).decision, "deny");
+    assert.equal((await judgeEngineCall(many.run, { tool: "Glob", input: { pattern: places(MAX_SEARCH_PLACES) } })).decision, "allow");
+    assert.ok(many.asked.length <= MAX_SEARCH_PLACES, `${many.asked.length} questions`);
+    assert.equal((await judgeEngineCall(ctx({ root: folder }), { tool: "Glob", input: { pattern: `{${Array.from({ length: 40 }, (_, index) => `src/f${index}`).join(",")}}/*.ts` } })).decision, "allow", "places in the folder are not counted");
     // A run whose own folder holds a protected one (the workspace, with Ensemble's git helper) searches its folder.
     assert.equal((await judgeEngineCall(ctx({ root: workspace }), { tool: "Grep", input: { pattern: "x", path: "." } })).decision, "allow");
     // The chats' floor: the same refusals by tool and by command, the same searches in the turn's folder.
@@ -1505,12 +1548,41 @@ test("a search never reads through a folder holding keys, sign-ins or Ensemble's
   }
 });
 
-test("which shell words a search reads through: every plain word after its pattern, none for its own folder; other commands are no search", () => {
+test("which shell words a search reads through: every plain word after its pattern and the folders its options name, none for its own folder; other commands are no search", () => {
   assert.deepEqual(searchedWords(["rg", "KEY", "~", "src"]), ["~", "src"]);
   assert.deepEqual(searchedWords(["rg", "KEY"]), []);
-  assert.deepEqual(searchedWords(["rg", "-e", "KEY", "~"]), ["KEY", "~"], "a pattern given by an option leaves every word a folder, its value too: only wider");
+  assert.deepEqual(searchedWords(["rg", "-e", "KEY", "~"]), ["~"], "a pattern given by an option");
+  assert.deepEqual(searchedWords(["rg", "-eKEY", "-f", "pats.txt", "src"]), ["src"]);
+  assert.deepEqual(searchedWords(["rg", "--files", "~"]), ["~"], "a listing has no pattern");
   assert.deepEqual(searchedWords(["grep", "-rn", "KEY", "/"]), ["/"]);
-  assert.deepEqual(searchedWords(["grep", "-d", "recurse", "KEY", "/"]), ["KEY", "/"], "`-d recurse`, its value taken as the pattern: only wider");
+  assert.deepEqual(searchedWords(["grep", "KEY", "~", "-r"]), ["~"], "options after the words");
+  // Options that must have a value take it: it is neither the pattern nor a folder.
+  assert.deepEqual(searchedWords(["rg", "-t", "ts", "/", "src"]), ["src"]);
+  assert.deepEqual(searchedWords(["rg", "-C", "2", "-m5", "--type=ts", "--max-depth", "3", "/", "src"]), ["src"]);
+  assert.deepEqual(searchedWords(["grep", "-rnA", "2", "/", "src"]), ["src"]);
+  assert.deepEqual(searchedWords(["grep", "-r", "--include", "*.ts", "KEY", "src"]), ["src"]);
+  assert.deepEqual(searchedWords(["grep", "-er", "x", "src"]), null, "a letter after -e is its value, not -r");
+  // A glob option's value that names a place is a folder it searches.
+  assert.deepEqual(searchedWords(["rg", "-g", "~/.ssh/*", "KEY"]), ["~/.ssh/*"]);
+  assert.deepEqual(searchedWords(["rg", "--glob=/etc/**", "KEY", "src"]), ["src", "/etc/**"]);
+  assert.deepEqual(searchedWords(["grep", "-r", "--include=../../x/*", "KEY"]), ["../../x/*"]);
+  // GNU grep reads any prefix of a long option, and of `--directories`' value.
+  for (const recursive of [["--recur"], ["--dereference-rec"], ["--direc=recurse"], ["--directories=rec"], ["-d", "rec"], ["-drecurse"], ["--directories", "r"]]) {
+    assert.deepEqual(searchedWords(["grep", ...recursive, "KEY", "~"]), ["~"], recursive.join(" "));
+  }
+  assert.equal(searchedWords(["grep", "-d", "read", "KEY", "~"]), null, "`-d read` reads no folder");
+  // The program by its name on a disk that ignores case, and other programs that read whole folders.
+  for (const argv of [["Rg", "KEY", "~"], ["RG.EXE", "KEY", "~"], ["/usr/bin/GREP", "-r", "KEY", "~"], ["rgrep", "KEY", "~"], ["ggrep", "-r", "KEY", "~"], ["busybox", "grep", "-r", "KEY", "~"], ["ugrep", "-r", "KEY", "~"], ["fd", "id_", "~"], ["fdfind", "-e", "pem", ".", "~"]]) {
+    assert.deepEqual(searchedWords(argv), ["~"], argv.join(" "));
+  }
+  assert.deepEqual(searchedWords(["fd", "--search-path", "~", "id_"]), ["~"]);
+  assert.deepEqual(searchedWords(["fd", "id_", "src", "-x", "cat", "~"]), ["src"], "after -x the words are the other program's");
+  // git grep, from where git runs it.
+  assert.deepEqual(searchedWords(["git", "-C", "~/.config", "grep", "--no-index", "token"]), ["~/.config"]);
+  assert.deepEqual(searchedWords(["git", "-C", "~", "-C", ".config", "grep", "-e", "token", "gh"]), ["~/.config/gh"]);
+  assert.deepEqual(searchedWords(["git", "grep", "--no-index", "token"]), []);
+  assert.deepEqual(searchedWords(["git", "--work-tree=/srv", "grep", "x"]), ["/srv"]);
+  assert.equal(searchedWords(["git", "log", "-S", "token"]), null);
   assert.equal(searchedWords(["grep", "KEY", "notes.txt"]), null, "a grep that does not recurse");
   assert.equal(searchedWords(["cat", "~/.bashrc"]), null);
 });
@@ -1521,12 +1593,22 @@ test("Copilot's and Cursor's searches are searches for the judge: each folder th
   assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "x" }, locations: [{ path: "/w/src" }] }), [{ tool: "Grep", input: { paths: ["/w/src"] } }]);
   assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "x", paths: ["/w/a", home] } }), [{ tool: "Grep", input: { paths: ["/w/a", home] } }]);
   assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "~/**/id_*" } }, "glob"), [{ tool: "Glob", input: { pattern: "~/**/id_*" } }]);
-  assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "/home/x" } }), [{ tool: "Grep", input: {} }], "a grep's regex is no place");
+  assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "^/home/x" } }), [{ tool: "Grep", input: {} }], "a grep's regex is no place");
+  // Failing closed: a pattern that names a place is judged for where it looks, whatever the call is titled.
+  for (const pattern of ["~/**/id_*", "/home/x/*", "../../.ssh/*", "src/../../x"]) {
+    assert.deepEqual(copilotCalls({ kind: "search", title: "Find files", rawInput: { pattern } }), [{ tool: "Glob", input: { pattern } }], pattern);
+  }
   assert.deepEqual(copilotCalls({ kind: "read", rawInput: { path: "/etc/hostname" } }), [{ tool: "Read", input: { file_path: "/etc/hostname" } }]);
-  assert.deepEqual(cursorCall({ kind: "search", title: "Grep `PRIVATE KEY` in ~", locations: [{ path: home }] }), { tool: "Grep", input: { paths: [home] } });
-  assert.deepEqual(cursorCall({ kind: "search", title: "Grep `/home/x`" }), { tool: "Grep", input: {} }, "a grep's quoted pattern is no folder");
-  assert.deepEqual(cursorCall({ kind: "search", title: "Glob `~/**/id_*`" }), { tool: "Glob", input: { pattern: "~/**/id_*" } });
-  for (const call of [...copilotCalls({ kind: "search", rawInput: { pattern: "KEY", paths: "~" } }), ...copilotCalls({ kind: "search", rawInput: { pattern: "~/**/id_*" } }, "glob"), cursorCall({ kind: "search", title: "Glob `~/**/id_*`" })]) {
+  // Cursor asks only about its web search and fetch (cursor-agent's ACP layer, `requestWebPermission`): web calls, never a local search.
+  const webSearch = { toolCallId: "web_search_q1", kind: "search", title: "Web search: PRIVATE KEY ssh" };
+  assert.deepEqual(cursorCall(webSearch), { tool: "WebSearch", input: { query: "PRIVATE KEY ssh" } });
+  assert.deepEqual(cursorCall({ toolCallId: "web_fetch_q2", kind: "fetch", title: "Fetch https://example.com/a" }), { tool: "WebFetch", input: { url: "https://example.com/a" } });
+  const offline = await judgeEngineCall(ctx(), cursorCall(webSearch));
+  assert.equal(offline.decision, "deny", "with the run's internet off");
+  assert.match(offline.message ?? "", /internet is off/);
+  assert.equal((await judgeEngineCall(ctx({ network: true }), cursorCall(webSearch))).decision, "allow");
+  assert.deepEqual(cursorCall({ kind: "search", title: "Search", locations: [{ path: home }] }), { tool: "Grep", input: { paths: [home] } }, "any other search: each folder it names");
+  for (const call of [...copilotCalls({ kind: "search", rawInput: { pattern: "KEY", paths: "~" } }), ...copilotCalls({ kind: "search", rawInput: { pattern: "~/**/id_*" } }, "glob"), ...copilotCalls({ kind: "search", title: "Find files", rawInput: { pattern: "~/**/id_*" } })]) {
     assert.equal((await judgeEngineCall(ctx(), call)).decision, "deny", JSON.stringify(call));
   }
 });

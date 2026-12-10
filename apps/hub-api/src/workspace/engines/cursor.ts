@@ -59,15 +59,16 @@ export function cursorCall(toolCall: ToolCall): { tool: string; input: Record<st
     const path = toolCall.locations?.[0]?.path ?? quoted;
     return { tool: "Read", input: path ? { file_path: path } : {} };
   }
-  // A search reads each folder it names (none: the working folder). Cursor quotes a grep's pattern ("Grep `x` in ~/src"),
-  // so a quoted word is a folder only when the title is not a grep, and a glob's pattern is judged for where it looks.
+  // The only search Cursor asks about is its web search (`web_search_<id>`, "Web search: <words>", from its ACP layer's
+  // `requestWebPermission`): judged as one, so it is refused with the run's internet off. Cursor runs its grep and glob
+  // without asking; a search it might send otherwise is a search of each folder it names.
   if (toolCall.kind === "search") {
-    const located = (toolCall.locations ?? []).map((one) => one.path).filter((path): path is string => Boolean(path));
-    if (/^glob\b/i.test(title) && quoted) return { tool: "Glob", input: { ...(located.length ? { paths: located } : {}), pattern: quoted } };
-    const paths = located.length ? located : quoted && !/^grep\b/i.test(title) ? [quoted] : [];
+    if (/^web_search_/.test(toolCall.toolCallId ?? "") || /^Web search: /.test(title)) return { tool: "WebSearch", input: { query: title.replace(/^Web search: /, "") } };
+    const paths = (toolCall.locations ?? []).map((one) => one.path).filter((path): path is string => Boolean(path));
     return { tool: "Grep", input: paths.length ? { paths } : {} };
   }
-  if (toolCall.kind === "fetch") return { tool: "WebFetch", input: { url: typeof toolCall.rawInput?.url === "string" ? toolCall.rawInput.url : title } };
+  // Its web fetch is titled "Fetch <address>".
+  if (toolCall.kind === "fetch") return { tool: "WebFetch", input: { url: typeof toolCall.rawInput?.url === "string" ? toolCall.rawInput.url : title.replace(/^Fetch /, "") } };
   // MCP tools are titled "<server>: <tool>".
   const mcp = /^([^:]+):\s*(.+)$/.exec(title);
   if (mcp) return { tool: `mcp__${mcp[1]!.trim()}__${mcp[2]!.trim()}`, input: {} };
