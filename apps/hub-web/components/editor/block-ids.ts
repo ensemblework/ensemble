@@ -1,5 +1,6 @@
 import { Extension } from "@tiptap/core";
-import { Fragment, Slice, type Node as PMNode, type ResolvedPos } from "@tiptap/pm/model";
+import { Fragment, Slice, type Node as PMNode, type NodeType, type ResolvedPos } from "@tiptap/pm/model";
+import { ReplaceAroundStep } from "@tiptap/pm/transform";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { BLOCK_ID_ATTR, SPACE_ATTR, blockAttrChanges, isBlockId, spaceHeight, type BlockAttrChange } from "@ensemble/shared-types/page-blocks";
@@ -108,20 +109,24 @@ function touchedBlocks(transactions: readonly Transaction[], doc: PMNode): Set<n
   transactions.forEach((tr, at) => {
     if (!typedHere(tr)) return;
     const maps = tr.mapping.maps;
+    const forward = (index: number, start: number, end: number) => {
+      let from = start;
+      let to = end;
+      for (let next = index + 1; next < maps.length; next += 1) {
+        from = maps[next]!.map(from, -1);
+        to = maps[next]!.map(to, 1);
+      }
+      for (const later of transactions.slice(at + 1)) {
+        from = later.mapping.map(from, -1);
+        to = later.mapping.map(to, 1);
+      }
+      ranges.push([from, to]);
+    };
     maps.forEach((map, index) => {
-      map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
-        let from = newStart;
-        let to = newEnd;
-        for (let next = index + 1; next < maps.length; next += 1) {
-          from = maps[next]!.map(from, -1);
-          to = maps[next]!.map(to, 1);
-        }
-        for (const later of transactions.slice(at + 1)) {
-          from = later.mapping.map(from, -1);
-          to = later.mapping.map(to, 1);
-        }
-        ranges.push([from, to]);
-      });
+      map.forEach((_oldStart, _oldEnd, newStart, newEnd) => forward(index, newStart, newEnd));
+      // A wrap or a lift maps only its edges; what moved between them (a rule lifted out of a list) is touched too.
+      const step = tr.steps[index];
+      if (step instanceof ReplaceAroundStep) forward(index, map.map(step.from, -1), map.map(step.to, 1));
     });
   });
   const touched = new Set<number>();
@@ -131,6 +136,18 @@ function touchedBlocks(transactions: readonly Transaction[], doc: PMNode): Set<n
     if (ranges.some(([from, to]) => from <= end && to >= offset)) touched.add(index);
   });
   return touched;
+}
+
+/**
+ * The ink attributes a block keeps as it turns into another kind (Turn into, Ctrl+Alt+0): its id, and its space
+ * when it stays a paragraph. For `setBlockType`'s attribute function, so ink anchored to the block stays on it.
+ */
+export function keepInk(type: NodeType, extra: Record<string, unknown> = {}): (node: PMNode) => Record<string, unknown> {
+  return (node) => {
+    const attrs: Record<string, unknown> = { ...extra };
+    for (const name of [BLOCK_ID_ATTR, SPACE_ATTR]) if (name in (type.spec.attrs ?? {})) attrs[name] = node.attrs[name] ?? null;
+    return attrs;
+  };
 }
 
 export const BlockIds = Extension.create({
@@ -167,6 +184,32 @@ export const BlockIds = Extension.create({
         },
       },
     ];
+  },
+  addCommands() {
+    return {
+      // StarterKit's setParagraph (Ctrl+Alt+0) gives several blocks no attributes, and a paragraph with an id
+      // never has the markup of none: as on main, headings and code turn into lines, now keeping their ids, and
+      // lines that are all paragraphs already leave their lists and quotes (clearNodes).
+      setParagraph:
+        () =>
+        ({ state, tr, dispatch, commands }) => {
+          const paragraph = state.schema.nodes.paragraph;
+          if (!paragraph) return false;
+          let applicable = false;
+          for (const range of state.selection.ranges) {
+            state.doc.nodesBetween(range.$from.pos, range.$to.pos, (node, pos) => {
+              if (applicable) return false;
+              if (!node.isTextblock || node.type === paragraph) return undefined;
+              const $pos = state.doc.resolve(pos);
+              applicable = $pos.parent.canReplaceWith($pos.index(), $pos.index() + 1, paragraph);
+              return undefined;
+            });
+          }
+          if (!applicable) return commands.clearNodes();
+          if (dispatch) for (const range of state.selection.ranges) tr.setBlockType(range.$from.pos, range.$to.pos, paragraph, keepInk(paragraph));
+          return true;
+        },
+    };
   },
   addProseMirrorPlugins() {
     return [

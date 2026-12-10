@@ -7,7 +7,7 @@ import { Step } from "@tiptap/pm/transform";
 import { collab, getVersion, receiveTransaction, sendableSteps } from "@tiptap/pm/collab";
 import { closeHistory, redoDepth, undoDepth } from "@tiptap/pm/history";
 import { BlockIds } from "./block-ids";
-import { SoftHistory } from "./soft-history";
+import { SoftHistory, SoftHistoryInput, dropEvent } from "./soft-history";
 
 /** Two editors on one page with a network-free server: `sync` sends what is unconfirmed, then takes the rest. */
 function pair(withSoftHistory: boolean) {
@@ -15,7 +15,7 @@ function pair(withSoftHistory: boolean) {
   const ids: string[] = [];
   const content = { type: "doc", content: Array.from({ length: 6 }, (_, i) => ({ type: "paragraph", attrs: { blockId: `line${i}aaaaaaa` }, content: [{ type: "text", text: `Line ${i}` }] })) };
   const make = (id: string) =>
-    new Editor({ extensions: [StarterKit, BlockIds, ...(withSoftHistory ? [SoftHistory] : []), Extension.create({ name: `collab${id}`, addProseMirrorPlugins: () => [collab({ version: 0, clientID: id })] })], content });
+    new Editor({ extensions: [StarterKit, BlockIds, ...(withSoftHistory ? [SoftHistory, SoftHistoryInput] : []), Extension.create({ name: `collab${id}`, addProseMirrorPlugins: () => [collab({ version: 0, clientID: id })] })], content });
   const editors = { A: make("A"), B: make("B") };
   const sync = (editor: Editor) => {
     const send = sendableSteps(editor.state);
@@ -75,5 +75,41 @@ test("Redo after collaboration that ProseMirror's history cannot apply does noth
     assert.deepEqual(soft.editors.A.getJSON(), b.getJSON());
   } finally {
     soft.destroy();
+  }
+});
+
+test("the browser's own Undo (Edit menu, an iPad keyboard's Undo key) goes the soft way too", () => {
+  const soft = pair(true);
+  try {
+    for (const op of SEQUENCE) soft.run(op);
+    const b = soft.editors.B;
+    const before = b.getJSON();
+    // B's Redo is the stale one; the browser asks for it with beforeinput historyRedo.
+    let prevented = false;
+    const event = { inputType: "historyRedo", preventDefault: () => (prevented = true) } as unknown as InputEvent;
+    const handled = b.view.someProp("handleDOMEvents", (handlers) => handlers.beforeinput?.(b.view, event));
+    assert.ok(handled && prevented, "taken, not left to the history plugin");
+    assert.deepEqual(b.getJSON(), before, "the page is as it was");
+  } finally {
+    soft.destroy();
+  }
+});
+
+test("a dropped event leaves its change mapped: without collaboration, Undo of the event before still lands right", () => {
+  const editor = new Editor({ extensions: [StarterKit, BlockIds, SoftHistory], content: { type: "doc", content: [{ type: "paragraph", attrs: { blockId: "lineaaaaaaaa" }, content: [{ type: "text", text: "ab" }] }] } });
+  try {
+    editor.commands.setTextSelection(3);
+    editor.commands.insertContent("X");
+    editor.view.dispatch(closeHistory(editor.state.tr));
+    editor.commands.setTextSelection(1);
+    editor.commands.insertContent("Y");
+    // The latest event (Y) dropped, as when it cannot apply: Y stays, and Undo takes X out where it now is.
+    editor.view.dispatch(dropEvent(editor.state, false)!);
+    assert.equal(editor.state.doc.textContent, "YabX");
+    assert.equal(undoDepth(editor.state), 1);
+    assert.ok(editor.commands.undo());
+    assert.equal(editor.state.doc.textContent, "Yab");
+  } finally {
+    editor.destroy();
   }
 });

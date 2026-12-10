@@ -18,6 +18,7 @@ import {
   type PageMention,
 } from "@ensemble/shared-types";
 import { unwrapToggle, wrapInToggle } from "./toggle-block";
+import { keepInk } from "./block-ids";
 
 export type BlockCommandId =
   | "text"
@@ -89,11 +90,12 @@ function liftOutOfStyles(tr: Transaction): void {
   }
 }
 
+/** Turn into: the selected lines become `name` in place, each keeping its id (and its space as a line). */
 function setTextblocks(name: string, attrs?: Record<string, unknown>) {
   return ({ tr }: { tr: Transaction }) => {
     const type = tr.doc.type.schema.nodes[name];
     if (!type) return false;
-    tr.setBlockType(tr.selection.from, tr.selection.to, type, attrs);
+    tr.setBlockType(tr.selection.from, tr.selection.to, type, keepInk(type, attrs));
     return true;
   };
 }

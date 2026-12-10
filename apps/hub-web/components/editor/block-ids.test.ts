@@ -7,6 +7,7 @@ import { history, undo } from "@tiptap/pm/history";
 import { Slice } from "@tiptap/pm/model";
 import { BLOCK_TYPES, BlockIds } from "./block-ids";
 import { editorExtensions } from "./extensions";
+import { turnBlockInto } from "./editor-commands";
 import { duplicateBlock } from "./block-move";
 
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
@@ -262,5 +263,50 @@ test("Enter at the end of a bold or italic line goes on in that style", () => {
         editor.destroy();
       }
     }
+  }
+});
+
+test("Ctrl+Alt+0 over several blocks turns them into lines that keep their ids; lines in a list leave it, as before", () => {
+  const heading = (text: string, id: string): Json => ({ type: "heading", attrs: { level: 2, blockId: id }, content: [{ type: "text", text }] });
+  const editor = page(heading("Title", "head"), p("Body", { blockId: "body" }), { type: "codeBlock", attrs: { blockId: "code" }, content: [{ type: "text", text: "x = 1" }] });
+  try {
+    editor.commands.setTextSelection({ from: 1, to: editor.state.doc.content.size - 1 });
+    assert.ok(editor.view.someProp("handleKeyDown", (handle) => handle(editor.view, new KeyboardEvent("keydown", { key: "0", code: "Digit0", ctrlKey: true, altKey: true, cancelable: true }))));
+    assert.deepEqual(editor.getJSON().content!.map((node) => [node.type, node.attrs?.blockId]), [["paragraph", "head"], ["paragraph", "body"], ["paragraph", "code"]]);
+    // Lines that are paragraphs already, in a list: they leave the list (clearNodes).
+    editor.commands.setContent({ type: "doc", content: [{ type: "bulletList", attrs: { blockId: "list" }, content: [{ type: "listItem", content: [p("one")] }, { type: "listItem", content: [p("two")] }] }] });
+    editor.commands.setTextSelection({ from: 3, to: editor.state.doc.content.size - 3 });
+    assert.ok(editor.commands.setParagraph());
+    assert.deepEqual(editor.getJSON().content!.map((node) => node.type), ["paragraph", "paragraph"]);
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("Turn into keeps the block's id, and a space's room while it stays a line", () => {
+  const editor = page(p("Words", { blockId: "words" }), p("Room", { blockId: "room", space: 0.5 }));
+  try {
+    assert.ok(turnBlockInto(editor, 0, "h1"));
+    assert.deepEqual([editor.state.doc.child(0).type.name, editor.state.doc.child(0).attrs.blockId], ["heading", "words"]);
+    assert.ok(turnBlockInto(editor, 0, "text"));
+    assert.deepEqual([editor.state.doc.child(0).type.name, editor.state.doc.child(0).attrs.blockId], ["paragraph", "words"]);
+    const at = editor.state.doc.child(0).nodeSize;
+    assert.ok(turnBlockInto(editor, at, "code"));
+    assert.deepEqual([editor.state.doc.child(1).type.name, editor.state.doc.child(1).attrs.blockId], ["codeBlock", "room"]);
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("a rule lifted out of a list with its line gets an id like every top-level block", () => {
+  const editor = make({ type: "bulletList", attrs: { blockId: "list" }, content: [{ type: "listItem", content: [p("one"), { type: "horizontalRule" }] }] });
+  try {
+    editor.commands.setTextSelection(3);
+    assert.ok(editor.commands.liftListItem("listItem"));
+    const tops = editor.getJSON().content!;
+    assert.deepEqual(tops.map((node) => node.type), ["paragraph", "horizontalRule"]);
+    assert.ok(tops.every((node) => typeof node.attrs?.blockId === "string"), JSON.stringify(tops.map((node) => node.attrs?.blockId)));
+  } finally {
+    editor.destroy();
   }
 });

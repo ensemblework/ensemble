@@ -27,7 +27,7 @@ import {
 import { PageLink, Underline, NotionColor } from "./imported-blocks";
 import { TrailingBlock } from "./trailing-block";
 import { BlockIds } from "./block-ids";
-import { SoftHistory } from "./soft-history";
+import { SoftHistory, SoftHistoryInput } from "./soft-history";
 import { BlockEscape, BlockSelectionExtension } from "./block-selection";
 import { canNestPages, livePageLink, NestedPage, type NestedPageOptions } from "./nested-page";
 import { PageImage } from "./page-image";
@@ -272,6 +272,7 @@ export function editorExtensions(
     TrailingBlock,
     BlockIds,
     SoftHistory,
+    SoftHistoryInput,
     BlockSelectionExtension,
     BlockEscape,
     FileAttach.configure(files),
