@@ -102,6 +102,11 @@ export interface ToolResult {
   href?: string;
   undoEntryId?: string;
   invalidate?: string[];
+  /**
+   * Work for after the write commits (telling open drawings their ink changed): Apply runs it once its transaction has
+   * committed, and a tool that ran in a transaction of its own runs it itself. Never stored or sent.
+   */
+  after?: (db: PrismaClient) => Promise<void>;
 }
 
 /** Set on tools that act in a connected app. Gating reads it; tools without it are Hub tools. */

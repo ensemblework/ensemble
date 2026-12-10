@@ -148,6 +148,11 @@ As built (W7, `apps/hub-api/src/drawings/read.ts`, `view.ts`, `transcribe.ts`, `
   - Any of the change's strokes that someone moved, recoloured, swapped or erased since holds the whole entry as a conflict, as for any other undo. So does a page that is archived, full, or whose erased ink was swept.
   - **Lock order.** `runEntry` checks every other patch first, then ink patches by page id, whatever the direction (`lockOrder`). A page body's record (`task_pages`, `projects`, `meeting_sessions`) is locked `FOR UPDATE` when checked, so it is always locked before its drawing page, as those records' own writes lock them. An entry with ink runs in a 30-second transaction. Redo checks each element against today's rules (`validateElement`), so a rule tightened since makes it a conflict.
   - Undoing the page edit also re-judges the page's ink, as before.
+- **As built (W8, write like me).** `hub_write_like_me` (`apps/hub-api/src/assistant/tools/write-like-me.ts`, a `drawings` tool) takes a page (or a task's page) and an ink spec's items.
+  - **Prepare** refuses it without the account's consent or a taught hand, or when a block is not on the page. It makes the page's drawing document if there is none, since Apply's transaction cannot open another. It fixes a seed and a change id, so the preview and Apply draw the same strokes.
+  - **Preview** (text): what is written in the person's hand, what is marked, what is typed instead and why, and how many strokes in how many new writing spaces.
+  - **Apply** (`alwaysHold`): under the page's lock it renders from the page as it is (marks get their words' offsets, room is the page's limit less what it holds, new ink goes above the rest). `writePageContent` adds the writing spaces (`insertWritingSpaces`) and typed paragraphs for what the glyphs cannot write, recording the edit's undo. `writeElementsTx` writes the ink and `recordInkUndo` records it in the same group, so one Undo removes the spaces and the ink.
+  - **After commit:** `ToolResult.after` sends the drawing's notice and the page's; Apply runs it, and a write on its own runs it itself.
 
 **The style profile**, one per account (personal even in a shared space), only with the setting on:
 

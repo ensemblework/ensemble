@@ -130,8 +130,8 @@ test("diagram tools follow the diagrams module and repo reads follow code", () =
   assert.ok(FULL_MODULE_SET.split(",").includes("diagrams"));
 });
 
-test("drawing reads follow the drawings module", () => {
-  for (const name of ["hub_list_drawings", "hub_get_drawing"]) {
+test("drawing tools follow the drawings module", () => {
+  for (const name of ["hub_list_drawings", "hub_get_drawing", "hub_write_like_me"]) {
     assert.ok(toolNames("drawings").has(name), name);
     assert.equal(toolNames("diagrams,skills,runs").has(name), false, name);
   }
