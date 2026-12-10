@@ -8,7 +8,7 @@ import { type InkSpec, validateInkSpec } from "./spec.js";
 import { inkToSvg, markFit, placeStroke, strokeRadius } from "./stroke.js";
 import { GLYPH_INK_MAX, GLYPH_POINTS_MAX, type Glyph, type StyleProfile, defaultStyleProfile, glyphBody, glyphMap, validateStyleProfile } from "./style.js";
 import type { Anchor, FreedrawElement } from "./types.js";
-import { jsonBytes, validateElement } from "./validate.js";
+import { AGENT_TEXT_MAX, jsonBytes, validateElement } from "./validate.js";
 
 const NOW = 1_765_000_000_000;
 const options = { seed: 7, change: "chg_test.1", now: NOW };
@@ -345,6 +345,19 @@ test("a render never makes more than the target has room for, and checks its cha
   assert.throws(() => renderInkSpec({ items: [{ kind: "write", text: "hello", at: { after: "b1" } }] }, handProfile(), { ...options, change: "two words" }), TypeError);
 });
 
+test("a render never makes more bytes than its page and space can still hold", () => {
+  const spec = { items: [{ kind: "write" as const, text: "hello", at: { after: "b1" } }, { kind: "mark" as const, type: "circle" as const, target: { block: "b2", quote: "x" } }] };
+  const all = renderInkSpec(spec, handProfile(), options);
+  const used = all.elements.reduce((sum, element) => sum + JSON.stringify(element).length, 0);
+  const none = renderInkSpec(spec, handProfile(), { ...options, bytes: 100 });
+  assert.deepEqual(none.elements, []);
+  assert.equal(none.typed[0]?.reason, "There is no room for that much ink here.");
+  assert.equal(none.skipped[0]?.reason, "There is no room for that much ink here.");
+  const plenty = renderInkSpec(spec, handProfile(), { ...options, bytes: used * 4 });
+  assert.equal(plenty.elements.length, all.elements.length, "a budget it fits under changes nothing");
+  assert.deepEqual(renderInkSpec(spec, handProfile(), { ...options, bytes: Number.NaN }).elements, [], "NaN leaves no room, never an unlimited one");
+});
+
 test("writing taller than a writing space may be goes into several, one after the other", () => {
   const big = handProfile({ pen: { ...defaultStyleProfile().pen, size: 40 } });
   const text = Array.from({ length: 60 }, () => "hello world").join("\n");
@@ -538,4 +551,21 @@ test("property: any stored profile and any valid spec make valid elements within
   assert.ok(drawn > 1_000, `the runs drew ink (${drawn} strokes)`);
   assert.ok(fellBack > 0, "and some writing was too much for one change");
   assert.ok(GLYPH_INK_MAX >= 15 * 13, "the heavy glyph is within the cap");
+});
+
+test("an agent's writing keeps its text on the first stroke of each piece, bounded, so a reading shows it", () => {
+  const out = renderInkSpec({ items: [{ kind: "write", text: "hello\n  hello", at: { after: "b1" } }, { kind: "write", text: "hole", at: { after: "b2" } }] }, handProfile(), options);
+  const texts = out.elements.map((element) => element.customData?.ensemble?.text).filter(Boolean);
+  assert.deepEqual(texts, ["hello hello", "hole"], "once a piece, whitespace folded");
+  for (const element of out.elements) assert.ok(validateElement(element).ok);
+  const long = renderInkSpec({ items: [{ kind: "write", text: Array.from({ length: 100 }, () => "hello").join(" "), at: { after: "b1" } }] }, handProfile(), options);
+  const kept = long.elements.find((element) => element.customData?.ensemble?.text)?.customData?.ensemble?.text ?? "";
+  assert.ok(kept.length > 0 && kept.length <= AGENT_TEXT_MAX, `${kept.length} characters`);
+});
+
+test("only an agent's ink keeps text, and only so much", () => {
+  const stroke = renderInkSpec({ items: [{ kind: "write", text: "hello", at: { after: "b1" } }] }, handProfile(), options).elements[0]!;
+  const ensemble = stroke.customData!.ensemble!;
+  assert.equal(validateElement({ ...stroke, customData: { ensemble: { ...ensemble, by: undefined } } }).ok, false, "not on the person's own ink");
+  assert.equal(validateElement({ ...stroke, customData: { ensemble: { ...ensemble, text: "x".repeat(AGENT_TEXT_MAX + 1) } } }).ok, false);
 });

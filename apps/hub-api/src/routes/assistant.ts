@@ -41,6 +41,7 @@ import { assistantHeaders } from "../assistant/request.js";
 import { conversationSpaces } from "../node/spaces.js";
 import { streamCorsHeaders } from "../lib/cors-origin.js";
 import { hubCorsPolicy } from "../lib/hub-cors.js";
+import { requireBrowserOrPhone } from "../bridge/auth.js";
 
 /** Ensemble Code (the CLI's Chat tab): only the runtime on the person's own computer accepts it. */
 const CodeBody = z.object({
@@ -183,10 +184,31 @@ export async function assistantRoutes(app: FastifyInstance): Promise<void> {
     }
     // A call this conversation already applied never runs again: not on a resend, and not after its lock expires.
     const stored = body.conversationId ? await storedCalls(app, request.userId, body.conversationId) : new Map<string, Record<string, unknown>>();
-    for (const item of planned.filter(row => row.tool.name === "hub_run_workflow")) {
+    // A workflow, and writing in the person's own hand, apply only as their saved proposal: the input its held call
+    // stored, never one a client sends (no key may forge a person's hand).
+    for (const item of planned.filter(row => row.tool.name === "hub_run_workflow" || row.tool.asProposed)) {
       const original = item.call.callId ? stored.get(item.call.callId) : undefined;
       if (!original || original.name !== item.tool.name || !isDeepStrictEqual(item.tool.input.parse(original.input), item.input)) {
-        return reply.code(409).send({ error: "This workflow does not match its saved proposal. Ask the assistant to propose the changed plan." });
+        return reply.code(409).send({
+          error: item.tool.name === "hub_run_workflow"
+            ? "This workflow does not match its saved proposal. Ask the assistant to propose the changed plan."
+            : "This does not match its saved proposal. Ask Ensemble again.",
+        });
+      }
+      if (!item.tool.asProposed) continue;
+      // Pressed by the person themself (their page, desktop app or phone), or by Ensemble for a Node card they
+      // approved; never by another key. And only a call still waiting, or one an earlier Apply failed: never one the
+      // person declined, or one whose preparation or preview failed.
+      if (request.authVia !== "internal") {
+        try {
+          requireBrowserOrPhone(request);
+        } catch {
+          return reply.code(403).send({ error: "Approve writing in your hand from Ensemble itself." });
+        }
+      }
+      // ("ok": already applied, answered below without running it again.)
+      if (!(original.state === "awaiting_approval" || original.state === "ok" || (original.state === "failed" && original.applyFailed === true))) {
+        return reply.code(409).send({ error: "This was not approved, or could not be proposed. Ask Ensemble again." });
       }
     }
     const done = planned.filter((item) => item.call.callId && stored.get(item.call.callId)?.state === "ok");
@@ -259,7 +281,7 @@ export async function assistantRoutes(app: FastifyInstance): Promise<void> {
     const mark = (call: Record<string, unknown>, piece: AppliedPiece): Record<string, unknown> =>
       piece.state === "ok"
         ? { ...call, state: "ok", summary: piece.summary, undoEntryId: piece.undoEntryId, ...(piece.href ? { href: piece.href } : {}), ...(piece.refs.length ? { refs: piece.refs } : {}) }
-        : { ...call, state: "failed", error: piece.error, summary: piece.error };
+        : { ...call, state: "failed", error: piece.error, summary: piece.error, applyFailed: true };
     // Recorded before anything else, so a later failure cannot leave a landed call looking unapplied.
     const replies: Array<{ id: string; content: string; toolCalls: unknown }> = [];
     if (body.conversationId) {

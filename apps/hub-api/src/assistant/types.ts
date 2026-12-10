@@ -102,6 +102,11 @@ export interface ToolResult {
   href?: string;
   undoEntryId?: string;
   invalidate?: string[];
+  /**
+   * Work for after the write commits (telling open drawings their ink changed): Apply runs it once its transaction has
+   * committed, and a tool that ran in a transaction of its own runs it itself. Never stored or sent.
+   */
+  after?: (db: PrismaClient) => Promise<void>;
 }
 
 /** Set on tools that act in a connected app. Gating reads it; tools without it are Hub tools. */
@@ -132,6 +137,14 @@ export interface AnyHubTool {
   outsideTransaction?: boolean;
   /** Waits for Apply even when the person lets the assistant write without asking (settings changes). */
   alwaysHold?: boolean;
+  /**
+   * Applies only as its saved proposal: Apply runs the input its held call stored (conversation and call id, input
+   * equal), never one a client sends, and it is never a workflow step or a bridge action. For writing in the person's
+   * own hand, which nothing may forge.
+   */
+  asProposed?: boolean;
+  /** Offered only when it could run (`toolsForTurn`): "handwriting", the acting person's consent and a taught hand. */
+  needs?: "handwriting";
   /** Never waits for Apply: it only adds what its owner asked for (a node saving a file to Files). Write checks still apply. */
   immediate?: boolean;
   /**
@@ -167,6 +180,8 @@ export function defineTool<I extends z.ZodTypeAny>(tool: {
   app?: AppToolMeta;
   outsideTransaction?: boolean;
   alwaysHold?: boolean;
+  asProposed?: boolean;
+  needs?: "handwriting";
   immediate?: boolean;
   parallelSafe?: boolean;
   readOnly?: boolean;

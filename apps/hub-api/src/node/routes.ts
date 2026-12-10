@@ -76,7 +76,7 @@ import { answerFromChat } from "./chat-answers.js";
 import { FileQuote, registerFileWorkspace, validateFileQuotes } from "./file-workspace.js";
 import { registerTraceRoutes } from "./trace-routes.js";
 import { nodeShelf } from "./shelf.js";
-import { fullReach } from "../bridge/auth.js";
+import { fullReach, requireBrowserOrPhone } from "../bridge/auth.js";
 
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 
@@ -1370,8 +1370,16 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       callIds: z.array(z.string().max(120)).max(32).optional(),
       body: z.string().min(1).max(6000).optional(),
     }).strict().parse(request.body);
+    // Whether the person themself answers (their page, desktop app or phone), not a key: writing in their own hand
+    // is approved only by them.
+    let byPerson = true;
     try {
-      const message = await settleApproval(app, accountId, (request.params as { messageId: string }).messageId, body);
+      requireBrowserOrPhone(request);
+    } catch {
+      byPerson = false;
+    }
+    try {
+      const message = await settleApproval(app, accountId, (request.params as { messageId: string }).messageId, { ...body, byPerson });
       return { message: wireMessage(message) };
     } catch (error) {
       if (error instanceof ApprovalError || error instanceof SecretError || error instanceof LoginCardError) return reply.code(error.statusCode).send({ error: error.message });

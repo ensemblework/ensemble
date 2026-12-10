@@ -67,7 +67,7 @@ async function write(ctx: Ctx, ink = [stroke("a1", 10), stroke("a2", 40), stroke
           inverse: { op: "update", model: "taskPage", id: ctx.taskPage, before: { content }, after: { content: before } },
         });
       }
-      const written = await writeElementsTx(tx, { space: ctx.space, account: ctx.space, pageId: ctx.pageId, documentId: ctx.documentId, targetKind: ctx.target.kind, elements: ink });
+      const written = await writeElementsTx(tx, { agentInk: true, space: ctx.space, account: ctx.space, pageId: ctx.pageId, documentId: ctx.documentId, targetKind: ctx.target.kind, elements: ink });
       await recordInkUndo(tx, { userId: ctx.space, label: LABEL, subject: `taskPage:${ctx.taskPage}`, pageId: ctx.pageId, change: CHANGE, written: written.result });
       return written.after;
     }),
@@ -188,7 +188,7 @@ test("an agent change is all or nothing, and records what was written", async ()
   const seq = await seqOf(ctx.pageId);
   await assert.rejects(
     h.prisma.$transaction(async (tx) => {
-      const written = await writeElementsTx(tx, { space: ctx.space, account: ctx.space, pageId: ctx.pageId, documentId: ctx.documentId, targetKind: ctx.target.kind, elements: [stroke("x1", 10)] });
+      const written = await writeElementsTx(tx, { agentInk: true, space: ctx.space, account: ctx.space, pageId: ctx.pageId, documentId: ctx.documentId, targetKind: ctx.target.kind, elements: [stroke("x1", 10)] });
       assert.deepEqual(written.result.accepted, ["x1"]);
       throw new Error("the page edit failed");
     }),
@@ -207,7 +207,7 @@ test("an agent change is all or nothing, and records what was written", async ()
   await assert.rejects(
     h.prisma.$transaction(async (tx) =>
       withUndoGroup(tx, { userId: bad.space, subject: "x" }, async () => {
-        const written = await writeElementsTx(tx, { space: bad.space, account: bad.space, pageId: bad.pageId, documentId: bad.documentId, targetKind: bad.target.kind, elements: [stroke("b1", 10)], refused: [{ id: "b2", code: "budget", reason: "This page is full." }] });
+        const written = await writeElementsTx(tx, { agentInk: true, space: bad.space, account: bad.space, pageId: bad.pageId, documentId: bad.documentId, targetKind: bad.target.kind, elements: [stroke("b1", 10)], refused: [{ id: "b2", code: "budget", reason: "This page is full." }] });
         await recordInkUndo(tx, { userId: bad.space, label: LABEL, subject: "x", pageId: bad.pageId, change: CHANGE, written: written.result });
       }),
     ),
@@ -218,7 +218,7 @@ test("an agent change is all or nothing, and records what was written", async ()
   // Nothing written: nothing to undo.
   const none = await setup();
   const empty = await h.prisma.$transaction(async (tx) => {
-    const written = await writeElementsTx(tx, { space: none.space, account: none.space, pageId: none.pageId, documentId: none.documentId, targetKind: none.target.kind, elements: [] });
+    const written = await writeElementsTx(tx, { agentInk: true, space: none.space, account: none.space, pageId: none.pageId, documentId: none.documentId, targetKind: none.target.kind, elements: [] });
     return recordInkUndo(tx, { userId: none.space, label: LABEL, subject: "x", pageId: none.pageId, change: CHANGE, written: written.result });
   });
   assert.equal(empty, "");
@@ -259,7 +259,7 @@ test("undo and redo lock a page body's record before its drawing page, for task 
           forward: { op: "update", model, id: record.id, before: { content: before }, after: { content } },
           inverse: { op: "update", model, id: record.id, before: { content }, after: { content: before } },
         });
-        const written = await writeElementsTx(tx, { space: ctx.space, account: ctx.space, pageId: ctx.pageId, documentId: ctx.documentId, targetKind: target.kind, elements: [stroke("l1", 10)] });
+        const written = await writeElementsTx(tx, { agentInk: true, space: ctx.space, account: ctx.space, pageId: ctx.pageId, documentId: ctx.documentId, targetKind: target.kind, elements: [stroke("l1", 10)] });
         await recordInkUndo(tx, { userId: ctx.space, label: LABEL, subject: `${model}:${record.id}`, pageId: ctx.pageId, change: CHANGE, written: written.result });
         return written.after;
       }),

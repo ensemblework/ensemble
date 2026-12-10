@@ -89,6 +89,11 @@ export function isHighlighter(element: StoredElement): boolean {
   return !element.isDeleted && "customData" in element && element.customData?.ensemble?.role === "highlighter";
 }
 
+/** Ink an agent wrote in the person's hand (`hub_write_like_me`): theirs on the page, but never read or learned as their writing. */
+export function byAgent(element: StoredElement): boolean {
+  return "customData" in element && element.customData?.ensemble?.by === "agent";
+}
+
 /**
  * A `text` mark as words: a highlighter stroke is "highlighted", a closed loop "circled", a line below the
  * middle of the words "underlined" and through it "struck through" (its height against the anchor box drawn
@@ -124,9 +129,9 @@ export function anchorKey(anchor: Anchor | null | undefined): string {
   return `${anchor.kind}:${anchor.id}`;
 }
 
-/** Strokes a model may read as words: pen strokes that are not marks on typed text. */
+/** Strokes a model may read as words: pen strokes the person wrote that are not marks on typed text. */
 export function handwritingStrokes(elements: readonly StoredElement[]): FreedrawElement[] {
-  return strokesOf(elements).filter((stroke) => !isHighlighter(stroke) && anchorOf(stroke)?.kind !== "text");
+  return strokesOf(elements).filter((stroke) => !isHighlighter(stroke) && anchorOf(stroke)?.kind !== "text" && !byAgent(stroke));
 }
 
 /** One piece of handwriting: nearby strokes by one writer on one anchor, read together. */

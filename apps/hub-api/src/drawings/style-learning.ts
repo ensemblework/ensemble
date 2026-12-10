@@ -15,7 +15,7 @@ import {
   type StyleProfile,
 } from "@ensemble/drawing";
 import { hasModule } from "@ensemble/shared-types/modules";
-import { handwritingStrokes, isHighlighter, strokeGroups, strokesOf, type StrokeGroup } from "./read.js";
+import { byAgent, handwritingStrokes, isHighlighter, strokeGroups, strokesOf, type StrokeGroup } from "./read.js";
 import { newReadBudget, readHandwriting } from "./transcribe.js";
 import { STYLE_LEARNING_STATE } from "./consent.js";
 import { consentOf, pageElements } from "./view.js";
@@ -253,6 +253,7 @@ async function newPages(db: PrismaClient, account: string, seen: Record<string, 
     FROM moved m
     LEFT JOIN drawing_elements e
       ON e.page_id = m.id AND e.seq > m.seen AND e.created_by = ${account} AND NOT e.is_deleted AND e.data->>'type' = 'freedraw'
+        AND e.data->'customData'->'ensemble'->>'by' IS DISTINCT FROM 'agent'
     GROUP BY m.id, m.document_id, m.user_id, m.target_kind, m.page_seq
     ORDER BY COUNT(e.element_id) = 0, MAX(e.updated_at) DESC NULLS LAST`;
 }
@@ -517,7 +518,8 @@ export async function learnHandwritingStyle(db: PrismaClient, account: string, o
     const rows = await pageElements(db, page.pageId);
     const consent = await consentOf(db, rows);
     // Habits count every new stroke, marks on typed text included, whose writer and last editor both allow it.
-    const mineNew = strokesOf(rows.map((row) => row.element)).filter((stroke) => fresh.has(stroke.id) && consent.stroke(stroke.id));
+    // Ink an agent wrote in the person's hand is never learned from as theirs.
+    const mineNew = strokesOf(rows.map((row) => row.element)).filter((stroke) => fresh.has(stroke.id) && consent.stroke(stroke.id) && !byAgent(stroke));
     const room = STYLE_LEARNING.strokesMax - own.length;
     // A page that would pass the cap waits for the next pass (unless it is the first, which is measured in part).
     if (mineNew.length > room && own.length > 0) break;

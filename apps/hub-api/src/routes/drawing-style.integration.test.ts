@@ -183,11 +183,11 @@ test("turning the setting off while a save is in flight never leaves handwriting
   }
 });
 
-test("only a signed-in page or the person's phone changes the handwriting", async () => {
+test("only a signed-in page or the person's phone reads or changes the handwriting", async () => {
   const mira = await person();
   await mira.inject({ method: "PUT", url: URL, payload: { profile: taught(), version: 0 } });
   const key = await h.asToken(mira, "full");
-  assert.equal((await key.inject({ method: "GET", url: URL })).statusCode, 200, "a key may read it");
+  assert.equal((await key.inject({ method: "GET", url: URL })).statusCode, 403, "a key may not even read it: the hand is read as it is written");
   assert.equal((await key.inject({ method: "PUT", url: URL, payload: { profile: taught("#e03131"), version: 1 } })).statusCode, 403);
   assert.equal((await key.inject({ method: "DELETE", url: URL })).statusCode, 403);
   const phone = await h.asToken(mira, "mobile");

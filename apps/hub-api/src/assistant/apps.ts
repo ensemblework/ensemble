@@ -150,8 +150,27 @@ export async function appToolsFor(ctx: ToolContext, grants?: readonly AppGrant[]
 
 /** Every tool one turn may call: the Hub catalog for these settings plus this person's app tools. */
 export async function toolsForTurn(ctx: ToolContext, grants?: readonly AppGrant[]): Promise<AnyHubTool[]> {
-  const tools = [...toolsFor(ctx.settings.assistant.allowedWriteAreas, ctx.modules), ...(await appToolsFor(ctx, grants))];
-  return tools.filter((tool) => guestMayUse(tool, ctx.userId));
+  const tools = [...toolsFor(ctx.settings.assistant.allowedWriteAreas, ctx.modules), ...(await appToolsFor(ctx, grants))].filter((tool) => guestMayUse(tool, ctx.userId));
+  if (!tools.some((tool) => tool.needs === "handwriting")) return tools;
+  const hand = await handwritingReady(ctx);
+  return tools.filter((tool) => tool.needs !== "handwriting" || hand);
+}
+
+/**
+ * Whether the acting person has let Ensemble's AI read and learn their handwriting and has taught it a hand: writing
+ * in their hand is not offered otherwise, so the model never nudges them to turn it on. One read a turn.
+ */
+async function handwritingReady(ctx: ToolContext): Promise<boolean> {
+  const account = currentScope()?.accountId ?? ctx.userId;
+  try {
+    const [user, profile] = await Promise.all([
+      ctx.prisma.user.findUnique({ where: { id: account }, select: { handwritingAiAt: true } }),
+      ctx.prisma.drawingStyleProfile.findUnique({ where: { userId: account }, select: { glyphCount: true } }),
+    ]);
+    return Boolean(user?.handwritingAiAt) && (profile?.glyphCount ?? 0) > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**
