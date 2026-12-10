@@ -426,5 +426,36 @@ if (SESSION_NO_INK) {
   console.log("ok: turning the switch off asks before it clears letters that are not saved");
 }
 
+// ---------------------------------------------------------------- how you draw diagrams
+
+{
+  const { context, page, errors } = await open();
+  // Saving needs the switch: on, as the person left it before (turn it on if a step above turned it off).
+  const consent = page.getByRole("switch", { name: "Let Ensemble's AI read and learn my handwriting" });
+  if ((await consent.getAttribute("aria-checked")) !== "true") {
+    await consent.click();
+    await page.waitForFunction(() => document.querySelector('[role="switch"][aria-checked="true"]'));
+  }
+  const layout = page.getByLabel("Layout of your diagrams");
+  await layout.scrollIntoViewIfNeeded();
+  assert.equal(await layout.inputValue(), "", "unset: each diagram keeps what its text says");
+  await layout.selectOption("right");
+  await page.getByText("Saved how you draw diagrams").waitFor();
+  await page.getByLabel("Edges of your diagrams").selectOption("elbow");
+  await page.waitForTimeout(400);
+  const saved = (await call("GET", "/api/drawings/style")).json.profile.diagram;
+  assert.equal(saved.direction, "right");
+  assert.equal(saved.edge, "elbow");
+  assert.deepEqual([...saved.set].sort(), ["direction", "edge"]);
+  await shot(page, "11-diagram-habits-desktop-light");
+  // Back to "As each diagram says": no longer the person's.
+  await layout.selectOption("");
+  await page.waitForTimeout(400);
+  assert.deepEqual((await call("GET", "/api/drawings/style")).json.profile.diagram.set, ["edge"]);
+  assert.deepEqual(errors, []);
+  await context.close();
+  console.log("ok: how you draw diagrams is set, saved and unset");
+}
+
 await browser.close();
 console.log("teach-handwriting: all checks passed");

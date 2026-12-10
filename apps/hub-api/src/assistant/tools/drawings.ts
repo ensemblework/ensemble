@@ -4,6 +4,7 @@ import { takePicture } from "../../drawings/transcribe.js";
 import { drawingView } from "../../drawings/view.js";
 import { refOf, hubPath } from "../../context/graph/refs.js";
 import { accountOf, mayOpen } from "./drawing-access.js";
+import { drawLikeMeTool } from "./draw-like-me.js";
 import { writeLikeMeTool } from "./write-like-me.js";
 import { defineTool, toolOk } from "../types.js";
 
@@ -115,6 +116,7 @@ export const drawingTools = [
     },
   }),
   writeLikeMeTool,
+  drawLikeMeTool,
 ];
 
 export { mayOpen };

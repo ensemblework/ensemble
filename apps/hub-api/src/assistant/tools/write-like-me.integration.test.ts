@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import { defaultStyleProfile, normaliseGlyph, type StyleProfile } from "@ensemble/drawing";
+import { nodeSize, parseDiagram } from "@ensemble/block-diagrams";
 import type { PageDocument } from "@ensemble/shared-types";
 import { createHttpHarness } from "../../test/http.js";
 
@@ -120,4 +121,54 @@ test("nothing is written in a person's hand without their consent, a taught hand
   // A spec that names a block the page does not have is refused whole.
   await assert.rejects(() => tool.prepare!(ctxOf(other.space), tool.input.parse({ route: "page", id: other.pageId, items: [{ kind: "write", text: "hello", at: { after: "nope" } }] })), /The ink spec was refused/);
   assert.equal(tool.alwaysHold, true, "always waits for the person's confirmation");
+});
+
+async function diagram(space: string) {
+  const source = 'node a "Start" shape rectangle\nnode b "End" shape rectangle\nedge a > b';
+  return h.prisma.blockDiagram.create({ data: { userId: space, title: "Flow", source, document: parseDiagram(source).model as object } });
+}
+
+test("on a diagram, a note is written under its block as ink that moves with it, and edges come back as lines", async () => {
+  const { space } = await person();
+  const flow = await diagram(space);
+  const ctx = ctxOf(space);
+  const prepared = await tool.prepare!(ctx, tool.input.parse({ route: "diagram", id: flow.id, items: [{ kind: "write", text: "hello", at: { node: "a" } }, { kind: "edge", from: "b", to: "a" }] }));
+  const preview = await tool.preview!(ctx, prepared as never);
+  assert.match(preview, /Write “hello” in your hand under “Start”/);
+  assert.match(preview, /Add an edge from “End” to “Start” \(with hub_edit_diagram\)/);
+
+  const done = await apply(space, prepared);
+  assert.ok(done.undoEntryId);
+  assert.deepEqual((done.result.data as { edges?: string[] }).edges, ["edge b > a"]);
+  const target = (await findTarget(h.prisma, space, "diagram", flow.id, MODULES))!;
+  const [page] = await documentPages(h.prisma, (await documentOf(h.prisma, space, target))!.id);
+  const strokes = (await readPage(h.prisma, page!.id)).elements.filter((element) => !element.isDeleted);
+  assert.equal(strokes.length, 6);
+  const box = nodeSize("rectangle", "Start");
+  for (const stroke of strokes) {
+    assert.deepEqual((stroke as { customData?: { ensemble?: { anchor?: unknown } } }).customData?.ensemble?.anchor, { kind: "node", id: "a", w: box.w, h: box.h }, "anchored to its block, at the block's size");
+  }
+  assert.equal((await h.prisma.blockDiagram.findUniqueOrThrow({ where: { id: flow.id } })).source, flow.source, "the diagram text is not changed");
+  await undoLast(h.prisma, space);
+  assert.equal((await readPage(h.prisma, page!.id)).elements.filter((element) => !element.isDeleted).length, 0, "one Undo takes the note away");
+});
+
+test("a diagram drawn the way the person draws: the habits they set, only then, and held", async () => {
+  const { space } = await person();
+  const ctx = ctxOf(space);
+  const drawTool = drawingTools.find((entry) => entry.name === "hub_draw_like_me")!;
+  const text = 'node a "Start" shape rectangle\nnode b "End" shape rectangle\nedge a > b';
+  await assert.rejects(() => drawTool.prepare!(ctx, drawTool.input.parse({ title: "Flow", text })), /has not set how they draw diagrams/);
+
+  const profile = { ...hand(), diagram: { ...defaultStyleProfile().diagram, direction: "right" as const, edge: "elbow" as const, set: ["direction" as const, "edge" as const] } };
+  await h.prisma.drawingStyleProfile.update({ where: { userId: space }, data: { profile: profile as object } });
+  const prepared = await drawTool.prepare!(ctx, drawTool.input.parse({ title: "Flow", text }));
+  assert.match(await drawTool.preview!(ctx, prepared as never), /the way you draw: laid out left to right, elbow edges/);
+  const done = await h.prisma.$transaction((tx) => withUndoGroup(tx, { userId: space, actor: "agent", subject: drawTool.name }, () => drawTool.run({ ...ctx, tx }, prepared as never)));
+  const made = await h.prisma.blockDiagram.findUniqueOrThrow({ where: { id: (done.result.data as { id: string }).id } });
+  const parsed = parseDiagram(made.source).model;
+  assert.equal(parsed.meta.direction, "right");
+  assert.equal(parsed.meta.curve, "elbow");
+  assert.deepEqual(Object.keys(parsed.nodes).sort(), ["a", "b"], "the person's blocks, untouched");
+  assert.equal(drawTool.alwaysHold, true);
 });
