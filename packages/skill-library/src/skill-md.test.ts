@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { licenseFileIn, parseSkillMd, skillMdForFolder, skillSlug, toolList, type ParsedSkillMd } from "./skill-md.js";
+import { licenseFileIn, MANUAL_ONLY_HEAD, manualOnlyIn, parseSkillMd, skillMdForFolder, skillSlug, toolList, type ParsedSkillMd } from "./skill-md.js";
 import { spdxFromText, spdxId } from "./license.js";
 import { parseYamlMap } from "./yaml.js";
 
@@ -118,6 +118,32 @@ test("manual-only: Claude's disable-model-invocation, or Codex's openai.yaml pol
   assert.equal(codex.manualOnly, true);
   assert.deepEqual(codex.display, { name: "TDD", description: "Red, green, refactor" });
   assert.equal(ok("---\nname: a\ndescription: b\nmetadata:\n  internal: \"true\"\n---\n", "a").internal, true);
+});
+
+test("manual-only from a skill's own text, whatever its source: any key form, Codex's policy, no description needed", () => {
+  for (const front of ["disable-model-invocation: true", "disable_model_invocation: \"true\"", "disableModelInvocation: 1", "allow_implicit_invocation: false", "policy:\n  allow_implicit_invocation: \"false\""]) {
+    assert.equal(manualOnlyIn(`---\n${front}\n---\n\nBody\n`), true, front);
+  }
+  assert.equal(manualOnlyIn("\uFEFF---\r\nname: a\r\ndisable-model-invocation: true\r\n---\r\nBody"), true, "a BOM and CRLF");
+  for (const text of ["---\ndisable-model-invocation: false\n---\n", "Body\ndisable-model-invocation: true\n", "---\nname: a\n---\ndisable-model-invocation: true\n", "---\ndisable-model-invocation: true\n", "---\n: : bad\n---\n"]) {
+    assert.equal(manualOnlyIn(text), false, JSON.stringify(text));
+  }
+});
+
+test("manual-only is read from the text's start alone, so the start of a stored body decides it as the whole does", () => {
+  const front = "---\ndisable-model-invocation: true\n";
+  assert.equal(manualOnlyIn(`${front}note: |\n${"  word\n".repeat(2_000)}---\n${"b".repeat(30_000)}`), true, "front matter of 14,000 characters in a long text");
+  // Only a closing line padded with spaces reaches the end of the start read (YAML stops at 16,384 characters).
+  const closing = (newlineAt: number) => `${front}---${" ".repeat(newlineAt - front.length - 3)}\nbody ${"b".repeat(30_000)}`;
+  assert.equal(closing(MANUAL_ONLY_HEAD - 1).indexOf("\nbody"), MANUAL_ONLY_HEAD - 1);
+  assert.equal(manualOnlyIn(closing(MANUAL_ONLY_HEAD - 1)), true, "the closing line ends inside");
+  assert.equal(manualOnlyIn(closing(MANUAL_ONLY_HEAD)), false, "it ends just past: not read");
+  const cut = `${front}---${" ".repeat(MANUAL_ONLY_HEAD)}x\n---\n`;
+  assert.equal(manualOnlyIn(cut), false, "a line that looks closed where the start ends, and goes on");
+  // What the server reads: `left(body, MANUAL_ONLY_HEAD + 1)`, counted in code points, not UTF-16 units.
+  const codePoints = (text: string, count: number) => [...text].slice(0, count).join("");
+  const texts = [closing(MANUAL_ONLY_HEAD - 1), closing(MANUAL_ONLY_HEAD), cut, `${front}x: ${"😀".repeat(9_000)}\n---\nbody`, `${front}x: ${"😀".repeat(MANUAL_ONLY_HEAD)}`, `😀${closing(MANUAL_ONLY_HEAD - 2)}`, "short\n"];
+  for (const text of texts) assert.equal(manualOnlyIn(codePoints(text, MANUAL_ONLY_HEAD + 1)), manualOnlyIn(text), text.slice(0, 60));
 });
 
 test("not a skill: no description, no front matter, a JS engine, broken YAML", () => {

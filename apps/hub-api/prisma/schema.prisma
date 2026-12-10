@@ -1465,6 +1465,9 @@ model Skill {
   upstream        Json?
   /// The body was changed by a person since it was last fetched.
   edited          Boolean         @default(false)
+  /// SHA-256 of `body` (hex) and its length in characters, set by a trigger on every write of it (migration 20261222100000).
+  bodySha256      String?         @map("body_sha256")
+  bodyChars       Int?            @map("body_chars")
   createdAt       DateTime        @default(now()) @map("created_at")
   updatedAt       DateTime        @updatedAt @map("updated_at")
   deletedAt       DateTime?       @map("deleted_at")
@@ -1986,6 +1989,8 @@ model User {
   /// One emoji, or null for the initial.
   spaceIcon             String?               @map("space_icon")
   spacePosition         Int                   @default(0) @map("space_position")
+  /// Moves whenever a skill of this space changes what its skills manifest lists (a trigger, migration 20261222100000): the manifest's ETag (skills/manifest.ts).
+  skillsRevision        Int                   @default(0) @map("skills_revision")
   /// Account only. Settings, model keys and shortcuts are mirrored to every space.
   spaceSettingsSync     Boolean               @default(false) @map("space_settings_sync")
   /// Account only. The space a new sign-in opens.

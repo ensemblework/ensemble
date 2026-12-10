@@ -13,13 +13,14 @@ import { addLibrarySkills, LIBRARY_ITEMS_MAX, LIBRARY_REQUEST_BYTES_MAX } from "
 import { keyNameOf } from "../bridge/write-routes.js";
 import { ownDevice } from "../devices/routes.js";
 import { hostedFind, hostedLoad } from "./find.js";
-import { FIND_SKILLS_OFF, findSkillsOn, keyScopes, ownedScopes, skillBody, skillManifest, tagMatches, type ManifestScope } from "./manifest.js";
+import { FIND_SKILLS_OFF, findSkillsOn, keyScopes, manifestTag, ownedScopes, skillBody, skillManifest, tagMatches, type ManifestScope } from "./manifest.js";
 
+/** A `304` from the spaces alone (`manifestTag`): the skills are read only when something changed. */
 async function sendManifest(app: FastifyInstance, request: FastifyRequest, reply: FastifyReply, scopes: readonly ManifestScope[]) {
-  const manifest = await skillManifest(app.prisma, scopes);
-  reply.header("etag", `"${manifest.etag}"`).header("cache-control", "private, no-cache");
-  if (tagMatches(request.headers["if-none-match"], manifest.etag)) return reply.code(304).send();
-  return manifest;
+  const etag = manifestTag(scopes);
+  reply.header("etag", `"${etag}"`).header("cache-control", "private, no-cache");
+  if (tagMatches(request.headers["if-none-match"], etag)) return reply.code(304).send();
+  return skillManifest(app.prisma, scopes);
 }
 
 async function sendBody(app: FastifyInstance, request: FastifyRequest, reply: FastifyReply, scopes: readonly ManifestScope[]) {

@@ -111,6 +111,108 @@ test("the manifest lists the enabled skills of the spaces a key's account owns, 
   assert.equal((await key.get(`/api/bridge/skills/${purpose.id}/body`)).statusCode, 404);
 });
 
+test("a 304 is one read of the spaces: the stored hash and each space's revision follow every write of what the manifest lists, and only that", async () => {
+  const { mira, learned, lib, fieldnote } = await world();
+  const { ownedScopes, manifestTag } = await import("./manifest.js");
+  // The manifest's reads, counted: the route answers 304 from these alone.
+  const reads: string[] = [];
+  const counted = {
+    $queryRaw: (...args: Parameters<typeof db.$queryRaw>) => (reads.push("raw"), db.$queryRaw(...args)),
+    preference: { findMany: (...args: Parameters<typeof db.preference.findMany>) => (reads.push("preference"), db.preference.findMany(...args)) },
+  } as never;
+  const tag = async () => manifestTag(await ownedScopes(counted, mira.id));
+  const first = await tag();
+  assert.deepEqual(reads, ["raw"], "one read of the spaces, with their revision and switch");
+  const key = await mint(mira);
+  const listed = await key.get("/api/bridge/skills/manifest");
+  assert.equal(listed.headers.etag, `"${first}"`);
+  assert.equal((await key.get("/api/bridge/skills/manifest", { "if-none-match": `"${first}"` })).statusCode, 304);
+
+  const stored = async (id: string) => (await db.$queryRaw<Array<{ hash: string }>>`SELECT body_sha256 AS hash FROM skills WHERE id = ${id}`)[0]!.hash;
+  assert.equal(await stored(lib.id), sha256(DEBUG_BODY), "kept from the first write, even one made without the routes");
+  const revision = async (space: string = mira.id) => (await db.user.findUniqueOrThrow({ where: { id: space }, select: { skillsRevision: true } })).skillsRevision;
+
+  // What the manifest does not hold leaves the tag alone.
+  const before = await revision();
+  await db.skill.updateMany({ where: { userId: mira.id }, data: { lastUsedAt: new Date(), acceptedCount: { increment: 1 } } });
+  await db.skill.update({ where: { id: learned.id }, data: { proposedChanges: { body: "Fridays." }, proposedAt: new Date() } });
+  assert.equal(await revision(), before);
+  assert.equal(await tag(), first);
+  assert.equal((await key.get("/api/bridge/skills/manifest", { "if-none-match": `"${first}"` })).statusCode, 304);
+
+  // Each change to what it lists moves the space's revision: the next request gets the whole manifest.
+  const changes: Array<[string, () => Promise<unknown>]> = [
+    ["a body written past the routes", () => db.skill.updateMany({ where: { id: learned.id }, data: { body: "## When to use\n\nMondays.\n" } })],
+    ["turned off", () => db.skill.update({ where: { id: learned.id }, data: { enabled: false } })],
+    ["turned on", () => db.skill.update({ where: { id: learned.id }, data: { enabled: true } })],
+    ["described", () => db.skill.update({ where: { id: learned.id }, data: { description: "Mondays." } })],
+    ["to Trash", () => db.skill.update({ where: { id: learned.id }, data: { deletedAt: new Date() } })],
+    ["back", () => db.skill.update({ where: { id: learned.id }, data: { deletedAt: null } })],
+    ["added", () => db.skill.create({ data: { userId: mira.id, slug: "new-one", name: "New one", body: "x", provenance: "declared" } })],
+    ["deleted for good", () => db.skill.deleteMany({ where: { userId: mira.id, slug: "new-one" } })],
+  ];
+  let last = first;
+  for (const [what, change] of changes) {
+    const at = await revision();
+    await change();
+    assert.equal(await revision(), at + 1, what);
+    const now = await tag();
+    assert.notEqual(now, last, what);
+    last = now;
+  }
+  assert.equal(await stored(learned.id), sha256("## When to use\n\nMondays.\n"));
+  const elsewhere = await revision(fieldnote);
+  await db.skill.update({ where: { id: learned.id }, data: { userId: fieldnote } });
+  assert.deepEqual([await revision(fieldnote), await tag() !== last], [elsewhere + 1, true], "moved: both spaces");
+  // The switch, the Skills module and a space's name are read with the spaces, not counted in the revision.
+  for (const [what, change] of [
+    ["find-skill off", () => mira.inject({ method: "PATCH", url: "/api/settings", payload: { skills: { findInEditors: false } } })],
+    ["Skills off", () => mira.inject({ method: "PUT", url: "/api/settings/modules", payload: { id: "skills", on: false } })],
+    ["a space renamed", () => mira.inject({ method: "PATCH", url: `/api/spaces/${fieldnote}`, payload: { name: "Fieldnote Labs" } })],
+  ] as const) {
+    const at = await tag();
+    assert.equal((await change()).statusCode, 200, what);
+    assert.notEqual(await tag(), at, what);
+  }
+
+  // A computer holding a tag Ensemble gave before (another form) gets the whole manifest, in the same shape.
+  const old = await key.get("/api/bridge/skills/manifest", { "if-none-match": `"${"0".repeat(64)}"` });
+  assert.equal(old.statusCode, 200);
+  const manifest = SkillManifest.parse(old.json());
+  assert.equal(old.headers.etag, `"${manifest.etag}"`);
+  assert.equal(manifest.spaces.find((space) => space.spaceId === fieldnote)!.skills.find((skill) => skill.id === learned.id)!.sha256, sha256("## When to use\n\nMondays.\n"));
+});
+
+test("find-skill never loads a manual-only skill by itself, whatever its source, and an edit of its text keeps that in step", async () => {
+  const { mira } = await world();
+  const key = await mint(mira);
+  const manual = "---\nname: release-checklist\ndescription: Use when you cut a release of the app\ndisable-model-invocation: true\n---\n\n# Release checklist\n\nTag, build, publish.\n";
+  const text = await db.skill.create({ data: { userId: mira.id, slug: "release-checklist", name: "release-checklist", description: "Use when you cut a release of the app", body: manual, provenance: "library", source: { kind: "text" } } });
+  const own = (await mira.inject({ method: "POST", url: "/api/skills", payload: { name: "Release notes", description: "Use when you write the release notes of the app", body: "---\ndisable-model-invocation: true\n---\n\nShort, newest first.\n" } })).json<{ skill: { id: string } }>().skill;
+  const github = await library(mira.id, "release-runbook", manual.replace(/release-checklist/g, "release-runbook"), { manualOnly: true });
+  const codex = await library(mira.id, "release-codex", "---\nname: release-codex\ndescription: Use when you cut a release\n---\n\nCodex says by hand.\n", { manualOnly: true });
+  const entries = async () => new Map(SkillManifest.parse((await key.get("/api/bridge/skills/manifest")).json()).spaces[0]!.skills.map((skill) => [skill.id, skill.manualOnly === true]));
+  assert.deepEqual([...(await entries())].filter(([id]) => [text.id, own.id, github.id, codex.id].includes(id)).map(([, on]) => on), [true, true, true, true]);
+  const found = (await key.get(`/api/bridge/skills/find?task=${encodeURIComponent("cut a release of the app")}&limit=5`)).json<{ matches: Array<{ id: string; manualOnly: boolean }>; loadedAutomatically: string[] }>();
+  assert.ok(found.matches.some((match) => match.id === text.id && match.manualOnly), JSON.stringify(found.matches));
+  assert.deepEqual(found.loadedAutomatically, [], "listed, never loaded by itself");
+
+  // The person edits the line away: the text, the learned one and the GitHub one whose text said it follow; Codex's own policy stays.
+  for (const [id, body] of [[text.id, manual.replace("disable-model-invocation: true\n", "")], [own.id, "Short, newest first.\n"], [github.id, manual.replace(/release-checklist/g, "release-runbook").replace("disable-model-invocation: true\n", "")], [codex.id, "---\nname: release-codex\ndescription: Use when you cut a release\n---\n\nStill Codex's.\n"]] as const) {
+    const edited = await mira.inject({ method: "PATCH", url: `/api/skills/${id}`, payload: { body } });
+    assert.equal(edited.statusCode, 200, edited.body);
+  }
+  const after = await entries();
+  assert.deepEqual([after.get(text.id), after.get(own.id), after.get(github.id), after.get(codex.id)], [false, false, false, true]);
+  const kept = await db.skill.findUniqueOrThrow({ where: { id: github.id }, select: { source: true, versions: { orderBy: { version: "desc" }, take: 1, select: { source: true } } } });
+  assert.equal((kept.source as { manualOnly?: boolean }).manualOnly, undefined);
+  assert.equal((kept.versions[0]!.source as { manualOnly?: boolean }).manualOnly, undefined, "its version keeps the source as it now is");
+  // And back: writing the line in again makes it manual-only, whatever its source.
+  await mira.inject({ method: "PATCH", url: `/api/skills/${github.id}`, payload: { body: manual.replace(/release-checklist/g, "release-runbook") } });
+  assert.equal((await entries()).get(github.id), true);
+  assert.equal(((await db.skill.findUniqueOrThrow({ where: { id: github.id } })).source as { manualOnly?: boolean }).manualOnly, true);
+});
+
 test("a key made inside one space reaches only that space; another account's skills never", async () => {
   const { mira, fieldnote, bens } = await world();
   const narrow = await h.asToken({ ...mira, id: fieldnote } as HttpUser, "bridge");
@@ -148,6 +250,13 @@ test("the computer reads the same manifest with its device token, and hears skil
   await mira.inject({ method: "PATCH", url: "/api/settings", payload: { timezone: "Europe/London" } });
   await flushSkillsChanged();
   assert.equal(heard.heard.length, 3, "other settings do not");
+  const library = await db.skill.findFirstOrThrow({ where: { userId: mira.id, provenance: "library" } });
+  const tag = (await deviceKey.inject({ method: "GET", url: "/api/devices/self/skills/manifest" })).headers.etag as string;
+  const upstream = await mira.inject({ method: "PATCH", url: `/api/skills/${library.id}/upstream`, payload: { upstream: { commit: "e".repeat(40), checkedAt: new Date().toISOString() } } });
+  assert.equal(upstream.statusCode, 200, upstream.body);
+  await flushSkillsChanged();
+  assert.equal(heard.heard.length, 3, "a newer commit at a source is not in the manifest: the computers are not told");
+  assert.equal((await deviceKey.inject({ method: "GET", url: "/api/devices/self/skills/manifest", headers: { "if-none-match": tag } })).statusCode, 304);
   heard.stop();
 });
 
