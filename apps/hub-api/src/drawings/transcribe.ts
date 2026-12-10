@@ -1,20 +1,19 @@
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
-import { isSubscriptionProvider } from "@ensemble/shared-types";
+import { ASSISTANT_TURN_FILES, isSubscriptionProvider } from "@ensemble/shared-types";
 import { candidateUnavailable, learningCandidates, type LearningCandidate } from "../jobs/skill-mining.js";
 import { beginActivity, endActivity, isPaused } from "../lib/activity.js";
 import { withAiContext } from "../lib/ai-activity.js";
 import { recordMetric } from "../lib/metrics.js";
 import { askRuntime } from "../lib/model-turn.js";
 import { callCost } from "../lib/pricing.js";
-import { MemoryRateLimiter } from "../lib/rate-limit.js";
 import { redis } from "../lib/redis.js";
 import { RuntimeError } from "../lib/runtime-error.js";
 import { loadSettings } from "../lib/settings.js";
 import { modelReadsImages } from "../lib/vision.js";
 import { keysFor } from "../sharing/context.js";
 import type { TurnFile } from "../subscriptions/turn-files.js";
-import { runSubscriptionTurn } from "../subscriptions/turn.js";
+import { pickComputer, runSubscriptionTurn } from "../subscriptions/turn.js";
 import { parseReadings, type StrokeGroup } from "./read.js";
 import { handwritingAllowed } from "./consent.js";
 import { inkPicture } from "./raster.js";
@@ -42,7 +41,44 @@ export const HANDWRITING_SYSTEM = [
   'Answer with JSON only: {"readings": ["words in picture 1", "words in picture 2", ...]}, one string per picture, in order.',
 ].join("\n");
 
-const rate = new MemoryRateLimiter();
+/** Pictures of a drawing one account may ask for per hour (`hub_get_drawing` with `picture`). */
+export const PICTURES_PER_HOUR = 60;
+/** Drawing time one reading may spend on handwriting pictures, in the worker. */
+export const RENDER_MS_PER_VIEW = 8_000;
+
+/**
+ * An hourly count per key that can be looked at without spending: the reading checks every limit before it
+ * draws anything, and spends only for groups it sends. In process, as the API's other limits are.
+ */
+class HourlyLimit {
+  private readonly slots = new Map<string, { count: number; resetAt: number }>();
+  private slot(key: string) {
+    const now = Date.now();
+    let slot = this.slots.get(key);
+    if (!slot || slot.resetAt <= now) {
+      slot = { count: 0, resetAt: now + HOUR };
+      this.slots.set(key, slot);
+      if (this.slots.size > 5_000) for (const [k, v] of this.slots) if (v.resetAt <= now) this.slots.delete(k);
+    }
+    return slot;
+  }
+  /** Milliseconds until a key may spend again, or null when it may now. */
+  wait(key: string, limit: number): number | null {
+    const slot = this.slot(key);
+    return slot.count < limit ? null : Math.max(1, slot.resetAt - Date.now());
+  }
+  spend(key: string): void {
+    this.slot(key).count += 1;
+  }
+}
+const limits = new HourlyLimit();
+
+/** Whether `account` may have one more picture of a drawing this hour (and spends it), or how long to wait. */
+export function takePicture(account: string): number | null {
+  const wait = limits.wait(`ink-picture:${account}`, PICTURES_PER_HOUR);
+  if (wait === null) limits.spend(`ink-picture:${account}`);
+  return wait;
+}
 
 /** What reading a group came to. */
 export type Reading =
@@ -68,6 +104,9 @@ const promptFor = (count: number) => `Read the handwriting in ${count === 1 ? "t
 async function onPlan(db: PrismaClient, space: string, candidate: LearningCandidate, pictures: Uint8Array[]): Promise<string> {
   const row = candidate.settings.models[candidate.tier];
   if (!isSubscriptionProvider(row.provider)) throw new RuntimeError("Not an AI plan.", 400);
+  // A computer too old to take files would get the prompt without the pictures, and its answer would read as "no words".
+  const computer = await pickComputer(db, space, row.provider, candidate.settings.models.computer ?? null);
+  if (!computer.local && computer.turns < ASSISTANT_TURN_FILES) throw new RuntimeError(`Ensemble on ${computer.name} is too old to send it pictures`, 409);
   const files: TurnFile[] = pictures.map((png, index) => ({ id: `ink-${index + 1}`, name: `handwriting ${index + 1}.png`, mediaType: "image/png", kind: "image", size: png.byteLength }));
   const byId = new Map(files.map((file, index) => [file.id, pictures[index]!]));
   const done = await runSubscriptionTurn({
@@ -123,6 +162,18 @@ async function onRuntime(db: PrismaClient, space: string, candidate: LearningCan
   }
 }
 
+/** Whether any model in skill learning's order could read pictures now: checked before anything is drawn. */
+export async function readerReady(db: PrismaClient, space: string): Promise<boolean> {
+  if (readerForTests) return true;
+  if (await isPaused(redis, keysFor(space))) return false;
+  const settings = await loadSettings(db, space);
+  for (const candidate of await learningCandidates(settings, settings.automations.skillLearning.tier, true)) {
+    const row = candidate.settings.models[candidate.tier];
+    if (row.model && (isSubscriptionProvider(row.provider) || modelReadsImages(row.provider, row.model))) return true;
+  }
+  return false;
+}
+
 /** Reads pictures with skill learning's model order; the first model that answers with readings wins. */
 export async function readPictures(db: PrismaClient, space: string, pictures: Uint8Array[]): Promise<{ readings: string[] } | { problem: string }> {
   if (!pictures.length) return { readings: [] };
@@ -160,8 +211,12 @@ export async function readPictures(db: PrismaClient, space: string, pictures: Ui
 export const GROUP_BOX_MAX = 4_000;
 
 /** One reading of a drawing's handwriting across all its pages: how many new groups it may still send. */
-export type ReadBudget = { left: number };
-export const newReadBudget = (): ReadBudget => ({ left: READ_GROUPS_MAX });
+/**
+ * One reading of a drawing across all its pages: how many new groups it may still send, how much drawing time it
+ * has left, and (once asked) whether any model can read pictures.
+ */
+export type ReadBudget = { left: number; renderMs: number; reader?: boolean };
+export const newReadBudget = (): ReadBudget => ({ left: READ_GROUPS_MAX, renderMs: RENDER_MS_PER_VIEW });
 
 /**
  * The reading of each group on one drawing page, by group key: cached readings, and new ones for groups
@@ -212,21 +267,37 @@ export async function readHandwriting(
       readings.set(group.key, { status: "skipped", why: "too large to be writing" });
       continue;
     }
+    // Everything that would stop the picture from being sent is checked before it is drawn.
     if (input.budget.left <= 0) {
       readings.set(group.key, { status: "later", why: "more handwriting than one reading takes; ask again to read the rest" });
       continue;
     }
-    const drawn = await inkPicture(group.strokes);
-    if (!drawn || "skipped" in drawn) {
-      readings.set(group.key, { status: "skipped", why: drawn ? drawn.skipped : "nothing to draw" });
+    input.budget.reader ??= await readerReady(db, input.space);
+    if (!input.budget.reader) {
+      readings.set(group.key, { status: "later", why: "no model that reads pictures is set, or the agent is paused" });
       continue;
     }
-    // The space's models and keys pay, and the account asks: both have an hourly limit.
-    const wait = rate.take(`ink-read:space:${input.space}`, READS_PER_HOUR, HOUR) ?? rate.take(`ink-read:account:${input.account}`, READS_PER_HOUR, HOUR);
+    // The account asks and the space's models and keys pay: both have an hourly limit.
+    const accountKey = `ink-read:account:${input.account}`;
+    const spaceKey = `ink-read:space:${input.space}`;
+    const wait = limits.wait(accountKey, READS_PER_HOUR) ?? limits.wait(spaceKey, READS_PER_HOUR);
     if (wait !== null) {
       readings.set(group.key, { status: "later", why: `the hourly limit for reading handwriting is reached; try again in ${Math.ceil(wait / 60_000)} min` });
       continue;
     }
+    if (input.budget.renderMs <= 0) {
+      readings.set(group.key, { status: "later", why: "this reading's time for drawing handwriting is used up; ask again to read the rest" });
+      continue;
+    }
+    const started = Date.now();
+    const drawn = await inkPicture(group.strokes);
+    input.budget.renderMs -= Date.now() - started;
+    if (!drawn || "skipped" in drawn) {
+      readings.set(group.key, { status: "skipped", why: drawn ? drawn.skipped : "nothing to draw" });
+      continue;
+    }
+    limits.spend(accountKey);
+    limits.spend(spaceKey);
     input.budget.left -= 1;
     now.push({ group, png: drawn.png });
   }
@@ -292,7 +363,7 @@ async function staleReadings(db: PrismaClient, pageId: string, groups: readonly 
   for (const group of groups) {
     for (const stroke of group.strokes) {
       const row = byId.get(stroke.id);
-      if (!row || row.isDeleted || row.version !== stroke.version || row.versionNonce !== stroke.versionNonce || !row.createdBy || !allowed.has(row.createdBy) || (row.updatedBy && !allowed.has(row.updatedBy))) {
+      if (!row || row.isDeleted || row.version !== stroke.version || row.versionNonce !== stroke.versionNonce || !(row.createdBy ?? row.updatedBy) || !allowed.has((row.createdBy ?? row.updatedBy)!) || (row.updatedBy && !allowed.has(row.updatedBy))) {
         stale.add(group.key);
         break;
       }

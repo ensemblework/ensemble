@@ -68,6 +68,8 @@ interface Allowed {
   apps?: boolean;
   /** For a key only: an agent run's own MCP server (workspace/context-tools.ts) keeps the everyday list. */
   keyOnly?: boolean;
+  /** Input fields left out before the tool runs: what the bridge cannot return (a picture), so it is never made. */
+  drop?: readonly string[];
 }
 
 const FILES_STAY = "Files cannot be deleted from editors and agents; delete it in Ensemble.";
@@ -115,7 +117,7 @@ export const BRIDGE_ACTIONS: Readonly<Record<string, Allowed>> = {
 
   // Reading ink only: writing waits for the ink spec (docs/stylus-drawing-build.md, D6).
   hub_list_drawings: { group: "drawings" },
-  hub_get_drawing: { group: "drawings" },
+  hub_get_drawing: { group: "drawings", drop: ["picture"] },
 
   hub_list_plots: { group: "plots" },
   hub_get_plot: { group: "plots" },
@@ -462,6 +464,7 @@ export async function runAction(app: FastifyInstance, caller: Caller, name: stri
     throw new BridgeActionError(`The input for ${name} is not right: ${issues.join("; ")}.`, 400, { inputSchema: toolJsonSchema(tool) });
   }
   let input: unknown = parsed.data;
+  if (allowed?.drop?.length) input = Object.fromEntries(Object.entries(input as Record<string, unknown>).filter(([key]) => !allowed.drop!.includes(key)));
   const guarded = allowed?.guard?.(input as Record<string, unknown>, caller);
   if (guarded) throw new BridgeActionError(guarded, 403);
 

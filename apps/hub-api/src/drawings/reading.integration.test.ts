@@ -7,6 +7,7 @@
  */
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { newFreedraw, touch, type FreedrawElement, type StoredElement } from "@ensemble/drawing";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
 
@@ -374,4 +375,77 @@ test("an ensemble://whiteboard handle is read only with drawing on", async () =>
   assert.match(on, /Whiteboard: Plan board/);
   const off = await answerContextTool({ db: h.prisma, userId: mira.id, modules: "diagrams" }, "none", "ensemble_context", { item: `ensemble://whiteboard/${board.id}` });
   assert.match(off, /not in this space/);
+});
+
+/** The longest the main thread was blocked while `work` ran, in ms. */
+async function blocked<T>(work: () => Promise<T>): Promise<{ value: T; ms: number }> {
+  const histogram = monitorEventLoopDelay({ resolution: 5 });
+  histogram.enable();
+  try {
+    const value = await work();
+    return { value, ms: histogram.max / 1e6 };
+  } finally {
+    histogram.disable();
+  }
+}
+
+/** A sharp zigzag: about as much outline per point as ink can make. */
+const zigzag = (id: string, x: number, y: number, points: number, extra: Record<string, unknown> = {}) =>
+  newFreedraw({ id, x, y, points: Array.from({ length: points }, (_, i) => [i * 6, (i % 2) * 40] as [number, number]), ...extra }) as FreedrawElement;
+
+test("pictures and readings are drawn off the main thread: a dense page and a 33-group whiteboard block it for under a second", async () => {
+  const mira = await person();
+  assert.equal((await mira.inject({ method: "PATCH", url: "/api/auth/me", payload: { handwritingAi: true } })).statusCode, 200);
+
+  // A page at the stroke and point caps, all zigzags: the picture is built and refused in the worker.
+  const dense = await notes(mira, "Dense");
+  await ink(mira.id, mira.id, "page", dense, Array.from({ length: 1_000 }, (_, i) => zigzag(`z${i}`, (i % 40) * 320, Math.floor(i / 40) * 60, 50, { customData: { ensemble: { anchor: { kind: "block", id: "s1" }, w: 640 } } })));
+  const page = await blocked(() => get(mira.id, { kind: "page", id: dense, picture: true, handwriting: false }));
+  assert.ok(page.ms < 1_000, `the page's picture blocked the main thread for ${page.ms.toFixed(0)} ms`);
+
+  // A whiteboard with 33 groups of zigzag writing.
+  const board = (await createWhiteboard(h.prisma, { space: mira.id, account: mira.id, title: "Zigzags" })).document;
+  const strokes: FreedrawElement[] = [];
+  for (let g = 0; g < 33; g += 1) for (let i = 0; i < 30; i += 1) strokes.push(zigzag(`w${g}-${i}`, (g % 6) * 6_000 + (i % 6) * 130, Math.floor(g / 6) * 6_000 + Math.floor(i / 6) * 60, 20));
+  await ink(mira.id, mira.id, "whiteboard", board.id, strokes);
+  const before = seen.length;
+  const read = await blocked(() => get(mira.id, { kind: "whiteboard", id: board.id }));
+  assert.ok(read.ms < 1_000, `reading the whiteboard blocked the main thread for ${read.ms.toFixed(0)} ms`);
+  assert.equal(read.value.handwriting.groups, 33);
+  assert.ok(read.value.handwriting.read <= 24, "at most 24 groups in one reading");
+  assert.ok(seen.slice(before).every((batch) => batch.length <= 8));
+
+  // With no model that may read (the agent paused), the rest is not drawn at all.
+  const { setPaused } = await import("../lib/activity.js");
+  const { redis } = await import("../lib/redis.js");
+  setHandwritingReaderForTests(null);
+  await setPaused(redis, mira.id, true);
+  try {
+    const none = await blocked(() => get(mira.id, { kind: "whiteboard", id: board.id }));
+    assert.ok(none.ms < 1_000);
+    assert.match(none.value.text, /no model that reads pictures is set, or the agent is paused/);
+  } finally {
+    await setPaused(redis, mira.id, false);
+    setHandwritingReaderForTests(async (pictures) => {
+      seen.push(pictures);
+      if (during) await during();
+      return pictures.map(() => answer);
+    });
+  }
+});
+
+test("over the hourly limit, nothing is drawn: the reading says when to try again", async () => {
+  const mira = await person();
+  assert.equal((await mira.inject({ method: "PATCH", url: "/api/auth/me", payload: { handwritingAi: true } })).statusCode, 200);
+  const board = (await createWhiteboard(h.prisma, { space: mira.id, account: mira.id, title: "Many" })).document;
+  const strokes: FreedrawElement[] = [];
+  for (let g = 0; g < 260; g += 1) strokes.push(zigzag(`h${g}`, (g % 20) * 400, Math.floor(g / 20) * 400, 12));
+  await ink(mira.id, mira.id, "whiteboard", board.id, strokes);
+  // 240 an hour: ten readings of 24 use it up.
+  for (let i = 0; i < 10; i += 1) await get(mira.id, { kind: "whiteboard", id: board.id });
+  const before = seen.length;
+  const over = await blocked(() => get(mira.id, { kind: "whiteboard", id: board.id }));
+  assert.equal(seen.length, before, "no picture sent");
+  assert.match(over.value.text, /hourly limit for reading handwriting is reached/);
+  assert.ok(over.ms < 1_000);
 });

@@ -600,7 +600,7 @@ export async function writeElements(
           ON CONFLICT (page_id, element_id) DO UPDATE SET
             version = EXCLUDED.version, version_nonce = EXCLUDED.version_nonce, z_index = EXCLUDED.z_index,
             is_deleted = EXCLUDED.is_deleted, data = EXCLUDED.data, size = EXCLUDED.size, seq = EXCLUDED.seq,
-            updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at, anchor_lost_at = NULL
+            created_by = COALESCE(drawing_elements.created_by, drawing_elements.updated_by), updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at, anchor_lost_at = NULL
           WHERE EXCLUDED.version > drawing_elements.version
              OR (EXCLUDED.version = drawing_elements.version AND EXCLUDED.version_nonce < drawing_elements.version_nonce)
           RETURNING element_id`;

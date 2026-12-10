@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DrawingError, ROUTE_KINDS, findTarget, type RouteKind, type Target } from "../../drawings/store.js";
+import { takePicture } from "../../drawings/transcribe.js";
 import { drawingView } from "../../drawings/view.js";
 import { refOf, hubPath } from "../../context/graph/refs.js";
 import { currentScope } from "../../sharing/context.js";
@@ -110,9 +111,11 @@ export const drawingTools = [
       }
       const target = await findTarget(ctx.prisma, ctx.userId, input.kind, input.id, ctx.modules ?? null);
       if (!target) throw missing();
+      // Pictures have an hourly limit per account: drawing one is real work, even in the worker.
+      const pictureWait = input.picture ? takePicture(accountOf(ctx)) : null;
       let view;
       try {
-        view = await drawingView(ctx.prisma, ctx.userId, target, { account: accountOf(ctx), handwriting: input.handwriting === false ? "none" : "read", picture: input.picture ?? false, page: input.page });
+        view = await drawingView(ctx.prisma, ctx.userId, target, { account: accountOf(ctx), handwriting: input.handwriting === false ? "none" : "read", picture: Boolean(input.picture) && pictureWait === null, page: input.page });
       } catch (error) {
         if (error instanceof DrawingError) throw Object.assign(new Error(error.message), { statusCode: error.statusCode });
         throw error;
@@ -121,6 +124,7 @@ export const drawingTools = [
       const base = { ...name, title: target.title, ref: refOf(name.kind, name.id), path: pathOf(name.kind, name.id) };
       if (!view) return toolOk(`Nothing is drawn on “${target.title || "this"}” yet.`, { ...base, strokes: 0, text: "" });
       const read = view.handwriting;
+      if (pictureWait !== null) view = { ...view, pictureNote: `No picture: the hourly limit for pictures is reached; try again in ${Math.ceil(pictureWait / 60_000)} min.` };
       const note = input.picture && view.pictureNote ? ` ${view.pictureNote}` : "";
       const summary = `${view.strokes} ink stroke${view.strokes === 1 ? "" : "s"} on “${target.title || "Untitled"}”${read.groups ? `; handwriting: ${read.read} of ${read.groups} piece${read.groups === 1 ? "" : "s"} read` : ""}.${note}`;
       return toolOk(

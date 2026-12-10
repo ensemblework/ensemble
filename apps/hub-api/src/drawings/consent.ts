@@ -4,9 +4,16 @@ import type { PrismaClient } from "@prisma/client";
 // default, kept on the account row (`users.handwriting_ai_at`), never on a space, so it is the writer's own
 // choice wherever their ink is.
 
-/** Turning the setting off: every reading of the account's handwriting goes, in every space. */
+/**
+ * Turning the setting off: every reading of the account's handwriting goes, in every space, and so does every
+ * reading of a group with a stroke the account last edited (a reading needs every editor's consent too).
+ */
 export async function forgetHandwriting(db: PrismaClient, account: string): Promise<number> {
-  return (await db.drawingTranscription.deleteMany({ where: { authorId: account } })).count;
+  const written = (await db.drawingTranscription.deleteMany({ where: { authorId: account } })).count;
+  const edited = await db.$executeRaw`
+    DELETE FROM drawing_transcriptions t
+    WHERE EXISTS (SELECT 1 FROM drawing_elements e WHERE e.page_id = t.page_id AND e.element_id = ANY(t.element_ids) AND e.updated_by = ${account})`;
+  return written + edited;
 }
 
 /** Accounts among `ids` that let Ensemble's AI read their handwriting. */
