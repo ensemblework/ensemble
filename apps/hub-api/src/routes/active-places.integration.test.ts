@@ -5,8 +5,13 @@ import { createHttpHarness, HTTP_TEST_PASSWORD, type HttpHarness, type HttpUser 
 import { activePlacesRouteCoverage, type RouteCheck } from "../test/route-coverage.js";
 
 let h: HttpHarness;
+let leaseMs = 180_000;
 const covered = new Map<string, Set<RouteCheck>>();
-before(async () => { h = await createHttpHarness(); });
+before(async () => {
+  h = await createHttpHarness();
+  // Imported after the harness sets DATABASE_URL. A static import would parse config too early.
+  leaseMs = (await import("../lib/active-places.js")).PLACE_LEASE_MS;
+});
 after(async () => {
   try {
     for (const [route, checks] of Object.entries(activePlacesRouteCoverage)) {
@@ -23,6 +28,8 @@ function track(route: string, check: RouteCheck): void {
 }
 const windowInput = (surface: "hub" | "node" | "desktop" = "hub") => ({ id: randomUUID(), seq: 1, surface });
 const heartbeat = (user: HttpUser, input: ReturnType<typeof windowInput>) => user.inject({ method: "POST", url: "/api/auth/places", payload: input });
+/** Far enough past the lease that a missed heartbeat has freed the slot for anyone else. */
+const lapsed = () => new Date(Date.now() - leaseMs - 1_000);
 
 test("three Ensemble places and one Node place coexist, with each further place refused independently", async () => {
   const user = await h.asUser();
@@ -122,7 +129,7 @@ test("Ensemble replacement never takes the older Node slot; expiry frees only it
   const hub = Array.from({ length: 3 }, () => windowInput());
   const node = [windowInput("node")];
   for (const input of [...node, ...hub]) await heartbeat(user, input);
-  await h.prisma.activePlace.updateMany({ where: { userId: user.id, windowId: node[0]!.id }, data: { lastSeen: new Date(Date.now() - 61_000) } });
+  await h.prisma.activePlace.updateMany({ where: { userId: user.id, windowId: node[0]!.id }, data: { lastSeen: lapsed() } });
   assert.equal((await heartbeat(user, windowInput())).statusCode, 409, "an expired Node place cannot free an Ensemble slot");
   assert.equal((await heartbeat(user, windowInput("node"))).statusCode, 200);
   const fourth = windowInput();
@@ -180,7 +187,7 @@ test("closing and expiry free slots; delayed heartbeats cannot undo closing", as
   assert.equal((await heartbeat(user, windows[0]!)).statusCode, 409);
   assert.equal((await heartbeat(user, windows[3]!)).statusCode, 200);
   track("POST /api/auth/places/release", "happy-path");
-  await h.prisma.activePlace.updateMany({ where: { userId: user.id, windowId: windows[1]!.id }, data: { lastSeen: new Date(Date.now() - 61_000) } });
+  await h.prisma.activePlace.updateMany({ where: { userId: user.id, windowId: windows[1]!.id }, data: { lastSeen: lapsed() } });
   assert.equal((await heartbeat(user, windowInput())).statusCode, 200);
 });
 
@@ -282,4 +289,49 @@ test("an account switch cannot silently admit an old tab or apply its cached set
   });
   assert.equal(save.statusCode, 409, save.body);
   assert.equal(save.json().code, "PLACE_ACCOUNT_CHANGED");
+});
+
+test("one window keeps its place through a short pause and after the lease lapses", async () => {
+  assert.ok(leaseMs > 120_000, "a one to two minute pause has to sit inside the lease");
+  const user = await h.asUser();
+  const input = windowInput();
+  assert.equal((await heartbeat(user, input)).statusCode, 200);
+  const tasks = (id: string) => user.inject({ url: "/api/tasks", headers: { "x-ensemble-place": id } });
+  // The reported pause: a minute or two with no heartbeat, still inside the lease.
+  await h.prisma.activePlace.updateMany({ where: { userId: user.id, windowId: input.id }, data: { lastSeen: new Date(Date.now() - 120_000) } });
+  assert.equal((await tasks(input.id)).statusCode, 200);
+  assert.equal((await heartbeat(user, { ...input, seq: 2 })).statusCode, 200);
+  assert.equal(await h.prisma.activePlace.count({ where: { userId: user.id } }), 1);
+  // Longer than the lease: the same window renews on its next request. It is not a second place, and it is not asked to choose.
+  await h.prisma.activePlace.updateMany({ where: { userId: user.id, windowId: input.id }, data: { lastSeen: lapsed() } });
+  const renewed = await tasks(input.id);
+  assert.equal(renewed.statusCode, 200, renewed.body);
+  const row = await h.prisma.activePlace.findUniqueOrThrow({ where: { userId_windowId: { userId: user.id, windowId: input.id } } });
+  assert.ok(row.lastSeen.getTime() > Date.now() - 5_000);
+  assert.equal(row.released, false);
+  assert.equal(row.revoked, false);
+  assert.equal((await heartbeat(user, { ...input, seq: 3 })).statusCode, 200);
+  assert.equal(await h.prisma.activePlace.count({ where: { userId: user.id } }), 1);
+  // A real close still frees the slot. A delayed heartbeat cannot undo it; opening again uses a newer sequence.
+  assert.equal((await user.inject({ method: "POST", url: "/api/auth/places/release", payload: { ...input, seq: 5 } })).statusCode, 204);
+  assert.equal((await tasks(input.id)).statusCode, 409);
+  assert.equal((await heartbeat(user, { ...input, seq: 4 })).statusCode, 409);
+  assert.equal((await heartbeat(user, { ...input, seq: 6 })).statusCode, 200);
+});
+
+test("three idle windows all come back, and a fourth window is refused", async () => {
+  const user = await h.asUser();
+  const windows = [windowInput(), windowInput("desktop"), windowInput()];
+  for (const input of windows) assert.equal((await heartbeat(user, input)).statusCode, 200);
+  await h.prisma.activePlace.updateMany({ where: { userId: user.id }, data: { lastSeen: lapsed() } });
+  const returned = await Promise.all(windows.map((input) => heartbeat(user, { ...input, seq: 2 })));
+  assert.deepEqual(returned.map((answer) => answer.statusCode), [200, 200, 200]);
+  assert.equal(await h.prisma.activePlace.count({ where: { userId: user.id, revoked: false, released: false } }), 3);
+  const fourth = windowInput();
+  const refused = await heartbeat(user, fourth);
+  assert.equal(refused.statusCode, 409, refused.body);
+  assert.equal(refused.json().code, "PLACE_LIMIT");
+  assert.equal(refused.json().places.length, 3);
+  assert.equal((await user.inject({ url: "/api/tasks", headers: { "x-ensemble-place": fourth.id } })).statusCode, 409);
+  for (const input of windows) assert.equal((await user.inject({ url: "/api/tasks", headers: { "x-ensemble-place": input.id } })).statusCode, 200);
 });
