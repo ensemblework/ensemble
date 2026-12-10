@@ -40,7 +40,7 @@ export function cloudRequestOf(context: unknown): CloudRequest | null {
 }
 
 /** A skill linked to the work, with its text: a cloud run has no files of the person's computer to be pointed to. */
-export const CloudSkill = z.object({ name: z.string().max(200), text: z.string().max(4000) });
+export const CloudSkill = z.object({ name: z.string().max(200), text: z.string().max(4000), library: z.boolean().optional() });
 
 /**
  * The claim's `cloud` (remote/contract.ts): the request, a GitHub repository the task names when the assignment named none,
@@ -134,7 +134,9 @@ export async function cloudSkills(prisma: PrismaClient, job: { userId: string; t
   const skills = await ownerSkills(prisma, job.userId, ids, { refs: false, take: CLOUD_SKILLS });
   return skills.map((skill) => {
     const text = withoutFrontMatter(skill.body ?? "").trim();
-    return { name: skill.name, text: text.length > CLOUD_SKILL_CHARS ? `${text.slice(0, CLOUD_SKILL_CHARS - 1).trimEnd()}…` : text };
+    // Within CloudSkill's caps: a claim whose `cloud` a computer cannot read would run on the computer instead.
+    const name = skill.name.length > 200 ? `${skill.name.slice(0, 199).trimEnd()}…` : skill.name;
+    return { name, text: text.length > CLOUD_SKILL_CHARS ? `${text.slice(0, CLOUD_SKILL_CHARS - 1).trimEnd()}…` : text, ...(skill.kind === "library" ? { library: true } : {}) };
   }).filter((skill) => skill.text);
 }
 

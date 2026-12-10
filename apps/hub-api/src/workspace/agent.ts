@@ -512,6 +512,17 @@ export async function taskSkillBlock(app: FastifyInstance, ctx: JobContext, task
   return { skills, reads: await skillReadsOf(skills, run) };
 }
 
+/** A run's Skills block, made once: an engine's run asks for its brief twice (before and after copying attached files). */
+const blocks = new WeakMap<JobContext, Promise<{ skills: PointedSkill[]; reads: string[] }>>();
+function blockOnce(ctx: JobContext, make: () => Promise<{ skills: PointedSkill[]; reads: string[] }>): Promise<{ skills: PointedSkill[]; reads: string[] }> {
+  let made = blocks.get(ctx);
+  if (!made) {
+    made = make();
+    blocks.set(ctx, made);
+  }
+  return made;
+}
+
 export async function brief(app: FastifyInstance, ctx: JobContext, settings: Settings, files: AttachedFile[] = [], copies: EngineCopies | null = null, pictures?: ContentPart[]): Promise<{ text: string; skills: RunSkill[]; reads: string[] }> {
   const task = await app.prisma.task.findFirst({
     where: { id: ctx.taskId },
@@ -522,7 +533,7 @@ export async function brief(app: FastifyInstance, ctx: JobContext, settings: Set
   // A session Node started keeps its task's skills pasted, as it always had them; any other run is pointed to them.
   const node = nodeRunOf(ctx.job.context);
   const pasted = node && hasModule(owner?.moduleSet, "skills") && task?.skillIds.length ? await taskSkills(app.prisma, ctx.userId, task.skillIds) : [];
-  const block = node ? { skills: [], reads: [] } : await taskSkillBlock(app, ctx, task, owner?.moduleSet).catch((failure: unknown) => (app.log.warn({ err: failure }, "could not list the skills for the run"), { skills: [] as PointedSkill[], reads: [] as string[] }));
+  const block = node ? { skills: [], reads: [] } : await blockOnce(ctx, () => taskSkillBlock(app, ctx, task, owner?.moduleSet).catch((failure: unknown) => (app.log.warn({ err: failure }, "could not list the skills for the run"), { skills: [] as PointedSkill[], reads: [] as string[] })));
   const skills = block.skills;
   const more = [isCodeEngine(ctx.job.provider) ? FIND_MORE : "", skills.some((skill) => skill.run.source === "library") ? SKILLS_COME_AFTER : ""].filter(Boolean).join("\n");
   const previous = ctx.job.continueFromJobId
