@@ -499,6 +499,7 @@ if (SESSION_NO_INK) {
     assert.equal(made.status, 201, JSON.stringify(made.json));
   }
   await page.getByRole("button", { name: "Learn now" }).click();
+  await page.getByText("Learned how you draw diagrams. Nothing new in your notes yet.").waitFor({ timeout: 60_000 });
   const learned = page.locator(".hw-diagram-learned");
   await learned.waitFor({ timeout: 60_000 });
   await page.waitForFunction(() => /from 2 diagrams you made/.test(document.querySelector(".hw-diagram-learned")?.textContent ?? ""), null, { timeout: 60_000 });
