@@ -18,8 +18,8 @@ function overlap(a: Box, b: Box): number {
 
 /**
  * Where the bar goes: the first of above, below, right, left of the selection, then its outer corners, that
- * stays inside `bounds` and covers nothing in `avoid` (the host's content, the tool row). Failing that, the
- * candidate that covers least, kept inside `bounds`.
+ * stays inside `bounds` and covers nothing in `avoid` (the host's content, the tool row); then the same places
+ * one bar farther out. Failing that, the nearby candidate that covers least, kept inside `bounds`.
  */
 export function placeBar(selection: Box, size: { width: number; height: number }, bounds: Box, avoid: readonly Box[]): { left: number; top: number } {
   const { width, height } = size;
@@ -45,7 +45,22 @@ export function placeBar(selection: Box, size: { width: number; height: number }
   });
   const box = (c: { left: number; top: number }): Box => ({ left: c.left, top: c.top, right: c.left + width, bottom: c.top + height });
   const covered = (c: { left: number; top: number }) => avoid.reduce((sum, rect) => sum + overlap(box(c), rect), 0);
-  for (const c of candidates) {
+  // The same places one bar farther out, for a selection packed between blocks (a zoomed-out diagram).
+  const above2 = above - height - GAP;
+  const below2 = below + height + GAP;
+  const right2 = right + width + GAP;
+  const left2 = left - width - GAP;
+  const farther = [
+    { left: cx, top: above2 },
+    { left: cx, top: below2 },
+    { left: right2, top: cy },
+    { left: left2, top: cy },
+    { left: right2, top: above2 },
+    { left: left2, top: above2 },
+    { left: right2, top: below2 },
+    { left: left2, top: below2 },
+  ];
+  for (const c of [...candidates, ...farther]) {
     const inside = c.left >= bounds.left && c.top >= bounds.top && c.left + width <= bounds.right && c.top + height <= bounds.bottom;
     if (inside && covered(c) === 0) return c;
   }

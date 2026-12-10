@@ -85,6 +85,13 @@ function rememberSvg(key: string, sameDiagram: string, svg: string): void {
       svgCacheChars -= value.length;
     }
   }
+  // Two requests that missed for one key both store it (there are awaits between the read and this write):
+  // the second replaces the first, so its size comes off before the new one is counted.
+  const stored = svgCache.get(key);
+  if (stored !== undefined) {
+    svgCache.delete(key);
+    svgCacheChars -= stored.length;
+  }
   svgCache.set(key, svg);
   svgCacheChars += svg.length;
   for (const [old, value] of svgCache) {

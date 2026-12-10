@@ -493,8 +493,33 @@ layout
     await portrait.page.waitForTimeout(300);
     assert.notEqual(await viewport(portrait.page), panFrom, "a finger pans after a pen was seen");
     assert.equal((await stored(before + 1, extraId)).length, before + 1, "and draws nothing");
+    // The finger pan let go of ink's claim on the keys; ⌘Z is still the diagram's, and here that is the ink's own
+    // undo: the stroke goes, and nothing reaches the Hub's undo.
+    const hubUndo = [];
+    portrait.page.on("request", (request) => /\/api\/(undo|redo)$/.test(new URL(request.url()).pathname) && hubUndo.push(request.url()));
+    await portrait.page.locator("body").focus().catch(() => undefined);
+    await portrait.page.evaluate(() => document.activeElement?.blur?.());
+    await portrait.page.keyboard.press(`${mod}+z`);
+    await stored(before, extraId);
+    await portrait.page.keyboard.press(`${mod}+Shift+z`);
+    await stored(before + 1, extraId);
+    await portrait.page.waitForTimeout(500);
+    assert.deepEqual(hubUndo, [], "⌘Z in the read-only preview never reaches the Hub's undo");
     assert.deepEqual(portrait.errors, []);
     await portrait.context.close();
+
+    // A drawings user who never used a pen, the text pane open: Draw, the dock and the zoom group keep one bottom row
+    // on an iPad in landscape and on laptops, side by side, as on main without Draw.
+    for (const [width, height, touch] of [[1180, 820, true], [1366, 1024, true], [1280, 800, false], [1440, 900, false]]) {
+      const wide = await open(`/diagrams/${extraId}`, { width, height, touch });
+      const dockBox = await box(wide.page.locator(".dg-dock"));
+      const zoomBox = await box(wide.page.locator(".dg-zoom"));
+      const where = `${width} × ${height}${touch ? " touch" : ""}: dock ${JSON.stringify(dockBox)}, zoom ${JSON.stringify(zoomBox)}`;
+      assert.ok(Math.abs(dockBox.y + dockBox.height - (zoomBox.y + zoomBox.height)) < 2, `one bottom row at ${where}`);
+      assert.ok(zoomBox.x + zoomBox.width <= dockBox.x + 0.5 || dockBox.x + dockBox.width <= zoomBox.x + 0.5, `side by side, not over each other, at ${where}`);
+      assert.deepEqual(wide.errors, []);
+      await wide.context.close();
+    }
 
     // A narrow window folds the palette: Esc closes that menu before it leaves Draw.
     const narrow = await open(`/diagrams/${extraId}`, { width: 620, height: 900 });
@@ -522,7 +547,22 @@ layout
     assert.equal(await page.getByRole("button", { name: "Draw", exact: true }).count(), 0, "no Draw tool");
     assert.equal(await page.locator(".diagram-ink-frame").count(), 0, "no ink layer");
     await context.close();
-    console.log("drawing off: no ink tools ok");
+    // The read-only preview (an iPad in portrait) without the module: ⌘Z is the diagram's and does nothing, as on
+    // main; it never reaches the Hub's undo.
+    const small = await browser.newContext({ viewport: { width: 820, height: 1180 }, hasTouch: true });
+    await small.addCookies([{ name: "ensemble_session", value: noInk, url: WEB }]);
+    const preview = await small.newPage();
+    const hubUndo = [];
+    preview.on("request", (request) => /\/api\/(undo|redo)$/.test(new URL(request.url()).pathname) && hubUndo.push(request.url()));
+    await preview.goto(`${WEB}/diagrams/${plain.diagram.id}`, { waitUntil: "domcontentloaded", timeout: 180_000 });
+    await preview.locator(".react-flow__node").first().waitFor({ timeout: 90_000 });
+    await preview.waitForTimeout(800);
+    await preview.evaluate(() => document.activeElement?.blur?.());
+    for (const chord of [`${mod}+z`, `${mod}+Shift+z`, `${mod}+y`]) await preview.keyboard.press(chord);
+    await preview.waitForTimeout(800);
+    assert.deepEqual(hubUndo, [], "no /api/undo from a read-only diagram");
+    await small.close();
+    console.log("drawing off: no ink tools, and ⌘Z in the preview stays with the diagram ok");
   }
 
   // ── Screenshots: light and dark, desktop and iPad, of a diagram written on with the pen ──

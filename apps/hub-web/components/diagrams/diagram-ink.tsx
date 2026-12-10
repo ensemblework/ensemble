@@ -44,6 +44,12 @@ export type DiagramInkHandle = {
   deleteSelection(): void;
   undoInk(): boolean;
   redoInk(): boolean;
+  /**
+   * The ink layer's own undo and redo, for the editor where blocks are read only (a small window): there is no host
+   * history there, so these are the ink's steps alone.
+   */
+  undo(): void;
+  redo(): void;
   /** Sends what waits in the browser (before a duplicate copies the ink on the server). */
   flush(): Promise<void>;
   /**
@@ -131,6 +137,8 @@ export function DiagramInkProvider({
       deleteSelection: ink.deleteSelection,
       undoInk: ink.undoInk,
       redoInk: ink.redoInk,
+      undo: ink.undo,
+      redo: ink.redo,
       flush: async () => {
         await syncRef.current?.flush();
       },

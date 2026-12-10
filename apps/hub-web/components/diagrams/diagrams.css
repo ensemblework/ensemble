@@ -321,12 +321,32 @@
   display: inline-flex;
   gap: 2px;
 }
-/* Select and Draw make the dock wider: it leaves the zoom group's row sooner, and they never hide. */
-@container dg-stage (max-width: 900px) {
+/* Draw makes the dock one button wider, and it never hides. So that an iPad in landscape keeps one row (measured
+   with the text pane open: a 542 px canvas at 1180 px, 728 px at 1366 px), a dock with Draw shares one centred row
+   with the zoom group until the zoom group fits its own column (872 px with a mouse, 1,016 px on a touch screen),
+   hides the one-click shapes sooner (Add block keeps every shape), and on the narrowest canvases drops its dividers
+   and tightens the zoom readout. */
+@container dg-stage (max-width: 1020px) {
   .dg-bottom:has(.dg-dock-modes) {
     display: flex;
     flex-wrap: wrap-reverse;
     justify-content: center;
+  }
+}
+@container dg-stage (max-width: 790px) {
+  .dg-dock:has(.dg-dock-modes) .dg-dock-quick {
+    display: none;
+  }
+}
+@container dg-stage (max-width: 560px) {
+  .dg-bottom:has(.dg-dock-modes) {
+    gap: 6px;
+  }
+  .dg-dock:has(.dg-dock-modes) > .dg-sep {
+    display: none;
+  }
+  .dg-bottom:has(.dg-dock-modes) .dg-zoom-value {
+    padding: 0 2px;
   }
 }
 .dg-zoom-value {

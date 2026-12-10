@@ -44,7 +44,7 @@ import {
 } from "@ensemble/block-diagrams";
 import { isLocked, layoutOverlaps, refitGroups } from "@ensemble/block-diagrams/layout";
 import { SHORTCUTS, eventMatchesChord } from "@ensemble/shared-types";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CloudOff, Copy, Download, Eye, LayoutGrid, Lock, LockOpen, Maximize2, Minimize2, MonitorSmartphone, MousePointer2, MoveDown, MoveRight, PenLine, RotateCw, Shapes, Type, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CloudOff, Copy, Download, Eye, LayoutGrid, Lock, LockOpen, Maximize2, Minimize2, MonitorSmartphone, MoveDown, MoveRight, PenLine, RotateCw, Shapes, Type, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
@@ -783,11 +783,18 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
       const target = event.target as HTMLElement | null;
       // After Delete the focused block is gone and focus falls to the page: undo still works.
       const ours = Boolean(target?.closest?.("[data-diagram-editor]")) || target === document.body || target === document.documentElement;
-      // Where blocks are read only (a small window) ink keeps its own undo, through the ink layer's keys.
-      if (undoChord && ours && !typingTarget(target) && !readOnlyRef.current) {
+      if (undoChord && ours && !typingTarget(target)) {
+        // The chord is the diagram's, as on main, and never reaches the Hub's undo (`POST /api/undo`).
         event.preventDefault();
         event.stopPropagation();
-        step(key === "z" && !event.shiftKey);
+        const back = key === "z" && !event.shiftKey;
+        if (!readOnlyRef.current) step(back);
+        else if (!inkReadOnlyRef.current) {
+          // Blocks are read only (a small window): undo covers the ink alone, the ink layer's own steps.
+          const ink = inkRef.current;
+          if (back) ink?.undo();
+          else ink?.redo();
+        }
         return;
       }
       if (typingTarget(event.target)) return;
@@ -930,13 +937,20 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
   const title = model.meta.title || "Untitled diagram";
   const drawShortcut = shortcutLabel("diagram-draw");
   const drawing = inkMode === "draw";
-  // Select and Draw: a pen always draws; Draw lets a mouse (and a finger, before a pen) draw too.
+  // Draw: a pen always draws; Draw on lets a mouse (and a finger, before a pen) draw too, and off (a second press,
+  // Esc or Done) is selecting again. One button, so the dock stays one row beside the zoom group on an iPad.
   const pointerTools = inkReadOnly ? null : (
     <span className="dg-dock-modes" role="group" aria-label="Pointer">
-      <ToolButton label="Select" hint="Select and move" shortcut={drawing ? "Esc" : null} tip="top" tipAlign="start" active={!drawing} aria-pressed={!drawing} onClick={() => setDrawing(false)}>
-        <MousePointer2 size={17} aria-hidden />
-      </ToolButton>
-      <ToolButton label="Draw" hint="Draw with the mouse; a pen always draws" shortcut={drawShortcut} tip="top" active={drawing} aria-pressed={drawing} onClick={() => setDrawing(!drawing)}>
+      <ToolButton
+        label="Draw"
+        hint={drawing ? "Back to selecting (Esc)" : "Draw with the mouse; a pen always draws"}
+        shortcut={drawShortcut}
+        tip="top"
+        tipAlign="start"
+        active={drawing}
+        aria-pressed={drawing}
+        onClick={() => setDrawing(!drawing)}
+      >
         <PenLine size={17} aria-hidden />
       </ToolButton>
     </span>
