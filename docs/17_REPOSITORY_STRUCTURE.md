@@ -82,6 +82,8 @@ ensemble/
 │                          agents/, copilot-instructions.md
 ├── data/import/           Git-ignored local import drop zone
 ├── eval/node/             Ensemble Node task suite, harness and results (docs/42)
+├── market-research/       Competitor, positioning and open-source research notes (not product docs;
+│                          start at market-research/README.md)
 ├── skills/                Ensemble's own skills: <name>/SKILL.md and references/, built by packages/prompts (docs/04 §2.1)
 ├── private/               Git-ignored operator runbooks; never publish secrets
 ├── release.json           Canonical version for every surface
