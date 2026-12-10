@@ -11,9 +11,8 @@
  * a turn advertises the core tools plus those of the playbooks in play, not all hundred-odd.
  * What a turn may *run* is unchanged: every tool the person's settings allow.
  */
-import { SKILLS, type GuideRouting } from "@ensemble/prompts";
+import { SKILLS, type BundledSkill, type GuideRouting } from "@ensemble/prompts";
 import { hasModule, type OptionalModule } from "@ensemble/shared-types";
-import { diagramSkillText } from "../diagram-skill.js";
 import type { AnyHubTool } from "../types.js";
 
 export interface Playbook {
@@ -39,16 +38,16 @@ export interface Playbook {
   body: string;
 }
 
-const INCLUDES: Record<string, () => string> = { "block-diagrams": diagramSkillText };
+const REGISTRY: Readonly<Record<string, BundledSkill>> = SKILLS;
 
-/** A compiled guide as a playbook: its routing, and its steps with the skills it includes after them. */
-function playbookOf(guide: GuideRouting, file: string): Playbook {
-  let body = guide.body;
+/** A compiled guide as a playbook: its routing, and its steps with the instructions of the skills it includes after them. */
+function playbookOf(guide: GuideRouting, text: string, file: string): Playbook {
+  let body = text.slice(guide.bodyFrom).trim();
+  // The generator lets a guide include only a skill of the registry (`block-diagrams`): its instructions, not its frontmatter.
   for (const name of guide.include) {
-    const include = INCLUDES[name];
-    if (!include) throw new Error(`${file} includes unknown ${name}.`);
-    // The included skill keeps its own frontmatter out of the prompt.
-    body += `\n\n${include().replace(/^---\n[\s\S]*?\n---\n?/, "").trim()}`;
+    const skill = REGISTRY[name];
+    if (!skill) throw new Error(`${file} includes unknown ${name}.`);
+    body += `\n\n${skill.body.trim()}`;
   }
   return {
     name: guide.name,
@@ -72,7 +71,7 @@ function load() {
   // In file name order, as the guides were always listed.
   const references = [...SKILLS.ensemble.references].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const map = references.find((ref) => ref.path === "references/map.md")?.text.trim() ?? "";
-  const playbooks = references.flatMap((ref) => ("guide" in ref && ref.guide ? [playbookOf(ref.guide, ref.path)] : []));
+  const playbooks = references.flatMap((ref) => ("guide" in ref && ref.guide ? [playbookOf(ref.guide, ref.text, ref.path)] : []));
   cached = { playbooks, map };
   return cached;
 }

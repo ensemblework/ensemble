@@ -43,6 +43,8 @@ export const AUDIENCES = ["node", "assistant", "agent"];
 // The Agent Skills limit, for a skill no node reads.
 const DOCUMENT_DESCRIPTION_MAX = 1024;
 const REFERENCE_FILE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
+// The skill whose references with routing frontmatter are the Hub assistant's guides (assistant/skills/index.ts reads no other).
+const GUIDES_SKILL = "ensemble";
 // A guide's routing frontmatter (assistant/skills/index.ts `Playbook`): nothing else.
 const GUIDE_FIELDS = new Set(["name", "title", "when", "tools", "requires", "appTools", "module", "match", "paths", "mentions", "include"]);
 /** The shape of share/skills/manifest.json; a reader refuses any other. */
@@ -88,10 +90,10 @@ export function readSections(dir = join(root, "sections")) {
 }
 
 /**
- * One of the Hub assistant's guides: a reference of a skill the assistant reads (`audience` has `assistant`),
- * routed by its frontmatter (`key: value` lines between `---` fences, read as the assistant always read them:
- * split at the first colon, trimmed), then its steps. Null for a reference without frontmatter (the map of
- * Ensemble). Throws when the frontmatter breaks a rule.
+ * One of the Hub assistant's guides: a reference of the `ensemble` skill routed by its frontmatter (`key: value`
+ * lines between `---` fences, read as the assistant always read them: split at the first colon, trimmed), then its
+ * steps, which start at `bodyFrom` in its text. Null for a reference without frontmatter. Throws when the
+ * frontmatter breaks a rule.
  */
 export function parseGuide(source, where, stem) {
   const fence = /^---\n([\s\S]*?)\n---\n?/.exec(source);
@@ -125,7 +127,7 @@ export function parseGuide(source, where, stem) {
     paths: list(meta.paths),
     mentions: list(meta.mentions),
     include: list(meta.include),
-    body: source.slice(fence[0].length).trim(),
+    bodyFrom: fence[0].length,
   };
 }
 
@@ -145,9 +147,10 @@ const list = (value) => (value ?? "").split(",").map((item) => item.trim()).filt
  * keywords (node/skills.ts scores them), no reference files (node_skill reads SKILL.md alone), and its text
  * follows the sections' rules (no dash, no `--`, no heading). Any other skill is a document an agent opens:
  * a description of at most 1,024 characters, headings, tables and code with `--` allowed, never an em or en
- * dash. A skill the Hub assistant reads keeps its references as written (byte for byte, its guides with their
- * routing frontmatter); a guide's wording is the assistant's and Node's as evaluated and is rewritten only in an
- * evaluated step, so the copy rules do not reach guides yet. Throws with the reason when the file breaks a rule.
+ * dash. The `ensemble` skill's references with routing frontmatter are the Hub assistant's guides (`parseGuide`):
+ * kept as written, byte for byte; a guide's wording is the assistant's and Node's as evaluated and is rewritten only
+ * in an evaluated step, so the copy rules do not reach guides yet. Every other reference keeps them. Throws with the
+ * reason when the file breaks a rule.
  */
 export function parseSkill(source, folder, references = []) {
   const where = `skills/${folder}/SKILL.md`;
@@ -198,19 +201,16 @@ export function parseSkill(source, folder, references = []) {
   checkText(where, [description, ...Object.values(metadata)].join("\n"), { headings: false });
   checkText(where, body, prompt ? {} : { headings: false, hyphens: false });
   if (prompt && references.length) throw new Error(`${where}: a skill a node reads keeps everything in SKILL.md (node_skill reads it alone), not in references/.`);
-  const guides = audience.includes("assistant");
   const refs = references
     .map(({ file, source: text }) => {
       const path = `references/${file}`;
       const at = `skills/${folder}/${path}`;
       if (!REFERENCE_FILE.test(file)) throw new Error(`${at}: a reference is a Markdown file named in lower-case words joined by hyphens.`);
-      if (guides) {
-        const written = text.replace(/\r\n/g, "\n");
-        if (!written.trim()) throw new Error(`${at} is empty.`);
+      if (folder === GUIDES_SKILL) {
+        // A Windows checkout's line endings, as the assistant's reader always took them.
+        const written = text.replace(/\r\n?/g, "\n");
         const guide = parseGuide(written, at, file.slice(0, -3));
-        // Only a guide's wording waits for its evaluated rewrite: any other reference keeps the copy rules.
-        if (!guide) checkText(at, written, { headings: false, hyphens: false });
-        return { path, text: written, ...(guide ? { guide } : {}), file: written };
+        if (guide) return { path, text: written, guide, file: written };
       }
       const body = sectionText(text);
       if (!body) throw new Error(`${at} is empty.`);

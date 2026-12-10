@@ -33,8 +33,9 @@ export type BundledSkill = {
   /** The instructions after the frontmatter, notes for people removed. */
   body: string;
   /**
-   * Its references/*.md files (`references/dsl.md`), notes for people removed; for a skill the Hub assistant reads,
-   * as written, and a guide with its routing compiled (`guide`). A node's skills have none.
+   * Its references/*.md files (`references/dsl.md`), notes for people removed; the Hub assistant's guides (the
+   * `ensemble` skill's references with routing frontmatter) as written, with their routing compiled (`guide`). A
+   * node's skills have none.
    */
   references: readonly BundledReference[];
   /** SHA-256 of the frontmatter fields, the body and the references, hex. */
@@ -70,8 +71,8 @@ export type GuideRouting = {
   paths: readonly string[];
   /** Mention kinds that preload it. */
   mentions: readonly string[];
-  /** Skills whose instructions follow its steps (`block-diagrams`). */
+  /** Skills of the registry whose instructions follow its steps (`block-diagrams`). */
   include: readonly string[];
-  /** Its steps: the text after the frontmatter, trimmed. */
-  body: string;
+  /** Where its steps start in the reference's text, after the frontmatter (they are that rest, trimmed). */
+  bodyFrom: number;
 };
