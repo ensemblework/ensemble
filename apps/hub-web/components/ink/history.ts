@@ -56,6 +56,11 @@ export class InkHistory {
     return this.undone.length > 0;
   }
 
+  /** Steps that Undo can take back. */
+  get depth(): number {
+    return this.done.length;
+  }
+
   record(step: InkStep): void {
     if (!step.length) return;
     this.done.push(step);

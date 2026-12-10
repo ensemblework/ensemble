@@ -4,6 +4,7 @@ import test from "node:test";
 import { Editor, Extension } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { Step } from "@tiptap/pm/transform";
+import { Plugin } from "@tiptap/pm/state";
 import { collab, getVersion, receiveTransaction, sendableSteps } from "@tiptap/pm/collab";
 import { closeHistory, redoDepth, undoDepth } from "@tiptap/pm/history";
 import { BlockIds } from "./block-ids";
@@ -95,21 +96,27 @@ test("the browser's own Undo (Edit menu, an iPad keyboard's Undo key) goes the s
   }
 });
 
-test("a dropped event leaves its change mapped: without collaboration, Undo of the event before still lands right", () => {
-  const editor = new Editor({ extensions: [StarterKit, BlockIds, SoftHistory], content: { type: "doc", content: [{ type: "paragraph", attrs: { blockId: "lineaaaaaaaa" }, content: [{ type: "text", text: "ab" }] }] } });
-  try {
-    editor.commands.setTextSelection(3);
-    editor.commands.insertContent("X");
-    editor.view.dispatch(closeHistory(editor.state.tr));
-    editor.commands.setTextSelection(1);
-    editor.commands.insertContent("Y");
-    // The latest event (Y) dropped, as when it cannot apply: Y stays, and Undo takes X out where it now is.
-    editor.view.dispatch(dropEvent(editor.state, false)!);
-    assert.equal(editor.state.doc.textContent, "YabX");
-    assert.equal(undoDepth(editor.state), 1);
-    assert.ok(editor.commands.undo());
-    assert.equal(editor.state.doc.textContent, "Yab");
-  } finally {
-    editor.destroy();
+test("a dropped event keeps its change mapped with collaboration; without it the event goes with its maps", () => {
+  // historyPreserveItems: what prosemirror-collab sets, and the page editor always has.
+  const Preserve = Extension.create({ name: "preserve", addProseMirrorPlugins: () => [new Plugin({ historyPreserveItems: true } as never)] });
+  for (const collaborating of [true, false]) {
+    const editor = new Editor({ extensions: [StarterKit, BlockIds, SoftHistory, ...(collaborating ? [Preserve] : [])], content: { type: "doc", content: [{ type: "paragraph", attrs: { blockId: "lineaaaaaaaa" }, content: [{ type: "text", text: "ab" }] }] } });
+    try {
+      editor.commands.setTextSelection(3);
+      editor.commands.insertContent("X");
+      editor.view.dispatch(closeHistory(editor.state.tr));
+      editor.commands.setTextSelection(1);
+      editor.commands.insertContent("Y");
+      editor.view.dispatch(dropEvent(editor.state, false)!);
+      assert.equal(editor.state.doc.textContent, "YabX", "dropping changes nothing on the page");
+      assert.equal(undoDepth(editor.state), 1);
+      if (collaborating) {
+        // Y stays in the page, so Undo takes X out where it now is.
+        assert.ok(editor.commands.undo());
+        assert.equal(editor.state.doc.textContent, "Yab");
+      }
+    } finally {
+      editor.destroy();
+    }
   }
 });
