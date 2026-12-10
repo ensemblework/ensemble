@@ -98,6 +98,10 @@ function baseline() {
     console.error("Could not align this database without dropping data. Nothing was reset.");
     process.exit(pushed.status ?? 1);
   }
+  // A push makes no triggers; the migrations recorded below as applied would have made them.
+  const triggers = runPrisma(["db", "execute", "--file", "prisma/after-db-push.sql", "--schema", "prisma/schema.prisma"]);
+  show(triggers);
+  if (triggers.status !== 0) process.exit(triggers.status ?? 1);
   for (const name of migrationNames()) {
     const resolved = runPrisma(["migrate", "resolve", "--applied", name]);
     if (resolved.status !== 0 && !alreadyRecorded(combined(resolved))) {

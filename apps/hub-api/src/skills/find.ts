@@ -8,9 +8,9 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { catalogSkill, CATALOG_CATEGORIES, cardFor, findSkill, skillContent, skillFinder, type FindSkillInput, type FindSkillResult, type LoadedSkill, type SkillCard } from "@ensemble/skill-library";
 import { skillKind, SkillSource } from "@ensemble/shared-types";
 import { reposOf } from "./manifest.js";
-import { resolveManualOnly, UNKNOWN_MANUAL_HEAD } from "./manual-only.js";
+import { manualOnlyFlag, UNKNOWN_MANUAL_HEAD } from "./manual-only.js";
 
-type Row = { id: string; slug: string; name: string; description: string; provenance: string; scope: unknown; source: unknown; license: string | null; size: number; sha256: string; manualOnly: boolean | null; head: string | null };
+type Row = { id: string; slug: string; name: string; description: string; provenance: string; scope: unknown; source: unknown; license: string | null; size: number; manualOnly: boolean | null; head: string | null };
 
 const RAW = "https://raw.githubusercontent.com";
 
@@ -24,14 +24,13 @@ function githubOf(value: unknown): Extract<SkillSource, { kind: "github" }> | nu
   return parsed?.success && parsed.data.kind === "github" ? parsed.data : null;
 }
 
-/** The space's enabled skills as cards: one read, without bodies (the start of one only while its manual-only flag is unknown). */
-export async function hostedCards(db: Pick<PrismaClient, "$queryRaw" | "$executeRaw">, spaceId: string): Promise<SkillCard[]> {
+/** The space's enabled skills as cards: one read, without bodies (the start of one only when its manual-only flag is unknown). */
+export async function hostedCards(db: Pick<PrismaClient, "$queryRaw">, spaceId: string): Promise<SkillCard[]> {
   const rows = await db.$queryRaw<Row[]>(Prisma.sql`
     SELECT id, slug, name, description, provenance::text AS provenance, scope, source, license, COALESCE(body_chars, char_length(body)) AS size,
-           body_sha256 AS sha256, manual_only AS "manualOnly", ${UNKNOWN_MANUAL_HEAD} AS head
+           manual_only AS "manualOnly", ${UNKNOWN_MANUAL_HEAD} AS head
     FROM skills
     WHERE user_id = ${spaceId} AND deleted_at IS NULL AND enabled = true AND COALESCE(scope->>'purpose', '') = ''`);
-  const manual = await resolveManualOnly(db, rows);
   return rows.map((row): SkillCard => {
     const github = githubOf(row.source);
     const category = github?.catalogId ? catalogSkill(github.catalogId)?.category : undefined;
@@ -43,7 +42,7 @@ export async function hostedCards(db: Pick<PrismaClient, "$queryRaw" | "$execute
       description: row.description,
       keywords: category ? [category, CATALOG_CATEGORIES.find((item) => item.id === category)?.label ?? ""] : [],
       size: Number(row.size),
-      manualOnly: manual.get(row.id) ?? false,
+      manualOnly: manualOnlyFlag(row),
       repos: reposOf(row.scope, github ?? undefined),
       ...(github ? { origin: { repo: github.repo, commit: github.commit, path: github.path, license: row.license } } : {}),
       resources: github ? github.files.map((file) => file.path).filter((path) => path !== "SKILL.md") : [],
@@ -56,7 +55,7 @@ async function bodiesOf(db: Pick<PrismaClient, "skill">, spaceId: string, ids: s
   return new Map(rows.map((row) => [row.id, row.body]));
 }
 
-export async function hostedFind(db: Pick<PrismaClient, "$queryRaw" | "$executeRaw" | "skill">, spaceId: string, input: FindSkillInput): Promise<FindSkillResult> {
+export async function hostedFind(db: Pick<PrismaClient, "$queryRaw" | "skill">, spaceId: string, input: FindSkillInput): Promise<FindSkillResult> {
   const finder = skillFinder(await hostedCards(db, spaceId));
   return findSkill(finder, input, (ids) => bodiesOf(db, spaceId, ids));
 }
@@ -67,7 +66,7 @@ export type HostedLoad = LoadedSkill & { source?: Origin };
 export type HostedResource = { id: string; name: string; kind: SkillCard["kind"]; source?: Origin; resource: { path: string; url: string; note: string } };
 
 /** One skill's text by id (or exact name), or where one of its files is; null when there is none. */
-export async function hostedLoad(db: Pick<PrismaClient, "$queryRaw" | "$executeRaw" | "skill">, spaceId: string, wanted: string, resource?: string): Promise<HostedLoad | HostedResource | { error: string } | null> {
+export async function hostedLoad(db: Pick<PrismaClient, "$queryRaw" | "skill">, spaceId: string, wanted: string, resource?: string): Promise<HostedLoad | HostedResource | { error: string } | null> {
   const finder = skillFinder(await hostedCards(db, spaceId));
   const card = cardFor(finder, wanted);
   if (!card) return null;

@@ -12,7 +12,7 @@ const h = await createHttpHarness();
 const scratch = mkdtempSync(join(tmpdir(), "ensemble-library-"));
 after(async () => {
   rmSync(scratch, { recursive: true, force: true });
-  await h.close();
+  await h.close({ endRuns: true });
 });
 const { getTool } = await import("../assistant/registry.js");
 const { buildHubState, loadOpenPage } = await import("../assistant/state.js");

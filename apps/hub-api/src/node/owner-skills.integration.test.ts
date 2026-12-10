@@ -156,7 +156,7 @@ test("Node's catalogue, inlined guidance and node_skill answers are byte for byt
       const is = choose(now);
       assert.deepEqual(shown(is), shown(was), `catalogue for “${text}”`);
       const reads = after.read.queries;
-      const guidance = inlineGuidance(await withOwnerText(after.db, is, config), config);
+      const guidance = inlineGuidance(await withOwnerText(after.db, user.id, is, config), config);
       assert.deepEqual(guidance, inlineGuidance(was, config), `inlined for “${text}”`);
       if (after.read.queries > reads) inlined.text += 1;
       if (guidance?.source === "owner") inlined.owner += 1;

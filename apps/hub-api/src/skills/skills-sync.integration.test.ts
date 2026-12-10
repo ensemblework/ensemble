@@ -140,8 +140,8 @@ test("a 304 is one read of the spaces: the stored hash and each space's revision
   assert.equal(await tag(), first);
   assert.equal((await key.get("/api/bridge/skills/manifest", { "if-none-match": `"${first}"` })).statusCode, 304);
 
-  // Each change to what it lists moves the space's revision: the next request gets the whole manifest.
-  const changes: Array<[string, () => Promise<unknown>]> = [
+  // Each change to what it lists moves the space's revision, once per row, at commit: the next request gets the whole manifest.
+  const changes: Array<[string, () => Promise<unknown>, number?]> = [
     ["a body written past the routes", () => db.skill.updateMany({ where: { id: learned.id }, data: { body: "## When to use\n\nMondays.\n" } })],
     ["turned off", () => db.skill.update({ where: { id: learned.id }, data: { enabled: false } })],
     ["turned on", () => db.skill.update({ where: { id: learned.id }, data: { enabled: true } })],
@@ -150,14 +150,14 @@ test("a 304 is one read of the spaces: the stored hash and each space's revision
     ["back", () => db.skill.update({ where: { id: learned.id }, data: { deletedAt: null } })],
     ["added", () => db.skill.create({ data: { userId: mira.id, slug: "new-one", name: "New one", body: "x", provenance: "declared" } })],
     ["deleted for good", () => db.skill.deleteMany({ where: { userId: mira.id, slug: "new-one" } })],
-    ["three turned off in one statement: once", () => db.skill.updateMany({ where: { userId: mira.id }, data: { enabled: false } })],
-    ["and on again", () => db.skill.updateMany({ where: { userId: mira.id }, data: { enabled: true } })],
+    ["all turned off in one statement: once per row it changed", () => db.skill.updateMany({ where: { userId: mira.id }, data: { enabled: false } }), await db.skill.count({ where: { userId: mira.id, enabled: true } })],
+    ["and on again", () => db.skill.updateMany({ where: { userId: mira.id }, data: { enabled: true } }), await db.skill.count({ where: { userId: mira.id } })],
   ];
   let last = first;
-  for (const [what, change] of changes) {
+  for (const [what, change, rows = 1] of changes) {
     const at = await revision();
     await change();
-    assert.equal(await revision(), at + 1, what);
+    assert.equal(await revision(), at + rows, what);
     const now = await tag();
     assert.notEqual(now, last, what);
     last = now;
@@ -185,29 +185,101 @@ test("a 304 is one read of the spaces: the stored hash and each space's revision
   assert.equal(manifest.spaces.find((space) => space.spaceId === fieldnote)!.skills.find((skill) => skill.id === learned.id)!.sha256, sha256("## When to use\n\nMondays.\n"));
 });
 
-test("the skills triggers: the migration makes them as skills/triggers.ts has them, and the Hub makes them again on a database made without migrations", async () => {
-  const { SKILL_TRIGGER_SQL, ensureSkillTriggers } = await import("./triggers.js");
+const MIGRATION = new URL("../../prisma/migrations/20261223100000_skills_manifest_revision/migration.sql", import.meta.url);
+const AFTER_PUSH = new URL("../../prisma/after-db-push.sql", import.meta.url);
+const TRIGGERS = ["skills_body_facts", "skills_manual_only", "skills_revision_added", "skills_revision_changed", "skills_revision_deleted"];
+
+/** prisma/after-db-push.sql statement by statement, as `prisma db execute` runs it (its transaction left out). */
+async function afterDbPush() {
+  const { readFileSync } = await import("node:fs");
+  const statements = readFileSync(AFTER_PUSH, "utf8").split(/;\n\n|;\n$/).map((part) => part.replace(/^(?:--[^\n]*\n|\n)+/, "").trim()).filter((part) => part && part !== "BEGIN" && part !== "COMMIT");
+  for (const sql of statements) await db.$executeRawUnsafe(sql);
+}
+
+test("the skills triggers: the migration makes them, and after-db-push.sql makes the same ones on a pushed database and mends what was written without them", async () => {
   const { readFileSync } = await import("node:fs");
   const flat = (text: string) => text.replace(/\s+/g, " ").trim();
-  const migration = flat(readFileSync(new URL("../../prisma/migrations/20261222100000_skills_manifest_revision/migration.sql", import.meta.url), "utf8"));
-  for (const sql of SKILL_TRIGGER_SQL) assert.ok(migration.includes(flat(sql)), `the migration has: ${sql.slice(0, 80)}`);
-  assert.equal(await ensureSkillTriggers(db), false, "all there: one catalog read");
+  const migration = flat(readFileSync(MIGRATION, "utf8"));
+  const afterPush = readFileSync(AFTER_PUSH, "utf8");
+  const statements = [...afterPush.matchAll(/CREATE OR REPLACE FUNCTION[\s\S]*?\$\$ LANGUAGE plpgsql(?: IMMUTABLE)?|CREATE (?:CONSTRAINT )?TRIGGER[\s\S]*?EXECUTE FUNCTION "\w+"\(\)/g)].map((match) => match[0]);
+  assert.equal(statements.length, 5 + TRIGGERS.length);
+  for (const sql of statements) assert.ok(migration.includes(flat(sql)), `the migration has: ${sql.slice(0, 80)}`);
+  const present = async () => (await db.$queryRaw<Array<{ name: string }>>`SELECT tgname AS name FROM pg_trigger WHERE tgrelid = '"skills"'::regclass AND NOT tgisinternal`).map((row) => row.name).filter((name) => TRIGGERS.includes(name)).sort();
+  assert.deepEqual(await present(), [...TRIGGERS].sort());
 
   // What db push leaves: the columns and the table, no triggers.
-  const { mira, learned } = await world();
-  for (const name of ["skills_body_facts", "skills_manual_only", "skills_revision_inserted", "skills_revision_updated", "skills_revision_deleted"]) await db.$executeRawUnsafe(`DROP TRIGGER "${name}" ON "skills"`);
-  const before = (await db.skillRevision.findUnique({ where: { spaceId: mira.id } }))?.revision ?? 0;
+  const { mira, learned, lib } = await world();
+  for (const name of TRIGGERS) await db.$executeRawUnsafe(`DROP TRIGGER "${name}" ON "skills"`);
+  const revision = async () => (await db.skillRevision.findUnique({ where: { spaceId: mira.id } }))?.revision ?? 0;
+  const before = await revision();
+  const { bodySha256: was } = await db.skill.findUniqueOrThrow({ where: { id: learned.id }, select: { bodySha256: true } });
   await db.skill.update({ where: { id: learned.id }, data: { body: "Written while the triggers were gone." } });
-  await db.$executeRaw`UPDATE skills SET body_sha256 = NULL WHERE id = ${learned.id}`;
-  assert.equal((await db.skillRevision.findUnique({ where: { spaceId: mira.id } }))?.revision ?? 0, before, "nothing moved it");
-  assert.equal(await ensureSkillTriggers(db), true);
+  await db.skill.update({ where: { id: lib.id }, data: { manualOnly: null } });
+  const stale = await db.skill.findUniqueOrThrow({ where: { id: learned.id }, select: { bodySha256: true } });
+  assert.deepEqual([stale.bodySha256, await revision()], [was, before], "an old hash kept, nothing moved");
+
+  await afterDbPush();
+  assert.deepEqual(await present(), [...TRIGGERS].sort());
   const row = await db.skill.findUniqueOrThrow({ where: { id: learned.id }, select: { bodySha256: true, bodyChars: true } });
-  assert.deepEqual([row.bodySha256, row.bodyChars], [sha256("Written while the triggers were gone."), 37], "the facts it missed are filled");
-  assert.ok(((await db.skillRevision.findUnique({ where: { spaceId: mira.id } }))?.revision ?? 0) > before, "and its computers get the whole manifest again");
-  assert.equal(await ensureSkillTriggers(db), false);
-  const moved = (await db.skillRevision.findUnique({ where: { spaceId: mira.id } }))!.revision;
+  assert.deepEqual([row.bodySha256, row.bodyChars], [sha256("Written while the triggers were gone."), 37], "a hash that no longer fits its text is mended");
+  assert.equal((await db.skill.findUniqueOrThrow({ where: { id: lib.id } })).manualOnly, false);
+  assert.ok((await revision()) > before, "and its computers get the whole manifest again");
+  await afterDbPush();
+  const moved = await revision();
   await db.skill.update({ where: { id: learned.id }, data: { description: "Back." } });
-  assert.equal((await db.skillRevision.findUnique({ where: { spaceId: mira.id } }))!.revision, moved + 1, "the triggers work again");
+  assert.equal(await revision(), moved + 1, "run twice, the triggers work once");
+});
+
+test("the database's manual-only rule never says false where manualOnlyIn says true, and is unsure only when a front matter names a key", async () => {
+  const { manualOnlyIn } = await import("@ensemble/skill-library/skill-md");
+  const rule = async (body: string, source: object | null = null) => (await db.$queryRaw<Array<{ flag: boolean | null }>>`SELECT skills_manual_only_of(${body}, ${source === null ? null : JSON.stringify(source)}::jsonb) AS flag`)[0]!.flag;
+  const front = (lines: string) => `---\nname: a\ndescription: b\n${lines}---\n\nBody\n`;
+  const cases: Array<[string, boolean | null]> = [
+    ["Plain text\ndisable-model-invocation: true\n", false],
+    [front(""), false],
+    [front("license: MIT\nmetadata:\n  tags: [docs]\n"), false],
+    [front("disable-model-invocation: true\n"), null],
+    [front("Disable_Model_Invocation: \"true\"\n"), null],
+    [front("disable-model-invocation: false\n"), null],
+    [front("policy:\n  allow_implicit_invocation: false\n"), null],
+    [front("\"disable\\x2dmodel-invocation\": true\n"), null],
+    [`\uFEFF${front("disable-model-invocation: true\n").replace(/\n/g, "\r\n")}`, null],
+    ["---\ndisable-model-invocation: true\n...\nBody\n", null],
+    ["---\ndisable-model-invocation: true\nno closing line\n", false],
+    [`---\nx: ${"a".repeat(20_100)}\ndisable-model-invocation: true\n---\n`, false],
+    [`${"\n".repeat(3)}${front("disable-model-invocation: true\n")}`, false],
+  ];
+  for (const [body, flag] of cases) {
+    const said = await rule(body);
+    assert.equal(said, flag, JSON.stringify(body.slice(0, 80)));
+    if (said === false) assert.equal(manualOnlyIn(body), false, `never false where the text says true: ${JSON.stringify(body.slice(0, 80))}`);
+  }
+  assert.equal(await rule(front(""), { kind: "github", manualOnly: true }), true, "a GitHub source that says so");
+  assert.equal(await rule(front("disable-model-invocation: true\n"), { kind: "text" }), null);
+});
+
+test("two writers of one space's skills neither wait on each other through its revision nor deadlock", { skip: process.env.ENSEMBLE_TEST_DATABASE_URL ? false : "needs Postgres (ENSEMBLE_TEST_DATABASE_URL): PGlite runs one transaction at a time" }, async () => {
+  const { mira, learned, lib } = await world();
+  const triage = await db.skill.findFirstOrThrow({ where: { userId: mira.id, slug: "triage" } });
+  const revision = async () => (await db.skillRevision.findUnique({ where: { spaceId: mira.id } }))?.revision ?? 0;
+  const before = await revision();
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  // T1 changes one skill, works a while, then changes a second; meanwhile T2 changes that second skill and a third.
+  const first = db.$transaction(async (tx) => {
+    await tx.skill.update({ where: { id: learned.id }, data: { description: "One, first." } });
+    await pause(1_500);
+    await tx.skill.update({ where: { id: lib.id }, data: { description: "One, second." } });
+  }, { timeout: 20_000, maxWait: 5_000 });
+  await pause(300);
+  const started = Date.now();
+  await db.$transaction(async (tx) => {
+    await tx.skill.update({ where: { id: lib.id }, data: { description: "Two, first." } });
+    await tx.skill.update({ where: { id: triage.id }, data: { description: "Two, second." } });
+  }, { timeout: 20_000, maxWait: 5_000 });
+  const waited = Date.now() - started;
+  await first;
+  assert.ok(waited < 1_000, `the second writer waited ${waited} ms`);
+  assert.equal(await revision(), before + 4, "both committed, each change counted");
 });
 
 test("an entry says what it said when its form was set: change MANIFEST_FORM with what an entry says, then this", async () => {
@@ -221,6 +293,18 @@ test("an entry says what it said when its form was set: change MANIFEST_FORM wit
     sha256: sha256("# Triage\n"), size: 9, manualOnly: true, source: { kind: "github", repo: "obra/superpowers", ref: "main", commit: COMMIT, path: "skills/triage", url: "https://github.com/obra/superpowers/tree/main/skills/triage", files: 2, manualOnly: true }, license: "MIT", repos: ["obra/superpowers"],
   }]);
   assert.match(shown.url ?? "", /\/skills\?skill=<id>$/);
+  // The entries' url comes from the web origin: another origin is another tag.
+  const { manifestTag, ownedScopes } = await import("./manifest.js");
+  const scopes = await ownedScopes(db, mira.id);
+  const origin = process.env.HUB_WEB_ORIGIN;
+  const here = manifestTag(scopes);
+  process.env.HUB_WEB_ORIGIN = "https://elsewhere.test";
+  try {
+    assert.notEqual(manifestTag(scopes), here);
+  } finally {
+    if (origin === undefined) delete process.env.HUB_WEB_ORIGIN;
+    else process.env.HUB_WEB_ORIGIN = origin;
+  }
 });
 
 test("find-skill never loads a manual-only skill by itself, whatever its source, and an edit of its text keeps that in step", async () => {
@@ -234,15 +318,19 @@ test("find-skill never loads a manual-only skill by itself, whatever its source,
   // A GitHub skill whose front matter says it and whose source has agents/openai.yaml (which may say it too).
   const both = await db.skill.create({ data: { userId: mira.id, slug: "release-both", name: "release-both", description: "Use when you cut a release.", body: manual.replace(/release-checklist/g, "release-both"), provenance: "library", license: "MIT",
     source: { kind: "github", repo: "obra/superpowers", ref: "main", commit: COMMIT, path: "skills/release-both", url: "https://github.com/obra/superpowers/tree/main/skills/release-both", files: [{ path: "SKILL.md", size: 10, sha: "a".repeat(40) }, { path: "agents/openai.yaml", size: 10, sha: "d".repeat(40) }], manualOnly: true } } });
-  const stored = async (ids: string[]) => (await db.skill.findMany({ where: { id: { in: ids } }, select: { id: true, manualOnly: true } })).map((row) => row.manualOnly);
-  assert.deepEqual(await stored([text.id, own.id, github.id]), [null, null, null], "front matter: not known until a reader needs it");
+  const stored = async (ids: string[]) => {
+    const rows = await db.skill.findMany({ where: { id: { in: ids } }, select: { id: true, manualOnly: true } });
+    return ids.map((id) => rows.find((row) => row.id === id)!.manualOnly);
+  };
+  const ids = [text.id, own.id, github.id, codex.id, both.id];
+  assert.deepEqual(await stored(ids), [null, null, true, true, true], "set when written; unsure only where a front matter names the key");
   const entries = async () => new Map(SkillManifest.parse((await key.get("/api/bridge/skills/manifest")).json()).spaces[0]!.skills.map((skill) => [skill.id, skill.manualOnly === true]));
-  assert.deepEqual([...(await entries())].filter(([id]) => [text.id, own.id, github.id, codex.id, both.id].includes(id)).map(([, on]) => on), [true, true, true, true, true]);
-  assert.ok((await stored([text.id, own.id, github.id, codex.id, both.id])).every((flag) => flag === true), "worked out once, then kept");
+  assert.deepEqual([...(await entries())].filter(([id]) => ids.includes(id)).map(([, on]) => on), [true, true, true, true, true]);
+  assert.deepEqual(await stored(ids), [null, null, true, true, true], "a read writes nothing");
   const { hostedCards } = await import("./find.js");
-  const heads: unknown[] = [];
-  await hostedCards({ $queryRaw: (...args: unknown[]) => (db.$queryRaw as (...a: unknown[]) => Promise<Array<{ head: unknown }>>)(...args).then((rows) => (heads.push(...rows.map((row) => row.head)), rows)), $executeRaw: db.$executeRaw.bind(db) } as never, mira.id);
-  assert.ok(heads.length && heads.every((head) => head === null), "hosted find reads the flags alone, no text");
+  const heads = new Map<string, unknown>();
+  await hostedCards({ $queryRaw: (...args: unknown[]) => (db.$queryRaw as (...a: unknown[]) => Promise<Array<{ id: string; head: unknown }>>)(...args).then((rows) => (rows.forEach((row) => heads.set(row.id, row.head)), rows)) } as never, mira.id);
+  assert.deepEqual([...heads].filter(([, head]) => head !== null).map(([id]) => id).sort(), [text.id, own.id].sort(), "hosted find reads text only for the two it is unsure of");
   const found = (await key.get(`/api/bridge/skills/find?task=${encodeURIComponent("cut a release of the app")}&limit=5`)).json<{ matches: Array<{ id: string; manualOnly: boolean }>; loadedAutomatically: string[] }>();
   assert.ok(found.matches.some((match) => match.id === text.id && match.manualOnly), JSON.stringify(found.matches));
   assert.deepEqual(found.loadedAutomatically, [], "listed, never loaded by itself");

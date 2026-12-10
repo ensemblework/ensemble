@@ -26,7 +26,6 @@ import { switchSandboxBetaOff } from "./lib/sandbox-beta.js";
 import { serverRunsOwnCode } from "./devices/constants.js";
 import { writeDiscoveryFile } from "./lib/desktop-discovery-file.js";
 import { startPageSearchBackfill } from "./pages/search-backfill.js";
-import { ensureSkillTriggers } from "./skills/triggers.js";
 import { startNode } from "./node/runs.js";
 import { syncClaudeAppDeletions, syncCodexAppProjects } from "./workspace/engines/app-sessions.js";
 
@@ -128,13 +127,6 @@ export async function startHub(): Promise<HubServer> {
     if (upgraded > 0) app.log.info({ upgraded }, "copied saved folders into the Code folders list");
   } catch (error) {
     app.log.error({ err: error }, "could not copy saved folders into the Code folders list");
-  }
-  // A database made without migrations (db push, a baseline in scripts/migrate-deploy.mjs) gets the skills
-  // triggers its manifest ETag moves by (skills/triggers.ts). Idempotent; a failure is logged and the Hub still starts.
-  try {
-    if (await ensureSkillTriggers(prisma)) app.log.info("made the skills triggers this database lacked");
-  } catch (error) {
-    app.log.error({ err: error }, "could not check the skills triggers");
   }
   // Board labels keyed by the migration's SQL lower() get the Hub's own key (labels/board-labels.ts).
   // Idempotent; a failure is logged and the Hub still starts.

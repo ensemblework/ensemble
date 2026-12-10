@@ -1,7 +1,7 @@
 /**
  * The skills manifest a computer keeps its local copy by (docs/26 §3.1, docs/CONTEXT_BRIDGE.md §5.6): the
  * enabled skills of every space a key or computer reaches, each with the SHA-256 and length of its body and
- * whether it is manual-only, kept with the skill (skills/triggers.ts), so no body is hashed or read for them.
+ * whether it is manual-only, kept with the skill by triggers (migration 20261223100000), so no body is hashed or read for them.
  * `etag` comes from the spaces alone: each one's name, Skills module, find-skill switch and skills revision
  * (`skill_revisions`, moved by a trigger whenever a skill changes what is listed here). A `304` is one indexed
  * read of the spaces, with no skill row read.
@@ -13,10 +13,10 @@ import { EDITOR_SKILLS_OFF, hasModule, parseModules, serializeModules, skillKind
 import { SETTINGS_KEY } from "../lib/settings.js";
 import { spaceLabel } from "../spaces/store.js";
 import { crossSpaceAccount, defaultSpaceOf } from "../bridge/spaces.js";
-import { hubUrl } from "../bridge/text.js";
-import { resolveManualOnly, UNKNOWN_MANUAL_HEAD } from "./manual-only.js";
+import { hubOrigin, hubUrl } from "../bridge/text.js";
+import { manualOnlyFlag, UNKNOWN_MANUAL_HEAD } from "./manual-only.js";
 
-type Db = Pick<PrismaClient, "preference" | "$queryRaw" | "$executeRaw">;
+type Db = Pick<PrismaClient, "preference" | "$queryRaw">;
 
 /**
  * A space a manifest covers, with what decides its part: its Skills module, "Let editors find my skills"
@@ -37,7 +37,7 @@ type Row = {
   license: string | null;
   sha256: string;
   size: number;
-  /** Stored, or null until worked out from `head` (skills/manual-only.ts). */
+  /** Stored, or null when the reader decides it from `head` (skills/manual-only.ts). */
   manualOnly: boolean | null;
   head: string | null;
 };
@@ -130,7 +130,7 @@ export function reposOf(scope: unknown, source: SkillSource | undefined): string
   return [...found].slice(0, 20);
 }
 
-function entryOf(row: Row, manualOnly: boolean): SkillManifestEntry {
+function entryOf(row: Row): SkillManifestEntry {
   const source = row.source ? SkillSource.safeParse(row.source) : null;
   const parsed = source?.success ? source.data : undefined;
   const repos = reposOf(row.scope, parsed);
@@ -146,7 +146,7 @@ function entryOf(row: Row, manualOnly: boolean): SkillManifestEntry {
     version: row.version,
     sha256: row.sha256,
     size: Number(row.size),
-    ...(manualOnly ? { manualOnly: true } : {}),
+    ...(manualOnlyFlag(row) ? { manualOnly: true } : {}),
     ...(parsed ? { source: parsed } : {}),
     ...(row.license ? { license: row.license } : {}),
     ...(repos.length ? { repos } : {}),
@@ -174,23 +174,23 @@ export const MANIFEST_FORM = 2;
 
 /**
  * The manifest's ETag, from its spaces alone: a skill that changes what its space lists moves the space's
- * revision. A tag from an older form never matches, so a computer holding one gets the whole manifest once.
+ * revision. The web origin the entries' `url` is built from is in it too. A tag from an older form never matches,
+ * so a computer holding one gets the whole manifest once.
  */
 export function manifestTag(scopes: readonly ManifestScope[]): string {
   const spaces = scopes.map((scope) => [scope.id, scope.name, scope.default, scope.skills, scope.skills && scope.findSkills, scope.revision]);
-  return createHash("sha256").update(JSON.stringify([MANIFEST_FORM, spaces])).digest("hex");
+  return createHash("sha256").update(JSON.stringify([MANIFEST_FORM, hubOrigin(), spaces])).digest("hex");
 }
 
 /** The manifest of these spaces. A space with Skills off is listed with none. */
 export async function skillManifest(db: Db, scopes: readonly ManifestScope[]): Promise<SkillManifest> {
   const rows = await manifestRows(db, scopes.filter((scope) => scope.skills).map((scope) => scope.id));
-  const manual = await resolveManualOnly(db, rows);
   const spaces = scopes.map((scope): SkillManifestSpace => ({
     spaceId: scope.id,
     name: scope.name,
     findSkills: scope.skills && scope.findSkills,
     ...(scope.default ? { default: true } : {}),
-    skills: rows.filter((row) => row.spaceId === scope.id).map((row) => entryOf(row, manual.get(row.id) ?? false)),
+    skills: rows.filter((row) => row.spaceId === scope.id).map(entryOf),
   }));
   return { etag: manifestTag(scopes), spaces };
 }

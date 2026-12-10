@@ -287,10 +287,10 @@ export async function ownerSkills(prisma: PrismaClient, spaceId: string, modules
  * The choices with the best one's text in full when it is an owner's skill `inlineGuidance` would inline: read for that
  * one skill only, as far as `OWNER_TEXT_CHARS`.
  */
-export async function withOwnerText(prisma: PrismaClient, choices: SkillChoice[], config: SkillsConfig): Promise<SkillChoice[]> {
+export async function withOwnerText(prisma: PrismaClient, spaceId: string, choices: SkillChoice[], config: SkillsConfig): Promise<SkillChoice[]> {
   const top = choices[0];
   if (!top || top.skill.source !== "owner" || !top.skill.id || top.skill.text !== undefined || top.strength < config.inline.minScore) return choices;
-  const [row] = await prisma.$queryRaw<Array<{ text: string }>>`SELECT left(body, ${OWNER_TEXT_CHARS}::int) AS text FROM skills WHERE id = ${top.skill.id} AND ${LEARNED_ONLY_SQL}`;
+  const [row] = await prisma.$queryRaw<Array<{ text: string }>>`SELECT left(body, ${OWNER_TEXT_CHARS}::int) AS text FROM skills WHERE id = ${top.skill.id} AND user_id = ${spaceId} AND ${LEARNED_ONLY_SQL}`;
   return row ? [{ ...top, skill: { ...top.skill, text: row.text.slice(0, OWNER_TEXT_CHARS) } }, ...choices.slice(1)] : choices;
 }
 
@@ -341,7 +341,7 @@ export function skillTool(scope: { prisma: PrismaClient; node: { userId: string 
           // Names first; then the one body, as far as it is answered.
           const rows = await prisma.skill.findMany({ where: { userId: node.userId, deletedAt: null, enabled: true, ...LEARNED_ONLY }, select: { id: true, name: true, slug: true, scope: true }, take: 200 });
           const own = rows.filter((row) => !purposeOf(row.scope)).find((row) => row.name.trim().toLowerCase() === lower || row.slug.toLowerCase() === lower || row.id === wanted);
-          const [read] = own ? await prisma.$queryRaw<Array<{ description: string; text: string }>>`SELECT description, left(body, ${SKILL_TEXT_CHARS + 1}::int) AS text FROM skills WHERE id = ${own.id} AND ${LEARNED_ONLY_SQL}` : [];
+          const [read] = own ? await prisma.$queryRaw<Array<{ description: string; text: string }>>`SELECT description, left(body, ${SKILL_TEXT_CHARS + 1}::int) AS text FROM skills WHERE id = ${own.id} AND user_id = ${node.userId} AND ${LEARNED_ONLY_SQL}` : [];
           if (own && read) {
             return toolOk(
               `Read your owner's skill “${own.name}”.`,

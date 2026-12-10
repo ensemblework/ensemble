@@ -1465,10 +1465,10 @@ model Skill {
   upstream        Json?
   /// The body was changed by a person since it was last fetched.
   edited          Boolean         @default(false)
-  /// SHA-256 of `body` (hex) and its length in characters, set by a trigger on every write of it (skills/triggers.ts).
+  /// SHA-256 of `body` (hex) and its length in characters, set by a trigger on every write of it (migration 20261223100000, prisma/after-db-push.sql).
   bodySha256      String?         @map("body_sha256")
   bodyChars       Int?            @map("body_chars")
-  /// find-skill never loads it by itself (skills/manual-only.ts): set by a trigger, or null until Ensemble reads the start of a body with front matter.
+  /// find-skill never loads it by itself (skills/manual-only.ts): set by a trigger; null when a front matter names a manual-only key, decided by the reader.
   manualOnly      Boolean?        @map("manual_only")
   createdAt       DateTime        @default(now()) @map("created_at")
   updatedAt       DateTime        @updatedAt @map("updated_at")
@@ -1498,7 +1498,7 @@ model SkillFeedback {
   @@map("skill_feedback")
 }
 
-/// A space's skills revision: moved by a trigger whenever a skill of the space changes what its skills manifest lists (skills/triggers.ts). The manifest's ETag.
+/// A space's skills revision: moved at commit by a trigger whenever a skill of the space changes what its skills manifest lists (migration 20261223100000). The manifest's ETag.
 model SkillRevision {
   spaceId  String @id @map("space_id")
   revision Int    @default(0)

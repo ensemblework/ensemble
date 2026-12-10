@@ -491,7 +491,7 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
           .catch(quietly(log, "skills", [] as SkillChoice[])),
   ]);
   // An owner's skill comes in full only when it is the one inlined: its text is read for that one alone.
-  const guidance: SkillGuidance | null = inlineGuidance(await withOwnerText(prisma, catalogue, config.skills).catch(quietly(log, "skill text", catalogue)), config.skills);
+  const guidance: SkillGuidance | null = inlineGuidance(await withOwnerText(prisma, node.userId, catalogue, config.skills).catch(quietly(log, "skill text", catalogue)), config.skills);
   const nodeById = new Map(nodes.map((row) => [row.id, row]));
   const personName = new Map(people.map((row) => [row.id, row.name?.trim() || row.email.split("@")[0]!]));
   const { responsibilities: duties, leadNodeIds } = roomSettings(room);
