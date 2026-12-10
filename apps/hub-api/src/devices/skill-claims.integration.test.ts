@@ -105,8 +105,22 @@ test("a cloud run gets the texts of at most two skills linked to its work, cut, 
   const long = await db.skill.create({ data: { userId: s.user.id, slug: "style", name: "House style", description: "Use when writing.", body: `---\nname: style\n---\n\n${"Short sentences. ".repeat(400)}`, provenance: "library" } });
   const third = await db.skill.create({ data: { userId: s.user.id, slug: "third", name: "Third", description: "Use when.", body: "Never sent." } });
   const task = await db.task.create({ data: { userId: s.user.id, title: "Notes", createdBy: "me", skillIds: [s.notes.id, long.id, third.id] } });
-  const spec = await cloudClaim(db, { userId: s.user.id, taskId: task.id, instructions: "Write them.", context: { cloudRun: { agent: "codex" } }, repoUrl: "octo/app", folderLabel: null, task: {} });
+  const spec = await cloudClaim(db, { userId: s.user.id, taskId: task.id, instructions: "Write them.", context: { cloudRun: { agent: "codex" } }, repoUrl: "octo/app", folderLabel: null, task: {} }, { skills: true });
   assert.deepEqual(spec!.skills!.map((skill) => skill.name), ["Release notes", "House style"]);
   assert.equal(spec!.skills![0]!.text, s.BODY.trim());
   assert.ok(spec!.skills![1]!.text.length <= CLOUD_SKILL_CHARS && !spec!.skills![1]!.text.startsWith("---"));
+});
+
+test("a cloud run's skill texts go only to a computer that reads them: an older one gets the cloud claim it knows", async () => {
+  const cloud = { cloudRuns: 1, cloudAgents: [{ id: "codex", ready: true, checkedAt: new Date().toISOString() }] };
+  for (const [capabilities, wanted] of [[{ ...OLD, ...cloud }, undefined], [{ ...NEW, ...cloud }, ["Release notes"]]] as const) {
+    const s = await setup(capabilities);
+    const task = await db.task.create({ data: { userId: s.user.id, title: "Notes", owner: "agent", status: "todo", createdBy: "me", skillIds: [s.notes.id] } });
+    await db.workspaceJob.create({ data: { userId: s.user.id, taskId: task.id, kind: "code", status: "queued", executionMode: "native", provider: "codex", model: "default", deviceId: s.device.id, repoUrl: "https://github.com/octo/app.git", context: { cloudRun: { agent: "codex" } } } });
+    const response = await s.token.inject({ method: "POST", url: "/api/devices/self/claim", payload: {} });
+    assert.equal(response.statusCode, 200, response.body);
+    const spec = response.json<{ cloud: { agent: string; skills?: Array<{ name: string }> } }>();
+    assert.equal(spec.cloud.agent, "codex");
+    assert.deepEqual(spec.cloud.skills?.map((skill) => skill.name), wanted);
+  }
 });

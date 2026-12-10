@@ -665,7 +665,7 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
         // Older computers ignore it and finish as before; the web then keeps its old rule for their runs.
         ...(acceptance ? { acceptance } : {}),
         // A cloud run: the computer starts it in the agent's own cloud and follows it there (cloud/computer/run.ts).
-        ...(cloudRequest ? { cloud: await cloudClaim(prisma, { ...next, task: { repoId: next.task.repoId } }) } : {}),
+        ...(cloudRequest ? { cloud: await cloudClaim(prisma, { ...next, task: { repoId: next.task.repoId } }, { skills: skillRefs }) } : {}),
       };
     }
     return reply.code(204).send();

@@ -140,15 +140,18 @@ export async function cloudSkills(prisma: PrismaClient, job: { userId: string; t
 
 /**
  * The claim's `cloud`, with the GitHub repository of the task's linked repository when the job names no repository or
- * folder, and the texts of the skills linked to the work.
+ * folder, and (`skills`) the texts of the skills linked to the work: only for a computer that reads them
+ * (`capabilities.skillRefs`), as an older one's `CloudSpec` refuses a field it does not know and would run the task
+ * here instead.
  */
 export async function cloudClaim(
   prisma: PrismaClient,
   job: { userId: string; taskId: string; instructions: string; context: unknown; repoUrl: string | null; folderLabel: string | null; task: { repoId?: string | null } },
+  options: { skills: boolean },
 ): Promise<CloudSpec | null> {
   const request = cloudRequestOf(job.context);
   if (!request) return null;
-  const skills = await cloudSkills(prisma, job).catch(() => []);
+  const skills = options.skills ? await cloudSkills(prisma, job).catch(() => []) : [];
   const withSkills: CloudSpec = skills.length ? { ...request, skills } : request;
   if (job.repoUrl || job.folderLabel || !job.task.repoId) return withSkills;
   const repo = await prisma.repo.findFirst({ where: { id: job.task.repoId, userId: job.userId }, select: { fullName: true, url: true } }).catch(() => null);
