@@ -310,3 +310,42 @@ test("a rule lifted out of a list with its line gets an id like every top-level 
     editor.destroy();
   }
 });
+
+test("a block made anew from another keeps its id: Turn into and back, Ctrl+Alt+0 over a list, Markdown shortcuts", () => {
+  const topIds = (editor: Editor) => editor.getJSON().content!.map((node) => node.attrs?.blockId ?? null);
+  const nestedIds = (editor: Editor) => {
+    const found: string[] = [];
+    editor.state.doc.descendants((node, _pos, parent) => {
+      if (parent !== editor.state.doc && typeof node.attrs.blockId === "string") found.push(node.attrs.blockId);
+      return true;
+    });
+    return found;
+  };
+  const editor = page(p("Line", { blockId: "line" }), p("Other", { blockId: "other" }));
+  try {
+    for (const kind of ["bullet-list", "text", "list", "text", "check-list", "text", "quote", "text", "toggle", "text", "h1", "code", "text"] as const) {
+      // A list's handle is its item's.
+      const at = ["bulletList", "orderedList", "taskList"].includes(editor.state.doc.child(0).type.name) ? 1 : 0;
+      assert.ok(turnBlockInto(editor, at, kind), kind);
+      assert.deepEqual([kind, topIds(editor)], [kind, ["line", "other"]], `${kind}: the block keeps its id`);
+      assert.deepEqual(nestedIds(editor), [], `${kind}: no copy inside`);
+    }
+    // Ctrl+Alt+0 over lines that are a list's already: they leave it, the first line with the list's id.
+    assert.ok(turnBlockInto(editor, 0, "bullet-list"));
+    editor.commands.setTextSelection({ from: 3, to: 7 });
+    assert.ok(editor.commands.setParagraph());
+    assert.deepEqual(topIds(editor), ["line", "other"]);
+    // Markdown shortcuts at the start of a line keep its id; Backspace gives the characters back, with it.
+    for (const shortcut of ["# ", "> ", "- ", "[] "]) {
+      editor.commands.setContent({ type: "doc", content: [p("", { blockId: "line" }), p("Other", { blockId: "other" })] });
+      editor.commands.setTextSelection(1);
+      type(editor, shortcut);
+      assert.deepEqual([shortcut, topIds(editor)], [shortcut, ["line", "other"]]);
+      assert.deepEqual(nestedIds(editor), []);
+      press(editor, "Backspace");
+      assert.deepEqual([shortcut, editor.state.doc.child(0).type.name, editor.state.doc.child(0).attrs.blockId], [shortcut, "paragraph", "line"]);
+    }
+  } finally {
+    editor.destroy();
+  }
+});
