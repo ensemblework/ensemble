@@ -194,3 +194,28 @@ test("a writing space split in the middle stays one space: the second half is an
     editor.destroy();
   }
 });
+
+test("words copied from inside a quote to past it, pasted into an empty quote line, join that quote as before ids", () => {
+  const quote = (id: string, ...content: Json[]): Json => ({ type: "blockquote", attrs: { blockId: id }, content });
+  const editor = make(quote("q1", p("Quoted words here")), p("After the quote", { blockId: "after" }), quote("q2", p("")));
+  try {
+    const doc = editor.state.doc;
+    const from = 2 + "Quoted ".length;
+    const to = doc.child(0).nodeSize + 1 + "After the quote".length;
+    const slice = doc.slice(from, to);
+    assert.equal(slice.openStart, 2, "a quote and its line, open");
+    editor.commands.setTextSelection(doc.child(0).nodeSize + doc.child(1).nodeSize + 2);
+    const pasted = editor.view.someProp("transformPasted", (transform) => transform(slice, editor.view)) ?? slice;
+    editor.view.dispatch(editor.state.tr.replaceSelection(pasted));
+    const content = editor.getJSON().content!;
+    assert.deepEqual(content.map((node) => node.type), ["blockquote", "paragraph", "blockquote", "paragraph"], "no quote inside the quote");
+    assert.equal(content[2]!.attrs!.blockId, "q2", "the quote line's own quote takes the words");
+    assert.deepEqual((content[2]!.content ?? []).map((node) => node.type), ["paragraph"]);
+    const blocks: string[] = [];
+    editor.state.doc.forEach((node) => blocks.push(node.textContent));
+    assert.deepEqual(blocks, ["Quoted words here", "After the quote", "words here", "After the quote"]);
+    assert.equal(new Set(ids(editor)).size, 4, "the pasted line gets an id of its own");
+  } finally {
+    editor.destroy();
+  }
+});

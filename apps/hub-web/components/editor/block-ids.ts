@@ -1,5 +1,5 @@
 import { Extension } from "@tiptap/core";
-import { Fragment, Slice, type Node as PMNode } from "@tiptap/pm/model";
+import { Fragment, Slice, type Node as PMNode, type ResolvedPos } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { BLOCK_ID_ATTR, SPACE_ATTR, blockAttrChanges, isBlockId, spaceHeight, type BlockAttrChange } from "@ensemble/shared-types/page-blocks";
@@ -43,6 +43,43 @@ function sorted(changes: readonly BlockAttrChange[], doc: PMNode): { namings: Bl
 const drops = new WeakMap<EditorView, DragEvent>();
 /** ProseMirror's own test for a drag that copies (`dragCopyModifier`). */
 const copies = (event: DragEvent) => (/Mac|iP(hone|[oa]d)/.test(typeof navigator === "undefined" ? "" : navigator.platform) ? event.altKey : event.ctrlKey);
+
+/**
+ * A pasted slice's open start merges into the blocks around the caret when its markup is theirs (ProseMirror's
+ * `sameMarkup`, which keeps a defining wrapper such as a quote otherwise): words copied from a quote and pasted
+ * into a quote line join that quote. Ids and spaces must not stop it, so an open-start node whose other
+ * attributes match the caret's ancestor of its type takes that ancestor's id and space.
+ */
+function mergeable(slice: Slice, $from: ResolvedPos): Slice {
+  const chain: PMNode[] = [];
+  for (let content = slice.content, depth = 0; depth < slice.openStart && content.firstChild; depth += 1) {
+    chain.push(content.firstChild);
+    content = content.firstChild.content;
+  }
+  const attrsFor = (node: PMNode): Record<string, unknown> | null => {
+    for (let depth = $from.depth; depth > 0; depth -= 1) {
+      const target = $from.node(depth);
+      if (target.type !== node.type) continue;
+      const names = Object.keys(node.attrs);
+      if (names.some((name) => !INK.has(name) && node.attrs[name] !== target.attrs[name])) return null;
+      if (names.every((name) => node.attrs[name] === target.attrs[name])) return null;
+      return { ...node.attrs, ...Object.fromEntries(names.filter((name) => INK.has(name)).map((name) => [name, target.attrs[name]])) };
+    }
+    return null;
+  };
+  const fixed = chain.map(attrsFor);
+  if (!fixed.some(Boolean)) return slice;
+  const rebuild = (content: Fragment, level: number): Fragment => {
+    const first = content.firstChild;
+    if (!first || level >= chain.length) return content;
+    const inner = rebuild(first.content, level + 1);
+    const attrs = fixed[level];
+    const next = attrs ? first.type.create(attrs, inner, first.marks) : inner === first.content ? first : first.copy(inner);
+    return content.replaceChild(0, next);
+  };
+  return new Slice(rebuild(slice.content, 0), slice.openStart, slice.openEnd);
+}
+const INK = new Set<string>([BLOCK_ID_ATTR, SPACE_ATTR]);
 
 /** Changes typed here, as opposed to steps from the server or a document swapped in without saving. */
 function typedHere(tr: Transaction): boolean {
@@ -153,7 +190,7 @@ export const BlockIds = Extension.create({
               if (isBlockId(id)) ids.add(id);
               return true;
             });
-            if (!ids.size) return slice;
+            if (!ids.size) return mergeable(slice, view.state.selection.$from);
             const strip = (fragment: Fragment): Fragment => {
               let changed = false;
               const nodes: PMNode[] = [];
@@ -170,7 +207,7 @@ export const BlockIds = Extension.create({
               return changed ? Fragment.fromArray(nodes) : fragment;
             };
             const content = strip(slice.content);
-            return content === slice.content ? slice : new Slice(content, slice.openStart, slice.openEnd);
+            return mergeable(content === slice.content ? slice : new Slice(content, slice.openStart, slice.openEnd), view.state.selection.$from);
           },
         },
       }),

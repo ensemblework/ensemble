@@ -445,7 +445,9 @@ for (const size of [150, 1000]) {
         return normalizeBlocks(edited, { previous: stored }).doc;
       });
       const took = performance.now() - started;
-      assert.ok(took < 1500, `taken in at once (${Math.round(took)} ms)`);
+      // A bound for a pathological slowdown only (a busy runner takes longer); the micro-benchmark below
+      // compares runs with step by step.
+      assert.ok(took < 5000, `taken in at once (${Math.round(took)} ms)`);
       const steps = server.authority.since(Math.max(before, server.authority.first)).steps as Array<{ stepType: string; from?: number; to?: number }>;
       const widest = Math.max(0, ...steps.map((step) => (step.stepType === "replace" ? (step.to ?? 0) - (step.from ?? 0) : 0)));
       assert.ok(widest < 40, `no step replaces a stretch of the page (widest ${widest})`);
@@ -634,7 +636,9 @@ test("tabs take in the server naming a long page saved before ids in one pass pe
     const took = performance.now() - started;
     assertConverged(server, [a]);
     assertNamed(server);
-    assert.ok(took < 1500, `the tab took ${size} names in ${Math.round(took)} ms`);
+    // A bound for a pathological slowdown only (a busy runner takes longer); "an editor takes in a naming batch
+    // by runs" compares runs with step by step.
+    assert.ok(took < 5000, `the tab took ${size} names in ${Math.round(took)} ms`);
   } finally {
     a.close();
   }
