@@ -491,3 +491,13 @@ test("a reading no model answers gives its hourly allowance back", async () => {
   const read = await get(mira.id, { kind: "whiteboard", id: board.id });
   assert.equal(read.handwriting.read, 24, "the next reading still reads: nothing was charged for the failed ones");
 });
+
+test("more pictures than the worker's queue holds at once are told the server is busy, and the rest are drawn", async () => {
+  const { inkPicture, BUSY, QUEUE_MAX } = await import("./raster.js");
+  const asks = Array.from({ length: QUEUE_MAX + 6 }, (_, i) => inkPicture([zigzag(`q${i}`, 0, 0, 12)]));
+  const answers = await Promise.all(asks);
+  const busy = answers.filter((answer) => answer && "skipped" in answer && answer.skipped === BUSY).length;
+  const drawn = answers.filter((answer) => answer && "png" in answer).length;
+  assert.ok(busy >= 1 && busy <= 6, `the overflow is told to ask again (${busy})`);
+  assert.equal(busy + drawn, asks.length, "every other picture is drawn");
+});
