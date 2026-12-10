@@ -254,6 +254,7 @@ test("each target takes only its own anchor kinds, and a full page refuses only 
 
   // A whiteboard has its own limit until W6 measures one: past the ink limit it still takes new elements.
   const board = await createWhiteboard(h.prisma, { space: mira.id, account: mira.id, title: "Wall" });
+  await takePlace(mira, board.document.id);
   const boardDoc = await ink(mira, "whiteboard", board.document.id);
   const boardUrl = `/api/drawings/whiteboard/${board.document.id}/pages/${boardDoc.pages[0]!.id}`;
   await h.prisma.drawingPage.update({ where: { id: boardDoc.pages[0]!.id }, data: { elementCount: INK_PAGE_LIMIT } });

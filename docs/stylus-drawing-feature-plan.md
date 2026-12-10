@@ -678,6 +678,17 @@ Each change publishes a `whiteboard` event (`{ id }`) on `/api/events`; open lis
 - **On screen.** Others' cursors go to Excalidraw with `updateScene({ collaborators })`, with each person's name and colour (distinct on a board, from `colorFor`). Their strokes in progress are drawn over the canvas, inside its scroll and zoom, with Excalidraw's own freehand outline (`getFreeDrawSvgPath`), turned like the canvas in the dark theme; they are never added to the scene, and each leaves when its element arrives through `onRemote`, after 3 s without a frame, or 6 s after its pen lifted. `isCollaborating` is on while the event stream is connected. The bar lists who is on the board, drawing first and watching faded, with how many places are taken; Excalidraw's own avatar row is hidden (by its class name, `.UserList__wrapper`), since the board shares no viewport to follow. A person without a place opens the board read-only with the notice "5 people are drawing on this whiteboard: …. You can watch, and you can draw once one of them leaves.", and the canvas waits for the first watch answer, so nobody starts a stroke that cannot be saved. The list's cards show who is on each board; a change of who is on a board also sends the `whiteboard` event, so open lists read again.
 
 
+**Whiteboard stroke budget** (`apps/hub-web/e2e/whiteboard-budget.mjs`). Boards of handwriting-like freehand strokes (70 to 110 points each, with pen pressure) are written through the element write, then opened in the editor on a production build, in headless Chromium at 1440 × 900 on the build computer. For each size: the page read (size and time), the time from navigation until the board shows saved and has painted (the Hub shell included), frame times while panning and zooming (60 wheel scrolls, then 20 zoom steps), and frame times while a stroke is drawn on top, which is then checked as saved:
+
+| Strokes | Page read | Read time | Open to interactive | Pan and zoom frames: median / 95th percentile, over 34 ms | Drawing frames: median / 95th percentile, over 34 ms |
+| --- | --- | --- | --- | --- | --- |
+| 500 | 1.1 MB | 208 ms | 2.5 s | 17 ms / 17 ms, 0% | 17 ms / 17 ms, 1% |
+| 1,000 | 2.2 MB | 330 ms | 2.8 s | 17 ms / 17 ms, 0% | 17 ms / 17 ms, 1% |
+| 2,000 | 4.3 MB | 687 ms | 3.7 s | 17 ms / 33 ms, 1% | 17 ms / 17 ms, 2% |
+| 4,000 | 8.7 MB | 1.5 s | 6.0 s | 17 ms / 83 ms, 19% | 17 ms / 17 ms, 2% |
+
+Drawing stays at 60 frames a second at every size (Excalidraw draws the stroke in progress on its own layer). Panning and zooming stay smooth to 2,000 strokes; at 4,000 one frame in five is slow and the board takes 6 seconds to open, with 8.7 MB to read. So `WHITEBOARD_PAGE_LIMIT` should be 4,000 (the same as `INK_PAGE_LIMIT`), not 10,000: a board of 10,000 strokes would be over 20 MB to read, well past where panning stays smooth in desktop Chromium, and an iPad is slower. Shapes and text weigh far less than handwriting, so the count only binds on boards drawn mostly by hand. An earlier run on the same computer under heavier load gave the same picture (4,000 strokes: 95th percentile 117 ms, 20% slow frames, 7.1 s to open). The owner's iPad run confirms or moves the number.
+
 ## Security
 
 Boards are shared, and later agents write elements, so the server treats every element as untrusted input. The rules live in `validateElement` in `@ensemble/drawing`, used by the element write, by agent insertion, and by the client before it applies remote elements.
