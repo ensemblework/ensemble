@@ -48,7 +48,9 @@ function firstInView(editor: Editor, scroller: HTMLElement | null): number | nul
   return hit ? hit.pos : null;
 }
 
-const carets = new PluginKey<DecorationSet>("remote-carets");
+/** Others' carets and selections, as decorations: a host that lays text out around them reads where they are. */
+export const remoteCaretsKey = new PluginKey<DecorationSet>("remote-carets");
+const carets = remoteCaretsKey;
 
 function caretElement(entry: PresenceEntry): HTMLElement {
   const caret = document.createElement("span");

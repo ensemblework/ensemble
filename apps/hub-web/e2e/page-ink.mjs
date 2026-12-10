@@ -365,6 +365,14 @@ try {
     const box = await wordBox(view.page, word);
     await pen(view.cdp, ellipse(box.x + box.w / 2, box.y + box.h / 2, box.w / 2 + 10, box.h / 2 + 6));
     await until(async () => (await marksOn(kind, id)).length > had, `${name}: the mark is saved`);
+    if (name === "project") {
+      // The project page's own save label ("Saving…", "Saved", "Not saved" with Retry) stays clear of the row.
+      await view.page.mouse.click(box.x + box.w + 120, box.y + box.h / 2);
+      await view.page.keyboard.press("End");
+      await view.page.keyboard.type(" Soon.");
+      await view.page.locator(".project-save").getByText(/Saving|Saved/).waitFor();
+      assert.ok(await saveInView(view.page), "project: the tool row leaves the save label in view");
+    }
     await view.page.screenshot({ path: join(SHOTS, `light-desktop-${name}.png`) });
     assert.deepEqual(view.errors, [], view.errors.join("\n"));
     await view.context.close();

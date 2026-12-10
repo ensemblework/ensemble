@@ -130,7 +130,8 @@ export function ProjectBody({ project, editable }: { project: ProjectDetail; edi
   const label = status === "saving" ? "Saving…" : status === "unsaved" ? "Unsaved" : status === "saved" ? "Saved" : status === "failed" ? "Not saved" : "";
   return (
     <section className="project-body relative" aria-label="Project page" onBlur={() => { void flushRef.current(); }}>
-      {label ? <span className={`project-save ${status === "failed" ? "text-danger" : "text-faint"}`} role="status">{label}{status === "failed" ? <button type="button" className="ml-2 underline" onClick={() => void flushRef.current()}>Retry</button> : null}</span> : null}
+      {/* Always there (empty while there is nothing to say): the page's ink tool row keeps clear of it (`data-page-save`). */}
+      <span className={`project-save ${status === "failed" ? "text-danger" : "text-faint"}`} role="status" data-page-save="">{label}{status === "failed" ? <button type="button" className="ml-2 underline" onClick={() => void flushRef.current()}>Retry</button> : null}</span>
       {Editor ? (
         <Editor
           initial={initial}

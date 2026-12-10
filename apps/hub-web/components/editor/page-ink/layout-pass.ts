@@ -52,6 +52,11 @@ export class LayoutPasses<P> {
     noteTransaction(this.dirty, transaction);
   }
 
+  /** Ranges of the document laid out anew without an edit (others' carets, which can move where a line wraps). */
+  touch(ranges: ReadonlyArray<[number, number]>): void {
+    this.dirty.ranges.push(...ranges);
+  }
+
   /** The page's size changed: every mark is looked for again. */
   noteResize(): void {
     this.dirty.full = true;
