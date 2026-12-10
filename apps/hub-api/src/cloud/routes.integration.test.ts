@@ -271,7 +271,7 @@ test("a tier set to its agent's cloud sends Auto's tasks there when the computer
     assert.match(request.thread ?? "", /You: Find the login bug\nAgent: It is the redirect in auth\.ts\./);
 
     const device = { authorization: `Bearer ${studio.token}` };
-    let spec: { id: string; cloud?: { thread?: string }; chat?: boolean; codeFolder?: string } | null = null;
+    let spec: { id: string; cloud?: { thread?: string }; chat?: boolean; codeFolder?: string; packet?: unknown } | null = null;
     for (let tries = 0; tries < 8 && spec?.id !== cloudTurn.id; tries += 1) {
       const claimed = await app.inject({ method: "POST", url: "/api/devices/self/claim", headers: device });
       if (claimed.statusCode !== 200) break;
@@ -281,6 +281,7 @@ test("a tier set to its agent's cloud sends Auto's tasks there when the computer
     assert.equal(spec?.chat, true);
     assert.equal(spec?.codeFolder, "~/app", "the computer reads the folder's GitHub remote");
     assert.match(spec?.cloud?.thread ?? "", /Find the login bug/);
+    assert.equal(spec?.packet, undefined, "no Agents-tab packet: the agent starts in its cloud from the task alone");
 
     const steer = await app.inject({ method: "POST", url: `/api/agent/threads/${thread.id}/steer`, headers, payload: { jobId: cloudTurn.id, turn } });
     assert.equal(steer.statusCode, 409, steer.body);
