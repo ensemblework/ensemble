@@ -89,7 +89,7 @@ export interface JobContext {
   /** The Ensemble workspace folder on this computer (`workspaceRoot()`). */
   workspace?: string;
   /** The run works in its Ensemble project's folder (agent-projects.ts); `changed`: the project's brief changed since the folder's last run. */
-  project?: { name: string; changed: boolean };
+  project?: { id: string; name: string; changed: boolean };
   /**
    * What Ensemble's run MCP server is called in this run (subscriptions/agent-mcp.ts): `ensemble`, unless the person's
    * agent has a server of that name the two cannot share. Chosen before the prompt, whose rules then say it.
