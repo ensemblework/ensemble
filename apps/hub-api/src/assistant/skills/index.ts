@@ -72,15 +72,19 @@ function playbookOf(guide: GuideRouting, text: string, file: string): Playbook {
 
 let cached: Playbook[] | null = null;
 
+/** A renamed guide keeps its place in ties (routePlaybooks breaks them by this order): research was web-research. */
+const TIE_PLACE: Readonly<Record<string, string>> = { "references/research.md": "references/web-research.md" };
+
 function load(): Playbook[] {
-  // In file name order.
+  // In file name order, a renamed guide where its old name was.
+  const place = (path: string) => TIE_PLACE[path] ?? path;
   cached ??= [...SKILLS.ensemble.references]
-    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    .sort((a, b) => (place(a.path) < place(b.path) ? -1 : place(a.path) > place(b.path) ? 1 : 0))
     .flatMap((ref) => ("guide" in ref && ref.guide ? [playbookOf(ref.guide, ref.text, ref.path)] : []));
   return cached;
 }
 
-/** Every playbook, in name order. */
+/** Every playbook, in file name order (`TIE_PLACE` above). */
 export function allPlaybooks(): Playbook[] {
   return load();
 }
@@ -157,16 +161,20 @@ function wordScore(playbook: Playbook, message: string): number {
   return 2 + Math.min(1, chars / 40);
 }
 
+/** Words that, in a Node turn, ask the node to note something itself, not to keep a personal skill. */
+const NODE_REMEMBER = /\bremember (that|how|my)\b/gi;
+
 /**
  * The playbooks a turn starts with: those the person's mentions or the words of the message point
  * at (a longer, more specific phrase wins: "meeting notes" over "meeting"), strongest first, at most
  * two; the open page only breaks ties, and never loads one on its own (on a custom board, task work also gets
  * the boards playbook). A message that names one of the person's connected apps, or
  * asks about meetings while a meeting-notes app is connected, also gets the apps playbook, on
- * top of those two: without it that app's tools are not shown.
+ * top of those two: without it that app's tools are not shown. In an Ensemble Node turn (`nodeTurn`), "remember that…"
+ * does not route personal-skills: the node keeps that in its own notes (its memory-notes skill and node_remember).
  */
 export function routePlaybooks(
-  turn: { message: string; path?: string; mentions?: ReadonlyArray<{ kind: string }>; apps?: readonly ConnectedAppNames[]; customBoard?: boolean },
+  turn: { message: string; path?: string; mentions?: ReadonlyArray<{ kind: string }>; apps?: readonly ConnectedAppNames[]; customBoard?: boolean; nodeTurn?: boolean },
   playbooks: readonly Playbook[],
 ): Playbook[] {
   const kinds = new Set((turn.mentions ?? []).map((mention) => mention.kind));
@@ -175,7 +183,7 @@ export function routePlaybooks(
       let score = 0;
       if (turn.path && playbook.paths.some((path) => turn.path === path || turn.path!.startsWith(`${path}/`) || turn.path!.startsWith(`${path}?`))) score += 1;
       if (playbook.mentions.some((kind) => kinds.has(kind))) score += 2;
-      const intent = wordScore(playbook, turn.message);
+      const intent = wordScore(playbook, turn.nodeTurn && playbook.name === "personal-skills" ? turn.message.replace(NODE_REMEMBER, " ") : turn.message);
       score += intent;
       return { playbook, score, order, intent };
     })

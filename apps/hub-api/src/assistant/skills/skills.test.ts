@@ -79,7 +79,7 @@ test("hub_how_to offers only the guides a space can use: its modules, and the to
   assert.ok(offered(getTool("hub_how_to", modules)!, "web-files"));
 });
 
-const routed = (message: string, extra: { path?: string; mentions?: Array<{ kind: string }> } = {}, modules?: string | null) =>
+const routed = (message: string, extra: { path?: string; mentions?: Array<{ kind: string }>; nodeTurn?: boolean } = {}, modules?: string | null) =>
   routePlaybooks({ message, ...extra }, playbooksFor(modules)).map((playbook) => playbook.name);
 
 test("routing picks the playbook for the owner's example requests", () => {
@@ -184,6 +184,50 @@ test("a message naming a connected app, or a meeting while a meeting app is conn
   assert.equal(route("Summarise yesterday's meeting notes", [app("vercel")]).includes("apps"), false);
   for (const message of ["what's connected?", "Which apps are connected here?", "Is Asana connected?", "list my connections"]) assert.ok(routed(message).includes("apps"), message);
   assert.ok(findPlaybook("apps")!.tools.includes("hub_list_connections") && findPlaybook("settings")!.tools.includes("hub_list_connections"));
+});
+
+test("\"remember that…\" keeps a personal skill in Hub chat; in a Node turn it is the node's own note", () => {
+  for (const message of ["Remember that I prefer bullet summaries", "remember how I like release notes written"]) {
+    assert.ok(routed(message).includes("personal-skills"), `${message} → ${routed(message).join(", ")}`);
+    assert.ok(!routed(message, { nodeTurn: true }).includes("personal-skills"), `a Node turn: ${message} → ${routed(message, { nodeTurn: true }).join(", ")}`);
+  }
+  assert.ok(routed("Show me my skills and what each one is for", { nodeTurn: true }).includes("personal-skills"), "other skill words still route it there");
+});
+
+test("a tie keeps the order the guides had before research was renamed", () => {
+  assert.deepEqual(routed("news todo"), ["tasks", "research"]);
+  assert.deepEqual(routed("online config"), ["settings", "research"]);
+});
+
+test("a guide includes a Node skill only when every tool it names is the assistant's", () => {
+  const toolish = /\b(?:hub|node|browser|computer|desktop|capture|web|apps)_[a-z_]+\b/g;
+  for (const playbook of allPlaybooks().filter((row) => row.include.length))
+    for (const tool of playbook.body.match(toolish) ?? []) assert.ok(KNOWN.has(tool), `${playbook.name} names ${tool}, which the assistant does not have`);
+  const files = findPlaybook("web-files")!;
+  assert.deepEqual(files.include, [], "web-files is the assistant's own guide");
+  assert.match(files.body, /hub_list_files with the title first; never save a file twice/);
+  assert.match(files.body, /A web page instead of a file is refused/);
+  assert.doesNotMatch(files.body, /browser_fetch|node_share_file|your owner/);
+});
+
+test("the map points an agent at a guide with text of its own, or at the skill itself, and keeps the write rules", () => {
+  const map = appMap();
+  assert.match(map, /change only what the person asked for/);
+  const lines = map.slice(map.indexOf("## Guides")).split("\n").filter((line) => line.startsWith("- "));
+  assert.ok(lines.length >= 20);
+  for (const line of lines) {
+    const pointer = /\(agents: the `([a-z-]+)` skill\)/.exec(line)?.[1];
+    if (pointer) {
+      assert.ok((SKILLS[pointer as keyof typeof SKILLS]?.audience as readonly string[] | undefined)?.includes("agent"), `${pointer} is a skill agents read`);
+      continue;
+    }
+    for (const name of line.slice(2, line.indexOf(":")).split(",").map((part) => part.trim())) {
+      const ref = SKILLS.ensemble.references.find((row) => row.path === `references/${name}.md`);
+      assert.ok(ref && "guide" in ref && ref.guide, `${name} is a guide`);
+      const own = ref.text.slice(ref.guide.bodyFrom).trim();
+      assert.ok(own.length > 80 && !/^This assistant/.test(own), `${name}: an agent reading references/${name}.md gets text of its own`);
+    }
+  }
 });
 
 test("module playbooks follow the person's modules", () => {
@@ -345,8 +389,8 @@ test("a Node turn keeps a guide's routing and tools, but not the text of a guide
   assert.match(node!.message, /<guide name="Calendar/, "the other routed guide stays");
   assert.equal((node!.message.match(/<guide name=/g) ?? []).length, 1, "no other guide takes the left-out one's place");
   for (const name of ["hub_check_links", "hub_stock_quote", "hub_deep_research"]) assert.ok(node!.tools.includes(name) && assistant!.tools.includes(name), `${name} is offered in both`);
-  assert.deepEqual(shownPlaybooks([findPlaybook("web-files")!, findPlaybook("papers")!], true).map((playbook) => playbook.name), ["papers"]);
-  assert.deepEqual(shownPlaybooks([findPlaybook("web-files")!, findPlaybook("papers")!], false).map((playbook) => playbook.name), ["web-files", "papers"]);
+  assert.deepEqual(shownPlaybooks([findPlaybook("research")!, findPlaybook("web-files")!], true).map((playbook) => playbook.name), ["web-files"], "web-files is the assistant's own");
+  assert.deepEqual(shownPlaybooks([findPlaybook("research")!, findPlaybook("web-files")!], false).map((playbook) => playbook.name), ["research", "web-files"]);
 });
 
 test("Ensemble Code keeps local tools while staying within the provider's schema limit", async () => {

@@ -268,7 +268,10 @@ export function readSkills(dir = SKILLS_DIR) {
         const [included, reference] = name.split("/");
         const found = byName.get(included);
         if (!found) throw new Error(`skills/${skill.name}/${ref.path}: include names ${name}, which is not one of these skills.`);
-        if (reference && !found.references.some((row) => row.path === `references/${reference}.md`)) throw new Error(`skills/${skill.name}/${ref.path}: include names ${name}, which is not one of ${included}'s references.`);
+        const target = reference ? found.references.find((row) => row.path === `references/${reference}.md`) : undefined;
+        if (reference && !target) throw new Error(`skills/${skill.name}/${ref.path}: include names ${name}, which is not one of ${included}'s references.`);
+        // A guide's text keeps its front matter: include the skill it covers, or a plain reference.
+        if (target?.guide) throw new Error(`skills/${skill.name}/${ref.path}: include names ${name}, which is a guide; include a skill or a plain reference.`);
       }
     }
   }

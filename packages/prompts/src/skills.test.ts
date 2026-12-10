@@ -41,7 +41,7 @@ test("every skill says who reads it: Ensemble Node's 22, the agents' and the ass
     ],
   );
   // Node's own skills the assistant's guides include (their text unchanged).
-  assert.deepEqual(forNodes.filter((skill) => (skill.audience as readonly string[]).includes("assistant")).map((skill) => skill.name), ["research", "web-files"]);
+  assert.deepEqual(forNodes.filter((skill) => (skill.audience as readonly string[]).includes("assistant")).map((skill) => skill.name), ["research"]);
 });
 
 test("a node's skills: the process skills are p0, and each description says when to use it in under 500 characters", () => {
@@ -162,6 +162,11 @@ test("a guide includes only a skill of the registry, and ships byte for byte", (
   assert.match(execFileSync(process.execPath, ["--input-type=module", "-e", read], { encoding: "utf8" }), /include names missing, which is not one of these skills/);
   writeFileSync(join(dir, "ensemble", "references", "pages.md"), guide.replace("include: missing", "include: ensemble/nothing"));
   assert.match(execFileSync(process.execPath, ["--input-type=module", "-e", read], { encoding: "utf8" }), /include names ensemble\/nothing, which is not one of ensemble's references/);
+  // A guide's text keeps its front matter: another guide is never included, a skill or a plain reference is.
+  writeFileSync(join(dir, "ensemble", "references", "tasks.md"), "---\nname: tasks\ntitle: Tasks\nwhen: todos\n---\n\nSteps.\n");
+  writeFileSync(join(dir, "ensemble", "references", "pages.md"), guide.replace("include: missing", "include: ensemble/tasks"));
+  assert.match(execFileSync(process.execPath, ["--input-type=module", "-e", read], { encoding: "utf8" }), /include names ensemble\/tasks, which is a guide/);
+  rmSync(join(dir, "ensemble", "references", "tasks.md"));
   writeFileSync(join(dir, "ensemble", "references", "pages.md"), guide.replace("include: missing", "include: ensemble"));
   const out = join(scratch, "guides-share");
   const write = `import { readSkills, writeSharedSkills } from ${JSON.stringify(SCRIPT)}; writeSharedSkills(${JSON.stringify(out)}, { release: "1.2.3", skills: readSkills(${JSON.stringify(dir)}) });`;

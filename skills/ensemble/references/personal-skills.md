@@ -4,7 +4,7 @@ title: Personal skills and standing preferences
 when: keep how the person likes work done as a personal skill; create, edit, enable, disable, restore or delete one
 tools: hub_list_skills, hub_read_skill, hub_manage_skill
 module: skills
-match: \b(skills?|standing instructions?|my (writing|preferred) style)\b
+match: \b(skills?|standing instructions?|remember (that|how|my)|my (writing|preferred) style)\b
 paths: /skills
 mentions: skill
 ---

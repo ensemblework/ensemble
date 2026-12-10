@@ -7,7 +7,7 @@ What an agent is given when a turn asks for a diagram is the `diagrams` skill, E
 
 This page says how they reach agents and does not repeat them. The language itself is [21](21_BLOCK_DIAGRAMS_DSL.md) and its [cheat sheet](21_BLOCK_DIAGRAMS_CHEATSHEET.md).
 
-- **The Hub assistant**: the `diagrams` playbook (`skills/ensemble/references/diagrams.md`, [11 §10.1](11_HOW_THE_ASSISTANT_WORKS.md#101-adding-a-playbook)) is the skill's `SKILL.md`, loaded when the message is about a diagram, a diagram is mentioned or open, or the model asks for it with `hub_how_to diagrams`; it is not in unrelated turns. The reference is the `diagram-language` playbook, which is never routed: the model loads it with `hub_how_to diagram-language`. Both need the diagrams module.
+- **The Hub assistant**: the `diagrams` playbook (`skills/ensemble/references/diagrams.md`, [11 §10.1](11_HOW_THE_ASSISTANT_WORKS.md#101-adding-a-playbook)) is the skill's `SKILL.md`, loaded when the message is about a diagram or mentions one, or the model asks for it (an open diagram page only breaks a tie) with `hub_how_to diagrams`; it is not in unrelated turns. The reference is the `diagram-language` playbook, which is never routed: the model loads it with `hub_how_to diagram-language`. Both need the diagrams module.
 - **Ensemble Node** gets the same playbook in a turn its owner started, routed by the owner's words.
 - **Agents through MCP** run the same tools with `ensemble_act`, and `hub_how_to` gives them the same text.
 - **Where the text is read**: the API from `@ensemble/prompts` (`SKILLS`); each CLI release and sidecar ships the skill as files in `share/skills/diagrams/`.

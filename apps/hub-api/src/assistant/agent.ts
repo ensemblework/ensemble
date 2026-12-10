@@ -593,7 +593,7 @@ async function drive(
   const routeWords = args.routeBy ?? args.message;
   const active = new Map<string, Playbook>(
     routePlaybooks(
-      { message: routeWords, path: openPage?.path ?? args.page?.path, mentions: args.mentions, apps: connections.connected, customBoard: args.page?.surface?.filters?.customBoard === true },
+      { message: routeWords, path: openPage?.path ?? args.page?.path, mentions: args.mentions, apps: connections.connected, customBoard: args.page?.surface?.filters?.customBoard === true, nodeTurn: args.nodeInstructions !== undefined },
       playbooks,
     ).map((playbook) => [playbook.name, playbook]),
   );
@@ -666,7 +666,8 @@ async function drive(
   const context = turnContext(openPage, {
     today: clock.date,
     weekday: clock.weekday,
-    timezone: settings.timezone,
+    // The zone today's date is in (the request's browser zone, else the saved one), so the date and its label agree.
+    timezone: zone,
     mentions: args.mentions?.length ? args.mentions.map((mention) => (mention.kind === "date" ? `${mention.label} (${mention.id})` : refLink(mention))).join("; ") : undefined,
     reference: args.referenceContext,
     // A node turn has Node's own skills: a guide that includes one brings its tools, not that text twice.

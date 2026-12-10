@@ -22,7 +22,7 @@ import { trustForIngested } from "../../bridge/text.js";
 import { askComputerWeb, COMPUTER_FOUND, computerNothing, computerSearchInput, computerSearchResults, LOCAL_ONLY_NOTHING, webLocalOnly } from "./computer-web.js";
 import { refuseLibrarySkill } from "../../lib/skill-kinds.js";
 
-/** Searches one Hub chat turn may make for a quick question; then the model reads what it found or answers (web-research playbook). */
+/** Searches one Hub chat turn may make for a quick question; then the model reads what it found or answers (research playbook). */
 export const WEB_SEARCHES_PER_TURN = 3;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** A YYYY-MM-DD that names a day of the calendar (not 2026-13-45 or 2026-02-30). */
