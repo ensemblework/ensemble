@@ -67,8 +67,8 @@ export function PageInkLayer({ page, kind, editable, slots, editor, onMention, n
 }
 
 function PageInkBody({ kind, frameId, id, editable, slots, editor, onMention, navigate }: { kind: DrawingRouteKind; frameId: string; id: string; editable: boolean; slots: PageInkSlots; editor: Editor } & TapRoutes) {
-  const ink = useInk();
-  const { replace, reset, drop, releaseLost, deleteElements } = ink;
+  // The actions are stable; `useInk()` itself is a new object on every change of the tool state.
+  const { replace, reset, drop, releaseLost, deleteElements, relayout, undo, redo } = useInk();
   const lastInput = useRef<"pen" | "pointer" | undefined>(undefined);
   const { sync, snapshot } = useDrawingSync(kind, id, {
     onRemote: (elements) => replace(frameId, elements as InkElement[]),
@@ -110,13 +110,13 @@ function PageInkBody({ kind, frameId, id, editable, slots, editor, onMention, na
 
   // ⌘Z after a pen stroke is ink's (see `ink-undo.ts`); the page's own typing gives the key back to the editor.
   useEffect(() => {
-    setInkUndo(editor, (redo) => {
-      if (redo) ink.redo();
-      else ink.undo();
+    setInkUndo(editor, (again) => {
+      if (again) redo();
+      else undo();
       return true;
     });
     return () => setInkUndo(editor, null);
-  }, [editor, ink]);
+  }, [editor, undo, redo]);
 
   // Ink in the page's side margin, and a loop around the first line's words: the surface reaches into the
   // host's padding ([data-ink-area]) and above the first line by as much margin as padding, so nothing moves
@@ -137,7 +137,7 @@ function PageInkBody({ kind, frameId, id, editable, slots, editor, onMention, na
       // The tool row's dock spans the padding too (globals.css `.page-ink-dock`): a phone's row needs the full width.
       area?.style.setProperty("--page-ink-gutter", `${reach}px`);
       // The margin's width changed: margin ink is placed and clamped again.
-      ink.relayout(frameId);
+      relayout(frameId);
     };
     measure();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
@@ -147,7 +147,7 @@ function PageInkBody({ kind, frameId, id, editable, slots, editor, onMention, na
       for (const name of ["margin-inline", "padding-inline", "margin-top", "padding-top"]) wrapper.style.removeProperty(name);
       area?.style.removeProperty("--page-ink-gutter");
     };
-  }, [slots.wrapper, slots.status, ink, frameId]);
+  }, [slots.wrapper, slots.status, relayout, frameId]);
 
   // Show anchors each freed stroke to the block nearest where it last was, at today's column width, so it
   // scales and stays in the margin's bounds as other block ink does (`place` comes from the frame).
