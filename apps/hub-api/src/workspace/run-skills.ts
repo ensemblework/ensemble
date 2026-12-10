@@ -169,9 +169,9 @@ export type HereOptions = {
 /** The sync, waited for at most `ms`: false when it cannot run, true once it ran or the wait is over (the copy is read again). */
 async function syncFor(sync: () => Promise<boolean>, ms: number): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
+  // Not unref'd: the turn is waiting on it, and it is cleared as soon as the sync ends.
   const waited = new Promise<boolean>((resolve) => {
     timer = setTimeout(() => resolve(true), ms);
-    timer.unref?.();
   });
   try {
     return await Promise.race([sync().catch(() => false), waited]);
