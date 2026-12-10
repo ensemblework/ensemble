@@ -50,7 +50,9 @@ import { gitHardening, GuardError, outsideRefusal, resolveWorkFolder, sandboxAva
 import { capabilities, prepareNetwork } from "./sandbox/spawn.js";
 import { runClaudeCode } from "./engines/claude-code.js";
 import { EngineTrace, outputPreview, preview, TRACE_PREVIEW } from "./engines/trace.js";
-import { runCodex } from "./engines/codex.js";
+import { codexBinary, runCodex } from "./engines/codex.js";
+import { codexMcpServers, codexRunServerName, cursorMcpServerNames, RUN_SERVER, runServerName } from "../subscriptions/agent-mcp.js";
+import { withoutHostSession } from "../subscriptions/host-session.js";
 import { ACP_AGENTS, runAcp } from "./engines/acp.js";
 import { runCursor } from "./engines/cursor.js";
 import { runCopilot } from "./engines/copilot.js";
@@ -332,6 +334,8 @@ function baseEngineRules(ctx: JobContext): string[] {
         : "Some commands and edits wait for the person's approval. Ask real decisions with ask_person from the ensemble MCP server: 2–5 options and the one you recommend.";
   return [
     `- You're in ${ctx.root}. ${outsideRule(ctx)} Keys, sign-ins, system folders and Ensemble's own code are off limits.`,
+    // A server of the person's has Ensemble's usual name: Ensemble's tools are on this one (and in rulesHash, so a change is said).
+    ...(ctx.runServer && ctx.runServer !== RUN_SERVER ? [`- Ensemble's MCP server is called ${ctx.runServer} in this run (a server of the person's own is called ensemble): its tools may show as mcp__${ctx.runServer}__<tool>.`] : []),
     ...(ctx.project
       ? [
           `- This is the folder of the Ensemble project “${ctx.project.name}”: its other tasks are worked on here too. AGENTS.md has the project's brief${ctx.project.changed ? " (it changed since the last task here: read it again)" : ""}. Keep files only this task needs in a folder named for the task, and leave other tasks' files as they are unless this task is about them.`,
@@ -345,6 +349,20 @@ function baseEngineRules(ctx: JobContext): string[] {
       : []),
     `- ${ask}`,
   ];
+}
+
+/**
+ * What Ensemble's run MCP server is called in this run (subscriptions/agent-mcp.ts): on Codex another name only when the
+ * person's own `ensemble` is a `url` entry Codex cannot merge Ensemble's command into; on Cursor's agent whenever theirs
+ * has the name, as it would load both under it. Read from the folder the run works in.
+ */
+async function runServerOf(ctx: JobContext): Promise<string> {
+  if (ctx.job.provider === "codex") {
+    const bin = await codexBinary();
+    return bin ? codexRunServerName(await codexMcpServers(bin, ctx.root, withoutHostSession(process.env))) : RUN_SERVER;
+  }
+  if (ctx.job.provider === "cursor-agent") return runServerName(await cursorMcpServerNames(ctx.root));
+  return RUN_SERVER;
 }
 
 /** A fingerprint of the rules a chat message was given, so the next message repeats them only when they changed. */
@@ -1020,6 +1038,8 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
       const folder = await prepareFolder(app, ctx, settings);
       ctx.root = folder.root;
       git = folder.git;
+      // Before the prompt, whose rules say it when it is not `ensemble`; the engine gives its server that name.
+      ctx.runServer = await runServerOf(ctx).catch(() => RUN_SERVER);
       // A run that ends in a pull request: its branch is made from the base as GitHub has it now.
       if (pullPlan && !git) throw new GuardError("A pull request needs a git repository.");
       if (pullPlan) pulled = await preparePullRequest(ctx, pullPlan);

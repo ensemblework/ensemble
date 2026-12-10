@@ -36,7 +36,7 @@ import { codexProject, codexProjectThreads, fileCodexAppProject, nameCodexThread
 import { agentProjectOf } from "../agent-projects.js";
 import { codexProviderKey, codexProviderKeyEnv } from "../../subscriptions/detect.js";
 import { withoutHostSession } from "../../subscriptions/host-session.js";
-import { codexMcpServers, runServerName, withRunServerName } from "../../subscriptions/agent-mcp.js";
+import { RUN_SERVER } from "../../subscriptions/agent-mcp.js";
 
 /** Keys in Ensemble's own environment that must not stand in for the person's Codex sign-in. */
 const KEY_VARIABLES = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"];
@@ -199,9 +199,9 @@ export async function runCodex(
   for (const key of KEY_VARIABLES) if (key !== codexProviderKey()) delete env[key];
   delete env.ENSEMBLE_DESKTOP_TOKEN;
   delete env.ENSEMBLE_INTERNAL_TOKEN;
-  // Ensemble's server keeps its name unless one of the person's Codex servers has it (`ensemble mcp setup` names theirs
-  // so): Codex would merge the two into one entry it refuses (subscriptions/agent-mcp.ts runServerName).
-  const ours = runServerName((await codexMcpServers(codex, ctx.root, env)).names ?? []);
+  // Ensemble's server as the run named it before its prompt (agent.ts runServerOf): another name only when the person's
+  // own `ensemble` is a url entry, which Codex refuses to merge Ensemble's command into.
+  const ours = ctx.runServer ?? RUN_SERVER;
   const child: ChildProcessWithoutNullStreams = spawn(codex, ["app-server"], { cwd: ctx.root, env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
   engineStarted(ctx, child);
   // Codex may exit first; a late write is dropped, never thrown.
@@ -433,7 +433,7 @@ export async function runCodex(
     await ctx.progress(`Codex started${result.model ? ` (${result.model})` : ""}`);
     const turn = (await server.request("turn/start", {
       threadId,
-      input: [{ type: "text", text: withRunServerName(options.prompt, ours), text_elements: [] }],
+      input: [{ type: "text", text: options.prompt, text_elements: [] }],
       sandboxPolicy: ctx.sandboxed
         ? { type: "workspaceWrite", writableRoots: writable, networkAccess: ctx.network, excludeTmpdirEnvVar: false, excludeSlashTmp: false }
         : { type: "dangerFullAccess" },

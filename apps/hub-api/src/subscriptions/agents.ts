@@ -45,7 +45,7 @@ import { announce, answerOwnWeb, type Announced } from "./own-web.js";
 import { RpcConnection } from "../workspace/engines/rpc.js";
 import { hookScriptPath, localApiUrl } from "../workspace/engines/registry.js";
 import { openBridge, type OwnAnswer, type OwnAsk, type OwnJudge, type OwnToolEvent, type ToolAnswer, type ToolSpec } from "./bridge.js";
-import { codexMcpServers, copilotMcpServers, cursorMcpServerNames, cursorWithoutOwnMcp, othersHome, RUN_SERVER, runServerName, withRunServerName, type AgentMcpServer } from "./agent-mcp.js";
+import { codexMcpServers, codexRunServerName, copilotMcpServers, cursorMcpServerNames, cursorWithoutOwnMcp, othersHome, RUN_SERVER, runServerName, withRunServerName, type AgentMcpServer } from "./agent-mcp.js";
 import { agentBinary, agentEnv, codexEnv, refreshAgent } from "./detect.js";
 import { copilotEnv, copilotHasSession } from "./copilot.js";
 import { acpReply } from "./acp-output.js";
@@ -729,7 +729,7 @@ const runCursor: Driver = async ({ spec, io, bin, folder, mcp, files, session, j
   const tools = new OwnToolLog("cursor-agent", io.onOwnTool, verdicts);
   // Its own web search and page reading, when the turn turns them on, each call checked (own-web.ts); every other tool of its own is refused.
   const announced: Announced = new Map();
-  rpc.onRequest = async (method, params) => (judge ? answerAcpOwnTools(judge, method, params) : ((spec.ownWeb ? await answerOwnWeb("cursor-agent", method, params, announced) : null) ?? answerCursorTurn(method, params, server)));
+  rpc.onRequest = async (method, params) => (judge ? answerAcpOwnTools(judge, method, params, server) : ((spec.ownWeb ? await answerOwnWeb("cursor-agent", method, params, announced) : null) ?? answerCursorTurn(method, params, server)));
   rpc.onNotification = (method, params) => {
     if (method !== "session/update") return;
     if (replaying) {
@@ -1185,9 +1185,9 @@ async function runTurn(spec: AgentTurnSpec, io: AgentTurnIO, key: string | null,
   // Codex's are listed in every turn: Ensemble's server must not take the name of one of them (agent-mcp.ts runServerName).
   const listing =
     spec.agent === "copilot-cli" && (restricted || !(await copilotTakesPlugins(found_.path)))
-      ? await copilotMcpServers(found_.path, folder, copilotEnv({}))
+      ? await copilotMcpServers(found_.path, folder, copilotEnv({}), { retryFailed: Boolean(spec.others) })
       : spec.agent === "codex"
-        ? await codexMcpServers(found_.path, folder, codexEnv({}))
+        ? await codexMcpServers(found_.path, folder, codexEnv({}), { retryFailed: Boolean(spec.others) })
         : null;
   // Read from a settings file the list can miss servers (a plugin's, a folder's): a turn someone else can steer needs the agent's own
   // (where they are turned off; a chat with all of Codex's own tools lists them only for the name).
@@ -1199,10 +1199,10 @@ async function runTurn(spec: AgentTurnSpec, io: AgentTurnIO, key: string | null,
   // Turned off only where the turn has Ensemble's tools only, or is a node's: a chat with all of Codex's own tools keeps them.
   const servers = spec.agent === "codex" && !restricted ? [] : (listing?.servers ?? []);
   // What Ensemble's server is called in the turn: `ensemble`, unless a server of the person's own for this agent has that
-  // name (agent-mcp.ts runServerName; Codex and Cursor's agent would not take Ensemble's in its place). The instructions
+  // name and the two cannot share it (agent-mcp.ts: on Codex a `url` entry, on Cursor's agent any). The instructions
   // then name that one, and so does a resumed session's update.
   const runServer =
-    spec.agent === "codex" ? runServerName(listing?.names ?? []) : spec.agent === "cursor-agent" && !spec.others ? runServerName(await cursorMcpServerNames(folder)) : RUN_SERVER;
+    spec.agent === "codex" ? codexRunServerName(listing) : spec.agent === "cursor-agent" && !spec.others ? runServerName(await cursorMcpServerNames(folder)) : RUN_SERVER;
   if (runServer !== RUN_SERVER) spec = { ...spec, system: withRunServerName(spec.system, runServer) };
   // With its own tools, each of the agent's calls is judged from the turn's folder: by the hard floor, or a node's folder
   // policy (loaded only for a node's turn: it reads this computer's own settings and rules).

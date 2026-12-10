@@ -24,6 +24,7 @@ import { logAi } from "../lib/ai-activity.js";
 import { hookScriptPath } from "../workspace/engines/registry.js";
 import { CLAUDE_SETTINGS_ENV } from "../workspace/engines/sub-agents.js";
 import type { OwnJudge, OwnToolEvent, OwnVerdict } from "./bridge.js";
+import { judgedTool, RUN_SERVER } from "./agent-mcp.js";
 
 const words = (value: unknown): string => (typeof value === "string" ? value : Array.isArray(value) ? value.join(" ") : "");
 
@@ -118,10 +119,12 @@ export async function answerCodexOwnTools(judge: OwnJudge, method: string, param
 }
 
 /** A permission request from Cursor's agent or an ACP agent in such a turn: allowed once unless the turn's judge refuses it. */
-export async function answerAcpOwnTools(judge: OwnJudge, method: string, params: Record<string, unknown>): Promise<unknown> {
+export async function answerAcpOwnTools(judge: OwnJudge, method: string, params: Record<string, unknown>, server = RUN_SERVER): Promise<unknown> {
   if (method === "session/request_permission") {
     const options = (Array.isArray(params.options) ? params.options : []) as Array<{ optionId: string; kind?: string }>;
-    const verdict = await judge(acpCalls((params.toolCall ?? {}) as Parameters<typeof acpCalls>[0]));
+    // Ensemble's server by its name in the turn: its tools are Ensemble's, and a server of the person's called ensemble is theirs (agent-mcp.ts judgedTool).
+    const calls = acpCalls((params.toolCall ?? {}) as Parameters<typeof acpCalls>[0]).map((call) => ({ ...call, tool: judgedTool(call.tool, server) }));
+    const verdict = await judge(calls);
     const optionId = pickOption(options as Parameters<typeof pickOption>[0], verdict.decision === "allow");
     return optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } };
   }

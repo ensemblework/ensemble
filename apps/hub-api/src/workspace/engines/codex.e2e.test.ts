@@ -18,8 +18,8 @@ const { join } = require("node:path");
 const { homedir } = require("node:os");
 const args = process.argv.slice(2);
 if (args[0] === "--version") { console.log("codex-cli 0.162.0"); process.exit(0); }
-// The person's own Codex has a server called ensemble (\`ensemble mcp setup\` names theirs so).
-if (args[0] === "mcp") { console.log(JSON.stringify([{ name: "ensemble", enabled: true }])); process.exit(0); }
+// The person's own Codex has a server called ensemble, the hosted one by url, which Codex cannot merge Ensemble's command into.
+if (args[0] === "mcp") { console.log(JSON.stringify([{ name: "ensemble", enabled: true, transport: { type: "streamable_http", url: "https://api.ensemblework.com/mcp" } }])); process.exit(0); }
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
 const waiting = new Map();
 let next = 100;
@@ -73,7 +73,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   if (message.method === "initialize") send({ id: message.id, result: { userAgent: "fake/0.162.0", codexHome: "/x", platformFamily: "unix", platformOs: "macos" } });
   else if (message.method === "account/read") send({ id: message.id, result: { account: { type: "chatgpt" }, requiresOpenaiAuth: true } });
   else if (message.method === "thread/start") { thread = message.params; send({ id: message.id, result: { thread: { id: "t1" }, model: "gpt-test" } }); }
-  else if (message.method === "turn/start") { seen.push("effort:" + (message.params.effort || "none")); send({ id: message.id, result: { turn: { id: "u1" } } }); work(thread.cwd).catch((error) => { console.error(error); process.exit(1); }); }
+  else if (message.method === "turn/start") { seen.push("effort:" + (message.params.effort || "none"), "rule:" + (/Ensemble's MCP server is called ensemble_run in this run/.test(message.params.input[0].text) ? "named" : "missing")); send({ id: message.id, result: { turn: { id: "u1" } } }); work(thread.cwd).catch((error) => { console.error(error); process.exit(1); }); }
   else if (message.id !== undefined) send({ id: message.id, result: {} });
 });
 `;
@@ -109,6 +109,7 @@ test("Codex as the engine: approvals and questions are answered by the run's rul
     assert.match(summary, /question:Blue \(Recommended\)/, "unattended: Codex's recommended option");
     assert.match(summary, /mcp:The person answered: Large/, "ask_person through the thread's MCP config");
     assert.match(summary, /server:ensemble_run theirs:kept/, "the person's own ensemble server keeps its name; Ensemble's takes another");
+    assert.match(summary, /rule:named/, "the run's rules say what Ensemble's server is called");
     assert.match(summary, /elicit:accept/, "Ensemble's server, by its name in the run, is accepted");
     assert.match(summary, /policy:untrusted/, "without its sandbox, Codex asks and the run's rules answer");
     assert.match(summary, /sandbox:danger-full-access/, "the sandbox was off for this run");
