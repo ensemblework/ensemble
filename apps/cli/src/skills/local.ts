@@ -2,17 +2,21 @@
  * find-skill answered on this computer (docs/CONTEXT_BRIDGE.md §5.6, docs/26 §3.1): `ensemble mcp` keeps
  * the copy of the owner's skills in `<data>/skills` in step with one conditional request when it starts (unless
  * this key synced a moment ago) and when the copy is half an hour old and an editor asks, and answers
- * `ensemble_find_skill`, `ensemble_load_skill` and `ensemble_skills` from the files. No server call per find,
+ * `ensemble_find_skill`, `ensemble_load_skill` and `ensemble_skills` from the files, with Ensemble's own skills for
+ * agents from this install's `share/skills` ranked beside the owner's for find and load. No server call per find,
  * load, list or read.
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FindSkillArgs, ListSkillsArgs, LoadSkillArgs, SkillTools } from "@ensemble/context-bridge/skills";
 import { EDITOR_SKILLS_OFF, SKILL_TRUST, type SkillSource } from "@ensemble/shared-types";
-import { cardFor, findSkill, type SkillFinder } from "@ensemble/skill-library";
+import { cardFor, findSkill, type SkillCard, type SkillFinder } from "@ensemble/skill-library";
 import {
   copyStamp,
   credentialIn,
+  readSharedSkills,
+  sharedSkillCards,
+  sharedSkillsDir,
   credentialKey,
   loadLocalSkill,
   localBody,
@@ -53,6 +57,8 @@ export type LocalSkillsOptions = {
   fetch?: typeof fetch;
   rawBase?: string;
   now?: () => Date;
+  /** This install's `share/skills` (Ensemble's own skills); found from the CLI's own place when not given, none when null. */
+  shared?: string | null;
 };
 
 export type LocalSkills = Required<SkillTools> & {
@@ -121,6 +127,14 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
   let running: Promise<SyncResult> | null = null;
   let copy: LocalCopy | null = null;
   let finders = new Map<string, SkillFinder>();
+  // Ensemble's own skills ship with this install and never change while it runs: read once.
+  let ensemble: Promise<SkillCard[]> | null = null;
+  const ensembleCards = () =>
+    (ensemble ??= (async () => {
+      const dir = options.shared === undefined ? sharedSkillsDir(import.meta.url) : options.shared;
+      const shared = dir ? await readSharedSkills(dir) : null;
+      return shared ? sharedSkillCards(shared) : [];
+    })());
   // Syncs this process starts by itself: after a failure the next waits twice as long (up to an hour);
   // an Ensemble without the skills manifest (an older server) is not asked again while the process runs.
   let failures = 0;
@@ -237,7 +251,7 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
     if (!space.findSkills) throw new Error(FIND_OFF);
     let finder = finders.get(space.spaceId);
     if (!finder) {
-      finder = await localFinder(read, space, await readUsage(options.root));
+      finder = await localFinder(read, space, await readUsage(options.root), await ensembleCards());
       finders.set(space.spaceId, finder);
     }
     return finder;
@@ -285,7 +299,9 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
       const loaded = await loadLocalSkill(card);
       if (!loaded) throw new Error("That skill's text is missing on this computer. Run `ensemble skills sync`.");
       await recordUse(options.root, [card.id], now());
-      return { ...loaded, ...(card.origin ? { source: { repo: card.origin.repo, commit: card.origin.commit, path: card.origin.path, license: card.origin.license ?? null } } : {}) };
+      // One of Ensemble's own: where its references are on this computer, to open them with the agent's own tools.
+      const paths = card.kind === "ensemble" && card.folder ? { paths: loaded.resources.map((path) => join(card.folder!, ...path.split("/"))) } : {};
+      return { ...loaded, ...paths, ...(card.origin ? { source: { repo: card.origin.repo, commit: card.origin.commit, path: card.origin.path, license: card.origin.license ?? null } } : {}) };
     },
     async list(args: ListSkillsArgs, wanted) {
       // The copy holds the skills that are on: one turned off is Ensemble's to list.

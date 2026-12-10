@@ -9,6 +9,7 @@ import { readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isSkillPath } from "@ensemble/shared-types/skills";
+import { ensembleCard, type SkillCard } from "../find.js";
 
 /** manifest.json's shape (generate.mjs `SHARE_SCHEMA`); any other is not read. */
 export const SHARED_SKILLS_SCHEMA = "ensemble.skills.share.v1";
@@ -93,3 +94,20 @@ export async function readSharedSkills(dir: string): Promise<SharedSkills | null
 
 /** A skill's folder in `share/skills`. */
 export const sharedSkillFolder = (shared: Pick<SharedSkills, "dir">, skill: Pick<SharedSkill, "name">): string => join(shared.dir, skill.name);
+
+/**
+ * The skills of `shared` that `reader` reads (find-skill: `agent`) as find-skill cards, from their files: kind
+ * `ensemble`, their references as resources, their folder so an agent opens them itself. A skill whose SKILL.md
+ * is missing is left out.
+ */
+export async function sharedSkillCards(shared: SharedSkills, reader = "agent"): Promise<SkillCard[]> {
+  const cards: SkillCard[] = [];
+  for (const skill of shared.skills.filter((row) => row.audience.includes(reader))) {
+    const folder = sharedSkillFolder(shared, skill);
+    const text = await readFile(join(folder, "SKILL.md"), "utf8").catch(() => null);
+    if (text === null) continue;
+    const references = skill.files.map((file) => file.path).filter((path) => path !== "SKILL.md");
+    cards.push(ensembleCard({ name: skill.name, description: skill.description, keywords: skill.keywords, body: text, references }, folder));
+  }
+  return cards;
+}

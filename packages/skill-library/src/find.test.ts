@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AUTO_LOAD_CHARS, FIND_NONE, cardFor, findSkill, skillContent, skillFinder, type SkillCard } from "./find.js";
+import { AUTO_LOAD_CHARS, FIND_NONE, cardFor, ensembleCard, findSkill, skillContent, skillFinder, type SkillCard } from "./find.js";
 import { FIXTURE } from "./rank.fixture.js";
 
 const cards: SkillCard[] = FIXTURE.map((doc) => ({
@@ -67,6 +67,19 @@ test("a skill is found by id, or by its exact name or slug", () => {
   assert.equal(cardFor(finder, "Weekly digest")?.id, "learned:weekly-digest");
   assert.equal(cardFor(finder, "systematic-debugging")?.id, "lib:systematic-debugging");
   assert.equal(cardFor(finder, "nope"), undefined);
+});
+
+test("a name is the owner's skill first; one of Ensemble's of the same name answers to its id, or to its name when the owner has none", () => {
+  const ours = (name: string) => ensembleCard({ name, description: `Ensemble's ${name}.`, keywords: [], body: "Do it.", references: [] });
+  const mine: SkillCard = { id: "s1", name: "web-research", slug: "web-research", kind: "learned", description: "My way." };
+  const both = skillFinder([mine, ours("web-research"), ours("block-diagrams")]);
+  assert.equal(cardFor(both, "web-research")?.id, "s1");
+  assert.equal(cardFor(both, "Web-Research")?.id, "s1");
+  assert.equal(cardFor(both, "ensemble:web-research")?.id, "ensemble:web-research");
+  assert.equal(cardFor(both, "block-diagrams")?.id, "ensemble:block-diagrams");
+  // Two of the owner's with one name are still no answer, whatever Ensemble has.
+  const two = skillFinder([mine, { ...mine, id: "s2", slug: "web-research-2" }, ours("web-research")]);
+  assert.equal(cardFor(two, "web-research"), undefined);
 });
 
 test("a learned skill's content has no source; its resources list says where to read them", () => {

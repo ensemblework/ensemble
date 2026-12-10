@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
@@ -61,13 +61,60 @@ function world() {
   return { spaces, asked, fetcher, bodies };
 }
 
-async function setup(clock = { at: new Date("2026-12-02T10:00:00Z") }) {
+async function setup(clock = { at: new Date("2026-12-02T10:00:00Z") }, shared?: string | null) {
   const dir = await mkdtemp(join(tmpdir(), "ensemble-cli-skills-"));
   temps.push(dir);
   const fake = world();
-  const skills = localSkills({ root: join(dir, "skills"), apiBase: "https://api.test", token: "ens_test", spaceId: "space-1", fetch: fake.fetcher, rawBase: "https://raw.test", now: () => clock.at });
+  const skills = localSkills({ root: join(dir, "skills"), apiBase: "https://api.test", token: "ens_test", spaceId: "space-1", fetch: fake.fetcher, rawBase: "https://raw.test", now: () => clock.at, ...(shared === undefined ? {} : { shared }) });
   return { ...fake, skills, root: join(dir, "skills"), clock };
 }
+
+const DIAGRAMS = "---\nname: block-diagrams\ndescription: Draw and edit Ensemble block diagrams. Use when the person asks for a diagram or flowchart.\nlicense: FSL-1.1-MIT\nmetadata:\n  audience: assistant, agent\n  keywords: diagram, flowchart, architecture\n---\n\n# Block diagrams\n\nDraw only what the facts name.\n";
+const DSL = "The diagram language.\n";
+const PLANNING = "---\nname: planning\ndescription: Use when a request needs three or more steps.\nlicense: FSL-1.1-MIT\nmetadata:\n  audience: node\n  keywords: plan, steps\n---\n\nSize the work before you plan it.\n";
+
+/** An install's share/skills as packages/prompts writes it: one skill for agents with a reference, one for nodes only. */
+async function sharedSkills(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "ensemble-cli-share-"));
+  temps.push(dir);
+  const file = async (path: string, text: string) => {
+    await mkdir(join(dir, path, ".."), { recursive: true });
+    await writeFile(join(dir, path), text);
+    return { path: path.split("/").slice(1).join("/"), size: Buffer.byteLength(text), sha256: sha256(text) };
+  };
+  const skills = [
+    { name: "block-diagrams", description: "Draw and edit Ensemble block diagrams. Use when the person asks for a diagram or flowchart.", audience: ["assistant", "agent"], keywords: ["diagram", "flowchart", "architecture"], sha256: "a".repeat(64), files: [await file("block-diagrams/SKILL.md", DIAGRAMS), await file("block-diagrams/references/dsl.md", DSL)] },
+    { name: "planning", description: "Use when a request needs three or more steps.", audience: ["node"], keywords: ["plan", "steps"], sha256: "b".repeat(64), files: [await file("planning/SKILL.md", PLANNING)] },
+  ];
+  await writeFile(join(dir, "manifest.json"), JSON.stringify({ schema: "ensemble.skills.share.v1", release: "0.9.20", skills }));
+  return dir;
+}
+
+test("Ensemble's own skills for agents are found and loaded beside the owner's, from this install's share/skills, with no server call", async () => {
+  const shared = await sharedSkills();
+  const { skills, asked } = await setup(undefined, shared);
+  await skills.sync();
+  asked.api.length = 0;
+  type Answer = { matches: Array<{ id: string; kind: string }>; loadedAutomatically: string[]; skills: Array<{ folder: string; resources: string[]; content: string }> };
+  const answer = (await skills.find({ task: "draw a flowchart diagram of the architecture" }, undefined)) as Answer;
+  assert.deepEqual(answer.matches.map((match) => [match.id, match.kind]), [["ensemble:block-diagrams", "ensemble"]]);
+  assert.deepEqual(answer.loadedAutomatically, ["ensemble:block-diagrams"]);
+  assert.equal(answer.skills[0]!.folder, join(shared, "block-diagrams"));
+  assert.deepEqual(answer.skills[0]!.resources, ["references/dsl.md"]);
+  assert.match(answer.skills[0]!.content, /^<skill_content name="block-diagrams" kind="ensemble">\n# Block diagrams\n\nDraw only what the facts name\.\n<\/skill_content>/);
+  // The owner's skills rank beside them as before.
+  assert.equal(((await skills.find({ task: "debug why the test fails" }, undefined)) as Answer).matches[0]!.id, "s1");
+  assert.deepEqual(((await skills.find({ task: "draw a flowchart diagram", kinds: ["learned", "library"] }, undefined)) as Answer).matches, [], "only the kinds asked for");
+
+  const loaded = (await skills.load({ id: "block-diagrams" }, undefined)) as { id: string; kind: string; paths: string[] };
+  assert.equal(loaded.id, "ensemble:block-diagrams");
+  assert.deepEqual(loaded.paths, [join(shared, "block-diagrams", "references", "dsl.md")], "its references as paths on this computer");
+  assert.equal(((await skills.load({ id: "ensemble:block-diagrams", resource: "references/dsl.md" }, undefined)) as { resource: { text: string } }).resource.text, DSL);
+  // A skill only Ensemble Node reads is not an agent's.
+  await assert.rejects(skills.load({ id: "planning" }, undefined), /Call ensemble_find_skill/);
+  assert.ok(!((await skills.find({ task: "plan the steps" }, undefined)) as Answer).matches.some((match) => match.kind === "ensemble"));
+  assert.deepEqual(asked.api, [], "finds and loads never ask Ensemble");
+});
 
 test("the first find waits for the copy, then answers from it with no server call per find", async () => {
   const { skills, asked, root } = await setup();

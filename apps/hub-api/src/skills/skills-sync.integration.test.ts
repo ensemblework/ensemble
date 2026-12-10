@@ -495,6 +495,70 @@ test("with “Let editors find my skills” off, no editor surface gives a skill
     await client.close();
   }
   // Ensemble's own copy on the person's computers is not an editor's: it keeps the skills (see the find-skill test).
+
+test("hosted find-skill ranks Ensemble's own skills for agents beside the space's, over the same fields as the computer's copy, and keeps its index until the space's skills change", async () => {
+  const { mira } = await world();
+  const key = await mint(mira);
+  type Answer = { matches: Array<{ id: string; kind: string; name: string }>; loadedAutomatically: string[]; skills: Array<{ content: string; resources: string[] }> };
+  const find = async (task: string, extra = "") => {
+    const found = await key.get(`/api/bridge/skills/find?task=${encodeURIComponent(task)}${extra}`);
+    assert.equal(found.statusCode, 200, found.body);
+    return found.json<Answer>();
+  };
+  const diagram = await find("draw an architecture diagram of the repository");
+  assert.deepEqual([diagram.matches[0]?.id, diagram.matches[0]?.kind], ["ensemble:block-diagrams", "ensemble"]);
+  assert.deepEqual(diagram.loadedAutomatically, [], "longer than a find answer carries: the agent loads it");
+  assert.ok((await find("draw an architecture diagram", "&kinds=learned,library")).matches.every((match) => match.kind !== "ensemble"), "only the kinds asked for");
+  assert.ok((await find("draw an architecture diagram", "&kinds=ensemble")).matches.every((match) => match.kind === "ensemble"));
+
+  const editor = await key.get(`/api/bridge/skills/${encodeURIComponent("ensemble:ensemble")}/load`);
+  assert.equal(editor.statusCode, 200, editor.body);
+  assert.match(editor.json<{ content: string }>().content, /^<skill_content name="ensemble" kind="ensemble">\nCall `ensemble_brief` first\./);
+  const diagrams = (await key.get("/api/bridge/skills/block-diagrams/load")).json<{ id: string; content: string }>();
+  assert.equal(diagrams.id, "ensemble:block-diagrams", "by its name too");
+  assert.match(diagrams.content, /^<skill_content name="block-diagrams" kind="ensemble">\n# Block diagrams\n/, "from the compiled module");
+  // Only the skills agents read: a node's own is neither found nor loaded.
+  assert.equal((await key.get("/api/bridge/skills/planning/load")).statusCode, 404);
+  // The owner's skill of the same name comes first by name; ensemble:<name> is always Ensemble's.
+  const mine = await db.skill.create({ data: { userId: mira.id, slug: "web-research", name: "web-research", description: "How I search.", body: "Primary sources only.\n", provenance: "declared" } });
+  assert.equal((await key.get("/api/bridge/skills/web-research/load")).json<{ id: string }>().id, mine.id);
+  assert.equal((await key.get(`/api/bridge/skills/${encodeURIComponent("ensemble:web-research")}/load`)).json<{ id: string; kind: string }>().kind, "ensemble");
+  assert.deepEqual((await find("web research", "&limit=5")).matches.filter((match) => match.name === "web-research").map((match) => match.id).sort(), [mine.id, "ensemble:web-research"].sort(), "both found, each by its own id");
+  assert.ok(!(await find("plan my day in steps", "&limit=5")).matches.some((match) => match.name === "planning"));
+
+  // A word only in a skill's heading or text finds it, as on the computer (no longer name and description alone).
+  const rollouts = await db.skill.create({ data: { userId: mira.id, slug: "release-checklist", name: "Release checklist", description: "Before a release.", body: "## Kubernetes rollouts\n\nOne region first.\n", provenance: "declared" } });
+  assert.equal((await find("kubernetes rollouts")).matches[0]?.id, rollouts.id);
+
+  // The index is built once per space and again only when the space's skills change.
+  const { hostedFinder } = await import("./find.js");
+  const first = await hostedFinder(db, mira.id);
+  assert.equal(await hostedFinder(db, mira.id), first, "unchanged skills keep the index");
+  const style = await db.skill.create({ data: { userId: mira.id, slug: "diagram-house-style", name: "Diagram house style", description: "How our diagrams look.", body: "Left to right.", provenance: "declared" } });
+  const second = await hostedFinder(db, mira.id);
+  assert.notEqual(second, first, "a new skill builds it again");
+  assert.ok(second.cards.has(style.id));
+  await db.skill.update({ where: { id: style.id }, data: { enabled: false } });
+  assert.ok(!(await hostedFinder(db, mira.id)).cards.has(style.id), "a skill switched off leaves it");
+  await db.skill.update({ where: { id: rollouts.id }, data: { body: "## Helm charts\n\nPin the chart version.\n" } });
+  assert.notEqual((await find("helm charts")).matches[0]?.id, undefined);
+  assert.equal((await find("helm charts")).matches[0]?.id, rollouts.id, "an edited text is found by its new words");
+});
+
+test("hosted find-skill answers from the key's own space only: another space's skills are never found, loaded or kept in its index", async () => {
+  const { mira, fieldnote } = await world();
+  const home = await mint(mira);
+  const other = await mint(mira, fieldnote);
+  type Answer = { matches: Array<{ id: string; name: string }> };
+  const names = async (key: Awaited<ReturnType<typeof mint>>, task: string) => (await key.get(`/api/bridge/skills/find?task=${encodeURIComponent(task)}&limit=5`)).json<Answer>().matches.map((match) => match.name);
+  assert.ok((await names(other, "write the release notes")).includes("Release notes"));
+  assert.ok(!(await names(home, "write the release notes")).includes("Release notes"), "Fieldnote's skill is not the home space's");
+  assert.ok((await names(home, "write the weekly digest")).includes("Weekly digest"));
+  assert.ok(!(await names(other, "write the weekly digest")).includes("Weekly digest"));
+  assert.equal((await home.get(`/api/bridge/skills/${encodeURIComponent("Release notes")}/load`)).statusCode, 404, "nor loaded by its name from another space");
+  const { hostedFinder } = await import("./find.js");
+  const kept = [...(await hostedFinder(db, mira.id)).cards.values()].map((card) => card.name);
+  assert.ok(kept.includes("Weekly digest") && !kept.includes("Release notes"));
 });
 
 test("skills.changed also follows Trash, Undo, the Skills module and the account's spaces, once each is saved", async () => {

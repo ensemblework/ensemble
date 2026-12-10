@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test, { after } from "node:test";
-import { readSharedSkills, sharedSkillsDir, SHARED_SKILLS_SCHEMA } from "./ensemble.js";
+import { ensembleCard } from "../find.js";
+import { readSharedSkills, sharedSkillCards, sharedSkillsDir, SHARED_SKILLS_SCHEMA } from "./ensemble.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "ensemble-shared-skills-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -70,4 +71,26 @@ test("the manifest is read as written, with nothing that leaves a skill's folder
   assert.equal(read?.release, "1.2.3");
   assert.deepEqual(read?.skills.map((skill) => [skill.name, skill.files.map((row) => row.path)]), [["ensemble", ["SKILL.md", "references/tasks.md"]]]);
   assert.equal(await readSharedSkills(join(scratch, "missing")), null);
+});
+
+test("the skills agents read become find-skill cards from their files, the same fields as the compiled module gives", async () => {
+  const dir = join(scratch, "cards", "share", "skills");
+  const body = "# Block diagrams\n\nDraw only what the facts name.";
+  file(join(dir, "block-diagrams", "SKILL.md"), `---\nname: block-diagrams\ndescription: Draw diagrams.\nlicense: MIT\nmetadata:\n  audience: assistant, agent\n---\n\n${body}\n`);
+  file(join(dir, "planning", "SKILL.md"), "---\nname: planning\n---\n\nPlan.\n");
+  file(
+    join(dir, "manifest.json"),
+    manifest([
+      { name: "block-diagrams", description: "Draw diagrams.", audience: ["assistant", "agent"], keywords: ["diagram"], sha256: "a".repeat(64), files: [{ path: "SKILL.md", size: 1, sha256: "b".repeat(64) }, { path: "references/dsl.md", size: 1, sha256: "c".repeat(64) }] },
+      { name: "planning", description: "Use when planning.", audience: ["node"], keywords: ["plan"], sha256: "d".repeat(64), files: [{ path: "SKILL.md", size: 1, sha256: "e".repeat(64) }] },
+    ]),
+  );
+  const cards = await sharedSkillCards((await readSharedSkills(dir))!);
+  assert.deepEqual(cards, [{ ...ensembleCard({ name: "block-diagrams", description: "Draw diagrams.", keywords: ["diagram"], body, references: ["references/dsl.md"] }), folder: join(dir, "block-diagrams") }]);
+  assert.deepEqual(
+    { id: cards[0]!.id, kind: cards[0]!.kind, body: cards[0]!.body, indexed: cards[0]!.indexed, size: cards[0]!.size, resources: cards[0]!.resources },
+    { id: "ensemble:block-diagrams", kind: "ensemble", body: undefined, indexed: { headings: "Block diagrams", start: body }, size: body.length, resources: ["references/dsl.md"] },
+    "what the index reads of the body without front matter, as the hosted find reads it from the module; the text itself is read on load",
+  );
+  assert.deepEqual(await sharedSkillCards((await readSharedSkills(dir))!, "node").then((rows) => rows.map((row) => row.name)), ["planning"]);
 });
