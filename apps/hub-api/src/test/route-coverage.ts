@@ -459,6 +459,13 @@ export const drawingRouteCoverage: Readonly<Record<string, readonly RouteCheck[]
   }),
 );
 
+/** The drawing style profile (routes/drawing-style.ts): `routes/drawing-style.integration.test.ts`. */
+export const drawingStyleRouteCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
+  "GET /api/drawings/style": ["happy-path", "isolation"],
+  "PUT /api/drawings/style": ["happy-path", "isolation", "invalid-input"],
+  "DELETE /api/drawings/style": ["happy-path", "isolation"],
+};
+
 /** Whiteboards (routes/whiteboards.ts): `routes/whiteboards.integration.test.ts`. */
 export const whiteboardRouteCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
   "GET /api/whiteboards": ["happy-path", "isolation"],
@@ -477,6 +484,7 @@ export const whiteboardRouteCoverage: Readonly<Record<string, readonly RouteChec
 
 export const routeCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
   ...drawingRouteCoverage,
+  ...drawingStyleRouteCoverage,
   ...whiteboardRouteCoverage,
   "POST /api/email/inbound": ["happy-path", "invalid-input"],
   "GET /api/docs/session": ["happy-path", "isolation"],

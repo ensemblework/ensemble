@@ -4,6 +4,7 @@ import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AskHost } from "../ask-dialog.js";
 import { AccountSection, DeleteAccountSection } from "./account.js";
 import { hasUnsaved } from "./unsaved.js";
 
@@ -21,7 +22,8 @@ async function settle() {
   for (let i = 0; i < 6; i += 1) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
 }
 
-async function mount(initialPassword = true, danger = false, modules: string | null = null) {
+/** `taught`: a handwriting style profile is saved (Settings › Handwriting). */
+async function mount(initialPassword = true, danger = false, modules: string | null = null, taught = false) {
   const writes: Array<{ method: string; path: string; body: unknown }> = [];
   let name = "Mira Chen";
   const realFetch = globalThis.fetch;
@@ -40,19 +42,23 @@ async function mount(initialPassword = true, danger = false, modules: string | n
         return reply({ user: me().user, profile: PROFILE });
       }
       if (path === "/api/auth/me" && (body as { password?: string }).password) hasPassword = true;
-      if (path === "/api/auth/me" && typeof (body as { handwritingAi?: boolean }).handwritingAi === "boolean") handwritingAi = (body as { handwritingAi: boolean }).handwritingAi;
+      if (path === "/api/auth/me" && typeof (body as { handwritingAi?: boolean }).handwritingAi === "boolean") {
+        handwritingAi = (body as { handwritingAi: boolean }).handwritingAi;
+        if (!handwritingAi) taught = false;
+      }
       return reply({ user: me().user });
     }
     if (path === "/api/auth/me") return reply(me());
     if (path === "/api/shell") return reply({ templateName: "Default", devTools: false });
     if (path === "/api/auth/identities") return reply({ identities: [], providers: [] });
+    if (path === "/api/drawings/style") return reply({ profile: taught ? { glyphs: {} } : null, version: taught ? 1 : 0, glyphCount: taught ? 1 : 0, updatedAt: null });
     return new Response(JSON.stringify({ error: "not found" }), { status: 404, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: 0 } } });
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
-  await act(async () => root.render(<QueryClientProvider client={client}>{danger ? <DeleteAccountSection /> : <AccountSection />}</QueryClientProvider>));
+  await act(async () => root.render(<QueryClientProvider client={client}><AskHost />{danger ? <DeleteAccountSection /> : <AccountSection />}</QueryClientProvider>));
   await settle();
   return {
     host,
@@ -198,6 +204,35 @@ test("the handwriting consent shows only with drawings on, starts off, and saves
     assert.deepEqual(view.writes.at(-1), { method: "PATCH", path: "/api/auth/me", body: { handwritingAi: true } });
     assert.equal(toggle().getAttribute("aria-checked"), "true");
     await act(async () => toggle().click());
+    await settle();
+    assert.deepEqual(view.writes.at(-1), { method: "PATCH", path: "/api/auth/me", body: { handwritingAi: false } });
+    assert.equal(toggle().getAttribute("aria-checked"), "false");
+    assert.equal(document.querySelector('[role="dialog"]'), null, "with no handwriting taught, nothing is asked");
+  } finally {
+    await view.done();
+  }
+});
+
+test("turning the handwriting consent off asks first when it deletes taught handwriting", async () => {
+  const label = "Let Ensemble's AI read and learn my handwriting";
+  const view = await mount(true, false, "drawings", true);
+  const toggle = () => view.host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!;
+  const button = (name: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((node) => node.textContent === name);
+  try {
+    await act(async () => toggle().click());
+    await settle();
+    assert.equal(toggle().getAttribute("aria-checked"), "true");
+    const before = view.writes.length;
+    await act(async () => toggle().click());
+    await settle();
+    assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /Turn off and delete your handwriting\?/);
+    await act(async () => button("Cancel")!.click());
+    await settle();
+    assert.equal(view.writes.length, before, "cancelled: nothing is written");
+    assert.equal(toggle().getAttribute("aria-checked"), "true");
+    await act(async () => toggle().click());
+    await settle();
+    await act(async () => button("Turn off and delete")!.click());
     await settle();
     assert.deepEqual(view.writes.at(-1), { method: "PATCH", path: "/api/auth/me", body: { handwritingAi: false } });
     assert.equal(toggle().getAttribute("aria-checked"), "false");

@@ -135,6 +135,7 @@ What each part of Ensemble does today, and its limits.
 | Diagrams | Source language, layout, visual editing that changes only the statements it touched (comments and order stay), one undo history for text and canvas, several lines between two blocks, loops, labels that wrap and slide along their line, Mermaid import, SVG export | Editing needs a 1024 × 640 CSS-pixel window; smaller windows get a read-only preview | [21](21_BLOCK_DIAGRAMS_DSL.md) |
 | Plots | Datasets, figure specs, code, exports; browser runtime on the web, server/native worker elsewhere | Uploads up to 20 MB | [20](20_PLOTS_DESIGN.md) |
 | Whiteboard | Excalidraw boards in a space: list with thumbnails, rename, archive, shared background, pictures, pen first on a stylus, fonts served by Ensemble; up to five people draw at once and see each other's cursors and strokes in progress | A preview: only spaces with the `drawings` module; one page per board; a sixth person watches read-only | [stylus plan](stylus-drawing-feature-plan.md#whiteboard) |
+| Handwriting | Settings › Handwriting: letters, numbers, punctuation and common words written with a pen in boxes become the account's style profile, with a preview in the person's own hand; save, discard, delete | A preview: only spaces with the `drawings` module, and saving needs the "read and learn my handwriting" switch (off deletes it). Agents do not write with it yet | [stylus build D6](stylus-drawing-build.md#d6-ai-reading-drawings-and-drawing-like-the-person) |
 
 ### Agents, skills and settings
 

@@ -26,6 +26,8 @@ const KEPT_MODELS = new Set([
   "IncludedUsage",
   "TerminalSettings",
   "Preference",
+  // The account's handwriting is not this space's data: it has its own Delete (Settings › Handwriting).
+  "DrawingStyleProfile",
 ]);
 const CONTEXT_MODELS = new Set([
   "Artifact",

@@ -16,6 +16,8 @@ import { Modal } from "./modal";
 import { BrandLogo } from "../connectors/brand-logo";
 import { SectionCard, SettingRow, Toggle } from "../ui";
 import { markUnsaved } from "./unsaved";
+import { confirmHandwritingOff } from "../handwriting/consent";
+import { DRAWING_STYLE_QUERY, drawingStyleApi } from "@/lib/api-draw-style";
 
 export function AccountSection() {
   const toast = useToast();
@@ -102,10 +104,25 @@ export function AccountSection() {
     mutationFn: (on: boolean) => api.updateMe({ handwritingAi: on }),
     onSuccess: (result, on) => {
       client.setQueryData<Awaited<ReturnType<typeof api.me>>>(["me"], (old) => (old ? { ...old, user: { ...old.user, ...result.user } } : old));
-      toast(on ? "Ensemble's AI can now read your handwriting." : "Turned off. What was read of your handwriting is deleted.", { tone: "ok" });
+      if (!on) void client.invalidateQueries({ queryKey: DRAWING_STYLE_QUERY });
+      toast(on ? "Ensemble's AI can now read your handwriting." : "Turned off. What was read of your handwriting, and the handwriting you taught, is deleted.", { tone: "ok" });
     },
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
+  // Off deletes the handwriting taught in Settings › Handwriting: with some saved, it asks first, as that tab does.
+  // If what is saved cannot be read, it asks anyway.
+  const [checkingOff, setCheckingOff] = useState(false);
+  const switchHandwriting = async (on: boolean) => {
+    if (!on && hasModule(me.data?.modules, "drawings")) {
+      setCheckingOff(true);
+      const saved = await client
+        .fetchQuery({ queryKey: DRAWING_STYLE_QUERY, queryFn: drawingStyleApi.get, staleTime: 0 })
+        .then((view) => view.profile !== null, () => true)
+        .finally(() => setCheckingOff(false));
+      if (!(await confirmHandwritingOff({ saved }))) return;
+    }
+    handwriting.mutate(on);
+  };
   const needsCurrent = me.data?.user.hasPassword !== false;
   const changePassword = () => {
     if (passwordBusy.current) return;
@@ -289,13 +306,13 @@ export function AccountSection() {
         <div className="mt-3 divide-y divide-[var(--line)]">
           <SettingRow
             title="Let Ensemble's AI read and learn my handwriting"
-            description="Agents always read your typed text and the marks you make on it. With this on, they also read your handwriting when you or your node asks about a page, with your Automations model, and show it as uncertain. Turning it off deletes what was read; answers already given in chats keep what they quoted."
+            description="Agents always read your typed text and the marks you make on it. With this on, they also read your handwriting when you or your node asks about a page, with your Automations model, and show it as uncertain. Turning it off deletes what was read and the handwriting you taught or Ensemble learned (Settings › Handwriting); answers already given in chats keep what they quoted."
           >
             <Toggle
               label="Let Ensemble's AI read and learn my handwriting"
               checked={me.data.user.handwritingAi === true}
-              disabled={handwriting.isPending}
-              onChange={(on) => handwriting.mutate(on)}
+              disabled={handwriting.isPending || checkingOff}
+              onChange={(on) => void switchHandwriting(on)}
             />
           </SettingRow>
         </div>

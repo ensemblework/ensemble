@@ -45,6 +45,9 @@ test("login, signup, model, token, CLI and MCP routes are classified", () => {
   assert.equal(classifyRateLimit("GET", "/api/cli/auth/request"), "cliApprove");
   assert.equal(classifyRateLimit("POST", "/api/cli/auth/approve"), "cliApprove");
   assert.equal(classifyRateLimit("POST", "/mcp"), "mcp");
+  assert.equal(classifyRateLimit("PUT", "/api/drawings/style"), "drawingStyle");
+  assert.equal(classifyRateLimit("DELETE", "/api/drawings/style"), "drawingStyle");
+  assert.equal(classifyRateLimit("GET", "/api/drawings/style"), null);
   assert.equal(classifyRateLimit("POST", "/api/skills/library"), "skills");
   assert.equal(classifyRateLimit("POST", "/api/skills/abc/update"), "skills");
   assert.equal(classifyRateLimit("POST", "/api/skills/abc/replace"), "skills");
