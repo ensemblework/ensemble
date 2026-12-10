@@ -409,7 +409,7 @@ test("Code tab: a library skill linked or mentioned is pointed to with its own S
   const long = `${skillMd("long-skill")}${"Step.\n".repeat(8_000)}`;
   const [big] = (await add(user, [{ body: long, source: github("skills/long-skill") }])).added;
   const cut = (await packetSource(h.prisma, user.id, { taskId: task.id, instructions: `Go.\n\n(Mentioned in Ensemble: @long-skill [skill] ensemble://skill/${big!.id})` })).skills.find((skill) => skill.id === big!.id)!;
-  assert.ok(cut.body.length <= 40_000);
+  assert.ok(cut.body !== undefined && cut.body.length <= 40_000, "an older computer's packet carries the text");
   assert.match(cut.body, /\(This skill is cut at 40,000 of its 48,\d{3} characters\. The whole skill: https:\/\/github\.com\/obra\/superpowers\/tree\/22f0b46[0-9a-f]+\/skills\/long-skill\)\n$/);
 });
 
