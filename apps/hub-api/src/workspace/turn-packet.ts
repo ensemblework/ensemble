@@ -331,13 +331,14 @@ type SkillRow = { id: string; slug: string; name: string; description: string; s
 
 /**
  * The enabled skills of a space with these ids, in their order, never one kept for one feature (`scope.purpose`): with
- * their text, or (`refs`) with only its hash, worked out by Postgres so no text leaves the database for it.
+ * their text, or (`refs`) with only its hash, the one the skill keeps (`body_sha256`, as the manifest gives it), so no
+ * text is read for it.
  */
 export async function ownerSkills(db: Db, userId: string, ids: readonly string[], options: { refs: boolean; take: number }): Promise<OwnerSkill[]> {
   if (!ids.length) return [];
   const rows: Array<SkillRow & { body?: string; sha256?: string }> = options.refs
     ? await db.$queryRaw<Array<SkillRow & { sha256: string }>>(Prisma.sql`
-        SELECT id, slug, name, description, scope, provenance::text AS provenance, source, license, encode(sha256(convert_to(body, 'UTF8')), 'hex') AS sha256
+        SELECT id, slug, name, description, scope, provenance::text AS provenance, source, license, COALESCE(body_sha256, encode(sha256(convert_to(body, 'UTF8')), 'hex')) AS sha256
         FROM skills WHERE user_id = ${userId} AND id IN (${Prisma.join([...ids])}) AND deleted_at IS NULL AND enabled = true`)
     : await db.skill.findMany({ where: { userId, id: { in: [...ids] }, deletedAt: null, enabled: true }, select: { id: true, slug: true, name: true, description: true, body: true, scope: true, provenance: true, source: true, license: true } });
   return rows
