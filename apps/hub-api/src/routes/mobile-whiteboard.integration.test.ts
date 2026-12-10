@@ -33,13 +33,19 @@ test("a mobile key lists, makes, renames, pictures and draws on whiteboards, and
     const id = (made.json() as { whiteboard: { id: string } }).whiteboard.id;
     assert.equal((await phone.inject({ method: "GET", url: `/api/whiteboards/${id}` })).statusCode, 200);
     assert.equal((await phone.inject({ method: "PATCH", url: `/api/whiteboards/${id}`, payload: { title: "Sketches" } })).statusCode, 200);
+    // The shared background, as the board's menu sets it.
+    const coloured = await phone.inject({ method: "PATCH", url: `/api/whiteboards/${id}`, payload: { background: "#fff9db" } });
+    assert.equal(coloured.statusCode, 200, coloured.body);
+    assert.equal((coloured.json() as { whiteboard: { background: string | null } }).whiteboard.background, "#fff9db");
     const listed = (await phone.inject({ method: "GET", url: "/api/whiteboards" })).json() as { whiteboards: Array<{ id: string; title: string }> };
     assert.deepEqual(listed.whiteboards.map((row) => [row.id, row.title]), [[id, "Sketches"]]);
     const picture = await phone.inject({ method: "PUT", url: `/api/whiteboards/${id}/files/${createHash("sha256").update(PNG).digest("hex")}`, payload: { data: PNG.toString("base64") } });
     assert.ok(picture.statusCode === 201 || picture.statusCode === 200, picture.body);
     assert.equal((await phone.inject({ method: "GET", url: `/api/whiteboards/${id}/files/${createHash("sha256").update(PNG).digest("hex")}` })).statusCode, 200);
 
-    // S15: the whiteboard's drawing routes: read, write, catch up.
+    // S15: the whiteboard's drawing routes: open (an older board without a drawing gets one), read, write, catch up.
+    const opened = await phone.inject({ method: "POST", url: `/api/drawings/whiteboard/${id}`, payload: {} });
+    assert.ok(opened.statusCode === 200 || opened.statusCode === 201, opened.body);
     const doc = (await phone.inject({ method: "GET", url: `/api/drawings/whiteboard/${id}` })).json() as { document: { pages: Array<{ id: string }> } };
     const pageId = doc.document.pages[0]!.id;
     const url = `/api/drawings/whiteboard/${id}/pages/${pageId}`;
@@ -79,7 +85,86 @@ test("a mobile key lists, makes, renames, pictures and draws on whiteboards, and
   }
 });
 
-test("another account's mobile key reaches none of a whiteboard", async () => {
+test("another account's mobile key reads and writes none of a whiteboard, not even naming the owner's space", async () => {
+  const mira = await h.asUser();
+  const lee = await h.asUser();
+  const owner = await h.asToken(mira, "mobile");
+  const board = await owner.inject({ method: "POST", url: "/api/whiteboards", payload: { title: "Mine" } });
+  const id = (board.json() as { whiteboard: { id: string } }).whiteboard.id;
+  const pageId = ((await owner.inject({ method: "GET", url: `/api/drawings/whiteboard/${id}` })).json() as { document: { pages: Array<{ id: string }> } }).document.pages[0]!.id;
+  const stranger = await h.asToken(lee, "mobile");
+  const sha = createHash("sha256").update(PNG).digest("hex");
+  const calls: Array<[string, string, Record<string, unknown> | undefined]> = [
+    ["GET", `/api/whiteboards/${id}`, undefined],
+    ["PATCH", `/api/whiteboards/${id}`, { title: "Theirs" }],
+    ["PATCH", `/api/whiteboards/${id}`, { archived: true }],
+    ["PUT", `/api/whiteboards/${id}/thumbnail`, { seq: 1, data: JPEG.toString("base64") }],
+    ["PUT", `/api/whiteboards/${id}/files/${sha}`, { data: PNG.toString("base64") }],
+    ["GET", `/api/drawings/whiteboard/${id}`, undefined],
+    ["POST", `/api/drawings/whiteboard/${id}`, {}],
+    ["GET", `/api/drawings/whiteboard/${id}/pages/${pageId}`, undefined],
+    ["POST", `/api/drawings/whiteboard/${id}/pages/${pageId}/elements`, { clientId: "lee", elements: [newFreedraw({ id: "lee-1", points: [[0, 0], [5, 5]] })] }],
+  ];
+  for (const [method, url, payload] of calls) {
+    const response = await stranger.inject({ method: method as "GET", url, ...(payload ? { payload } : {}) });
+    assert.equal(response.statusCode, 404, `${method} ${url}: ${response.statusCode} ${response.body}`);
+  }
+  assert.deepEqual(((await stranger.inject({ method: "GET", url: "/api/whiteboards" })).json() as { whiteboards: unknown[] }).whiteboards, []);
+  // Naming the owner's space does not reach it either: a key acts only in its own account's spaces.
+  const crossed = await stranger.inject({ method: "GET", url: "/api/whiteboards", headers: { "x-ensemble-space": mira.id } });
+  assert.ok(crossed.statusCode >= 400 && crossed.statusCode < 500, `another space by header: ${crossed.statusCode}`);
+  const crossedWrite = await stranger.inject({ method: "PATCH", url: `/api/whiteboards/${id}`, headers: { "x-ensemble-space": mira.id }, payload: { title: "Theirs" } });
+  assert.ok(crossedWrite.statusCode >= 400 && crossedWrite.statusCode < 500, `a write in another space by header: ${crossedWrite.statusCode}`);
+  // Nothing changed.
+  const after = (await owner.inject({ method: "GET", url: `/api/whiteboards/${id}` })).json() as { whiteboard: { title: string; archivedAt: string | null; thumbnailSeq: number | null } };
+  assert.deepEqual([after.whiteboard.title, after.whiteboard.archivedAt, after.whiteboard.thumbnailSeq], ["Mine", null, null]);
+  const page = (await owner.inject({ method: "GET", url: `/api/drawings/whiteboard/${id}/pages/${pageId}` })).json() as { elements: unknown[] };
+  assert.deepEqual(page.elements, []);
+});
+
+test("S16 end to end: the phone key's ticket opens the event stream, and a write on its board is heard there", async () => {
+  const mira = await h.asUser();
+  await h.prisma.user.update({ where: { id: mira.id }, data: { onboardingRole: "student", onboardingCompletedAt: new Date(), emailVerifiedAt: new Date() } });
+  const phone = await h.asToken(mira, "mobile");
+  const id = ((await phone.inject({ method: "POST", url: "/api/whiteboards", payload: { title: "Live" } })).json() as { whiteboard: { id: string } }).whiteboard.id;
+  const pageId = ((await phone.inject({ method: "GET", url: `/api/drawings/whiteboard/${id}` })).json() as { document: { pages: Array<{ id: string }> } }).document.pages[0]!.id;
+  await h.app.listen({ host: "127.0.0.1", port: 0 });
+  const address = h.app.server.address() as { port: number };
+  const { ticket } = (await phone.inject({ method: "POST", url: "/api/events/ticket", payload: {} })).json() as { ticket: string };
+  const controller = new AbortController();
+  // The stream as the phone opens it: the ticket only, no key and no cookie.
+  const response = await fetch(`http://127.0.0.1:${address.port}/api/events?ticket=${encodeURIComponent(ticket)}`, { signal: controller.signal });
+  try {
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") ?? "", /text\/event-stream/);
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    const read = async (until: (all: string) => boolean) => {
+      const deadline = Date.now() + 10_000;
+      while (!until(text)) {
+        assert.ok(Date.now() < deadline, `the stream said: ${text.slice(0, 400)}`);
+        const chunk = await Promise.race([reader.read(), new Promise<null>((resolve) => setTimeout(() => resolve(null), 500))]);
+        if (chunk && !chunk.done) text += decoder.decode(chunk.value, { stream: true });
+      }
+    };
+    await read((all) => all.length > 0);
+    // Another device of the account writes on the board, then renames it.
+    const web = await h.asToken(mira, "full");
+    const wrote = await web.inject({ method: "POST", url: `/api/drawings/whiteboard/${id}/pages/${pageId}/elements`, payload: { clientId: "web", elements: [newFreedraw({ id: "web-1", points: [[0, 0], [9, 9]] })] } });
+    assert.equal(wrote.statusCode, 200, wrote.body);
+    await web.inject({ method: "PATCH", url: `/api/whiteboards/${id}`, payload: { title: "Live, renamed" } });
+    await read((all) => /event: drawing\.changed/.test(all) && /event: whiteboard/.test(all));
+    const changed = /event: drawing\.changed\ndata: (.*)/.exec(text)?.[1];
+    assert.ok(changed, text);
+    const notice = JSON.parse(changed!) as { documentId: string; pageId: string; seq: number; clientId: string | null };
+    assert.deepEqual([notice.documentId, notice.pageId, notice.seq, notice.clientId], [id, pageId, 1, "web"]);
+  } finally {
+    controller.abort();
+  }
+});
+
+test("another account's mobile key lists none of a whiteboard", async () => {
   const mira = await h.asUser();
   const lee = await h.asUser();
   const board = await (await h.asToken(mira, "mobile")).inject({ method: "POST", url: "/api/whiteboards", payload: { title: "Mine" } });
