@@ -6,14 +6,14 @@
 // interface below, which is also the upgrade seam: a move past 0.18.1 changes this file and its tests only.
 
 import "@excalidraw/excalidraw/index.css";
-import { CaptureUpdateAction, Excalidraw, MainMenu, exportToBlob, getSceneVersion, newElementWith, restoreElements } from "@excalidraw/excalidraw";
+import { CaptureUpdateAction, Excalidraw, MainMenu, exportToBlob, newElementWith, restoreElements } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement, ExcalidrawImageElement, ExcalidrawTextElement, FileId, OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFileData, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { orderElements, type StoredElement } from "@ensemble/drawing";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { LAUNCHER_FLOOR_EVENT } from "@/components/assistant/ask-launcher";
-import { CANVAS_ACTIONS, SETTLE_MS, isBusy, sha256Hex, type CanvasFile, type CanvasHandle, type CanvasMenuEntry, type CanvasPointer, type CanvasViewport } from "./canvas-types";
+import { CANVAS_ACTIONS, SETTLE_MS, changedHere, isBusy, mergeRemote, settleHeld, sha256Hex, type CanvasFile, type CanvasHandle, type CanvasMenuEntry, type CanvasPointer, type CanvasViewport } from "./canvas-types";
 
 export type ExcalidrawCanvasProps = {
   /** The scene on mount. Later changes come through the handle; remount (`key`) to load another board. */
@@ -130,7 +130,10 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
   const frame = useRef<HTMLDivElement>(null);
   const callbacks = useRef(props);
   callbacks.current = props;
-  const sceneVersion = useRef(-1);
+  /** Each element's version as this tab last handed it to DrawingSync or took it from there (`changedHere`). */
+  const handed = useRef<Map<string, number> | null>(null);
+  /** Copies from elsewhere held back while this tab's copy was in hand or unsent (`mergeRemote`, `settleHeld`). */
+  const held = useRef(new Map<string, ExcalidrawElement>());
   const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seenFiles = useRef(new Set<string>());
   const penReported = useRef(false);
@@ -153,65 +156,71 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
+  // The scene on mount is DrawingSync's: nothing in it is this tab's to send yet.
+  if (handed.current === null) handed.current = new Map(initialData.elements.map((element) => [element.id, element.version]));
+  const versions = () => handed.current!;
 
   const settle = (excalidraw: ExcalidrawImperativeAPI) => {
     if (settleTimer.current) clearTimeout(settleTimer.current);
     settleTimer.current = null;
     let elements = excalidraw.getSceneElementsIncludingDeleted();
+    // Copies from elsewhere that waited for this settle: theirs where this tab did not change the element after
+    // all, or this tab's copy lifted above theirs where it did.
+    const { take, lift } = settleHeld(elements, inHand(excalidraw.getAppState()), versions(), held.current);
+    if (take.size) {
+      excalidraw.updateScene({ elements: measured(elements.map((element) => take.get(element.id) ?? element), new Set(take.keys())) as ExcalidrawElement[], captureUpdate: CaptureUpdateAction.NEVER });
+      elements = excalidraw.getSceneElementsIncludingDeleted();
+    }
     // Text pasted with the server-side font is saved in Helvetica, so nobody's browser looks for that font.
-    const serverFont = elements.filter((element) => element.type === "text" && !element.isDeleted && (element as { fontFamily?: number }).fontFamily === SERVER_SIDE_FONT);
-    if (serverFont.length) {
-      const ids = new Set(serverFont.map((element) => element.id));
+    const isServerFont = (element: ExcalidrawElement) => element.type === "text" && !element.isDeleted && (element as { fontFamily?: number }).fontFamily === SERVER_SIDE_FONT;
+    if (lift.size || elements.some(isServerFont)) {
       excalidraw.updateScene({
-        elements: elements.map((element) => (ids.has(element.id) ? newElementWith(element as never, { fontFamily: LOCAL_FONT } as never) : element)),
+        elements: elements.map((element) => {
+          const above = lift.get(element.id);
+          const serverFont = isServerFont(element);
+          if (above === undefined && !serverFont) return element;
+          const base = above === undefined ? element : ({ ...element, version: above } as ExcalidrawElement);
+          return newElementWith(base as never, (serverFont ? { fontFamily: LOCAL_FONT } : {}) as never, above !== undefined);
+        }),
         captureUpdate: CaptureUpdateAction.EVENTUALLY,
       });
       elements = excalidraw.getSceneElementsIncludingDeleted();
     }
-    const version = getSceneVersion(elements);
-    if (version === sceneVersion.current) return;
-    sceneVersion.current = version;
+    if (!elements.some((element) => changedHere(versions(), element))) return;
+    for (const element of elements) versions().set(element.id, element.version);
     callbacks.current.onSettle(asStored(elements));
   };
 
   const handle = useMemo<CanvasHandle | null>(() => {
     if (!api) return null;
     const scene = () => api.getSceneElementsIncludingDeleted();
-    const mark = () => {
-      // What was applied from elsewhere is not a change of this tab's: the next settle starts from it. Not while a
-      // settle waits: the scene then also holds this tab's own change, which must still reach DrawingSync (it skips
-      // the copies it already has, by version).
-      if (settleTimer.current === null) sceneVersion.current = getSceneVersion(scene());
-    };
     return {
       applyRemote(elements) {
         if (!elements.length) return;
         // DrawingSync has merged already: its copies replace the canvas's by id, as given, even an older copy (an
-        // edit the server kept its own copy over). Only the element under the person's hands right now stays as
-        // it is: its next settle sends it, and the server's merge decides.
-        const copies = new Map(restoreAsGiven(elements).map((element) => [element.id, element]));
+        // edit the server kept its own copy over). An element under the person's hands right now, or changed here
+        // since the last settle, stays as it is: that settle sends it (`mergeRemote`, `settleHeld`), and what
+        // arrives never makes this tab's own change look saved.
         const busy = inHand(api.getAppState());
-        const merged: ExcalidrawElement[] = [];
-        for (const element of scene()) {
-          const copy = copies.get(element.id);
-          copies.delete(element.id);
-          merged.push(copy && !busy.has(element.id) ? copy : element);
-        }
-        merged.push(...copies.values());
+        const merged = mergeRemote(scene(), restoreAsGiven(elements), busy, versions(), held.current);
         // Texts that arrived are sized here (a copy from elsewhere carries the size measured there).
         const texts = new Set(elements.filter((element) => element.type === "text").map((element) => element.id));
         const sized = texts.size ? measured(merged, texts, busy) : merged;
         api.updateScene({ elements: orderElements(asStored(sized)) as unknown as ExcalidrawElement[], captureUpdate: CaptureUpdateAction.NEVER });
-        mark();
       },
       reset(elements) {
-        api.updateScene({ elements: measured(restoreAsGiven(elements)) as ExcalidrawElement[], captureUpdate: CaptureUpdateAction.NEVER });
-        mark();
+        const next = measured(restoreAsGiven(elements));
+        held.current.clear();
+        handed.current = new Map(next.map((element) => [element.id, element.version]));
+        api.updateScene({ elements: next as ExcalidrawElement[], captureUpdate: CaptureUpdateAction.NEVER });
       },
       remove(ids) {
         const gone = new Set(ids);
+        for (const id of ids) {
+          versions().delete(id);
+          held.current.delete(id);
+        }
         api.updateScene({ elements: scene().filter((element) => !gone.has(element.id)), captureUpdate: CaptureUpdateAction.NEVER });
-        mark();
       },
       scene: () => asStored(scene()),
       files: () => {
@@ -411,7 +420,7 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
       settleTimer.current = null;
       return;
     }
-    if (getSceneVersion(elements) === sceneVersion.current) return;
+    if (!held.current.size && !elements.some((element) => changedHere(versions(), element))) return;
     if (settleTimer.current) clearTimeout(settleTimer.current);
     settleTimer.current = setTimeout(() => settle(excalidraw), SETTLE_MS);
   };

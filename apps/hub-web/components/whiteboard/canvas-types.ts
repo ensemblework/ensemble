@@ -1,4 +1,4 @@
-import type { StoredElement } from "@ensemble/drawing";
+import { wins, type StoredElement } from "@ensemble/drawing";
 import type { ReactElement } from "react";
 
 // What the Hub knows about the whiteboard canvas, without importing Excalidraw: the adapter
@@ -27,8 +27,8 @@ export type CanvasMenuEntry = { id: string; label: string; icon?: ReactElement; 
 export type CanvasHandle = {
   /**
    * DrawingSync's copies (another tab's or person's changes, or the server's own copy kept over an edit it
-   * refused): they replace the canvas's by id exactly as given, never undoable. Only an element the person is
-   * changing this moment keeps its local copy.
+   * refused): they replace the canvas's by id exactly as given, never undoable. An element the person is changing
+   * this moment, or changed since the last settle, keeps its local copy for that settle to send (`mergeRemote`).
    */
   applyRemote(elements: readonly StoredElement[]): void;
   /** Replaces the whole scene: the page was read again. */
@@ -123,3 +123,70 @@ export const FIRST_THUMBNAIL_MS = 1_000;
 
 /** The pen tool on this device, remembered: a person who drew with a pen starts the next board with it. */
 export const PEN_KEY = "ensemble.whiteboard.pen";
+
+type Versioned = { id: string; version: number; versionNonce: number };
+
+/**
+ * Whether this tab changed an element since it last handed it to DrawingSync (a settle) or took it from there
+ * (on mount, applied from elsewhere, a reset): `handed` holds those versions by id. Per element, so a copy that
+ * arrives from elsewhere never makes an edit of this tab's look saved.
+ */
+export function changedHere(handed: ReadonlyMap<string, number>, element: { id: string; version: number }): boolean {
+  return handed.get(element.id) !== element.version;
+}
+
+/**
+ * Copies from elsewhere onto the canvas: each replaces the canvas's copy by id, as given (and counts as handed),
+ * except where the person is changing that element this moment (`busy`) or changed it since the last settle. Those
+ * keep the local copy; the copy from elsewhere waits in `held` for the next settle (`settleHeld`).
+ */
+export function mergeRemote<T extends Versioned>(scene: readonly T[], copies: readonly T[], busy: ReadonlySet<string>, handed: Map<string, number>, held: Map<string, T>): T[] {
+  const incoming = new Map(copies.map((copy) => [copy.id, copy]));
+  const merged: T[] = [];
+  for (const element of scene) {
+    const copy = incoming.get(element.id);
+    if (!copy) {
+      merged.push(element);
+      continue;
+    }
+    incoming.delete(element.id);
+    if (busy.has(element.id) || changedHere(handed, element)) {
+      held.set(element.id, copy);
+      merged.push(element);
+      continue;
+    }
+    held.delete(element.id);
+    handed.set(element.id, copy.version);
+    merged.push(copy);
+  }
+  for (const copy of incoming.values()) {
+    held.delete(copy.id);
+    handed.set(copy.id, copy.version);
+    merged.push(copy);
+  }
+  return merged;
+}
+
+/**
+ * What a settle does with the copies from elsewhere it held back. Where this tab did change the element, its copy
+ * goes out lifted above theirs (`lift`: the version to go past), so the merge takes it as it would have had the
+ * edit come first. Where it did not (a drag that never moved), theirs goes on the canvas now (`take`). Elements
+ * still in the person's hands stay held.
+ */
+export function settleHeld<T extends Versioned>(scene: readonly T[], busy: ReadonlySet<string>, handed: Map<string, number>, held: Map<string, T>): { take: Map<string, T>; lift: Map<string, number> } {
+  const take = new Map<string, T>();
+  const lift = new Map<string, number>();
+  if (!held.size) return { take, lift };
+  const byId = new Map(scene.map((element) => [element.id, element]));
+  for (const [id, theirs] of [...held]) {
+    if (busy.has(id)) continue;
+    held.delete(id);
+    const mine = byId.get(id);
+    if (!mine) continue;
+    if (!changedHere(handed, mine)) {
+      take.set(id, theirs);
+      handed.set(id, theirs.version);
+    } else if (!wins(mine, theirs)) lift.set(id, theirs.version);
+  }
+  return { take, lift };
+}

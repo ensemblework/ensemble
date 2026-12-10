@@ -272,6 +272,51 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`text drawn whole: ${Math.round(whole)} of ${Math.round(quarter)} px, then ${Math.round(longer)} of ${Math.round(wholeQuarter)} px (stored width 12)`);
     await sizedContext.close();
 
+    // A change from elsewhere that lands while this tab holds its own change mid-gesture never makes that change
+    // look saved: a shape dragged and held still, and a rectangle drawn and held, are saved once the pointer lifts
+    // (without moving again), and the change from elsewhere stands too.
+    const heldBoard = (await mira.call("/api/whiteboards", { method: "POST", body: JSON.stringify({ title: "Held still" }) })).whiteboard;
+    const heldUrl = `/api/drawings/whiteboard/${heldBoard.id}/pages/${heldBoard.pageId}`;
+    const writeHeld = (elements) => mira.call(`${heldUrl}/elements`, { method: "POST", body: JSON.stringify({ clientId: "other-screen", elements }) });
+    const far = (x, version) => rectangle("far", "a1", x, 600, version, { width: 100, height: 50 });
+    await writeHeld([rectangle("big", "a0", 0, 0, 1, { width: 600, height: 400, backgroundColor: "#a5d8ff" }), far(0, 1)]);
+    const { context: heldContext } = await contextFor(browser, mira);
+    const heldPage = await heldContext.newPage();
+    await openBoard(heldPage, heldBoard.id);
+    await heldPage.waitForTimeout(1_000);
+    const heldArea = await stage(heldPage);
+    const point = (x, y) => [heldArea.x + heldArea.width * x, heldArea.y + heldArea.height * y];
+    const storedHeld = async () => Object.fromEntries((await mira.call(heldUrl)).elements.map((element) => [element.id, element]));
+    const holdThenLift = async (gesture, change) => {
+      await gesture();
+      await writeHeld([change]);
+      await heldPage.waitForTimeout(2_000);
+      const wrote = heldPage.waitForResponse((response) => response.url().endsWith("/elements") && response.request().method() === "POST", { timeout: 10_000 }).catch(() => null);
+      await heldPage.mouse.up();
+      assert.ok(await wrote, "the change held through the arrival is sent once the pointer lifts");
+      await saved(heldPage);
+    };
+    await holdThenLift(async () => {
+      await heldPage.mouse.move(...point(0.5, 0.4));
+      await heldPage.mouse.down();
+      await heldPage.mouse.move(...point(0.55, 0.45), { steps: 8 });
+    }, far(40, 2));
+    let heldNow = await storedHeld();
+    assert.ok(heldNow.big.version > 1 && heldNow.big.x > 0, `the shape dragged and held still is saved (x ${heldNow.big.x}, v${heldNow.big.version})`);
+    assert.deepEqual([heldNow.far.version, heldNow.far.x], [2, 40], "the change from elsewhere stands");
+    await heldPage.keyboard.press("Escape");
+    await heldPage.keyboard.press("r");
+    await holdThenLift(async () => {
+      await heldPage.mouse.move(...point(0.74, 0.8));
+      await heldPage.mouse.down();
+      await heldPage.mouse.move(...point(0.86, 0.9), { steps: 8 });
+    }, far(80, 3));
+    heldNow = await storedHeld();
+    assert.equal(Object.values(heldNow).filter((element) => element.type === "rectangle" && !element.isDeleted).length, 3, "the rectangle drawn and held is saved");
+    assert.deepEqual([heldNow.far.version, heldNow.far.x], [3, 80], "the change from elsewhere stands");
+    console.log("changes held through an arrival: saved");
+    await heldContext.close();
+
     // Another tab's changes arrive as given: a label changed alone stays bound to its box, and shapes moved
     // elsewhere are not written back by this tab.
     const two = (await mira.call("/api/whiteboards", { method: "POST", body: JSON.stringify({ title: "Two tabs" }) })).whiteboard;
