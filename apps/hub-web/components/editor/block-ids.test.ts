@@ -219,3 +219,48 @@ test("words copied from inside a quote to past it, pasted into an empty quote li
     editor.destroy();
   }
 });
+
+/** The page editor itself (Markdown shortcuts, task lists, toggles), as a page opens it. */
+const page = (...content: Json[]) => new Editor({ extensions: editorExtensions(() => [], ""), content: { type: "doc", content } });
+/** Typed as a keyboard types: each character through the input rules first. */
+function type(editor: Editor, text: string) {
+  for (const character of text) {
+    const { from, to } = editor.state.selection;
+    const handled = editor.view.someProp("handleTextInput", (handle) => handle(editor.view, from, to, character, () => editor.state.tr.insertText(character, from, to)));
+    if (!handled) editor.view.dispatch(editor.state.tr.insertText(character, from, to));
+  }
+}
+
+test("Backspace right after a Markdown shortcut gives the characters back, as before ids", () => {
+  for (const shortcut of ["# ", "> ", "- ", "1. ", "[] "]) {
+    const editor = page(p("Intro", { blockId: "intro" }), p("", { blockId: "line" }));
+    try {
+      editor.commands.setTextSelection(editor.state.doc.child(0).nodeSize + 1);
+      type(editor, shortcut);
+      assert.notEqual(editor.state.doc.child(1).type.name === "paragraph" && editor.state.doc.child(1).textContent === shortcut, true, `${shortcut}: the shortcut applied`);
+      press(editor, "Backspace");
+      assert.equal(editor.state.doc.child(1).type.name, "paragraph", `${shortcut}: back to a line`);
+      assert.equal(editor.state.doc.child(1).textContent, shortcut, `${shortcut}: with its characters`);
+      assert.equal(editor.state.doc.childCount, 2);
+    } finally {
+      editor.destroy();
+    }
+  }
+});
+
+test("Enter at the end of a bold or italic line goes on in that style", () => {
+  for (const mark of ["bold", "italic"]) {
+    for (const attrs of [{ blockId: "styled" }, undefined]) {
+      const editor = page({ type: "paragraph", ...(attrs ? { attrs } : {}), content: [{ type: "text", text: "Styled", marks: [{ type: mark }] }] });
+      try {
+        editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+        press(editor, "Enter");
+        assert.deepEqual((editor.state.storedMarks ?? []).map((item) => item.type.name), [mark], `${mark}, ${attrs ? "named" : "unnamed"} line`);
+        type(editor, "x");
+        assert.ok(editor.state.doc.child(1).firstChild?.marks.some((item) => item.type.name === mark), "the next word is in it");
+      } finally {
+        editor.destroy();
+      }
+    }
+  }
+});

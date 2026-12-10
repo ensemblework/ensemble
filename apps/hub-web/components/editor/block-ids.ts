@@ -1,6 +1,6 @@
 import { Extension } from "@tiptap/core";
 import { Fragment, Slice, type Node as PMNode, type ResolvedPos } from "@tiptap/pm/model";
-import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
+import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { BLOCK_ID_ATTR, SPACE_ATTR, blockAttrChanges, isBlockId, spaceHeight, type BlockAttrChange } from "@ensemble/shared-types/page-blocks";
 
@@ -80,6 +80,22 @@ function mergeable(slice: Slice, $from: ResolvedPos): Slice {
   return new Slice(rebuild(slice.content, 0), slice.openStart, slice.openEnd);
 }
 const INK = new Set<string>([BLOCK_ID_ATTR, SPACE_ATTR]);
+
+/**
+ * An appended change keeps what the change it follows set for the next keystroke: the stored marks (Enter at
+ * the end of a bold line goes on in bold; a step clears them) and an input rule's undo (Backspace right after
+ * "# " or "- " gives the characters back; the input rules drop it on any other change to the document).
+ */
+function following(tr: Transaction, transactions: readonly Transaction[], state: EditorState): Transaction {
+  tr.setStoredMarks(state.storedMarks);
+  for (const plugin of state.plugins) {
+    if (!(plugin.spec as { isInputRules?: boolean }).isInputRules) continue;
+    let undoable: unknown;
+    for (const each of transactions) undoable = each.getMeta(plugin) ?? undoable;
+    if (undoable) tr.setMeta(plugin, undoable);
+  }
+  return tr;
+}
 
 /** Changes typed here, as opposed to steps from the server or a document swapped in without saving. */
 function typedHere(tr: Transaction): boolean {
@@ -168,7 +184,7 @@ export const BlockIds = Extension.create({
           if (!namings.length) return null;
           const tr = state.tr;
           for (const change of namings) tr.setNodeAttribute(change.pos, change.attr, change.value);
-          return tr.setMeta("addToHistory", false);
+          return following(tr, transactions, state).setMeta("addToHistory", false);
         },
         props: {
           handleDOMEvents: {
@@ -221,7 +237,7 @@ export const BlockIds = Extension.create({
           if (!renames.length) return null;
           const tr = state.tr;
           for (const change of renames) tr.setNodeAttribute(change.pos, change.attr, change.value);
-          return tr;
+          return following(tr, transactions, state);
         },
       }),
     ];
