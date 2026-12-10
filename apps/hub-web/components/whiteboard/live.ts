@@ -2,11 +2,11 @@ import type { StoredElement } from "@ensemble/drawing";
 
 // Live collaboration on a whiteboard (docs/stylus-drawing-build.md, D4), with no Excalidraw import: who is on
 // the board and who draws (`POST …/watch`, renewed while it is open), this person's pointer and stroke in
-// progress going out (`…/pointer`, `…/live`, straight to the API like the event stream), and other people's
+// progress going out (`…/pointer`, `…/live`, only while another screen is on the board), and other people's
 // arriving as `drawing.pointer`, `drawing.live` and `drawing.watchers` frames that only the board's screens hear.
 
 export type LivePerson = { accountId: string; name: string; initials: string; color: string; editing: boolean; waiting: boolean };
-export type WatchAnswer = { editing: boolean; limit: number; renewMs: number; expiresMs: number; people: LivePerson[] };
+export type WatchAnswer = { editing: boolean; limit: number; screens?: number; renewMs: number; expiresMs: number; people: LivePerson[] };
 export type LivePointer = { x: number; y: number; tool: "pointer" | "laser"; down: boolean };
 
 /** Another person's stroke in progress, as the canvas overlay draws it (Excalidraw freedraw fields). */
@@ -23,6 +23,8 @@ export type LiveStrokeElement = {
   opacity: number;
 };
 export type LiveStroke = { key: string; accountId: string; element: LiveStrokeElement; done: boolean; at: number };
+/** Another screen's pointer, keyed by `accountId:client`. */
+export type LiveCursor = LivePointer & { accountId: string; at: number };
 
 type StrokeFrame = Omit<LiveStrokeElement, "type"> & { from: number; done: boolean };
 
@@ -37,10 +39,14 @@ export type LiveState = {
   joined: boolean;
   editing: boolean;
   limit: number;
+  /** Screens on the board, this one included (0 until the first answer). */
+  screens: number;
   people: readonly LivePerson[];
-  /** Other people's pointers, by account. */
-  pointers: ReadonlyMap<string, LivePointer & { at: number }>;
+  /** Other screens' pointers, by `accountId:client`. */
+  pointers: ReadonlyMap<string, LiveCursor>;
   strokes: readonly LiveStroke[];
+  /** The session ended: nothing more goes out from this screen. */
+  signedOut: boolean;
 };
 
 /** At most this often a pointer goes out (about twelve a second). */
@@ -51,16 +57,18 @@ export const LIVE_MS = 100;
 export const STROKE_IDLE_MS = 3_000;
 export const STROKE_DONE_MS = 6_000;
 const FRAME_POINTS_MAX = 600;
+/** The most points a stroke in progress grows to on a receiver; the finished element brings the rest. */
+export const LIVE_STROKE_POINTS_MAX = 4_000;
 
 type Timers = { set: (run: () => void, ms: number) => unknown; clear: (handle: unknown) => void };
 
-const EMPTY_POINTERS: ReadonlyMap<string, LivePointer & { at: number }> = new Map();
+const EMPTY_POINTERS: ReadonlyMap<string, LiveCursor> = new Map();
 
 /** Boards open on this screen (by board id), so closing one view does not close the board under another view of it. */
 const openHere = new Map<string, number>();
 
 export class BoardLive {
-  private state: LiveState = { joined: false, editing: false, limit: 5, people: [], pointers: EMPTY_POINTERS, strokes: [] };
+  private state: LiveState = { joined: false, editing: false, limit: 5, screens: 0, people: [], pointers: EMPTY_POINTERS, strokes: [], signedOut: false };
   private readonly listeners = new Set<() => void>();
   private readonly timers: Timers;
   private readonly now: () => number;
@@ -112,15 +120,16 @@ export class BoardLive {
     return this.renew();
   }
 
-  /** Says the board is still open (or asks for a place again), now. */
+  /** Says the board is still open (or asks for a place again), now. Nothing once the board is closed here. */
   async renew(): Promise<void> {
+    if (this.stopped) return;
     if (this.renewTimer !== null) this.timers.clear(this.renewTimer);
     this.renewTimer = null;
     try {
       const answer = await this.options.api.watch({ client: this.options.client, open: true, edit: this.options.wantsEdit() });
       if (this.stopped) return;
       this.renewMs = answer.renewMs;
-      this.set({ joined: true, editing: answer.editing, limit: answer.limit, people: answer.people, ...this.keepPresent(answer.people) });
+      this.set({ joined: true, editing: answer.editing, limit: answer.limit, screens: answer.screens ?? this.state.screens, people: answer.people, signedOut: false, ...this.keepPresent(answer.people) });
     } catch {
       // Offline or the server restarted: the next renewal asks again. Saving waits in the outbox meanwhile.
       if (!this.state.joined && !this.stopped) this.set({ joined: true, editing: this.options.wantsEdit() });
@@ -143,9 +152,17 @@ export class BoardLive {
     void this.options.api.watch({ client: this.options.client, open: false, edit: false }, options).catch(() => undefined);
   }
 
-  /** This person's pointer moved (scene coordinates). Sent at most every `POINTER_MS`; a stroke in progress carries it instead. */
+  /** Another screen is on the board to hear this one's frames. */
+  private heard(): boolean {
+    return this.state.screens > 1 && !this.state.signedOut;
+  }
+
+  /**
+   * This person's pointer moved (scene coordinates). Sent at most every `POINTER_MS`, and only while another
+   * screen is on the board; a stroke in progress carries it instead.
+   */
   pointer(pointer: LivePointer): void {
-    if (!this.state.editing || this.stopped || this.outgoing) return;
+    if (!this.state.editing || this.stopped || this.outgoing || !this.heard()) return;
     this.pendingPointer = pointer;
     if (this.pointerTimer !== null) return;
     const wait = Math.max(0, POINTER_MS - (this.now() - this.lastPointerAt));
@@ -153,7 +170,7 @@ export class BoardLive {
       this.pointerTimer = null;
       const next = this.pendingPointer;
       this.pendingPointer = null;
-      if (!next || this.stopped || !this.state.editing) return;
+      if (!next || this.stopped || !this.state.editing || !this.heard()) return;
       this.lastPointerAt = this.now();
       void this.options.api.pointer({ client: this.options.client, pointer: next }).catch((error: unknown) => this.refusedFrame(error));
     }, wait);
@@ -186,6 +203,12 @@ export class BoardLive {
     const outgoing = this.outgoing;
     const element = outgoing?.element as unknown as { id: string; x: number; y: number; points?: Array<[number, number]>; pressures?: number[]; simulatePressure?: boolean; strokeColor?: string; strokeWidth?: number; opacity?: number } | null;
     if (!outgoing || !element) return;
+    // Alone on the board: nothing goes out, and nothing counts as sent, so someone arriving mid-stroke gets it all.
+    if (!this.heard()) {
+      if (outgoing.done) this.outgoing = null;
+      else this.liveTimer = this.timers.set(() => this.flushLive(), LIVE_MS);
+      return;
+    }
     const points = (element.points ?? []).slice(outgoing.sent, outgoing.sent + FRAME_POINTS_MAX);
     if (!points.length && !outgoing.done) return;
     const pressures = element.pressures?.length ? element.pressures.slice(outgoing.sent, outgoing.sent + points.length) : undefined;
@@ -217,9 +240,18 @@ export class BoardLive {
     else if (more || !outgoing.done) this.liveTimer = this.timers.set(() => this.flushLive(), LIVE_MS);
   }
 
-  /** A frame the server refused for want of a place (the server restarted, the watch lapsed): ask again. */
+  /**
+   * A frame the server refused. For want of a place or a watch (the server restarted, the watch lapsed): ask
+   * again. The session ended (401): nothing more goes out from this screen; the next save takes the person to sign in.
+   */
   private refusedFrame(error: unknown): void {
-    if ((error as { status?: number } | null)?.status === 409) void this.renew();
+    const status = (error as { status?: number } | null)?.status;
+    if (status === 401) {
+      this.outgoing = null;
+      this.set({ signedOut: true });
+      return;
+    }
+    if (status === 409) void this.renew();
   }
 
   /** A frame from the event stream for this board. */
@@ -230,25 +262,33 @@ export class BoardLive {
     if (event === "drawing.watchers") {
       const people = Array.isArray(row.people) ? (row.people as LivePerson[]) : [];
       const mine = people.find((person) => person.accountId === this.options.me);
-      this.set({ people, limit: typeof row.limit === "number" ? row.limit : this.state.limit, editing: Boolean(mine?.editing), ...this.keepPresent(people) });
+      const screens = typeof row.screens === "number" ? row.screens : this.state.screens;
+      this.set({ people, screens, limit: typeof row.limit === "number" ? row.limit : this.state.limit, editing: Boolean(mine?.editing), ...this.keepPresent(people) });
       return;
     }
-    if (row.client === this.options.client || typeof row.accountId !== "string") return;
+    if (typeof row.accountId !== "string" || typeof row.client !== "string") return;
+    if (row.accountId === this.options.me && row.client === this.options.client) return;
     const accountId = row.accountId;
+    const screen = `${accountId}:${row.client}`;
     const at = this.now();
     if (event === "drawing.pointer") {
       const pointers = new Map(this.state.pointers);
-      pointers.set(accountId, { x: Number(row.x), y: Number(row.y), tool: row.tool === "laser" ? "laser" : "pointer", down: row.down === true, at });
+      pointers.set(screen, { accountId, x: Number(row.x), y: Number(row.y), tool: row.tool === "laser" ? "laser" : "pointer", down: row.down === true, at });
       this.set({ pointers });
       return;
     }
     if (event === "drawing.live" && row.stroke && typeof row.stroke === "object") {
       const frame = row.stroke as StrokeFrame;
-      const key = `${String(row.client)}:${frame.id}`;
+      const key = `${screen}:${frame.id}`;
       const current = this.state.strokes.find((stroke) => stroke.key === key);
-      const base = current && frame.from <= current.element.points.length ? current.element : null;
-      const points = [...(base?.points.slice(0, frame.from) ?? current?.element.points ?? []), ...frame.points];
-      const pressures = frame.pressures ? [...(base?.pressures.slice(0, frame.from) ?? current?.element.pressures ?? []), ...frame.pressures] : [];
+      // Frames follow on from what is here: one that does not (lost, out of order, or a stroke joined midway) is
+      // dropped, and the finished element brings the stroke. A stroke stops growing here at the cap.
+      const known = current?.element.points.length ?? 0;
+      if (frame.from !== known || !Array.isArray(frame.points)) return;
+      const room = Math.max(0, LIVE_STROKE_POINTS_MAX - known);
+      const added = frame.points.slice(0, room);
+      const points = [...(current?.element.points ?? []), ...added];
+      const pressures = frame.pressures ? [...(current?.element.pressures ?? []), ...frame.pressures.slice(0, room)] : [];
       const element: LiveStrokeElement = {
         id: frame.id,
         type: "freedraw",
@@ -267,7 +307,7 @@ export class BoardLive {
       const next: Partial<LiveState> = { strokes };
       if (pointer && typeof pointer.x === "number" && typeof pointer.y === "number") {
         const pointers = new Map(this.state.pointers);
-        pointers.set(accountId, { x: pointer.x, y: pointer.y, tool: "pointer", down: !frame.done, at });
+        pointers.set(screen, { accountId, x: pointer.x, y: pointer.y, tool: "pointer", down: !frame.done, at });
         next.pointers = pointers;
       }
       this.set(next);
@@ -301,7 +341,7 @@ export class BoardLive {
   /** Pointers and strokes of people no longer on the board go with them. */
   private keepPresent(people: readonly LivePerson[]): Partial<LiveState> {
     const here = new Set(people.filter((person) => person.editing).map((person) => person.accountId));
-    const pointers = new Map([...this.state.pointers].filter(([accountId]) => here.has(accountId)));
+    const pointers = new Map([...this.state.pointers].filter(([, pointer]) => here.has(pointer.accountId)));
     const strokes = this.state.strokes.filter((stroke) => here.has(stroke.accountId));
     return {
       ...(pointers.size !== this.state.pointers.size ? { pointers } : {}),

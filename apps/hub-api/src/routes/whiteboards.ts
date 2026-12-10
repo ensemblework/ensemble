@@ -5,7 +5,7 @@ import { declareModule } from "../lib/module-gate.js";
 import { DrawingError } from "../drawings/store.js";
 import { CLIENT_ID } from "../lib/code-watch.js";
 import { onMemberRevoked } from "../sharing/revoke.js";
-import { WHITEBOARD_LIVE_EDITORS, boardsLive, dropPerson, holdsPlace, publishToBoard, watchBoard } from "../drawings/whiteboard-live.js";
+import { WHITEBOARD_LIVE_EDITORS, boardsLive, drawingOn, dropPerson, holdsPlace, isWatching, publishToBoard, watchBoard } from "../drawings/whiteboard-live.js";
 import {
   BACKGROUND_RE,
   IMAGE_MAX_BYTES,
@@ -69,11 +69,16 @@ const LiveStroke = z
   .strict()
   .refine((stroke) => !stroke.pressures || stroke.pressures.length === stroke.points.length, { message: "pressures must match points" });
 
+/** Someone removed from a space leaves its boards at once: their place frees and frames stop reaching them. */
+const leaveBoards = async (_db: unknown, spaceIds: string[], accountId: string) => dropPerson(spaceIds, accountId);
+
+/** Board presence is chatty (a renewal every 15 s, frames about ten a second): only warnings and errors are logged. */
+const QUIET = { logLevel: "warn" } as const;
+
 export async function whiteboardRoutes(app: FastifyInstance): Promise<void> {
   declareModule(app, "drawings");
   const db = app.prisma;
-  // Someone removed from a space leaves its boards at once: their place frees and frames stop reaching them.
-  onMemberRevoked(async (_db, spaceIds, accountId) => dropPerson(spaceIds, accountId));
+  onMemberRevoked(leaveBoards);
 
   app.get("/api/whiteboards", async (request) => {
     const { archived } = z.object({ archived: z.enum(["0", "1"]).optional() }).parse(request.query);
@@ -95,41 +100,53 @@ export async function whiteboardRoutes(app: FastifyInstance): Promise<void> {
     return { whiteboard };
   });
 
-  /** Rename, archive (`archived: true`), restore (`archived: false`), or set the shared background colour. */
+  /**
+   * Rename, archive (`archived: true`), restore (`archived: false`), or set the shared background colour. While
+   * people are drawing on the board, only one of them may archive it (archiving ends everyone's drawing); the
+   * places cap drawing, not renaming or the background.
+   */
   app.patch("/api/whiteboards/:id", async (request) => {
     const { id } = z.object({ id: Id }).parse(request.params);
     const body = Change.parse(request.body ?? {});
+    if (body.archived === true && drawingOn(request.userId, id) > 0 && !holdsPlace(request.userId, id, accountIdOf(request))) {
+      throw new DrawingError(409, "People are drawing on this whiteboard. One of them can archive it, or archive it once they have left.", "drawing_now");
+    }
     return { whiteboard: await changeWhiteboard(db, { space: request.userId, account: accountIdOf(request), id, ...body }) };
   });
 
   /**
    * This screen has the board open (`open: true`, at once and every `renewMs` while it is), or no longer. `edit`
    * asks for one of the board's `WHITEBOARD_LIVE_EDITORS` places; a person's screens share theirs. Answers
-   * whether this person may draw and who is on the board. Class `live`: a viewer of the space watches too.
+   * whether this person may draw and who is on the board. Class `live`: a viewer of the space watches too. Only
+   * members of the space: someone shared one item, or holding a public link, gets the 404 a board outside the
+   * space gets, and never learns who is on a board.
    */
-  app.post("/api/whiteboards/:id/watch", async (request) => {
+  app.post("/api/whiteboards/:id/watch", QUIET, async (request) => {
     const { id } = z.object({ id: Id }).parse(request.params);
     const body = z.object({ open: z.boolean().default(true), client: Client, edit: z.boolean().default(false) }).strict().parse(request.body ?? {});
+    const access = request.access;
+    if (access?.kind === "share" || access?.kind === "link") throw new DrawingError(404, "That whiteboard is not in this space.");
     const board = await whiteboardView(db, request.userId, id);
     if (!board) throw new DrawingError(404, "That whiteboard is not in this space.");
-    const access = request.access;
     // A viewer of the space, and an archived board, never take a place.
-    const mayDraw = !board.archivedAt && !(access?.kind === "member" && access.role === "viewer") && access?.kind !== "share" && access?.kind !== "link";
+    const mayDraw = !board.archivedAt && !(access?.kind === "member" && access.role === "viewer");
     return watchBoard(db, { space: request.userId, id, account: accountIdOf(request), client: body.client, open: body.open, edit: body.edit && mayDraw });
   });
 
-  const needPlace = (space: string, id: string, account: string) => {
+  /** Frames come from a screen watching the board (the `client` it names, with its own account) whose person holds a place. */
+  const needPlace = (space: string, id: string, account: string, client: string) => {
+    if (!isWatching(space, id, account, client)) throw new DrawingError(409, "This screen is not on that whiteboard. Open it again.", "not_watching");
     if (!holdsPlace(space, id, account)) {
       throw new DrawingError(409, `${WHITEBOARD_LIVE_EDITORS} people are drawing on this whiteboard. You can draw once one of them leaves.`, "editor_place");
     }
   };
 
   /** Where this person's pointer is, in scene coordinates: to the other screens on the board, never stored. */
-  app.post("/api/whiteboards/:id/pointer", async (request, reply) => {
+  app.post("/api/whiteboards/:id/pointer", QUIET, async (request, reply) => {
     const { id } = z.object({ id: Id }).parse(request.params);
     const body = z.object({ client: Client, pointer: Pointer }).strict().parse(request.body ?? {});
     const account = accountIdOf(request);
-    needPlace(request.userId, id, account);
+    needPlace(request.userId, id, account, body.client);
     publishToBoard(request.userId, id, { account, client: body.client }, {
       event: "drawing.pointer",
       data: { kind: "whiteboard", id, accountId: account, client: body.client, ...body.pointer },
@@ -142,11 +159,11 @@ export async function whiteboardRoutes(app: FastifyInstance): Promise<void> {
    * A stroke in progress: the points drawn since the last frame, about ten a second, to the other screens on the
    * board, which draw it over the canvas until the finished element arrives. Never stored.
    */
-  app.post("/api/whiteboards/:id/live", async (request, reply) => {
+  app.post("/api/whiteboards/:id/live", QUIET, async (request, reply) => {
     const { id } = z.object({ id: Id }).parse(request.params);
     const body = z.object({ client: Client, stroke: LiveStroke, pointer: Pointer.optional() }).strict().parse(request.body ?? {});
     const account = accountIdOf(request);
-    needPlace(request.userId, id, account);
+    needPlace(request.userId, id, account, body.client);
     publishToBoard(request.userId, id, { account, client: body.client }, {
       event: "drawing.live",
       data: { kind: "whiteboard", id, accountId: account, client: body.client, stroke: body.stroke, ...(body.pointer ? { pointer: body.pointer } : {}) },

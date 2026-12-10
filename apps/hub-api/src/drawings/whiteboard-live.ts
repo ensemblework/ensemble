@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { sseHub, type Frame } from "../lib/sse.js";
+import { DrawingError } from "./store.js";
 import { colorFor } from "../sharing/presence.js";
 import { displayName, initialsOf } from "../sharing/store.js";
 
@@ -15,8 +16,10 @@ export const WHITEBOARD_LIVE_EDITORS = 5;
 export const WATCH_RENEW_MS = 15_000;
 /** A watch not renewed for this long is gone, and its place is free. */
 export const WATCH_EXPIRES_MS = 45_000;
-/** Screens one board keeps; past it the oldest are dropped. */
-const SCREENS_MAX = 200;
+/** Screens one board keeps. A screen past it is refused (429); nobody else's screen is dropped for it. */
+export const SCREENS_MAX = 200;
+/** Screens one person keeps on one board: a new one past it drops only that person's own oldest. */
+export const SCREENS_PER_PERSON = 8;
 const SWEEP_MS = 5_000;
 
 /** Soft, readable on light and dark: a person keeps their colour, and two people on a board never share one. */
@@ -39,6 +42,8 @@ export type WatchAnswer = {
   /** This screen's person may draw now. */
   editing: boolean;
   limit: number;
+  /** Screens on the board, this one included: frames go out only while there is another. */
+  screens: number;
   renewMs: number;
   expiresMs: number;
   people: BoardPerson[];
@@ -127,14 +132,22 @@ export function watchersOf(space: string, id: string, now = Date.now()): Set<str
   return new Set(board.screens.keys());
 }
 
-/** Tells everyone on the board who is here and who draws, and open lists that who is on it changed. */
+/** Who is on the board, and how many screens: a change of either is announced. */
+function presence(board: Board): string {
+  return `${board.screens.size}:${JSON.stringify(people(board))}`;
+}
+
+/**
+ * Tells everyone on the board who is here and who draws, and open lists (only the lists: `whiteboard.live`) that
+ * who is on it changed.
+ */
 function announce(board: Board): void {
-  sseHub.publish(board.space, { event: "whiteboard", data: { id: board.id }, about: { kind: "whiteboard", id: board.id } });
+  sseHub.publish(board.space, { event: "whiteboard.live", data: { id: board.id }, about: { kind: "whiteboard", id: board.id } });
   const watchers = new Set(board.screens.keys());
   if (!watchers.size) return;
   sseHub.publish(board.space, {
     event: "drawing.watchers",
-    data: { kind: "whiteboard", id: board.id, limit: WHITEBOARD_LIVE_EDITORS, people: people(board) },
+    data: { kind: "whiteboard", id: board.id, limit: WHITEBOARD_LIVE_EDITORS, screens: board.screens.size, people: people(board) },
     about: { kind: "whiteboard", id: board.id },
     watchers,
   });
@@ -166,7 +179,9 @@ async function learnName(db: PrismaClient, account: string): Promise<void> {
 
 /**
  * One screen opens (renews) or closes a board. `edit` asks for a place: granted while fewer than
- * `WHITEBOARD_LIVE_EDITORS` people hold one, or when this person already does on another screen.
+ * `WHITEBOARD_LIVE_EDITORS` people hold one, or when this person already does on another screen. A person keeps
+ * at most `SCREENS_PER_PERSON` screens on a board (a new one drops their own oldest); a new screen on a board
+ * that has `SCREENS_MAX` is refused (429 `board_full`).
  */
 export async function watchBoard(
   db: PrismaClient,
@@ -178,26 +193,47 @@ export async function watchBoard(
   const board = boardOf(input.space, input.id, input.open);
   const key = screenKey(input.account, input.client);
   if (board) {
-    const before = JSON.stringify(people(board));
+    const before = presence(board);
     expire(board, now);
     if (input.open) {
       const screen = board.screens.get(key);
+      if (!screen) {
+        const own = [...board.screens.entries()].filter(([, other]) => other.account === input.account).sort((a, b) => a[1].since - b[1].since);
+        if (own.length >= SCREENS_PER_PERSON) board.screens.delete(own[0]![0]);
+        else if (board.screens.size >= SCREENS_MAX) throw new DrawingError(429, "Too many screens have this whiteboard open. Try again in a moment.", "board_full");
+      }
       board.screens.set(key, { account: input.account, client: input.client, wantsEdit: input.edit, at: now, since: screen?.since ?? now });
-      while (board.screens.size > SCREENS_MAX) board.screens.delete(board.screens.keys().next().value!);
     } else {
       board.screens.delete(key);
     }
     allocate(board);
-    if (JSON.stringify(people(board)) !== before) announce(board);
+    if (presence(board) !== before) announce(board);
     if (!board.screens.size) boards.delete(boardKey(input.space, input.id));
   }
   return {
     editing: Boolean(input.open && board?.editors.has(input.account)),
     limit: WHITEBOARD_LIVE_EDITORS,
+    screens: board?.screens.size ?? 0,
     renewMs: WATCH_RENEW_MS,
     expiresMs: WATCH_EXPIRES_MS,
     people: board ? people(board) : [],
   };
+}
+
+/** Whether this screen (`account:client`) is watching the board: pointer and live frames come only from one. */
+export function isWatching(space: string, id: string, account: string, client: string, now = Date.now()): boolean {
+  const board = boardOf(space, id, false);
+  if (!board) return false;
+  if (expire(board, now)) settle(board);
+  return board.screens.has(screenKey(account, client));
+}
+
+/** How many people hold a place on the board now. */
+export function drawingOn(space: string, id: string, now = Date.now()): number {
+  const board = boardOf(space, id, false);
+  if (!board) return 0;
+  if (expire(board, now)) settle(board);
+  return board.editors.size;
 }
 
 /** Whether this person holds one of the board's places: the element write and live frames need one. */

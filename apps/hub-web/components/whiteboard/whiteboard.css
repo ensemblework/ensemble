@@ -150,18 +150,61 @@ input.wb-title:focus {
 .wb-canvas .default-sidebar-trigger {
   display: none !important;
 }
-/* Other people's strokes in progress, over the canvas in its scroll and zoom (excalidraw-canvas.tsx). */
-.wb-live-ink {
+/* Other people's strokes in progress and cursors, over the canvas (excalidraw-canvas.tsx, LiveLayer). */
+.wb-live {
   position: absolute;
   inset: 0;
   z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+/* The strokes sit in the scene's scroll and zoom: one transform, so panning redraws no outline. */
+.wb-live-ink {
+  position: absolute;
+  left: 0;
+  top: 0;
   width: 100%;
   height: 100%;
-  overflow: visible;
-  pointer-events: none;
+  transform-origin: 0 0;
 }
 .wb-live-ink.is-dark {
   filter: invert(93%) hue-rotate(180deg);
+}
+/* A cursor keeps its size on screen, in the colour the board gave its person. */
+.wb-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: flex-start;
+  transition: transform 90ms linear;
+}
+.wb-cursor svg {
+  flex: none;
+  fill: var(--wb-cursor);
+  stroke: #fff;
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.25));
+}
+.wb-cursor-name {
+  margin: 13px 0 0 -2px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--wb-cursor);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-cursor {
+    transition: none;
+  }
 }
 /* Who is on the board shows in the editor bar (people.tsx). Excalidraw's own avatar row would say it twice and
    offers following a view this board does not share. Hidden by its class name: check it on an Excalidraw upgrade. */

@@ -13,11 +13,11 @@ import { createHttpHarness, type HttpUser } from "../test/http.js";
 
 const h = await createHttpHarness();
 const { sseHub, delivers } = await import("../lib/sse.js");
-const { WHITEBOARD_LIVE_EDITORS, WATCH_EXPIRES_MS, sweepWatchers, holdsPlace, watchBoard } = await import("../drawings/whiteboard-live.js");
+const { WHITEBOARD_LIVE_EDITORS, WATCH_EXPIRES_MS, SCREENS_MAX, SCREENS_PER_PERSON, sweepWatchers, holdsPlace, isWatching, watchBoard } = await import("../drawings/whiteboard-live.js");
 after(() => h.close());
 
 type Person = { accountId: string; name: string; color: string; editing: boolean; waiting: boolean };
-type Answer = { editing: boolean; limit: number; renewMs: number; expiresMs: number; people: Person[] };
+type Answer = { editing: boolean; limit: number; screens: number; renewMs: number; expiresMs: number; people: Person[] };
 type Frame = { event: string; data: Record<string, unknown>; watchers?: ReadonlySet<string> };
 
 async function person(name = "HTTP test user"): Promise<HttpUser> {
@@ -66,9 +66,14 @@ test("two people on a board each hold a place, see each other's pointer and stro
   const eda = await member(mira, "editor", "Eda");
   const made = await board(mira);
   const first = await watch(mira, mira.id, made.id, { client: "mira-1" });
-  assert.deepEqual([first.editing, first.limit, first.renewMs, first.expiresMs], [true, WHITEBOARD_LIVE_EDITORS, 15_000, 45_000]);
+  assert.deepEqual([first.editing, first.limit, first.screens, first.renewMs, first.expiresMs], [true, WHITEBOARD_LIVE_EDITORS, 1, 15_000, 45_000]);
+  const { frames: joined, stop: stopJoined } = capture(mira.id);
   const second = await watch(eda, mira.id, made.id, { client: "eda-1" });
+  stopJoined();
   assert.equal(second.editing, true);
+  assert.equal(second.screens, 2, "screens on the board: frames go out only while there is another");
+  assert.deepEqual(joined.map((frame) => frame.event), ["whiteboard.live", "drawing.watchers"], "lists hear `whiteboard.live`, never the board record's `whiteboard`");
+  assert.equal(joined[1]?.data.screens, 2);
   assert.deepEqual(second.people.map((row) => [row.name, row.editing]), [["Mira", true], ["Eda", true]]);
   assert.notEqual(second.people[0]!.color, second.people[1]!.color, "two people never share a colour");
   // A third member has another whiteboard of the space open: this board's frames are not theirs.
@@ -100,6 +105,11 @@ test("two people on a board each hold a place, see each other's pointer and stro
   assert.ok(![...(moved?.watchers ?? []), ...(inked?.watchers ?? [])].includes(`${cy.id}:cy-1`), "a screen on another whiteboard is not a watcher of this one");
   assert.equal(delivers(listener(cy.id, "cy-1"), inked as never, undefined), false);
   assert.equal(delivers(listener(cy.id, "cy-1"), moved as never, undefined), false);
+  // Frames come only from a screen watching this board, under its own account.
+  const ghost = await as(mira, { method: "POST", url: `/api/whiteboards/${made.id}/pointer`, payload: { client: "mira-ghost", pointer: { x: 1, y: 1 } } });
+  assert.deepEqual([ghost.statusCode, ghost.json().code], [409, "not_watching"]);
+  const borrowed = await as(eda, { method: "POST", url: `/api/whiteboards/${made.id}/live`, payload: { client: "mira-1", stroke: live("s3") } }, mira.id);
+  assert.deepEqual([borrowed.statusCode, borrowed.json().code], [409, "not_watching"], "another person's screen id is not this person's");
   // A stroke in progress is never stored, by its sender or by anyone who saw it.
   const page = await as(mira, { method: "GET", url: `/api/drawings/whiteboard/${made.id}/pages/${made.pageId}` });
   assert.equal(page.json().elements.length, 0);
@@ -190,6 +200,82 @@ test("a viewer of the space watches without a place; an archived board gives non
   assert.deepEqual(listed.find((row) => row.id === made.id)?.live.map((row) => row.name).sort(), ["Mira", "Vic"], "the list shows who is on a board");
   const stranger = await person("Theo");
   assert.equal((await stranger.inject({ method: "POST", url: `/api/whiteboards/${made.id}/watch`, payload: { client: "t", edit: true } })).statusCode, 404);
+});
+
+test("someone shared one item cannot watch a whiteboard of the space, and never learns who is on it", async () => {
+  const mira = await person("Mira");
+  const cara = await person("Cara");
+  const made = await board(mira);
+  await watch(mira, mira.id, made.id, { client: "mira" });
+  const pageId = (await h.prisma.taskPage.create({ data: { userId: mira.id, title: "Shared note" } })).id;
+  const shared = await mira.inject({ method: "POST", url: "/api/sharing/items", payload: { kind: "page", resourceId: pageId, personId: cara.id, role: "edit" } });
+  assert.equal(shared.statusCode, 201, shared.body);
+  const share = (shared.json() as { shares: Array<{ id: string }> }).shares[0]!.id;
+  const viaShare = (url: string, payload: unknown) => h.app.inject({ method: "POST", url, payload: payload as object, headers: { cookie: cara.cookie, "x-ensemble-share": share } });
+  const watched = await viaShare(`/api/whiteboards/${made.id}/watch`, { client: "cara", edit: true });
+  assert.equal(watched.statusCode, 404, "the same answer a board outside the space gets");
+  assert.ok(!watched.body.includes("Mira"), "nobody's name");
+  assert.equal(isWatching(mira.id, made.id, cara.id, "cara"), false);
+  const answer = await watch(mira, mira.id, made.id, { client: "mira" });
+  assert.deepEqual(answer.people.map((row) => row.name), ["Mira"], "and they never show up on the board");
+});
+
+test("a person keeps at most eight screens on a board, dropping only their own oldest; a full board refuses a new screen", async () => {
+  const mira = await person("Mira");
+  const vic = await member(mira, "viewer", "Vic");
+  const made = await board(mira);
+  await watch(mira, mira.id, made.id, { client: "mira" });
+  const start = Date.now();
+  for (let index = 0; index <= SCREENS_PER_PERSON; index += 1) {
+    await watchBoard(h.prisma, { space: mira.id, id: made.id, account: vic.id, client: `vic-${index}`, open: true, edit: false, now: start + index });
+  }
+  assert.equal(isWatching(mira.id, made.id, vic.id, "vic-0"), false, "the ninth screen dropped Vic's own oldest");
+  assert.equal(isWatching(mira.id, made.id, vic.id, `vic-${SCREENS_PER_PERSON}`), true);
+  assert.equal(isWatching(mira.id, made.id, mira.id, "mira"), true, "and nobody else's");
+  assert.equal(holdsPlace(mira.id, made.id, mira.id), true);
+
+  // Fill the board with other people's screens: a new one is refused, and everyone already there stays.
+  const filled = (await watch(mira, mira.id, made.id, { client: "mira" })).screens;
+  for (let index = 0; index < SCREENS_MAX - filled; index += 1) {
+    await watchBoard(h.prisma, { space: mira.id, id: made.id, account: `ghost-${Math.floor(index / SCREENS_PER_PERSON)}`, client: `g${index}`, open: true, edit: false });
+  }
+  await assert.rejects(
+    watchBoard(h.prisma, { space: mira.id, id: made.id, account: "ghost-late", client: "late", open: true, edit: false }),
+    (error: { statusCode?: number; code?: string }) => error.statusCode === 429 && error.code === "board_full",
+  );
+  assert.equal(isWatching(mira.id, made.id, mira.id, "mira"), true);
+  assert.equal((await watch(mira, mira.id, made.id, { client: "mira" })).editing, true, "a screen already here still renews");
+});
+
+test("watching has its own limit, per person and board", async () => {
+  const mira = await person("Mira");
+  const made = await board(mira);
+  process.env.ENSEMBLE_RATE_WHITEBOARD_WATCH_LIMIT = "2";
+  try {
+    const open = () => mira.inject({ method: "POST", url: `/api/whiteboards/${made.id}/watch`, payload: { client: "mira", edit: true } });
+    assert.equal((await open()).statusCode, 200);
+    assert.equal((await open()).statusCode, 200);
+    assert.equal((await open()).statusCode, 429);
+    const other = await board(mira);
+    assert.equal((await mira.inject({ method: "POST", url: `/api/whiteboards/${other.id}/watch`, payload: { client: "mira", edit: true } })).statusCode, 200, "another board has its own");
+  } finally {
+    delete process.env.ENSEMBLE_RATE_WHITEBOARD_WATCH_LIMIT;
+  }
+});
+
+test("while people draw, only one of them may archive the board; renaming stays open to editors", async () => {
+  const mira = await person("Mira");
+  const eda = await member(mira, "editor", "Eda");
+  const made = await board(mira);
+  await watch(mira, mira.id, made.id, { client: "mira" });
+  const archive = await as(eda, { method: "PATCH", url: `/api/whiteboards/${made.id}`, payload: { archived: true } }, mira.id);
+  assert.deepEqual([archive.statusCode, archive.json().code], [409, "drawing_now"]);
+  const rename = await as(eda, { method: "PATCH", url: `/api/whiteboards/${made.id}`, payload: { title: "Plan" } }, mira.id);
+  assert.equal(rename.statusCode, 200, rename.body);
+  assert.equal((await mira.inject({ method: "PATCH", url: `/api/whiteboards/${made.id}`, payload: { archived: true } })).statusCode, 200, "someone drawing may");
+  await mira.inject({ method: "PATCH", url: `/api/whiteboards/${made.id}`, payload: { archived: false } });
+  await watch(mira, mira.id, made.id, { client: "mira", open: false });
+  assert.equal((await as(eda, { method: "PATCH", url: `/api/whiteboards/${made.id}`, payload: { archived: true } }, mira.id)).statusCode, 200, "and anyone once nobody draws");
 });
 
 test("a removed member loses their place and stops receiving the board's frames at once", async () => {

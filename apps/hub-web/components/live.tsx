@@ -70,6 +70,8 @@ export const INVALIDATES: Record<string, string[][]> = {
   diagram: [["diagrams"]],
   // A whiteboard was made, renamed, archived, recoloured or given a new thumbnail (hub-api routes/whiteboards.ts).
   whiteboard: [["whiteboards"], ["whiteboard"]],
+  // Who is on a whiteboard changed (hub-api drawings/whiteboard-live.ts): only the lists' cards show it.
+  "whiteboard.live": [["whiteboards"]],
   // An agent role made, changed, reordered or deleted (hub-api routes/roles.ts).
   roles: [["roles"]],
   context: [["people"], ["projects"], ["project"], ["repos"], ["graph"], ["entities"], ["artifacts"], ["desk-live"], ["widget-feed"], ["context-item"]],

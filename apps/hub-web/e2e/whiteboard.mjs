@@ -53,11 +53,14 @@ export async function launch() {
 }
 
 /** A browser context signed in as `who`, in `theme`, that may reach only this computer. */
-export async function contextFor(browser, who, { theme = "light", viewport = { width: 1440, height: 900 }, touch = false, scale = 1, space = null } = {}) {
+export async function contextFor(browser, who, { theme = "light", viewport = { width: 1440, height: 900 }, touch = false, scale = 1, space = null, apiCookies = true } = {}) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: scale, hasTouch: touch, isMobile: touch && viewport.width < 600, colorScheme: theme });
-  await context.addCookies([{ name: "ensemble_session", value: who.session, url: WEB }, { name: "ensemble_session", value: who.session, url: API }]);
+  // `apiCookies: false` signs in on the Hub's origin only, as a browser does when the API runs on another host
+  // (the default development set-up: the Hub on localhost, the API on 127.0.0.1).
+  const origins = apiCookies ? [WEB, API] : [WEB];
+  await context.addCookies(origins.map((url) => ({ name: "ensemble_session", value: who.session, url })));
   // Working in someone else's space: the space cookie, as the space switcher sets it.
-  if (space) await context.addCookies([{ name: "ensemble_space", value: space, url: WEB }, { name: "ensemble_space", value: space, url: API }]);
+  if (space) await context.addCookies(origins.map((url) => ({ name: "ensemble_space", value: space, url })));
   await context.addInitScript((value) => {
     localStorage.setItem("ensemble.appearance", JSON.stringify({ theme: value }));
     localStorage.setItem("ensemble.tour.dismissed", "1");

@@ -13,11 +13,11 @@ import { useLive } from "@/components/live";
 import { useSpaceAccess } from "@/lib/access";
 import { ApiError, api } from "@/lib/api";
 import { ensembleLink, hubHref, pairedNodeOrigin } from "@/lib/ensemble-links";
-import { WHITEBOARD_FRAME_EVENT, liveClientId } from "@/lib/events";
+import { LIVE_REOPENED_EVENT, WHITEBOARD_FRAME_EVENT, liveClientId } from "@/lib/events";
 import { WHITEBOARD_QUERY, whiteboardsApi, type Whiteboard } from "@/lib/api-whiteboards";
 import { SAVE_LABELS, type DrawingSync, type SaveStatus } from "@/lib/draw/sync";
 import { useDrawingSync } from "@/lib/draw/use-drawing";
-import { PEN_KEY, readyToSave, thumbnailWait, type CanvasCollaborator, type CanvasFile, type CanvasHandle, type CanvasMenuEntry } from "./canvas-types";
+import { PEN_KEY, readyToSave, thumbnailWait, type CanvasCursor, type CanvasFile, type CanvasHandle, type CanvasMenuEntry } from "./canvas-types";
 import { BoardLive, fullBoardLine, type LiveState } from "./live";
 import { BoardPeople } from "./people";
 import { blobToDataUrl, missingPictures, preparePicture } from "./images";
@@ -97,7 +97,7 @@ function download(name: string, data: unknown) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-const NO_LIVE: LiveState = { joined: false, editing: false, limit: 5, people: [], pointers: new Map(), strokes: [] };
+const NO_LIVE: LiveState = { joined: false, editing: false, limit: 5, screens: 0, people: [], pointers: new Map(), strokes: [], signedOut: false };
 const noLive = () => NO_LIVE;
 const noSubscribe = () => () => {};
 
@@ -197,14 +197,25 @@ export function WhiteboardEditor({ id }: { id: string }) {
     const onVisible = () => {
       if (document.visibilityState === "visible") void next.renew();
     };
+    // The stream came back (the API restarted, the network returned): the server may have lost who is here, so
+    // this screen says so at once instead of at its next renewal.
+    const onReopened = () => void next.renew();
     const onLeave = () => next.stop({ keepalive: true });
+    // Back from the back/forward cache (Safari, iPad): the board opens again.
+    const onShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void next.start();
+    };
     window.addEventListener(WHITEBOARD_FRAME_EVENT, onFrame);
+    window.addEventListener(LIVE_REOPENED_EVENT, onReopened);
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("pagehide", onLeave);
+    window.addEventListener("pageshow", onShow);
     return () => {
       window.removeEventListener(WHITEBOARD_FRAME_EVENT, onFrame);
+      window.removeEventListener(LIVE_REOPENED_EVENT, onReopened);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("pagehide", onLeave);
+      window.removeEventListener("pageshow", onShow);
       // Leaving the board inside the Hub: this screen's last marks go first (DrawingSync flushes as it unmounts),
       // then the place is given back.
       window.setTimeout(() => next.stop(), 1_500);
@@ -239,23 +250,18 @@ export function WhiteboardEditor({ id }: { id: string }) {
     void live.renew();
   }, [snapshot.status, snapshot.reason, live, wantsEdit]);
 
-  // Other people's cursors, drawn by the canvas in scene coordinates with their name and colour.
-  useEffect(() => {
-    const canvas = handle.current;
-    if (!canvas) return;
-    const people = new Map<string, CanvasCollaborator>();
-    for (const person of liveState.people) {
-      if (person.accountId === me || !person.editing) continue;
-      const pointer = liveState.pointers.get(person.accountId);
-      people.set(person.accountId, {
-        id: person.accountId,
-        username: person.name,
-        color: { background: person.color, stroke: person.color },
-        ...(pointer ? { pointer: { x: pointer.x, y: pointer.y, tool: pointer.tool }, button: pointer.down ? "down" : "up" } : {}),
-      });
+  // Other people's cursors, with their name and the colour the board gave them (drawn over the canvas: Excalidraw
+  // would colour them its own way).
+  const cursors = useMemo<CanvasCursor[]>(() => {
+    const byAccount = new Map(liveState.people.map((person) => [person.accountId, person]));
+    const out: CanvasCursor[] = [];
+    for (const [key, pointer] of liveState.pointers) {
+      const person = byAccount.get(pointer.accountId);
+      if (!person?.editing || pointer.accountId === me) continue;
+      out.push({ key, name: person.name, color: person.color, x: pointer.x, y: pointer.y, down: pointer.down });
     }
-    canvas.setCollaborators(people);
-  }, [liveState.people, liveState.pointers, me, handleReady]);
+    return out;
+  }, [liveState.people, liveState.pointers, me]);
 
   /** Stores pictures the person inserted, then lets their image elements be saved. */
   const storePictures = (files: CanvasFile[]) => {
@@ -440,10 +446,12 @@ export function WhiteboardEditor({ id }: { id: string }) {
     }
   };
 
+  const mayArchive = !liveState.joined || liveState.editing;
   const menu = useMemo<CanvasMenuEntry[]>(
-    () => (access.canEdit && !archived ? [{ id: "archive", label: "Archive whiteboard", icon: <Archive size={14} aria-hidden />, onSelect: () => void setArchived(true) }] : []),
+    // While people are drawing, archiving is theirs (it ends everyone's drawing): a screen without a place has no Archive.
+    () => (access.canEdit && !archived && mayArchive ? [{ id: "archive", label: "Archive whiteboard", icon: <Archive size={14} aria-hidden />, onSelect: () => void setArchived(true) }] : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [access.canEdit, archived, id],
+    [access.canEdit, archived, id, mayArchive],
   );
 
   // A record, a Hub page or an `ensemble://` handle opens in the Hub, as links in pages do; anything else keeps
@@ -530,6 +538,7 @@ export function WhiteboardEditor({ id }: { id: string }) {
             menu={menu}
             isCollaborating={stream.connected && liveState.joined}
             liveStrokes={liveState.strokes}
+            liveCursors={cursors}
             onPointer={(pointer) => live?.pointer(pointer)}
             onDrawing={(element) => live?.drawing(element)}
           />

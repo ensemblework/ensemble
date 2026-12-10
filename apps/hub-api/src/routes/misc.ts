@@ -84,7 +84,7 @@ export async function miscRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.get("/api/events", async (request, reply) => {
-    const { ticket } = request.query as { ticket?: string };
+    const { ticket, client: named } = request.query as { ticket?: string; client?: string };
     const entry = ticket ? tickets.get(ticket) : undefined;
     if (ticket) tickets.delete(ticket);
     const live = entry && entry.expires > Date.now() ? entry : null;
@@ -92,7 +92,9 @@ export async function miscRoutes(app: FastifyInstance): Promise<void> {
     if (!userId) return reply.code(401).send({ error: "Sign in to Ensemble first." });
     // A ticket made before someone lost access must not open the stream after.
     if (live && !(await stillListening(userId, live.listener))) return reply.code(404).send({ error: "This space is not shared with you anymore." });
-    await sseHandler(request, reply, userId, live ? live.listener : listenerOf(request));
+    // A stream opened with the session or a key (the phone app) may name its screen too, for a whiteboard's frames.
+    const client = typeof named === "string" && CLIENT_ID.test(named) ? named : undefined;
+    await sseHandler(request, reply, userId, live ? live.listener : listenerOf(request, client));
   });
 
   app.get("/api/approvals", async (request) => {

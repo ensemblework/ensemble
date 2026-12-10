@@ -61,10 +61,14 @@ export const whiteboardsApi = {
   saveImage: (id: string, fileId: string, data: Uint8Array) =>
     request<{ fileId: string; mimeType: string }>(`${base(id)}/files/${encode(fileId)}`, { method: "PUT", json: { data: toBase64(data) }, surviveNavigation: true }),
   image: (id: string, fileId: string) => bytes(`${base(id)}/files/${encode(fileId)}`),
-  /** Live collaboration for one board: watch through the Hub's origin; pointer and stroke frames straight to the API, like the event stream. */
+  /**
+   * Live collaboration for one board, all through the Hub's origin (it carries the session cookie wherever the
+   * API runs). Pointer and stroke frames are fire-and-forget: a 401 stops them (`BoardLive`), never sends the
+   * person to sign in.
+   */
   live: (id: string): LiveApi => ({
     watch: (body, options = {}) => request<WatchAnswer>(`${base(id)}/watch`, { method: "POST", json: body, keepalive: options.keepalive, surviveNavigation: true }),
-    pointer: (body) => request(`${base(id)}/pointer`, { method: "POST", json: body, direct: true }),
-    live: (body) => request(`${base(id)}/live`, { method: "POST", json: body, direct: true }),
+    pointer: (body) => request(`${base(id)}/pointer`, { method: "POST", json: body, noSignInRedirect: true }),
+    live: (body) => request(`${base(id)}/live`, { method: "POST", json: body, noSignInRedirect: true }),
   }),
 };

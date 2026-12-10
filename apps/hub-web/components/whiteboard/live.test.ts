@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { newFreedraw, type StoredElement } from "@ensemble/drawing";
-import { BoardLive, LIVE_MS, POINTER_MS, STROKE_DONE_MS, STROKE_IDLE_MS, fullBoardLine, type LiveApi, type LivePerson, type WatchAnswer } from "./live.js";
+import { BoardLive, LIVE_MS, LIVE_STROKE_POINTS_MAX, POINTER_MS, STROKE_DONE_MS, STROKE_IDLE_MS, fullBoardLine, type LiveApi, type LivePerson, type WatchAnswer } from "./live.js";
 
 /** Timers run by hand: `advance(ms)` fires everything due, in order. */
 function clock() {
@@ -41,7 +41,7 @@ function fakeApi(answer: Partial<WatchAnswer> = {}) {
   const api: LiveApi = {
     watch: async (body) => {
       calls.watch.push(body);
-      return { editing: true, limit: 5, renewMs: 15_000, expiresMs: 45_000, people: [person("me"), person("eda")], ...answer };
+      return { editing: true, limit: 5, screens: 2, renewMs: 15_000, expiresMs: 45_000, people: [person("me"), person("eda")], ...answer };
     },
     pointer: async (body) => void calls.pointer.push(body),
     live: async (body) => void calls.live.push(body as never),
@@ -119,7 +119,7 @@ test("other people's strokes build up frame by frame, leave when their element a
   const [built] = live.getState().strokes;
   assert.deepEqual(built?.element.points, [[0, 0], [1, 1], [2, 2]]);
   assert.deepEqual(built?.element.pressures, [0.4, 0.4, 0.4]);
-  assert.deepEqual(live.getState().pointers.get("eda"), { x: 9, y: 9, tool: "pointer", down: true, at: time.now() });
+  assert.deepEqual(live.getState().pointers.get("eda:eda-1"), { accountId: "eda", x: 9, y: 9, tool: "pointer", down: true, at: time.now() });
   live.frame("drawing.live", { kind: "whiteboard", id: "other-board", accountId: "eda", client: "eda-1", stroke: { id: "zz" } });
   live.frame("drawing.live", { kind: "whiteboard", id: "b1", accountId: "me", client: "c1", stroke: { id: "mine" } });
   assert.equal(live.getState().strokes.length, 1, "other boards' frames and this screen's own are ignored");
@@ -172,4 +172,75 @@ test("closing one view of a board does not close it under another view on the sa
   assert.ok(!calls.watch.some((body) => (body as { open: boolean }).open === false), "the other view still has it open");
   second.stop();
   assert.deepEqual(calls.watch.at(-1), { client: "c1", open: false, edit: false });
+});
+
+test("alone on the board nothing goes out; someone arriving mid-stroke gets the whole stroke", async () => {
+  const time = clock();
+  const { api, calls } = fakeApi({ screens: 1, people: [person("me")] });
+  const live = new BoardLive({ boardId: "b1", me: "me", client: "c1", api, wantsEdit: () => true, timers: time.timers, now: time.now });
+  await live.start();
+  live.pointer({ x: 1, y: 1, tool: "pointer", down: false });
+  live.drawing(stroke([[0, 0], [1, 1]]));
+  await time.advance(LIVE_MS * 3);
+  assert.deepEqual([calls.pointer.length, calls.live.length], [0, 0], "no request while nobody else is here");
+  // Another screen opens the board (the watchers frame says how many screens there are).
+  live.frame("drawing.watchers", { kind: "whiteboard", id: "b1", limit: 5, screens: 2, people: [person("me"), person("eda")] });
+  live.drawing(stroke([[0, 0], [1, 1], [2, 2]]));
+  await time.advance(LIVE_MS);
+  assert.deepEqual([calls.live[0]?.stroke.from, calls.live[0]?.stroke.points.length], [0, 3], "from the first point");
+});
+
+test("frames that do not follow on are dropped, strokes stop growing at the cap, and two screens' strokes never mix", async () => {
+  const time = clock();
+  const { api } = fakeApi();
+  const live = new BoardLive({ boardId: "b1", me: "me", client: "c1", api, wantsEdit: () => true, timers: time.timers, now: time.now });
+  await live.start();
+  const frame = (client: string, from: number, count: number) =>
+    live.frame("drawing.live", {
+      kind: "whiteboard",
+      id: "b1",
+      accountId: "eda",
+      client,
+      stroke: { id: "s", from, x: 0, y: 0, points: Array.from({ length: count }, (_, index): [number, number] => [from + index, 0]), simulatePressure: true, strokeColor: "#1e1e1e", strokeWidth: 2, opacity: 100, done: false },
+    });
+  frame("tab-a", 0, 2);
+  frame("tab-a", 5, 2);
+  assert.equal(live.getState().strokes[0]?.element.points.length, 2, "a frame from past what is here is dropped");
+  frame("tab-b", 3, 1);
+  assert.equal(live.getState().strokes.length, 1, "a stroke joined midway waits for its element");
+  frame("tab-b", 0, 1);
+  assert.deepEqual(live.getState().strokes.map((stroke) => [stroke.key, stroke.element.points.length]), [["eda:tab-a:s", 2], ["eda:tab-b:s", 1]], "the same stroke id from two screens is two strokes");
+  for (let from = 2; from < LIVE_STROKE_POINTS_MAX + 1_000; from += 500) frame("tab-a", from, 500);
+  assert.equal(live.getState().strokes.find((stroke) => stroke.key === "eda:tab-a:s")?.element.points.length, LIVE_STROKE_POINTS_MAX);
+});
+
+test("a closed board renews nothing, and opens again when the page comes back from the back/forward cache", async () => {
+  const time = clock();
+  const { api, calls } = fakeApi();
+  const live = new BoardLive({ boardId: "b3", me: "me", client: "c1", api, wantsEdit: () => true, timers: time.timers, now: time.now });
+  await live.start();
+  live.stop({ keepalive: true });
+  const closed = calls.watch.length;
+  await live.renew();
+  await time.advance(60_000);
+  assert.equal(calls.watch.length, closed, "a visibility change after leaving sends nothing");
+  await live.start();
+  assert.deepEqual(calls.watch.at(-1), { client: "c1", open: true, edit: true });
+  await time.advance(15_000);
+  assert.equal(calls.watch.length, closed + 2, "and renews again");
+});
+
+test("a frame refused because the session ended stops this screen's frames, and never leaves the page", async () => {
+  const time = clock();
+  const { api, calls } = fakeApi();
+  const signedOut: LiveApi = { ...api, pointer: async () => Promise.reject(Object.assign(new Error("Sign in"), { status: 401 })) };
+  const live = new BoardLive({ boardId: "b1", me: "me", client: "c1", api: signedOut, wantsEdit: () => true, timers: time.timers, now: time.now });
+  await live.start();
+  live.pointer({ x: 1, y: 1, tool: "pointer", down: false });
+  await time.advance(POINTER_MS);
+  assert.equal(live.getState().signedOut, true);
+  live.drawing(stroke([[0, 0], [1, 1]]));
+  live.pointer({ x: 2, y: 2, tool: "pointer", down: false });
+  await time.advance(LIVE_MS * 3);
+  assert.deepEqual([calls.live.length, calls.watch.length], [0, 1], "no more frames, and no renewal storm");
 });

@@ -282,8 +282,18 @@ function zoneHeader(): Record<string, string> {
   return zone ? { "X-Time-Zone": zone } : {};
 }
 
-export async function request<T>(path: string, init?: RequestInit & { json?: unknown; surviveNavigation?: boolean; direct?: boolean; base?: SaveObject }): Promise<T> {
-  const { json, base, signal: explicit, surviveNavigation, direct, ...rest } = init ?? {};
+export async function request<T>(
+  path: string,
+  init?: RequestInit & {
+    json?: unknown;
+    surviveNavigation?: boolean;
+    direct?: boolean;
+    base?: SaveObject;
+    /** A fire-and-forget request (a whiteboard's pointer and stroke frames): a 401 is only an error, never a trip to sign in. */
+    noSignInRedirect?: boolean;
+  },
+): Promise<T> {
+  const { json, base, signal: explicit, surviveNavigation, direct, noSignInRedirect, ...rest } = init ?? {};
   const startedAt = ++requestClock;
   const external = explicit ?? currentExternalSignal();
   const tracked = trackRequest(external, path, surviveNavigation);
@@ -317,7 +327,7 @@ export async function request<T>(path: string, init?: RequestInit & { json?: unk
     tracked.close();
   }
   // On a public link there is no account to sign in to: a 401 means the link stopped working.
-  if (response.status === 401 && typeof window !== "undefined" && !path.startsWith("/api/auth/") && !openLink) {
+  if (response.status === 401 && typeof window !== "undefined" && !path.startsWith("/api/auth/") && !openLink && !noSignInRedirect) {
     const here = window.location.pathname;
     if (!["/login", "/signup"].includes(here)) {
       window.dispatchEvent(new CustomEvent(SIGNED_OUT_EVENT));

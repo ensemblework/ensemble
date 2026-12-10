@@ -52,8 +52,9 @@ const board = (await mira.call("/api/whiteboards", { method: "POST", body: JSON.
 const browser = await launch();
 const keepWatching = [];
 try {
-  const left = await contextFor(browser, mira, { viewport: { width: 1100, height: 760 } });
-  const right = await contextFor(browser, eda, { viewport: { width: 1100, height: 760 }, space: mira.id });
+  // Signed in on the Hub's origin only (as with the API on another host): every frame goes through the Hub.
+  const left = await contextFor(browser, mira, { viewport: { width: 1100, height: 760 }, apiCookies: false });
+  const right = await contextFor(browser, eda, { viewport: { width: 1100, height: 760 }, space: mira.id, apiCookies: false });
   const miraPage = await left.context.newPage();
   const edaPage = await right.context.newPage();
   await openBoard(miraPage, board.id);
@@ -71,9 +72,16 @@ try {
   const pointer = (await frames(edaPage, "drawing.pointer")).at(-1);
   assert.equal(pointer.data.accountId, mira.id, "the cursor is Mira's");
   // Who is here shows once, in the bar: Excalidraw's own avatar row (it now knows Mira) stays hidden.
-  const avatarRow = edaPage.locator(".excalidraw .UserList__wrapper").first();
-  await avatarRow.waitFor({ state: "attached", timeout: 5_000 });
-  assert.equal(await avatarRow.isVisible(), false, "Excalidraw's avatar row is there and hidden");
+  // Her cursor shows with her name in the colour the board gave her (the people list's), not one Excalidraw picks;
+  // Excalidraw's own avatar row and cursors stay out of it.
+  const cursor = edaPage.locator(".wb-cursor", { hasText: "Mira" });
+  await cursor.waitFor({ timeout: 10_000 });
+  const listed = (await mira.call("/api/whiteboards")).whiteboards.find((row) => row.id === board.id);
+  const miraColor = listed.live.find((row) => row.accountId === mira.id).color;
+  const shown = await cursor.locator(".wb-cursor-name").evaluate((node) => getComputedStyle(node).backgroundColor);
+  const rgb = (hex) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(", ")})`;
+  assert.equal(shown, rgb(miraColor), "the cursor wears Mira's board colour");
+  assert.equal(await edaPage.locator(".excalidraw .UserList__wrapper").count(), 0, "Excalidraw's avatar row is not drawn");
 
   // A stroke in progress: Eda sees it drawn over her canvas before Mira lifts the pen, and nobody saved it. (Strokes
   // start right of Excalidraw's tool properties panel, which covers the left of the canvas once the pen is picked.)
@@ -84,7 +92,7 @@ try {
   });
   await pickTool(miraPage, "freedraw");
   await penDown(miraPage, scribble(0.62, 0.45, 0.4, 0.12, 2));
-  await edaPage.locator("svg.wb-live-ink path").first().waitFor({ timeout: 10_000 });
+  await edaPage.locator(".wb-live-ink path").first().waitFor({ timeout: 10_000 });
   const live = await frames(edaPage, "drawing.live");
   assert.ok(live.length >= 2, `the stroke went out in frames as it was drawn (${live.length})`);
   assert.ok(live.every((frame) => !frame.data.stroke.done), "all before the pen lifted");
@@ -95,7 +103,7 @@ try {
   await miraPage.mouse.up();
   await saved(miraPage);
   // The finished element replaces the stroke in progress on Eda's screen.
-  await edaPage.waitForFunction(() => !document.querySelector("svg.wb-live-ink path"), null, { timeout: 15_000 });
+  await edaPage.waitForFunction(() => !document.querySelector(".wb-live-ink path"), null, { timeout: 15_000 });
   const after = await eda.call(`/api/drawings/whiteboard/${board.id}/pages/${board.pageId}`, { headers: { cookie: `ensemble_session=${eda.session}; ensemble_space=${mira.id}` } });
   assert.equal(after.elements.filter((element) => element.type === "freedraw").length, 1);
   await edaPage.waitForTimeout(1_500);
@@ -116,8 +124,8 @@ try {
     await miraPage.mouse.move(miraBox.x + a[index][0] * miraBox.width, miraBox.y + a[index][1] * miraBox.height);
     await edaPage.mouse.move(edaBox.x + b[index][0] * edaBox.width, edaBox.y + b[index][1] * edaBox.height);
   }
-  await miraPage.locator("svg.wb-live-ink path").first().waitFor({ timeout: 10_000 });
-  await edaPage.locator("svg.wb-live-ink path").first().waitFor({ timeout: 10_000 });
+  await miraPage.locator(".wb-live-ink path").first().waitFor({ timeout: 10_000 });
+  await edaPage.locator(".wb-live-ink path").first().waitFor({ timeout: 10_000 });
   await miraPage.screenshot({ path: join(SHOTS, "live-both-drawing-mira.png") });
   await edaPage.screenshot({ path: join(SHOTS, "live-both-drawing-eda.png") });
   await miraPage.mouse.up();
@@ -125,6 +133,7 @@ try {
   await saved(miraPage);
   await saved(edaPage);
   await miraPage.waitForTimeout(1_500);
+  assert.ok(![miraPage.url(), edaPage.url()].some((url) => url.includes("/login")), "nobody was sent to sign in by a frame");
   const both = await mira.call(`/api/drawings/whiteboard/${board.id}/pages/${board.pageId}`);
   assert.equal(both.elements.filter((element) => element.type === "freedraw").length, 3, "both strokes landed");
   await miraPage.screenshot({ path: join(SHOTS, "live-both-landed-mira.png") });
@@ -150,7 +159,7 @@ try {
   // The sixth person: read-only, told who is drawing, refused by the server too.
   const fay = await account("Fay");
   await addMember(mira, fay);
-  const sixth = await contextFor(browser, fay, { viewport: { width: 1100, height: 760 }, space: mira.id });
+  const sixth = await contextFor(browser, fay, { viewport: { width: 1100, height: 760 }, space: mira.id, apiCookies: false });
   const fayPage = await sixth.context.newPage();
   await goto(fayPage, `/whiteboard/${board.id}`, ".excalidraw");
   const notice = fayPage.locator(".wb-notice", { hasText: "people are drawing on this whiteboard" });
