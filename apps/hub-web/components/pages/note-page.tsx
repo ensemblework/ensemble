@@ -327,6 +327,8 @@ export function NotePage({
           {!shared && !access.guest ? <PageActions id={pageId} title={record.title} before={async () => { if (titleSave.current) await titleSave.current; if (!(await flush())) throw new Error("Save the page before using this action."); }} /> : null}
           {shared || !canEdit ? (
             <>
+              {/* An edit share draws on the owner's page while the owner's space has drawings (the button checks). */}
+              <DrawButton page={{ kind: "page", id: pageId }} editable={canEdit} />
               <PageFocusButton onEnter={focusMode.enter} />
               <ExportMenu load={async () => pageDoc(await api.standalonePage(pageId).catch(() => record))} extra={exportExtra} />
             </>

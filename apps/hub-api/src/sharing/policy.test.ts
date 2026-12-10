@@ -136,3 +136,21 @@ test("every public link rule names a route that exists, and links never reach co
   assert.equal(linkDecision(access, "GET", "/api/notifications", input).allow, false, "no personal routes without an account");
   assert.equal(linkDecision(access, "PUT", "/api/pages/:id", { ...input, params: { id: "p1" } }).allow, true);
 });
+
+test("a public link reads its own page's, task's or meeting's ink and never writes it", () => {
+  const routes = (kind: string) => ["/api/drawings/" + kind + "/:id", "/api/drawings/" + kind + "/:id/pages/:pageId", "/api/drawings/" + kind + "/:id/pages/:pageId/elements"];
+  for (const kind of ["page", "task", "meeting"] as const) {
+    // Even a link that can edit the text (pages and tasks) only reads the ink.
+    const access = { resource: kind, resourceId: "r1", role: kind === "meeting" ? ("view" as const) : ("edit" as const) };
+    const own = { params: { id: "r1", pageId: "dp1" }, query: {}, body: undefined };
+    const other = { params: { id: "r2", pageId: "dp1" }, query: {}, body: undefined };
+    for (const url of routes(kind)) {
+      assert.equal(linkDecision(access, "GET", url, own).allow, true, `${kind}: GET ${url}`);
+      assert.equal(linkDecision(access, "GET", url, other).allow, false, `${kind}: GET ${url} of another item`);
+    }
+    assert.equal(linkDecision(access, "POST", routes(kind)[0]!, own).allow, false, `${kind}: no new drawing`);
+    assert.equal(linkDecision(access, "POST", routes(kind)[2]!, own).allow, false, `${kind}: no ink written`);
+  }
+  const page = { resource: "page" as const, resourceId: "p1", role: "view" as const };
+  assert.equal(linkDecision(page, "GET", "/api/drawings/task/:id", { params: { id: "p1" }, query: {}, body: undefined }).allow, false, "a page link reads no task's ink");
+});

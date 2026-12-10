@@ -471,6 +471,87 @@ try {
   console.log("typing at 4× CPU", { runs: Object.fromEntries(Object.entries(runs).map(([key, list]) => [key, list.map((cost) => Math.round(cost * 1000))])), withoutInk: `${Math.round(bare * 1000)} ms`, [`with ${MANY} strokes`]: `${Math.round(inked * 1000)} ms`, ratio: Math.round((inked / bare) * 100) / 100 });
   assert.ok(inked <= bare * 2, `typing beside ${MANY} strokes costs ${Math.round((inked / bare) * 100) / 100}× a page without ink`);
 
+  // ── A public link shows the ink, read only: no tool row, no Draw, and a pen writes nothing ──
+  for (const [kind, id, word] of [["page", pageId, "the north"], ["meeting", meetingId, "north site"]]) {
+    const made = await call(session, "/api/links", "POST", { kind, resourceId: id, role: "view" });
+    assert.equal(made.status, 201, made.text);
+    const saved = (await serverInk(kind, id)).length;
+    assert.ok(saved > 0, `${kind}: has ink`);
+    // A visitor: no session cookie.
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, hasTouch: true });
+    await context.route("**/*", (route) => {
+      const headers = route.request().headers();
+      if (headers["next-router-prefetch"] || headers.purpose === "prefetch") return route.fulfill({ status: 204 });
+      return route.continue();
+    });
+    await context.addInitScript(() => localStorage.setItem("ensemble.appearance", JSON.stringify({ theme: "light" })));
+    const visitor = await context.newPage();
+    visitor.setDefaultNavigationTimeout(240_000);
+    visitor.setDefaultTimeout(120_000);
+    const errors = [];
+    visitor.on("pageerror", (error) => errors.push(error.message));
+    await visitor.goto(`${WEB}/p/${made.body.link.token}`, { waitUntil: "domcontentloaded" });
+    await visitor.locator(".ProseMirror").filter({ hasText: word }).waitFor({ timeout: 120_000 });
+    await until(async () => (await strokes(visitor)) === saved, `${kind} link: all ${saved} strokes shown`);
+    await visitor.screenshot({ path: join(SHOTS, `light-desktop-link-${kind}.png`) });
+    const box = await wordBox(visitor, word);
+    const cdp = await context.newCDPSession(visitor);
+    await pen(cdp, scribble(box.x, box.y + box.h + 30, 120));
+    await visitor.waitForTimeout(1500);
+    assert.equal(await strokes(visitor), saved, `${kind} link: a pen draws nothing`);
+    assert.equal((await serverInk(kind, id)).length, saved, `${kind} link: nothing saved`);
+    assert.equal(await toolRow(visitor).count(), 0, `${kind} link: no tool row`);
+    assert.equal(await visitor.locator("[data-page-draw]").count(), 0, `${kind} link: no Draw control`);
+    if (kind === "page") {
+      // The owner writes while the visitor looks: the new ink reaches the link live (drawing.changed).
+      const owner = await open();
+      const ask = await wordBox(owner.page, "Ask");
+      await pen(owner.cdp, scribble(ask.x, ask.y + ask.h + 44, 60));
+      await until(async () => (await strokes(visitor)) === saved + 1, "the visitor sees the owner's new ink live");
+      await owner.context.close();
+    }
+    assert.deepEqual(errors, [], errors.join("\n"));
+    await context.close();
+  }
+
+  // ── One shared item: the recipient sees the owner's ink, and an edit share draws on it ──
+  const friendEmail = `page-ink-friend-${Date.now().toString(36)}@ensemble.test`;
+  const friendSignup = await fetch(`${API}/api/auth/signup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: friendEmail, password: "page-ink-pass-2", name: "Ben Ortiz" }) });
+  assert.ok(friendSignup.ok, await friendSignup.clone().text());
+  const friend = sessionOf(friendSignup);
+  assert.equal((await call(friend, "/api/onboarding", "POST", { role: "engineer", templateId: "branch-desk" })).status, 200);
+  const friendId = (await call(friend, "/api/auth/me")).body.user.id;
+  const shared = await call(session, "/api/sharing/items", "POST", { kind: "page", resourceId: pageId, personId: friendId, role: "edit" });
+  assert.equal(shared.status, 201, shared.text);
+  const shareId = shared.body.shares[0].id;
+  {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, hasTouch: true });
+    await context.route("**/*", (route) => {
+      const headers = route.request().headers();
+      if (headers["next-router-prefetch"] || headers.purpose === "prefetch") return route.fulfill({ status: 204 });
+      return route.continue();
+    });
+    await context.addInitScript(() => localStorage.setItem("ensemble.appearance", JSON.stringify({ theme: "light" })));
+    await context.addCookies([{ name: "ensemble_session", value: friend, url: WEB }]);
+    const recipient = await context.newPage();
+    recipient.setDefaultNavigationTimeout(240_000);
+    recipient.setDefaultTimeout(120_000);
+    const errors = [];
+    recipient.on("pageerror", (error) => errors.push(error.message));
+    await recipient.goto(`${WEB}/shared/${shareId}`, { waitUntil: "domcontentloaded" });
+    await recipient.locator(".ProseMirror").filter({ hasText: "the north" }).waitFor({ timeout: 120_000 });
+    const before = (await serverInk("page", pageId)).length;
+    await until(async () => (await strokes(recipient)) === before, `the recipient sees all ${before} strokes`);
+    assert.equal(await recipient.locator("[data-page-draw]").count(), 1, "an edit share has the Draw control");
+    await recipient.screenshot({ path: join(SHOTS, "light-desktop-share.png") });
+    const cdp = await context.newCDPSession(recipient);
+    const ask = await wordBox(recipient, "Ask");
+    await pen(cdp, scribble(ask.x + 300, ask.y + ask.h + 60, 70));
+    await until(async () => (await serverInk("page", pageId)).length === before + 1, "the recipient's stroke is saved on the owner's page");
+    assert.deepEqual(errors, [], errors.join("\n"));
+    await context.close();
+  }
+
   // ── Screenshots: light and dark, desktop, iPad and phone ──
   for (const theme of ["light", "dark"]) {
     for (const [name, viewport, touch] of [["desktop", { width: 1440, height: 900 }, false], ["ipad", { width: 834, height: 1194 }, true], ["phone", { width: 390, height: 844 }, true]]) {

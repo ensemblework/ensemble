@@ -44,6 +44,7 @@ import { PRIORITY, PRIORITY_ORDER, STATUS, dateOnlyDue } from "@/lib/format";
 import type { ToastOptions } from "@/lib/toast-bus";
 import { Calendar } from "../date-time";
 import { rememberPick, withRecent, type MenuAction, type MenuSection, type MenuSpec } from "./menu-store";
+import { INK_LEFT_BEHIND } from "@/lib/api-draw";
 
 const short = (text: string, max = 28) => {
   const line = text.replace(/\s+/g, " ").trim();
@@ -385,8 +386,9 @@ export function pageMenu(page: { id: string; title: string }, deps: PageDeps, op
           icon: CopyPlus,
           run: async () => {
             await deps.before?.();
-            const { page: copy } = await api.duplicatePage(page.id);
+            const { page: copy, inkLeftBehind } = await api.duplicatePage(page.id);
             void client.invalidateQueries({ queryKey: ["pages"] });
+            if (inkLeftBehind) toast(INK_LEFT_BEHIND);
             deps.navigate(`/pages/${copy.id}`);
           },
         },

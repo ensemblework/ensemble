@@ -8,9 +8,10 @@ import { drawKey, setDrawMode, useDrawMode } from "./draw-mode";
 /**
  * The page's quiet Draw control (docs/stylus-drawing-build.md, D2 "Without a pen"): on, a mouse or a finger
  * draws on the page and the ink tool row shows; its Done or this button turns it off. A pen draws without it.
- * Shown while drawings is on, on a page that can be edited.
+ * Shown while drawings is on, on a page that can be edited; never on a public link, whose ink is read only.
  */
 export function DrawButton({ page, editable = true }: { page: { kind: string; id: string }; editable?: boolean }) {
+  // On a shared item, what it opened with says whether the owner's space has drawings (`ItemModules`).
   const drawings = useOpenModuleState("drawings") === true;
   const key = drawKey(page);
   const on = useDrawMode(key);

@@ -9,6 +9,7 @@ import { BLOCK_ID_ATTR, SPACE_ATTR, SPACE_MAX, SPACE_MIN, newBlockId, spaceHeigh
 import type { PageMention } from "@ensemble/shared-types";
 import { InkLayer, defaultInkTap, useInk, useInkSurface, useLostInk, type FreedrawElement, type InkAnchor, type InkElement, type InkMode, type InkStrokeShape } from "../../ink";
 import type { InkAnchorFrame } from "../../ink/store";
+import { currentLink } from "@/lib/api";
 import type { DrawingRouteKind } from "@/lib/api-draw";
 import { SAVE_LABELS, canvasKey } from "@/lib/draw/sync";
 import { useDrawingSync } from "@/lib/draw/use-drawing";
@@ -54,15 +55,17 @@ const HostContext = createContext<HostValue | null>(null);
 /** The page's ink, mounted by `PageInk` once drawings is on: Root, its tool row in the host's dock, and the body. */
 export function PageInkLayer({ page, kind, editable, slots, editor, onMention, navigate }: { page: PageRef; kind: DrawingRouteKind; editable: boolean; slots: PageInkSlots; editor: Editor } & TapRoutes) {
   const key = drawKey(page);
-  const draw = useDrawMode(editable ? key : null);
-  const mode: InkMode = editable ? (draw ? "draw" : "pen") : "off";
+  // A public link only reads ink, even an edit link.
+  const writes = editable && !currentLink();
+  const draw = useDrawMode(writes ? key : null);
+  const mode: InkMode = writes ? (draw ? "draw" : "pen") : "off";
   useEffect(() => () => setDrawMode(key, false), [key]);
   return (
     <InkLayer.Root mode={mode} onModeChange={(next) => setDrawMode(key, next === "draw")}>
       {/* Floats over the row above the editor (globals.css `.page-ink-dock`): nothing on the page moves when it shows. */}
       {createPortal(<InkLayer.ToolRow className="page-ink-dock" />, slots.dock)}
       <PageSaveState slots={slots} />
-      <PageInkBody kind={kind} frameId={frameIdOf(kind, page.id)} id={page.id} editable={editable} slots={slots} editor={editor} onMention={onMention} navigate={navigate} />
+      <PageInkBody kind={kind} frameId={frameIdOf(kind, page.id)} id={page.id} editable={writes} slots={slots} editor={editor} onMention={onMention} navigate={navigate} />
     </InkLayer.Root>
   );
 }
