@@ -30,12 +30,30 @@ test("an install finds its own share/skills from where its code runs: an archive
   file(join(npm, "share", "skills", "manifest.json"), manifest());
   assert.equal(sharedSkillsDir(pathToFileURL(join(npm, "dist", "ensemble.mjs"))), join(npm, "share", "skills"));
 
-  // A folder of the same name that is not Ensemble's skills is passed over.
-  const other = join(scratch, "other");
-  file(join(other, "a", "b", "code.mjs"));
-  file(join(other, "a", "share", "skills", "manifest.json"), manifest([], "something-else"));
-  file(join(other, "share", "skills", "manifest.json"), manifest());
-  assert.equal(sharedSkillsDir(pathToFileURL(join(other, "a", "b", "code.mjs"))), join(other, "share", "skills"));
+  const checkout = join(scratch, "repo", "apps", "cli");
+  file(join(checkout, "src", "skills", "local.ts"));
+  assert.equal(sharedSkillsDir(pathToFileURL(join(checkout, "src", "skills", "local.ts"))), null, "a checkout before the CLI is built has none");
+  file(join(checkout, "share", "skills", "manifest.json"), manifest());
+  assert.equal(sharedSkillsDir(pathToFileURL(join(checkout, "src", "skills", "local.ts"))), join(checkout, "share", "skills"), "and its build's once built");
+});
+
+test("only the install's own folder: never another install's above it, and a broken one is still the answer", async () => {
+  // An install without share/skills (an older release) inside a folder that has another one's.
+  const outer = join(scratch, "outer");
+  file(join(outer, "share", "skills", "manifest.json"), manifest());
+  file(join(outer, "ensemble", "lib", "ensemble.mjs"));
+  file(join(outer, "ensemble", "sidecar", "app", "src", "main.ts"));
+  assert.equal(sharedSkillsDir(pathToFileURL(join(outer, "ensemble", "lib", "ensemble.mjs"))), null);
+  assert.equal(sharedSkillsDir(pathToFileURL(join(outer, "ensemble", "sidecar", "app", "src", "main.ts"))), null);
+  // Code in no known layout finds nothing, whatever lies above it.
+  file(join(outer, "tools", "code.mjs"));
+  assert.equal(sharedSkillsDir(pathToFileURL(join(outer, "tools", "code.mjs"))), null);
+  // The install's own folder with a manifest that cannot be read: that folder, which reads as no skills.
+  const broken = join(outer, "broken");
+  file(join(broken, "lib", "ensemble.mjs"));
+  file(join(broken, "share", "skills", "manifest.json"), manifest([], "something-else"));
+  assert.equal(sharedSkillsDir(pathToFileURL(join(broken, "lib", "ensemble.mjs"))), join(broken, "share", "skills"));
+  assert.equal(await readSharedSkills(join(broken, "share", "skills")), null);
 });
 
 test("the manifest is read as written, with nothing that leaves a skill's folder", async () => {

@@ -4,9 +4,9 @@
  * archives, its npm package and the sidecar. Found from where the running code is installed and read with no
  * network: nothing about them is fetched or synced.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isSkillPath } from "@ensemble/shared-types/skills";
 
@@ -57,28 +57,32 @@ function parsed(text: string, dir: string): SharedSkills | null {
   return { dir, release: manifest.release, skills };
 }
 
+/** The one place a known layout keeps its `share/skills`, from the folder the running code is in; null for any other layout. */
+function layoutFolder(code: string): string | null {
+  // lib/ensemble.mjs of an archive (Homebrew, Scoop, winget, the install scripts), dist/ensemble.mjs of the npm package.
+  if (["lib", "dist"].includes(basename(code))) return join(dirname(code), "share", "skills");
+  // The nearest src/ above decides: <sidecar>/app/src/… of a sidecar, apps/cli/src/… of a checkout (once the CLI is built).
+  for (let at = code; dirname(at) !== at; at = dirname(at)) {
+    if (basename(at) !== "src") continue;
+    const owner = dirname(at);
+    if (basename(owner) === "app") return join(dirname(owner), "share", "skills");
+    if (basename(owner) === "cli" && basename(dirname(owner)) === "apps") return join(owner, "share", "skills");
+    return null;
+  }
+  return null;
+}
+
 /**
- * The `share/skills` folder of the install the code at `from` runs in (its `import.meta.url` or path): the
- * nearest one above it with a manifest of this shape. `lib/ensemble.mjs` of an archive, `dist/ensemble.mjs` of
- * the npm package and `app/src/…` of a sidecar each find their own; a checkout finds `apps/cli/share/skills`
- * once the CLI is built. Null when there is none.
+ * The `share/skills` folder of the install the code at `from` runs in (its `import.meta.url` or path), in its known
+ * layout only: `<install>/share/skills` beside an archive's `lib/` or the npm package's `dist/`, `<sidecar>/share/skills`
+ * for a sidecar's `app/src/…`, `apps/cli/share/skills` for a checkout. Never another folder above it, so another install's
+ * skills are never picked up. Null when that folder is missing; a folder whose manifest is broken is still the answer
+ * (`readSharedSkills` then reads nothing).
  */
 export function sharedSkillsDir(from: string | URL): string | null {
-  let at = dirname(typeof from === "string" && !from.startsWith("file:") ? from : fileURLToPath(from));
-  for (;;) {
-    const dir = join(at, "share", "skills");
-    const manifest = join(dir, MANIFEST);
-    if (existsSync(manifest)) {
-      try {
-        if (parsed(readFileSync(manifest, "utf8"), dir)) return dir;
-      } catch {
-        // Unreadable: look further up.
-      }
-    }
-    const up = dirname(at);
-    if (up === at) return null;
-    at = up;
-  }
+  const code = dirname(typeof from === "string" && !from.startsWith("file:") ? from : fileURLToPath(from));
+  const dir = layoutFolder(code);
+  return dir && existsSync(dir) ? dir : null;
 }
 
 /** The skills in `dir` (a `share/skills` folder), from its manifest; null when it has none of this shape. */

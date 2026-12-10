@@ -58,6 +58,6 @@ await esbuild.build({
 
 await chmod(outfile, 0o755);
 
-// Ensemble's own skills as files beside the bundle (share/skills): the npm package and the archives carry them,
-// and `ensemble mcp` finds them from the bundle's place (@ensemble/skill-library/local sharedSkillsDir).
+// Ensemble's own skills as files beside the bundle (share/skills): the npm package carries them, and code finds them
+// from the bundle's place at run time (@ensemble/skill-library/local sharedSkillsDir).
 writeSharedSkills(join(root, "share", "skills"), { release: releaseVersion });

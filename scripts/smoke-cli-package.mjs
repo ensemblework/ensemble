@@ -92,7 +92,9 @@ function smokeSkills(dir, version) {
   const manifestPath = join(dir, "manifest.json");
   if (!existsSync(manifestPath)) throw new Error(`${manifestPath} is missing: the package has no Ensemble skills.`);
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-  if (manifest.schema !== "ensemble.skills.share.v1" || !version.startsWith(manifest.release)) throw new Error(`${manifestPath} is not the skills of ${version} (${manifest.schema} ${manifest.release}).`);
+  // A testing build is 0.9.20-testing.3; its skills are release 0.9.20's.
+  const release = version.replace(/-testing\.\d+$/, "");
+  if (manifest.schema !== "ensemble.skills.share.v1" || manifest.release !== release) throw new Error(`${manifestPath} is not the skills of ${version} (${manifest.schema} ${manifest.release}).`);
   if (!manifest.skills?.some((skill) => skill.name === "ensemble")) throw new Error(`${manifestPath} lists no ensemble skill.`);
   for (const skill of manifest.skills) {
     for (const file of skill.files) {
