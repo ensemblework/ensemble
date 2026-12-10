@@ -256,7 +256,7 @@ test("no roles: a blank role or a template in one click; a blank one opens with 
     const empty = view.host.querySelector('[data-testid="roles-empty"]')!;
     assert.match(empty.textContent ?? "", /No roles yet/);
     assert.equal(empty.querySelectorAll("[data-template-id]").length, CATALOG.roles.length);
-    assert.match(empty.querySelector('[data-template-id="orchestrator"]')?.textContent ?? "", /Orchestrator.*6 skills/);
+    assert.match(empty.querySelector('[data-template-id="orchestrator"]')?.textContent ?? "", /Orchestrator.*4 skills/);
     await act(async () => button(empty, "Blank role")!.click());
     await wait();
     assert.deepEqual(fetch.sent("POST"), [["/api/roles", { name: "New role" }]]);
@@ -294,11 +294,10 @@ test("a template's role is made with its skills already in the Library; the rest
   const folder = (id: string) => `${skill(id).source.path}/SKILL.md`;
   const md = (name: string) => `---\nname: ${name}\ndescription: Use when testing ${name}.\nlicense: MIT\n---\n\n# ${name}\n`;
   const github = fakeGithub([
-    repoOf("obra/superpowers", { [folder("test-driven-development")]: md("test-driven-development"), [folder("verification-before-completion")]: md("verification-before-completion") }, { commit: skill("verification-before-completion").source.commit }),
-    repoOf("mattpocock/skills", { [folder("tdd")]: md("tdd") }, { commit: skill("tdd").source.commit }),
+    repoOf("obra/superpowers", { [folder("verification-before-completion")]: md("verification-before-completion") }, { commit: skill("verification-before-completion").source.commit }),
     repoOf("anthropics/skills", { [folder("webapp-testing")]: md("webapp-testing") }, { commit: skill("webapp-testing").source.commit }),
   ]);
-  const inLibrary = { id: "own-tdd", name: "test-driven-development", provenance: "library", kind: "library", enabled: true, source: { kind: "github", repo: "obra/superpowers", ref: "main", commit: skill("test-driven-development").source.commit, path: skill("test-driven-development").source.path, url: "https://github.com/obra/superpowers", files: [], catalogId: "test-driven-development" } };
+  const inLibrary = { id: "own-tdd", name: "tdd", provenance: "library", kind: "library", enabled: true, source: { kind: "github", repo: "mattpocock/skills", ref: "main", commit: skill("tdd").source.commit, path: skill("tdd").source.path, url: "https://github.com/mattpocock/skills", files: [], catalogId: "tdd" } };
   let made: RoleRecord | null = null;
   const fetch = stubFetch((call) => {
     if (call.method === "POST" && call.path === "/api/roles") {
@@ -327,10 +326,10 @@ test("a template's role is made with its skills already in the Library; the rest
     const posts = fetch.sent("POST");
     assert.deepEqual(posts[0], ["/api/roles", { templateId: "tester", skillIds: ["own-tdd"] }], "made at once with the skill already in the Library");
     const added = (fetch.calls.find((call) => call.path === "/api/skills/library")!.body!.items as Array<{ source: { catalogId: string; repo: string } }>).map((item) => item.source.catalogId);
-    assert.deepEqual(added, ["tdd", "webapp-testing", "verification-before-completion"], "read from GitHub and added to the Library");
-    assert.deepEqual(fetch.sent("PATCH"), [["/api/roles/t1", { skillIds: ["own-tdd", "lib-tdd", "lib-webapp-testing", "lib-verification-before-completion"] }]], "then they join the role");
+    assert.deepEqual(added, ["webapp-testing", "verification-before-completion"], "read from GitHub and added to the Library");
+    assert.deepEqual(fetch.sent("PATCH"), [["/api/roles/t1", { skillIds: ["own-tdd", "lib-webapp-testing", "lib-verification-before-completion"] }]], "then they join the role");
     assert.equal(view.selected.at(-1), "t1");
-    assert.match(document.body.textContent ?? "", /Added Tester and 3 skills to your library\./);
+    assert.match(document.body.textContent ?? "", /Added Tester and 2 skills to your library\./);
 
     await view.open("t1");
     const chips = view.host.querySelector('[data-testid="role-skills"]')!;
