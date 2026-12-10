@@ -56,7 +56,16 @@ const WORK_CHARS = 2000;
 const KEPT_DAYS = 30;
 
 /** One skill the agent is pointed to: what its line says, the path of its SKILL.md here, and what the run's record keeps. */
-export type PointedSkill = { name: string; description: string; path: string; run: RunSkill; manualOnly?: boolean };
+export type PointedSkill = { name: string; slug: string; description: string; path: string; run: RunSkill; manualOnly?: boolean };
+
+const slugOf = (text: string) =>
+  text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 56).replace(/-+$/, "") || "skill";
+
+/**
+ * How a turn's packet record names a skill (`PacketRecord.skills`): `ensemble-<name>`, `owner-<slug>` or `library-<slug>`,
+ * the names the Code tab's session panel links to the Skills page by (hub-web `skillFolderHref`), as earlier turns' records do.
+ */
+export const recordLabel = (skill: Pick<PointedSkill, "slug" | "run">): string => `${skill.run.source}-${slugOf(skill.slug)}`;
 
 /**
  * A skill a run names (linked on its task, @mentioned, its role's): by reference (its id and its text's hash), and with
@@ -112,7 +121,7 @@ async function loadEnsemble(dir: string | null, root: string): Promise<EnsembleH
     for (const card of cards) {
       const listed = shared.skills.find((skill) => skill.name === card.name);
       if (!listed || !card.folder) continue;
-      skills.set(card.name, { name: card.name, description: card.description, path: join(card.folder, "SKILL.md"), run: { id: null, name: card.name, source: "ensemble", sha256: listed.sha256 } });
+      skills.set(card.name, { name: card.name, slug: card.name, description: card.description, path: join(card.folder, "SKILL.md"), run: { id: null, name: card.name, source: "ensemble", sha256: listed.sha256 } });
     }
     return { cards: cards.filter((card) => skills.has(card.name)), skills };
   }
@@ -122,7 +131,7 @@ async function loadEnsemble(dir: string | null, root: string): Promise<EnsembleH
     await keep(folder, "SKILL.md", `---\nname: ${skill.name}\ndescription: ${JSON.stringify(skill.description)}\n---\n\n${skill.body.trim()}\n`);
     for (const ref of skill.references) await keep(folder, ref.path, `${ref.text.trim()}\n`);
     cards.push(ensembleCard({ name: skill.name, description: skill.description, keywords: skill.keywords, body: skill.body, references: skill.references.map((ref) => ref.path) }, folder));
-    skills.set(skill.name, { name: skill.name, description: skill.description, path: join(folder, "SKILL.md"), run: { id: null, name: skill.name, source: "ensemble", sha256: skill.sha256 } });
+    skills.set(skill.name, { name: skill.name, slug: skill.name, description: skill.description, path: join(folder, "SKILL.md"), run: { id: null, name: skill.name, source: "ensemble", sha256: skill.sha256 } });
   }
   return { cards, skills };
 }
@@ -188,6 +197,7 @@ export async function ownerSkillsHere(named: readonly NamedSkill[], options: Her
     if (here) {
       out.push({
         name: skill.name || here.skill.name,
+        slug: skill.slug || here.skill.slug,
         description: oneLine(skill.description || here.skill.description),
         path: here.path,
         run: { id: skill.id, name: skill.name || here.skill.name, source: sourceOf(skill.kind ?? here.skill.kind), sha256: here.skill.sha256 },
@@ -199,7 +209,7 @@ export async function ownerSkillsHere(named: readonly NamedSkill[], options: Her
     if (text === null || !text.trim()) continue;
     const path = await keptSkill(kept, skill.slug || skill.name, text).catch(() => null);
     if (!path) continue;
-    out.push({ name: skill.name, description: oneLine(skill.description), path, run: { id: skill.id, name: skill.name, source: sourceOf(skill.kind), sha256: sha256(text) }, ...(skill.manualOnly ? { manualOnly: true } : {}) });
+    out.push({ name: skill.name, slug: skill.slug || skill.name, description: oneLine(skill.description), path, run: { id: skill.id, name: skill.name, source: sourceOf(skill.kind), sha256: sha256(text) }, ...(skill.manualOnly ? { manualOnly: true } : {}) });
   }
   return out;
 }
@@ -240,7 +250,7 @@ function pointedCard(card: SkillCard, ensemble: EnsembleHere, space?: LocalSpace
   if (card.kind === "ensemble") return ensemble.skills.get(card.name) ?? null;
   const row = space?.skills.find((skill) => skill.id === card.id);
   if (!row) return null;
-  return { name: card.name, description: oneLine(card.description), path: join(card.folder, "SKILL.md"), run: { id: card.id, name: card.name, source: sourceOf(card.kind), sha256: row.sha256 }, ...(card.manualOnly ? { manualOnly: true } : {}) };
+  return { name: card.name, slug: card.slug || card.name, description: oneLine(card.description), path: join(card.folder, "SKILL.md"), run: { id: card.id, name: card.name, source: sourceOf(card.kind), sha256: row.sha256 }, ...(card.manualOnly ? { manualOnly: true } : {}) };
 }
 
 export type SkillBlockInput = {

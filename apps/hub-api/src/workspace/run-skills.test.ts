@@ -17,7 +17,7 @@ process.env.ENSEMBLE_REMOTE_STATE_DIR = join(scratch, "state");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 const { SKILLS } = await import("@ensemble/prompts");
-const { answerSkillTool, ensembleSkillsHere, ownerSkillsHere, pruneRunSkills, skillBlock, skillLines, SkillToolError } = await import("./run-skills.js");
+const { answerSkillTool, ensembleSkillsHere, ownerSkillsHere, pruneRunSkills, recordLabel, skillBlock, skillLines, SkillToolError } = await import("./run-skills.js");
 const { toolsFor } = await import("../../../../scripts/ensemble-ask-mcp.mjs");
 
 const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
@@ -55,7 +55,7 @@ test("Ensemble's skills for agents come from this install's share/skills; a runt
   writeFileSync(join(shared, "manifest.json"), JSON.stringify({ schema: "ensemble.skills.share.v1", release: "0.9.20", skills: [listed("ensemble", ["agent"]), listed("planning", ["node"])] }));
   const fromShare = await ensembleSkillsHere({ shared, root: join(scratch, "kept-a") });
   assert.deepEqual([...fromShare.skills.keys()], ["ensemble"], "a skill only Ensemble Node reads is never handed to an agent");
-  assert.deepEqual(fromShare.skills.get("ensemble"), { name: "ensemble", description: "Use when ensemble.", path: join(shared, "ensemble", "SKILL.md"), run: { id: null, name: "ensemble", source: "ensemble", sha256: sha(files.ensemble) } });
+  assert.deepEqual(fromShare.skills.get("ensemble"), { name: "ensemble", slug: "ensemble", description: "Use when ensemble.", path: join(shared, "ensemble", "SKILL.md"), run: { id: null, name: "ensemble", source: "ensemble", sha256: sha(files.ensemble) } });
   assert.ok(!existsSync(join(scratch, "kept-a")), "nothing is written when the install has them");
 
   const compiled = await ensembleSkillsHere({ shared: null, root: join(scratch, "kept-b") });
@@ -80,7 +80,7 @@ test("a skill the run names is pointed to in the copy by id and text, synced onc
 
   // A reference (id and hash) the copy holds.
   const [byRef] = await ownerSkillsHere([{ id: "s-release", name: "release-notes", description: "", sha256: sha(RELEASE) }], options);
-  assert.deepEqual(byRef, { name: "release-notes", description: "Use when writing the release notes for a version.", path: inCopy, run: { id: "s-release", name: "release-notes", source: "owner", sha256: sha(RELEASE) } });
+  assert.deepEqual(byRef, { name: "release-notes", slug: "release-notes", description: "Use when writing the release notes for a version.", path: inCopy, run: { id: "s-release", name: "release-notes", source: "owner", sha256: sha(RELEASE) } });
   // An older server's claim with the text: found by its hash, with no sync or request.
   const [byText] = await ownerSkillsHere([{ id: "s-release", name: "release-notes", description: "Notes.", body: RELEASE }], options);
   assert.equal(byText!.path, inCopy);
@@ -126,6 +126,8 @@ test("the block lists the named skills, then ensemble for an agent with Ensemble
   assert.equal(new Set(block.map((skill) => skill.path)).size, block.length);
   for (const skill of block) assert.ok(existsSync(skill.path), skill.path);
   const [line] = skillLines(block);
+  // The packet record names them as the session panel links them: by source and slug.
+  assert.deepEqual(block.slice(0, 3).map(recordLabel), ["owner-csv-export", "ensemble-ensemble", "owner-release-notes"]);
   assert.match(line!, /^- csv-export: Use when exporting tables to CSV\. → \/.+\/space-1\/learned\/csv-export\/SKILL\.md$/);
 
   // The run's own space only: one the copy does not hold (shared with the person) or one that keeps its skills from agents gets none of the owner's.

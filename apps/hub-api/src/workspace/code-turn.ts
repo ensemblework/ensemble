@@ -11,7 +11,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { CompletionSchema, parseCompletion, saveCompletion, type Completion } from "./completion.js";
 import { steerPrompt } from "./engine-watch.js";
-import { ownerSkillsHere, skillBlock, skillLines, type NamedSkill, type PointedSkill } from "./run-skills.js";
+import { ownerSkillsHere, recordLabel, skillBlock, skillLines, type NamedSkill, type PointedSkill } from "./run-skills.js";
 import { pruneSkillLeftovers } from "./skill-leftovers.js";
 import { buildHandoff, HandoffRecord, renderHandoff, saveHandoff, writeHandoffFile, type HandoffReason } from "./handoff-record.js";
 import { ownWords } from "./mentioned.js";
@@ -170,7 +170,7 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
     rules: input.rules,
     source,
     profile: profileInstructionsOf(job.context),
-    skills: skillLines(skills).map((line, at) => ({ name: skills[at]!.name, line })),
+    skills: skillLines(skills).map((line, at) => ({ name: recordLabel(skills[at]!), line })),
     acceptance: turnCriteria(job.instructions, source.acceptance),
     timezone: source.timezone ?? input.timezone,
     now: input.now,

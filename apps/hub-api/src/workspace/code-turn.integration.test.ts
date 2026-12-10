@@ -139,6 +139,7 @@ test("the owner's linked skills are pointed to where they are on the computer, w
   for (const line of lines) assert.ok(existsSync(/→ (.+)$/.exec(line)![1]!), line);
   assert.equal(execFileSync("git", ["-C", root, "status", "--porcelain", "--untracked-files=all"], { encoding: "utf8" }), "", "nothing written into the folder");
   assert.ok(!existsSync(join(root, ".claude")) && !existsSync(join(root, ".ensemble")));
+  assert.deepEqual(built.record.skills.slice(0, 2), ["owner-release-notes", "ensemble-ensemble"], "the record names them as the session panel links them");
   await ran(job, built, "session-s");
   const run = await db.run.findUniqueOrThrow({ where: { id: job.runId! } });
   assert.deepEqual(run.skillIds, [skill.id]);
