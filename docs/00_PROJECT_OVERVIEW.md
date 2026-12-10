@@ -162,7 +162,7 @@ What each part of Ensemble does today, and its limits.
 
 Ask the Hub assistant to find information or make a change in Ensemble. It acts through typed tools. Its instructions stay the same through a chat; each message brings only its own context (date, view, open item, mentions), and records, playbooks and app details come from tools when needed.
 
-Built-in playbooks (`apps/hub-api/src/assistant/skills/*.md`) route each request to a small toolset; saved personal skills add instructions. On the person's own AI subscription, one chat is one session of that agent. Settings → Prompts shows every prompt Ensemble sends. [11](11_HOW_THE_ASSISTANT_WORKS.md) explains the loop; [34](34_ASSISTANT_ACTIONS.md) maps every tool.
+Built-in playbooks (the `ensemble` skill's guides, `skills/ensemble/references/*.md`) route each request to a small toolset; saved personal skills add instructions. On the person's own AI subscription, one chat is one session of that agent. Settings → Prompts shows every prompt Ensemble sends. [11](11_HOW_THE_ASSISTANT_WORKS.md) explains the loop; [34](34_ASSISTANT_ACTIONS.md) maps every tool.
 
 | Capability | What works |
 | --- | --- |

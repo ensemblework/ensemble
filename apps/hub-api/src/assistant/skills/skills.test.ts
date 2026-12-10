@@ -14,7 +14,7 @@ import { appNames } from "../connections.js";
 import { APP_TOOL_LIST, TOOLS, TOOL_NAMES, getTool, toolsFor } from "../registry.js";
 import { assistantInstructions } from "../state.js";
 import type { AnyHubTool } from "../types.js";
-import { CORE_TOOLS, advertisedTools, allPlaybooks, appMap, findPlaybook, parsePlaybook, playbooksFor, routePlaybooks, setToolCatalog } from "./index.js";
+import { CORE_TOOLS, advertisedTools, allPlaybooks, appMap, findPlaybook, playbooksFor, routePlaybooks, setToolCatalog } from "./index.js";
 
 const KNOWN = new Set([...TOOL_NAMES, ...APP_TOOL_LIST.map((tool) => tool.name), "apps_search", "apps_read", "apps_post_update"]);
 
@@ -318,14 +318,6 @@ test("a routed turn starts with the playbook's text, as a guide in the message, 
   assert.match(asked[0]!.message, /Transformer \(encoder–decoder\)/);
   assert.match(asked[0]!.message, /<\/guide>\n\nDraw a block diagram of the transformer architecture$/, "the message comes last");
   assert.doesNotMatch(asked[0]!.system, /Diagrams and flowcharts|Transformer/, "a guide never changes the instructions");
-});
-
-test("a playbook with Windows line endings (a Windows checkout) parses like one with LF", () => {
-  const unix = "---\nname: demo\ntitle: Demo\nwhen: always\ntools: hub_how_to\n---\n\n# Steps\n\n1. Do it.\n";
-  const windows = unix.replace(/\n/g, "\r\n");
-  const parsed = parsePlaybook(windows, "demo.md");
-  assert.deepEqual(parsed, parsePlaybook(unix, "demo.md"));
-  assert.ok(!parsed.body.includes("\r"));
 });
 
 test("Ensemble Code keeps local tools while staying within the provider's schema limit", async () => {

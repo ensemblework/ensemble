@@ -52,7 +52,7 @@ Compare access across the assistant, Node and assigned agents in [Ensemble tools
 
 ## In the code
 
-Tools live in `apps/hub-api/src/assistant/tools/`, with playbooks in `assistant/skills/`. Turn selection, writes and workflows are described in [11](11_HOW_THE_ASSISTANT_WORKS.md).
+Tools live in `apps/hub-api/src/assistant/tools/`, with playbooks in `skills/ensemble/references/` (read through `assistant/skills/index.ts`). Turn selection, writes and workflows are described in [11](11_HOW_THE_ASSISTANT_WORKS.md).
 
 ### Action tools
 
