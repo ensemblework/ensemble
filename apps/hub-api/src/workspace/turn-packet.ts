@@ -20,7 +20,7 @@ import { workContext } from "../context/graph/packet.js";
 import { graphKind, type ItemRef } from "../context/graph/refs.js";
 import { CODE_THREAD_PREFIX } from "../lib/node-tasks.js";
 import { loadSettings } from "../lib/settings.js";
-import { hasModule } from "@ensemble/shared-types";
+import { hasModule, skillKind } from "@ensemble/shared-types";
 import { FIND_MORE } from "./skill-text.js";
 import { purposeOf } from "../lib/skill-purpose.js";
 import { projectBrief } from "./agent-projects.js";
@@ -312,7 +312,7 @@ const SKILL_BODY_CHARS = 40_000;
 
 /** A skill's text for the packet, at most 40,000 characters; a library skill cut there says so and where the whole text is. */
 function skillBody(skill: { provenance: string; body: string; source: Prisma.JsonValue | null }): string {
-  if (skill.body.length <= SKILL_BODY_CHARS || skill.provenance !== "library") return clip(skill.body, SKILL_BODY_CHARS);
+  if (skill.body.length <= SKILL_BODY_CHARS || skillKind(skill) !== "library") return clip(skill.body, SKILL_BODY_CHARS);
   const parsed = SkillSource.safeParse(skill.source);
   const where = parsed.success && parsed.data.kind !== "text" ? ` The whole skill: ${parsed.data.url}` : "";
   const note = `\n\n(This skill is cut at ${SKILL_BODY_CHARS.toLocaleString("en-US")} of its ${skill.body.length.toLocaleString("en-US")} characters.${where})\n`;
@@ -321,7 +321,7 @@ function skillBody(skill: { provenance: string; body: string; source: Prisma.Jso
 
 /** A library skill's kind, licence and source (GitHub: repository, commit and folder) for its packet entry. */
 function librarySource(skill: { provenance: string; source: Prisma.JsonValue | null; license: string | null }): Pick<OwnerSkill, "kind" | "license" | "source" | "manualOnly"> {
-  if (skill.provenance !== "library") return {};
+  if (skillKind(skill) !== "library") return {};
   const parsed = SkillSource.safeParse(skill.source);
   const github = parsed.success && parsed.data.kind === "github" ? parsed.data : null;
   const source = github ? { repo: github.repo, commit: github.commit, path: github.path } : undefined;

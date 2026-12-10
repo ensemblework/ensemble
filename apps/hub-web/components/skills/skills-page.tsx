@@ -1,5 +1,6 @@
 "use client";
 
+import { skillKind } from "@ensemble/shared-types";
 import { ArrowLeft, Search } from "lucide-react";
 import { createContext, useContext, useEffect, useRef } from "react";
 import { cx } from "@/components/ui";
@@ -31,7 +32,7 @@ export function skillFolderHref(folder: string, skills: ReadonlyArray<{ id: stri
   const match = /^(owner|library)-(.+)$/.exec(folder);
   if (!match) return null;
   const library = match[1] === "library";
-  const skill = skills.find((row) => (row.provenance === "library") === library && folderSlug(row.slug) === match[2]);
+  const skill = skills.find((row) => (skillKind(row) === "library") === library && folderSlug(row.slug) === match[2]);
   return skill ? skillsHref(library ? "library" : "learned", skill.id) : null;
 }
 

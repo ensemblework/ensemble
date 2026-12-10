@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { checkEffort, ENGINE_LABELS, hasModule, isAcpEngine, isCodeEngine, type Settings } from "@ensemble/shared-types";
+import { checkEffort, ENGINE_LABELS, hasModule, isAcpEngine, isCodeEngine, skillKind, type Settings } from "@ensemble/shared-types";
 import { PageDocument } from "@ensemble/shared-types";
 import { recordChoiceOutcome } from "./session-choice/outcome.js";
 import { engineSessionOf, sessionToResume } from "./session-continuity.js";
@@ -501,7 +501,7 @@ export async function taskSkills(db: Pick<PrismaClient, "skill">, userId: string
   if (!skillIds.length) return [];
   const rows = await db.skill.findMany({ where: { userId, deletedAt: null, enabled: true, id: { in: skillIds } }, select: { id: true, name: true, body: true, scope: true, provenance: true }, take: 6 });
   // A library skill's text is its SKILL.md as fetched: the brief gets its instructions, not its front matter.
-  return rows.filter((skill) => !purposeOf(skill.scope)).map((skill) => (skill.provenance === "library" ? { ...skill, body: skillInstructions(skill.body) } : skill));
+  return rows.filter((skill) => !purposeOf(skill.scope)).map((skill) => (skillKind(skill) === "library" ? { ...skill, body: skillInstructions(skill.body) } : skill));
 }
 
 /** A run Ensemble Node started (its own sessions and plan steps), not one a person or the assistant assigned. */
@@ -588,7 +588,7 @@ export async function brief(app: FastifyInstance, ctx: JobContext, settings: Set
   ];
   return {
     text: parts.filter(Boolean).join("\n\n"),
-    skills: pasted.length ? pasted.map((skill) => ({ id: skill.id, name: skill.name, source: skill.provenance === "library" ? "library" : "owner", sha256: instructionHash(skill.body.slice(0, 900)) })) : skills.map((skill) => skill.run),
+    skills: pasted.length ? pasted.map((skill) => ({ id: skill.id, name: skill.name, source: skillKind(skill) === "library" ? "library" : "owner", sha256: instructionHash(skill.body.slice(0, 900)) })) : skills.map((skill) => skill.run),
     reads: block.reads,
   };
 }

@@ -38,9 +38,6 @@ test("the rule: every provenance but library is learned, in a read as in skillKi
   for (const provenance of ["declared", "mined", "bootstrap", "provisional"]) assert.equal(skillKind({ provenance }), "learned", provenance);
 });
 
-/** Files another open change rewrites; they ask `skillKind` once it lands. */
-const NOT_YET = new Set(["apps/hub-api/src/workspace/agent.ts", "apps/hub-api/src/workspace/turn-packet.ts", "apps/hub-web/components/skills/skills-page.tsx"]);
-
 /** The source files under `dir` (repo relative), tests and generated files left out. */
 function sources(dir: string): string[] {
   const out: string[] = [];
@@ -57,7 +54,6 @@ test("only skillKind works out a skill's kind: no code compares a provenance wit
   const own = /\bprovenance\s*[!=]==?\s*["']library["']|["']library["']\s*[!=]==?\s*[\w.?]*provenance\b|\bisLearned\b/;
   const found: string[] = [];
   for (const path of ["apps/hub-api/src", "apps/hub-web/app", "apps/hub-web/components", "apps/hub-web/lib", "apps/cli/src", "apps/context-bridge/src", "packages"].flatMap(sources)) {
-    if (NOT_YET.has(path)) continue;
     readFileSync(new URL(path, REPO), "utf8").split("\n").forEach((line, index) => {
       if (own.test(line)) found.push(`${path}:${index + 1}: ${line.trim()}`);
     });
