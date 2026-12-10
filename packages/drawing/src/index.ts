@@ -104,6 +104,7 @@ export {
   measurePressure,
   DIAGRAM_HABITS,
   measureSlant,
+  slantOf,
   normaliseGlyph,
   ownGlyph,
   validateStyleProfile,

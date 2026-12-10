@@ -188,6 +188,44 @@ As built (W7, `apps/hub-api/src/drawings/read.ts`, `view.ts`, `transcribe.ts`, `
 - **Storage:** `drawing_style_profiles`, one row per account (`user_id` is the account, never the open space), `version` rising on every save, the profile as JSON and its glyph count. `GET`/`PUT`/`DELETE /api/drawings/style` (`routes/drawing-style.ts`) are `personal` in `policy.ts`, ahead of the shared `/api/drawings/*` rule, so a member in someone else's space reads and writes only their own. `PUT` and `DELETE` take a signed-in page or the person's phone, never another key (`requireBrowserOrPhone`), and have their own rate limit per account (`ENSEMBLE_RATE_DRAWING_STYLE_LIMIT`, 30 a minute). `PUT` names the `version` it replaces (0 for a first save): the update matches it, so two saves of one version cannot both land, and the loser gets 409. The row goes with the account's export and deletion, not with Settings › Data's erase of a space (it has its own Delete); deleting it leaves every drawing.
 - **Teach my handwriting** is Settings › Handwriting (`components/handwriting/`), shown only with the `drawings` module: 26 small letters, 26 capitals, 23 numbers and punctuation marks, and 8 common words, each box a bounded ink frame (100 by 100 units, 240 by 100 for a word) with an ascender, x-height, baseline and descender line; a box's pen strokes become its glyph (highlighter strokes are ignored). Saved glyphs are drawn back into their boxes, and a save keeps glyphs the page does not teach (word samples the learning job adds). The pen colour and width most used become the profile's pen; size, spacing, palette and diagram habits keep their saved or default values until the learning job measures them from notes. Save waits for the switch. The floating assistant button steps aside while the tray passes under it in the lower half of the screen (on a phone, before the tray sticks to the top), so it never covers the Finger switch. `e2e/teach-handwriting.mjs` writes into the boxes with a synthesised pen.
 
+**As built (W8, learning).** `apps/hub-api/src/drawings/style-learning.ts`, constants in `STYLE_LEARNING`.
+
+- **When.** The daily retention pass (`jobs/retention.ts`) asks `learningDue`, a cheap check: the switch and the `drawings` module on, and a notice to act on or a week since the last pass. Only then does it queue `learnHandwritingStyle`, and retention never waits for the pass.
+  - It needs at least `minStrokes` (150) new strokes of the account's handwriting and `intervalDays` (7) since the last pass. It then gives a day's notice: a `style_learning` notification, "Learning your handwriting tomorrow", linking to Settings › Handwriting, written with the account row held as a save is. The next day's pass learns.
+  - A notice is good for its own pass. One the daily pass missed for more than `2 × noticeHours` is given again. A pass that finds too little to learn from clears it.
+  - **Learn now** on Settings › Handwriting (`POST /api/drawings/style/learn`) is offered whenever the switch is on and no boxes are unsaved. It learns from whatever is new, with no notice. It answers 202 at once with `startedAt` and runs the pass in the background; the page follows `learning.running` and then shows `learning.attempt`. An attempt older than `startedAt` is not its own (a daily pass ran instead, or the pass failed or gave way), and the page says to try again.
+  - Learn now has its own limit: `styleLearn`, 6 an hour per account (`ENSEMBLE_RATE_STYLE_LEARN_*`).
+  - One pass runs at a time in a process (`queueLearning`), shared by the daily passes and Learn now, so they never flood the raster worker or the reader.
+- **What it reads.** Only ink the account wrote (`created_by`), in its own spaces (the account and spaces it owns), and only strokes whose last editor allows reading too (#523's rule). A reading runs on the space's models and keys, so another owner's shared space is never read for it.
+  - Pages are found from `drawing_pages` whose `seq` moved past the one recorded, then their elements on `(page_id, seq)`. A page where only others wrote is recorded as read without being read.
+  - A pass takes the most recently written pages while the reading's budget (24 groups, its drawing time), the reader and `strokesMax` (4,000 strokes) last. A page that would pass the stroke cap waits, unless it is the first.
+  - Readings go through W7's `readHandwriting`, with skill learning's model order and the hourly limits, asking only for the account's groups with new strokes (`wanted`).
+  - A page counts as read, and its `seq` is recorded, only when every such group came back read or is not writing. Groups that came back "later" are read on a later pass.
+  - When nothing could be read (no model that reads pictures, a paused agent, the hourly limit, a failed call), the pass records a `retry` attempt and no pass. The daily pass then tries again the next day without a new notice.
+- **Habits, by arithmetic.**
+  - Over the new strokes, marks on typed text included: the pen colour and the palette by use, the pressure range (the middle 90% of at most 20,000 values taken evenly), and the highlighter colour and width.
+  - The pen width comes from page writing only, scaled to a 640-wide column by its writing space's `w`.
+  - From page writing read as one line, each line's x-height comes from its ink and its reading. A line with an ascender or a capital reaches 1.75 x-heights, one with only an i or j dot 1.4, and a descender adds 0.7. Their median, scaled to the 640 column, is the pen size (from 3 lines).
+  - Groups read as several lines give the line spacing, from their first line's ascent and their last line's descent.
+  - Lines no wider than a glyph (`GLYPH_X_MAX`) give the slant (`slantOf`). An upright hand replaces an old slant; too few stems leave it as it was.
+  - Size, spacing, slant and glyphs come only from page, task, project and meeting writing; whiteboard, diagram and file ink have units of their own.
+  - Colours that are not `#rrggbb` are left out.
+- **Word samples.** A group read as one of `COMMON_WORDS` becomes that word's glyph when:
+  - its width per letter is between 0.35 and 1.6 x-heights;
+  - it was read at least twice in one pass with widths within a quarter of each other (the middle one is kept);
+  - the person has no glyph of their own for it.
+  Learning keeps each key it added, newest first, with the sha-256 of the glyph it saved. They are kept as a list, since JSONB reorders an object's keys, and hashed over canonical JSON for the same reason. A key is learning's own only while the stored glyph still has that hash: a word the person teaches over one is theirs, and is never replaced or trimmed. Learning keeps its newest `wordsMax` (60). Settings › Handwriting does not draw learning's own words in its boxes, and a Teach save keeps them while their box stays empty.
+- **Saving.** Every write of the profile, the notice or the state runs with the account row held (`FOR SHARE`), as a Teach save does. Turning the switch off waits and then deletes what was written, or the write sees the switch off and writes nothing.
+  - The profile is read again after the reading, and saved only over that version. A Teach save made meanwhile wins: the pass is dropped and the next one tries again.
+  - The state (`preference` `hub.style-learning`) is not in the profile. It holds the pages read (gone pages dropped), the keys added with their hashes, the last pass that learned, and the last attempt.
+  - Turning the switch off deletes the state. Delete my handwriting keeps the pages read, so old notes are not learned again, and drops the rest. Settings › Data's "everything" keeps it, with the profile it belongs to.
+- **Settings › Handwriting.** The "Learn from my notes" row says what is sent and from where, and shows one of:
+  - a pass running now;
+  - the coming pass ("tomorrow", or "on the next daily pass" once that time is past);
+  - why the last attempt could not read anything;
+  - the last pass that learned: its date, habits and words.
+  The consent switch stays usable while a pass runs.
+
 ## Ink layer API
 
 Engine A lives in `apps/hub-web/components/ink/`. A host composes it around its own content; the layer has no camera.
@@ -304,6 +342,7 @@ Routes carry the target's kind and id in the path, because a single-item share c
 | `PUT` / `GET /api/whiteboards/:id/files/:fileId`, `PUT` / `GET /api/whiteboards/:id/thumbnail` | A whiteboard's inserted pictures and its list thumbnail, as drawing blobs (W6) |
 | `POST /api/whiteboards/:id/watch`, `…/pointer`, `…/live` | A screen on the board and its place, cursors, strokes in progress (W6, D4) |
 | `GET` / `PUT` / `DELETE /api/drawings/style` | The account's style profile (W8): personal in every space, not keyed by a target |
+| `POST /api/drawings/style/learn` | Learn now (W8): a learning pass at once from the account's new handwriting; personal, consent and a signed-in page or the phone |
 
 ## Access and lifecycle
 

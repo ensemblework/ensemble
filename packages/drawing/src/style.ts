@@ -249,6 +249,11 @@ export function glyphBody(strokes: readonly GlyphStroke[], width: number): { lef
  * short ones, so curves do not count. Zero when there are too few stems to tell.
  */
 export function measureSlant(glyphs: Iterable<Glyph>): number {
+  return slantOf(glyphs) ?? 0;
+}
+
+/** The glyphs' slant in degrees, or null when they hold too few upright strokes to tell (an upright hand gives 0). */
+export function slantOf(glyphs: Iterable<Glyph>): number | null {
   const segments: Array<[number, number]> = [];
   for (const glyph of glyphs) {
     for (const stroke of glyph.strokes) {
@@ -289,7 +294,7 @@ export function measureSlant(glyphs: Iterable<Glyph>): number {
   }
   const tan = Math.tan((best * Math.PI) / 180);
   const { across, up } = stems(tan);
-  if (up < 2) return 0;
+  if (up < 2) return null;
   return Math.round(((Math.atan(tan + across / up) * 180) / Math.PI) * 10) / 10;
 }
 
