@@ -171,25 +171,28 @@ export function textAnchorFor(words: readonly PageWord[], verdict: Extract<Strok
 const LETTER = /[\p{L}\p{N}]/u;
 const runTogether = (a: string, b: string) => LETTER.test(a) && LETTER.test(b);
 
+type Anchored = Pick<TextAnchor, "quote" | "prefix" | "suffix" | "start">;
+
 /**
- * Where a mark's words start in a block's text (the W3C text-quote method), -1 when they are not there. Each
- * place the words appear is judged by their context there: both sides agree, then one side, then none (a bare
- * match, taken only when `bare` allows it, since the same word in another block is other words). An empty
- * prefix or suffix means the words began or ended their block, so it agrees only there. Among equals, whole
- * words go before words run into a longer one ("the" in "then"), then the place nearest the old offset: the
- * offset is a hint and never enough alone, as typing "then " before "the" leaves a "the" at it.
+ * The best place a mark's words appear in a block's text (the W3C text-quote method), and how sure it is:
+ * `rank` counts the sides of their context that agree there (two for each), plus one for whole words. Null
+ * when they are not there. In the mark's own block (`own`) bare words count, and an empty prefix or suffix
+ * (the words began or ended their block) agrees at the block's start or end. Elsewhere only a side with words
+ * in it counts, and bare words do not: the same word, or the start of another line, is other words. Among
+ * equals, whole words go before words run into a longer one ("the" in "then"), then the place nearest the old
+ * offset: the offset is a hint and never enough alone, as typing "then " before "the" leaves a "the" at it.
  */
-export function findQuote(text: string, anchor: Pick<TextAnchor, "quote" | "prefix" | "suffix" | "start">, bare = true): number {
+export function quoteMatch(text: string, anchor: Anchored, own: boolean): { at: number; rank: number } | null {
   const { quote, prefix, suffix } = anchor;
-  if (!quote) return -1;
+  if (!quote) return null;
   let best = -1;
   let bestRank = -1;
   for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) {
     const end = at + quote.length;
     // An anchor made without a prefix or suffix knows nothing of that side, so it never agrees.
-    const before = prefix !== undefined && (prefix ? at >= prefix.length && text.startsWith(prefix, at - prefix.length) : at === 0);
-    const after = suffix !== undefined && (suffix ? text.startsWith(suffix, end) : end === text.length);
-    if (!before && !after && !bare) continue;
+    const before = prefix !== undefined && (prefix ? at >= prefix.length && text.startsWith(prefix, at - prefix.length) : own && at === 0);
+    const after = suffix !== undefined && (suffix ? text.startsWith(suffix, end) : own && end === text.length);
+    if (!before && !after && !own) continue;
     // A letter now touching words that did not touch one when drawn makes them part of another word.
     const inWord =
       (runTogether(text.charAt(at - 1), quote.charAt(0)) && !runTogether(prefix?.slice(-1) ?? "", quote.charAt(0))) ||
@@ -200,7 +203,12 @@ export function findQuote(text: string, anchor: Pick<TextAnchor, "quote" | "pref
       bestRank = rank;
     }
   }
-  return best;
+  return best < 0 ? null : { at: best, rank: bestRank };
+}
+
+/** Where a mark's words start in a block's text, -1 when they are not there (`quoteMatch`, as its own block or not). */
+export function findQuote(text: string, anchor: Anchored, own = true): number {
+  return quoteMatch(text, anchor, own)?.at ?? -1;
 }
 
 /** The top-level block a block is in: itself when it is at the top. */
@@ -245,8 +253,10 @@ export type TextPlace = {
 
 /**
  * The box a mark's words are in now: their union box when they span as many lines as when drawn, otherwise
- * the first line's box (build doc D1). Words whose block is shut (a closed toggle) are hidden, not lost.
- * Outside its own block only words with some of their context count: the bare words there are other words.
+ * the first line's box (build doc D1). Every block in the search order is asked, and the words with the most
+ * of their context win wherever they are; the mark's own block wins a tie, and its bare words come last of
+ * all, so after a split the words follow their context into the new block even when a copy stays behind.
+ * Words whose own block is shut (a closed toggle) are hidden, not lost.
  */
 export function textPlace(
   blocks: readonly PageBlock[],
@@ -257,11 +267,15 @@ export function textPlace(
 ): TextPlace {
   const own = blocks.find((block) => block.id === anchor.block);
   const top = own && topOf(blocks, own);
-  let shut = false;
-  for (const block of searchOrder(blocks, anchor, at, origin)) {
+  const found = searchOrder(blocks, anchor, at, origin).flatMap((block, order) => {
     const { text, runs } = read(block.dom);
-    const start = findQuote(text, anchor, block === own);
-    if (start < 0) continue;
+    const match = quoteMatch(text, anchor, block === own);
+    return match ? [{ block, runs, start: match.at, rank: match.rank, order }] : [];
+  });
+  // The most context first; the search order (the mark's own block first) breaks ties.
+  found.sort((a, b) => b.rank - a.rank || a.order - b.order);
+  let shut = false;
+  for (const { block, runs, start } of found) {
     const range = rangeFor(block.dom, runs, start, start + anchor.quote.length);
     const lines = range ? lineBoxes(range, origin) : [];
     if (!lines.length) {

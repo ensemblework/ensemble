@@ -125,6 +125,33 @@ describe("where a mark is now", () => {
     assert.deepEqual(place.frame, { x: 150, y: 30, w: 30, h: LINE });
   });
 
+  it("follows a split to the copy of a repeated word with its context, though a copy stays in its own block", () => {
+    // "I went to the store and the park." with its second "the" marked, then Enter before "and".
+    const marked = anchor({ quote: "the", prefix: "I went to the store and ", suffix: " park.", start: 24, end: 27, w: 30 });
+    const store = textPlace(page({ id: "a", text: "I went to the store " }, { id: "c", text: "and the park." }), marked, null, origin);
+    assert.deepEqual(store.moved, { block: "c", start: 4, end: 7 });
+    assert.deepEqual(store.frame, { x: 40, y: 30, w: 30, h: LINE });
+    // "Feed the cat and the dog", the same.
+    const feed = anchor({ quote: "the", prefix: "Feed the cat and ", suffix: " dog", start: 17, end: 20, w: 30 });
+    assert.deepEqual(textPlace(page({ id: "a", text: "Feed the cat " }, { id: "c", text: "and the dog" }), feed, null, origin).moved, { block: "c", start: 4, end: 7 });
+    // With no context anywhere else, its own block's bare copy still holds it.
+    assert.deepEqual(textPlace(page({ id: "a", text: "Feed the cat " }, { id: "c", text: "and then" }), feed, null, origin), { frame: { x: 50, y: 0, w: 30, h: LINE }, moved: undefined });
+  });
+
+  it("does not hop to the start or end of the next line when its words, which began or ended their block, are edited away", () => {
+    // "Budget review" edited to "Cost review", with "Budget is tight" below.
+    const budget = anchor({ quote: "Budget", prefix: "", suffix: " review", start: 0, end: 6, w: 60 });
+    assert.deepEqual(textPlace(page({ id: "a", text: "Cost review" }, { id: "b", text: "Budget is tight" }), budget, null, origin), { frame: null });
+    // "Ship on Friday" edited to "Ship on Monday", with "Review is Friday" below.
+    const friday = anchor({ quote: "Friday", prefix: "Ship on ", suffix: "", start: 8, end: 14, w: 60 });
+    assert.deepEqual(textPlace(page({ id: "a", text: "Ship on Monday" }, { id: "b", text: "Review is Friday" }), friday, null, origin), { frame: null });
+    // A line "Risks" deleted, with "Risks for the launch" where it was.
+    const risks = anchor({ block: "gone", quote: "Risks", prefix: "", suffix: "", start: 0, end: 5, w: 50 });
+    assert.deepEqual(textPlace(page({ id: "a", text: "Plan" }, { id: "x", text: "Risks for the launch" }), risks, { y: 35 }, origin), { frame: null });
+    // In its own block an empty side still agrees at the block's edge.
+    assert.deepEqual(textPlace(page({ id: "a", text: "Budget review now" }), budget, null, origin).frame, { x: 0, y: 0, w: 60, h: LINE });
+  });
+
   it("is not taken in by its word inside a word typed before it", () => {
     // "Read the book" with "the" marked, then "then " typed before "the": a "the" is still at the old offset.
     const midway = textPlace(page({ id: "a", text: "Read then the book" }), anchor({ quote: "the", prefix: "Read ", suffix: " book", start: 5, end: 8, w: 30 }), null, origin);
