@@ -13,9 +13,7 @@ import { addLibrarySkills, LIBRARY_ITEMS_MAX, LIBRARY_REQUEST_BYTES_MAX } from "
 import { keyNameOf } from "../bridge/write-routes.js";
 import { ownDevice } from "../devices/routes.js";
 import { hostedFind, hostedLoad } from "./find.js";
-import { findSkillsOn, keyScopes, ownedScopes, skillBody, skillManifest, tagMatches, type ManifestScope } from "./manifest.js";
-
-export const FIND_SKILLS_OFF = "Editors cannot find skills in this space: “Let editors find my skills” is off in Settings › Connections › Editors & agents.";
+import { FIND_SKILLS_OFF, findSkillsOn, keyScopes, ownedScopes, skillBody, skillManifest, tagMatches, type ManifestScope } from "./manifest.js";
 
 async function sendManifest(app: FastifyInstance, request: FastifyRequest, reply: FastifyReply, scopes: readonly ManifestScope[]) {
   const manifest = await skillManifest(app.prisma, scopes);
