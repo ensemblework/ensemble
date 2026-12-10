@@ -1148,13 +1148,12 @@ const BRIEF_SKILL_SELECT = { id: true, slug: true, name: true, description: true
 /**
  * `howIWork`: the owner's learned skills for this work, without reading a body: those linked on the task first, then
  * find-skill's best matches (`rankSkills`) for the task's words and the repository over names and descriptions, at
- * most three, each with its description and how to load it. None while the owner keeps their skills from editors
- * (“Let editors find my skills”).
+ * most three, each with its description and how to load it. None while the owner keeps their skills from editors:
+ * the route then passes modules without Skills (`editorModules` in skills/manifest.ts).
  */
 async function briefSkills(db: Db, userId: string, work: { task: { title: string; description: string | null; skillIds: string[] } | null; query?: string; repo: string | null }) {
   // Loaded on use: skills/manifest.ts reaches the assistant's tools (through bridge/spaces.ts), which load this file.
-  const { findSkillsOn, reposOf } = await import("../skills/manifest.js");
-  if (!(await findSkillsOn(db, userId))) return [];
+  const { reposOf } = await import("../skills/manifest.js");
   // Learned skills only: library ones reach editors through find-skill (§5.6), never in place of these.
   const rows = await db.skill.findMany({ where: { userId, deletedAt: null, enabled: true, ...LEARNED_ONLY }, select: BRIEF_SKILL_SELECT, orderBy: [{ updatedAt: "desc" }, { id: "asc" }], take: BRIEF_CANDIDATES });
   const linked = work.task?.skillIds ?? [];

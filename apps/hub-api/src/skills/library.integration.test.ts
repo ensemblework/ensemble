@@ -349,7 +349,9 @@ test("the brief's howIWork: linked skills, then find-skill's best matches for th
   assert.deepEqual([row.id, row.description, row.load, row.skillKind, row.body], [deploy.id, "Use when you deploy the web app to production.", { tool: "ensemble_load_skill", id: deploy.id }, "learned", undefined]);
 
   await saveSettings(h.prisma, user.id, { skills: { findInEditors: false } });
-  assert.deepEqual(((await buildBrief(h.prisma, user.id, { task: task.id, limit: 8 }, FULL_MODULE_SET)) as { howIWork: unknown[] }).howIWork, [], "the owner keeps their skills from editors");
+  const { editorModules } = await import("./manifest.js");
+  const modules = await editorModules(h.prisma, user.id, FULL_MODULE_SET);
+  assert.deepEqual(((await buildBrief(h.prisma, user.id, { task: task.id, limit: 8 }, modules)) as { howIWork: unknown[] }).howIWork, [], "the owner keeps their skills from editors: the route passes no Skills");
 });
 
 test("Code tab: a library skill linked or mentioned is written as library-<slug>, with its own front matter, marked, and recorded as library", async () => {
