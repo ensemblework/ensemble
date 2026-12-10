@@ -98,6 +98,20 @@ function following(tr: Transaction, transactions: readonly Transaction[], state:
   return tr;
 }
 
+/** A Markdown shortcut's characters, which the shortcut takes out as it turns the line into a block. */
+const SHORTCUT = /^(#{1,6}|>|[-*+]|\d+[.)]|\[[ xX]?\])$/;
+
+/**
+ * Whether a block's words went to the new one: either holds the other's text, or both are empty lines (a
+ * shortcut's characters count as none: the shortcut takes them, and Backspace right after puts them back).
+ */
+function survives(before: string, after: string): boolean {
+  const was = SHORTCUT.test(before.trim()) ? "" : before;
+  const now = SHORTCUT.test(after.trim()) ? "" : after;
+  if (!was || !now) return !was && !now;
+  return now.includes(was) || was.includes(now);
+}
+
 /**
  * A top-level block made anew from another keeps that block's id: a line turned into a list, a quote, a check
  * list or a toggle (the new wrapper takes the id; the line inside gives it up), a list lifted into lines (the
@@ -126,6 +140,8 @@ function carriedIds(transactions: readonly Transaction[], old: PMNode, doc: PMNo
     if (index >= doc.childCount || taken.has(index)) continue;
     const node = doc.child(index);
     if (!Object.prototype.hasOwnProperty.call(node.attrs, BLOCK_ID_ATTR) || isBlockId(node.attrs[BLOCK_ID_ATTR])) continue;
+    // Only a block its words went to: a deleted block's id never passes to an empty line or a neighbour.
+    if (!survives(old.nodeAt(pos)?.textContent ?? "", node.textContent)) continue;
     taken.add(index);
     carried.push({ pos: $pos.posAtIndex(index, 0), id });
   }

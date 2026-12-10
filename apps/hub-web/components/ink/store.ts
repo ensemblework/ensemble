@@ -731,12 +731,15 @@ export class InkStore {
     return this.elements(frameId).filter((element): element is FreedrawElement => isFreedraw(element) && this.resolve(frameId, element).lost);
   }
 
-  /** "Show": turns lost ink into free ink at its last absolute position (`at`), in one undo step. */
-  releaseLost(frameId: string, ids?: readonly string[]): void {
+  /**
+   * "Show": turns lost ink into free ink at its last absolute position (`at`), in one undo step. A host may
+   * `place` each stroke instead (a page anchors it to the nearest block, so it scales with the column).
+   */
+  releaseLost(frameId: string, ids?: readonly string[], place?: (element: FreedrawElement) => FreedrawElement | null): void {
     const wanted = ids ? new Set(ids) : null;
     const released = this.lostElements(frameId)
       .filter((element) => !wanted || wanted.has(element.id))
-      .map((element) => bump(freeElement(element)));
+      .map((element) => bump(place?.(element) ?? freeElement(element)));
     this.commit(frameId, released, { input: "pointer" });
   }
 

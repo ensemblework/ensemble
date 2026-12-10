@@ -83,12 +83,19 @@ async function open({ width = 1440, height = 900, theme = "light", touch = false
   page.setDefaultTimeout(120_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  // Which loaded scripts hold the ink layer (its pen key is in no other chunk).
+  const scripts = [];
+  page.on("response", (response) => {
+    if (!/\.js(\?|$)/.test(response.url())) return;
+    scripts.push(response.text().then((text) => text.includes("ensemble.ink.penSeen"), () => false));
+  });
   await page.goto(`${WEB}/pages/${pageId}`, { waitUntil: "domcontentloaded" });
   await page.locator(".ProseMirror").waitFor({ timeout: 120_000 });
   await page.waitForFunction((mode) => document.documentElement.dataset.theme === mode, theme);
   await page.waitForTimeout(800);
   const cdp = await context.newCDPSession(page);
-  return { context, page, cdp, errors };
+  const inkLoaded = async () => (await Promise.all(scripts)).some(Boolean);
+  return { context, page, cdp, errors, inkLoaded };
 }
 
 async function pen(cdp, points, pointerType = "pen") {
@@ -150,10 +157,14 @@ try {
   const body = async (page) => page.locator(".block-editor-body").screenshot();
   const off = await open();
   const withoutModule = await body(off.page);
+  await off.page.waitForTimeout(1500);
+  assert.equal(await off.inkLoaded(), false, "with drawings off the page downloads none of the ink layer");
   await off.context.close();
   if (process.env.ENABLE_DRAWINGS) execFileSync("bash", ["-c", `${process.env.ENABLE_DRAWINGS} ${email}`], { stdio: "inherit" });
   const on = await open();
   await on.page.locator("[data-page-draw]").waitFor();
+  await on.page.locator(".page-ink-surface").waitFor({ state: "attached" });
+  assert.equal(await on.inkLoaded(), true, "with drawings on it loads the ink layer");
   assert.ok(withoutModule.equals(await body(on.page)), "the page body is pixel for pixel the same with drawings on");
   await on.context.close();
 
@@ -164,6 +175,9 @@ try {
   const north = await wordBox(page, "the north");
   await pen(cdp, ellipse(north.x + north.w / 2, north.y + north.h / 2, north.w / 2 + 10, north.h / 2 + 6));
   await toolRow(page).waitFor();
+  // The tool row floats: the first stroke moves nothing under the pen.
+  const still = await wordBox(page, "the north");
+  assert.ok(Math.abs(still.y - north.y) < 1 && Math.abs(still.x - north.x) < 1, `the words stay put (${north.y} → ${still.y})`);
   // Handwriting after the end of a paragraph's last line: it hangs on that block.
   const march = await wordBox(page, "March.");
   await pen(cdp, scribble(march.x + march.w + 40, march.y + march.h / 2, 90, 18));
@@ -250,6 +264,37 @@ try {
   await page.screenshot({ path: join(SHOTS, "light-desktop-draw.png") });
   await toolRow(page).getByRole("button", { name: /Done/ }).click();
   assert.equal(await page.locator("[data-page-draw]").getAttribute("aria-pressed"), "false");
+
+  // ── Margin ink stays on screen in a narrower window (an iPad in portrait) ──
+  const column = await page.locator(".block-editor-body").boundingBox();
+  const friday = await wordBox(page, "Friday.");
+  const inMargin = await strokes(page);
+  await pen(cdp, line(column.x + column.width + 30, friday.y, column.x + column.width + 30, friday.y + 40, 12));
+  await until(async () => (await strokes(page)) === inMargin + 1, "a stroke in the right margin");
+  await page.setViewportSize({ width: 834, height: 900 });
+  await page.waitForTimeout(500);
+  const margin = await boxOfStroke(page, inMargin);
+  assert.ok(margin.x >= 0 && margin.x + margin.width <= 834, `margin ink is on screen at 834 px (${Math.round(margin.x)}..${Math.round(margin.x + margin.width)})`);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(500);
+
+  // ── ⌘Z after a pen stroke takes the stroke back, then the typing before it ──
+  const fridayAt = await wordBox(page, "Friday.");
+  await page.mouse.click(fridayAt.x + fridayAt.w - 2, fridayAt.y + fridayAt.h / 2);
+  await page.keyboard.type(" Noted");
+  await page.waitForTimeout(700);
+  const typedText = () => page.locator(".ProseMirror").innerText();
+  assert.match(await typedText(), /Noted/);
+  const beforeStroke = await strokes(page);
+  const ask = await wordBox(page, "Ask");
+  await pen(cdp, line(ask.x, ask.y + ask.h + 4, ask.x + 40, ask.y + ask.h + 4, 10));
+  await until(async () => (await strokes(page)) === beforeStroke + 1, "the stroke drawn");
+  await page.keyboard.press("Control+z");
+  await until(async () => (await strokes(page)) === beforeStroke, "⌘Z takes the stroke back");
+  assert.match(await typedText(), /Noted/, "and leaves the typing");
+  await page.keyboard.press("Control+z");
+  await until(async () => !/Noted/.test(await typedText()), "the next ⌘Z takes the typing back");
+  assert.equal(await strokes(page), beforeStroke);
 
   // ── A pen tap on a mention or a link opens it ──
   const mention = await page.locator(".ProseMirror a.mention").boundingBox();

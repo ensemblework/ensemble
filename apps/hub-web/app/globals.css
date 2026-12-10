@@ -684,9 +684,12 @@ select:focus-visible {
 /* Ink on a page (components/editor/page-ink): room below the last block to write in, once a pen is seen or
    Draw is on; a page without ink keeps its layout. The status line says when marks lost their place. */
 .block-editor-body[data-ink-room] { padding-bottom: 40vh; }
-/* The ink tool row over a page (components/ink/tool-row.tsx), sticky at the top: a row of its own once it shows,
-   across the page's side padding as the surface has it (page-ink.tsx), so eight 44 px tools fit a phone. */
-.ink-dock.page-ink-dock { height: 64px; width: calc(100% + 2 * var(--page-ink-gutter, 0px)); margin-inline: calc(-1 * var(--page-ink-gutter, 0px)); }
+/* The ink tool row over a page (components/ink/tool-row.tsx): it floats over the row above the editor ("Page
+   content") and takes no room, so nothing on the page moves when it shows; once the page scrolls it sticks at
+   the top of the scroller. It spans the page's side padding as the surface does (page-ink-layer.tsx), so eight
+   44 px tools fit a phone. */
+.ink-dock.page-ink-dock { --ink-dock-top: 74px; width: calc(100% + 2 * var(--page-ink-gutter, 0px)); margin-inline: calc(-1 * var(--page-ink-gutter, 0px)); }
+.ink-dock.page-ink-dock > .ink-row { translate: 0 calc(-100% - 12px); }
 /* Above the surface, which reaches 24 px over it so a mark can start on the first line, and above its ink. */
 .page-ink-status { position: relative; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 8px; font-size: 12.5px; color: var(--muted); }
 .page-ink-action { border-radius: 6px; padding: 1px 6px; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }

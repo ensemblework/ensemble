@@ -349,3 +349,19 @@ test("a block made anew from another keeps its id: Turn into and back, Ctrl+Alt+
     editor.destroy();
   }
 });
+
+test("a deleted block's id does not pass to the block that takes its place with other words", () => {
+  const editor = make(p("Gone words", { blockId: "gone" }), p("Kept", { blockId: "kept" }));
+  try {
+    const first = editor.state.doc.child(0);
+    editor.view.dispatch(editor.state.tr.replaceWith(0, first.nodeSize, editor.schema.nodes.paragraph!.create(null, editor.schema.text("Something else"))));
+    assert.notEqual(ids(editor)[0], "gone", "the new line gets an id of its own");
+    assert.ok(ids(editor)[0]);
+    // An empty line in its place does not take it either.
+    editor.commands.setContent({ type: "doc", content: [p("Gone words", { blockId: "gone" }), p("Kept", { blockId: "kept" })] });
+    editor.view.dispatch(editor.state.tr.replaceWith(0, editor.state.doc.child(0).nodeSize, editor.schema.nodes.paragraph!.create()));
+    assert.notEqual(ids(editor)[0], "gone");
+  } finally {
+    editor.destroy();
+  }
+});
