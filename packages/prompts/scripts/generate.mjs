@@ -108,6 +108,7 @@ export function parseGuide(source, where, stem) {
   }
   if (!meta.name || !meta.title || !meta.when) throw new Error(`${where}: a guide needs name, title and when.`);
   if (meta.name !== stem) throw new Error(`${where}: name is “${meta.name}”; a guide is named as its file.`);
+  if (!source.slice(fence[0].length).trim() && !meta.include) throw new Error(`${where}: a guide has steps after its frontmatter, or includes a skill.`);
   if (meta.match) {
     try {
       new RegExp(meta.match, "gi");
@@ -148,9 +149,8 @@ const list = (value) => (value ?? "").split(",").map((item) => item.trim()).filt
  * follows the sections' rules (no dash, no `--`, no heading). Any other skill is a document an agent opens:
  * a description of at most 1,024 characters, headings, tables and code with `--` allowed, never an em or en
  * dash. The `ensemble` skill's references with routing frontmatter are the Hub assistant's guides (`parseGuide`):
- * kept as written, byte for byte; a guide's wording is the assistant's and Node's as evaluated and is rewritten only
- * in an evaluated step, so the copy rules do not reach guides yet. Every other reference keeps them. Throws with the
- * reason when the file breaks a rule.
+ * kept as written, byte for byte, under the same copy rules as any reference. Throws with the reason when the file
+ * breaks a rule.
  */
 export function parseSkill(source, folder, references = []) {
   const where = `skills/${folder}/SKILL.md`;
@@ -210,7 +210,10 @@ export function parseSkill(source, folder, references = []) {
         // A Windows checkout's line endings, as the assistant's reader always took them.
         const written = text.replace(/\r\n?/g, "\n");
         const guide = parseGuide(written, at, file.slice(0, -3));
-        if (guide) return { path, text: written, guide, file: written };
+        if (guide) {
+          checkText(at, written, { headings: false, hyphens: false });
+          return { path, text: written, guide, file: written };
+        }
       }
       const body = sectionText(text);
       if (!body) throw new Error(`${at} is empty.`);
@@ -257,11 +260,16 @@ export function readSkills(dir = SKILLS_DIR) {
     .sort()
     .filter((folder) => existsSync(join(dir, folder, "SKILL.md")))
     .map((folder) => parseSkill(readFileSync(join(dir, folder, "SKILL.md"), "utf8"), folder, readReferences(dir, folder)));
-  // A guide's `include` appends another of these skills to its steps (assistant/skills/index.ts).
-  const names = new Set(skills.map((skill) => skill.name));
+  // A guide's `include` appends one of these skills, or one of its references (`diagrams/dsl`), to its steps (assistant/skills/index.ts).
+  const byName = new Map(skills.map((skill) => [skill.name, skill]));
   for (const skill of skills) {
     for (const ref of skill.references) {
-      for (const name of ref.guide?.include ?? []) if (!names.has(name)) throw new Error(`skills/${skill.name}/${ref.path}: include names ${name}, which is not one of these skills.`);
+      for (const name of ref.guide?.include ?? []) {
+        const [included, reference] = name.split("/");
+        const found = byName.get(included);
+        if (!found) throw new Error(`skills/${skill.name}/${ref.path}: include names ${name}, which is not one of these skills.`);
+        if (reference && !found.references.some((row) => row.path === `references/${reference}.md`)) throw new Error(`skills/${skill.name}/${ref.path}: include names ${name}, which is not one of ${included}'s references.`);
+      }
     }
   }
   return skills;

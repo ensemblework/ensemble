@@ -306,7 +306,7 @@ Remote servers and built-in connections follow the account to every computer and
 
 ### 5.6 Finding the owner's skills
 
-Agents do not get every skill up front: one call finds the ones that fit. The server's instructions tell agents to call `ensemble_find_skill` before starting a task. It ranks the owner's skills (`learned`, `library`) together with Ensemble's own skills for agents (kind `ensemble`: those whose `audience` has `agent`, today `ensemble`, `block-diagrams` and `web-research`; [04 §2.1](04_MODULE_SKILL_FORGE.md#21-ensembles-bundled-skills)). An Ensemble skill's id is `ensemble:<name>`; a skill only Ensemble Node reads is never found or loaded here.
+Agents do not get every skill up front: one call finds the ones that fit. The server's instructions tell agents to call `ensemble_find_skill` before starting a task. It ranks the owner's skills (`learned`, `library`) together with Ensemble's own skills for agents (kind `ensemble`: those whose `audience` has `agent`, today `ensemble`, `diagrams` and `web-research`; [04 §2.1](04_MODULE_SKILL_FORGE.md#21-ensembles-bundled-skills)). An Ensemble skill's id is `ensemble:<name>`; a skill only Ensemble Node reads is never found or loaded here.
 
 | Tool | Input | Answer |
 |---|---|---|

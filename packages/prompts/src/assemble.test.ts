@@ -77,7 +77,7 @@ test("an empty list or an empty rendering leaves its section out without a note;
   assert.equal(result.text, "");
   assert.deepEqual([result.sections, result.dropped], [[], []]);
   assert.throws(() => assemble({ surface: "node", sections: [{ name: "node/00-role", tier: "stable" }] }), /needs \{\{name\}\}/);
-  assert.throws(() => renderSection("assistant/20-dates"), /needs \{\{timezone\}\}/);
+  assert.throws(() => renderSection("assistant/00-where-space"), /needs \{\{space\}\}/);
 });
 
 test("a surface uses its own sections and the constitution's, never another surface's", () => {

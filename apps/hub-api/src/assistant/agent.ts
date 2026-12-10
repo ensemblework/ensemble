@@ -64,7 +64,7 @@ import { NO_REPLY_FAILURE, REPLY_PROMPT, workReply, type OwnCall } from "./empty
 import { appsPrompt, ensureAppAccess, loadAppGrants, toolsForTurn, writeRefusal } from "./apps.js";
 import { loadConnections } from "./connections.js";
 import { isGuestIn } from "../sharing/context.js";
-import { advertisedTools, playbookText, findPlaybook, playbooksFor, routePlaybooks, type Playbook } from "./skills/index.js";
+import { advertisedTools, playbookText, findPlaybook, playbooksFor, routePlaybooks, shownPlaybooks, type Playbook } from "./skills/index.js";
 import { missingRefs, RefLookupError, refFields, resolveRefs } from "./tools/lookup.js";
 import { alignKeys, parseLeniently } from "./forgiving-input.js";
 import { resolveToolCall, unknownToolHint } from "./tool-aliases.js";
@@ -639,12 +639,10 @@ async function drive(
   // Instructions stay the same from message to message; what this message is about goes in its context.
   const instructions = (ownWeb: boolean) =>
     assistantInstructions(state, {
-      timezone: settings.timezone,
       writeMode: writeModeNote(settings.assistant.writePolicy),
       persona: persona || undefined,
       // A guest's instructions already say the owner's apps are private.
       apps: isGuestIn(userId) ? undefined : appsPrompt(connections, settings),
-      playbooks,
       ...(!nodeTurn && hasModule(args.modules, "skills") ? { ownSkills: true } : {}),
       ...(spaces !== undefined ? { spaces } : {}),
       ...(args.where ? { where: args.where } : {}),
@@ -671,7 +669,8 @@ async function drive(
     timezone: settings.timezone,
     mentions: args.mentions?.length ? args.mentions.map((mention) => (mention.kind === "date" ? `${mention.label} (${mention.id})` : refLink(mention))).join("; ") : undefined,
     reference: args.referenceContext,
-    playbooks: [...active.values()].map((playbook) => ({ title: playbook.title, text: playbookText(playbook, routeWords) })),
+    // A node turn has Node's own skills: a guide that includes one brings its tools, not that text twice.
+    playbooks: shownPlaybooks(active.values(), args.nodeInstructions !== undefined).map((playbook) => ({ title: playbook.title, text: playbookText(playbook, routeWords) })),
     ...(skills && skillsAgain ? { skills } : {}),
   });
   const history = prior.messages;

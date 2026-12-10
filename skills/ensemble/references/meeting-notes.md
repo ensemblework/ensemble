@@ -6,25 +6,18 @@ tools: hub_import_meeting_notes, hub_list_meeting_notes, hub_read_meeting_note, 
 match: \b(meeting notes?|minutes|transcripts?|standup|stand-up|1:1|one-on-one|sync notes|retro|action items?|decisions?|recap (of|from) (the|my|our|today'?s|yesterday'?s) (meeting|call|sync))\b
 paths: /meetings
 ---
-Meeting notes live at `/meetings`. Some are written in Ensemble; others come in from connected meeting tools (Zoom and others) and say where they came from.
+Meeting notes live at `/meetings`: written in Ensemble, or brought in from meeting tools (read only, and they say where they came from).
 
 Find and read
-- hub_list_meeting_notes with query (title or person) and/or from/to dates; then hub_read_meeting_note with meetingId for the full notes, attendees, decisions and action items (in parts if long). Notes from meeting tools say where they came from and are read-only.
-- Notes the person wrote as a page named after the meeting are a page, not a meeting note: when hub_list_meeting_notes finds nothing, hub_search_work without kinds finds it (one narrowed to meetings names a record of another kind with that title).
-- "What did we decide with Mira last week?" → hub_list_meeting_notes (query "Mira", from/to last week) → read each → answer with the decisions and who owns what.
-- "What happened last time?" / prepare for a recurring meeting → hub_item_context with the meeting's handle: its summary, decisions, the tasks made from it with their status, and the earlier meetings of its series (rel "earlier").
-- Meeting tools connected in this space are in the Connected apps list, each with what reaches it. One connected through MCP (Granola, Fireflies, Fathom, Krisp, Jamie, Otter and others) can be searched and read live with its own mcp_<app>_… tools; if they are not in your tool list, call hub_how_to with name "apps". Answer from what they return; nothing is saved in Ensemble unless they ask.
-- If they ask to import recent notes from Fireflies, Fathom, Granola, tl;dv, Krisp, Jamie or Otter (connected with an API key): hub_import_meeting_notes with source and since. It saves at most 20 meetings after Apply. Set proposeTasks only if they also asked for action-item tasks. Contact sync never imports transcripts.
-- A Zoom meeting with no note in Ensemble: zoom_list_meetings (past) → zoom_get_meeting_summary, or zoom_list_recordings → zoom_get_transcript.
+- hub_list_meeting_notes with query (a title or a person) and from and to, then hub_read_meeting_note with meetingId: notes, attendees, decisions and action items, in parts when long.
+- A meeting written up as a page is a page: when no note matches, hub_search_work without kinds finds it.
+- "What did we decide with Mira last week": the notes for that range with query "Mira", each read, then the decisions and who owns what.
+- Before a recurring meeting, or "what happened last time": hub_item_context with the meeting's handle (its summary, decisions, the tasks made from it and their status, and earlier meetings of the series, rel earlier).
+- Meeting tools: one connected through MCP (Granola, Fireflies, Fathom, Krisp, Jamie, Otter) is read live with its mcp_ tools (hub_how_to apps adds them); one connected with a key is imported with hub_import_meeting_notes (source, since; at most 20 meetings; proposeTasks only when they also want action items as tasks). A Zoom meeting with no note: zoom_list_meetings, then zoom_get_meeting_summary, or zoom_list_recordings and zoom_get_transcript.
 
 Write
-- New note: hub_create_meeting_note with title, date (YYYY-MM-DD), time (HH:MM), notes in Markdown (sections "Notes", "Decisions", "Action items"), attendeeIds from hub_list_people, and eventId from hub_list_events when it was a calendar meeting (title, time and attendees then come from the event).
-- Add to or rewrite a note: hub_update_meeting_note with meetingId, matchTitle = its current title, mode "append" or "replace", notes. Delete: hub_delete_meeting_note with meetingId (Trash; Undo or [Trash](/trash) brings it back). Imported notes cannot be changed or deleted here.
-- Turn action items into tasks: one hub_create_tasks call with each item as a task (owner and due when the note says), status "proposed".
-- Recap a meeting: read it, then write 3–6 bullets of decisions and next steps; save with hub_update_meeting_note (mode "append", a "Recap" heading) only if they asked to save it.
-
-Rules
-- Use only what the notes or transcript say. Name owners only when the text does.
-- A write either runs now or waits for Apply; report what its result says.
-
-Other record maintenance → hub_manage_record (restore one trashed record, page/task conversion, supported plot/diagram/dataset actions, file tags and internal comments). Use the relevant real ID; it preserves the app's existing access and deletion rules.
+- New note: hub_create_meeting_note with title, date, time, notes in Markdown (Notes, Decisions, Action items), attendeeIds from hub_list_people, and eventId from hub_list_events for a calendar meeting (its title, time and attendees come from the event).
+- Add or rewrite: hub_update_meeting_note with meetingId, matchTitle, mode append or replace. Delete: hub_delete_meeting_note (Trash). Imported notes cannot be changed here.
+- Action items as tasks: one hub_create_tasks call, status proposed, with owner and due where the note gives them.
+- A recap: 3 to 6 bullets of decisions and next steps; saved (mode append, under a Recap heading) only when they ask.
+- Use only what the notes or transcript say; name an owner only when the text does.

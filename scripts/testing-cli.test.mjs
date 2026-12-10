@@ -37,8 +37,8 @@ test("package smoke initializes its channel before resolving either launcher, in
       const command = channel === "testing" ? "ensemble-test" : "ensemble";
       await writeFile(join(root, "bin", command), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo 0.4.9-testing.0; else echo "testing only" >&2; exit 1; fi\n', { mode: 0o755 });
       // Ensemble's skills as the package carries them (share/skills), which the smoke checks too.
-      // The ensemble skill with the assistant's guides as its references.
-      const shipped = { "SKILL.md": "---\nname: ensemble\n---\n\nCall ensemble_brief first.\n", "references/map.md": "Map of Ensemble:\n", "references/tasks.md": "---\nname: tasks\n---\nSteps.\n" };
+      // The ensemble skill (the map of Ensemble) with the assistant's guides as its references.
+      const shipped = { "SKILL.md": "---\nname: ensemble\n---\n\nEnsemble is the person's workspace.\n", "references/tasks.md": "---\nname: tasks\n---\nSteps.\n" };
       await mkdir(join(root, "share", "skills", "ensemble", "references"), { recursive: true });
       const files = [];
       for (const [path, text] of Object.entries(shipped)) {

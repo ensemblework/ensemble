@@ -15,8 +15,9 @@ test("every message's context carries today, its week and the time zone, with or
 });
 
 test("the instructions say how dates, times and held writes read, with nothing that changes per message", () => {
-  const prompt = assistantInstructions({ skills: [] }, { timezone: "America/Los_Angeles", writeMode: writeModeNote("preview") });
-  assert.match(prompt, /Dates are YYYY-MM-DD and times HH:MM, in America\/Los_Angeles/);
+  const prompt = assistantInstructions({ skills: [] }, { writeMode: writeModeNote("preview") });
+  assert.match(prompt, /Dates are YYYY-MM-DD and times HH:MM, in the message's time zone/);
+  assert.doesNotMatch(prompt, /America\/Los_Angeles/, "the time zone comes once, with today's date in the message");
   assert.match(prompt, /waits until the person presses Apply: describe it as ready to apply, never as done/);
   assert.doesNotMatch(prompt, /Today is|2026-/, "the date is the message's, so the instructions stay the same all day");
 });

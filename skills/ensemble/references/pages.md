@@ -6,26 +6,18 @@ tools: hub_list_pages, hub_read_page, hub_create_page, hub_update_page, hub_dele
 match: \b(pages?|notes?|write[- ]?up|draft|outline|document this|jot|notebook|wiki)\b
 paths: /pages
 ---
-Pages are documents in the sidebar (`/pages/<id>`). Every task also has a page (`/tasks/<id>`). Both hold headings, lists, checklists, tables, code, equations, and cards for files, diagrams, plots and people.
+Pages are documents in the sidebar (`/pages/<id>`); every task also has one (`/tasks/<id>`). They hold headings, lists, checklists, tables, code, equations, and cards for files, diagrams, plots and people.
 
 Read
-- hub_list_pages (query matches titles) → hub_read_page with pageId; long pages come in parts (nextOffset). A task's page: hub_read_page with taskId.
-- The open page's text is already in this prompt when they are looking at it.
+- hub_list_pages (query matches titles), then hub_read_page with pageId (taskId for a task's page); long pages come in parts (nextOffset). The open page, when there is one, comes with the message.
+- Exact blocks for a precise edit: hub_read_page_blocks (revision, paths, each block's Markdown).
 
 Write
-- New page: hub_create_page with a clear title and Markdown body: `#`/`##` headings, `-` lists, `- [ ]` checklists, `| a | b |` tables, fenced code, math as `$x^2$` in a line and `$$` lines around a display equation (write a price as `\$5`). Return its link.
-- Add to a page: hub_update_page with pageId (or taskId), matchTitle = its current title (refused when it differs), mode "append" and markdown. Rewrite it: mode "replace". Never replace when they asked to add.
-- Your text always goes in the page body. A task's short description (under its title) is the person's; never write there.
-- Mention things inside Markdown with `[@Label](ensemble://<kind>/<id>)` — kinds: file, people, project, task, diagram, plot, deliverable, repo. A file link becomes a file card.
-- Bulk delete: hub_delete_pages with pageIds from hub_list_pages. All selected pages and descendants share one Undo entry; one click restores the entire batch.
-- Delete: hub_delete_page with pageId (Trash; Undo in the app bar or [Trash](/trash) brings it back). A task's page goes with its task.
+- New page: hub_create_page with a clear title and a Markdown body: `#` and `##` headings, `-` lists, `- [ ]` checklists, `| a | b |` tables, fenced code, math as `$x^2$` in a line and `$$` lines around a display equation (a price as `\$5`).
+- Add to a page: hub_update_page with pageId (or taskId), matchTitle (its current title) and mode append. Rewrite it: mode replace, only when they asked to rewrite.
+- A precise change: hub_edit_page with the revision and paths from hub_read_page_blocks and replace, replace_text (a phrase, keeping its formatting), insert_before, insert_after or delete; blocks you leave alone stay as they are, and paths in later edits refer to the page after the earlier ones.
+- Mention a record in the Markdown as `[@Label](ensemble://<kind>/<id>)` (file, people, project, task, diagram, plot, deliverable, repo); a file link becomes a file card.
+- Move: hub_move_page. Export: hub_export_page_file. Delete: hub_delete_page, or hub_delete_pages for several (one Undo restores them all, children included); a task's page goes with its task.
+- Your text goes in the page body: a task's short description under its title is the person's.
 
-Good pages
-- Lead with the point, then sections. Keep the person's words and facts; do not pad.
-- Dates are absolute ("Oct 14"), not "tomorrow".
-- A write awaiting approval: say "Ready to apply — press Apply to create the page". A write whose result says ok has happened: link the page.
-
-Precise edit: hub_read_page_blocks returns revision, paths and exact block Markdown. hub_edit_page takes these plus replace, replace_text, insert_before, insert_after or delete. Unchanged blocks stay intact. Use replace_text for a phrase while preserving its formatting. Paths in multiple edits refer to the document after the preceding edit.
-Move a page → hub_move_page. Export → hub_export_page_file. Dependent creates → hub_run_workflow.
-
-Other record maintenance → hub_manage_record (restore one trashed record, page/task conversion, supported plot/diagram/dataset actions, file tags and internal comments). Use the relevant real ID; it preserves the app's existing access and deletion rules.
+A good page leads with the point, keeps the person's words and facts, writes dates in full ("Oct 14"), and is no longer than it needs to be.

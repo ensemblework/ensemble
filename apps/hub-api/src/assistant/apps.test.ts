@@ -138,7 +138,7 @@ test("other sources add per-person tools, the count is capped, and Apply resolve
 
 test("the instructions describe the situation, the person and the connected apps instead of a role", async () => {
   assert.doesNotMatch(ASSISTANT_INSTRUCTIONS, /You are/);
-  assert.match(ASSISTANT_INSTRUCTIONS, /^You're helping the person in Ensemble, where they keep tasks, pages, projects, people and connected apps\./);
+  assert.match(ASSISTANT_INSTRUCTIONS, /^Ensemble holds the person's tasks, pages, projects, people and connected apps\./);
   const tools = [...APP_TOOL_LIST.filter((tool) => tool.app?.provider === "google")];
   const apps = appsPrompt(await loadConnections(ctx(settings(), [GOOGLE]), tools), settings());
   assert.match(apps, /^Connected apps: Google Workspace\./);
@@ -153,12 +153,13 @@ test("the instructions describe the situation, the person and the connected apps
   assert.match(appsPrompt(await loadConnections(ctx(settings(), [zoomGrant]), APP_TOOL_LIST.filter((tool) => tool.app?.provider === "zoom")), settings()), /^Connected apps: Zoom\./);
 
   const state = { skills: [], user: { firstName: "Mira", onboardingRole: "lawyer" } };
-  const prompt = assistantInstructions(state, { persona: personaBlock(personaFor("general", "lawyer")), apps, timezone: "Asia/Kolkata", writeMode: "Every change waits until the person presses Apply.", playbooks: [{ name: "tasks" }, { name: "diagrams" }] });
-  assert.match(prompt, /^You're helping Mira in Ensemble, where they keep tasks/);
+  const prompt = assistantInstructions(state, { persona: personaBlock(personaFor("general", "lawyer")), apps, writeMode: "Every change waits until the person presses Apply." });
+  assert.match(prompt, /^Ensemble holds the person's tasks, pages, projects, people and connected apps\./);
   assert.match(prompt, /Use the tools for anything in it; answer everything else/);
   assert.match(prompt, /\nThe person works as a lawyer\.\n/);
   assert.match(prompt, /\nConnected apps: Google Workspace\./);
-  for (const rule of [/use the ids they return/, /Choices:/, /presses Apply/, /YYYY-MM-DD/, /Say where facts come from/, /hub_how_to with its name \(tasks, diagrams\)/]) assert.match(prompt, rule);
+  for (const rule of [/use the ids they return/, /Choices:/, /presses Apply/, /YYYY-MM-DD/, /Say where facts come from/]) assert.match(prompt, rule);
+  assert.doesNotMatch(prompt, /You're helping|hub_how_to with its name|short and natural/, "no name opener, no second guide index, no tone line");
   assert.doesNotMatch(prompt, /Act as:|You are Ensemble|This preset changes tone|they usually want/);
   assert.doesNotMatch(prompt, /Tasks on the board|Projects:|People:|Map of Ensemble|Today is/, "records, the map and the date are not in the instructions");
 
@@ -285,7 +286,7 @@ test("a turn with writePolicy immediate still holds a calendar invite for Apply 
   assert.ok(first.tools.includes("calendar_create_event") && first.tools.includes("hub_create_tasks"));
   assert.equal(first.tools.some((name) => name.startsWith("outlook_")), false);
   const system = String(first.messages[0]?.content ?? "");
-  assert.match(system, /^You're helping Mira in Ensemble/);
+  assert.match(system, /^Ensemble holds the person's tasks/);
   assert.match(system, /\nThe person works as a lawyer\.\n/, "the onboarding role picks the persona when Act as is general");
   assert.match(system, /Changes in Ensemble happen when you call the tool .* Changes in connected apps and settings wait for Apply/, "the write mode is part of the instructions");
   assert.match(system, /Connected apps: Google Workspace\./);

@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
 import "../../runtime/test-env.js";
+import { SKILLS } from "@ensemble/prompts";
 import { DEFAULT_SETTINGS, catalogEntry, type Settings } from "@ensemble/shared-types";
 import type { FastifyInstance } from "fastify";
 import { setAskRuntimeStreamForTests, type RuntimeTurn } from "../../lib/model-turn.js";
@@ -14,7 +15,7 @@ import { appNames } from "../connections.js";
 import { APP_TOOL_LIST, TOOLS, TOOL_NAMES, getTool, toolsFor } from "../registry.js";
 import { assistantInstructions } from "../state.js";
 import type { AnyHubTool } from "../types.js";
-import { CORE_TOOLS, advertisedTools, allPlaybooks, appMap, findPlaybook, playbooksFor, routePlaybooks, setToolCatalog } from "./index.js";
+import { CORE_TOOLS, advertisedTools, allPlaybooks, appMap, findPlaybook, playbooksFor, routePlaybooks, setToolCatalog, shownPlaybooks } from "./index.js";
 
 const KNOWN = new Set([...TOOL_NAMES, ...APP_TOOL_LIST.map((tool) => tool.name), "apps_search", "apps_read", "apps_post_update"]);
 
@@ -35,8 +36,12 @@ test("every playbook parses and names only tools that exist", () => {
   for (const playbook of playbooksFor()) for (const tool of playbook.requires) assert.ok(KNOWN.has(tool), `${playbook.name} needs ${tool}`);
   assert.equal(playbooksFor().some((playbook) => playbook.name === "web-files"), KNOWN.has("hub_save_file"));
   for (const tool of CORE_TOOLS) assert.ok(KNOWN.has(tool), `core tool ${tool} exists`);
-  assert.match(appMap(), /Map of Ensemble/);
-  assert.match(findPlaybook("diagrams")!.body, /# Block diagrams/, "the diagrams playbook carries the block-diagram skill");
+  assert.match(appMap(), /## What lives where[\s\S]*## Guides/, "the map is the ensemble skill's own instructions");
+  assert.match(findPlaybook("diagrams")!.body, /^# Diagrams/, "the diagrams guide is the diagrams skill");
+  assert.doesNotMatch(findPlaybook("diagrams")!.body, /## Worked examples/, "the full language is loaded on demand");
+  assert.match(findPlaybook("diagram-language")!.body, /^# The diagram language[\s\S]*## Worked examples/);
+  assert.equal(findPlaybook("diagram-language")!.match, undefined, "never routed: loaded with hub_how_to");
+  for (const playbook of playbooks) assert.doesNotMatch(playbook.body, /\u2014|\u2013/, `${playbook.name}: no em or en dash`);
 });
 
 test("hub_how_to offers exactly the playbook names", () => {
@@ -95,8 +100,8 @@ test("routing picks the playbook for the owner's example requests", () => {
     ["Who is Mira and what parts are we testing?", "context"],
     ["Create a page with an outline for the launch plan", "pages"],
     ["Summarise the contract PDF I uploaded", "files"],
-    ["Look up the latest reviews of the Pixel 10 and cite your sources", "web-research"],
-    ["Open every link in the brief and check that it works", "web-research"],
+    ["Look up the latest reviews of the Pixel 10 and cite your sources", "research"],
+    ["Open every link in the brief and check that it works", "research"],
   ];
   for (const [message, expected] of cases) assert.ok(routed(message).includes(expected), `${message} → ${routed(message).join(", ")}`);
   assert.deepEqual(routed("What is 17 times 23?"), [], "a plain question loads nothing");
@@ -109,7 +114,7 @@ test("routing picks the playbook for the owner's example requests", () => {
   assert.ok(routed("x".repeat(10) + " diagram chart meeting email task recap").length <= 2, "at most two");
 });
 
-test("papers, a paper's code and licence route to the papers playbook, and stock quotes and news to web-research, with their tools", () => {
+test("papers, a paper's code and licence route to the papers playbook, and stock quotes and news to research, with their tools", () => {
   for (const message of [
     "Find 3 papers on speculative decoding for LLMs first posted to arXiv in 2025 or 2026. For each: its title, its arXiv link, its official GitHub repository (or \"none\" if it has none), and one line on its idea.",
     "For the FlashAttention-3 paper: what is its official GitHub repository, what is that repository's license, and what are 2 closely related papers? Give a link for each paper and for the repository.",
@@ -118,19 +123,20 @@ test("papers, a paper's code and licence route to the papers playbook, and stock
     assert.equal(routed(message)[0], "papers", `${message} → ${routed(message).join(", ")}`);
   assert.ok(routed("fetch the BMD-45 CVPR paper from CVF and add it to my Ensemble files").includes("web-files"), "saving a paper stays with web-files");
   for (const message of ["What are the current price and today's % change for NVIDIA (NVDA) and Reliance Industries (RELIANCE.NS)? Give the source and the time of each quote.", "what's the Nvidia stock price?", "What are the 3 biggest tech news stories today?"])
-    assert.ok(routed(message).includes("web-research"), `${message} → ${routed(message).join(", ")}`);
+    assert.ok(routed(message).includes("research"), `${message} → ${routed(message).join(", ")}`);
   for (const message of ["Is the PS5 in stock at Croma?", "Draft a white paper on our pricing.", "My driver's licence expires next month, remind me."])
-    assert.ok(!routed(message).some((name) => name === "web-research" || name === "papers"), `${message} → ${routed(message).join(", ")}`);
+    assert.ok(!routed(message).some((name) => name === "research" || name === "papers"), `${message} → ${routed(message).join(", ")}`);
   const papers = findPlaybook("papers")!;
   for (const name of ["hub_search_papers", "hub_paper_code", "hub_related_papers", "hub_github_repo", "hub_read_web_page"]) assert.ok(papers.tools.includes(name), name);
-  assert.match(papers.body, /Only confidence high is the official code/);
+  assert.match(papers.body, /Only high is the official code/);
   assert.match(papers.body, /candidate/);
-  assert.match(papers.body, /sort: newest/);
+  assert.match(papers.body, /sort newest/);
   assert.match(papers.body, /confidence/);
-  const research = findPlaybook("web-research")!;
+  const research = findPlaybook("research")!;
   assert.ok(research.tools.includes("hub_stock_quote"));
   assert.match(research.body, /news: true/);
-  assert.match(research.body, /no investment advice/i);
+  assert.match(research.body, /no advice/i);
+  assert.ok(research.body.endsWith(SKILLS.research.body), "the research guide is Node's research skill, after the assistant's own lines");
 });
 
 test("a custom board, by its name or a pasted link, routes to the boards playbook; the Ensemble board stays with tasks", () => {
@@ -152,8 +158,8 @@ test("a custom board, by its name or a pasted link, routes to the boards playboo
   assert.deepEqual(onBoard("hello"), [], "the open board alone loads nothing");
   const boards = findPlaybook("boards")!;
   for (const name of ["hub_list_boards", "hub_read_board", "hub_move_to_board", "hub_update_task"]) assert.ok(boards.tools.includes(name), name);
-  assert.match(boards.body, /pass it as board to hub_read_board exactly as given/);
-  assert.match(boards.body, /never open a board's link in a browser and never ask the person to sign in/);
+  assert.match(boards.body, /hub_read_board with board exactly as given/);
+  assert.match(boards.body, /never open a board's link in a browser or ask the person to sign in/);
   assert.match(findPlaybook("tasks")!.body, /A custom board .*hub_how_to boards/);
   assert.match(getTool("hub_how_to")!.description, /\nboards: the person's own boards beside the Ensemble board/);
 });
@@ -205,13 +211,12 @@ test("a turn shows the core tools plus the tools of the playbooks in play", () =
   }
 });
 
-test("the instructions name the open space and the playbooks, and stay the same for every message", () => {
+test("the instructions name the open space, leave the guides to hub_how_to, and stay the same for every message", () => {
   const state = { skills: [], user: { firstName: "Mira", onboardingRole: null, guestOf: null, spaceName: "Lab notebook" } };
-  const prompt = assistantInstructions(state, { timezone: "UTC", playbooks: playbooksFor(undefined) });
+  const prompt = assistantInstructions(state, {});
   assert.match(prompt, /in their space “Lab notebook”/);
   assert.match(prompt, /Only this space is reachable; for another one, they switch spaces in the sidebar/);
-  assert.match(prompt, /call hub_how_to with its name \(agents, apps, .*diagrams.*\)/);
-  assert.doesNotMatch(prompt, /Map of Ensemble|## Playbook/);
+  assert.doesNotMatch(prompt, /hub_how_to|Map of Ensemble|## Playbook/, "the guides are indexed once, in hub_how_to's description");
   assert.ok(prompt.length < 2000, `instructions stay short (${prompt.length} chars)`);
 });
 
@@ -288,7 +293,7 @@ test("hub_how_to loads a playbook mid-turn and its tools are offered on the next
   assert.ok(asked[0]!.tools.includes("hub_how_to"));
   assert.ok(asked[1]!.tools.includes("hub_create_diagram") && asked[1]!.tools.includes("hub_validate_diagram"), "offered after hub_how_to");
   assert.match(asked[0]!.system, /in their space “Lab notebook”/);
-  assert.match(asked[0]!.system, /call hub_how_to with its name/);
+  assert.doesNotMatch(asked[0]!.system, /call hub_how_to with its name/, "hub_how_to's description is the only index");
 });
 
 test("a routed turn starts with the playbook's text, as a guide in the message, and its tools", async () => {
@@ -315,9 +320,33 @@ test("a routed turn starts with the playbook's text, as a guide in the message, 
   });
   assert.ok(asked[0]!.tools.includes("hub_create_diagram"));
   assert.match(asked[0]!.message, /<guide name="Diagrams and flowcharts">/);
-  assert.match(asked[0]!.message, /Transformer \(encoder–decoder\)/);
+  assert.match(asked[0]!.message, /title Login/);
   assert.match(asked[0]!.message, /<\/guide>\n\nDraw a block diagram of the transformer architecture$/, "the message comes last");
   assert.doesNotMatch(asked[0]!.system, /Diagrams and flowcharts|Transformer/, "a guide never changes the instructions");
+});
+
+test("a Node turn keeps a guide's routing and tools, but not the text of a guide that is one of Node's own skills", async () => {
+  const asked: Array<{ tools: string[]; message: string }> = [];
+  setAskRuntimeStreamForTests(async (args) => {
+    const messages = args.messages as Array<{ content?: unknown }>;
+    asked.push({ tools: ((args.chatTools ?? []) as Array<{ function: { name: string } }>).map((spec) => spec.function.name), message: String(messages[messages.length - 1]?.content ?? "") });
+    const turn: RuntimeTurn = { text: "Sure.", toolCalls: [], model: "test-model", credits: 0, tokensIn: 1, tokensOut: 1, reasoning: "", raw: {}, finishReason: "stop", cutOff: false };
+    args.onDelta?.(turn.text);
+    return turn;
+  });
+  const message = "What are the 3 biggest tech news stories today? Give the source of each, and check the links.";
+  assert.deepEqual(routed(message), ["research", "calendar"]);
+  for (const nodeInstructions of [undefined, { stable: "You are Node.", context: "" }])
+    await runAssistantTurn({ app: fakeApp(), userId: "space-lab", conversationId: `conv-node-${asked.length}`, message, settings: DEFAULT_SETTINGS, model: "test-model", emit: () => undefined, ...(nodeInstructions ? { nodeInstructions } : {}) });
+  const [assistant, node] = asked;
+  assert.ok(assistant!.message.includes(SKILLS.research.body.slice(0, 80)), "the assistant gets Node's research skill as its research guide");
+  assert.ok(!node!.message.includes(SKILLS.research.body.slice(0, 80)), "a Node turn does not get the same skill again");
+  assert.doesNotMatch(node!.message, /<guide name="Web research and facts">|It has no browser/);
+  assert.match(node!.message, /<guide name="Calendar/, "the other routed guide stays");
+  assert.equal((node!.message.match(/<guide name=/g) ?? []).length, 1, "no other guide takes the left-out one's place");
+  for (const name of ["hub_check_links", "hub_stock_quote", "hub_deep_research"]) assert.ok(node!.tools.includes(name) && assistant!.tools.includes(name), `${name} is offered in both`);
+  assert.deepEqual(shownPlaybooks([findPlaybook("web-files")!, findPlaybook("papers")!], true).map((playbook) => playbook.name), ["papers"]);
+  assert.deepEqual(shownPlaybooks([findPlaybook("web-files")!, findPlaybook("papers")!], false).map((playbook) => playbook.name), ["web-files", "papers"]);
 });
 
 test("Ensemble Code keeps local tools while staying within the provider's schema limit", async () => {
@@ -358,5 +387,5 @@ test("a request to check links advertises hub_check_links, one call for all of t
     const names = advertisedTools(offered, routePlaybooks({ message }, playbooksFor()), message).map((tool) => tool.name);
     assert.ok(names.includes("hub_check_links"), message);
   }
-  assert.match(findPlaybook("web-research")!.body, /hub_check_links with all of them in one call/);
+  assert.match(findPlaybook("research")!.body, /checks several links at once with hub_check_links/);
 });

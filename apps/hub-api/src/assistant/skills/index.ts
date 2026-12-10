@@ -3,10 +3,10 @@
  * small, cheap model can do the work without exploring. People call them the assistant's
  * skills; they are not the person's own Skills (hub_list_skills), which stay as they were.
  * They are the `ensemble` skill's references in the registry (skills/ensemble/references at the
- * repository root, with map.md), read from the compiled module (@ensemble/prompts), never from disk.
+ * repository root), read from the compiled module (@ensemble/prompts), never from disk; the skill's own
+ * instructions are the map of Ensemble.
  *
- * The assistant's instructions name the playbooks; hub_how_to's description says what each covers
- * and loads one (or the map of Ensemble, map.md). A message whose words or mentions point at a
+ * hub_how_to's description says what each covers and loads one (or the map). A message whose words or mentions point at a
  * playbook gets it as a guide in its context (routePlaybooks); the open page only breaks ties. Each playbook names the tools it uses, so
  * a turn advertises the core tools plus those of the playbooks in play, not all hundred-odd.
  * What a turn may *run* is unchanged: every tool the person's settings allow.
@@ -35,20 +35,25 @@ export interface Playbook {
   paths: string[];
   /** Mention kinds that preload it. */
   mentions: string[];
+  /** The skills (or a skill's reference, `diagrams/dsl`) whose text follows its steps in `body`. */
+  include: string[];
   body: string;
 }
 
 const REGISTRY: Readonly<Record<string, BundledSkill>> = SKILLS;
 
-/** A compiled guide as a playbook: its routing, and its steps with the instructions of the skills it includes after them. */
+/** What a guide includes: a skill's instructions (`diagrams`), or one of its references (`diagrams/dsl`). The generator checks both exist. */
+function included(name: string, file: string): string {
+  const [skillName, reference] = name.split("/");
+  const skill = REGISTRY[skillName!];
+  const text = !skill ? undefined : reference ? skill.references.find((ref) => ref.path === `references/${reference}.md`)?.text : skill.body;
+  if (text === undefined) throw new Error(`${file} includes unknown ${name}.`);
+  return text.trim();
+}
+
+/** A compiled guide as a playbook: its routing, and its steps with what it includes after them. */
 function playbookOf(guide: GuideRouting, text: string, file: string): Playbook {
-  let body = text.slice(guide.bodyFrom).trim();
-  // The generator lets a guide include only a skill of the registry (`block-diagrams`): its instructions, not its frontmatter.
-  for (const name of guide.include) {
-    const skill = REGISTRY[name];
-    if (!skill) throw new Error(`${file} includes unknown ${name}.`);
-    body += `\n\n${skill.body.trim()}`;
-  }
+  const body = [text.slice(guide.bodyFrom).trim(), ...guide.include.map((name) => included(name, file))].filter(Boolean).join("\n\n");
   return {
     name: guide.name,
     title: guide.title,
@@ -60,30 +65,42 @@ function playbookOf(guide: GuideRouting, text: string, file: string): Playbook {
     ...(guide.match ? { match: new RegExp(guide.match, "gi") } : {}),
     paths: [...guide.paths],
     mentions: [...guide.mentions],
+    include: [...guide.include],
     body,
   };
 }
 
-let cached: { playbooks: Playbook[]; map: string } | null = null;
+let cached: Playbook[] | null = null;
 
-function load() {
-  if (cached) return cached;
-  // In file name order, as the guides were always listed.
-  const references = [...SKILLS.ensemble.references].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  const map = references.find((ref) => ref.path === "references/map.md")?.text.trim() ?? "";
-  const playbooks = references.flatMap((ref) => ("guide" in ref && ref.guide ? [playbookOf(ref.guide, ref.text, ref.path)] : []));
-  cached = { playbooks, map };
+function load(): Playbook[] {
+  // In file name order.
+  cached ??= [...SKILLS.ensemble.references]
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    .flatMap((ref) => ("guide" in ref && ref.guide ? [playbookOf(ref.guide, ref.text, ref.path)] : []));
   return cached;
 }
 
 /** Every playbook, in name order. */
 export function allPlaybooks(): Playbook[] {
-  return load().playbooks;
+  return load();
 }
 
-/** The map of Ensemble (hub_how_to "map"). */
+/** The map of Ensemble (hub_how_to "map"): the `ensemble` skill's instructions. */
 export function appMap(): string {
-  return load().map;
+  return SKILLS.ensemble.body;
+}
+
+/** Whether an included skill (`skill` or `skill/reference`) is one of Node's own skills. */
+const nodeSkill = (name: string) => (REGISTRY[name.split("/")[0]!]?.audience as readonly string[] | undefined)?.includes("node") === true;
+
+/**
+ * The routed playbooks whose text a turn shows. A turn of an Ensemble Node has Node's own skills, chosen by its own
+ * router (node/skills.ts): a guide that includes one of them still counts in routing and brings its tools, but its
+ * text (that skill again, and lines written for the assistant without a browser) is left out. hub_how_to still gives it.
+ */
+export function shownPlaybooks(routed: Iterable<Playbook>, nodeTurn: boolean): Playbook[] {
+  const playbooks = [...routed];
+  return nodeTurn ? playbooks.filter((playbook) => !playbook.include.some(nodeSkill)) : playbooks;
 }
 
 let toolInBuild: ((name: string) => boolean) | null = null;

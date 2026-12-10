@@ -508,17 +508,17 @@ test("hosted find-skill ranks Ensemble's own skills for agents beside the space'
     return found.json<Answer>();
   };
   const diagram = await find("draw an architecture diagram of the repository");
-  assert.deepEqual([diagram.matches[0]?.id, diagram.matches[0]?.kind], ["ensemble:block-diagrams", "ensemble"]);
-  assert.deepEqual(diagram.loadedAutomatically, [], "longer than a find answer carries: the agent loads it");
+  assert.deepEqual([diagram.matches[0]?.id, diagram.matches[0]?.kind], ["ensemble:diagrams", "ensemble"]);
+  assert.deepEqual(diagram.loadedAutomatically, ["ensemble:diagrams"], "the core fits a find answer; its language reference loads on demand");
   assert.ok((await find("draw an architecture diagram", "&kinds=learned,library")).matches.every((match) => match.kind !== "ensemble"), "only the kinds asked for");
   assert.ok((await find("draw an architecture diagram", "&kinds=ensemble")).matches.every((match) => match.kind === "ensemble"));
 
   const editor = await key.get(`/api/bridge/skills/${encodeURIComponent("ensemble:ensemble")}/load`);
   assert.equal(editor.statusCode, 200, editor.body);
-  assert.match(editor.json<{ content: string }>().content, /^<skill_content name="ensemble" kind="ensemble">\nCall `ensemble_brief` first\./);
-  const diagrams = (await key.get("/api/bridge/skills/block-diagrams/load")).json<{ id: string; content: string }>();
-  assert.equal(diagrams.id, "ensemble:block-diagrams", "by its name too");
-  assert.match(diagrams.content, /^<skill_content name="block-diagrams" kind="ensemble">\n# Block diagrams\n/, "from the compiled module");
+  assert.match(editor.json<{ content: string }>().content, /^<skill_content name="ensemble" kind="ensemble">\nEnsemble is the person's workspace\./);
+  const diagrams = (await key.get("/api/bridge/skills/diagrams/load")).json<{ id: string; content: string }>();
+  assert.equal(diagrams.id, "ensemble:diagrams", "by its name too");
+  assert.match(diagrams.content, /^<skill_content name="diagrams" kind="ensemble">\n# Diagrams\n/, "from the compiled module");
   // Only the skills agents read: a node's own is neither found nor loaded.
   assert.equal((await key.get("/api/bridge/skills/planning/load")).statusCode, 404);
   // The owner's skill of the same name comes first by name; ensemble:<name> is always Ensemble's.
