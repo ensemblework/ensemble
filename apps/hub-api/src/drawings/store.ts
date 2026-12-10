@@ -551,7 +551,7 @@ type WriteInput = {
   elements: StoredElement[];
   refused: Refusal[];
   lastInput?: "pen" | "pointer";
-  /** Ensemble writing its own ink (an Apply, an Undo of it): the only write that may set `AGENT_MARKS`. */
+  /** Ensemble writing its own ink (an Apply, an Undo of it): the only write that may set `AGENT_MARKS`. Said by the caller. */
   agentInk?: boolean;
 };
 
@@ -793,7 +793,7 @@ export async function writeElements(db: PrismaClient, input: WriteInput): Promis
  */
 export function writeElementsTx(
   tx: Prisma.TransactionClient,
-  input: Omit<WriteInput, "refused"> & { refused?: Refusal[] },
+  input: Omit<WriteInput, "refused" | "agentInk"> & { refused?: Refusal[]; agentInk: boolean },
 ): Promise<{ result: WriteResult; after: (db: PrismaClient) => Promise<void> }> {
   let batch: ReturnType<typeof validateBatch>;
   try {
@@ -807,8 +807,7 @@ export function writeElementsTx(
 
 /** `writeElementsTx` for elements already checked (the store's own rows): one per id, under the page's lock. */
 async function writeChecked(tx: Prisma.TransactionClient, input: WriteInput): Promise<{ result: WriteResult; after: (db: PrismaClient) => Promise<void> }> {
-  // Ensemble's own write (an Apply, or an Undo of one): it may set the marks only it sets.
-  const checked: WriteInput = { ...input, elements: dedupeById(input.elements), agentInk: true };
+  const checked: WriteInput = { ...input, elements: dedupeById(input.elements) };
   const prepared = await prepareWrite(tx, checked, { keep: false });
   const done = await writeLocked(tx, checked, prepared);
   return {
@@ -847,6 +846,8 @@ export async function flipChangeInk(
     targetKind: page.document.targetKind as TargetKind,
     elements,
     refused: [],
+    // Ensemble's own ink, erased or put back whole: its marks are kept as they were.
+    agentInk: true,
   });
   if (result.accepted.length !== input.ids.length) throw new DrawingError(409, result.refused[0]?.reason ?? "The ink changed while it was undone.", "conflict");
   const kind = page.document.targetKind;
