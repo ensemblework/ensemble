@@ -7,7 +7,7 @@ import { Check, Copy, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AgentActivityMark } from "../motion/agent-activity-mark";
 import { MarkdownText } from "../markdown-text";
-import { API, api, responseErrorMessage, type AssistantToolCallRecord } from "@/lib/api";
+import { API, api, currentLink, responseErrorMessage, type AssistantToolCallRecord } from "@/lib/api";
 import { isSilentCancellation } from "@/lib/fetch-cancel";
 import { includedRefusal } from "@/lib/included";
 import { readSse } from "@/lib/sse";
@@ -84,19 +84,32 @@ export function EnsembleView({ node, deleteNode, editor, getPos }: NodeViewProps
     });
   };
 
+  // A public link or a page that cannot be edited shows the reply as it is: no controls (Retry, Insert and Delete
+  // would do nothing there).
+  const still = Boolean(currentLink()) || !editor.isEditable;
+  const heading = (
+    <>
+      <AgentActivityMark kind={!streaming ? null : live.text || calls.length ? "weave" : "exchange"} rest />
+      <span className="text-[12.5px] font-medium">Ensemble</span>
+      {tier ? <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[11px] text-ink">{tier}</span> : null}
+      {model ? <span className="truncate text-[11px] text-faint">{model}</span> : null}
+      <span className="flex-1" />
+    </>
+  );
+
   return (
-    <NodeViewWrapper className="ensemble-reply" data-streaming={streaming || undefined}>
+    <NodeViewWrapper className="ensemble-reply" data-streaming={streaming || undefined} data-still={still ? "" : undefined}>
       <div className="ensemble-reply-rule" contentEditable={false} />
       <div className="min-w-0 flex-1" contentEditable={false}>
-        <button type="button" className="flex w-full items-center gap-2 text-left" onClick={() => setOpen((value) => !value)}>
-          <AgentActivityMark kind={!streaming ? null : live.text || calls.length ? "weave" : "exchange"} rest />
-          <span className="text-[12.5px] font-medium">Ensemble</span>
-          {tier ? <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[11px] text-ink">{tier}</span> : null}
-          {model ? <span className="truncate text-[11px] text-faint">{model}</span> : null}
-          <span className="flex-1" />
-          <span className="text-[11px] text-faint">{open ? "Hide" : "Show"}</span>
-        </button>
-        {open ? (
+        {still ? (
+          <div className="flex w-full items-center gap-2">{heading}</div>
+        ) : (
+          <button type="button" className="flex w-full items-center gap-2 text-left" onClick={() => setOpen((value) => !value)}>
+            {heading}
+            <span className="text-[11px] text-faint">{open ? "Hide" : "Show"}</span>
+          </button>
+        )}
+        {open || still ? (
           <div className="mt-2 space-y-2">
             {streaming && !text ? (
               <span role="status" className="text-[13px] text-muted">{live?.note && live.note !== "Working…" ? live.note : "Waiting for a reply"}</span>
@@ -108,10 +121,10 @@ export function EnsembleView({ node, deleteNode, editor, getPos }: NodeViewProps
                 {live?.error || saved?.error}
               </div>
             ) : null}
-            {calls.filter((call) => call.isWrite && !(call.state === "ok" && ["hub_create_plot", "hub_create_diagram"].includes(call.name))).map((call) => (
+            {still ? null : calls.filter((call) => call.isWrite && !(call.state === "ok" && ["hub_create_plot", "hub_create_diagram"].includes(call.name))).map((call) => (
               <InlineToolCall key={call.id} call={call} conversationId={conversationId} threadId={threadId} />
             ))}
-            <div className="flex flex-wrap gap-1">
+            {still ? null : <div className="flex flex-wrap gap-1">
               {streaming ? (
                 <button type="button" className="btn" onClick={() => abortEnsemble(threadId)}>
                   Stop
@@ -150,7 +163,7 @@ export function EnsembleView({ node, deleteNode, editor, getPos }: NodeViewProps
                   </button>
                 </>
               ) : null}
-            </div>
+            </div>}
           </div>
         ) : null}
       </div>

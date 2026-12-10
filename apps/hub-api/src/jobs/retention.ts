@@ -13,6 +13,7 @@ import { purgeDeletedStandalonePages } from "../pages/store.js";
 import { NOT_THREAD, purgeThreads } from "../workspace/thread-bin.js";
 import { AI_ACTIVITY_RETENTION_DAYS, deleteOldAiActivity } from "../lib/ai-activity.js";
 import { LOST_INK_DAYS, TOMBSTONE_DAYS, sweepLostInk, sweepTombstones } from "../drawings/store.js";
+import { isLearning, learnHandwritingStyle, learningDue, queueLearning } from "../drawings/style-learning.js";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -81,6 +82,17 @@ export async function runRetention(
   let mining: MiningPlan | null = null;
   try { mining = await prepareSkillMining(app.prisma, userId, options.completedDays, options.miningRun, now); }
   catch (error) { app.log?.warn({ err: error, userId }, "Skill mining failed; completed work is kept"); }
+  // Learning the person's handwriting from their notes (drawings/style-learning.ts): a notice, then a pass a day later.
+  // Only accounts with a pass to give notice of or to run join the queue (one pass at a time across accounts, so the
+  // daily passes never flood the raster worker or the reader), and retention never waits for it.
+  try {
+    if (!isLearning(userId) && (await learningDue(app.prisma, userId, now))) {
+      // The pass's time is when it starts (it may wait its turn), unless a test fixed `now`.
+      void queueLearning(userId, () => learnHandwritingStyle(app.prisma, userId, { at: options.now ?? new Date() })).catch((error: unknown) =>
+        app.log?.warn({ err: error, userId }, "Learning handwriting failed; it tries again tomorrow"),
+      );
+    }
+  } catch (error) { app.log?.warn({ err: error, userId }, "Learning handwriting failed; it tries again tomorrow"); }
   const tasks = await app.prisma.task.findMany({
     where: {
       userId,

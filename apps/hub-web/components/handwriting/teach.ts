@@ -9,7 +9,7 @@ import {
   glyphMap,
   keysBetween,
   measurePressure,
-  measureSlant,
+  slantOf,
   normaliseGlyph,
   ownGlyph,
 } from "@ensemble/drawing";
@@ -109,27 +109,40 @@ export function glyphsFromBoxes(boxes: ReadonlyMap<string, readonly InkElement[]
   return glyphs;
 }
 
+/** Taught glyphs a save needs before it measures the person's slant and pressure from the boxes. */
+export const MEASURE_FROM = 5;
+
 /**
- * The profile to save: the glyphs from the boxes laid over the ones the page does not teach (word samples the
- * learning job added stay; a cleared box removes its own key), and the pen habits the boxes show (colour and width
- * most used, pressure range, slant). Everything else (size, spacing, palette, diagram habits) stays as it was.
+ * The profile to save: the glyphs from the boxes laid over the ones the page does not teach (word samples learned
+ * from notes stay; a cleared box removes its own key), and the pen habits the boxes show (colour and width most
+ * used; pressure range and slant once `MEASURE_FROM` glyphs show them). `learned`: keys the page teaches that
+ * learning from notes filled and the person has not written (their boxes show nothing), kept as they are.
+ * Everything else (size, spacing, palette, diagram habits) stays as it was.
  */
-export function profileFromBoxes(base: StyleProfile | null, boxes: ReadonlyMap<string, readonly InkElement[]>, taught = glyphsFromBoxes(boxes)): StyleProfile {
+export function profileFromBoxes(
+  base: StyleProfile | null,
+  boxes: ReadonlyMap<string, readonly InkElement[]>,
+  taught = glyphsFromBoxes(boxes),
+  learned: ReadonlySet<string> = new Set(),
+): StyleProfile {
   const start = base ?? defaultStyleProfile();
   const strokes = [...boxes.values()].flatMap(penStrokes);
   const glyphs = glyphMap();
   const teaches = new Set(TEACH_KEYS);
-  for (const key of Object.keys(start.glyphs)) if (!teaches.has(key)) glyphs[key] = start.glyphs[key]!;
+  for (const key of Object.keys(start.glyphs)) if (!teaches.has(key) || learned.has(key)) glyphs[key] = start.glyphs[key]!;
   Object.assign(glyphs, taught);
   const values = Object.values(taught);
+  const enough = values.length >= MEASURE_FROM;
+  const slant = enough ? slantOf(values) : null;
+  const pressured = values.reduce((sum, glyph) => sum + glyph.strokes.reduce((n, stroke) => n + stroke.pressures.length, 0), 0);
   return {
     ...start,
     pen: {
       ...start.pen,
       color: (mostUsed(strokes.map((stroke) => stroke.strokeColor.toLowerCase()).filter((color) => /^#[0-9a-f]{6}$/.test(color))) ?? start.pen.color),
       width: mostUsed(strokes.map((stroke) => stroke.strokeWidth)) ?? start.pen.width,
-      pressure: measurePressure(values),
-      slant: measureSlant(values),
+      pressure: enough && pressured >= 20 ? measurePressure(values) : start.pen.pressure,
+      slant: slant ?? start.pen.slant,
     },
     glyphs,
   };

@@ -78,6 +78,13 @@ class HourlyLimit {
 }
 const limits = new HourlyLimit();
 
+/** Whether `key` may spend one more of its `limit` this hour (and spends it), or how long to wait. */
+export function takeHourly(key: string, limit: number): number | null {
+  const wait = limits.wait(key, limit);
+  if (wait === null) limits.spend(key);
+  return wait;
+}
+
 /** Whether `account` may have one more picture of a drawing this hour (and spends it), or how long to wait. */
 export function takePicture(account: string): number | null {
   const wait = limits.wait(`ink-picture:${account}`, PICTURES_PER_HOUR);
@@ -245,6 +252,8 @@ export async function readHandwriting(
     groups: readonly StrokeGroup[];
     eligible: (group: StrokeGroup) => boolean;
     readNew: boolean;
+    /** Which groups not read yet may be sent now (default all): the others stay "later" and keep their readings. */
+    wanted?: (group: StrokeGroup) => boolean;
     budget: ReadBudget;
   },
 ): Promise<Map<string, Reading>> {
@@ -273,6 +282,10 @@ export async function readHandwriting(
   for (const group of wanted) {
     if (!input.readNew) {
       readings.set(group.key, { status: "later", why: "read it with hub_get_drawing" });
+      continue;
+    }
+    if (input.wanted && !input.wanted(group)) {
+      readings.set(group.key, { status: "later", why: "not asked for this time" });
       continue;
     }
     const box = groupBox(group);

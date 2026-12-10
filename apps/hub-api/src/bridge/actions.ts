@@ -255,7 +255,7 @@ export const BRIDGE_ACTIONS: Readonly<Record<string, Allowed>> = {
 
 /** What stays with the person in Ensemble, for a key that asks for a tool off the list. */
 export const KEPT_IN_ENSEMBLE =
-  "Changing settings, model choice or layouts, stopping or deleting runs, starting the assistant, agents, workflows or watchers, deleting routines or files, and editing a file's original stay with the person in Ensemble.";
+  "Changing settings, model choice or layouts, stopping or deleting runs, starting the assistant, agents, workflows or watchers, deleting routines or files, editing a file's original, and writing in the person's own hand stay with the person in Ensemble.";
 
 /** Why a Hub tool off the list cannot be run, in one sentence. */
 function notOffered(name: string, caller: Caller): string {
@@ -263,6 +263,8 @@ function notOffered(name: string, caller: Caller): string {
   if (name === "hub_view_file") return "hub_view_file is not offered here: open a file with ensemble_get_file.";
   if (name === "hub_web_search" || name === "hub_read_web_page" || name === "hub_check_links") return `${name} is the Ensemble assistant's web tool: use your own web tools.`;
   if (RESEARCH_TOOL_NAMES.includes(name)) return `${name} is the Ensemble assistant's research tool: use your own web tools.`;
+  // Never a bridge action: an action runs at once, and writing in the person's hand waits for them to see and confirm it.
+  if (getTool(name)?.asProposed) return `${name} writes in the person's own hand: it stays with the person in Ensemble, where they see it and confirm it.`;
   return `${name} stays with the person in Ensemble: editors and agents do not change settings, model choice or layouts, stop or delete runs, start the assistant, agents, workflows or watchers, delete routines or files, or edit a file's original.`;
 }
 

@@ -26,6 +26,7 @@ import { usePageMenu } from "../context-menu/page-menu";
 import { warmSpelling } from "../context-menu/spelling";
 import { editorMenu } from "./editor-menu";
 import { EnsembleAsk } from "./ensemble-ask";
+import { PageInk } from "./page-ink/page-ink";
 
 const CommentLayer = dynamic(() => import("../comments/comment-layer").then((mod) => mod.CommentLayer), { ssr: false });
 const InlineEnsemble = dynamic(() => import("../comments/inline-ensemble").then((mod) => mod.InlineEnsemble), { ssr: false });
@@ -245,6 +246,7 @@ export function BlockEditor({
   return (
     <div className={page && comments ? "comment-host" : undefined}>
       <div className={page && comments ? "page-with-comments" : undefined}>
+        <PageInk page={page} editable={editable} editor={live} onMention={(mention) => clickRef.current?.(mention)} navigate={router.push}>
         <div
           className="block-editor-body"
           onPointerDownCapture={(event) => {
@@ -273,6 +275,7 @@ export function BlockEditor({
           <EditorContent editor={editor} />
           {live && editable ? <BlockControls editor={live} comment={Boolean(page && comments && !currentLink())} /> : null}
         </div>
+        </PageInk>
         {live && editable ? <LinkPopover editor={live} navigate={router.push} /> : null}
         {live && chooser !== null ? <FileChooser editor={live} pos={chooser} onClose={closeChooser} /> : null}
         {live && page ? <RemoteCarets editor={live} page={page} /> : null}

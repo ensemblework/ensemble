@@ -1,3 +1,4 @@
+import { STYLE_LEARNING_STATE } from "../drawings/consent.js";
 import { preserveCreditAccounting, eraseIncludedDetails } from "../included/accounting.js";
 import { lockUserTransaction } from "./user-lock.js";
 import { appendLedgerInTransaction } from "./ledger.js";
@@ -97,7 +98,8 @@ export async function deleteWorkspaceData(
           where: {
             userId,
             NOT: {
-              OR: [{ key: "hub.settings" }, { key: { startsWith: "ui." } }],
+              // What learning from notes kept goes with the handwriting profile, which has its own Delete (KEPT_MODELS).
+              OR: [{ key: "hub.settings" }, { key: { startsWith: "ui." } }, { key: STYLE_LEARNING_STATE }],
             },
           },
         });

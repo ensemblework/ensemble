@@ -39,6 +39,7 @@ import { usePeek } from "../shell/peek";
 import { pageMenu } from "../context-menu/builders";
 import { openContextMenu } from "../context-menu/menu-store";
 import { PageMenuContext, type PageMenuValue } from "../context-menu/page-menu";
+import { DrawButton } from "../editor/page-ink/draw-button";
 
 function useBlockEditor() {
   const [Editor, setEditor] = useState(() => blockEditor);
@@ -298,6 +299,7 @@ export function NotePage({
       data-page-focus={focusMode.active ? "true" : undefined}
       data-window-layer={focusMode.active ? "" : undefined}
       data-plain-canvas
+      data-ink-area
     >
       {focusMode.active ? <PageFocusBar status={saveText} error={saveState === "error"} onExit={focusMode.exit} /> : null}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[12.5px] text-muted">
@@ -325,6 +327,8 @@ export function NotePage({
           {!shared && !access.guest ? <PageActions id={pageId} title={record.title} before={async () => { if (titleSave.current) await titleSave.current; if (!(await flush())) throw new Error("Save the page before using this action."); }} /> : null}
           {shared || !canEdit ? (
             <>
+              {/* An edit share draws on the owner's page while the owner's space has drawings (the button checks). */}
+              <DrawButton page={{ kind: "page", id: pageId }} editable={canEdit} />
               <PageFocusButton onEnter={focusMode.enter} />
               <ExportMenu load={async () => pageDoc(await api.standalonePage(pageId).catch(() => record))} extra={exportExtra} />
             </>
@@ -336,6 +340,7 @@ export function NotePage({
                 <Trash2 size={14} />
               </button>
               <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
+              <DrawButton page={{ kind: "page", id: pageId }} />
               <PageFocusButton onEnter={focusMode.enter} />
               <ExportMenu load={async () => pageDoc(await api.standalonePage(pageId).catch(() => record))} extra={exportExtra} />
               <ShareButton compact target={{ kind: "page", resourceId: pageId, title: record.title }} />

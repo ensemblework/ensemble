@@ -48,3 +48,48 @@ export function InkSurface({ className, children, onTap, ...rest }: InkSurfacePr
     </div>
   );
 }
+
+const SURFACE_ATTRS = ["data-ink-keys", "data-ink-mode", "data-ink-tool", "data-ink-busy", "data-ink-fingers"] as const;
+
+/**
+ * The surface on an element the host owns, for a host that must not remount its content when ink arrives (a
+ * page's editor, wrapped before the ink layer's code has loaded): the same input and the same state attributes
+ * as `InkSurface`, set on `element`, and taken off again when the layer goes.
+ */
+export function useInkSurface(element: HTMLElement | null, options: { className?: string; onTap?: (target: HTMLElement) => void } = {}): void {
+  const { store } = useInkContext();
+  const tapRef = useRef(options.onTap);
+  useLayoutEffect(() => {
+    tapRef.current = options.onTap;
+  });
+  const ui = useSyncExternalStore(store.subscribeUi, store.ui, store.ui);
+  const busy = useSyncExternalStore(store.subscribeBusy, store.busy, store.busy);
+  const className = options.className ? `ink-surface ${options.className}` : "ink-surface";
+
+  useEffect(() => {
+    if (!element) return;
+    return attachInput(element, store, { onTap: () => tapRef.current });
+  }, [element, store]);
+
+  useLayoutEffect(() => {
+    if (!element) return;
+    const classes = className.split(/\s+/).filter(Boolean);
+    element.classList.add(...classes);
+    element.setAttribute("data-ink-keys", "");
+    return () => {
+      element.classList.remove(...classes);
+      for (const name of SURFACE_ATTRS) element.removeAttribute(name);
+    };
+  }, [element, className]);
+
+  const fingers = ui.fingerDraws || (ui.mode === "draw" && !ui.penSeen);
+  useLayoutEffect(() => {
+    if (!element) return;
+    element.setAttribute("data-ink-mode", ui.mode);
+    element.setAttribute("data-ink-tool", ui.tool);
+    if (busy) element.setAttribute("data-ink-busy", "");
+    else element.removeAttribute("data-ink-busy");
+    if (fingers && ui.mode !== "off") element.setAttribute("data-ink-fingers", "");
+    else element.removeAttribute("data-ink-fingers");
+  }, [element, ui.mode, ui.tool, busy, fingers]);
+}

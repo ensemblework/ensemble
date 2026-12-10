@@ -592,7 +592,8 @@ test("shares of a diagram, a board and a task, and public links, reach ink as th
 
   const link = (await mira.inject({ method: "POST", url: "/api/links", payload: { kind: "page", resourceId: standalone.targetId, role: "edit" } })).json().link as { token: string };
   const visitor = { "x-ensemble-link": link.token, "x-ensemble-visitor": "visitor-one-123" };
-  assert.equal((await h.app.inject({ method: "GET", url: standalone.url, headers: visitor })).statusCode, 403, "public links do not read ink yet");
+  assert.equal((await h.app.inject({ method: "GET", url: standalone.url, headers: visitor })).statusCode, 200, "a public link reads its page's ink");
+  assert.equal((await h.app.inject({ method: "POST", url: `${standalone.url}/elements`, headers: visitor, payload: { clientId: "v", elements: [stroke("v1")] } })).statusCode, 403, "and never writes it, even an edit link");
 });
 
 test("purging a task removes its page's ink", async () => {
@@ -753,4 +754,65 @@ test("a delete of a mark the page never had is accepted without writing a row, a
   assert.deepEqual([erased.accepted, erased.wrote], [["kept"], true]);
   const doc = await h.prisma.drawingDocument.findUniqueOrThrow({ where: { id: document.id } });
   assert.equal(doc.updatedBy, mira.id, "the document is stamped after the write commits");
+});
+
+test("a public link reads its own page's, task's and meeting's ink, read only, and no other ink", async () => {
+  const mira = await person();
+  const anon = (token: string, request: InjectOptions) =>
+    h.app.inject({ ...request, headers: { ...(request.headers as Record<string, string>), "x-ensemble-link": token, "x-ensemble-visitor": "visitor-ink-123" } });
+  const link = async (kind: string, resourceId: string, role = "view") => {
+    const made = await mira.inject({ method: "POST", url: "/api/links", payload: { kind, resourceId, role } });
+    assert.equal(made.statusCode, 201, made.body);
+    return made.json().link.token as string;
+  };
+  const pageId = await note(mira, "Linked");
+  const { url, document } = await pageInk(mira, "page", pageId);
+  await write(mira, url, [stroke("lk1")]);
+  // A link that can edit the text still only reads the ink.
+  const token = await link("page", pageId, "edit");
+  const read = await anon(token, { method: "GET", url: `/api/drawings/page/${pageId}` });
+  assert.equal(read.statusCode, 200, read.body);
+  assert.equal(read.json().document.id, document.id);
+  const pageRead = await anon(token, { method: "GET", url });
+  assert.equal(pageRead.statusCode, 200, pageRead.body);
+  assert.deepEqual((pageRead.json().elements as StoredElement[]).map((element) => element.id), ["lk1"]);
+  assert.equal((await anon(token, { method: "GET", url: `${url}/elements?since=0` })).statusCode, 200);
+  assert.equal((await anon(token, { method: "POST", url: `${url}/elements`, payload: { clientId: "v", elements: [stroke("lk2")] } })).statusCode, 403, "no ink written");
+  assert.equal((await anon(token, { method: "POST", url: `/api/drawings/page/${pageId}`, payload: {} })).statusCode, 403);
+  const otherId = await note(mira, "Not linked");
+  await pageInk(mira, "page", otherId);
+  assert.equal((await anon(token, { method: "GET", url: `/api/drawings/page/${otherId}` })).statusCode, 403, "another page's ink stays private");
+
+  // A task's page by the task's id, and a meeting's notes.
+  const task = await h.prisma.task.create({ data: { userId: mira.id, title: "Linked task" } });
+  await h.prisma.taskPage.create({ data: { userId: mira.id, taskId: task.id } });
+  const taskInk = await pageInk(mira, "task", task.id);
+  await write(mira, taskInk.url, [stroke("tk1")]);
+  const taskToken = await link("task", task.id);
+  assert.equal((await anon(taskToken, { method: "GET", url: taskInk.url })).json().elements[0].id, "tk1");
+  const session = await h.prisma.meetingSession.create({ data: { userId: mira.id, title: "Linked meeting", status: "ended", startedAt: new Date() } });
+  const meetingInk = await pageInk(mira, "meeting", session.id);
+  await write(mira, meetingInk.url, [stroke("mk1")]);
+  const meetingToken = await link("meeting", session.id);
+  assert.equal((await anon(meetingToken, { method: "GET", url: meetingInk.url })).json().elements[0].id, "mk1");
+  assert.equal((await anon(meetingToken, { method: "POST", url: `${meetingInk.url}/elements`, payload: { clientId: "v", elements: [stroke("mk2")] } })).statusCode, 403);
+});
+
+test("a public link reads only the ink on the page: lost ink is left out, and comes as a tombstone in its changes", async () => {
+  const mira = await person();
+  const pageId = await note(mira, "Lost on a link");
+  const { url, document } = await pageInk(mira, "page", pageId);
+  await write(mira, url, [stroke("here", 1, 5, "a0"), stroke("gone", 1, 6, "a1")]);
+  await h.prisma.drawingElement.updateMany({ where: { pageId: document.pages[0]!.id, elementId: "gone" }, data: { anchorLostAt: new Date() } });
+  const made = await mira.inject({ method: "POST", url: "/api/links", payload: { kind: "page", resourceId: pageId, role: "view" } });
+  assert.equal(made.statusCode, 201, made.body);
+  const token = made.json().link.token as string;
+  const visitor = (request: InjectOptions) => h.app.inject({ ...request, headers: { "x-ensemble-link": token, "x-ensemble-visitor": "visitor-lost-456" } });
+  const ids = (body: { elements: StoredElement[] }) => body.elements.map((element) => element.id).sort();
+  assert.deepEqual(ids((await mira.inject({ method: "GET", url })).json()), ["gone", "here"], "the owner reads both; the page hides the lost one and offers Show");
+  assert.deepEqual(ids((await visitor({ method: "GET", url })).json()), ["here"], "a visitor reads only the ink on the page");
+  const changes = (await visitor({ method: "GET", url: `${url}/elements?since=0` })).json() as { elements: StoredElement[] };
+  assert.deepEqual(Object.fromEntries(changes.elements.map((element) => [element.id, element.isDeleted])), { here: false, gone: true }, "a lost row reaches a visitor as a tombstone");
+  const own = (await mira.inject({ method: "GET", url: `${url}/elements?since=0` })).json() as { elements: StoredElement[] };
+  assert.equal(own.elements.find((element) => element.id === "gone")?.isDeleted, false, "the owner's changes carry it as it is");
 });

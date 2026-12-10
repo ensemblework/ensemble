@@ -81,14 +81,15 @@ export async function drawingRoutes(app: FastifyInstance): Promise<void> {
 
     app.get(`${base}/pages/:pageId`, async (request) => {
       const { target, document, page } = await openPage(request, kind);
-      const read = await readPage(db, page.id);
+      // A public link reads only the ink on the page, never lost ink (it cannot Show it).
+      const read = await readPage(db, page.id, { found: request.access?.kind === "link" });
       return { document: documentView(document, await documentPages(db, document.id), target), page: pageView(read.page, target.kind), seq: read.page.seq, elements: read.elements };
     });
 
     app.get(`${base}/pages/:pageId/elements`, async (request) => {
       const { since } = z.object({ since: z.coerce.number().int().min(0) }).parse(request.query);
       const { page } = await openPage(request, kind);
-      const changes = await changesSince(db, page.id, since);
+      const changes = await changesSince(db, page.id, since, { found: request.access?.kind === "link" });
       if (!changes) throw new DrawingError(410, "This page changed too much while you were away. Reload it.", "reload");
       return changes;
     });

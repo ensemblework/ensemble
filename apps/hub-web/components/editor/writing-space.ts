@@ -154,18 +154,23 @@ function spaceAtStake(doc: PMNode, from: number, to: number): { space: number; b
 }
 
 /** Takes the blank line at `pos` out, leaving the caret where it was. */
-function dropBlank(state: EditorState, pos: number, dispatch: ((tr: Transaction) => void) | undefined): boolean {
+function dropBlank(state: EditorState, pos: number, dispatch: ((tr: Transaction) => void) | undefined, caret?: number): boolean {
   const node = state.doc.nodeAt(pos);
   if (!node) return false;
   const tr = state.tr.delete(pos, pos + node.nodeSize);
-  dispatch?.(tr.setSelection(state.selection.map(tr.doc, tr.mapping)).scrollIntoView());
+  const selection = caret === undefined ? state.selection.map(tr.doc, tr.mapping) : TextSelection.near(tr.doc.resolve(Math.min(caret, tr.doc.content.size)));
+  dispatch?.(tr.setSelection(selection).scrollIntoView());
   return true;
 }
 
-/** A deletion that would take a space's room selects the space (or takes a blank line beside it) instead. */
+/**
+ * A deletion that would take a space's room selects the space (or takes a blank line beside it) instead. A blank
+ * line taken leaves the caret in the space, at its start when the line was above it, whatever caret the editor
+ * last saw (the browser's own deletion may come before the editor sees the caret move, as on Android).
+ */
 function guard(state: EditorState, stake: { space: number; blank: number | null } | null, dispatch: ((tr: Transaction) => void) | undefined): boolean {
   if (!stake) return false;
-  if (stake.blank !== null) return dropBlank(state, stake.blank, dispatch);
+  if (stake.blank !== null) return dropBlank(state, stake.blank, dispatch, stake.blank < stake.space ? stake.blank + 1 : stake.space + 1);
   return selectSpace(state, stake.space, dispatch);
 }
 
@@ -313,6 +318,18 @@ export const WritingSpace = Extension.create<WritingSpaceOptions>({
           handleDOMEvents: {
             // The browser's own deletions (a key the keymap left alone, or one pressed before the editor saw
             // the caret move, as Home then Backspace): a caret's deletion that would take a space's room.
+            // Cut (Ctrl or Cmd+X, Shift+Delete) over a selection that runs from above into a space's text: what
+            // ProseMirror puts on the clipboard, then the two parts taken out apart, as a key deletion does.
+            cut(view, event) {
+              const clipboard = (event as ClipboardEvent).clipboardData;
+              if (!clipboard || !view.editable || !rangeIntoSpace(view.state, undefined)) return false;
+              const { dom, text } = view.serializeForClipboard(view.state.selection.content());
+              event.preventDefault();
+              clipboard.clearData();
+              clipboard.setData("text/html", dom.innerHTML);
+              clipboard.setData("text/plain", text);
+              return rangeIntoSpace(view.state, (tr) => view.dispatch(tr.setMeta("uiEvent", "cut")));
+            },
             beforeinput(view, event) {
               const input = event as InputEvent;
               if (!input.inputType.startsWith("delete") || !view.editable) return false;

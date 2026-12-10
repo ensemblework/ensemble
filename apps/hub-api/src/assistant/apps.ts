@@ -150,8 +150,29 @@ export async function appToolsFor(ctx: ToolContext, grants?: readonly AppGrant[]
 
 /** Every tool one turn may call: the Hub catalog for these settings plus this person's app tools. */
 export async function toolsForTurn(ctx: ToolContext, grants?: readonly AppGrant[]): Promise<AnyHubTool[]> {
-  const tools = [...toolsFor(ctx.settings.assistant.allowedWriteAreas, ctx.modules), ...(await appToolsFor(ctx, grants))];
-  return tools.filter((tool) => guestMayUse(tool, ctx.userId));
+  const tools = [...toolsFor(ctx.settings.assistant.allowedWriteAreas, ctx.modules), ...(await appToolsFor(ctx, grants))].filter((tool) => guestMayUse(tool, ctx.userId));
+  if (!tools.some((tool) => tool.needs)) return tools;
+  const ready = await styleReady(ctx);
+  return tools.filter((tool) => !tool.needs || ready[tool.needs]);
+}
+
+/**
+ * What the acting person has for writing or drawing like them: their consent ("Let Ensemble's AI read and learn my
+ * handwriting") with a taught hand, or with any style profile. Those tools are not offered otherwise, so the model
+ * never nudges anyone to turn consent on. One read a turn.
+ */
+async function styleReady(ctx: ToolContext): Promise<Record<NonNullable<AnyHubTool["needs"]>, boolean>> {
+  const account = currentScope()?.accountId ?? ctx.userId;
+  try {
+    const [user, profile] = await Promise.all([
+      ctx.prisma.user.findUnique({ where: { id: account }, select: { handwritingAiAt: true } }),
+      ctx.prisma.drawingStyleProfile.findUnique({ where: { userId: account }, select: { glyphCount: true } }),
+    ]);
+    const consent = Boolean(user?.handwritingAiAt);
+    return { handwriting: consent && (profile?.glyphCount ?? 0) > 0, style: consent && Boolean(profile) };
+  } catch {
+    return { handwriting: false, style: false };
+  }
 }
 
 /**

@@ -98,6 +98,84 @@ function following(tr: Transaction, transactions: readonly Transaction[], state:
   return tr;
 }
 
+/** The first line in a block (itself, when it is one) and where its content starts. */
+function firstLine(node: PMNode, pos: number): { line: PMNode; at: number } {
+  if (node.isTextblock) return { line: node, at: pos + 1 };
+  let found: { line: PMNode; at: number } | null = null;
+  node.descendants((child, offset) => {
+    if (found) return false;
+    if (child.isTextblock) found = { line: child, at: pos + 1 + offset + 1 };
+    return !found;
+  });
+  return found ?? { line: node, at: pos + 1 };
+}
+
+/**
+ * Whether a block's content came through the change, read from the change's steps and not from the words: the
+ * start of its first line is never deleted across, or a step that deletes across it puts the same line back
+ * (Turn into a toggle and back re-creates the line inside the new block). Wrapping, lifting, a block type
+ * changed and a Markdown shortcut taking its characters all keep it; deleting the block does not, whatever
+ * the block that takes its place says.
+ */
+function survives(transactions: readonly Transaction[], old: PMNode, pos: number): boolean {
+  const block = old.nodeAt(pos);
+  if (!block) return false;
+  const { line, at } = firstLine(block, pos);
+  let mapped = at;
+  for (const tr of transactions) {
+    for (const step of tr.steps) {
+      const result = step.getMap().mapResult(mapped, 1);
+      if (result.deletedAcross) {
+        const slice = (step as { slice?: Slice }).slice;
+        let back = false;
+        slice?.content.descendants((child) => {
+          if (child.type === line.type && child.content.eq(line.content)) back = true;
+          return !back;
+        });
+        if (!back) return false;
+      }
+      mapped = result.pos;
+    }
+  }
+  return true;
+}
+
+/**
+ * A top-level block made anew from another keeps that block's id: a line turned into a list, a quote, a check
+ * list or a toggle (the new wrapper takes the id; the line inside gives it up), a list lifted into lines (the
+ * first line takes it), a heading by "# ", clearNodes. Ink anchored to the block stays on it. An id that left the
+ * top level in the change goes to the new unnamed top-level block where its old block's start maps to.
+ */
+function carriedIds(transactions: readonly Transaction[], old: PMNode, doc: PMNode): Array<{ pos: number; id: string }> {
+  const now = new Set<string>();
+  doc.forEach((node) => {
+    const id = node.attrs[BLOCK_ID_ATTR];
+    if (isBlockId(id)) now.add(id);
+  });
+  const gone: Array<{ id: string; pos: number }> = [];
+  old.forEach((node, offset) => {
+    const id = node.attrs[BLOCK_ID_ATTR];
+    if (isBlockId(id) && !now.has(id)) gone.push({ id, pos: offset });
+  });
+  const carried: Array<{ pos: number; id: string }> = [];
+  const taken = new Set<number>();
+  for (const { id, pos } of gone) {
+    let mapped = pos;
+    for (const tr of transactions) mapped = tr.mapping.map(mapped, 1);
+    if (mapped >= doc.content.size) continue;
+    const $pos = doc.resolve(mapped);
+    const index = $pos.index(0);
+    if (index >= doc.childCount || taken.has(index)) continue;
+    const node = doc.child(index);
+    if (!Object.prototype.hasOwnProperty.call(node.attrs, BLOCK_ID_ATTR) || isBlockId(node.attrs[BLOCK_ID_ATTR])) continue;
+    // Only a block whose content came through: a deleted block's id never passes to the line in its place.
+    if (!survives(transactions, old, pos)) continue;
+    taken.add(index);
+    carried.push({ pos: $pos.posAtIndex(index, 0), id });
+  }
+  return carried;
+}
+
 /** Changes typed here, as opposed to steps from the server or a document swapped in without saving. */
 function typedHere(tr: Transaction): boolean {
   return tr.docChanged && !tr.getMeta("preventUpdate") && !tr.getMeta("collab$");
@@ -221,13 +299,14 @@ export const BlockIds = Extension.create({
         // touched are named: the server names the rest of a page saved before ids, in one pass, so the first
         // keystroke on a long page stays cheap. Naming stays out of the undo history, so Undo never strips an
         // id the plugin would then give out anew. Renames are the next plugin's (`BLOCK_RENAMES_KEY`).
-        appendTransaction(transactions, _old, state) {
+        appendTransaction(transactions, old, state) {
           if (!transactions.some(typedHere)) return null;
-          const touched = touchedBlocks(transactions, state.doc);
-          const { namings } = sorted(blockAttrChanges(state.doc, { name: (index) => touched.has(index) }), state.doc);
-          if (!namings.length) return null;
           const tr = state.tr;
+          for (const { pos, id } of carriedIds(transactions, old.doc, state.doc)) tr.setNodeAttribute(pos, BLOCK_ID_ATTR, id);
+          const touched = touchedBlocks(transactions, tr.doc);
+          const { namings } = sorted(blockAttrChanges(tr.doc, { name: (index) => touched.has(index) }), tr.doc);
           for (const change of namings) tr.setNodeAttribute(change.pos, change.attr, change.value);
+          if (!tr.docChanged) return null;
           return following(tr, transactions, state).setMeta("addToHistory", false);
         },
         props: {

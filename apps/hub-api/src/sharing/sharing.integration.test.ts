@@ -249,8 +249,17 @@ test("one shared item opens that item only, and only for its recipient", async (
   assert.equal(missing.statusCode, 404);
   claim("POST /api/sharing/items", "invalid-input");
 
-  const opened = await ok<{ kind: string; resourceId: string; role: string; owner: { name: string } }>(as(cara, { method: "GET", url: `/api/sharing/open/${share}` }));
+  const opened = await ok<{ kind: string; resourceId: string; role: string; owner: { name: string }; drawings: boolean }>(as(cara, { method: "GET", url: `/api/sharing/open/${share}` }));
   assert.deepEqual([opened.kind, opened.resourceId, opened.role, opened.owner.name], ["page", page.page.id, "view", "Mira Chen"]);
+  // Whether the shared item's space has drawings, not the recipient's: the item view has no shell to ask.
+  const sets = await db.user.findMany({ where: { id: { in: [mira.id, cara.id] } }, select: { id: true, moduleSet: true } });
+  await db.user.update({ where: { id: mira.id }, data: { moduleSet: "diagrams" } });
+  await db.user.update({ where: { id: cara.id }, data: { moduleSet: "diagrams,drawings" } });
+  assert.equal((await ok<{ drawings: boolean }>(as(cara, { method: "GET", url: `/api/sharing/open/${share}` }))).drawings, false, "the owner's space has none, whatever the recipient's has");
+  await db.user.update({ where: { id: mira.id }, data: { moduleSet: "diagrams,drawings" } });
+  await db.user.update({ where: { id: cara.id }, data: { moduleSet: "diagrams" } });
+  assert.equal((await ok<{ drawings: boolean }>(as(cara, { method: "GET", url: `/api/sharing/open/${share}` }))).drawings, true, "the owner's space has it, the recipient's does not");
+  for (const row of sets) await db.user.update({ where: { id: row.id }, data: { moduleSet: row.moduleSet } });
   claim("GET /api/sharing/open/:id", "happy-path");
   const notYours = await as(dev, { method: "GET", url: `/api/sharing/open/${share}` });
   assert.equal(notYours.statusCode, 404);

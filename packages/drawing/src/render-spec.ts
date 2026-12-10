@@ -88,6 +88,8 @@ export interface RenderInkSpecOptions {
   after?: string | null;
   /** Elements the target can still take (its limit less what it holds): no more are made. */
   room?: number;
+  /** Bytes the target can still take (what its page and space can hold less what they do): no more are made. */
+  bytes?: number;
   layout?: InkSpecLayout;
   /** The elements' `updated` time. Default now. */
   now?: number;
@@ -469,6 +471,9 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
   const most = Math.max(0, Math.min(INK_SPEC_ELEMENTS_MAX, room));
   const out: InkSpecRender = { elements: [], spaces: [], typed: [], edges: [], skipped: [] };
   let bytes = 0;
+  const bytesMax = Math.max(0, Math.min(INK_SPEC_BYTES_MAX, options.bytes === undefined ? INK_SPEC_BYTES_MAX : Number.isNaN(options.bytes) ? 0 : Math.floor(options.bytes)));
+  /** Why ink that does not fit is left out: the target is full, or one change cannot hold that much. */
+  const tooMuch = (oneChange: string) => (bytesMax < INK_SPEC_BYTES_MAX ? "There is no room for that much ink here." : oneChange);
   /** Points laid out so far, as estimated before each item (`pointsOf`). */
   let work = 0;
   const lastSpace = new Map<string, string>();
@@ -506,7 +511,7 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
    */
   const afford = (points: { likely: number; most: number }, strokes: number, ensemble: EnsembleData, highlighter: boolean): boolean => {
     if (work + points.most > INK_SPEC_WORK_MAX) return false;
-    if (bytes + strokes * elementBytes(ensemble, highlighter) + points.likely * POINT_BYTES > INK_SPEC_BYTES_MAX) return false;
+    if (bytes + strokes * elementBytes(ensemble, highlighter) + points.likely * POINT_BYTES > bytesMax) return false;
     work += points.most;
     return true;
   };
@@ -531,7 +536,7 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
       const drawn = element(points, pressures, x, y, ensemble, highlighter, seededId(rand), Math.floor(rand() * 2 ** 31), Math.floor(rand() * 2 ** 31));
       if (!validateElement(drawn).ok) return null;
       size += jsonBytes(drawn) + INDEX_BYTES;
-      if (bytes + size > INK_SPEC_BYTES_MAX) return null;
+      if (bytes + size > bytesMax) return null;
       made.push(drawn);
     }
     bytes += size;
@@ -569,7 +574,7 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
       // Filling the mark in adds a point per MARK_STEP of it, up to STROKE_POINTS_MAX.
       const filled = Math.min(STROKE_POINTS_MAX, shape.length + Math.ceil(strokeLength(shape) / MARK_STEP)) + 1;
       if (!afford({ likely: filled, most: filled }, 1, ensemble, highlighter)) {
-        return void out.skipped.push({ item: index, reason: "Too much ink for one change." });
+        return void out.skipped.push({ item: index, reason: tooMuch("Too much ink for one change.") });
       }
       const { points } = densifyStroke({ points: shape, pressures: [] }, MARK_STEP);
       const pressures = highlighter ? points.map(() => 0.5) : taper(points.length, profile, rand);
@@ -588,7 +593,7 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
     const at = item.at;
     const free = "after" in at ? null : freeEnsemble(at);
     const estimated: EnsembleData = free?.ensemble ?? { anchor: { kind: "block", id: "x".repeat(21) }, w: column, by: "agent", change: options.change };
-    if (!afford(pointsOf(words.lines, profile.pen.size * SIZE_SCALE[size], shear), words.strokes, estimated, false)) return typed("Too long to handwrite in one change.");
+    if (!afford(pointsOf(words.lines, profile.pen.size * SIZE_SCALE[size], shear), words.strokes, estimated, false)) return typed(tooMuch("Too long to handwrite in one change."));
     if ("after" in at) {
       // At least this many spaces, from the lines alone: more than are left is typed before any layout.
       const tall = (words.lines.length - 1) * profile.pen.lineSpacing * profile.pen.size * SIZE_SCALE[size];

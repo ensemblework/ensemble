@@ -109,6 +109,9 @@
   margin-top: 14px;
   border-top: 1px solid var(--line);
 }
+.hw-consent > * + * {
+  border-top: 1px solid var(--line);
+}
 
 /* ── the sheet and its pen tray ───────────────────────────────────── */
 

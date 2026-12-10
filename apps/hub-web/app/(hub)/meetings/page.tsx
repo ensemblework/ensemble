@@ -415,7 +415,8 @@ function MeetingsBody() {
           ) : detail.isPending && sessionId ? (
             <SkeletonRows count={4} />
           ) : session ? (
-            <article className="meeting-paper" data-meeting-id={session.id}>
+            // The paper's padding is the notes' margin for ink (components/editor/page-ink).
+            <article className="meeting-paper" data-meeting-id={session.id} data-ink-area="">
               <div className="meeting-paper-kicker"><MessageSquare size={13} aria-hidden /><time dateTime={session.startedAt}>{meetingWhen(session.startedAt, { zone })}</time><span>{session.status !== "ended" ? "In progress" : "Meeting ended"}</span></div>
               <MeetingNotesFields
                 key={session.id}

@@ -13,6 +13,7 @@ import {
   glyphsFromBoxes,
   missingCharacters,
   previewSpec,
+  MEASURE_FROM,
   profileFromBoxes,
 } from "./teach";
 
@@ -133,4 +134,23 @@ test("the preview writes the words it can, and names the letters still to teach"
   assert.equal(out.typed.length, 0);
   assert.equal(out.elements.length, 5);
   assert.ok(out.spaces[0]!.space > 0);
+});
+
+test("a save keeps words learned from notes while their box is empty, and measures slant only from enough letters", () => {
+  const learnedThe = glyphFromBox(ell(30))!;
+  const base = { ...defaultStyleProfile(), pen: { ...defaultStyleProfile().pen, slant: 12, pressure: { min: 0.2, max: 0.9 } }, glyphs: { the: learnedThe } };
+  // "the" was learned, its box shows nothing: it stays. Two taught letters are too few to measure slant or pressure.
+  const kept = profileFromBoxes(base, new Map([["l", ell(50)], ["o", oh()]]), undefined, new Set(["the"]));
+  assert.deepEqual(Object.keys(kept.glyphs).sort(), ["l", "o", "the"]);
+  assert.equal(kept.pen.slant, 12, "slant stays with fewer than MEASURE_FROM glyphs");
+  assert.deepEqual(kept.pen.pressure, { min: 0.2, max: 0.9 });
+  // Written in its box, it is taught: the box's glyph wins.
+  const taught = profileFromBoxes(base, new Map([["the", oh()]]), undefined, new Set(["the"]));
+  assert.notDeepEqual(taught.glyphs.the, learnedThe);
+  // Not learned (taught before) and its box emptied: it goes, as any cleared box does.
+  assert.equal(profileFromBoxes(base, new Map(), undefined, new Set()).glyphs.the, undefined);
+  // Enough upright letters: slant is measured, and an upright hand replaces the old slant.
+  const many = new Map(["a", "b", "d", "h", "k"].map((key) => [key, ell(40)] as [string, InkElement[]]));
+  assert.ok(MEASURE_FROM <= many.size);
+  assert.equal(profileFromBoxes(base, many).pen.slant, 0);
 });
