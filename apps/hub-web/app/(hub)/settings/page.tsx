@@ -16,6 +16,7 @@ import { SkeletonRows } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
 import { useSpaceAccess } from "@/lib/access";
 import { useClientPlatform } from "@/lib/platform";
+import { useModuleState } from "@/lib/use-module";
 import { useNodesTab } from "@/components/nodes/node-shelf";
 import { NodeSurface } from "@/components/nodes/node-surface";
 
@@ -28,6 +29,7 @@ const SpacesTab = dynamic(() => import("@/components/settings/tab-spaces").then(
 const SharingTab = dynamic(() => import("@/components/settings/tab-sharing").then((mod) => mod.SharingTab), { ssr: false, loading });
 const ShortcutsTab = dynamic(() => import("@/components/settings/tab-shortcuts").then((mod) => mod.ShortcutsTab), { ssr: false, loading });
 const DataTab = dynamic(() => import("@/components/settings/tab-data").then((mod) => mod.DataTab), { ssr: false, loading });
+const HandwritingTab = dynamic(() => import("@/components/handwriting/teach-handwriting").then((mod) => mod.HandwritingTab), { ssr: false, loading });
 
 const PROVIDER_NAMES: Record<string, string> = {
   google: "Google Workspace",
@@ -59,7 +61,10 @@ export default function SettingsPage() {
   const platform = useClientPlatform();
   const nodes = useNodesTab();
   // A guest keeps Connections for their own computers (the owner's apps are not shown there); Data is the owner's.
-  const guestTabs: SettingsTab[] = [...(access.guest ? ["data"] as SettingsTab[] : []), ...(platform.mobile ? ["shortcuts"] as SettingsTab[] : []), ...(!nodes.offered ? ["nodes"] as SettingsTab[] : [])];
+  // Teach my handwriting goes with the drawings module (docs/stylus-drawing-build.md D6).
+  const drawings = useModuleState("drawings");
+  const guestTabs: SettingsTab[] = [...(access.guest ? ["data"] as SettingsTab[] : []), ...(platform.mobile ? ["shortcuts"] as SettingsTab[] : []), ...(!nodes.offered ? ["nodes"] as SettingsTab[] : []), ...(drawings !== true ? ["handwriting"] as SettingsTab[] : [])];
+  useEffect(() => { if (drawings === false && location.tab === "handwriting") navigateSettings({ tab: "account" }); }, [drawings, location.tab]);
   useEffect(() => {
     if (nodes.ready && !nodes.offered && location.tab === "nodes") navigateSettings({ tab: "account" });
   }, [nodes.ready, nodes.offered, location.tab]);
@@ -352,6 +357,8 @@ export default function SettingsPage() {
                 <SharingTab />
               ) : location.tab === "shortcuts" ? (
                 <ShortcutsTab />
+              ) : location.tab === "handwriting" && drawings === true ? (
+                <HandwritingTab />
               ) : location.tab === "data" ? (
                 <DataTab {...props} />
               ) : (

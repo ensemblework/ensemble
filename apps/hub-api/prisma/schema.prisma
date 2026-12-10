@@ -2025,6 +2025,7 @@ model User {
   drawingElements       DrawingElement[]
   drawingBlobs          DrawingBlob[]
   drawingTranscriptions DrawingTranscription[]
+  drawingStyleProfile   DrawingStyleProfile?
   plotDatasets          PlotDataset[]
   plots                 Plot[]
   widgetLayouts         WidgetLayout[]
@@ -2310,6 +2311,24 @@ model DrawingTranscription {
   @@index([userId, authorId])
   @@index([documentId])
   @@map("drawing_transcriptions")
+}
+
+/// One person's drawing style (docs/stylus-drawing-build.md D6): pen and diagram habits and their handwriting glyphs,
+/// so an agent can draw in their hand. Keyed by the account, never the open space: personal even in a shared space.
+/// Deleting it leaves every drawing as it is.
+model DrawingStyleProfile {
+  userId     String   @id @map("user_id")
+  /// Rises by one on every save.
+  version    Int      @default(1)
+  /// The profile as `validateStyleProfile` in `@ensemble/drawing` returns it.
+  profile    Json
+  /// Characters and words in `profile.glyphs`, to show without reading the profile.
+  glyphCount Int      @default(0) @map("glyph_count")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("drawing_style_profiles")
 }
 
 /// A table the person imported. Bytes live on disk; this row never stores a path the client can see.

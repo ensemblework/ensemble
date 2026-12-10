@@ -70,6 +70,7 @@ import { coworkRoutes } from "./routes/cowork.js";
 import { themeRoutes } from "./routes/themes.js";
 import { diagramRoutes } from "./routes/diagrams.js";
 import { drawingRoutes } from "./routes/drawings.js";
+import { drawingStyleRoutes } from "./routes/drawing-style.js";
 import { whiteboardRoutes } from "./routes/whiteboards.js";
 import { plotRoutes } from "./routes/plots.js";
 import { layoutsRoutes } from "./routes/layouts.js";
@@ -366,6 +367,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
     themeRoutes,
     diagramRoutes,
     drawingRoutes,
+    drawingStyleRoutes,
     whiteboardRoutes,
     plotRoutes,
     layoutsRoutes,

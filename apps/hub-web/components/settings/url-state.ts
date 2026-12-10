@@ -3,7 +3,7 @@
 import { SETTINGS_DESTINATION_BY_ID } from "./navigation";
 import { useMemo, useSyncExternalStore } from "react";
 
-export type SettingsTab = "account" | "appearance" | "notifications" | "shortcuts" | "assistant" | "agents" | "nodes" | "connections" | "spaces" | "sharing" | "data";
+export type SettingsTab = "account" | "appearance" | "notifications" | "shortcuts" | "handwriting" | "assistant" | "agents" | "nodes" | "connections" | "spaces" | "sharing" | "data";
 
 export type SettingsTabGroup = "personal" | "ai" | "workspace";
 
@@ -20,6 +20,7 @@ export const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTab; label: string; hint
   { id: "appearance", label: "Appearance", hint: "Theme, colors, text, layout", group: "personal" },
   { id: "notifications", label: "Notifications", hint: "Desktop, quiet hours, brief, nudges, reminders", group: "personal" },
   { id: "shortcuts", label: "Shortcuts", hint: "See and change key bindings", group: "personal" },
+  { id: "handwriting", label: "Handwriting", hint: "Teach Ensemble your handwriting", group: "personal" },
   { id: "assistant", label: "Assistant", hint: "Models, keys, what it may change, automations", group: "ai" },
   { id: "agents", label: "Agents", hint: "Autonomy, run profiles, limits, sandbox, code", group: "ai" },
   { id: "nodes", label: "Nodes", hint: "Node appearance, browsing, requests, computers and sessions", group: "ai" },
@@ -73,6 +74,7 @@ export const SECTION_TAB: Readonly<Record<string, SettingsTab>> = {
   capture: "shortcuts",
   shortcuts: "shortcuts",
   keyboard: "shortcuts",
+  handwriting: "handwriting",
   spaces: "spaces",
   sharing: "sharing",
   contacts: "sharing",

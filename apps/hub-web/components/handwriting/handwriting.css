@@ -1,0 +1,455 @@
+/* Settings › Handwriting: Teach my handwriting (components/handwriting/teach-handwriting.tsx).
+   A practice sheet: boxes like a calligraphy grid, each with the guide lines a person writes between,
+   under a pen tray that reuses the ink layer's buttons. The preview is the one loud thing on the page:
+   the person's own letters, written back to them. */
+
+.hw {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.hw-count {
+  display: inline-block;
+  /* Wide enough for "83 of 83 written", so a growing count never reflows the description beside it. */
+  min-width: 8.6em;
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* ── preview ───────────────────────────────────────────────────────── */
+
+.hw-paper {
+  position: relative;
+  /* A fixed height: the writing scales to fit it, so the boxes below never move while a person writes. */
+  height: 120px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg) 45%, var(--panel));
+  overflow: hidden;
+}
+@media (max-width: 520px) {
+  .hw-paper {
+    height: 168px;
+  }
+}
+.hw-paper-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  margin: 0;
+  padding: 24px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+.hw-preview-foot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 12px;
+}
+.hw-preview-label {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.hw-preview-input {
+  width: 100%;
+}
+/* One reserved line, whatever it holds: letters that do not fit are cut at the edge, never wrapped. */
+.hw-missing {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  margin: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+}
+.hw-missing-label {
+  flex: none;
+  margin-right: 2px;
+}
+.hw-missing kbd {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+@media (max-width: 520px) {
+  .hw-preview-foot {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── the sheet and its pen tray ───────────────────────────────────── */
+
+.hw-sheet {
+  position: relative;
+  padding: 0 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  /* Clips the tray's square corners to the sheet's round ones; unlike hidden, it leaves the tray sticky. */
+  overflow: clip;
+}
+.hw-tray {
+  container: hw-tray / inline-size;
+  position: sticky;
+  /* Flush under the Settings tab row on narrow screens, and with the scroller's top on wide ones. */
+  top: 48px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 -20px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+@media (min-width: 1024px) {
+  .hw-tray {
+    top: 0;
+  }
+}
+.hw-tray-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.hw-tray .ink-btn {
+  color: var(--muted);
+}
+.hw-tray-inline {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+/* Narrow trays fold the widths and colours into one button with a popover, as the ink layer's tool row does. */
+.hw-style-menu {
+  position: relative;
+  display: none;
+}
+.hw-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 0;
+  z-index: 30;
+  display: grid;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.16), 0 12px 32px -12px rgb(0 0 0 / 0.55);
+}
+[data-theme="light"] .hw-popover {
+  box-shadow: 0 1px 2px rgb(28 25 21 / 0.06), 0 12px 32px -14px rgb(28 25 21 / 0.28);
+}
+.hw-popover .ink-sep {
+  display: none;
+}
+@container hw-tray (max-width: 689px) {
+  .hw-tray-inline {
+    display: none;
+  }
+  .hw-style-menu {
+    display: block;
+  }
+}
+.hw-mouse {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  margin-left: auto;
+  padding: 0 14px 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--ease),
+    color 140ms var(--ease),
+    border-color 140ms var(--ease);
+}
+@container hw-tray (max-width: 380px) {
+  .hw-mouse {
+    width: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+  .hw-mouse-label {
+    display: none;
+  }
+}
+@media (hover: hover) {
+  .hw-mouse:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+}
+.hw-mouse[aria-pressed="true"] {
+  border-color: rgb(var(--accent-rgb) / 0.55);
+  background: rgb(var(--accent-rgb) / 0.16);
+  color: var(--ink);
+}
+.hw-mouse:focus-visible,
+.hw-clear:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb));
+  outline-offset: 2px;
+}
+
+/* ── sections and boxes ───────────────────────────────────────────── */
+
+.hw-section {
+  padding-top: 22px;
+}
+.hw-section + .hw-section {
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.hw-section-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 12px;
+  margin-bottom: 14px;
+}
+.hw-section-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.hw-section-count {
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.hw-section-count-done {
+  color: var(--ink);
+}
+.hw-section-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--muted);
+}
+
+.hw-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 10px;
+}
+.hw-grid-words {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+}
+
+.hw-cell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  overflow: hidden;
+  transition: border-color 160ms var(--ease);
+}
+.hw-cell[data-written] {
+  border-color: var(--line-strong);
+}
+.hw-cell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  padding: 0 3px 0 10px;
+}
+.hw-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+}
+/* A written box's label turns ink-coloured with a dot of the accent, like a ticked cell. */
+.hw-cell[data-written] .hw-key {
+  color: var(--ink);
+}
+.hw-cell[data-written] .hw-key::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgb(var(--accent-rgb));
+}
+.hw-clear {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+/* A 44 px target for a finger or a pen, without a 44 px button in a 100 px box. */
+.hw-clear::after {
+  content: "";
+  position: absolute;
+  inset: -9px;
+}
+@media (hover: hover) {
+  .hw-clear:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+  /* With a mouse, Clear shows on the box under it; a touch screen keeps it in view. */
+  .hw-clear {
+    opacity: 0;
+    transition: opacity 120ms var(--ease);
+  }
+  .hw-cell:hover .hw-clear,
+  .hw-clear:focus-visible {
+    opacity: 1;
+  }
+}
+
+.hw-pad {
+  position: relative;
+  width: 100%;
+  background: color-mix(in srgb, var(--bg) 45%, var(--panel));
+  border-top: 1px solid var(--line);
+}
+.hw-guides {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.hw-guides line {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1px;
+}
+.hw-guide-base {
+  stroke: color-mix(in srgb, var(--ink) 30%, transparent);
+}
+.hw-guide-x {
+  stroke: color-mix(in srgb, var(--ink) 20%, transparent);
+  stroke-dasharray: 4 4;
+}
+.hw-guide-faint {
+  stroke: color-mix(in srgb, var(--ink) 9%, transparent);
+}
+
+/* ── save bar ─────────────────────────────────────────────────────── */
+
+.hw-savebar {
+  position: sticky;
+  bottom: 16px;
+  z-index: 15;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 10px 10px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.16), 0 14px 34px -14px rgb(0 0 0 / 0.55);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  backdrop-filter: blur(14px) saturate(1.2);
+  animation: hw-savebar-in 200ms var(--ease) both;
+}
+[data-theme="light"] .hw-savebar {
+  box-shadow: 0 1px 2px rgb(28 25 21 / 0.06), 0 14px 34px -16px rgb(28 25 21 / 0.3);
+}
+@keyframes hw-savebar-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+/* Above the assistant's round button, which sits over the panel's corner below a wide window. */
+@media (max-width: 1023.98px) {
+  .hw-savebar {
+    bottom: 84px;
+  }
+}
+.hw-savebar-text {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+.hw-savebar-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+@media (max-width: 520px) {
+  .hw-sheet {
+    padding: 0 12px 16px;
+  }
+  .hw-tray {
+    margin: 0 -12px;
+    padding: 6px;
+  }
+  .hw-grid {
+    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+    gap: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hw-cell,
+  .hw-savebar {
+    animation: none;
+    transition: none;
+  }
+}
+:root[data-reduce-motion="true"] .hw-cell,
+:root[data-reduce-motion="true"] .hw-savebar {
+  animation: none;
+  transition: none;
+}
