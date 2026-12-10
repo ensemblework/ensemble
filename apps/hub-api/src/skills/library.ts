@@ -10,7 +10,7 @@ import { z } from "zod";
 import { SKILL_BODY_MAX, SkillSource, SkillUpstream, skillKind, type SkillSource as SkillSourceValue } from "@ensemble/shared-types";
 import { parseSkillMd } from "@ensemble/skill-library/skill-md";
 import { spdxId } from "@ensemble/skill-library/license";
-import { catalogSkill } from "@ensemble/skill-library/catalog";
+import { catalogSkill, reviewedCommit } from "@ensemble/skill-library/catalog";
 import { skillFileOf } from "@ensemble/skill-library/upstream";
 import { appendLedger } from "../lib/ledger.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
@@ -375,12 +375,19 @@ export async function replaceLibrarySkill(prisma: Db, who: LibraryActor, id: str
   return skill;
 }
 
-/** Keeps the newest commit seen at a library skill's source (`SkillUpstream`); the Skills page shows "Update available" from it. */
+/**
+ * Keeps the newest commit seen at a library skill's source (`SkillUpstream`); the Skills page shows "Update
+ * available" from it. For a skill added from the catalog only the commit Ensemble reviewed is kept
+ * (`reviewedCommit`): a check that saw where its ref moved since changes nothing.
+ */
 export async function recordUpstream(prisma: Db, who: Pick<LibraryActor, "spaceId">, id: string, input: unknown): Promise<SkillSummary> {
   const upstream = SkillUpstream.parse(input);
-  const current = await prisma.skill.findFirst({ where: { id, userId: who.spaceId, deletedAt: null }, select: { provenance: true } });
+  const current = await prisma.skill.findFirst({ where: { id, userId: who.spaceId, deletedAt: null }, select: SUMMARY_SELECT });
   if (!current) throw new LibraryError("Skill not found.", 404);
   if (current.provenance !== "library") throw new LibraryError("Only a skill added from a source has an upstream.", 400);
+  const source = SkillSource.safeParse(current.source);
+  const reviewed = source.success ? reviewedCommit(source.data) : undefined;
+  if (reviewed !== undefined && upstream.commit !== reviewed) return skillSummary(current);
   const skill = await prisma.skill.update({ where: { id }, data: { upstream: upstream as Prisma.InputJsonValue }, select: SUMMARY_SELECT });
   notifySkillsChanged(who.spaceId);
   return skillSummary(skill);

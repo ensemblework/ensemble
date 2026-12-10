@@ -154,6 +154,19 @@ test("update from the source: a new version with its source, a stale screen is r
   assert.match(notSkill.json().error, /not a skill/);
 });
 
+test("upstream: a skill added from the catalog keeps only the commit Ensemble reviewed, never where main moved since", async () => {
+  const user = await h.asUser();
+  // COMMIT is the catalog's reviewed commit for writing-plans; NEWER is where main moved since.
+  const [pinned] = (await add(user, [{ body: skillMd("writing-plans"), source: github("skills/writing-plans", { catalogId: "writing-plans" }) }])).added;
+  const head = await user.inject({ method: "PATCH", url: `/api/skills/${pinned!.id}/upstream`, payload: { upstream: { commit: NEWER, treeSha: BLOB, checkedAt: "2026-12-02T10:00:00.000Z" } } });
+  assert.equal(head.statusCode, 200, head.body);
+  assert.equal(head.json().skill.upstream, null, "unreviewed text is never offered as an update");
+  const older = "b".repeat(40);
+  const [behind] = (await add(user, [{ body: skillMd("test-driven-development"), source: github("skills/test-driven-development", { catalogId: "test-driven-development", commit: older }) }])).added;
+  const reviewed = await user.inject({ method: "PATCH", url: `/api/skills/${behind!.id}/upstream`, payload: { upstream: { commit: COMMIT, treeSha: BLOB, checkedAt: "2026-12-02T10:00:00.000Z" } } });
+  assert.equal(reviewed.json().skill.upstream?.commit, COMMIT, "the catalog's newer reviewed commit is an update");
+});
+
 test("upstream: library skills only, a valid commit and time", async () => {
   const user = await h.asUser();
   const [added] = (await add(user, [{ body: skillMd("tdd"), source: github("skills/tdd") }])).added;

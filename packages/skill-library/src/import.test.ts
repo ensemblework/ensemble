@@ -151,7 +151,7 @@ test("refusals say why, in one line", async () => {
   assert.equal(offline.kind, "network");
 });
 
-test("a catalog skill is read at its pinned commit and follows its ref for updates", async () => {
+test("a catalog skill is read at its pinned commit", async () => {
   const repo = fixture("obra/superpowers");
   const entry = { ...CATALOG.skills.find((skill) => skill.id === "systematic-debugging")!, source: { repo: "obra/superpowers", path: "skills/systematic-debugging", ref: "main", commit: repo.commit } };
   const gh = fakeGithub([repo]);
@@ -218,6 +218,48 @@ test("updates: one commit lookup per repository, the tree only when it moved; ch
   assert.ok(gone.some((row) => "missing" in row && row.missing), "a skill no longer there is changed and missing");
   const limited = await checkUpstream(sources, options(fakeGithub([after], { rateLimited: true })));
   assert.ok(limited.every((row) => "error" in row && row.error === "rate_limited"));
+});
+
+test("a skill added from the catalog updates only to the commit Ensemble reviewed; a skill added by link follows its ref", async () => {
+  const entry = CATALOG.skills.find((skill) => skill.id === "systematic-debugging")!;
+  const folder = entry.source.path;
+  const body = (text: string) => `---\nname: systematic-debugging\ndescription: Find the root cause first.\n---\n\n${text}\n`;
+  const older = repoOf("obra/superpowers", { [`${folder}/SKILL.md`]: body("Old.") }, { commit: "1".repeat(40) });
+  const reviewed = repoOf("obra/superpowers", { [`${folder}/SKILL.md`]: body("Reviewed.") }, { commit: entry.source.commit! });
+  // main moved past the reviewed commit to text nobody reviewed.
+  const head = repoOf("obra/superpowers", { [`${folder}/SKILL.md`]: body("Unreviewed.") }, { commit: "2".repeat(40) });
+  const github = () => fakeGithub([head], { refs: { "obra/superpowers#older": older, "obra/superpowers#reviewed": reviewed } });
+  const [atPin] = (await readSkillSource(catalogInput(entry), options(github(), { catalogId: entry.id }))).candidates;
+  const [behind] = (await readSkillSource({ ...catalogInput(entry), commit: older.commit }, options(github(), { catalogId: entry.id }))).candidates;
+  assert.ok(atPin!.source.kind === "github" && behind!.source.kind === "github");
+  assert.deepEqual([atPin!.source.commit, behind!.source.commit], [reviewed.commit, older.commit]);
+
+  // At the reviewed commit: nothing to offer, and no request to GitHub at all.
+  const quiet = github();
+  const [same] = await checkUpstream([{ id: "pinned", source: atPin!.source }], options(quiet));
+  assert.ok(same && "changed" in same && !same.changed && same.commit === reviewed.commit);
+  assert.equal(apiCalls(quiet), 0);
+
+  // Behind it: the reviewed text, never main's.
+  const [newer] = await checkUpstream([{ id: "behind", source: behind!.source }], options(github()));
+  assert.ok(newer && "changed" in newer && newer.changed && newer.record && newer.upstream.commit === reviewed.commit);
+  assert.equal(updateAvailable(behind!.source, newer.upstream), true);
+  const latest = await readLatest(behind!.source, options(github()));
+  assert.match(latest.body, /Reviewed\./);
+  assert.equal(latest.source.kind === "github" && latest.source.commit, reviewed.commit);
+
+  // Added by link, the same folder follows main.
+  const { catalogId: _catalogId, ...linked } = atPin!.source;
+  const [moved] = await checkUpstream([{ id: "link", source: linked }], options(github()));
+  assert.ok(moved && "changed" in moved && moved.changed && moved.upstream.commit === head.commit);
+  assert.match((await readLatest(linked, options(github()))).body, /Unreviewed\./);
+
+  // A catalog skill that saw main's head before: that is no update, and the next check puts back its own commit.
+  assert.equal(updateAvailable(atPin!.source, moved.upstream), false);
+  const cleared = github();
+  const [back] = await checkUpstream([{ id: "pinned", source: atPin!.source, upstream: moved.upstream }], options(cleared));
+  assert.ok(back && "record" in back && back.record && !back.changed && back.upstream.commit === reviewed.commit);
+  assert.equal(apiCalls(cleared), 0);
 });
 
 test("a root skill's update compares its own files, not the whole repository", async () => {
