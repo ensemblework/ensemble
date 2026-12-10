@@ -38,9 +38,9 @@ export type DrawingView = {
 export type ViewOptions = { account: string; handwriting: "read" | "cached" | "none"; picture: boolean; page?: number };
 
 /** One live element with whose it is: `author` its first writer (`created_by`), `editor` its last (`updated_by`). */
-type ElementRow = { element: StoredElement; author: string | null; editor: string | null };
+export type ElementRow = { element: StoredElement; author: string | null; editor: string | null };
 
-async function pageElements(db: PrismaClient, pageId: string): Promise<ElementRow[]> {
+export async function pageElements(db: PrismaClient, pageId: string): Promise<ElementRow[]> {
   const read = await readPage(db, pageId);
   const ids = read.elements.map((element) => element.id);
   const rows = ids.length ? await db.drawingElement.findMany({ where: { pageId, elementId: { in: ids } }, select: { elementId: true, createdBy: true, updatedBy: true } }) : [];
@@ -51,14 +51,14 @@ async function pageElements(db: PrismaClient, pageId: string): Promise<ElementRo
   });
 }
 
-type Consent = { group: (group: StrokeGroup) => boolean; stroke: (id: string) => boolean };
+export type Consent = { group: (group: StrokeGroup) => boolean; stroke: (id: string) => boolean };
 
 /**
  * Which ink may be read: a stroke's writer lets Ensemble's AI read their handwriting, and so does whoever last
  * edited it; a group when every stroke may. Copying a page or nudging a stroke never makes someone else's
  * handwriting readable.
  */
-async function consentOf(db: PrismaClient, rows: readonly ElementRow[]): Promise<Consent> {
+export async function consentOf(db: PrismaClient, rows: readonly ElementRow[]): Promise<Consent> {
   const allowed = await handwritingAllowed(db, rows.flatMap((row) => [row.author, row.editor]));
   const byId = new Map(rows.map((row) => [row.element.id, row]));
   const stroke = (id: string) => {

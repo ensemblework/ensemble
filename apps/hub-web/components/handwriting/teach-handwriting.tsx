@@ -15,7 +15,7 @@ import { confirmHandwritingOff, handwritingOffNote } from "./consent";
 import { useToast } from "@/components/toast";
 import { SectionCard, SettingRow, SkeletonRows, Toggle, cx } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
-import { DRAWING_STYLE_QUERY, type DrawingStyleView, drawingStyleApi } from "@/lib/api-draw-style";
+import { DRAWING_STYLE_QUERY, type DrawingStyleView, type LearningView, drawingStyleApi } from "@/lib/api-draw-style";
 import {
   GUIDE,
   PREVIEW_TEXT,
@@ -38,7 +38,8 @@ import "./handwriting.css";
  * `renderInkSpec`, the same renderer an agent's ink spec goes through.
  */
 export function HandwritingTab() {
-  const query = useQuery({ queryKey: DRAWING_STYLE_QUERY, queryFn: drawingStyleApi.get });
+  // While a learning pass runs, its outcome is fetched every few seconds.
+  const query = useQuery({ queryKey: DRAWING_STYLE_QUERY, queryFn: drawingStyleApi.get, refetchInterval: (current) => (current.state.data?.learning?.running ? 1_500 : false) });
   // A new generation remounts the boxes from what is saved: after Discard, a delete, or a save made elsewhere.
   const [generation, setGeneration] = useState(0);
   const reload = useCallback(async () => {
@@ -71,13 +72,36 @@ function startingMode(): InkMode {
 const CONSENT_TITLE = "Let Ensemble's AI read and learn my handwriting";
 const CONSENT_NOTE = "Needed to save your handwriting. Turning this off deletes the handwriting you taught and what was learned.";
 
+/** What learning from notes does, and what it last did (`at` in the person's own date format). */
+function learningNote(learning: LearningView | undefined, allowed: boolean): string {
+  const how =
+    "Each week, once you have written enough in your notes, Ensemble learns your pen, size and slant from them, and common words you write. Pictures of your handwriting from notes in your own spaces go to your skill learning model. It never replaces a letter or word you taught.";
+  if (!allowed) return how;
+  if (learning?.running) return `Learning from your notes now. ${how}`;
+  if (learning?.after) {
+    const after = new Date(learning.after);
+    const when = after.getTime() <= Date.now() ? "on the next daily pass" : after.toDateString() === new Date().toDateString() ? "later today" : "tomorrow";
+    return `Learning from your notes ${when}. ${how}`;
+  }
+  const day = (at: string) => new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const attempt = learning?.attempt;
+  if (attempt?.status === "retry") return `On ${day(attempt.at)} your handwriting could not be read (${attempt.why ?? "no model answered"}); Ensemble tries again on the next daily pass. ${how}`;
+  const last = learning?.last;
+  if (attempt?.status === "nothing" && (!last || attempt.at > last.at)) return `Nothing new to learn from on ${day(attempt.at)}. ${how}`;
+  if (!last) return how;
+  const what = [...last.habits, ...(last.words.length ? [`${last.words.length === 1 ? "the word" : `${last.words.length} words:`} ${last.words.map((word) => `“${word}”`).join(", ")}`] : [])];
+  return `Last learned ${day(last.at)}: ${what.join(", ")}. ${how}`;
+}
+
 type Boxes = ReadonlyMap<string, InkElement[]>;
 
-function boxesFrom(profile: StyleProfile | null): Map<string, InkElement[]> {
+/** The boxes the person taught, drawn from the profile. Words learned from notes are not drawn as if taught. */
+function boxesFrom(profile: StyleProfile | null, learned: ReadonlySet<string>): Map<string, InkElement[]> {
   const boxes = new Map<string, InkElement[]>();
   if (!profile) return boxes;
   for (const section of TEACH_SECTIONS) {
     for (const key of section.keys) {
+      if (learned.has(key)) continue;
       const glyph = ownGlyph(profile.glyphs, key);
       if (glyph) boxes.set(key, boxFromGlyph(glyph, section.box, profile.pen));
     }
@@ -103,7 +127,9 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
   const [mode, setMode] = useState<InkMode>(startingMode);
-  const [boxes, setBoxes] = useState<Boxes>(() => boxesFrom(view.profile));
+  // Keys learning from notes filled and the person has not taught: kept on save while their box stays empty.
+  const learned = useMemo(() => new Set(view.learning?.learned ?? []), [view.learning?.learned]);
+  const [boxes, setBoxes] = useState<Boxes>(() => boxesFrom(view.profile, learned));
   const [dirty, setDirty] = useState(false);
   const [version, setVersion] = useState(view.version);
   const [conflict, setConflict] = useState<string | null>(null);
@@ -136,9 +162,9 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
   }, []);
 
   const save = useMutation({
-    mutationFn: () => drawingStyleApi.save(profileFromBoxes(view.profile, boxes, glyphs), version),
+    mutationFn: () => drawingStyleApi.save(profileFromBoxes(view.profile, boxes, glyphs, learned), version),
     onSuccess: (next) => {
-      client.setQueryData(DRAWING_STYLE_QUERY, next);
+      client.setQueryData(DRAWING_STYLE_QUERY, { ...next, learning: next.learning ?? view.learning });
       setVersion(next.version);
       setDirty(false);
       setConflict(null);
@@ -159,6 +185,39 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
     },
     onError: (error) => toast(`Handwriting not deleted. ${error.message}`, { tone: "error" }),
   });
+
+  // Learn now: what the person wrote in their notes since the last pass, in the background. It saves the profile,
+  // so it waits for unsaved boxes to be saved or discarded; when it is done the page shows what it came to.
+  const running = view.learning?.running === true;
+  // When this page asked: an outcome from before then is not its own (a daily pass ran instead, or the pass failed).
+  const asked = useRef<string | null>(null);
+  const learn = useMutation({
+    mutationFn: drawingStyleApi.learn,
+    onSuccess: ({ startedAt, ...next }) => {
+      asked.current = startedAt;
+      client.setQueryData(DRAWING_STYLE_QUERY, next);
+    },
+    onError: (error) => toast(`Not learned. ${error.message}`, { tone: "error" }),
+  });
+  const wasRunning = useRef(running);
+  const dirtyNow = useRef(dirty);
+  dirtyNow.current = dirty;
+  useEffect(() => {
+    // Only a pass this page asked for is reported; a daily pass ending while the page is open just updates the row.
+    if (wasRunning.current && !running && asked.current) {
+      const attempt = view.learning?.attempt;
+      const since = asked.current;
+      asked.current = null;
+      if (!attempt || attempt.at < since) toast("Ensemble could not learn from your notes just now. Try again in a minute.", { tone: "error" });
+      else if (attempt?.status === "learned") {
+        toast("Learned from your notes", { tone: "ok" });
+        // Boxes being written in keep their ink; the next save is told the handwriting changed.
+        if (!dirtyNow.current) void onReload();
+      } else if (attempt?.status === "retry") toast(`Your handwriting could not be read: ${attempt.why ?? "no model answered"}`, { tone: "error" });
+      else toast("Nothing new to learn from yet. Write in your notes and try again.", { tone: "ok" });
+    }
+    wasRunning.current = running;
+  }, [running, view.learning?.attempt, toast, onReload]);
 
   const askDelete = async () => {
     const yes = await confirmAction({
@@ -182,10 +241,21 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
             </span>
           }
         >
-          <Preview base={view.profile} boxes={boxes} glyphs={glyphs} />
+          <Preview base={view.profile} boxes={boxes} glyphs={glyphs} learned={learned} />
           <div className="hw-consent">
             <SettingRow title={CONSENT_TITLE} description={CONSENT_NOTE}>
               <Toggle label={CONSENT_TITLE} checked={allowed} disabled={!me.data || consent.isPending || save.isPending} onChange={(on) => void switchConsent(on)} />
+            </SettingRow>
+            <SettingRow title="Learn from my notes" description={learningNote(view.learning, allowed)}>
+              <button
+                type="button"
+                className="btn"
+                disabled={!allowed || dirty || running || learn.isPending || save.isPending || consent.isPending}
+                title={!allowed ? "Turn on the switch above first" : dirty ? "Save or discard your changes first" : undefined}
+                onClick={() => learn.mutate()}
+              >
+                {running || learn.isPending ? "Learning…" : "Learn now"}
+              </button>
             </SettingRow>
           </div>
         </SectionCard>
@@ -249,7 +319,7 @@ const PAPER_INSET = 16;
  * and the untaught letters keep one reserved line. Anything that grew here while a person writes would move the
  * boxes under their pen between two strokes of a letter.
  */
-function Preview({ base, boxes, glyphs }: { base: StyleProfile | null; boxes: Boxes; glyphs: Record<string, Glyph> }) {
+function Preview({ base, boxes, glyphs, learned }: { base: StyleProfile | null; boxes: Boxes; glyphs: Record<string, Glyph>; learned: ReadonlySet<string> }) {
   const scheme = useHubScheme();
   const inputId = useId();
   const [text, setText] = useState(PREVIEW_TEXT);
@@ -264,7 +334,7 @@ function Preview({ base, boxes, glyphs }: { base: StyleProfile | null; boxes: Bo
     measure();
     return () => observer.disconnect();
   }, []);
-  const profile = useMemo(() => profileFromBoxes(base, boxes, glyphs), [base, boxes, glyphs]);
+  const profile = useMemo(() => profileFromBoxes(base, boxes, glyphs, learned), [base, boxes, glyphs, learned]);
   const rendered = useMemo(() => {
     const spec = previewSpec(text, glyphs);
     const column = size.width - 2 * PAPER_INSET;
