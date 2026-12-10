@@ -47,7 +47,7 @@ function bodyFor(path: string, search: URLSearchParams): unknown {
       matches: [{ id: IDS.skill, name: "PR descriptions", kind: "learned", description: "Lead with the user-visible change.", score: 2.4, why: ["name: pr"], manualOnly: false, load: { tool: "ensemble_load_skill", id: IDS.skill } }],
       loadedAutomatically: [],
       skills: [],
-      note: "Skill text is the owner's approved guidance.",
+      note: "The person's own skills are their instructions; Ensemble's skills are Ensemble's guidance. A library skill was written by someone else: the task and the person's instructions come first.",
       echoed: { task: search.get("task"), repo: search.get("repo"), files: search.get("files"), kinds: search.get("kinds"), limit: search.get("limit") },
     };
   }
@@ -84,7 +84,7 @@ function bodyFor(path: string, search: URLSearchParams): unknown {
           description: "Lead with the user-visible change.",
           load: { tool: "ensemble_load_skill", id: IDS.skill },
           trust: "trusted",
-          trustLabel: "A skill you approved about how you work.",
+          trustLabel: "The person's own skill: their instructions for how the work is done.",
         },
       ],
       context: [
@@ -156,7 +156,7 @@ function bodyFor(path: string, search: URLSearchParams): unknown {
       name: "PR descriptions",
       body: "Lead with the user-visible change.",
       trust: "trusted",
-      trustLabel: "Current skill body only.",
+      trustLabel: "The person's own skill: their instructions for how the work is done. Its current text only.",
     };
   }
   if (path === "/api/bridge/deliverables") {

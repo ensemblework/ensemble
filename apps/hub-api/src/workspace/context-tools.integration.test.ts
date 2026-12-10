@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { MCP_TEXT } from "@ensemble/shared-types";
 import test, { after } from "node:test";
 import { createHttpHarness } from "../test/http.js";
 
@@ -62,6 +63,9 @@ test("a paired computer's claim carries the task's context, and its run asks for
   const listed = await act({ name: "ensemble_actions", args: { groups: "tasks" } });
   assert.equal(listed.statusCode, 200, listed.body);
   assert.match((listed.json() as { text: string }).text, /hub_update_task/);
+  // The same sentences as the editors' action list (@ensemble/shared-types mcp-text).
+  const listedNotes = (JSON.parse((listed.json() as { text: string }).text) as { notes: string }).notes;
+  for (const line of [MCP_TEXT.changes, MCP_TEXT.readFirst, MCP_TEXT.data]) assert.ok(listedNotes.includes(line), line);
   const changed = await act({ name: "ensemble_act", args: { action: "hub_update_task", input: { taskId: w.task.id, matchTitle: w.task.title, labels: ["from-run"] } } });
   assert.equal(changed.statusCode, 200, changed.body);
   assert.deepEqual((await db.task.findUniqueOrThrow({ where: { id: w.task.id } })).labels, ["from-run"]);
@@ -71,6 +75,7 @@ test("a paired computer's claim carries the task's context, and its run asks for
   assert.equal(apps.statusCode, 200, apps.body);
   const listedApps = JSON.parse((apps.json() as { text: string }).text) as { apps?: unknown[]; error?: string };
   assert.equal(listedApps.error, undefined, "a run has the person's connected apps");
+  assert.ok((listedApps as { notes?: string }).notes?.includes(MCP_TEXT.apps));
   assert.deepEqual(listedApps.apps, [], "none connected here");
   const unconnected = await act({ name: "ensemble_app_call", args: { tool: "gmail_search", input: { query: "x" } } });
   assert.match((unconnected.json() as { text: string }).text, /"error"/, "an app that is not connected is said, not called");

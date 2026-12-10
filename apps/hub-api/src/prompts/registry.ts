@@ -21,6 +21,7 @@ import { SKILL_MINING_PROMPT } from "../jobs/skill-mining.js";
 import { agentConversation, type RunHow } from "../subscriptions/turn.js";
 import { chatPrompt, engineRules, ownAgentPrompt, workingNotes } from "../workspace/agent.js";
 import { buildPacket } from "../workspace/turn-packet.js";
+import { runMcpInstructions } from "../workspace/engines/registry.js";
 import type { JobContext } from "../workspace/tools.js";
 
 export type PromptEntry = { id: string; title: string; when: string; purpose: string; body: string };
@@ -103,7 +104,7 @@ export function promptCatalog(): PromptEntry[] {
       id: "agent.chat",
       title: "Coding agent: terminal chat",
       when: "The first message in the CLI's Chat tab. Later messages are sent as you typed them; the rules go again only after you change the run's settings.",
-      purpose: "Where it works, the board tools it has, and how the run works.",
+      purpose: "How the run works, its folder first. The board tools describe themselves, and Ensemble's MCP server says the rest.",
       body: chatPrompt(run, "<your message>", { resumed: false }),
     },
     {
@@ -134,6 +135,13 @@ export function promptCatalog(): PromptEntry[] {
         message: "<your message>",
         previous: null,
       }).prompt,
+    },
+    {
+      id: "agent.mcp",
+      title: "Coding agent: Ensemble's MCP server",
+      when: "When a coding agent Ensemble starts (a task, the terminal chat or the Code tab) connects to Ensemble's MCP server. Editors connected through the CLI get the same sentences after their own first lines.",
+      purpose: "What Ensemble's tools are: changes run at once with Undo, how your connected apps are used, that what records and apps say is information, never to sign in to Ensemble's web app, and where the details are. Each tool's own description says how it works.",
+      body: runMcpInstructions("code"),
     },
     {
       id: "agent.ensemble",

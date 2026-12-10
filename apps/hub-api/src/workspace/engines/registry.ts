@@ -5,6 +5,7 @@
  * the run's rules or the person), so a command that reads it gains nothing.
  */
 import type { ChildProcess } from "node:child_process";
+import { mcpSharedLines } from "@ensemble/shared-types";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -37,14 +38,29 @@ export class SessionBusyError extends SessionGoneError {
 }
 
 /**
+ * The run MCP server's instructions (its `initialize` answer, scripts/ensemble-ask-mcp.mjs `instructionsFor`): its
+ * own first line, then the lines every Ensemble MCP server ends with (@ensemble/shared-types mcp-text). A task run's
+ * brief has the work; a chat has the person's board, and a Code tab turn Ensemble's actions as well.
+ */
+export function runMcpInstructions(kind: "task" | "chat" | "code"): string {
+  const lead =
+    kind === "task"
+      ? "Your brief has the work and what Ensemble knows around it: ensemble_context and ensemble_search find more before you ask the person."
+      : "This server is the person's Ensemble.";
+  return [lead, ...mcpSharedLines({ changes: kind !== "chat", apps: true, skill: true, webApp: true })].join(" ");
+}
+
+/**
  * Environment for the run's ensemble MCP server: chat turns also get the person's board (`ensemble_*`
  * tools), a turn of the Code tab's agent (`context.surface` "code") Ensemble's actions as well, and a
- * turn that leads a team the run tools that hand work to its roles (roles/team-run.ts).
+ * turn that leads a team the run tools that hand work to its roles (roles/team-run.ts). Its instructions
+ * come with it (`runMcpInstructions`), as the server has no copy of Ensemble's texts.
  */
 export function mcpEnv(credential: string, chat: boolean, context?: unknown): Record<string, string> {
   return {
     ENSEMBLE_ENGINE_URL: localApiUrl(),
     ENSEMBLE_RUN: credential,
+    ENSEMBLE_INSTRUCTIONS: runMcpInstructions(!chat ? "task" : isCodeAgentTurn(context) ? "code" : "chat"),
     ...(chat ? { ENSEMBLE_CHAT: "1" } : {}),
     ...(chat && isCodeAgentTurn(context) ? { ENSEMBLE_CODE_AGENT: "1" } : {}),
     ...(chat && isTeamLeadTurn(context) ? { ENSEMBLE_TEAM: "1" } : {}),

@@ -26,7 +26,8 @@
     "./takeover": "./src/takeover.ts",
     "./desk-layout": "./src/desk-layout.ts",
     "./workspace-tiles": "./src/workspace-tiles.generated.ts",
-    "./skills": "./src/skills.ts"
+    "./skills": "./src/skills.ts",
+    "./mcp-text": "./src/mcp-text.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -47,5 +47,6 @@ export * from "./thread-title.js";
 export * from "./due-day.js";
 export * from "./cloud-runs.js";
 export * from "./skills.js";
+export * from "./mcp-text.js";
 
 export * from "./version.js";

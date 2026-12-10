@@ -1181,7 +1181,7 @@ async function briefSkills(db: Db, userId: string, work: { task: { title: string
       load: { tool: "ensemble_load_skill" as const, id },
       url: hubUrl(`/skills?skill=${id}`),
       trust: "trusted" as const,
-      trustLabel: "A skill you approved about how you work. Not third-party content.",
+      trustLabel: SKILL_TRUST.learned,
     };
   });
 }

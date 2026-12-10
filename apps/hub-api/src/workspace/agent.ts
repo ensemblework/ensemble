@@ -196,7 +196,7 @@ export function ownAgentPrompt(kind: string, ctx: JobContext, settings: Settings
   void settings;
   const limits = `Budget: at most ${[`${ctx.job.maxToolCalls} tool calls`, ...(ctx.job.maxTurns ? [`${ctx.job.maxTurns} model turns`] : []), ...(ctx.job.maxMinutes ? [`${ctx.job.maxMinutes} minutes`] : [])].join(", ").replace(/, ([^,]*)$/, " and $1")}. Plan so you finish inside it.`;
   if (kind === "research") {
-    return `You're researching one task from ${name === "the person" ? "the person's" : `${name}'s`} Ensemble board, and writing up what you find.
+    return `Research one task from ${name === "the person" ? "the person's" : `${name}'s`} Ensemble board, and write up what you find.
 
 How to work:
 - Work from real sources. Use search_papers for academic literature, web_search for everything else, and fetch_url to read a source before you rely on it.
@@ -228,7 +228,7 @@ ${limits}`;
         : mode === "review"
           ? `Review only: commands and edits inside the folder run without asking. ${outsideText} Do not ask for permission; ask only real decisions (an unclear requirement, a choice between approaches) with ask_user, giving 2–5 options and the one you recommend.`
           : `Ask: commands and edits may wait for the person's approval unless the folder is trusted. ${outsideText} When you need a decision, use ask_user with 2–5 options and the one you recommend.`;
-  return `You're working on one task from ${name === "the person" ? "the person's" : `${name}'s`} Ensemble board, with the tools below.
+  return `Do one task from ${name === "the person" ? "the person's" : `${name}'s`} Ensemble board, with the tools below.
 
 Where you work: ${ctx.root}
 - Paths are relative to this folder. Work here first; use other folders when the task needs them (the Ensemble workspace is ${ctx.workspace ?? "the folder above runs/"}).
@@ -278,7 +278,7 @@ function reportingNote(ctx: Pick<JobContext, "job">): string {
   } catch {
     // A sample run without an id (the prompt catalogue).
   }
-  return `- At the end, call report_result (outcome, summary, checks, commit) after attach_evidence for files your owner should see${copied}. No MCP tools: write it as JSON to ${RESULT_FILE}.`;
+  return `- At the end, call report_result (outcome, summary, checks, commit), after attach_evidence for files the person should see${copied}. Only if you have no MCP tools, write the same report as JSON to ${RESULT_FILE} instead.`;
 }
 
 /** How the run names the person: their first name, or "the person" for the desktop's own unnamed account. */
@@ -330,8 +330,8 @@ function baseEngineRules(ctx: JobContext): string[] {
     mode === "unattended"
       ? "Nobody is watching this run: make reasonable choices yourself and list them at the end under “Decisions I made”."
       : mode === "review"
-        ? "Commands and edits run without asking. Ask only real decisions (an unclear requirement, a choice between approaches) with ask_person from the ensemble MCP server: 2–5 options and the one you recommend."
-        : "Some commands and edits wait for the person's approval. Ask real decisions with ask_person from the ensemble MCP server: 2–5 options and the one you recommend.";
+        ? "Commands and edits run without asking."
+        : "Some commands and edits wait for the person's approval.";
   return [
     `- You're in ${ctx.root}. ${outsideRule(ctx)} Keys, sign-ins, system folders and Ensemble's own code are off limits.`,
     // A server of the person's has Ensemble's usual name: Ensemble's tools are on this one (and in rulesHash, so a change is said).
@@ -372,7 +372,8 @@ export function rulesHash(ctx: JobContext): string {
 
 /**
  * One message in the CLI's terminal chat with the person's own agent (a Code tab turn gets its turn
- * packet instead, code-turn.ts). The first says where it is and how the run works; a resumed session
+ * packet instead, code-turn.ts). The first says how the run works, its folder first (the board tools describe
+ * themselves, and the run MCP's instructions say the rest); a resumed session
  * already has that, so a later message is just the message, with the rules again only when the person
  * changed the run's settings since (`rulesChanged`).
  */
@@ -380,7 +381,6 @@ export function chatPrompt(ctx: Pick<JobContext, "job" | "root" | "sandboxed" | 
   const rules = engineRules(ctx as JobContext);
   if (turn.resumed) return turn.rulesChanged === false ? message : [`(Ensemble: how this run works now, checked on every tool call:`, ...rules, `)`, "", message].join("\n");
   return [
-    `You're chatting with the person in Ensemble's terminal chat, working in ${ctx.root}. Keep replies short and do the work they ask for here. The ensemble MCP server has their board: ensemble_list_tasks, ensemble_create_task (when they ask for a task or todo), ensemble_search (their notes, pages and tasks) and ask_person.`,
     "How this run works (Ensemble checks every tool call; a refusal is the setting, not an error to work around):",
     ...rules,
     turn.earlier ? `\nEarlier in this chat (with another agent): ${turn.earlier}` : "",
@@ -617,7 +617,7 @@ async function bringProject(ctx: JobContext, base: string, root: string, project
   if ((await folderProject(base, root)) !== project.id) return;
   try {
     const synced = await syncProjectFiles(base, root, project);
-    ctx.project = { name: project.name, changed: synced.changed };
+    ctx.project = { id: project.id, name: project.name, changed: synced.changed };
     await ctx.event("project_context", { project: project.name, projectId: project.id, hash: project.hash, changed: synced.changed });
   } catch (error) {
     await ctx.event("engine_note", { note: `The project's brief could not be written to its folder (${error instanceof Error ? error.message : String(error)}); the run goes on without it.` });

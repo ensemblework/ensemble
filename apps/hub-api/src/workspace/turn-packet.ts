@@ -453,6 +453,11 @@ export type PacketInput = {
   source: PacketSource;
   /** The owner's run profile instructions for these runs, if any. */
   profile: string | null;
+  /**
+   * The project's brief is in the run folder's AGENTS.md (workspace/agent-projects.ts `syncProjectFiles`), which the
+   * run's rules point to: the packet does not paste it again.
+   */
+  projectInFolder?: boolean;
   /** The Skills block for this turn: the path of each skill's SKILL.md on this computer (workspace/run-skills.ts). */
   skills: PacketSkills | null;
   acceptance: Criterion[];
@@ -479,7 +484,6 @@ export type TeamPacket = { roles: string[]; how: string[] };
 export type BuiltPacket = { prompt: string; record: PacketRecord };
 
 const STABLE: SectionRequest["name"][] = [
-  "code/00-agent",
   "constitution/01-authority",
   "constitution/02-task-flow",
   "constitution/03-acting",
@@ -489,7 +493,6 @@ const STABLE: SectionRequest["name"][] = [
   "constitution/10-sources",
   "constitution/12-records",
   "constitution/13-every-part",
-  "code/01-ensemble",
   "code/02-rules",
   "code/03-report",
   "code/04-done",
@@ -507,7 +510,7 @@ export function buildPacket(input: PacketInput): BuiltPacket {
   const date = todayIn(input.timezone, now);
   const profile = input.profile?.trim() ? clip(input.profile.trim(), 4000) : null;
   const project = input.source.project;
-  const projectText = project ? clip(`${project.name}\n${project.brief}`, PROJECT_CHARS) : null;
+  const projectText = project && !input.projectInFolder ? clip(`${project.name}\n${project.brief}`, PROJECT_CHARS) : null;
   const facts = uniqueKeys(input.source.items);
   const rulesHash = hash(input.rules.join("\n"));
   const listed = input.skills ?? [];
@@ -580,7 +583,8 @@ export function buildPacket(input: PacketInput): BuiltPacket {
     }
     const known = project ? previous.items[`project:${project.id}`] : undefined;
     const projectChanged = Boolean(project && known?.h !== project.hash);
-    if (projectChanged) changes.unshift({ line: known ? `- The project “${project!.name}” changed; its brief follows.` : `- New: the Ensemble project “${project!.name}”; its brief follows.`, key: null });
+    const briefAt = input.projectInFolder ? "AGENTS.md has its brief" : "its brief follows";
+    if (projectChanged) changes.unshift({ line: known ? `- The project “${project!.name}” changed; ${briefAt}.` : `- New: the Ensemble project “${project!.name}”; ${briefAt}.`, key: null });
     // Changes past the cap are not delivered: the next turn lists them again.
     for (const change of changes.slice(MAX_CHANGES)) if (change.key) undelivered.add(change.key);
     for (const change of changes.slice(0, MAX_CHANGES)) {

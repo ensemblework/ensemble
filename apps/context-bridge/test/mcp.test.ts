@@ -7,6 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { MCP_TEXT } from "@ensemble/shared-types/mcp-text";
 import { assertLoopbackHost, loadBridgeConfig, resolveAuth } from "../src/config.js";
 import { repoFromRemote } from "../src/git.js";
 import { createHubClient } from "../src/hub.js";
@@ -526,6 +527,9 @@ describe("find-skill through the bridge", () => {
       const names = (await plain.listTools()).tools.map((tool) => tool.name);
       for (const name of SKILL_TOOL_NAMES) assert.ok(!names.includes(name), name);
       assert.doesNotMatch(plain.getInstructions() ?? "", /ensemble_find_skill/);
+      // The lines every Ensemble MCP server shares; the ensemble skill only where it can be loaded.
+      for (const line of [MCP_TEXT.data, MCP_TEXT.noWebApp]) assert.ok((plain.getInstructions() ?? "").includes(line), line);
+      assert.ok(!(plain.getInstructions() ?? "").includes(MCP_TEXT.skill));
 
       const client = await connect(await buildServerForKey({ hub: hubFor(on.url) }));
       const tools = (await client.listTools()).tools;
@@ -535,6 +539,7 @@ describe("find-skill through the bridge", () => {
       assert.match(find.description ?? "", /^Call this before starting a task/);
       assert.ok(tools.some((tool) => tool.name === "ensemble_load_skill"));
       assert.match(client.getInstructions() ?? "", /Before starting a task, call ensemble_find_skill/);
+      assert.ok((client.getInstructions() ?? "").endsWith(MCP_TEXT.skill));
 
       const found = await client.callTool({ name: "ensemble_find_skill", arguments: { task: "write the PR description", files: ["src/a.ts"], kinds: ["learned"], limit: 2, space: SPACES.home } });
       assert.notEqual(found.isError, true, textOf(found));
