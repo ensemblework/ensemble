@@ -308,6 +308,9 @@ try {
   await page.keyboard.press("Control+z");
   await until(async () => !/Noted/.test(await typedText()), "the next ⌘Z takes the typing back");
   assert.equal(await strokes(page), beforeStroke);
+  // Leaving the page within a moment of a change keeps it only as this tab's draft (a page-saving matter, not
+  // ink's): wait for the undo to be saved before the pen taps below open other pages.
+  await until(async () => (await page.getByText("All changes saved", { exact: true }).count()) > 0, "the undo is saved");
 
   // ── A pen tap on a mention or a link opens it ──
   const mention = await page.locator(".ProseMirror a.mention").boundingBox();
