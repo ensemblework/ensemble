@@ -101,6 +101,7 @@ infra/                  local docker-compose; deploy/ (VM), deploy/home/ (produc
 design/                 generated brand assets (pnpm brand:build)
 docs/                   current guides
 eval/node/              Ensemble Node task suite and results (docs/42)
+market-research/         competitor and open-source research notes (not product docs; start at market-research/README.md)
 ```
 
 More: [docs/17_REPOSITORY_STRUCTURE.md](docs/17_REPOSITORY_STRUCTURE.md).
