@@ -76,8 +76,9 @@ import { acceptanceChecksFor, acceptanceInContext, type AcceptanceCheck } from "
 import { parseReport } from "../node/report.js";
 import { jobOrigin } from "../remote/origin.js";
 import { LOCAL_ACCOUNT_NAME } from "../lib/desktop-user.js";
-import { purposeOf } from "../lib/skill-purpose.js";
-import { skillInstructions } from "../lib/skill-body.js";
+import { renderSection } from "@ensemble/prompts";
+import { FIND_MORE, linkedSkillsOf, ownerSkills } from "./turn-packet.js";
+import { namedSkill, ownerSkillsHere, skillBlock, skillLines, type PointedSkill } from "./run-skills.js";
 import { requireHostAccess, requireVerifiedUser } from "../lib/hosted-access.js";
 import { resumeOf } from "./repeat.js";
 import { runCommand } from "./runner.js";
@@ -472,14 +473,21 @@ function failureOf(failure: unknown): { kind: string; retryAfterSeconds?: number
 }
 
 /**
- * The skills a task run's brief carries: only the ones picked for the task and still on (a skill
- * turned off on the Skills page is never given), never one kept for other work (the morning brief).
+ * A task run's Skills block (workspace/run-skills.ts): the skills linked on its task, from its claim for a run from the web,
+ * else this computer's database (enabled, while the space has Skills on); Ensemble's `ensemble` skill for an agent with
+ * Ensemble's tools; then the finder's best few for the task. A node's run (its sessions and plan steps), and a run from
+ * a web that sent no skills, get none.
  */
-export async function taskSkills(db: Pick<PrismaClient, "skill">, userId: string, skillIds: string[]): Promise<Array<{ id: string; name: string; body: string; scope: Prisma.JsonValue; provenance: string }>> {
-  if (!skillIds.length) return [];
-  const rows = await db.skill.findMany({ where: { userId, deletedAt: null, enabled: true, id: { in: skillIds } }, select: { id: true, name: true, body: true, scope: true, provenance: true }, take: 6 });
-  // A library skill's text is its SKILL.md as fetched: the brief gets its instructions, not its front matter.
-  return rows.filter((skill) => !purposeOf(skill.scope)).map((skill) => (skill.provenance === "library" ? { ...skill, body: skillInstructions(skill.body) } : skill));
+export async function taskSkillBlock(app: FastifyInstance, ctx: JobContext, task: { title: string; description: string | null; skillIds: string[] } | null, moduleSet: string | null | undefined): Promise<PointedSkill[]> {
+  const context = (ctx.job.context && typeof ctx.job.context === "object" ? ctx.job.context : {}) as { node?: unknown; mission?: unknown; linkedSkills?: unknown; skillSpace?: unknown };
+  if (context.node || context.mission) return [];
+  const fromWeb = jobOrigin(ctx.job.context) === "web";
+  const linked = fromWeb ? linkedSkillsOf({ space: context.skillSpace, skills: context.linkedSkills }) : null;
+  if (fromWeb && !linked) return [];
+  const own = linked ? linked.skills : task && hasModule(moduleSet, "skills") ? await ownerSkills(app.prisma, ctx.userId, task.skillIds.slice(0, 12), { refs: false, take: 6 }) : [];
+  const named = await ownerSkillsHere(own.map(namedSkill));
+  const work = [task?.title ?? ctx.taskTitle, task?.description ?? "", ctx.job.instructions].filter(Boolean).join("\n");
+  return skillBlock({ named, work, space: linked?.space ?? null, fromWeb, ensembleTools: isCodeEngine(ctx.job.provider) });
 }
 
 async function brief(app: FastifyInstance, ctx: JobContext, settings: Settings, files: AttachedFile[] = [], copies: EngineCopies | null = null, pictures?: ContentPart[]): Promise<{ text: string; skills: RunSkill[] }> {
@@ -489,7 +497,7 @@ async function brief(app: FastifyInstance, ctx: JobContext, settings: Settings, 
   });
   const doc = task?.page?.content ? PageDocument.parse(task.page.content) : null;
   const owner = await app.prisma.user.findUnique({ where: { id: ctx.userId }, select: { moduleSet: true } });
-  const skills = hasModule(owner?.moduleSet, "skills") && task?.skillIds.length ? await taskSkills(app.prisma, ctx.userId, task.skillIds) : [];
+  const skills = await taskSkillBlock(app, ctx, task, owner?.moduleSet).catch((failure: unknown) => (app.log.warn({ err: failure }, "could not list the skills for the run"), [] as PointedSkill[]));
   const previous = ctx.job.continueFromJobId
     ? await app.prisma.workspaceJob.findUnique({ where: { id: ctx.job.continueFromJobId }, include: { task: { select: { title: true } } } })
     : null;
@@ -518,12 +526,12 @@ async function brief(app: FastifyInstance, ctx: JobContext, settings: Settings, 
     previous
       ? `## This continues an earlier task\n“${previous.task.title}” worked in this same folder and ended ${previous.status}.\n${previous.summary ?? ""}`
       : "",
-    skills.length ? `## Skills picked for this task (follow them where they apply)\n${skills.map((skill) => `### ${skill.name}\n${skill.body.slice(0, 900)}`).join("\n\n")}` : "",
+    skills.length ? renderSection("code/11-skills", { skills: skillLines(skills), find: isCodeEngine(ctx.job.provider) ? FIND_MORE : "" }) : "",
     todayLine(settings.timezone),
   ];
   return {
     text: parts.filter(Boolean).join("\n\n"),
-    skills: skills.map((skill) => ({ id: skill.id, name: skill.name, source: skill.provenance === "library" ? "library" : "owner", sha256: instructionHash(skill.body.slice(0, 900)) })),
+    skills: skills.map((skill) => skill.run),
   };
 }
 

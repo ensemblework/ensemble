@@ -12,7 +12,7 @@
  * together on the computer that runs the turn, which holds the session's earlier packets.
  */
 import { createHash } from "node:crypto";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { assemble, type AssembledSection, type DroppedSection, type SectionRequest } from "@ensemble/prompts";
 import { SkillSource } from "@ensemble/shared-types";
@@ -20,6 +20,7 @@ import { workContext } from "../context/graph/packet.js";
 import { graphKind, type ItemRef } from "../context/graph/refs.js";
 import { CODE_THREAD_PREFIX } from "../lib/node-tasks.js";
 import { loadSettings } from "../lib/settings.js";
+import { hasModule } from "@ensemble/shared-types";
 import { purposeOf } from "../lib/skill-purpose.js";
 import { projectBrief } from "./agent-projects.js";
 import { mentionsIn } from "./mentioned.js";
@@ -49,14 +50,17 @@ export type ContextItem = z.infer<typeof ContextItem>;
 /**
  * One of the owner's own skills, linked to the task or named in the thread. A library skill's body is
  * its SKILL.md as fetched (front matter included) and it names its source: the commit and folder its
- * other files (references, scripts) can be fetched from by the computer.
+ * other files (references, scripts) can be fetched from by the computer. For a computer that finds skills
+ * in its copy of the owner's skills (`capabilities.skillRefs`), a reference: the hash of its text, no body.
  */
 export const OwnerSkill = z.object({
   id: z.string().max(100),
   slug: z.string().max(200),
   name: z.string().max(200),
   description: z.string().max(2000),
-  body: z.string().max(40_000),
+  body: z.string().max(40_000).optional(),
+  /** SHA-256 of the whole text, as the skills manifest gives it (`skills/manifest.ts`). */
+  sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   kind: z.enum(["learned", "library"]).optional(),
   license: z.string().max(200).nullable().optional(),
   source: z.object({ repo: z.string().max(200), commit: z.string().max(64), path: z.string().max(1024) }).optional(),
@@ -83,6 +87,16 @@ export type PacketSource = z.infer<typeof PacketSource>;
 /** A claim's or a job context's packet source, when it is one this computer understands. */
 export function parsePacketSource(value: unknown): PacketSource | null {
   const parsed = PacketSource.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+/** A task run's skills linked on its task, as its claim gives them (`JobSpec.skills`), and the space they are for. */
+export const LinkedSkills = z.object({ space: z.string().max(100), skills: z.array(OwnerSkill).max(12) });
+export type LinkedSkills = z.infer<typeof LinkedSkills>;
+
+/** A claim's linked skills, when they are ones this computer understands. */
+export function linkedSkillsOf(value: unknown): LinkedSkills | null {
+  const parsed = LinkedSkills.safeParse(value);
   return parsed.success ? parsed.data : null;
 }
 
@@ -313,13 +327,41 @@ function librarySource(skill: { provenance: string; source: Prisma.JsonValue | n
   return { kind: "library", license: skill.license, ...(source ? { source } : {}), ...(github?.manualOnly ? { manualOnly: true } : {}) };
 }
 
+type SkillRow = { id: string; slug: string; name: string; description: string; scope: Prisma.JsonValue | null; provenance: string; source: Prisma.JsonValue | null; license: string | null };
+
+/**
+ * The enabled skills of a space with these ids, in their order, never one kept for one feature (`scope.purpose`): with
+ * their text, or (`refs`) with only its hash, worked out by Postgres so no text leaves the database for it.
+ */
+export async function ownerSkills(db: Db, userId: string, ids: readonly string[], options: { refs: boolean; take: number }): Promise<OwnerSkill[]> {
+  if (!ids.length) return [];
+  const rows: Array<SkillRow & { body?: string; sha256?: string }> = options.refs
+    ? await db.$queryRaw<Array<SkillRow & { sha256: string }>>(Prisma.sql`
+        SELECT id, slug, name, description, scope, provenance::text AS provenance, source, license, encode(sha256(convert_to(body, 'UTF8')), 'hex') AS sha256
+        FROM skills WHERE user_id = ${userId} AND id IN (${Prisma.join([...ids])}) AND deleted_at IS NULL AND enabled = true`)
+    : await db.skill.findMany({ where: { userId, id: { in: [...ids] }, deletedAt: null, enabled: true }, select: { id: true, slug: true, name: true, description: true, body: true, scope: true, provenance: true, source: true, license: true } });
+  return rows
+    .filter((skill) => !purposeOf(skill.scope))
+    .sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))
+    .slice(0, options.take)
+    .map((skill): OwnerSkill => ({
+      id: skill.id,
+      slug: skill.slug,
+      name: skill.name,
+      description: clip(skill.description, 2000),
+      ...(skill.body !== undefined ? { body: skillBody({ ...skill, body: skill.body }) } : { sha256: skill.sha256! }),
+      ...librarySource(skill),
+    }));
+}
+
 /**
  * The records a Code tab turn's packet is about, where the account's records are: the records the
  * thread's messages name (newest first) and the job's task when it is a task on a board, the
  * Ensemble project (named in the thread, else the tasks'), the owner's skills linked to those tasks
- * or named in the thread, the tasks' acceptance criteria, and the owner's time zone.
+ * or named in the thread (while the space has Skills on; `refs`: by reference, for a computer that finds
+ * them in its copy), the tasks' acceptance criteria, and the owner's time zone.
  */
-export async function packetSource(db: Db, userId: string, job: { taskId: string; instructions: string; context?: unknown }): Promise<PacketSource> {
+export async function packetSource(db: Db, userId: string, job: { taskId: string; instructions: string; context?: unknown }, options: { refs?: boolean } = {}): Promise<PacketSource> {
   const task = await db.task.findFirst({ where: { id: job.taskId, userId }, select: { id: true, projectId: true, skillIds: true, sourceRef: true } });
   const board = Boolean(task && !task.sourceRef.startsWith(CODE_THREAD_PREFIX));
   const earlier = await db.workspaceJob.findMany({ where: { userId, taskId: job.taskId }, orderBy: { createdAt: "desc" }, take: 50, select: { instructions: true } });
@@ -348,22 +390,15 @@ export async function packetSource(db: Db, userId: string, job: { taskId: string
   const tasks = taskIds.map((id) => worked.find((row) => row.id === id)).filter((row): row is (typeof worked)[number] => Boolean(row));
   const projectId = [...named.values()].find((row) => row.kind === "project")?.id ?? task?.projectId ?? tasks.find((row) => row.projectId)?.projectId ?? null;
   const project = projectId ? await projectBrief(db as PrismaClient, userId, projectId).catch(() => null) : null;
-  const skillIds = [...new Set([...(task?.skillIds ?? []), ...tasks.flatMap((row) => row.skillIds), ...[...named.values()].filter((row) => row.kind === "skill").map((row) => row.id)])];
-  const skills = skillIds.length
-    ? (await db.skill.findMany({ where: { userId, id: { in: skillIds }, deletedAt: null, enabled: true }, select: { id: true, slug: true, name: true, description: true, body: true, scope: true, provenance: true, source: true, license: true }, take: 12 }))
-        .filter((skill) => !purposeOf(skill.scope))
-        .slice(0, 6)
-        .map((skill): OwnerSkill => ({ id: skill.id, slug: skill.slug, name: skill.name, description: clip(skill.description, 2000), body: skillBody(skill), ...librarySource(skill) }))
-    : [];
+  // Skills off in the space: none, linked or a role's.
+  const skillsOn = hasModule(owner?.moduleSet, "skills");
+  const byReference = options.refs === true;
+  const skillIds = skillsOn ? [...new Set([...(task?.skillIds ?? []), ...tasks.flatMap((row) => row.skillIds), ...[...named.values()].filter((row) => row.kind === "skill").map((row) => row.id)])].slice(0, 12) : [];
+  const skills = await ownerSkills(db, userId, skillIds, { refs: byReference, take: 6 });
   const timezone = (await loadSettings(db, userId).catch(() => null))?.timezone ?? null;
   // The skills of the role this turn works as: the lead's own role in a team, or the role of a child thread.
-  const roleSkillIds = [...new Set((childRoleOf(job.context)?.skills ?? teamSnapshotOf(job.context)?.lead?.skills ?? []).map((skill) => skill.id))];
-  const roleSkills = roleSkillIds.length
-    ? (await db.skill.findMany({ where: { userId, id: { in: roleSkillIds }, deletedAt: null, enabled: true }, select: { id: true, slug: true, name: true, description: true, body: true, provenance: true, source: true, license: true } }))
-        .sort((a, b) => roleSkillIds.indexOf(a.id) - roleSkillIds.indexOf(b.id))
-        .slice(0, 24)
-        .map((skill): OwnerSkill => ({ id: skill.id, slug: skill.slug, name: skill.name, description: clip(skill.description, 2000), body: skillBody(skill), ...librarySource(skill) }))
-    : [];
+  const roleSkillIds = skillsOn ? [...new Set((childRoleOf(job.context)?.skills ?? teamSnapshotOf(job.context)?.lead?.skills ?? []).map((skill) => skill.id))] : [];
+  const roleSkills = await ownerSkills(db, userId, roleSkillIds, { refs: byReference, take: 24 });
   // What done means, as those tasks say it, each criterion with an id of its own.
   const acceptance: Criterion[] = [];
   for (const row of tasks.flatMap((one) => acceptanceOf(one.description))) {

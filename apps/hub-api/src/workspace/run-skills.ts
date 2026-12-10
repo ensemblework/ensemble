@@ -73,6 +73,18 @@ export const recordLabel = (skill: Pick<PointedSkill, "slug" | "run">): string =
  */
 export type NamedSkill = { id: string; slug?: string; name: string; description: string; kind?: "learned" | "library"; sha256?: string; body?: string; manualOnly?: boolean };
 
+/** A skill a packet or claim gives (turn-packet.ts `OwnerSkill`) as the computer finds it: by its id, and its text or its hash. */
+export const namedSkill = (skill: { id: string; slug: string; name: string; description: string; kind?: "learned" | "library"; body?: string; sha256?: string; manualOnly?: boolean }): NamedSkill => ({
+  id: skill.id,
+  slug: skill.slug,
+  name: skill.name,
+  description: skill.description,
+  ...(skill.kind ? { kind: skill.kind } : {}),
+  ...(skill.body !== undefined ? { body: skill.body } : {}),
+  ...(skill.sha256 ? { sha256: skill.sha256 } : {}),
+  ...(skill.manualOnly ? { manualOnly: true } : {}),
+});
+
 const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
