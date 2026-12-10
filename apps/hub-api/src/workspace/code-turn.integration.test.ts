@@ -16,7 +16,7 @@ import { createHttpHarness } from "../test/http.js";
 
 const h = await createHttpHarness();
 const db = h.prisma;
-const { keepCodeTurn, keepCodeTurnContext, prepareCodeTurn, codeTurnResultOf, keepCodeTurnResult, settleCodeTurnSkills } = await import("./code-turn.js");
+const { keepCodeTurn, keepCodeTurnContext, prepareCodeTurn, codeTurnResultFrom, codeTurnResultOf, keepCodeTurnResult, settleCodeTurnSkills } = await import("./code-turn.js");
 const { completionOf, markAccepted, parseCompletion, saveCompletion, verifyRun } = await import("./completion.js");
 const { steerPrompt } = await import("./engine-watch.js");
 const { HANDOFF_CHARS, renderHandoff, parseHandoff } = await import("./handoff-record.js");
@@ -307,6 +307,29 @@ test("an accept or discard while Ensemble runs the checks again stays on the run
   await keepCodeTurnResult(db, accepted, accepted.runId!, { completion: completionOf({ outcome: "success", files: [{ added: 1, removed: 0 }], report: null, runs: [], pr: { state: "none", url: null, source: null } }) });
   const web = parseCompletion((await db.run.findUniqueOrThrow({ where: { id: accepted.runId! } })).completion);
   assert.deepEqual([web?.accepted.state, web?.files.count], ["accepted", 1]);
+});
+
+test("a turn that gave its agent more than 12 owner and library skills still sends its whole result; a list past its cap is cut, never the result", async () => {
+  const { turn } = await setup("many-skills");
+  const job = await turn({ instructions: "Use every skill the role has." });
+  // A team role may carry 24 skills and a run keeps up to 40 (run-context.ts).
+  const ids = Array.from({ length: 24 }, () => randomUUID());
+  const signatures = ids.map((id, index) => ({ id, name: `owner-skill-${index}`, source: index % 2 ? "library" : "owner", sha256: "a".repeat(64) }));
+  const completion = completionOf({ outcome: "success", files: [{ added: 2, removed: 1 }], report: null, runs: [], pr: { state: "none", url: null, source: null } });
+  await db.run.update({ where: { id: job.runId! }, data: { skillIds: ids, skillSignatures: signatures, completion: completion as never } });
+  const sent = await codeTurnResultOf(db, job, (text) => text);
+  assert.ok(sent?.completion, "the turn's checks reach the web");
+  assert.deepEqual(sent.skillIds, ids);
+  assert.equal(sent.skills?.length, 24);
+
+  // What the web reads from a computer: each field on its own.
+  const many = Array.from({ length: 60 }, () => randomUUID());
+  const read = codeTurnResultFrom({ completion, skillIds: many, worktrees: [{ name: "builder" }] });
+  assert.ok(read?.completion, "a field that does not fit leaves the rest");
+  assert.deepEqual(read.skillIds, many.slice(0, 40), "cut to the run's cap");
+  assert.equal(read.worktrees, undefined);
+  assert.equal(codeTurnResultFrom({ worktrees: "none" }), null);
+  assert.equal(codeTurnResultFrom([completion]), null);
 });
 
 test("a turn from the web keeps what the web read for its @mentions on the computer, and its steer carries the same", async () => {
