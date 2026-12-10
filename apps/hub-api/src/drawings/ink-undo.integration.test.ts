@@ -225,11 +225,80 @@ test("an agent change is all or nothing, and records what was written", async ()
   assert.equal(await h.prisma.undoEntry.count({ where: { userId: none.space } }), 0);
 });
 
-test("an entry's rows are locked in one order: a page's record before its drawing page, either way", () => {
+/** The text of a raw statement, however Prisma hands it to an extension. */
+function statementText(args: unknown): string {
+  const first = Array.isArray(args) ? args[0] : args;
+  if (Array.isArray(first)) return first.join("?");
+  if (first && typeof (first as { sql?: unknown }).sql === "string") return (first as { sql: string }).sql;
+  if (first && Array.isArray((first as { strings?: unknown }).strings)) return (first as { strings: string[] }).strings.join("?");
+  return String(first);
+}
+
+test("undo and redo lock a page body's record before its drawing page, for task pages and projects", async () => {
+  for (const model of ["taskPage", "project"] as const) {
+    const user = await h.asUser();
+    await h.prisma.user.update({ where: { id: user.id }, data: { onboardingCompletedAt: new Date(), emailVerifiedAt: new Date(), moduleSet: MODULES } });
+    const before = { type: "doc", content: [p("Grow revenue", "b1"), p("Next steps", "b2")] } as unknown as PageDocument;
+    const record =
+      model === "taskPage"
+        ? await h.prisma.taskPage.create({ data: { userId: user.id, title: "Plan", content: before as object } })
+        : await h.prisma.project.create({ data: { userId: user.id, name: "Plan", content: before as object } });
+    const target = (await findTarget(h.prisma, user.id, model === "taskPage" ? "page" : "project", record.id, MODULES))!;
+    const made = await documentForTarget(h.prisma, { space: user.id, account: user.id, target });
+    const ctx: Ctx = { space: user.id, taskPage: record.id, target, pageId: made.pages[0]!.id, documentId: made.document.id };
+    const done = await h.prisma.$transaction(async (tx) =>
+      withUndoGroup(tx, { userId: ctx.space, subject: `${model}:${record.id}` }, async () => {
+        const content = insertWritingSpaces(before, [{ after: "b1", id: "s1", space: 0.2 }])!;
+        if (model === "taskPage") await tx.taskPage.update({ where: { id: record.id }, data: { content: content as object } });
+        else await tx.project.update({ where: { id: record.id }, data: { content: content as object } });
+        await recordUndoInTransaction(tx, {
+          userId: ctx.space,
+          label: LABEL,
+          kind: "update",
+          subject: `${model}:${record.id}`,
+          forward: { op: "update", model, id: record.id, before: { content: before }, after: { content } },
+          inverse: { op: "update", model, id: record.id, before: { content }, after: { content: before } },
+        });
+        const written = await writeElementsTx(tx, { space: ctx.space, account: ctx.space, pageId: ctx.pageId, documentId: ctx.documentId, targetKind: target.kind, elements: [stroke("l1", 10)] });
+        await recordInkUndo(tx, { userId: ctx.space, label: LABEL, subject: `${model}:${record.id}`, pageId: ctx.pageId, change: CHANGE, written: written.result });
+        return written.after;
+      }),
+    );
+    await done.result(h.prisma);
+
+    // The statements an undo and a redo run, in order, through a client that records them.
+    const statements: string[] = [];
+    const spied = h.prisma.$extends({
+      query: {
+        $queryRaw({ args, query }) {
+          statements.push(statementText(args));
+          return query(args);
+        },
+        $allModels: {
+          update({ model: name, args, query }) {
+            statements.push(`update ${name}`);
+            return query(args);
+          },
+        },
+      },
+    }) as unknown as typeof h.prisma;
+    const table = model === "taskPage" ? "task_pages" : "projects";
+    for (const run of [undoLast, redoLast]) {
+      statements.length = 0;
+      await run(spied, ctx.space);
+      const record = statements.findIndex((text) => text.includes(table) && /FOR UPDATE/.test(text));
+      const drawing = statements.findIndex((text) => text.includes("drawing_pages") && /FOR UPDATE/.test(text));
+      assert.ok(record >= 0 && drawing >= 0, `${model} ${run.name}: both locked (${statements.length} statements)`);
+      assert.ok(record < drawing, `${model} ${run.name}: ${table} before drawing_pages`);
+    }
+  }
+});
+
+test("an entry's ink patches are checked after its other patches, by page id, either way", () => {
   const page = { model: "taskPage" as const, id: "page-1", kind: "update" as const, fields: {}, version: null };
   const inkB = { model: "drawingInk" as const, id: "dp-b|chg", kind: "create" as const, fields: { elements: { before: null, after: ["x"] } }, version: null };
   const inkA = { ...inkB, id: "dp-a|chg" };
   const forward = [page, inkB, inkA];
   assert.deepEqual(lockOrder(forward).map((patch) => patch.id), ["page-1", "dp-a|chg", "dp-b|chg"]);
-  assert.deepEqual(lockOrder([...forward].reverse()).map((patch) => patch.id), ["page-1", "dp-a|chg", "dp-b|chg"], "undo's reversed order locks the same way");
+  assert.deepEqual(lockOrder([...forward].reverse()).map((patch) => patch.id), ["page-1", "dp-a|chg", "dp-b|chg"]);
 });

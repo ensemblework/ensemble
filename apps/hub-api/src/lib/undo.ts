@@ -18,7 +18,7 @@ import { lockUserTransaction } from "./user-lock.js";
 import { actorFor, currentScope, isVisitor, nodeActingIn, type RequestScope } from "../sharing/context.js";
 import { syncFileText } from "../files/visibility.js";
 import { tidyUndoLabel } from "./undo-label.js";
-import { flipChangeInk, judgePageInk, type WriteResult } from "../drawings/store.js";
+import { DrawingError, flipChangeInk, judgePageInk, type WriteResult } from "../drawings/store.js";
 import { actingAccount, assigneeOf, taskAssignmentChanged } from "../services/task-assignee.js";
 import { notifySkillsChanged } from "../skills/notify.js";
 import { returningRole, RoleRoomError } from "../roles/store.js";
@@ -437,12 +437,12 @@ export async function recordInkUndo(
 ): Promise<string> {
   const { written } = input;
   if (written.refused.length || written.superseded.length) {
-    throw new Error(written.refused[0]?.reason ?? "Some of the ink changed while it was written. Try again.");
+    throw new DrawingError(409, written.refused[0]?.reason ?? "Some of the ink changed while it was written. Try again.", written.refused[0]?.code ?? "conflict");
   }
   const ids = [...new Set(written.accepted)];
   if (!ids.length) return "";
   const rows = await db.drawingElement.findMany({ where: { pageId: input.pageId, elementId: { in: ids } }, select: { elementId: true, version: true, versionNonce: true } });
-  if (rows.length !== ids.length) throw new Error("The ink was not written.");
+  if (rows.length !== ids.length) throw new DrawingError(409, "The ink was not written.", "conflict");
   const byId = new Map(rows.map((row) => [row.elementId, row]));
   const patch: UndoPatch = {
     model: "drawingInk",
@@ -527,10 +527,17 @@ export function lockOrder(patches: readonly UndoPatch[]): UndoPatch[] {
   return [...patches.filter((patch) => patch.model !== "drawingInk"), ...ink];
 }
 
+/**
+ * Records whose `content` is a page body with ink: locked when checked, before any drawing page (`lockOrder`), as their
+ * own writes lock them before judging their ink. A page open for live editing is written back from memory under this
+ * lock too (pages/collab.ts).
+ */
+const BODY_TABLES: Partial<Record<UndoModel, string>> = { taskPage: "task_pages", project: "projects", meetingSession: "meeting_sessions" };
+
 async function loadRow(db: Db, patch: UndoPatch): Promise<Record<string, unknown> | null> {
   if (patch.model === "drawingInk") return inkRow(db, patch);
-  // A page open for live editing is written back from memory (pages/collab.ts) under this lock.
-  if (patch.model === "taskPage") await db.$queryRaw`SELECT id FROM task_pages WHERE id = ${patch.id} FOR UPDATE`;
+  const table = BODY_TABLES[patch.model];
+  if (table) await db.$queryRaw`SELECT id FROM ${Prisma.raw(table)} WHERE id = ${patch.id} FOR UPDATE`;
   return delegate(db, patch.model).findFirst({ where: { id: patch.id } });
 }
 

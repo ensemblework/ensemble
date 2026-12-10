@@ -5,6 +5,7 @@ import {
   VERSION_JUMP_MAX,
   dedupeById,
   validateBatch,
+  validateElement,
   pageLimit,
   anchorOf,
   jsonBytes,
@@ -79,9 +80,9 @@ const SPACE_BYTES_TTL_MS = 30_000;
 
 const spaceBytes = new Map<string, { bytes: number; at: number }>();
 
-/** A space's ink bytes (live and tombstoned rows), read at most every 30 seconds and kept current by this process's writes. */
 /**
- * The space's ink so far, cached for a while (a soft cap: concurrent writes can pass it by a batch each). Read inside
+ * A space's ink bytes (live and tombstoned rows), read at most every 30 seconds and kept current by this process's
+ * writes, cached for a while (a soft cap: concurrent writes can pass it by a batch each). Read inside
  * a caller's transaction (`keep: false`), the total can hold that transaction's own uncommitted writes, so it is not
  * kept: the write adds its bytes to the cache only after it commits.
  */
@@ -758,6 +759,8 @@ export async function flipChangeInk(
   if (!page || page.userId !== input.space) throw new DrawingError(404, NOT_FOUND);
   const rows = await tx.$queryRaw<StoredRow[]>`SELECT data FROM drawing_elements WHERE page_id = ${input.pageId} AND element_id = ANY(${[...input.ids]}::text[])`;
   const elements = rows.map((row) => touch(row.data as unknown as StoredElement, { isDeleted: input.erase }) as StoredElement);
+  // Put back as checked today: a rule tightened since the ink was written makes Redo a conflict, not a bad row.
+  if (!input.erase && elements.some((element) => !validateElement(element).ok)) throw new DrawingError(409, "This ink can no longer be put back.", "conflict");
   const { result, after } = await writeChecked(tx, {
     space: page.userId,
     account: input.account,

@@ -146,7 +146,7 @@ As built (W7, `apps/hub-api/src/drawings/read.ts`, `view.ts`, `transcribe.ts`, `
     - Grouped labels are deduplicated.
   - Undo erases the change's elements and Redo puts them back, each as an ordinary write (`flipChangeInk`, which checks the page belongs to the entry's space). Erased agent ink is kept whole, unlike a person's erase, which stores a bare tombstone, so Redo can put it back until the tombstone sweep removes it. Put back, page ink is judged against its page again, so ink whose block is gone stays lost. Open drawings are told once, after the commit, and never for a conflict.
   - Any of the change's strokes that someone moved, recoloured, swapped or erased since holds the whole entry as a conflict, as for any other undo. So does a page that is archived, full, or whose erased ink was swept.
-  - **Lock order.** `runEntry` checks every other patch first, then ink patches by page id, whatever the direction (`lockOrder`). A page's record is therefore locked before its drawing page, as page writes lock them. An entry with ink runs in a 30-second transaction.
+  - **Lock order.** `runEntry` checks every other patch first, then ink patches by page id, whatever the direction (`lockOrder`). A page body's record (`task_pages`, `projects`, `meeting_sessions`) is locked `FOR UPDATE` when checked, so it is always locked before its drawing page, as those records' own writes lock them. An entry with ink runs in a 30-second transaction. Redo checks each element against today's rules (`validateElement`), so a rule tightened since makes it a conflict.
   - Undoing the page edit also re-judges the page's ink, as before.
 
 **The style profile**, one per account (personal even in a shared space), only with the setting on:
