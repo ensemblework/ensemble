@@ -37,6 +37,7 @@ import {
   quietArgs,
   realOutside,
   RUN_RULE_SOURCE,
+  RUN_TOOL_GROUP,
   runSkillRead,
   segmentReadsOnly,
   unseenMessage,
@@ -784,6 +785,6 @@ export async function judgeEngineCall(ctx: JobContext, call: EngineCall): Promis
   // MCP tools and anything new: the mode decides, like a command. The run's browser and capture tools are asked
   // about as one group each, so "Allow for this run" on one covers the others (`ruleKind` in tools.ts).
   if (ctx.accessMode === "review") return { decision: "deny", message: "This run is read-only." };
-  const group = /^mcp__ensemble__(browser|capture)_/.exec(tool);
+  const group = RUN_TOOL_GROUP.exec(tool);
   return refused(await allowOrRefuse(ctx, "command", true, { toolName: group ? `mcp__ensemble__${group[1]}` : tool, title: `Use ${tool.replace(/^mcp__/, "").replace(/__/g, " → ")}`, command: tool }, call.signal));
 }

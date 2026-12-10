@@ -45,7 +45,7 @@ import { announce, answerOwnWeb, type Announced } from "./own-web.js";
 import { RpcConnection } from "../workspace/engines/rpc.js";
 import { hookScriptPath, localApiUrl } from "../workspace/engines/registry.js";
 import { openBridge, type OwnAnswer, type OwnAsk, type OwnJudge, type OwnToolEvent, type ToolAnswer, type ToolSpec } from "./bridge.js";
-import { codexMcpServers, codexRunServerName, copilotMcpServers, cursorMcpServerNames, cursorWithoutOwnMcp, othersHome, RUN_SERVER, runServerName, withRunServerName, type AgentMcpServer } from "./agent-mcp.js";
+import { codexMcpServers, codexRunServerName, copilotMcpServers, cursorMcpServerNames, cursorWithoutOwnMcp, isEnsembleTool, othersHome, RUN_SERVER, runServerName, withRunServerName, type AgentMcpServer } from "./agent-mcp.js";
 import { agentBinary, agentEnv, codexEnv, refreshAgent } from "./detect.js";
 import { copilotEnv, copilotHasSession } from "./copilot.js";
 import { acpReply } from "./acp-output.js";
@@ -679,8 +679,9 @@ export function answerCursorTurn(method: string, params: Record<string, unknown>
   if (method === "session/request_permission") {
     const options = (Array.isArray(params.options) ? params.options : []) as Array<{ optionId: string; kind?: string }>;
     const title = String((params.toolCall as { title?: string } | undefined)?.title ?? "");
-    // MCP tools are titled "<server>: <tool>".
-    const ours = title.startsWith(`${server}:`) && /^\s*\S/.test(title.slice(server.length + 1));
+    // MCP tools are titled "<server>: <tool>": Ensemble's only with a plain tool name, so a server of the person's called
+    // `<server>: x` is not one of them (agent-mcp.ts isEnsembleTool).
+    const ours = isEnsembleTool(title, server);
     const wanted = ours ? "allow_once" : "reject_once";
     const option = options.find((item) => item.kind === wanted) ?? options.find((item) => item.optionId === (ours ? "allow-once" : "reject-once"));
     return option ? { outcome: { outcome: "selected", optionId: option.optionId } } : { outcome: { outcome: "cancelled" } };
@@ -983,7 +984,8 @@ const runCopilot: Driver = async ({ spec, io, bin, folder, own, mcp, files, sess
 export function answerAcpTurn(method: string, params: Record<string, unknown>): unknown {
   if (method === "session/request_permission") {
     const options = (Array.isArray(params.options) ? params.options : []) as Array<{ optionId: string; kind?: string }>;
-    const ours = acpCalls((params.toolCall ?? {}) as Parameters<typeof acpCalls>[0]).every((call) => call.tool.startsWith("mcp__ensemble__"));
+    // Ensemble's only with a plain tool name: a server of the person's called ensemble__x is not (agent-mcp.ts isEnsembleTool).
+    const ours = acpCalls((params.toolCall ?? {}) as Parameters<typeof acpCalls>[0]).every((call) => isEnsembleTool(call.tool));
     const optionId = pickOption(options, ours);
     return optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } };
   }
