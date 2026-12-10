@@ -13,6 +13,7 @@ import { setOpenShare } from "@/lib/api";
 import { bindToast, type ToastOptions } from "@/lib/toast-bus";
 import { applyBlock, matchCommands } from "./editor-commands";
 import { editorExtensions } from "./extensions";
+import { withoutInkAttrs } from "./ink-attrs-testing";
 
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
 
@@ -100,7 +101,7 @@ async function done(editor: Editor) {
 function images(editor: Editor) {
   const found: Array<Record<string, unknown>> = [];
   editor.state.doc.descendants((node) => {
-    if (node.type.name === "image") found.push({ ...node.attrs });
+    if (node.type.name === "image") found.push(withoutInkAttrs({ ...node.attrs }));
   });
   return found;
 }
@@ -310,8 +311,8 @@ test("size, alignment and alt text are node attributes: they survive save, reloa
   let copy: Editor | null = null;
   try {
     const saved = editor.getJSON();
-    assert.deepEqual({ ...saved.content![0]!.attrs }, { src: null, alt: "North field", fileId: "img-9", width: 60, align: "left", naturalWidth: 1200, naturalHeight: 800 });
-    assert.deepEqual({ ...saved.content![1]!.attrs }, { src: "https://example.com/chart.png", alt: "Chart", fileId: null, width: null, align: "center", naturalWidth: null, naturalHeight: null }, "an old image keeps its address");
+    assert.deepEqual(withoutInkAttrs({ ...saved.content![0]!.attrs }), { src: null, alt: "North field", fileId: "img-9", width: 60, align: "left", naturalWidth: 1200, naturalHeight: 800 });
+    assert.deepEqual(withoutInkAttrs({ ...saved.content![1]!.attrs }), { src: "https://example.com/chart.png", alt: "Chart", fileId: null, width: null, align: "center", naturalWidth: null, naturalHeight: null }, "an old image keeps its address");
     const html = editor.getHTML();
     assert.match(html, /<img alt="North field" data-file-id="img-9" data-width="60" data-align="left" data-natural-width="1200" data-natural-height="800" class="page-image" loading="lazy">/);
     copy = makeEditor(html);

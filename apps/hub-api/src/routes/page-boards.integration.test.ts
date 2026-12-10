@@ -37,7 +37,8 @@ test("boards organize existing pages without changing their writing, revisions o
   assert.equal(commented.statusCode, 201, commented.body);
   assert.equal((await assign(user, id, board, 1)).statusCode, 200);
   const opened = (await user.inject({ method: "GET", url: `/api/pages/${id}` })).json();
-  assert.deepEqual(opened.content, content);
+  assert.deepEqual(opened.content, saved.json().content);
+  assert.equal(opened.content.content[0].content[0].text, content.content[0]!.content[0]!.text);
   assert.equal(opened.revision, revision);
   assert.equal((await user.inject({ method: "GET", url: `/api/pages/page/${id}/comments` })).json().comments[0].body.text, "Keep the control group");
   const detail = (await user.inject({ method: "GET", url: `/api/boards/${board.id}` })).json();

@@ -7,6 +7,8 @@ import { Prisma, type PrismaClient, type TaskStatus } from "@prisma/client";
 import { PageDocument, type PageNode } from "@ensemble/shared-types";
 import { inferComplexity } from "../lib/complexity.js";
 import { markdownToNodes, pageSearchText } from "../pages/markdown.js";
+import { judgeInk, withBlocks } from "../pages/blocks.js";
+import { INK_ATTRS } from "@ensemble/shared-types/page-blocks";
 import { separateLists } from "./markdown.js";
 import {
   cleanLabels,
@@ -192,6 +194,13 @@ function canonical(value: unknown): string {
 
 const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 
+const INK = new Set<string>(INK_ATTRS);
+/** The same page body apart from block ids and writing spaces, which an import never sets. */
+const sameBody = (a: unknown, b: unknown) => {
+  const strip = (value: unknown) => JSON.parse(JSON.stringify(value ?? null, (key, inner: unknown) => (INK.has(key) ? undefined : inner)));
+  return canonical(strip(a)) === canonical(strip(b));
+};
+
 async function writeTaskPage(
   tx: Tx,
   state: WriterState,
@@ -199,10 +208,10 @@ async function writeTaskPage(
   existing: { id: string; revision: number; content: unknown; annotations: unknown } | null,
   markdown: string,
 ): Promise<void> {
-  const content = documentFor(markdown);
+  const { content, moved } = withBlocks(documentFor(markdown), existing?.content);
   if (existing) {
     if (!pageUntouched(existing)) return;
-    if (same(existing.content, content)) return;
+    if (sameBody(existing.content, content)) return;
     const revision = existing.revision + 1;
     await tx.taskPage.update({
       where: { id: existing.id },
@@ -213,6 +222,7 @@ async function writeTaskPage(
         searchText: pageSearchText(task.title, content, ""),
       },
     });
+    await judgeInk(tx, state.userId, "page", existing.id, moved);
     return;
   }
   await tx.taskPage.create({
@@ -242,15 +252,19 @@ export async function writePages(tx: Tx, state: WriterState, items: ImportItem[]
   for (const item of items) {
     const title = cleanTitle(item.title);
     const markdown = [item.description ?? "", item.pageMarkdown ?? ""].filter((part) => part.trim()).join("\n\n");
-    const content = resolvePageLinks(item.pageContent ? PageDocument.parse({ type: "doc", content: [...breadcrumb(state, item), ...item.pageContent.content] }) : documentFor(markdown, breadcrumb(state, item)), links);
     const found = byId.get(item.externalId);
+    // A page drawn on since it was imported keeps its block ids and writing spaces.
+    const { content, moved } = withBlocks(
+      resolvePageLinks(item.pageContent ? PageDocument.parse({ type: "doc", content: [...breadcrumb(state, item), ...item.pageContent.content] }) : documentFor(markdown, breadcrumb(state, item)), links),
+      found?.content,
+    );
     if (found) {
       if (found.deletedAt || !pageUntouched(found)) {
         state.counts.pages.keptEdits += 1;
         continue;
       }
       state.parents.set(item.externalId, item.parentRef ?? null);
-      if (found.title === title && same(found.content, content)) {
+      if (found.title === title && sameBody(found.content, content)) {
         state.counts.pages.unchanged += 1;
         continue;
       }
@@ -265,6 +279,7 @@ export async function writePages(tx: Tx, state: WriterState, items: ImportItem[]
           searchText: pageSearchText(title, content, ""),
         },
       });
+      await judgeInk(tx, userId, "page", found.id, moved);
       state.counts.pages.updated += 1;
       continue;
     }
@@ -317,7 +332,9 @@ export async function finishPageImport(tx: Tx, state: WriterState): Promise<void
     if (!row.externalId || !state.parents.has(row.externalId) || !pageUntouched(row)) continue;
     const parent = byExternal.get(state.parents.get(row.externalId) ?? "");
     const parsed = PageDocument.safeParse(row.content);
-    const content = parsed.success ? resolvePageLinks(parsed.data, new Map([...byExternal].map(([key, page]) => [key, page.id])), true) : undefined;
+    const linked = parsed.success ? resolvePageLinks(parsed.data, new Map([...byExternal].map(([key, page]) => [key, page.id])), true) : undefined;
+    // Links point at pages now; the blocks are the stored ones, so their ids stay.
+    const content = linked && !same(linked, row.content) ? withBlocks(linked, row.content).content : linked;
     let cycle = false;
     const chain = new Set([row.externalId]);
     let ref = state.parents.get(row.externalId);

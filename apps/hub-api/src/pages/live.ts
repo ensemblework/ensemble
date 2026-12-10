@@ -6,6 +6,7 @@ import { prisma } from "../lib/prisma.js";
 import { sseHub } from "../lib/sse.js";
 import { CollabHub, type DocKey } from "./collab.js";
 import { readCollabPage, writeCollabPage, type CollabTarget } from "./store.js";
+import { setLivePages } from "./live-pages.js";
 
 const target = (key: DocKey): CollabTarget => (key.kind === "page" ? { pageId: key.id } : { taskId: key.id });
 
@@ -16,3 +17,6 @@ export const collabHub = new CollabHub(
   },
   (space, event, data) => sseHub.publish(space, { event, data }),
 );
+
+// Whole-page writers take an open page's block ids from its live document (`live-pages.ts`).
+setLivePages((key) => collabHub.liveDoc(key));

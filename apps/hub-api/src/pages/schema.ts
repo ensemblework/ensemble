@@ -6,6 +6,7 @@
 import { Fragment, Mark, Node, Schema, type MarkSpec, type NodeSpec } from "prosemirror-model";
 import { EMPTY_PAGE, type PageDocument } from "@ensemble/shared-types";
 import { PAGE_SCHEMA, UNDEFINED_DEFAULT, type PageSchemaSpec } from "@ensemble/shared-types/page-schema";
+import { withoutEmptyInk } from "@ensemble/shared-types/page-blocks";
 
 function specOf(spec: Record<string, unknown>): Record<string, unknown> {
   const attrs = spec.attrs as Record<string, Record<string, unknown>> | undefined;
@@ -70,6 +71,7 @@ export function pageDoc(content: unknown, schema: Schema = pageSchema): Node {
   return doc.childCount ? doc : schema.nodeFromJSON(EMPTY_PAGE);
 }
 
+/** A document as stored: without empty ink attributes, which ProseMirror's JSON names on every block. */
 export function docJson(doc: Node): PageDocument {
-  return doc.toJSON() as PageDocument;
+  return withoutEmptyInk(doc.toJSON() as PageDocument);
 }

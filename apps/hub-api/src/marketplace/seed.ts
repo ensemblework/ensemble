@@ -4,6 +4,7 @@ import { PageDocument } from "@ensemble/shared-types";
 import type { MarketTemplate } from "@ensemble/shared-types/marketplace";
 import { zonedParts } from "../lib/clock.js";
 import { pageSearchText } from "../pages/markdown.js";
+import { withBlocks } from "../pages/blocks.js";
 
 type Db = Prisma.TransactionClient;
 
@@ -104,7 +105,7 @@ export async function seedMarketplace(db: Db, userId: string, template: MarketTe
       taskIds.set(task.slug, row.id);
       created += 1;
       if (task.page) {
-        const content = PageDocument.parse(docFromText(task.page));
+        const content = withBlocks(PageDocument.parse(docFromText(task.page))).content;
         await db.taskPage.create({
           data: {
             userId,

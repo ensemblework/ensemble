@@ -15,6 +15,7 @@ import { pastedPageHtml, plainTextOf } from "./clipboard";
 import { HOVER_DELAY, LinkPopover, inAppPath } from "./link-popover";
 import { insertAnswer } from "../comments/ensemble-view";
 import { bindToast, type ToastOptions } from "@/lib/toast-bus";
+import { withoutInkAttrs } from "./ink-attrs-testing";
 
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
 setGlobal("DOMParser", window.DOMParser);
@@ -213,7 +214,9 @@ test("removing a code block or editor cancels feedback timers and ignores pendin
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let resolve!: () => void;
   clipboard(t, async () => {});
-  const editor = make(code("one"), code("two"), code("pending"));
+  // Blocks with ids, as saved pages hold them: the delete below changes nothing else.
+  const named = (block: Json, blockId: string): Json => ({ ...block, attrs: { ...(block.attrs as Json), blockId } });
+  const editor = make(named(code("one"), "c1"), named(code("two"), "c2"), named(code("pending"), "c3"));
   const [one, two, pending] = copyButtons(editor);
   assert.ok(one && two && pending);
   try {
@@ -326,7 +329,7 @@ test("a page row dropped or pasted from the Pages browser becomes a link-to-page
     editor.commands.setTextSelection(editor.state.doc.content.size - 1);
     paste(editor, { "text/plain": `${origin}/pages/${id}`, "text/html": `<a href="${origin}/pages/${id}" title="Roadmap"><span>Roadmap</span></a>` });
     const link = editor.getJSON().content!.find((node) => node.type === "pageLink");
-    assert.deepEqual({ ...link?.attrs }, { pageId: id, externalPageId: null, label: "Roadmap" });
+    assert.deepEqual(withoutInkAttrs({ ...link?.attrs }), { pageId: id, externalPageId: null, label: "Roadmap" });
 
     let prevented = false;
     const drop = { dataTransfer: { getData: (type: string) => (type === PAGE_DRAG_TYPE ? JSON.stringify({ id, title: "Notes" }) : "") }, clientX: 0, clientY: 0, preventDefault: () => { prevented = true; } };

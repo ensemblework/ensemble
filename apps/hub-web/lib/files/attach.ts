@@ -1,5 +1,6 @@
 import type { FileRecord, PageDocument, PageNode } from "@ensemble/shared-types";
 import { ApiError, api } from "@/lib/api";
+import { isBlankLine } from "@ensemble/shared-types/page-blocks";
 
 export type PageTarget = { kind: "page" | "task"; id: string; title: string };
 
@@ -12,7 +13,7 @@ export function appendFileMention(doc: PageDocument | null, file: Pick<FileRecor
   const content = [...(doc?.content ?? [])];
   if (hasFile(content, file.id)) return null;
   const last = content.at(-1);
-  if (last?.type === "paragraph" && !last.content?.length) content.pop();
+  if (isBlankLine(last)) content.pop();
   content.push({ type: "paragraph", content: [{ type: "mention", attrs: { kind: "file", id: file.id, label: file.filename } }] });
   return { type: "doc", content };
 }

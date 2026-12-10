@@ -6,6 +6,7 @@ import test from "node:test";
 import { Editor } from "@tiptap/core";
 import { editorExtensions } from "./extensions";
 import { plainTextHtml } from "./clipboard";
+import { withoutInkAttrs } from "./ink-attrs-testing";
 
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
 setGlobal("DOMParser", window.DOMParser);
@@ -26,7 +27,8 @@ const done = (editor: Editor) => {
   editor.view.dom.remove();
   editor.destroy();
 };
-const json = (editor: Editor) => JSON.parse(JSON.stringify(editor.getJSON().content)) as Json[];
+/** The page's blocks without block ids, which this file does not test (`block-ids.test.ts` does). */
+const json = (editor: Editor) => withoutInkAttrs(JSON.parse(JSON.stringify(editor.getJSON().content))) as Json[];
 const types = (editor: Editor) => json(editor).map((node) => node.type);
 function paste(editor: Editor, data: Record<string, string>) {
   const event = new window.Event("paste", { bubbles: true, cancelable: true });

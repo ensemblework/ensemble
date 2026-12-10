@@ -10,10 +10,15 @@ import test from "node:test";
 import { Editor } from "@tiptap/core";
 import type { PageDocument } from "@ensemble/shared-types";
 import { sameDoc } from "@ensemble/shared-types/page-merge";
+import { blockIdsOf, normalizeBlocks } from "@ensemble/shared-types/page-blocks";
 import { Authority, CollabError, LIMITS } from "../../../hub-api/src/pages/collab-core";
 import { pageDoc, pageSchema } from "../../../hub-api/src/pages/schema";
 import { editorExtensions } from "./extensions";
-import { CollabSession, CollabSync, collabTab, type CollabBatch, type CollabStatus, type CollabTab, type CollabTransport, type Draft, type DraftStore } from "./collab";
+import { EditorState, TextSelection } from "@tiptap/pm/state";
+import { AttrStep, ReplaceStep, type Step } from "@tiptap/pm/transform";
+import { Fragment, Slice, type Node as ProseNode, type Schema } from "@tiptap/pm/model";
+import { collab, getVersion, receiveTransaction, sendableSteps } from "@tiptap/pm/collab";
+import { CollabSession, CollabSync, collabTab, receiveSteps, type CollabBatch, type CollabStatus, type CollabTab, type CollabTransport, type Draft, type DraftStore } from "./collab";
 
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
 
@@ -225,7 +230,7 @@ function memoryDrafts(key = `page-${(pages += 1)}`): DraftStore & { value: Draft
 
 type Tab = { name: string; editor: Editor; session: CollabSession; status: () => CollabStatus; close: () => void; drafts: ReturnType<typeof memoryDrafts>; restored: () => number };
 
-async function open(server: Server, name: string, drafts = memoryDrafts(), options: { tab?: CollabTab; account?: string; transport?: CollabTransport; errors?: string[]; sendBytes?: number } = {}): Promise<Tab> {
+async function open(server: Server, name: string, drafts = memoryDrafts(), options: { tab?: CollabTab; account?: string; transport?: CollabTransport; errors?: string[]; sendBytes?: number; old?: boolean } = {}): Promise<Tab> {
   let status: CollabStatus = "saved";
   let restored = 0;
   const session = new CollabSession({
@@ -240,7 +245,9 @@ async function open(server: Server, name: string, drafts = memoryDrafts(), optio
     onRestored: () => (restored += 1),
   });
   const joined = await session.join();
-  const editor = new Editor({ extensions: [...editorExtensions(() => [], ""), CollabSync.configure({ version: joined.version, clientID: joined.clientID })], content: joined.doc });
+  // `old`: a bundle from before block ids, whose editor knows no `blockId` or `space`.
+  const extensions = editorExtensions(() => [], "").filter((extension) => !options.old || (extension.name !== "blockIds" && extension.name !== "writingSpace"));
+  const editor = new Editor({ extensions: [...extensions, CollabSync.configure({ version: joined.version, clientID: joined.clientID })], content: joined.doc });
   const detach = session.attach(editor);
   const stop = server.subscribe(name, { steps: (batch) => session.receive(batch), saved: (epoch, saved) => session.noteSaved(epoch, saved) });
   return {
@@ -294,18 +301,31 @@ function deleteSome(tab: Tab, rand: () => number): void {
   if (to > from) tab.editor.commands.deleteRange({ from, to });
 }
 
-async function settle(server: Server, tabs: Tab[]): Promise<void> {
-  for (let round = 0; round < 400; round += 1) {
+/**
+ * Until every tab has caught up: saved, at the server's version, with the server's document. An explicit
+ * condition with a generous deadline (a loaded machine is slow, never wrong), and on failure what each tab
+ * still lacks.
+ */
+async function settle(server: Server, tabs: Tab[], timeout = 60_000): Promise<void> {
+  const deadline = Date.now() + timeout;
+  for (;;) {
     await server.quiet();
     await Promise.all(tabs.map((tab) => tab.session.flush()));
     await server.quiet();
-    await sleep(5);
     const version = server.authority.version;
     const live = server.authority.doc.toJSON() as PageDocument;
-    const done = tabs.every((tab) => tab.status() === "saved" && sameDoc(tab.editor.getJSON() as PageDocument, live) && tab.session.caretVersion() === version);
-    if (done) return;
+    const lacking = tabs.flatMap((tab) => {
+      const why = [
+        tab.status() === "saved" ? null : `status ${tab.status()}`,
+        tab.session.caretVersion() === version ? null : `at version ${tab.session.caretVersion()} of ${version}`,
+        sameDoc(tab.editor.getJSON() as PageDocument, live) ? null : "not the server's document",
+      ].filter(Boolean);
+      return why.length ? [`${tab.name}: ${why.join(", ")}`] : [];
+    });
+    if (!lacking.length) return;
+    if (Date.now() > deadline) throw new Error(`did not converge in ${Math.round(timeout / 1000)} s: ${lacking.join("; ")}`);
+    await sleep(10);
   }
-  throw new Error(`did not converge: ${tabs.map((tab) => `${tab.name}=${tab.status()}`).join(", ")}`);
 }
 
 const words = (doc: PageDocument | Editor) => {
@@ -320,7 +340,8 @@ function assertConverged(server: Server, tabs: Tab[]): void {
   assert.deepEqual(pageDoc(server.stored).toJSON(), json, "the written-back page is the live one");
 }
 
-const START: PageDocument = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Agenda " }] }, { type: "paragraph", content: [{ type: "text", text: "Notes " }] }] };
+// Saved pages hold block ids (`page-blocks.ts`), so typing here sends only the typing.
+const START: PageDocument = { type: "doc", content: [{ type: "paragraph", attrs: { blockId: "agenda" }, content: [{ type: "text", text: "Agenda " }] }, { type: "paragraph", attrs: { blockId: "notes" }, content: [{ type: "text", text: "Notes " }] }] };
 
 for (const seed of [1, 2, 3]) {
   test(`three tabs typing and pressing Enter at the same spot converge and keep every word (seed ${seed})`, async () => {
@@ -345,6 +366,317 @@ for (const seed of [1, 2, 3]) {
     }
   });
 }
+
+/** A page saved before block ids: the path every existing page takes after the deploy. */
+const UNNAMED: PageDocument = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Agenda " }] }, { type: "paragraph", content: [{ type: "text", text: "Notes " }] }] };
+
+/** Every top-level block of the live page has an id, and no id is used twice. */
+function assertNamed(server: Server): void {
+  const doc = server.authority.doc.toJSON() as PageDocument;
+  const ids = blockIdsOf(doc);
+  assert.equal(ids.length, doc.content.length, "every top-level block is named");
+  assert.equal(new Set(ids).size, ids.length, "no id twice");
+}
+
+test("three tabs typing on a page saved before block ids converge, keep every word, and end with every block named", async () => {
+  const rand = random(4);
+  const server = new Server(UNNAMED, rand);
+  const tabs = [await open(server, "a"), await open(server, "b"), await open(server, "c")];
+  const typed: string[] = [];
+  try {
+    for (let op = 0; op < 90; op += 1) {
+      const tab = tabs[Math.floor(rand() * tabs.length)]!;
+      if (rand() < 0.8) typeWord(tab, rand, typed);
+      else pressEnter(tab, rand);
+      if (rand() < 0.3) await sleep(Math.floor(rand() * 4));
+    }
+    await settle(server, tabs);
+    assertConverged(server, tabs);
+    assertNamed(server);
+    const final = words(server.stored);
+    for (const word of typed) assert.equal(final.filter((item) => item === word).length, 1, `${word} is on the page once`);
+  } finally {
+    for (const tab of tabs) tab.close();
+  }
+});
+
+test("a tab of an old bundle, which knows no block ids, types beside new tabs: all converge and every block is named", async () => {
+  const rand = random(5);
+  const server = new Server(UNNAMED, rand);
+  const tabs = [await open(server, "a"), await open(server, "b")];
+  const old = await open(server, "old", memoryDrafts(), { old: true });
+  const typed: string[] = [];
+  try {
+    for (let op = 0; op < 90; op += 1) {
+      const tab = [...tabs, old][Math.floor(rand() * 3)]!;
+      if (rand() < 0.8) typeWord(tab, rand, typed);
+      else pressEnter(tab, rand);
+      if (rand() < 0.3) await sleep(Math.floor(rand() * 4));
+    }
+    await settle(server, tabs);
+    for (let round = 0; round < 200 && !(old.status() === "saved" && words(old.editor).join(" ") === words(server.authority.doc.toJSON() as PageDocument).join(" ")); round += 1) {
+      await old.session.flush();
+      await server.quiet();
+      await sleep(5);
+    }
+    await settle(server, tabs);
+    assertConverged(server, tabs);
+    assert.deepEqual(words(old.editor), words(server.stored), "the old tab has the same text");
+    assertNamed(server);
+    const final = words(server.stored);
+    for (const word of typed) assert.equal(final.filter((item) => item === word).length, 1, `${word} is on the page once`);
+    const sent = server.sent.get("old") ?? [];
+    await sleep(40);
+    assert.deepEqual(server.sent.get("old") ?? [], sent, "an idle old tab sends nothing");
+  } finally {
+    for (const tab of [...tabs, old]) tab.close();
+  }
+});
+
+for (const size of [150, 1000]) {
+  test(`${size} blocks saved before ids: the assistant's write while tabs type names the page in small steps, reaches an idle tab, and loses no typing`, async () => {
+    const rand = random(6);
+    const page: PageDocument = { type: "doc", content: Array.from({ length: size }, (_, index) => ({ type: "paragraph", content: [{ type: "text", text: `Paragraph ${index} text ` }] })) };
+    const server = new Server(page, rand);
+    const a = await open(server, "a");
+    const b = await open(server, "b");
+    // An idle tab: it must get the change from the broadcast, without joining again.
+    const base = server.transport("c");
+    let joins = 0;
+    const c = await open(server, "c", memoryDrafts(), { transport: { ...base, join: (options) => ((joins += 1), base.join(options)) } });
+    const typed: string[] = [];
+    try {
+      server.offline.add("b");
+      for (let n = 0; n < 5; n += 1) typeWord(b, rand, typed);
+      await sleep(10);
+      // The assistant edits paragraph 5 from the stored copy, through the server's normaliser.
+      const before = server.authority.version;
+      const started = performance.now();
+      server.external((stored) => {
+        const edited = structuredClone(stored);
+        (edited.content[5] as { content: Array<{ text: string }> }).content[0]!.text = "Paragraph five, rewritten ";
+        return normalizeBlocks(edited, { previous: stored }).doc;
+      });
+      const took = performance.now() - started;
+      // A bound for a pathological slowdown only (a busy runner takes longer); the micro-benchmark below
+      // compares runs with step by step.
+      assert.ok(took < 5000, `taken in at once (${Math.round(took)} ms)`);
+      const steps = server.authority.since(Math.max(before, server.authority.first)).steps as Array<{ stepType: string; from?: number; to?: number }>;
+      const widest = Math.max(0, ...steps.map((step) => (step.stepType === "replace" ? (step.to ?? 0) - (step.from ?? 0) : 0)));
+      assert.ok(widest < 40, `no step replaces a stretch of the page (widest ${widest})`);
+      for (let n = 0; n < 5; n += 1) typeWord(a, rand, typed);
+      server.offline.delete("b");
+      await settle(server, [a, b, c]);
+      assertConverged(server, [a, b, c]);
+      assert.equal(joins, 1, "the idle tab took the change from the broadcast, without starting over");
+      assertNamed(server);
+      const final = words(server.stored);
+      for (const word of typed) assert.equal(final.filter((item) => item === word).length, 1, `${word} is on the page once`);
+      assert.ok(final.includes("rewritten"), "the assistant's change landed");
+    } finally {
+      a.close();
+      b.close();
+      c.close();
+    }
+  });
+}
+
+/** A named page with two empty lines side by side, the most common identical neighbours. */
+const TWINS: PageDocument = {
+  type: "doc",
+  content: [
+    { type: "paragraph", attrs: { blockId: "agenda" }, content: [{ type: "text", text: "Agenda" }] },
+    { type: "paragraph", attrs: { blockId: "e1" } },
+    { type: "paragraph", attrs: { blockId: "e2" } },
+    { type: "paragraph", attrs: { blockId: "notes" }, content: [{ type: "text", text: "Notes" }] },
+  ],
+};
+const textIn = (doc: PageDocument, id: string) => ((doc.content.find((node) => node.attrs?.blockId === id) as { content?: Array<{ text?: string }> } | undefined)?.content ?? []).map((node) => node.text ?? "").join("");
+const typeIn = (tab: Tab, id: string, text: string) => {
+  let at = -1;
+  tab.editor.state.doc.forEach((node, offset) => {
+    if (node.attrs.blockId === id) at = offset + 1;
+  });
+  tab.editor.chain().setTextSelection(at).insertContent(text).run();
+};
+
+test("two identical empty lines stay apart when a writer that keeps ids deletes one: typing in the other is kept, in its own block", async () => {
+  const server = new Server(TWINS, random(7));
+  const a = await open(server, "a");
+  const b = await open(server, "b");
+  try {
+    server.offline.add("b");
+    typeIn(b, "e2", "offlineword");
+    await sleep(10);
+    server.external((stored) => ({ ...stored, content: stored.content.filter((node) => node.attrs?.blockId !== "e1") }));
+    server.offline.delete("b");
+    await settle(server, [a, b]);
+    assertConverged(server, [a, b]);
+    assert.equal(textIn(server.stored, "e2"), "offlineword");
+    assert.ok(!blockIdsOf(server.stored).includes("e1"));
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
+test("a writer that keeps ids deletes an empty line and types into its twin while a tab types there offline: both keep their words", async () => {
+  const server = new Server(TWINS, random(9));
+  const a = await open(server, "a");
+  const b = await open(server, "b");
+  try {
+    server.offline.add("b");
+    typeIn(b, "e2", "offlineword");
+    await sleep(10);
+    server.external((stored) => ({
+      ...stored,
+      content: stored.content.filter((node) => node.attrs?.blockId !== "e1").map((node) => (node.attrs?.blockId === "e2" ? { ...node, content: [{ type: "text", text: "savedword" }] } : node)),
+    }));
+    server.offline.delete("b");
+    await settle(server, [a, b]);
+    assertConverged(server, [a, b]);
+    const text = textIn(server.stored, "e2");
+    assert.ok(text.includes("offlineword") && text.includes("savedword"), `both words in e2: ${text}`);
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
+test("an editor takes in a naming batch by runs: the same document, in a fraction of the time", () => {
+  const size = 3000;
+  const doc = pageDoc({ type: "doc", content: Array.from({ length: size }, (_, index) => ({ type: "paragraph", content: [{ type: "text", text: `Line ${index}` }] })) });
+  const steps: Step[] = [];
+  doc.forEach((_node, offset, index) => steps.push(new AttrStep(offset, "blockId", `b${index}`)));
+  const state = EditorState.create({ schema: pageSchema, doc, plugins: [collab({ version: 0, clientID: "me" })] });
+  const ids = steps.map(() => "server");
+  let started = performance.now();
+  const plain = state.apply(receiveTransaction(state, steps, ids));
+  const plainMs = performance.now() - started;
+  started = performance.now();
+  const fast = state.apply(receiveSteps(state, steps, ids, "me"));
+  const fastMs = performance.now() - started;
+  assert.ok(fast.doc.eq(plain.doc), "the same document");
+  assert.equal(getVersion(fast), getVersion(plain));
+  assert.equal(sendableSteps(fast), null);
+  assert.ok(fastMs * 3 < plainMs, `by runs ${Math.round(fastMs)} ms, step by step ${Math.round(plainMs)} ms`);
+});
+
+test("an old tab takes a page named at once without starting over: a run of attributes it does not know goes step by step", async () => {
+  const page: PageDocument = { type: "doc", content: Array.from({ length: 150 }, (_, index) => ({ type: "paragraph", content: [{ type: "text", text: `Line ${index} ` }] })) };
+  const server = new Server(page, random(13));
+  const base = server.transport("old");
+  let joins = 0;
+  const old = await open(server, "old", memoryDrafts(), { old: true, transport: { ...base, join: (options) => ((joins += 1), base.join(options)) } });
+  try {
+    server.external((stored) => normalizeBlocks(stored, { previous: stored }).doc);
+    assertNamed(server);
+    for (let round = 0; round < 100 && getVersion(old.editor.state) < server.authority.version; round += 1) {
+      await server.quiet();
+      await sleep(5);
+    }
+    assert.equal(getVersion(old.editor.state), server.authority.version, "the old tab is at the server's version");
+    assert.equal(joins, 1, "without joining again");
+    assert.deepEqual(words(old.editor), words(server.stored));
+  } finally {
+    old.close();
+  }
+});
+
+test("a long written-back window (a page named at once) is taken in one pass per run, with the same document", async () => {
+  const size = 3000;
+  const page: PageDocument = { type: "doc", content: Array.from({ length: size }, (_, index) => ({ type: "paragraph", content: [{ type: "text", text: `Line ${index}` }] })) };
+  const server = new Server(page, random(12));
+  const a = await open(server, "a");
+  try {
+    // What the session tracks (private): the stored copy, the steps after it, and the version written back.
+    const session = a.session as unknown as { saved: number; savedDoc: ProseNode; savedDocVersion: number; window: unknown[]; track(schema: Schema, doc: ProseNode, version: number, stored: unknown): void; advanceSaved(): void };
+    const doc = pageDoc(page);
+    const steps: Step[] = [];
+    doc.forEach((_node, offset, index) => steps.push(new AttrStep(offset, "blockId", `b${index}`)));
+    session.saved = 0;
+    session.track(pageSchema, doc, 0, { version: 0, doc: page, steps: steps.map((step) => step.toJSON()), clientIDs: steps.map(() => "server") });
+    session.saved = steps.length;
+    const started = performance.now();
+    session.advanceSaved();
+    const took = performance.now() - started;
+    let expected = doc;
+    for (const step of steps) expected = step.apply(expected).doc ?? expected;
+    assert.ok(session.savedDoc.eq(expected), "the same document as step by step");
+    assert.equal(session.savedDocVersion, steps.length);
+    assert.equal(session.window.length, 0);
+    assert.ok(took < 150, `${size} names written back in ${Math.round(took)} ms`);
+    // A step that no longer applies is skipped, as before.
+    const short = [new AttrStep(0, "blockId", "first"), new AttrStep(doc.content.size, "blockId", "gone"), new AttrStep(doc.child(0).nodeSize, "blockId", "second")];
+    session.saved = 0;
+    session.track(pageSchema, doc, 0, { version: 0, doc: page, steps: short.map((step) => step.toJSON()), clientIDs: short.map(() => "server") });
+    session.saved = short.length;
+    session.advanceSaved();
+    assert.deepEqual([session.savedDoc.child(0).attrs.blockId, session.savedDoc.child(1).attrs.blockId], ["first", "second"]);
+    assert.equal(session.savedDocVersion, short.length);
+  } finally {
+    a.close();
+  }
+});
+
+test("by runs or step by step, a batch leaves the cursor where it was when others type at it", () => {
+  const doc = pageDoc({ type: "doc", content: Array.from({ length: 100 }, (_, index) => ({ type: "paragraph", content: [{ type: "text", text: `Line ${index}` }] })) });
+  const steps: Step[] = [];
+  doc.forEach((_node, offset, index) => steps.push(new AttrStep(offset, "blockId", `b${index}`)));
+  const cursor = doc.resolve(doc.child(0).nodeSize + doc.child(1).nodeSize + 3).pos;
+  steps.push(new ReplaceStep(cursor, cursor, new Slice(Fragment.from(pageSchema.text("typed ")), 0, 0)));
+  steps.push(...Array.from({ length: 3 }, (_, index) => new AttrStep(0, "blockId", `again${index}`)));
+  const start = EditorState.create({ schema: pageSchema, doc, plugins: [collab({ version: 0, clientID: "me" })] });
+  const state = start.apply(start.tr.setSelection(TextSelection.create(doc, cursor)));
+  const ids = steps.map(() => "server");
+  const plain = state.apply(receiveTransaction(state, steps, ids, { mapSelectionBackward: true }));
+  const fast = state.apply(receiveSteps(state, steps, ids, "me"));
+  assert.ok(fast.doc.eq(plain.doc), "the same document");
+  assert.ok(fast.selection.eq(plain.selection), `cursor at ${fast.selection.head}, step by step at ${plain.selection.head}`);
+  assert.equal(fast.selection.head, cursor, "the typing lands after the cursor");
+  assert.equal(getVersion(fast), steps.length);
+});
+
+test("tabs take in the server naming a long page saved before ids in one pass per run, not one block list per step", async () => {
+  const size = 1500;
+  const page: PageDocument = { type: "doc", content: Array.from({ length: size }, (_, index) => ({ type: "paragraph", content: [{ type: "text", text: `Line ${index} ` }] })) };
+  const server = new Server(page, random(10));
+  const a = await open(server, "a");
+  try {
+    const started = performance.now();
+    server.external((stored) => normalizeBlocks(stored, { previous: stored }).doc);
+    await settle(server, [a]);
+    const took = performance.now() - started;
+    assertConverged(server, [a]);
+    assertNamed(server);
+    // A bound for a pathological slowdown only (a busy runner takes longer); "an editor takes in a naming batch
+    // by runs" compares runs with step by step.
+    assert.ok(took < 5000, `the tab took ${size} names in ${Math.round(took)} ms`);
+  } finally {
+    a.close();
+  }
+});
+
+test("two identical empty lines stay apart when a writer that keeps ids inserts one above them: typing stays in its block", async () => {
+  const server = new Server(TWINS, random(8));
+  const a = await open(server, "a");
+  const b = await open(server, "b");
+  try {
+    server.offline.add("b");
+    typeIn(b, "e1", "offlineword");
+    await sleep(10);
+    server.external((stored) => ({ ...stored, content: [stored.content[0]!, { type: "paragraph", attrs: { blockId: "fresh" } }, ...stored.content.slice(1)] }));
+    server.offline.delete("b");
+    await settle(server, [a, b]);
+    assertConverged(server, [a, b]);
+    assert.equal(textIn(server.stored, "e1"), "offlineword");
+    assert.equal(textIn(server.stored, "fresh"), "");
+    assert.deepEqual(blockIdsOf(server.stored), ["agenda", "fresh", "e1", "e2", "notes"]);
+  } finally {
+    a.close();
+    b.close();
+  }
+});
 
 test("deletes and Undo from several tabs still converge, and Undo only takes back your own typing", async () => {
   const rand = random(7);

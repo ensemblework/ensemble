@@ -13,6 +13,7 @@ import { CreateTask, TaskLabels } from "@ensemble/shared-types";
 import { actorFor, madeBy, nodeActingIn } from "../sharing/context.js";
 import { actingAccount, assigneeOf, taskAssignmentChanged, type TaskAssignee } from "./task-assignee.js";
 import { ENSEMBLE_KEY, resolveLabels, taskBoardKey } from "../labels/board-labels.js";
+import { withBlocks } from "../pages/blocks.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -215,7 +216,7 @@ export async function createTask(tx: Tx, userId: string, draft: TaskDraft, actor
       userId,
       title,
       description: actor === "me" ? draft.description ?? "" : "",
-      ...(actor !== "me" && draft.description?.trim() ? { page: { create: { userId, content: { type: "doc", content: markdownToNodes(draft.description) } as unknown as Prisma.InputJsonValue, notesSnapshot: draft.description, searchText: `${title}\n${draft.description}` } } } : {}),
+      ...(actor !== "me" && draft.description?.trim() ? { page: { create: { userId, content: withBlocks({ type: "doc", content: markdownToNodes(draft.description) }).content as unknown as Prisma.InputJsonValue, notesSnapshot: draft.description, searchText: `${title}\n${draft.description}` } } } : {}),
       notes: draft.notes ?? "",
       ...(await (async () => {
         const who = await resolveAssignee(tx, userId, draft.owner, draft.assignee, draft);

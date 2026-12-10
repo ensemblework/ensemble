@@ -693,10 +693,10 @@ const ANCHOR_ID = Prisma.sql`CASE ${ANCHOR_KIND} WHEN 'text' THEN e.data #>> '{c
  * holds now. A text mark is judged by its block. Lost ink is kept, and deleted `LOST_INK_DAYS` after it was
  * first seen lost (`sweepLostInk`).
  */
-export async function markLostInk(db: Db, input: { space: string; target: { kind: TargetKind; id: string }; ids: readonly string[] }): Promise<{ lost: number; found: number }> {
+export async function markLostInk(db: Db, input: { space: string; target: { kind: TargetKind; id: string }; ids: readonly string[]; locked?: boolean }): Promise<{ lost: number; found: number }> {
   // The page rows are locked first, in id order, as the element write locks its page before its rows.
   if ("$transaction" in db) return (db as PrismaClient).$transaction((tx) => markLostInk(tx, input));
-  await db.$queryRaw`
+  if (!input.locked) await db.$queryRaw`
     SELECT p.id FROM drawing_pages p JOIN drawing_documents d ON d.id = p.document_id
     WHERE d.user_id = ${input.space} AND d.target_kind = ${input.target.kind} AND d.target_id = ${input.target.id}
     ORDER BY p.id FOR UPDATE OF p`;
@@ -710,6 +710,30 @@ export async function markLostInk(db: Db, input: { space: string; target: { kind
       AND ((${ANCHOR_ID} = ANY(${[...input.ids]}::text[])) = (e.anchor_lost_at IS NOT NULL))
     RETURNING e.anchor_lost_at IS NOT NULL AS lost`;
   return { lost: rows.filter((row) => row.lost).length, found: rows.filter((row) => !row.lost).length };
+}
+
+/** A page-editor record and the block ids its stored content holds now, at any depth. */
+const CONTENT_IDS: Record<"page" | "project" | "meeting", (id: string) => Prisma.Sql> = {
+  page: (id) => Prisma.sql`SELECT DISTINCT v #>> '{}' AS id FROM task_pages t, jsonb_path_query(t.content, 'strict $.**.blockId') v WHERE t.id = ${id} AND jsonb_typeof(v) = 'string'`,
+  project: (id) => Prisma.sql`SELECT DISTINCT v #>> '{}' AS id FROM projects t, jsonb_path_query(t.content, 'strict $.**.blockId') v WHERE t.id = ${id} AND jsonb_typeof(v) = 'string'`,
+  meeting: (id) => Prisma.sql`SELECT DISTINCT v #>> '{}' AS id FROM meeting_sessions t, jsonb_path_query(t.content, 'strict $.**.blockId') v WHERE t.id = ${id} AND jsonb_typeof(v) = 'string'`,
+};
+
+/**
+ * `markLostInk` for a page, project page or meeting note, after a write that changed its block ids. The ids
+ * are read from the stored content once the target's ink is locked, so of two writes the later judgment
+ * always sees the later content. Costs one query when the target has no ink. Runs in the caller's
+ * transaction when given one, so it sees that transaction's write.
+ */
+export async function judgePageInk(db: Db, input: { space: string; target: { kind: "page" | "project" | "meeting"; id: string } }): Promise<{ lost: number; found: number }> {
+  if ("$transaction" in db) return (db as PrismaClient).$transaction((tx) => judgePageInk(tx, input));
+  const locked = await db.$queryRaw<Array<{ id: string }>>`
+    SELECT p.id FROM drawing_pages p JOIN drawing_documents d ON d.id = p.document_id
+    WHERE d.user_id = ${input.space} AND d.target_kind = ${input.target.kind} AND d.target_id = ${input.target.id}
+    ORDER BY p.id FOR UPDATE OF p`;
+  if (!locked.length) return { lost: 0, found: 0 };
+  const ids = (await db.$queryRaw<Array<{ id: string }>>(CONTENT_IDS[input.target.kind](input.target.id))).map((row) => row.id);
+  return markLostInk(db, { ...input, ids, locked: true });
 }
 
 /** `markLostInk` for a diagram from its model's ids: every diagram write calls it in its own transaction. */

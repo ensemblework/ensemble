@@ -481,7 +481,7 @@ Active in Ensemble is the signed-in person's own screen time from the interactio
 
 ## 13. Document-style pages
 
-The TipTap editor uses the shared page schema (`packages/shared-types/src/page-schema.json`). A page is writing with structured blocks, not a chat. Task properties and execution controls sit around the document. Task documents and standalone notes share the editor but keep separate identities.
+The TipTap editor uses the shared page schema (`packages/shared-types/src/page-schema.json`). Every top-level block carries a `blockId` and a paragraph may carry a writing `space`, which ink anchors to; the editor names blocks as they are made and the server keeps the rules on every write (`packages/shared-types/src/page-blocks.ts`; [stylus-drawing-build.md](stylus-drawing-build.md), D2). A page is writing with structured blocks, not a chat. Task properties and execution controls sit around the document. Task documents and standalone notes share the editor but keep separate identities.
 
 ### Creation and properties
 
@@ -602,7 +602,7 @@ Resting the pointer on a link for about half a second, or Alt+Enter with the car
 
 ### Saving and concurrent edits
 
-Live page/task editing uses `pages/collab.ts`, `collab-core.ts` and `routes/collab.ts`, with epoch/version markers. Whole-document saves and conversions flush the live session first, so they include what others typed. A revision conflict keeps the draft.
+Live page/task editing uses `pages/collab.ts`, `collab-core.ts` and `routes/collab.ts`, with epoch/version markers. When a batch or a write from elsewhere leaves a block without an id (or two with one), the authority adds the fix as server steps in the same answer. Whole-document saves and conversions flush the live session first, so they include what others typed. A revision conflict keeps the draft.
 
 Annotation-only saves do not rewrite task notes or running instructions. A model action gets bounded current document context and can read more through tools.
 

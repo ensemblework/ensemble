@@ -10,6 +10,9 @@
  * other edited, nothing is dropped: both versions, or the edited one, stay.
  */
 import type { PageDocument, PageNode } from "./domain.js";
+import { INK_ATTRS } from "./page-blocks.js";
+
+const INK = new Set<string>(INK_ATTRS);
 
 type Mark = NonNullable<PageNode["marks"]>[number];
 
@@ -26,7 +29,7 @@ const EMPTYABLE = new Set(["attrs", "content", "marks"]);
 function blank(value: unknown): boolean {
   if (value === null || value === undefined) return true;
   if (Array.isArray(value)) return value.length === 0;
-  return typeof value === "object" && Object.keys(value).length === 0;
+  return typeof value === "object" && Object.entries(value).every(([key, item]) => item === undefined || (item === null && INK.has(key)));
 }
 
 const keys = new WeakMap<object, string>();
@@ -44,7 +47,8 @@ function canonical(value: unknown): string {
   if (Array.isArray(value)) text = `[${value.map(canonical).join(",")}]`;
   else {
     const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([key, item]) => item !== undefined && !(EMPTYABLE.has(key) && blank(item)))
+      // An empty block id or writing space reads as none: stored pages leave them out (page-blocks.ts).
+      .filter(([key, item]) => item !== undefined && !(EMPTYABLE.has(key) && blank(item)) && !(item === null && INK.has(key)))
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     text = `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(",")}}`;
   }
