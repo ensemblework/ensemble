@@ -23,8 +23,12 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, parse, relative } from "node:path";
 import { stateDir } from "../remote/store.js";
 
-/** `readOnly`: the server says it only reads (GitHub's built-in server at its read-only address). */
-export type AgentMcpServer = { name: string; source: string; readOnly: boolean };
+/**
+ * `readOnly`: the server says it only reads (GitHub's built-in server at its read-only address). `transport`: how Codex
+ * starts it, as its own list says: a server switched off for a turn names it again, since one from a plugin has no entry
+ * in the settings file and Codex refuses an entry without one ("invalid transport").
+ */
+export type AgentMcpServer = { name: string; source: string; readOnly: boolean; transport?: { command: string } | { url: string } };
 /**
  * The servers, and whether the agent listed them itself (`mcp list --json`), else they were read from its settings file.
  * `names`: every server's name, those switched off too (Codex), which Ensemble's own server must not take.
@@ -134,8 +138,10 @@ export async function codexMcpServers(bin: string, folder: string, env: NodeJS.P
   return remembered(await keyOf("codex", bin, folder, [join(home, "config.toml")]), async () => {
     const found = listed(await printed(bin, ["mcp", "list", "--json"], folder, env));
     if (Array.isArray(found)) {
-      const named = found.filter((server): server is { name: string; enabled?: unknown } => typeof (server as { name?: unknown })?.name === "string");
-      const servers = named.filter((server) => server.enabled !== false).map((server) => ({ name: server.name, source: "user", readOnly: false }));
+      const named = found.filter((server): server is { name: string; enabled?: unknown; transport?: { command?: unknown; url?: unknown } } => typeof (server as { name?: unknown })?.name === "string");
+      const transportOf = ({ transport }: (typeof named)[number]): Pick<AgentMcpServer, "transport"> =>
+        typeof transport?.command === "string" ? { transport: { command: transport.command } } : typeof transport?.url === "string" ? { transport: { url: transport.url } } : {};
+      const servers = named.filter((server) => server.enabled !== false).map((server) => ({ name: server.name, source: "user", readOnly: false, ...transportOf(server) }));
       return { servers, listed: true, names: named.map((server) => server.name) };
     }
     const text = await readFile(join(home, "config.toml"), "utf8").catch(() => "");

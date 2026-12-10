@@ -1049,7 +1049,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   }
 });
 
-test("when the person's Codex has an ensemble server of its own, Ensemble's takes another name, its instructions name that one, and only it may ask", async () => {
+test("when the person's Codex has an ensemble server of its own, Ensemble's takes another name, its instructions name that one, and only it may ask; a plugin's server switched off stays a valid entry", async () => {
   const { forgetMcpServersForTests } = await import("./agent-mcp.js");
   forgetMcpServersForTests();
   const root = mkdtempSync(join(tmpdir(), "ensemble-codex-name-"));
@@ -1058,7 +1058,13 @@ test("when the person's Codex has an ensemble server of its own, Ensemble's take
   const log = join(root, "codex.jsonl");
   // `ensemble mcp setup` names the person's own server (the hosted /mcp, by url) ensemble; a stdio server merged into it fails.
   writeFileSync(join(bin, "codex"), `#!/usr/bin/env node
-if (process.argv[2] === 'mcp') { console.log(JSON.stringify([{ name: 'ensemble', enabled: true }, { name: 'desktop-commander', enabled: true }])); process.exit(0); }
+if (process.argv[2] === 'mcp') {
+  console.log(JSON.stringify([
+    { name: 'ensemble', enabled: true, transport: { type: 'streamable_http', url: 'https://api.ensemblework.com/mcp' } },
+    { name: 'browser_repl', enabled: true, transport: { type: 'stdio', command: '/opt/plugins/browser/repl', args: [] } },
+  ]));
+  process.exit(0);
+}
 const { appendFileSync } = require('node:fs');
 const note = (entry) => appendFileSync(process.env.STANDIN_CODEX, JSON.stringify(entry) + "\\n");
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
@@ -1108,8 +1114,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   try {
     await runAgentTurn(turn, io);
     const [started, ...answers] = entries();
-    assert.deepEqual(Object.keys(started!.servers!), ["ensemble", "desktop-commander", "ensemble_run"]);
-    assert.deepEqual(started!.servers!.ensemble, { enabled: false }, "theirs is switched off, not overwritten by a stdio server");
+    assert.deepEqual(Object.keys(started!.servers!), ["ensemble", "browser_repl", "ensemble_run"]);
+    assert.deepEqual(started!.servers!.ensemble, { url: "https://api.ensemblework.com/mcp", enabled: false }, "theirs is switched off, not overwritten by a stdio server");
+    // A plugin's server has no entry in config.toml: switched off, it keeps the transport Codex listed, or Codex refuses the entry.
+    assert.deepEqual(started!.servers!.browser_repl, { command: "/opt/plugins/browser/repl", enabled: false });
     assert.ok(started!.servers!.ensemble_run!.command, "Ensemble's own server runs as ensemble_run");
     assert.equal(started!.instructions, `Ensemble's tools (the "ensemble_run" MCP server, so hub_list_tasks may appear as mcp__ensemble_run__hub_list_tasks). Use the ensemble_run MCP server's tools.`);
     assert.deepEqual(Object.fromEntries(answers.map((entry) => [entry.answered, entry.action])), { ensemble: "decline", ensemble_run: "accept" }, "only Ensemble's server may ask");
