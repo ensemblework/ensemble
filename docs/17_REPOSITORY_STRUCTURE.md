@@ -151,10 +151,13 @@ apps/agent-runtime/ensemble_agent/
 └── plots/                    Matplotlib parse/run worker
 apps/agent-runtime/tests/     pytest suite
 
-apps/landing/                 app/ (home, four topic pages, /download, /privacy, /terms, robots, sitemap; fonts/ holds the
-                              JetBrains Mono box-drawing and symbol glyphs Google's Latin subset lacks, with their OFL), lib/
-                              (site, topics, download.ts install data), public/ (install.sh, install.ps1, llms.txt,
-                              IndexNow key), scripts/indexnow.mjs, vercel.json (script headers, ensemblework.app redirects)
+apps/landing/                 app/ (home with its own home.css, four topic pages, /download, /privacy, /terms, robots, sitemap;
+                              fonts/ holds the JetBrains Mono box-drawing and symbol glyphs Google's Latin subset lacks, with
+                              their OFL), components/home/ (the home page's interactive parts: the meeting-to-review loop, the
+                              product tour with a page visitors can draw on, the role switcher), lib/ (site, topics, download.ts
+                              install data), public/ (install.sh, install.ps1, llms.txt, IndexNow key, apps/ logos copied from
+                              hub-web's connector brands), scripts/indexnow.mjs, vercel.json (script headers, ensemblework.app
+                              redirects)
                               Privacy/terms own the hosted Google-data and Limited Use disclosures linked by the Google connector.
                               lib/site.ts owns the contact addresses used by the footer, legal pages and Organization metadata.
 apps/context-bridge/          src/ (MCP server; exports ./server, ./hub, ./config), clients/ (editor configs), test/, scripts/
