@@ -215,6 +215,14 @@ export default function PdfViewer({ file, bytes, compact }: ViewerProps) {
   const onSize = useCallback((number: number, size: Size) => setSizes((all) => (all[number] ? all : { ...all, [number]: size })), []);
   const setInkPages = useFileInk()?.setPages;
   const rowSpace = useInkRowSpace();
+  // The tool row's room opens above the pages once the first pen stroke has ended. Scrolled into the file, the
+  // viewer scrolls by as much, so the page just drawn on stays where it is; at the top, page 1 moves below the row.
+  const lastRowSpace = useRef(rowSpace);
+  useLayoutEffect(() => {
+    const delta = rowSpace - lastRowSpace.current;
+    lastRowSpace.current = rowSpace;
+    if (scroller && delta && scroller.scrollTop > 0) scroller.scrollTop += delta;
+  }, [rowSpace, scroller]);
   const inkDoc = state && "doc" in state ? state.doc : null;
   const failed = Boolean(state && "error" in state);
   // Annotation: every page's size is read only when the first stroke makes the file's drawing (pageSizes walks

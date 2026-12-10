@@ -110,6 +110,8 @@ function drawingStore() {
       return reply(200, { seq: page.seq, elements: [...page.rows.values()].filter((row) => row.seq > since).map((row) => row.element) });
     }
     if (elements && method === "POST") {
+      // `down`: no connection; the write never reaches the server.
+      if (state.mode === "down") return route.abort("internetdisconnected");
       // `off`: the module was switched off, as hub-api's module gate answers.
       if (state.mode === "off") return reply(404, { error: "Not part of this template." });
       const body = request.postDataJSON();
@@ -168,6 +170,16 @@ async function pen(cdp, points, { pointerType = "pen", steady = false } = {}) {
   }
   const [x1, y1] = points[points.length - 1];
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: x1, y: y1, button: "left", buttons: 0, clickCount: 1, pointerType, force: 0 });
+}
+
+/** A pen pressed and moved but not lifted yet; call the result to lift it. */
+async function penDown(cdp, points) {
+  const [x0, y0] = points[0];
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x0, y: y0, button: "none", buttons: 0, pointerType: "pen" });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: x0, y: y0, button: "left", buttons: 1, clickCount: 1, pointerType: "pen", force: 0.4 });
+  for (const [x, y] of points.slice(1)) await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "left", buttons: 1, pointerType: "pen", force: 0.4 });
+  const [x1, y1] = points[points.length - 1];
+  return () => cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: x1, y: y1, button: "left", buttons: 0, clickCount: 1, pointerType: "pen", force: 0 });
 }
 
 const line = (x0, y0, x1, y1, n = 18) => Array.from({ length: n }, (_, i) => [x0 + ((x1 - x0) * i) / (n - 1), y0 + ((y1 - y0) * i) / (n - 1)]);
@@ -247,9 +259,15 @@ const scroller = (page) => page.locator("[data-pdf-viewer] .overflow-auto");
   await page.waitForSelector('[data-ink-frame="file:harness-pdf:0"]', { state: "attached", timeout: 20_000 });
   assert.equal(await page.locator(".ink-row").count(), 0, "no tool row before a pen is seen");
 
-  // A pen circles a clause on page 1 without pressing Annotate.
+  // A pen circles a clause on page 1 without pressing Annotate. The tool row shows at the first contact, but the
+  // page does not move under the pen until the stroke ends.
   const box = await page.locator('[data-pdf-page="1"]').boundingBox();
-  await pen(cdp, ellipse(box.x + box.width * 0.42, box.y + box.height * 0.3, box.width * 0.2, box.height * 0.03));
+  const lift = await penDown(cdp, ellipse(box.x + box.width * 0.42, box.y + box.height * 0.3, box.width * 0.2, box.height * 0.03));
+  await page.waitForTimeout(250);
+  assert.ok(await page.locator(".ink-row").isVisible(), "the tool row shows at the first pen contact");
+  const during = await page.locator('[data-pdf-page="1"]').boundingBox();
+  assert.ok(Math.abs(during.y - box.y) < 0.5, `the page stays under the pen during the first stroke (${box.y} then ${during.y})`);
+  await lift();
   await waitWrites(store, 1);
   assert.ok(await page.locator(".ink-row").isVisible(), "the tool row shows once a pen is seen");
   const made = store.calls.find((call) => call.method === "POST" && call.path === "/api/drawings/file/harness-pdf");
@@ -418,15 +436,46 @@ const scroller = (page) => page.locator("[data-pdf-viewer] .overflow-auto");
   await page.getByRole("button", { name: "Previous slide" }).click();
   await page.waitForSelector('[data-ink-frame="file:harness-pptx:0"] path[d]');
   sameSpot(onFirst, await strokeOnPage(page, "file:harness-pptx:0", '[data-slide="1"]:has([data-ink-frame])'), "slide 1 again");
+
   // A narrower window draws the slide smaller: the ink shrinks with it.
   await page.setViewportSize({ width: 900, height: 700 });
   await page.waitForTimeout(500);
   sameSpot(onFirst, await strokeOnPage(page, "file:harness-pptx:0", '[data-slide="1"]:has([data-ink-frame])'), "slide resized");
+
+  // A stroke, then Next slide, then Undo: the slide left behind keeps its frame, so the stroke is undone and saved.
+  const s1 = await slide.boundingBox();
+  const before = liveMarks(store, "harness-pptx", 0).length;
+  await pen(cdp, line(s1.x + s1.width * 0.2, s1.y + s1.height * 0.75, s1.x + s1.width * 0.6, s1.y + s1.height * 0.75));
+  await until(() => liveMarks(store, "harness-pptx", 0).length === before + 1, "the second stroke on slide 1");
+  await page.getByRole("button", { name: "Next slide" }).click();
+  await page.waitForSelector('[data-slide="2"]:has([data-ink-frame="file:harness-pptx:1"])');
+  assert.equal(await page.locator('[data-ink-frame="file:harness-pptx:0"]').count(), 1, "slide 1's frame stays mounted while slide 2 shows");
+  await page.locator('.ink-row button[aria-label^="Undo"]').click();
+  await until(() => liveMarks(store, "harness-pptx", 0).length === before, "Undo on slide 2 undoes slide 1's last stroke, and it is saved");
+  // A pen on slide 2 draws on slide 2, never on the hidden slide 1.
+  const s2 = await page.locator('[data-slide="2"]:has([data-ink-frame])').boundingBox();
+  await pen(cdp, line(s2.x + s2.width * 0.3, s2.y + s2.height * 0.5, s2.x + s2.width * 0.7, s2.y + s2.height * 0.5));
+  await until(() => liveMarks(store, "harness-pptx", 1).length === 1, "slide 2's stroke");
+  assert.equal(liveMarks(store, "harness-pptx", 0).length, before, "nothing landed on slide 1");
+  await page.getByRole("button", { name: "Previous slide" }).click();
+  await page.waitForSelector('[data-slide="1"]:has([data-ink-frame="file:harness-pptx:0"])');
+
+  // Offline: a stroke on slide 1 waits on this device; after Next slide it is sent once the connection is back.
+  store.state.mode = "down";
+  const offline = await slide.boundingBox();
+  await pen(cdp, line(offline.x + offline.width * 0.25, offline.y + offline.height * 0.6, offline.x + offline.width * 0.55, offline.y + offline.height * 0.65));
+  await page.waitForSelector('[data-file-ink-status="device"]', { timeout: 15_000 });
+  await page.getByRole("button", { name: "Next slide" }).click();
+  await page.waitForSelector('[data-slide="2"]:has([data-ink-frame="file:harness-pptx:1"])');
+  store.state.mode = "ok";
+  await until(() => liveMarks(store, "harness-pptx", 0).length === before + 1, "the offline stroke on slide 1 is sent while slide 2 shows", 40_000);
+  await page.getByRole("button", { name: "Previous slide" }).click();
+  await page.waitForSelector('[data-slide="1"]:has([data-ink-frame="file:harness-pptx:0"])');
   await unchanged(page);
   onlyDrawingCalls(store, "harness-pptx");
   assert.deepEqual(errors, [], "no page errors");
   await context.close();
-  console.log("ok  Slides: pen draws on the slide in slide units, each slide keeps its own ink");
+  console.log("ok  Slides: pen draws on the slide in slide units, each slide keeps its own ink; Undo and an offline stroke reach a slide left behind");
 }
 
 // ── The pen's thickness is the same on a PDF, a slide and a 4,000 px picture ──

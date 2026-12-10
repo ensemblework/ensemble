@@ -43,6 +43,12 @@ export function useInkContext(): InkContextValue {
   return value;
 }
 
+/** Whether a stroke, erase, lasso or move is in progress: a host that changes its layout for the ink waits for it. */
+export function useInkBusy(): boolean {
+  const { store } = useInkContext();
+  return useSyncExternalStore(store.subscribeBusy, store.busy, store.busy);
+}
+
 /** Tool, mode, pen and selection state plus the actions hosts call from their own controls. */
 export function useInk(): InkUiState & InkActions {
   const { store, actions } = useInkContext();

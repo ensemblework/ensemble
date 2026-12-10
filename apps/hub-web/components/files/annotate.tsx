@@ -4,16 +4,19 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PenLine } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { INK_PAGE_BUDGET, pageLimit, type StoredElement } from "@ensemble/drawing";
 import type { FileFormat } from "@ensemble/shared-types";
-import { InkLayer, useInk, type InkElement, type InkMode } from "@/components/ink";
+import { InkLayer, useInk, useInkBusy, type InkElement, type InkMode } from "@/components/ink";
 import { useToast } from "@/components/toast";
 import { drawApi, type DrawApi, type DrawingChangedNotice, type DrawingTarget } from "@/lib/api-draw";
 import { canvasKey, SAVE_LABELS, type SaveStatus } from "@/lib/draw/sync";
 import { useDrawingSync } from "@/lib/draw/use-drawing";
 import { DRAWING_CHANGED_EVENT } from "@/lib/events";
 import { cx } from "@/components/ui";
+import { FileInkContext, useFileInk, type FileInkValue, type InkPages, type InkReadiness, type PageSize, type PageState } from "./file-ink-context";
+
+export { INK_PAGES_MAX, INK_ROW_SPACE, useFileInk, useInkRowSpace, useKeptPage, type InkPages, type InkReadiness, type PageSize } from "./file-ink-context";
 
 /**
  * Annotation on a file's own screen (docs/stylus-drawing-build.md, D5): the ink layer over the viewers that
@@ -33,73 +36,29 @@ export function annotatable(format: FileFormat): boolean {
   return format.ext === "pdf" || format.ext === "pptx" || (format.kind === "image" && RASTER.has(format.ext));
 }
 
-/** Pages a file's ink can be stored for (the drawing routes' FILE_PAGES_MAX); a longer PDF takes no ink. */
-export const INK_PAGES_MAX = 2_000;
-/** Room the tool row takes over the top of a viewer while it shows: the stage is padded by it. */
-export const INK_ROW_SPACE = 56;
 /** How long one read of the file's drawing serves every page's sync before it is read again. */
 const DOCUMENT_FRESH_MS = 10_000;
 
-/** A page's size in its own units. */
-export type PageSize = { width: number; height: number };
-/**
- * What a viewer tells the annotation: every page's size, read only when the first stroke makes the file's
- * drawing; or `false` when it cannot take ink (more pages than INK_PAGES_MAX, or a preview that failed).
- */
-export type InkPages = (() => Promise<readonly PageSize[]>) | false;
-/** Whether the open viewer can take ink: not yet known, yes, or no. */
-export type InkReadiness = "unknown" | "ready" | "none";
-
-type PageState = { status: SaveStatus; reason: string | null };
 const WORST: readonly SaveStatus[] = ["failed", "off", "device", "saving", "saved"];
 
-type FileInkValue = {
-  fileId: string;
-  /** `pen`: a pen draws and everything else reads the file; `draw`: Annotate is on, a mouse draws too; `off`: read only. */
-  mode: InkMode;
-  /** Source pages (0-based) that already have ink, so frames mount there even when no one can draw. */
-  inked: ReadonlySet<number>;
-  /** Pages drawn on in this visit or with unsent marks: their frames stay mounted when they scroll away, so undo and retries keep working. */
-  keep: ReadonlySet<number>;
-  keepPage: (page: number) => void;
-  setPages: (pages: InkPages | null) => void;
-  ready: boolean;
-  /** The original changed after these marks were made (its hash differs from the drawing's). */
-  changed: boolean;
-  /** Whether the tool row shows over the top of the viewer (a pen was seen, or Annotate is on). */
-  rowShown: boolean;
-  client: DrawApi;
-  report: (page: number, state: PageState | null) => void;
-};
-
-const FileInkContext = createContext<FileInkValue | null>(null);
-
-/** The annotation around a viewer, or null: a card inside a page, a file that cannot be annotated, or drawing off. */
-export function useFileInk(): FileInkValue | null {
-  return useContext(FileInkContext);
-}
-
-/** Pixels to leave at the top of a viewer for the tool row: INK_ROW_SPACE while it shows, else 0. */
-export function useInkRowSpace(): number {
-  return useFileInk()?.rowShown ? INK_ROW_SPACE : 0;
-}
-
 type DocumentRead = Awaited<ReturnType<DrawApi["document"]>>;
-type ClientState = { cache: { at: number; value: DocumentRead } | null; reading: Promise<DocumentRead> | null; pages: InkPages | null; made: () => void };
+/** `opened`: the copy `open` answered, from before the first stroke was written: it answers page reads only. */
+export type ClientState = { cache: { at: number; value: DocumentRead; opened?: boolean } | null; reading: Promise<DocumentRead> | null; pages: InkPages | null; made: () => void };
 
 /**
  * The drawing routes as every page of one file shares them: one read of the file's drawing serves every page's
  * sync for a few seconds (a notice for the file drops it), a page with no marks starts empty without a read,
  * and the first stroke's `open` waits for every page's size only then.
  */
-function fileClient(base: DrawApi, fileId: string, state: ClientState): DrawApi {
+export function fileClient(base: DrawApi, fileId: string, state: ClientState): DrawApi {
   const mine = (target: DrawingTarget) => target.kind === "file" && target.id === fileId;
   const fresh = () => (state.cache && Date.now() - state.cache.at < DOCUMENT_FRESH_MS ? state.cache.value : null);
   return {
     ...base,
     document: (target) => {
       if (!mine(target)) return base.document(target);
-      const hit = fresh();
+      // Right after `open` the copy it answered lists every page empty, the first stroke's included: read again.
+      const hit = state.cache?.opened ? null : fresh();
       if (hit) return Promise.resolve(hit);
       state.reading ??= base
         .document(target)
@@ -116,7 +75,7 @@ function fileClient(base: DrawApi, fileId: string, state: ClientState): DrawApi 
       if (!mine(target)) return base.open(target, pages);
       const sizes = pages ?? (state.pages ? await state.pages() : undefined);
       const made = await base.open(target, sizes ? [...sizes] : undefined);
-      state.cache = { at: Date.now(), value: made };
+      state.cache = { at: Date.now(), value: made, opened: true };
       state.made();
       return made;
     },
@@ -223,11 +182,18 @@ export function FileAnnotation({ fileId, enabled, mode, onModeChange, onReadines
   );
 }
 
-/** Reports whether the tool row shows, read from the ink layer's own state. */
+/**
+ * Reports whether the viewers leave room for the tool row. The row itself shows at the first pen contact, but
+ * its room is taken only once that stroke has ended: moving the page under the tip would bend the stroke.
+ */
 function RowWatch({ onChange }: { onChange: (shown: boolean) => void }) {
   const ink = useInk();
+  const busy = useInkBusy();
   const shown = ink.mode !== "off" && (ink.penSeen || ink.mode === "draw");
-  useEffect(() => onChange(shown), [shown, onChange]);
+  useEffect(() => {
+    if (!shown) onChange(false);
+    else if (!busy) onChange(true);
+  }, [shown, busy, onChange]);
   return null;
 }
 
@@ -289,11 +255,6 @@ export function FilePageInk({ page, size }: { page: number; size: PageSize }) {
   const ink = useFileInk();
   if (!ink || !ink.ready || (ink.mode === "off" && !ink.inked.has(page))) return null;
   return <PageFrame ink={ink} page={page} size={size} />;
-}
-
-/** Whether a page's frame should stay mounted although it is far from the screen. */
-export function useKeptPage(page: number): boolean {
-  return useFileInk()?.keep.has(page) ?? false;
 }
 
 function PageFrame({ ink, page, size }: { ink: FileInkValue; page: number; size: PageSize }) {

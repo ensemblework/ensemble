@@ -193,6 +193,26 @@ export const SlideView = memo(function SlideView({ deck, slide, urls, width, chi
   );
 });
 
+/**
+ * The ink frames of the slides in `pages`, all the slide's size. The one shown lies over the slide; the others
+ * wait off-screen and hidden, where no pointer reaches them (the ink layer picks a frame by its place on screen),
+ * so their undo history and their saving go on while another slide shows.
+ */
+function SlideInks({ pages, shown, size }: { pages: readonly number[]; shown: number; size: { width: number; height: number } }) {
+  const units = useMemo(() => ({ width: size.width, height: size.height }), [size.width, size.height]);
+  return pages.map((page) => (
+    <div
+      key={page}
+      className="absolute"
+      style={page === shown ? { inset: 0 } : { left: -100_000, top: 0, width: "100%", height: "100%", visibility: "hidden", pointerEvents: "none" }}
+      aria-hidden={page === shown ? undefined : true}
+      data-slide-ink={page}
+    >
+      <FilePageInk page={page} size={units} />
+    </div>
+  ));
+}
+
 function useDeck(bytes: ArrayBuffer): { deck: PptxDeck | null; error: string | null } {
   const [state, setState] = useState<{ deck: PptxDeck | null; error: string | null }>({ deck: null, error: null });
   useEffect(() => {
@@ -278,11 +298,15 @@ export default function PptxViewer({ file, bytes, compact }: ViewerProps) {
     else if (deck) setInkPages(() => Promise.resolve(deck.slides.map(() => ({ width: deck.width, height: deck.height }))));
     return () => setInkPages(null);
   }, [setInkPages, deck, error, compact]);
-  // The slide's ink, kept as one element while the slide and its size stay, so SlideView's memo holds.
-  const slideInk = useMemo(
-    () => (deck && count ? <FilePageInk key={index} page={Math.min(index, count - 1)} size={{ width: deck.width, height: deck.height }} /> : null),
-    [deck, count, index],
-  );
+  // Ink frames for the slide shown and every slide drawn on in this visit or with unsent marks (`keep`): one
+  // frame per slide, keyed by it, so moving between slides never remounts one. Undo still reaches a stroke on
+  // a slide left behind, and an unsent stroke there keeps retrying while another slide shows.
+  const kept = useFileInk()?.keep;
+  const inkPages = useMemo(() => {
+    if (!deck || !count) return [];
+    const shown = Math.min(index, count - 1);
+    return [...new Set([shown, ...(kept ?? [])])].filter((page) => page < count).sort((a, b) => a - b);
+  }, [deck, count, index, kept]);
 
   const context = useContext(PresentContext);
   const present = compact ? null : context;
@@ -340,9 +364,10 @@ export default function PptxViewer({ file, bytes, compact }: ViewerProps) {
           <SlideView deck={deck} slide={slide} urls={urls} width={slideWidth} />
         ) : (
           <FileInkSurface>
-            <SlideView deck={deck} slide={slide} urls={urls} width={slideWidth}>
-              {slideInk}
-            </SlideView>
+            <div className="relative overflow-hidden" style={{ width: slideWidth, height: (deck.height * slideWidth) / deck.width }} data-slide={slide.number}>
+              <SlideView deck={deck} slide={slide} urls={urls} width={slideWidth} />
+              <SlideInks pages={inkPages} shown={Math.min(index, count - 1)} size={deck} />
+            </div>
           </FileInkSurface>
         )
       ) : (

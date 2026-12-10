@@ -7,7 +7,7 @@ import { fileFormat, type FileFormat, type FileRecord } from "@ensemble/shared-t
 import { ApiError, inItemView } from "@/lib/api";
 import { viewerFor, type ViewerKind } from "@/lib/files/formats";
 import { Spinner, cx } from "../ui";
-import { useFileInk } from "./annotate";
+import { useFileInk } from "./file-ink-context";
 import { useFileBytes, useFileRecord } from "./use-file";
 import { DetailsCard } from "./viewers/details-card";
 import { ViewerNote, type ViewerProps } from "./viewers/shared";
