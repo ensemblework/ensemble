@@ -747,9 +747,10 @@ export async function judgeEngineCall(ctx: JobContext, call: EngineCall): Promis
   if (tool === "AskUserQuestion") return questions(ctx, input, call.signal);
   if (HARMLESS.has(tool)) return ALLOW;
   if (READS.has(tool) || WRITES.has(tool)) {
-    // Where each path really is: a link in the folder can lead out of it.
+    // Where each path really is: a link in the folder can lead out of it. A Glob's own pattern names a place too (`globRoot`).
     const realRoot = await realOutside(ctx.root);
-    const paths = await Promise.all(pathsOf(input).map(async (path) => ({ full: toolPath(ctx.root, path), real: await realOutside(toolPath(ctx.root, path)) })));
+    const glob = tool === "Glob" ? globRoot(input.pattern) : null;
+    const paths = await Promise.all([...pathsOf(input), ...(glob ? [glob] : [])].map(async (path) => ({ full: toolPath(ctx.root, path), real: await realOutside(toolPath(ctx.root, path)) })));
     const write = WRITES.has(tool);
     const inside = paths.filter(({ real }) => within(realRoot, real));
     for (const { full, real } of paths) {

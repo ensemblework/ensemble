@@ -1240,6 +1240,15 @@ test("a run reads the skills it was given in every mode, never writes them, and 
     assert.equal((await outsidePath(own.run, join(skill, "SKILL.md"), false)).held, null);
     assert.ok((await outsidePath(own.run, join(other, "SKILL.md"), false)).held);
     assert.deepEqual(own.asked, []);
+    // An agent's Glob is judged where its pattern looks too, with no path given: the data folder no, the run's own skills yes.
+    for (const [mode, run] of Object.entries(allModes(folder))) {
+      Object.assign(run, reads);
+      assert.equal((await judgeEngineCall(run, { tool: "Glob", input: { pattern: `${join(base, "data")}/*.key` } })).decision, "deny", mode);
+      assert.equal((await judgeEngineCall(run, { tool: "Glob", input: { pattern: `${join(base, "data", "skills")}/*/../../*.key` } })).decision, "deny", mode);
+      assert.equal((await judgeEngineCall(run, { tool: "Glob", input: { pattern: `${join(base, "data", "skills", "space-2")}/*/*/SKILL.md` } })).decision, "deny", mode);
+      assert.equal((await judgeEngineCall(run, { tool: "Glob", input: { pattern: `${space}/*/*/SKILL.md` } })).decision, "allow", mode);
+      assert.equal((await judgeEngineCall(run, { tool: "Glob", input: { pattern: "src/**/*.ts" } })).decision, "allow", `${mode}: a pattern in the folder`);
+    }
     // A glob that climbs back out after its wildcard is judged where it lands.
     assert.equal((await judgeFloor(folder, { tool: "Glob", input: { pattern: `${join(base, "data", "skills")}/*/../../*.key` } })).decision, "deny");
   } finally {
