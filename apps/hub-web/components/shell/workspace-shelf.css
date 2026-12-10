@@ -11,6 +11,8 @@
 .shelf-libraries .nav-link { justify-content:center; gap:5px; min-height:38px; padding:4px; background:color-mix(in srgb,var(--panel) 64%,var(--sidebar)); font-size:13px; }
 .shelf-libraries .sidebar-label { flex:0 1 auto; }
 .shelf-libraries .nav-link:is(:hover,[data-active]) { background:var(--raised); }
+/* A third library (Whiteboard, with the drawings module) takes the full row under Pages and Boards. */
+.shelf-library-wide { grid-column:1 / -1; min-width:0; }
 .shelf-pins { position:relative; min-width:0; }
 .shelf-all { margin-top:2px; }
 .shelf-foot { margin-top:auto; padding-top:6px; border-top:1px solid var(--line); }
