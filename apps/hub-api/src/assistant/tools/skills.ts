@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { defineTool, toolOk } from "../types.js";
 import { assistantRequest } from "../request.js";
-import { isLearned, LEARNED_ONLY, LIBRARY_SKILL_REFUSAL } from "../../lib/skill-kinds.js";
+import { skillKind } from "@ensemble/shared-types";
+import { LEARNED_ONLY, LIBRARY_SKILL_REFUSAL } from "../../lib/skill-kinds.js";
 
 export const skillTools = [
   defineTool({
@@ -32,7 +33,7 @@ export const skillTools = [
         select: { id: true, name: true, slug: true, version: true, body: true, provenance: true },
       });
       if (!skill) throw new Error("call hub_list_skills and match by name; never invent a skill.");
-      if (!isLearned(skill)) throw new Error(LIBRARY_SKILL_REFUSAL);
+      if (skillKind(skill) !== "learned") throw new Error(LIBRARY_SKILL_REFUSAL);
       const { provenance: _provenance, ...shown } = skill;
       const body = skill.body.slice(input.offset, input.offset + 4500);
       const versions = input.includeVersions ? await ctx.prisma.skillVersion.findMany({ where: { skillId: skill.id }, orderBy: { version: "desc" }, take: 3, select: { version: true, note: true, createdAt: true } }) : undefined;
@@ -49,21 +50,25 @@ export const skillTools = [
       if (input.action === "update" && !input.expectedVersion) throw new Error("Send expectedVersion from hub_read_skill.");
       const current = input.skillId ? await ctx.prisma.skill.findFirst({ where: { id: input.skillId, userId: ctx.userId }, select: { name: true, provenance: true } }) : null;
       if (input.skillId && !current) throw new Error("That skill is not in this space. Call hub_list_skills and use an id it returns.");
-      if (current && !isLearned(current)) throw new Error(LIBRARY_SKILL_REFUSAL);
+      if (current && skillKind(current) !== "learned") throw new Error(LIBRARY_SKILL_REFUSAL);
       const name = current && input.name && input.name !== current.name ? `“${current.name}” (renamed “${input.name}”)` : `“${current?.name ?? input.name}”`;
       return `${input.action.charAt(0).toUpperCase()}${input.action.slice(1)} personal skill ${name}${input.body ? `: ${input.body.slice(0, 700)}` : ""}${input.enabled !== undefined ? `; ${input.enabled ? "turn it on" : "turn it off"}` : ""}.`;
     },
     async run(ctx, input) {
       // Checked again when applied: Apply may come long after the preview.
-      const target = input.skillId ? await ctx.prisma.skill.findFirst({ where: { id: input.skillId, userId: ctx.userId }, select: { provenance: true } }) : null;
-      if (target && !isLearned(target)) throw new Error(LIBRARY_SKILL_REFUSAL);
+      const target = input.skillId ? await ctx.prisma.skill.findFirst({ where: { id: input.skillId, userId: ctx.userId }, select: { name: true, provenance: true } }) : null;
+      if (target && skillKind(target) !== "learned") throw new Error(LIBRARY_SKILL_REFUSAL);
       let result;
       if (input.action === "create") result = await assistantRequest(ctx, "POST", "/api/skills", { name: input.name, description: input.description, body: input.body });
       else if (input.action === "update") result = await assistantRequest(ctx, "PATCH", `/api/skills/${input.skillId}`, { name: input.name, description: input.description, body: input.body, enabled: input.enabled, expectedVersion: input.expectedVersion, note: "Edited through the assistant" });
       else if (input.action === "restore") result = await assistantRequest(ctx, "POST", `/api/skills/${input.skillId}/restore`, { version: input.version });
-      else result = await assistantRequest(ctx, "DELETE", `/api/skills/${input.skillId}`);
+      else {
+        // To Trash, with Undo, as the Skills page does.
+        result = await assistantRequest(ctx, "DELETE", `/api/skills/${input.skillId}`);
+        return toolOk(`Moved personal skill “${target?.name ?? "skill"}” to Trash.`, { id: input.skillId, undoEntryId: result.undoEntryId ?? null }, { href: "/skills", invalidate: ["skills"] });
+      }
       const skill = result.skill;
-      const verb = { create: "Created", update: "Updated", restore: "Restored", delete: "Deleted" }[input.action];
+      const verb = { create: "Created", update: "Updated", restore: "Restored" }[input.action];
       return toolOk(skill?.name ? `${verb} personal skill “${skill.name}”.` : `Skill ${input.action} completed.`, skill ? { id: skill.id, name: skill.name, version: skill.version, enabled: skill.enabled } : result, { href: "/skills", invalidate: ["skills"] });
     }
   }),

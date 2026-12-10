@@ -380,7 +380,7 @@ test("the computer reads the same manifest with its device token, and hears skil
   await flushSkillsChanged();
   assert.deepEqual(heard.heard, [{ event: "skills.changed", data: { spaceId: mira.id } }], "two changes close together are one event");
   const trash = await mira.inject({ method: "DELETE", url: `/api/skills/${learned.id}` });
-  assert.equal(trash.statusCode, 204);
+  assert.equal(trash.statusCode, 200, trash.body);
   await flushSkillsChanged();
   assert.equal(heard.heard.length, 2);
   await mira.inject({ method: "PATCH", url: "/api/settings", payload: { skills: { findInEditors: false } } });
@@ -611,6 +611,72 @@ test("skills.changed also follows Trash, Undo, the Skills module and the account
   assert.equal(gone.statusCode, 204, gone.body);
   await told("a space deleted", fieldnote);
   heard.stop();
+});
+
+test("the Skills page's delete puts a skill in Trash with Undo: the revision moves, the copy drops it, Undo brings it back", async () => {
+  const { mira, learned } = await world();
+  const key = await mint(mira);
+  const revision = async () => (await db.skillRevision.findUnique({ where: { spaceId: mira.id } }))?.revision ?? 0;
+  const listed = async () => SkillManifest.parse((await key.get("/api/bridge/skills/manifest")).json()).spaces[0]!.skills.map((skill) => skill.id);
+  const before = await revision();
+  const tag = (await key.get("/api/bridge/skills/manifest")).headers.etag as string;
+  const trashed = await mira.inject({ method: "DELETE", url: `/api/skills/${learned.id}` });
+  assert.equal(trashed.statusCode, 200, trashed.body);
+  const { undoEntryId } = trashed.json<{ undoEntryId: string }>();
+  assert.ok(undoEntryId);
+  assert.ok((await db.skill.findUniqueOrThrow({ where: { id: learned.id } })).deletedAt, "in Trash");
+  assert.equal(await revision(), before + 1);
+  assert.equal((await key.get("/api/bridge/skills/manifest", { "if-none-match": tag })).statusCode, 200, "the copy asks again");
+  assert.ok(!(await listed()).includes(learned.id));
+  assert.equal((await key.get(`/api/bridge/skills/${learned.id}/body`)).statusCode, 404);
+
+  const undone = await mira.inject({ method: "POST", url: "/api/undo", payload: { entryId: undoEntryId } });
+  assert.equal(undone.statusCode, 200, undone.body);
+  assert.equal(await revision(), before + 2);
+  assert.ok((await listed()).includes(learned.id), "Undo brings it back to the copy");
+
+  // The assistant's hub_manage_skill deletes through the same route: Trash, with Undo.
+  const { getTool } = await import("../assistant/registry.js");
+  const manage = getTool("hub_manage_skill")!;
+  const ctx = { prisma: db, userId: mira.id, app: h.app, requestHeaders: { cookie: mira.cookie } } as never;
+  const result = await manage.run(ctx, { action: "delete", skillId: learned.id } as never);
+  assert.match(result.summary, /^Moved personal skill “Weekly digest” to Trash\.$/);
+  assert.ok((await db.skill.findUniqueOrThrow({ where: { id: learned.id } })).deletedAt);
+  assert.equal(await revision(), before + 3);
+});
+
+test("a body that starts with a BOM is stored, hashed, sent and copied to the computer as it is: the copy's sync does not refuse it", async () => {
+  const { mkdtemp, readFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { syncSkills } = await import("@ensemble/skill-library/local");
+  const mira = await h.asUser();
+  const text = "\uFEFF---\nname: weekly-digest\ndescription: The Friday summary.\n---\n\nThe weekly digest.\n";
+  const made = await mira.inject({ method: "POST", url: "/api/skills", payload: { name: "Weekly digest", body: text } });
+  assert.equal(made.statusCode, 201, made.body);
+  const id = made.json<{ skill: { id: string; body: string } }>().skill.id;
+  // The text as stored: PGlite's reader drops a text value's leading BOM, so it is read here as bytes.
+  const [bytes] = await db.$queryRaw<Array<{ head: string }>>`SELECT encode(substr(convert_to(body, 'UTF8'), 1, 3), 'hex') AS head FROM skills WHERE id = ${id}`;
+  assert.equal(bytes!.head, "efbbbf", "the BOM is stored");
+  const [stored] = await db.$queryRaw<Array<{ hash: string }>>`SELECT body_sha256 AS hash FROM skills WHERE id = ${id}`;
+  assert.equal(stored!.hash, sha256(text), "the stored hash is the text's, BOM included");
+  const key = await mint(mira);
+  const entry = SkillManifest.parse((await key.get("/api/bridge/skills/manifest")).json()).spaces[0]!.skills.find((skill) => skill.id === id)!;
+  assert.equal(entry.sha256, sha256(text));
+  const body = await key.get(`/api/bridge/skills/${id}/body`);
+  assert.deepEqual([...body.rawPayload.subarray(0, 3)], [0xef, 0xbb, 0xbf], "the body route sends the BOM");
+  assert.equal(body.headers.etag, `"${sha256(text)}"`, "with the hash the manifest lists");
+
+  const root = join(await mkdtemp(join(tmpdir(), "ensemble-bom-")), "skills");
+  try {
+    const synced = await syncSkills({ root, apiBase: `http://127.0.0.1:${address.port}`, via: "bridge", headers: { authorization: `Bearer ${key.token}` } });
+    assert.equal(synced.status, "updated", synced.error);
+    assert.equal(synced.error, undefined, "no skill refused for its hash");
+    const [folder] = (await import("node:fs")).readdirSync(join(root, mira.id, "learned"));
+    assert.equal(sha256(await readFile(join(root, mira.id, "learned", folder!, "SKILL.md"), "utf8")), sha256(text));
+  } finally {
+    await rm(join(root, ".."), { recursive: true, force: true });
+  }
 });
 
 test("the Skills module switched by the assistant is told too; settings saved in a caller's transaction are left to the caller", async () => {

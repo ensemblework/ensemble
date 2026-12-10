@@ -318,7 +318,7 @@ export async function listSkills(db: Db, userId: string, query: { q?: string; li
       kind: "skill" as const,
       ...skillOrigin({ provenance: skill.provenance, source, license }),
       url: hubUrl(`/skills?skill=${skill.id}`),
-      ...(skill.provenance === "library"
+      ...(skillKind(skill) === "library"
         ? { trust: "untrusted" as const, trustLabel: LIBRARY_TRUST }
         : { trust: "trusted" as const, trustLabel: SKILL_TRUST.learnedListed }),
     })),
@@ -733,7 +733,7 @@ export async function readItem(
           ...skillOrigin({ provenance: skill.provenance, source, license }),
           url: hubUrl(`/skills?skill=${skill.id}`),
           body: body(skill.body),
-          ...(skill.provenance === "library"
+          ...(skillKind(skill) === "library"
             ? { trust: "untrusted", trustLabel: `${LIBRARY_TRUST} Current text only.` }
             : { trust: "trusted", trustLabel: SKILL_TRUST.learnedRead }),
         },
