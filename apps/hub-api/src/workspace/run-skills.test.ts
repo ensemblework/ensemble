@@ -17,7 +17,7 @@ process.env.ENSEMBLE_REMOTE_STATE_DIR = join(scratch, "state");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 const { SKILLS } = await import("@ensemble/prompts");
-const { answerSkillTool, ensembleSkillsHere, ownerSkillsHere, pruneRunSkills, recordLabel, skillBlock, skillLines, SkillToolError } = await import("./run-skills.js");
+const { answerSkillTool, ensembleSkillsHere, ownerSkillsHere, pruneRunSkills, recordLabel, skillBlock, skillLines, skillReadsOf, SkillToolError } = await import("./run-skills.js");
 const { toolsFor } = await import("../../../../scripts/ensemble-ask-mcp.mjs");
 
 const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
@@ -119,6 +119,25 @@ test("a skill the run names is pointed to in the copy by id and text, synced onc
   // Nothing to be had: left out, the rest kept in order.
   const order = await ownerSkillsHere([{ id: "s-gone", name: "Gone", description: "" }, { id: "s-release", name: "release-notes", description: "" }], options);
   assert.deepEqual(order.map((skill) => skill.name), ["release-notes"]);
+});
+
+test("a skill another credential's space holds in the same copy is never pointed to, by id or by its text", async () => {
+  const copy = join(scratch, "copy-shared");
+  const other: Fixture = { id: "s-other", slug: "other", name: "other", description: "Use when.", kind: "library", text: "## Other\n\nSomeone else's skill.\n" };
+  copyOf(copy, [{ id: "space-1", skills: [release] }, { id: "space-x", skills: [other] }]);
+  mkdirSync(join(copy, "space-x", "library", "other", "references"), { recursive: true });
+  writeFileSync(join(copy, "space-x", "library", "other", "references", "private.md"), "private");
+  // The device synced space-1; an editor's key of another account synced space-x into the same copy.
+  const index = JSON.parse(readFileSync(join(copy, "index.json"), "utf8"));
+  index.credentials = { device: { spaces: ["space-1"], home: "space-1", at: NOW }, "bridge:0123456789abcdef": { spaces: ["space-x"], home: "space-x", at: NOW } };
+  writeFileSync(join(copy, "index.json"), JSON.stringify(index));
+  const kept = join(scratch, "kept-shared");
+  const options = { copy, kept, sync: async () => false, body: async () => null };
+  assert.deepEqual(await ownerSkillsHere([{ id: "s-other", name: "other", description: "", sha256: sha(other.text) }], options), [], "by id or hash: not this computer's own");
+  const [byText] = await ownerSkillsHere([{ id: "s-shared-y", name: "other", description: "", body: other.text }], options);
+  assert.ok(byText!.path.startsWith(kept), "the same text is kept for the run instead, without the other space's files");
+  const reads = await skillReadsOf([byText!], { fromWeb: false }, copy);
+  assert.ok(!reads.some((folder) => folder.includes("space-x")), JSON.stringify(reads));
 });
 
 test("the block lists the named skills, then ensemble for an agent with Ensemble's tools, then the finder's best few, never a manual-only one", async () => {

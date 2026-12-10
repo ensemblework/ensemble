@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir, realpath, rm, rmdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { gitBlobSha, shaAlgorithm } from "@ensemble/skill-library/github";
 import { git } from "../lib/git.js";
@@ -122,8 +122,21 @@ async function asLeft(dir: string, sha: string, siblings: Record<string, string>
 }
 
 /** The folders in the skill folder git tracks a file in, by name; null when git cannot tell. */
+/**
+ * Whether `root` is in a repository git can read ("repo"), in none ("none"), or under a `.git` that cannot be followed
+ * (a worktree whose repository moved, a broken `gitdir:` line): "unknown", where nothing is touched.
+ */
+async function gitStateOf(root: string): Promise<"repo" | "none" | "unknown"> {
+  if (await repositoryOf(root)) return "repo";
+  for (let at = resolve(root); ; at = dirname(at)) {
+    if (await lstat(join(at, ".git")).then(() => true, () => false)) return "unknown";
+    if (dirname(at) === at) return "none";
+  }
+}
+
 async function trackedIn(root: string, rel: string): Promise<Set<string> | null> {
-  if (!(await repositoryOf(root))) return new Set();
+  const state = await gitStateOf(root);
+  if (state !== "repo") return state === "none" ? new Set() : null;
   const listed = await git(root, ["-c", "core.fsmonitor=false", "ls-files", "-z", "--", rel]).catch(() => null);
   if (listed === null) return null;
   const names = new Set<string>();
@@ -131,9 +144,10 @@ async function trackedIn(root: string, rel: string): Promise<Set<string> | null>
   return names;
 }
 
-/** Whether git tracks the record in `root` (someone committed it), or cannot tell: then it is not Ensemble's to change. */
+/** Whether git tracks the record in `root` (someone committed it), or cannot tell (`gitStateOf`): then it is not Ensemble's to change. */
 async function recordTracked(root: string): Promise<boolean> {
-  if (!(await repositoryOf(root))) return false;
+  const state = await gitStateOf(root);
+  if (state !== "repo") return state === "unknown";
   const listed = await git(root, ["-c", "core.fsmonitor=false", "ls-files", "-z", "--", `${RECORD_DIR}/${RECORD_FILE}`]).catch(() => null);
   return listed === null || listed.length > 0;
 }

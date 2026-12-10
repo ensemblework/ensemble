@@ -133,6 +133,15 @@ test("a record git tracks is the repository's: it, its folders and the exclude f
   assert.equal(readFileSync(join(root, ".git/info/exclude"), "utf8"), exclude);
 });
 
+test("under a .git that cannot be followed (a worktree whose repository moved), git cannot tell: nothing is touched", async () => {
+  const root = join(scratch, "broken-worktree");
+  const set = { ".claude/skills": ["ensemble-planning"] };
+  leftovers(root, set);
+  writeFileSync(join(root, ".git"), "gitdir: /nonexistent/repo/.git/worktrees/broken\n");
+  assert.equal(await pruneSkillLeftovers(root, { home }), null);
+  assert.ok(existsSync(join(root, ".claude/skills/ensemble-planning/SKILL.md")) && existsSync(join(root, ".ensemble/skills.json")));
+});
+
 test("never through a link, never the home folder, never a folder the record should not name, never a record Ensemble did not write", async () => {
   const outside = join(scratch, "agent-home");
   const linked = join(scratch, "linked");

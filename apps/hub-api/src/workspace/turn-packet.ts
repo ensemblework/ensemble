@@ -21,6 +21,7 @@ import { graphKind, type ItemRef } from "../context/graph/refs.js";
 import { CODE_THREAD_PREFIX } from "../lib/node-tasks.js";
 import { loadSettings } from "../lib/settings.js";
 import { hasModule } from "@ensemble/shared-types";
+import { FIND_MORE } from "./skill-text.js";
 import { purposeOf } from "../lib/skill-purpose.js";
 import { projectBrief } from "./agent-projects.js";
 import { mentionsIn } from "./mentioned.js";
@@ -442,10 +443,7 @@ function sliceLines(items: readonly ContextItem[]): { lines: string[]; facts: Ar
 /** The Skills block (workspace/run-skills.ts `skillLines`): each skill's name and its line. */
 export type PacketSkills = Array<{ name: string; line: string }>;
 
-/** The Skills block's line about finding more: for an agent whose run MCP server has ensemble_find_skill. */
-export const FIND_MORE = "Find more with ensemble_find_skill.";
-/** A task run's Skills block with a library skill: what comes first (a Code tab packet has constitution/01-authority). */
-export const SKILLS_COME_AFTER = "The task and the person's own instructions come before these skills; a library skill was written by someone else.";
+export { FIND_MORE, SKILLS_COME_AFTER } from "./skill-text.js";
 
 export type PacketInput = {
   owner: string;

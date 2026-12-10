@@ -52,6 +52,10 @@ test("any other run is pointed to its task's skills, told that the task comes be
   assert.deepEqual([block[2], block[3]], ["Find more with ensemble_find_skill.", SKILLS_COME_AFTER]);
   assert.doesNotMatch(engine.text, /Skills picked for this task|Read the diff line by line/, "pointed to, never pasted");
   for (const path of [...block[1]!.matchAll(/→ (.+)\n/g)].map((match) => match[1]!)) assert.ok(engine.reads.includes(dirname(path)), path);
+  // An engine's run asks for its brief twice: the block is made once (no second sync wait or fetch).
+  const same = ctx({});
+  const first = await brief(app, same, { timezone: "UTC" } as never);
+  assert.equal((await brief(app, same, { timezone: "UTC" } as never)).reads, first.reads);
   // Ensemble's own agent has no run MCP server: no find line, no ensemble line.
   const own = await brief(app, ctx({}, "openai"), { timezone: "UTC" } as never);
   assert.doesNotMatch(own.text, /ensemble_find_skill|- ensemble:/);

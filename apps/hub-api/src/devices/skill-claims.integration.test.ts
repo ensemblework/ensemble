@@ -15,7 +15,7 @@ const h = await createHttpHarness();
 after(() => h.close({ endRuns: true }));
 const db = h.prisma;
 const { saveSettings } = await import("../lib/settings.js");
-const { cloudClaim, CLOUD_SKILL_CHARS } = await import("../cloud/request.js");
+const { cloudClaim, CloudSpec, CLOUD_SKILL_CHARS } = await import("../cloud/request.js");
 const { linkedSkillsOf } = await import("../workspace/turn-packet.js");
 
 const AGENTS: SubscriptionAgent[] = [{ id: "copilot-cli", via: "cli", version: "1.0.40", signedIn: true, models: [{ id: "gpt-6.1-terra", label: "GPT-6.1 Terra" }], checkedAt: new Date().toISOString() }];
@@ -106,9 +106,15 @@ test("a cloud run gets the texts of at most two skills linked to its work, cut, 
   const third = await db.skill.create({ data: { userId: s.user.id, slug: "third", name: "Third", description: "Use when.", body: "Never sent." } });
   const task = await db.task.create({ data: { userId: s.user.id, title: "Notes", createdBy: "me", skillIds: [s.notes.id, long.id, third.id] } });
   const spec = await cloudClaim(db, { userId: s.user.id, taskId: task.id, instructions: "Write them.", context: { cloudRun: { agent: "codex" } }, repoUrl: "octo/app", folderLabel: null, task: {} }, { skills: true });
-  assert.deepEqual(spec!.skills!.map((skill) => skill.name), ["Release notes", "House style"]);
+  assert.deepEqual(spec!.skills!.map((skill) => [skill.name, skill.library]), [["Release notes", undefined], ["House style", true]]);
   assert.equal(spec!.skills![0]!.text, s.BODY.trim());
   assert.ok(spec!.skills![1]!.text.length <= CLOUD_SKILL_CHARS && !spec!.skills![1]!.text.startsWith("---"));
+  // A name longer than the claim carries is cut to fit, so the claim stays one a computer can read.
+  const named = await db.skill.create({ data: { userId: s.user.id, slug: "long-name", name: "N".repeat(260), description: "Use when.", body: "Long name." } });
+  const longTask = await db.task.create({ data: { userId: s.user.id, title: "Long", createdBy: "me", skillIds: [named.id] } });
+  const cut = await cloudClaim(db, { userId: s.user.id, taskId: longTask.id, instructions: "Go.", context: { cloudRun: { agent: "codex" } }, repoUrl: "octo/app", folderLabel: null, task: {} }, { skills: true });
+  assert.ok(CloudSpec.safeParse(cut).success, "the claim's cloud parses on the computer");
+  assert.equal(cut!.skills![0]!.name.length, 200);
 });
 
 test("a cloud run's skill texts go only to a computer that reads them: an older one gets the cloud claim it knows", async () => {
