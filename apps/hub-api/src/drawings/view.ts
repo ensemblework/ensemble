@@ -2,40 +2,68 @@ import type { PrismaClient } from "@prisma/client";
 import { anchorOf, type DrawingElement, type FreedrawElement, type StoredElement } from "@ensemble/drawing";
 import { parseDiagram } from "@ensemble/block-diagrams";
 import { documentOf, documentPages, readPage, type Target } from "./store.js";
-import { blockLines, count, handwritingStrokes, isHighlighter, readMark, strokeGroups, strokesOf, type StrokeGroup } from "./read.js";
+import { count, handwritingStrokes, isHighlighter, pageLines, readMark, strokeGroups, strokesOf, type StrokeGroup } from "./read.js";
 import { handwritingAllowed } from "./consent.js";
-import { readHandwriting, type Reading } from "./transcribe.js";
+import { newReadBudget, readHandwriting, type ReadBudget, type Reading } from "./transcribe.js";
 import { inkPicture, type InkPicture } from "./raster.js";
 
 // The text view of a target's ink for agents (docs/stylus-drawing-build.md, D6 "Reading"; `hub_get_drawing`).
 // Pages, projects and meeting notes: their typed text, line by line, with each mark shown under the words it
 // marks and each piece of handwriting under the block it was written by. Diagrams: blocks and lines with the
 // ink on each block. Files: the ink on each page. Whiteboards: text, shapes with their labels, and arrows as
-// "A → B" from their bindings. Handwriting is read only for writers who allow it, and always shown as uncertain.
+// "A → B" from their bindings. Handwriting is read only when its writer allows it, and always shown as uncertain;
+// a picture holds only ink that may be read.
 
 /** Lines of text a view holds before it says the rest was cut. */
 const VIEW_CHARS_MAX = 60_000;
+
+export type Tally = { groups: number; read: number; notAllowed: number; later: number; skipped: number };
 
 export type DrawingView = {
   text: string;
   /** Counts for the tool's summary and data. */
   strokes: number;
   marks: number;
-  handwriting: { groups: number; read: number; notAllowed: number; later: number };
+  handwriting: Tally;
   pages: number;
   picture: InkPicture | null;
+  /** Why the picture is missing or leaves something out, for the tool's summary. */
+  pictureNote: string | null;
 };
 
-type ElementRow = { element: StoredElement; author: string | null };
+/**
+ * `handwriting`: `read` reads new handwriting with a model (allowed writers only), `cached` shows only what was
+ * read before, `none` reads none.
+ */
+export type ViewOptions = { account: string; handwriting: "read" | "cached" | "none"; picture: boolean; page?: number };
 
-/** A page's live elements with each one's last writer (`updated_by`), the handwriting's author for consent. */
+/** One live element with whose it is: `author` its first writer (`created_by`), `editor` its last (`updated_by`). */
+type ElementRow = { element: StoredElement; author: string | null; editor: string | null };
+
 async function pageElements(db: PrismaClient, pageId: string): Promise<ElementRow[]> {
   const read = await readPage(db, pageId);
   const ids = read.elements.map((element) => element.id);
-  const authors = new Map(
-    (ids.length ? await db.drawingElement.findMany({ where: { pageId, elementId: { in: ids } }, select: { elementId: true, updatedBy: true } }) : []).map((row) => [row.elementId, row.updatedBy]),
-  );
-  return read.elements.map((element) => ({ element, author: authors.get(element.id) ?? null }));
+  const rows = ids.length ? await db.drawingElement.findMany({ where: { pageId, elementId: { in: ids } }, select: { elementId: true, createdBy: true, updatedBy: true } }) : [];
+  const byId = new Map(rows.map((row) => [row.elementId, row]));
+  return read.elements.map((element) => {
+    const row = byId.get(element.id);
+    return { element, author: row?.createdBy ?? row?.updatedBy ?? null, editor: row?.updatedBy ?? null };
+  });
+}
+
+/**
+ * Which groups may be read: the strokes' writer lets Ensemble's AI read their handwriting, and so does whoever
+ * last edited each stroke. Copying a page or nudging a stroke never makes someone else's handwriting readable.
+ */
+async function consentOf(db: PrismaClient, rows: readonly ElementRow[]): Promise<(group: StrokeGroup) => boolean> {
+  const allowed = await handwritingAllowed(db, rows.flatMap((row) => [row.author, row.editor]));
+  const editorOf = new Map(rows.map((row) => [row.element.id, row.editor]));
+  return (group) =>
+    Boolean(group.author && allowed.has(group.author)) &&
+    group.strokes.every((stroke) => {
+      const editor = editorOf.get(stroke.id);
+      return !editor || allowed.has(editor);
+    });
 }
 
 function quoted(text: string): string {
@@ -47,18 +75,18 @@ export function handwritingLine(group: StrokeGroup, reading: Reading | undefined
   const size = count(group.strokes.length, "stroke");
   if (!reading || reading.status === "later") return `[ink] ${where} (${size}), not read yet${reading?.why ? `: ${reading.why}` : ""}`;
   if (reading.status === "not_allowed") return `[ink] ${where} (${size}), not read: its writer has not let Ensemble's AI read their handwriting`;
+  if (reading.status === "skipped") return `[ink] ${where} (${size}): a drawing, not read (${reading.why})`;
   if (!reading.text.trim()) return `[ink] ${where} (${size}): a drawing or marks, no words found`;
   return `[ink] ${where} (${size}), read as (uncertain): ${quoted(reading.text)}`;
 }
 
-type Tally = DrawingView["handwriting"];
-
 function tally(groups: readonly StrokeGroup[], readings: ReadonlyMap<string, Reading>): Tally {
-  const result: Tally = { groups: groups.length, read: 0, notAllowed: 0, later: 0 };
+  const result: Tally = { groups: groups.length, read: 0, notAllowed: 0, later: 0, skipped: 0 };
   for (const group of groups) {
     const reading = readings.get(group.key);
     if (reading?.status === "read") result.read += 1;
     else if (reading?.status === "not_allowed") result.notAllowed += 1;
+    else if (reading?.status === "skipped") result.skipped += 1;
     else result.later += 1;
   }
   return result;
@@ -69,25 +97,47 @@ function addTally(into: Tally, more: Tally): void {
   into.read += more.read;
   into.notAllowed += more.notAllowed;
   into.later += more.later;
+  into.skipped += more.skipped;
+}
+
+type PageWork = { db: PrismaClient; space: string; documentId: string; pageId: string; options: ViewOptions; budget: ReadBudget };
+
+/** The handwriting on one page: its groups, what may be read, and their readings. */
+async function handwriting(work: PageWork, rows: readonly ElementRow[]) {
+  const elements = rows.map((row) => row.element);
+  const authorOf = new Map(rows.map((row) => [row.element.id, row.author]));
+  const groups = strokeGroups(handwritingStrokes(elements), (stroke) => authorOf.get(stroke.id) ?? null);
+  const eligible = await consentOf(work.db, rows);
+  if (!groups.length) return { groups, eligible, readings: new Map<string, Reading>() };
+  if (work.options.handwriting === "none") {
+    return { groups, eligible, readings: new Map(groups.map((group) => [group.key, { status: "later", why: "handwriting was not asked for" } as Reading])) };
+  }
+  const readings = await readHandwriting(work.db, {
+    space: work.space,
+    account: work.options.account,
+    documentId: work.documentId,
+    pageId: work.pageId,
+    groups,
+    eligible,
+    readNew: work.options.handwriting === "read",
+    budget: work.budget,
+  });
+  return { groups, eligible, readings };
 }
 
 /**
- * `handwriting`: `read` reads new handwriting with a model (allowed writers only), `cached` shows only what was
- * read before, `none` reads none.
+ * A picture of the page's ink that holds only what may be read: marks and highlighter strokes (shapes, not
+ * handwriting) and the handwriting groups whose writer allows it. Handwriting left out is said in the note.
  */
-export type ViewOptions = { account: string; handwriting: "read" | "cached" | "none"; picture: boolean; page?: number };
-
-/** Reads the groups' handwriting when asked; otherwise every group is "later", with the reason. */
-async function readings(db: PrismaClient, space: string, documentId: string, pageId: string, groups: StrokeGroup[], rows: ElementRow[], options: ViewOptions): Promise<Map<string, Reading>> {
-  if (!groups.length) return new Map();
-  if (options.handwriting === "none") return new Map(groups.map((group) => [group.key, { status: "later", why: "handwriting was not asked for" } as Reading]));
-  const allowed = await handwritingAllowed(db, rows.map((row) => row.author));
-  return readHandwriting(db, { space, account: options.account, documentId, pageId, groups, allowed, readNew: options.handwriting === "read" });
-}
-
-function authorOf(rows: readonly ElementRow[]): (stroke: FreedrawElement) => string | null {
-  const byId = new Map(rows.map((row) => [row.element.id, row.author]));
-  return (stroke) => byId.get(stroke.id) ?? null;
+async function pagePicture(elements: readonly StoredElement[], groups: readonly StrokeGroup[], eligible: (group: StrokeGroup) => boolean): Promise<{ picture: InkPicture | null; note: string | null }> {
+  const hidden = new Set(groups.filter((group) => !eligible(group)).flatMap((group) => group.strokes.map((stroke) => stroke.id)));
+  const shown = strokesOf(elements).filter((stroke) => !hidden.has(stroke.id));
+  const left = hidden.size ? `Handwriting whose writer has not let Ensemble's AI read it (${count(hidden.size, "stroke")}) is left out of the picture.` : null;
+  if (!shown.length) return { picture: null, note: left ?? "There is no ink to draw." };
+  const drawn = await inkPicture(shown, { placement: "stored", ink: false });
+  if (!drawn) return { picture: null, note: left };
+  if ("skipped" in drawn) return { picture: null, note: `No picture: the ink is ${drawn.skipped}.` };
+  return { picture: drawn, note: left };
 }
 
 /** The record's own typed text: a page's, a project's or a meeting note's document. */
@@ -108,17 +158,18 @@ function header(target: Target, strokes: FreedrawElement[], marks: number, handw
   return `${KIND_WORDS[target.kind] ?? "Drawing"} ${quoted(target.title || "Untitled")}: ${count(strokes.length, "ink stroke")} (${parts.join(", ")}).`;
 }
 
-/** A page, project or meeting note: its lines, each followed by the ink on it. */
-async function textTargetView(db: PrismaClient, space: string, target: Target, documentId: string, pageId: string, options: ViewOptions): Promise<DrawingView> {
-  const rows = await pageElements(db, pageId);
+/** A page, project or meeting note: its lines, each block's ink printed once after the last line of that block. */
+async function textTargetView(work: PageWork, target: Target): Promise<DrawingView> {
+  const rows = await pageElements(work.db, work.pageId);
   const elements = rows.map((row) => row.element);
   const strokes = strokesOf(elements);
-  const lines = blockLines(await contentOf(db, space, target));
-  const known = new Set(lines.map((line) => line.id).filter(Boolean));
+  const { lines, known } = pageLines(await contentOf(work.db, work.space, target));
 
-  const marksByBlock = new Map<string, string[]>();
+  const after = new Map<string, string[]>();
+  const put = (id: string, line: string) => after.set(id, [...(after.get(id) ?? []), line]);
   let marks = 0;
   let lostMarks = 0;
+  const seenMarks = new Set<string>();
   for (const stroke of strokes) {
     const anchor = anchorOf(stroke);
     if (anchor?.kind !== "text") continue;
@@ -129,56 +180,65 @@ async function textTargetView(db: PrismaClient, space: string, target: Target, d
     }
     const mark = readMark(stroke, anchor);
     const line = `[ink] ${mark.verb}: ${quoted(mark.quote)}`;
-    const list = marksByBlock.get(anchor.block) ?? [];
-    if (!list.includes(line)) list.push(line);
-    marksByBlock.set(anchor.block, list);
+    const key = `${anchor.block}\u0000${line}`;
+    if (seenMarks.has(key)) continue;
+    seenMarks.add(key);
+    put(anchor.block, line);
   }
 
-  const groups = strokeGroups(handwritingStrokes(elements), authorOf(rows));
-  const read = await readings(db, space, documentId, pageId, groups, rows, options);
-  const inkByBlock = new Map<string, string[]>();
+  const { groups, eligible, readings } = await handwriting(work, rows);
   const free: string[] = [];
-  let lostInk = 0;
+  const lost: string[] = [];
   for (const group of groups) {
     const [kind, id] = group.anchor.split(/:(.*)/s) as [string, string | undefined];
-    if (kind === "block" && id && known.has(id)) {
-      inkByBlock.set(id, [...(inkByBlock.get(id) ?? []), handwritingLine(group, read.get(group.key))]);
-    } else if (kind === "block") lostInk += group.strokes.length;
-    else free.push(handwritingLine(group, read.get(group.key), "drawn on the page"));
+    if (kind === "block" && id && known.has(id)) put(id, handwritingLine(group, readings.get(group.key)));
+    else if (kind === "block") lost.push(handwritingLine(group, readings.get(group.key)));
+    else free.push(handwritingLine(group, readings.get(group.key), "drawn on the page"));
+  }
+
+  // Each id's ink goes after the last line inside that block (a list's after its last item), once.
+  const lastLine = new Map<string, number>();
+  lines.forEach((line, index) => {
+    for (const id of line.ids) lastLine.set(id, index);
+  });
+  const placed = new Map<number, string[]>();
+  for (const [id, inks] of after) {
+    const index = lastLine.get(id);
+    if (index === undefined) {
+      lost.push(...inks);
+      continue;
+    }
+    placed.set(index, [...(placed.get(index) ?? []), ...inks]);
   }
 
   const out: string[] = [header(target, strokes, marks, groups.length), ""];
   lines.forEach((line, index) => {
     if (line.text) out.push(line.text);
     else if (line.space) out.push("[writing space]");
-    const last = !lines[index + 1] || lines[index + 1]!.id !== line.id;
-    if (last && line.id) {
-      for (const mark of marksByBlock.get(line.id) ?? []) out.push(`  ${mark}`);
-      for (const ink of inkByBlock.get(line.id) ?? []) out.push(`  ${ink}`);
-    }
+    for (const ink of placed.get(index) ?? []) out.push(`  ${ink}`);
   });
   if (free.length) out.push("", ...free);
-  if (lostMarks || lostInk) out.push("", `${count(lostMarks + lostInk, "stroke")} lost their place: the words or block they were on are gone.`);
-  const picture = options.picture ? await inkPicture(elements, { placement: "stored", ink: false }) : null;
-  return { text: out.join("\n"), strokes: strokes.length, marks, handwriting: tally(groups, read), pages: 1, picture };
+  if (lostMarks) out.push("", `${count(lostMarks, "mark")} lost their place: the words they were on are gone.`);
+  if (lost.length) out.push("", "Ink whose block is gone:", ...lost.map((line) => `  ${line}`));
+  const picture = work.options.picture ? await pagePicture(elements, groups, eligible) : { picture: null, note: null };
+  return { text: out.join("\n"), strokes: strokes.length, marks, handwriting: tally(groups, readings), pages: 1, picture: picture.picture, pictureNote: picture.note };
 }
 
 /** A diagram: its blocks and lines, and the ink in each block and on the canvas. */
-async function diagramView(db: PrismaClient, space: string, target: Target, documentId: string, pageId: string, options: ViewOptions): Promise<DrawingView> {
-  const row = target.id ? await db.blockDiagram.findFirst({ where: { id: target.id, userId: space }, select: { source: true } }) : null;
+async function diagramView(work: PageWork, target: Target): Promise<DrawingView> {
+  const row = target.id ? await work.db.blockDiagram.findFirst({ where: { id: target.id, userId: work.space }, select: { source: true } }) : null;
   const model = row ? parseDiagram(row.source).model : null;
-  const rows = await pageElements(db, pageId);
+  const rows = await pageElements(work.db, work.pageId);
   const elements = rows.map((item) => item.element);
   const strokes = strokesOf(elements);
-  const groups = strokeGroups(handwritingStrokes(elements), authorOf(rows));
-  const read = await readings(db, space, documentId, pageId, groups, rows, options);
+  const { groups, eligible, readings } = await handwriting(work, rows);
   const label = (id: string) => model?.nodes[id]?.label || model?.groups[id]?.label || model?.texts[id]?.text || id;
   const inkByNode = new Map<string, string[]>();
   const free: string[] = [];
   for (const group of groups) {
     const [kind, id] = group.anchor.split(/:(.*)/s) as [string, string | undefined];
-    if (kind === "node" && id) inkByNode.set(id, [...(inkByNode.get(id) ?? []), handwritingLine(group, read.get(group.key), "handwritten in this block")]);
-    else free.push(handwritingLine(group, read.get(group.key), "drawn on the canvas"));
+    if (kind === "node" && id) inkByNode.set(id, [...(inkByNode.get(id) ?? []), handwritingLine(group, readings.get(group.key), "handwritten in this block")]);
+    else free.push(handwritingLine(group, readings.get(group.key), "drawn on the canvas"));
   }
   const out: string[] = [header(target, strokes, 0, groups.length), ""];
   if (model) {
@@ -194,43 +254,43 @@ async function diagramView(db: PrismaClient, space: string, target: Target, docu
   }
   for (const [id, inks] of inkByNode) out.push(`In ${quoted(label(id))}:`, ...inks.map((ink) => `  ${ink}`));
   if (free.length) out.push("", ...free);
-  const picture = options.picture ? await inkPicture(elements, { placement: "stored", ink: false }) : null;
-  return { text: out.join("\n"), strokes: strokes.length, marks: 0, handwriting: tally(groups, read), pages: 1, picture };
+  const picture = work.options.picture ? await pagePicture(elements, groups, eligible) : { picture: null, note: null };
+  return { text: out.join("\n"), strokes: strokes.length, marks: 0, handwriting: tally(groups, readings), pages: 1, picture: picture.picture, pictureNote: picture.note };
 }
 
 /** A file: the ink on each of its pages (or one page), page by page. */
-async function fileView(db: PrismaClient, space: string, target: Target, documentId: string, sourceChanged: boolean, options: ViewOptions): Promise<DrawingView> {
-  const pages = (await documentPages(db, documentId)).filter((page) => page.elementCount > 0 && (options.page === undefined || page.sourcePageIndex === options.page - 1));
+async function fileView(work: Omit<PageWork, "pageId">, target: Target, sourceChanged: boolean): Promise<DrawingView> {
+  const pages = (await documentPages(work.db, work.documentId)).filter((page) => page.elementCount > 0 && (work.options.page === undefined || page.sourcePageIndex === work.options.page - 1));
   const out: string[] = [];
-  const total: Tally = { groups: 0, read: 0, notAllowed: 0, later: 0 };
+  const total: Tally = { groups: 0, read: 0, notAllowed: 0, later: 0, skipped: 0 };
   let strokesTotal = 0;
-  let picture: InkPicture | null = null;
+  let picture: { picture: InkPicture | null; note: string | null } = { picture: null, note: null };
   for (const page of pages) {
-    const rows = await pageElements(db, page.id);
+    const rows = await pageElements(work.db, page.id);
     const elements = rows.map((row) => row.element);
     const strokes = strokesOf(elements);
     if (!strokes.length) continue;
     strokesTotal += strokes.length;
-    const groups = strokeGroups(handwritingStrokes(elements), authorOf(rows));
-    const read = await readings(db, space, documentId, page.id, groups, rows, options);
-    addTally(total, tally(groups, read));
+    const { groups, eligible, readings } = await handwriting({ ...work, pageId: page.id }, rows);
+    addTally(total, tally(groups, readings));
     const highlights = strokes.filter(isHighlighter).length;
     out.push("", `Page ${(page.sourcePageIndex ?? 0) + 1}: ${count(strokes.length, "ink stroke")}${highlights ? `, ${count(highlights, "highlighter stroke")}` : ""}.`);
-    out.push(...groups.map((group) => `  ${handwritingLine(group, read.get(group.key), "written or drawn")}`));
-    if (options.picture && !picture) picture = await inkPicture(elements, { placement: "stored", ink: false });
+    out.push(...groups.map((group) => `  ${handwritingLine(group, readings.get(group.key), "written or drawn")}`));
+    if (work.options.picture && !picture.picture && !picture.note) picture = await pagePicture(elements, groups, eligible);
   }
-  const scope = options.page !== undefined ? ` on page ${options.page}` : "";
+  const scope = work.options.page !== undefined ? ` on page ${work.options.page}` : "";
   const head = `File ${quoted(target.title)}: ${count(strokesTotal, "ink stroke")}${scope}.${sourceChanged ? " The file changed after these marks were made, so they may not line up with its pages now." : ""}`;
   const text = [head, ...(out.length ? out : ["", "No ink here."]), "", "Highlighter strokes and marks over the file's own text are counted; the file's text itself is read with the file tools."].join("\n");
-  return { text, strokes: strokesTotal, marks: 0, handwriting: total, pages: pages.length, picture };
+  return { text, strokes: strokesTotal, marks: 0, handwriting: total, pages: pages.length, picture: picture.picture, pictureNote: picture.note };
 }
 
 type Labelled = DrawingElement & { text?: string; originalText?: string; containerId?: string | null; startBinding?: { elementId: string } | null; endBinding?: { elementId: string } | null; name?: string | null };
 
 /** A whiteboard: its text, shapes with their labels, arrows as "A → B", and its handwriting. */
-async function whiteboardView(db: PrismaClient, space: string, target: Target, documentId: string, pageId: string, options: ViewOptions): Promise<DrawingView> {
-  const rows = await pageElements(db, pageId);
-  const elements = rows.map((row) => row.element).filter((element) => !element.isDeleted) as Labelled[];
+async function whiteboardView(work: PageWork, target: Target): Promise<DrawingView> {
+  const rows = await pageElements(work.db, work.pageId);
+  const live = rows.filter((row) => !row.element.isDeleted);
+  const elements = live.map((row) => row.element) as Labelled[];
   const byId = new Map(elements.map((element) => [element.id, element]));
   const labelOf = new Map<string, string>();
   for (const element of elements) {
@@ -263,28 +323,28 @@ async function whiteboardView(db: PrismaClient, space: string, target: Target, d
     }
   }
   const strokes = strokesOf(elements);
-  const groups = strokeGroups(handwritingStrokes(elements), authorOf(rows));
-  const read = await readings(db, space, documentId, pageId, groups, rows, options);
+  const { groups, eligible, readings } = await handwriting(work, live);
   const head = `Whiteboard ${quoted(target.title || "Untitled")}: ${count(elements.length - strokes.length, "shape or text", "shapes and texts")}, ${count(strokes.length, "pen stroke")} in ${count(groups.length, "piece")} of handwriting or drawing.`;
-  const text = [head, "", ...out, ...(groups.length ? ["", ...groups.map((group) => handwritingLine(group, read.get(group.key), "drawn"))] : [])].join("\n");
-  const picture = options.picture ? await inkPicture(elements, { placement: "stored", ink: false }) : null;
-  return { text, strokes: strokes.length, marks: 0, handwriting: tally(groups, read), pages: 1, picture };
+  const text = [head, "", ...out, ...(groups.length ? ["", ...groups.map((group) => handwritingLine(group, readings.get(group.key), "drawn"))] : [])].join("\n");
+  const picture = work.options.picture ? await pagePicture(elements, groups, eligible) : { picture: null, note: null };
+  return { text, strokes: strokes.length, marks: 0, handwriting: tally(groups, readings), pages: 1, picture: picture.picture, pictureNote: picture.note };
 }
 
-/** The text view of a target's ink, or null when nothing is drawn there yet. */
+/** The text view of a target's ink, or null when nothing is drawn there yet. One view reads at most READ_GROUPS_MAX new groups in all. */
 export async function drawingView(db: PrismaClient, space: string, target: Target, options: ViewOptions): Promise<DrawingView | null> {
   const document = await documentOf(db, space, target);
   if (!document) return null;
+  const budget = newReadBudget();
   let view: DrawingView;
   if (target.kind === "file") {
-    view = await fileView(db, space, target, document.id, Boolean(target.sha256 && document.sourceSha256 && target.sha256 !== document.sourceSha256), options);
+    view = await fileView({ db, space, documentId: document.id, options, budget }, target, Boolean(target.sha256 && document.sourceSha256 && target.sha256 !== document.sourceSha256));
   } else {
     const [page] = await documentPages(db, document.id);
     if (!page) return null;
-    if (target.kind === "diagram") view = await diagramView(db, space, target, document.id, page.id, options);
-    else if (target.kind === "whiteboard") view = await whiteboardView(db, space, target, document.id, page.id, options);
-    else view = await textTargetView(db, space, target, document.id, page.id, options);
+    const work: PageWork = { db, space, documentId: document.id, pageId: page.id, options, budget };
+    if (target.kind === "diagram") view = await diagramView(work, target);
+    else if (target.kind === "whiteboard") view = await whiteboardView(work, target);
+    else view = await textTargetView(work, target);
   }
   return view.text.length > VIEW_CHARS_MAX ? { ...view, text: `${view.text.slice(0, VIEW_CHARS_MAX)}\n[cut: the rest of this drawing is longer than one reading]` } : view;
 }
-

@@ -285,11 +285,11 @@ export function AccountSection() {
           </Modal>
         </div>
       )}
-      {hasModule(me.data.modules, "drawings") ? (
+      {hasModule(me.data.modules, "drawings") || me.data.user.handwritingAi ? (
         <div className="mt-3 divide-y divide-[var(--line)]">
           <SettingRow
             title="Let Ensemble's AI read and learn my handwriting"
-            description="Agents always read your typed text and the marks you make on it. With this on, they also read your handwriting when you or your node asks about a page, with your Automations model, and show it as uncertain. Turning it off deletes what was read."
+            description="Agents always read your typed text and the marks you make on it. With this on, they also read your handwriting when you or your node asks about a page, with your Automations model, and show it as uncertain. Turning it off deletes what was read; answers already given in chats keep what they quoted."
           >
             <Toggle
               label="Let Ensemble's AI read and learn my handwriting"

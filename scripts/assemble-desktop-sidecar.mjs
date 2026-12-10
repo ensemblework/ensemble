@@ -73,6 +73,11 @@ if (rustFreeClient) {
   // A query engine left from an earlier `prisma generate` is the x64 one, and the Rust-free client never loads it.
   for (const name of readdirSync(client)) if (name.endsWith(".node")) rmSync(join(client, name));
 }
+// Pictures of ink made on the server (apps/hub-api/src/drawings/raster.ts) load resvg's WebAssembly from its package.
+if (!existsSync(join(appDir, "node_modules", "@resvg", "resvg-wasm", "index_bg.wasm"))) {
+  console.error("The sidecar has no @resvg/resvg-wasm/index_bg.wasm (drawings/raster.ts).");
+  process.exit(1);
+}
 
 const nodeName = process.platform === "win32" ? "node.exe" : "node";
 const nodeSrc = realpathSync(process.execPath);

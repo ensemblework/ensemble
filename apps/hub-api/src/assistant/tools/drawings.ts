@@ -92,7 +92,7 @@ export const drawingTools = [
     name: "hub_get_drawing",
     area: "context",
     description:
-      "Read the ink on one item as text: a page, task (its page), project page, meeting note, diagram, file or whiteboard, by kind and id. Pages read as their typed text with each mark under the words it marks (circled, underlined, struck through, highlighted) and handwriting under the block it was written by; diagrams as blocks and lines with the ink in each block; files page by page; whiteboards as their text, shapes with labels, and arrows as \"A → B\". Handwriting is read (and marked uncertain) only for writers who let Ensemble's AI read their handwriting. `page` picks one page of a file (1-based). `picture: true` also attaches a picture of the ink. Read-only.",
+      "Read the ink on one item as text: a page, task (its page), project page, meeting note, diagram, file or whiteboard, by kind and id. Pages read as their typed text with each mark under the words it marks (circled, underlined, struck through, highlighted) and handwriting under the block it was written by; diagrams as blocks and lines with the ink in each block; files page by page; whiteboards as their text, shapes with labels, and arrows as \"A → B\". Handwriting is read (and marked uncertain) only for writers who let Ensemble's AI read their handwriting. `page` picks one page of a file (1-based). `picture: true` also attaches a picture of the ink that may be read (handwriting whose writer has not allowed it is left out) for the Hub assistant; through ensemble_act no picture comes back. Read-only.",
     input: z.object({
       kind: z.enum(ROUTE_KINDS),
       id: z.string().min(1).max(100),
@@ -121,10 +121,11 @@ export const drawingTools = [
       const base = { ...name, title: target.title, ref: refOf(name.kind, name.id), path: pathOf(name.kind, name.id) };
       if (!view) return toolOk(`Nothing is drawn on “${target.title || "this"}” yet.`, { ...base, strokes: 0, text: "" });
       const read = view.handwriting;
-      const summary = `${view.strokes} ink stroke${view.strokes === 1 ? "" : "s"} on “${target.title || "Untitled"}”${read.groups ? `; handwriting: ${read.read} of ${read.groups} piece${read.groups === 1 ? "" : "s"} read` : ""}.`;
+      const note = input.picture && view.pictureNote ? ` ${view.pictureNote}` : "";
+      const summary = `${view.strokes} ink stroke${view.strokes === 1 ? "" : "s"} on “${target.title || "Untitled"}”${read.groups ? `; handwriting: ${read.read} of ${read.groups} piece${read.groups === 1 ? "" : "s"} read` : ""}.${note}`;
       return toolOk(
         summary,
-        { ...base, strokes: view.strokes, marks: view.marks, handwriting: read, text: view.text },
+        { ...base, strokes: view.strokes, marks: view.marks, handwriting: read, text: view.text, ...(input.picture ? { pictureNote: view.pictureNote } : {}) },
         view.picture ? { pictures: [{ type: "image_url", image_url: { url: `data:image/png;base64,${Buffer.from(view.picture.png).toString("base64")}` } }] } : undefined,
       );
     },

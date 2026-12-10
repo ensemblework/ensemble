@@ -4,6 +4,10 @@
 -- AlterTable
 ALTER TABLE "users" ADD COLUMN "handwriting_ai_at" TIMESTAMP(3);
 
+-- AlterTable: the account that first stored each element (whose handwriting it is), kept through edits and copies.
+ALTER TABLE "drawing_elements" ADD COLUMN "created_by" TEXT;
+UPDATE "drawing_elements" SET "created_by" = "updated_by" WHERE "created_by" IS NULL;
+
 -- CreateTable
 CREATE TABLE "drawing_transcriptions" (
     "id" TEXT NOT NULL,

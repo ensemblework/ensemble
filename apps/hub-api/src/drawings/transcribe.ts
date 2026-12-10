@@ -16,6 +16,7 @@ import { keysFor } from "../sharing/context.js";
 import type { TurnFile } from "../subscriptions/turn-files.js";
 import { runSubscriptionTurn } from "../subscriptions/turn.js";
 import { parseReadings, type StrokeGroup } from "./read.js";
+import { handwritingAllowed } from "./consent.js";
 import { inkPicture } from "./raster.js";
 
 // Handwriting read by a model (docs/stylus-drawing-build.md, D6 "Reading"): each stroke group is drawn on the
@@ -49,7 +50,9 @@ export type Reading =
   /** Its writer has not let Ensemble's AI read their handwriting. */
   | { status: "not_allowed" }
   /** Not read this time: the limit, no model that reads pictures, or a failed call. */
-  | { status: "later"; why: string };
+  | { status: "later"; why: string }
+  /** Not sent to a model at all: too large to be writing, or too much ink to draw in one picture. */
+  | { status: "skipped"; why: string };
 
 type Reader = (pictures: Uint8Array[]) => Promise<string[]>;
 let readerForTests: Reader | null = null;
@@ -79,6 +82,11 @@ async function onPlan(db: PrismaClient, space: string, candidate: LearningCandid
     files: { list: files, read: async (id) => byId.get(id) ?? null, fallback: "" },
     tools: [],
     maxTurns: 2,
+    // Someone else's handwriting can steer this turn: none of the person's own MCP servers or tools, and the
+    // AI activity log keeps the answer's length, not the readings.
+    others: true,
+    ownTools: false,
+    logOutput: false,
     call: async () => ({ text: "There are no tools in this request.", isError: true }),
   });
   await recordMetric(db, { userId: space, kind: "model.call", meta: { provider: row.provider, model: done.model || row.model, purpose: PURPOSE, tokensIn: done.tokensIn, tokensOut: done.tokensOut, estimatedUsd: 0, computer: done.computer } }).catch(() => undefined);
@@ -105,6 +113,7 @@ async function onRuntime(db: PrismaClient, space: string, candidate: LearningCan
       chatTools: [],
       responsesTools: [],
       purpose: PURPOSE,
+      logOutput: false,
     });
     const model = turn.model || row.model;
     await recordMetric(db, { userId: space, kind: "model.call", meta: { provider: row.provider, model, purpose: PURPOSE, tokensIn: turn.tokensIn, tokensOut: turn.tokensOut, ...callCost(row.provider, model, turn.tokensIn, turn.tokensOut, turn.credits) } }).catch(() => undefined);
@@ -147,67 +156,94 @@ export async function readPictures(db: PrismaClient, space: string, pictures: Ui
   });
 }
 
+/** Units a group's box may span and still be writing: anything bigger is a drawing, never sent to a model. */
+export const GROUP_BOX_MAX = 4_000;
+
+/** One reading of a drawing's handwriting across all its pages: how many new groups it may still send. */
+export type ReadBudget = { left: number };
+export const newReadBudget = (): ReadBudget => ({ left: READ_GROUPS_MAX });
+
 /**
- * The reading of each group on one drawing page, by group key: cached readings, and new ones for groups whose
- * writer allows it, up to READ_GROUPS_MAX per call and READS_PER_HOUR per account. Rows of groups that no
- * longer exist on the page (a stroke changed, moved or was erased) are dropped, and so are readings of writers
- * who no longer allow it.
+ * The reading of each group on one drawing page, by group key: cached readings, and new ones for groups
+ * `eligible` allows (their writer, and anyone who last edited one of their strokes, let Ensemble's AI read
+ * handwriting), up to the view's `budget` and READS_PER_HOUR per space and per account, charged only for groups
+ * sent. Rows of groups no longer on the page, or no longer eligible, are dropped; so is a reading that lands
+ * after its strokes changed or its writer turned the setting off.
  */
 export async function readHandwriting(
   db: PrismaClient,
-  input: { space: string; account: string; documentId: string; pageId: string; groups: readonly StrokeGroup[]; allowed: ReadonlySet<string>; readNew: boolean },
+  input: {
+    space: string;
+    account: string;
+    documentId: string;
+    pageId: string;
+    groups: readonly StrokeGroup[];
+    eligible: (group: StrokeGroup) => boolean;
+    readNew: boolean;
+    budget: ReadBudget;
+  },
 ): Promise<Map<string, Reading>> {
   const keys = input.groups.map((group) => group.key);
   await db.drawingTranscription.deleteMany({ where: { pageId: input.pageId, groupKey: { notIn: keys } } });
-  const cached = new Map((await db.drawingTranscription.findMany({ where: { pageId: input.pageId, groupKey: { in: keys } }, select: { groupKey: true, text: true, authorId: true } })).map((row) => [row.groupKey, row]));
+  const cached = new Map((await db.drawingTranscription.findMany({ where: { pageId: input.pageId, groupKey: { in: keys } }, select: { groupKey: true, text: true } })).map((row) => [row.groupKey, row]));
   const readings = new Map<string, Reading>();
   const wanted: StrokeGroup[] = [];
+  const forbidden: string[] = [];
   for (const group of input.groups) {
-    if (!group.author || !input.allowed.has(group.author)) {
+    if (!group.author || !input.eligible(group)) {
       readings.set(group.key, { status: "not_allowed" });
+      if (cached.has(group.key)) forbidden.push(group.key);
       continue;
     }
     const hit = cached.get(group.key);
     if (hit) readings.set(group.key, { status: "read", text: hit.text });
     else wanted.push(group);
   }
-  const forbidden = [...cached.values()].filter((row) => !input.allowed.has(row.authorId));
-  if (forbidden.length) await db.drawingTranscription.deleteMany({ where: { pageId: input.pageId, groupKey: { in: forbidden.map((row) => row.groupKey) } } });
+  if (forbidden.length) await db.drawingTranscription.deleteMany({ where: { pageId: input.pageId, groupKey: { in: forbidden } } });
 
-  const now: StrokeGroup[] = [];
+  const now: Array<{ group: StrokeGroup; png: Uint8Array }> = [];
   for (const group of wanted) {
     if (!input.readNew) {
       readings.set(group.key, { status: "later", why: "read it with hub_get_drawing" });
       continue;
     }
-    if (now.length >= READ_GROUPS_MAX) {
+    const box = groupBox(group);
+    if (box.width > GROUP_BOX_MAX || box.height > GROUP_BOX_MAX) {
+      readings.set(group.key, { status: "skipped", why: "too large to be writing" });
+      continue;
+    }
+    if (input.budget.left <= 0) {
       readings.set(group.key, { status: "later", why: "more handwriting than one reading takes; ask again to read the rest" });
       continue;
     }
-    const wait = rate.take(`ink-read:${input.account}`, READS_PER_HOUR, HOUR);
+    const drawn = await inkPicture(group.strokes);
+    if (!drawn || "skipped" in drawn) {
+      readings.set(group.key, { status: "skipped", why: drawn ? drawn.skipped : "nothing to draw" });
+      continue;
+    }
+    // The space's models and keys pay, and the account asks: both have an hourly limit.
+    const wait = rate.take(`ink-read:space:${input.space}`, READS_PER_HOUR, HOUR) ?? rate.take(`ink-read:account:${input.account}`, READS_PER_HOUR, HOUR);
     if (wait !== null) {
       readings.set(group.key, { status: "later", why: `the hourly limit for reading handwriting is reached; try again in ${Math.ceil(wait / 60_000)} min` });
       continue;
     }
-    now.push(group);
+    input.budget.left -= 1;
+    now.push({ group, png: drawn.png });
   }
 
   for (let start = 0; start < now.length; start += PICTURES_PER_CALL) {
     const batch = now.slice(start, start + PICTURES_PER_CALL);
-    const drawn = await Promise.all(batch.map((group) => inkPicture(group.strokes)));
-    const sent = batch.filter((_, index) => drawn[index]);
-    const pictures = drawn.filter((picture): picture is NonNullable<typeof picture> => Boolean(picture)).map((picture) => picture.png);
     let result: Awaited<ReturnType<typeof readPictures>>;
     try {
-      result = await readPictures(db, input.space, pictures);
+      result = await readPictures(db, input.space, batch.map((item) => item.png));
     } catch (error) {
       result = { problem: error instanceof Error ? error.message.slice(0, 200) : "the reading failed" };
     }
     if ("problem" in result) {
-      for (const group of batch) readings.set(group.key, { status: "later", why: `no model could read it (${result.problem})` });
+      for (const { group } of batch) readings.set(group.key, { status: "later", why: `no model could read it (${result.problem})` });
       continue;
     }
-    const rows = sent.map((group, index) => ({
+    const rows = batch.map(({ group }, index) => ({
       userId: input.space,
       documentId: input.documentId,
       pageId: input.pageId,
@@ -218,8 +254,49 @@ export async function readHandwriting(
       text: result.readings[index] ?? "",
     }));
     await db.drawingTranscription.createMany({ data: rows, skipDuplicates: true });
-    for (const row of rows) readings.set(row.groupKey, { status: "read", text: row.text });
-    for (const group of batch) if (!readings.has(group.key)) readings.set(group.key, { status: "read", text: "" });
+    const stale = await staleReadings(db, input.pageId, batch.map(({ group }) => group));
+    if (stale.size) await db.drawingTranscription.deleteMany({ where: { pageId: input.pageId, groupKey: { in: [...stale] } } });
+    for (const row of rows) readings.set(row.groupKey, stale.has(row.groupKey) ? { status: "later", why: "its strokes or their writer's setting changed while it was read" } : { status: "read", text: row.text });
   }
   return readings;
+}
+
+function groupBox(group: StrokeGroup): { width: number; height: number } {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const stroke of group.strokes) {
+    for (const [x, y] of stroke.points) {
+      minX = Math.min(minX, stroke.x + x);
+      maxX = Math.max(maxX, stroke.x + x);
+      minY = Math.min(minY, stroke.y + y);
+      maxY = Math.max(maxY, stroke.y + y);
+    }
+  }
+  return { width: maxX - minX, height: maxY - minY };
+}
+
+/**
+ * Groups read in this call whose reading must not be kept: a stroke changed, moved or was erased meanwhile, or
+ * its writer (or a stroke's last editor) no longer lets Ensemble's AI read their handwriting.
+ */
+async function staleReadings(db: PrismaClient, pageId: string, groups: readonly StrokeGroup[]): Promise<Set<string>> {
+  const ids = groups.flatMap((group) => group.strokes.map((stroke) => stroke.id));
+  const rows = await db.drawingElement.findMany({ where: { pageId, elementId: { in: ids } }, select: { elementId: true, version: true, versionNonce: true, isDeleted: true, createdBy: true, updatedBy: true } });
+  const byId = new Map(rows.map((row) => [row.elementId, row]));
+  const people = new Set<string>();
+  for (const row of rows) for (const who of [row.createdBy, row.updatedBy]) if (who) people.add(who);
+  const allowed = await handwritingAllowed(db, people);
+  const stale = new Set<string>();
+  for (const group of groups) {
+    for (const stroke of group.strokes) {
+      const row = byId.get(stroke.id);
+      if (!row || row.isDeleted || row.version !== stroke.version || row.versionNonce !== stroke.versionNonce || !row.createdBy || !allowed.has(row.createdBy) || (row.updatedBy && !allowed.has(row.updatedBy))) {
+        stale.add(group.key);
+        break;
+      }
+    }
+  }
+  return stale;
 }

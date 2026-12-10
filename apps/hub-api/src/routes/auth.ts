@@ -233,7 +233,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         handwritingAi: z.boolean().optional(),
       })
       .parse(request.body);
-    // Consent is the person's own: a key, a node or another program cannot switch it on for them.
+    // Consent is the person's own: a key or a node cannot switch it on for them. On the desktop the local token
+    // (`desktop`) is also the context bridge's and the CLI runner's: there the computer's own user is the line,
+    // as for every other desktop setting (docs/stylus-drawing-build.md, D6).
     if (body.handwritingAi !== undefined && request.authVia !== "session" && request.authVia !== "bypass" && request.authVia !== "desktop") {
       throw Object.assign(new Error("Change this setting on the Ensemble page you are signed in to."), { statusCode: 403 });
     }
@@ -254,7 +256,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       },
     });
     // Off: what was read of their handwriting goes too, in every space.
-    if (body.handwritingAi === false && user.handwritingAiAt) await forgetHandwriting(prisma, user.id);
+    if (body.handwritingAi === false) await forgetHandwriting(prisma, user.id);
     if (body.avatar !== undefined || body.name !== undefined) forgetPerson(user.id);
     if (body.name !== undefined) forgetBoardName(user.id);
     if (body.password) {

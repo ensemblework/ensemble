@@ -8,6 +8,7 @@
  * records are on the web. Its questions go there under the job's lease
  * (`POST /api/devices/self/jobs/:id/context`), answered for the job's own space only.
  */
+import { hasModule } from "@ensemble/shared-types";
 import { recordContent } from "./mentioned.js";
 import type { PrismaClient, WorkspaceJob } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
@@ -105,6 +106,8 @@ export async function answerContextTool(ctx: GraphCtx, taskId: string, name: Con
   const raw = asText(args.item).trim();
   // A diagram, plot, data file or whiteboard is not in the record graph: its handle reads what it holds.
   const own = /^ensemble:\/\/(diagram|plot|dataset|whiteboard)\/([0-9a-f-]{36}(?:\/[\w-]{1,40})?)$/i.exec(raw);
+  // A whiteboard is drawing's: with the module off it is not there, as its routes are not.
+  if (own && own[1]!.toLowerCase() === "whiteboard" && !hasModule(ctx.modules ?? null, "drawings")) return "That record is not in this space, or it is in Trash.";
   if (own) return (await recordContent(ctx.db, ctx.userId, { kind: own[1]!.toLowerCase(), id: own[2]!.replace(/^[0-9a-f-]{36}/i, (uuid) => uuid.toLowerCase()) }, 12_000).catch(() => null)) ?? "That record is not in this space, or it is in Trash.";
   const ref = raw ? parseItemRef(raw) : { kind: "task" as const, id: taskId };
   if (!ref) throw new GraphError("item must be an ensemble://<kind>/<id> handle from a result, or a Hub link. Omit it for your task.");

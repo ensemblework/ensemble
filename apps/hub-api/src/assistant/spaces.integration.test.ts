@@ -136,6 +136,10 @@ test("every assistant tool stays inside the open space", async () => {
   const inkTarget = (await findTarget(db, other, "page", ids.page, MODULES))!;
   const inkDocument = await documentForTarget(db, { space: other, account: mira.id, target: inkTarget });
   await writeElements(db, { space: other, account: mira.id, pageId: inkDocument.pages[0]!.id, documentId: inkDocument.document.id, targetKind: "page", elements: [newFreedraw({ id: `${MARK}-ink`, x: 4, y: 4, points: [[0, 0], [20, 4], [40, 0]] })], refused: [] });
+  // A reading of handwriting there, and a whiteboard: search and the drawing reads must find neither from here.
+  await db.drawingTranscription.create({ data: { userId: other, documentId: inkDocument.document.id, pageId: inkDocument.pages[0]!.id, groupKey: `${MARK}-group`, authorId: mira.id, elementIds: [`${MARK}-ink`], strokes: 1, text: `Secret ${MARK} plan` } });
+  const { createWhiteboard } = await import("../drawings/store.js");
+  const whiteboard = (await createWhiteboard(db, { space: other, account: mira.id, title: `${MARK} board` })).document.id;
   // The other space's records: their ids and the words stored in them (a tool echoing the search word is not a leak).
   const stored = `${MARK} (task|project|Bee|detail|deliverable|reminder|routine|digest|page|sync|data|mail|space|contract|decided|wants|flow|step|chart|server|board|lane|watch)|${MARK}-vercel|${MARK}\\.txt|Secret ${MARK}|${MARK},10`;
   const secret = new RegExp([stored, ...Object.values(ids)].join("|"), "i");
@@ -171,7 +175,7 @@ test("every assistant tool stays inside the open space", async () => {
       hub_delete_entity: [{ kind: "project", id: ids.project }, { kind: "document", id: ids.file }],
       hub_restore_entity: [{ kind: "task", id: ids.task }],
       hub_diagram_context: [{ taskId: ids.task }, { projectId: ids.project }, { deliverableId: ids.deliverable }],
-      hub_get_drawing: [{ kind: "page", id: ids.page }, { kind: "task", id: ids.task }, { kind: "project", id: ids.project }, { kind: "diagram", id: ids.diagram }, { kind: "file", id: ids.file }],
+      hub_get_drawing: [{ kind: "page", id: ids.page }, { kind: "task", id: ids.task }, { kind: "project", id: ids.project }, { kind: "diagram", id: ids.diagram }, { kind: "file", id: ids.file }, { kind: "whiteboard", id: whiteboard }],
       hub_update_diagram: [{ diagramId: ids.diagram, find: "Done", replace: "Changed" }],
       hub_edit_diagram: [{ diagramId: ids.diagram, ops: [{ op: "rename_node", id: "b", label: "Changed" }] }],
       hub_create_plot: [{ title: "Copy", datasetId: ids.dataset }],

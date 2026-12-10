@@ -7,8 +7,11 @@ import { anchorOf, frameBounds, strokeShape, type Anchor, type FreedrawElement, 
 // stroke groups here and read by a model elsewhere (drawings/transcribe.ts), only with its writer's consent.
 // Everything in this file is pure, so the tests can pin the wording.
 
-/** A line of a page as an agent reads it, and the block id ink anchors to (its own or its nearest parent's). */
-export type BlockLine = { id: string | null; text: string; space: boolean };
+/**
+ * A line of a page as an agent reads it. `id` is the block id ink anchors to (its own or its nearest parent's);
+ * `ids` is every block id it sits in, outermost first, so ink on a list prints after the list's last line.
+ */
+export type BlockLine = { id: string | null; ids: readonly string[]; text: string; space: boolean };
 
 function inlineText(nodes: readonly PageNode[] | undefined): string {
   return (nodes ?? [])
@@ -24,40 +27,59 @@ function inlineText(nodes: readonly PageNode[] | undefined): string {
 
 const TEXT_BLOCKS = new Set(["paragraph", "heading", "codeBlock"]);
 
+/** How a block with no text of its own shows, so ink beside it has a place. */
+function atomLine(node: PageNode): string | null {
+  if (node.type === "horizontalRule") return "[divider]";
+  if (node.type === "blockMath") return `$$${String(node.attrs?.latex ?? "")}$$`;
+  if (node.type === "image") return `[image${node.attrs?.alt ? `: ${String(node.attrs.alt)}` : ""}]`;
+  if (node.type === "pageLink") return `[link: ${String(node.attrs?.label ?? "page")}]`;
+  if (!node.content?.length) return `[${node.type}]`;
+  return null;
+}
+
+/** A page's lines and every block id met in it, line or not. */
+export type PageLines = { lines: BlockLine[]; known: ReadonlySet<string> };
+
 /**
- * A page document as lines, one per text block, each with the block id its ink anchors to. Lists, quotes,
- * toggles and tables are walked into; a block without its own id takes its parent's, so ink on a list lands
- * after the list's last line. An empty paragraph with `space` is a writing space (W3), kept as a line so the
- * handwriting in it has a place.
+ * A page document as lines, one per text block, each with the block ids its ink anchors to. Lists, quotes,
+ * toggles and tables are walked into; a block without its own id takes its parent's. A block with no text (a
+ * divider, a picture, a page link) gets a line of its own. An empty paragraph with `space` is a writing space
+ * (W3), kept as a line so the handwriting in it has a place.
  */
-export function blockLines(content: unknown): BlockLine[] {
+export function pageLines(content: unknown): PageLines {
   const lines: BlockLine[] = [];
-  const walk = (node: PageNode, parent: string | null, prefix: string) => {
-    const id = typeof node.attrs?.blockId === "string" && node.attrs.blockId ? node.attrs.blockId : parent;
+  const known = new Set<string>();
+  const walk = (node: PageNode, chain: readonly string[], prefix: string) => {
+    const own = typeof node.attrs?.blockId === "string" && node.attrs.blockId ? node.attrs.blockId : null;
+    if (own) known.add(own);
+    const ids = own ? [...chain, own] : chain;
+    const id = ids.at(-1) ?? null;
     if (TEXT_BLOCKS.has(node.type)) {
       const text = inlineText(node.content).trim();
       const heading = node.type === "heading" ? `${"#".repeat(Math.min(6, Math.max(1, Number(node.attrs?.level ?? 2))))} ` : "";
       const space = node.type === "paragraph" && typeof node.attrs?.space === "number" && node.attrs.space > 0;
-      if (text || space || id) lines.push({ id, text: text ? `${prefix}${heading}${text}` : "", space: !text && space });
+      if (text || space || own) lines.push({ id, ids, text: text ? `${prefix}${heading}${text}` : "", space: !text && space });
       return;
     }
-    if (node.type === "blockMath") {
-      lines.push({ id, text: `${prefix}$$${String(node.attrs?.latex ?? "")}$$`, space: false });
-      return;
-    }
-    if (node.type === "image") {
-      lines.push({ id, text: `${prefix}[image${node.attrs?.alt ? `: ${String(node.attrs.alt)}` : ""}]`, space: false });
+    const atom = atomLine(node);
+    if (atom !== null) {
+      lines.push({ id, ids, text: `${prefix}${atom}`, space: false });
       return;
     }
     const children = node.content ?? [];
     children.forEach((child: PageNode, index: number) => {
       const mark = node.type === "bulletList" ? "- " : node.type === "orderedList" ? `${index + Number(node.attrs?.start ?? 1)}. ` : node.type === "taskList" ? (child.attrs?.checked ? "[x] " : "[ ] ") : "";
-      walk(child, id, mark ? `${prefix}${mark}` : node.type === "listItem" || node.type === "taskItem" ? prefix : prefix);
+      walk(child, ids, mark ? `${prefix}${mark}` : prefix);
     });
   };
   const doc = content as PageNode | null;
-  for (const node of doc?.content ?? []) walk(node, null, "");
-  return lines;
+  for (const node of doc?.content ?? []) walk(node, [], "");
+  return { lines, known };
+}
+
+/** A page's lines (see pageLines). */
+export function blockLines(content: unknown): BlockLine[] {
+  return pageLines(content).lines;
 }
 
 /** How a mark on typed words reads: the verb and the words it marks. */
@@ -80,6 +102,8 @@ export function readMark(element: FreedrawElement, anchor: TextAnchor): MarkRead
   if (shape === "loop") return { verb: "circled", quote };
   if (shape === "line") {
     const meanY = points.reduce((sum, point) => sum + point.y, 0) / points.length;
+    // Above the words is neither an underline nor a strike-through.
+    if (meanY < 0) return { verb: "marked", quote };
     // Geometry is relative to the top-left of the words' box: past 70% of a line's height is under the words.
     const lineHeight = anchor.h / Math.max(1, anchor.lines);
     const within = meanY - Math.floor(Math.max(0, meanY) / lineHeight) * lineHeight;

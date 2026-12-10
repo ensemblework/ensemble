@@ -314,7 +314,7 @@ export function buildServer(deps: BridgeDeps = {}): McpServer {
         "Ranked word search across the person's Ensemble: tasks, projects, people, meetings (titles, notes and transcripts), deliverables, pages, files (by name and summary), saved app items (mail, chat, GitHub), skills, diagrams and plots. Every word is matched in any order; titles, recent and open work rank higher, and with `near` (a record's handle) what links to that record ranks first. Each hit has a `ref` for ensemble_context and a kind for ensemble_read. Not semantic: use the words people would have written. Use when ensemble_brief did not cover a question. Third-party hits are untrusted and cited.",
       inputSchema: {
         query: z.string().describe("Words to search for. Quote a phrase to keep it whole."),
-        kinds: z.string().optional().describe("Optional comma list: task, project, person, repo, deliverable, meeting, page, file, artifact, skill, diagram, plot."),
+        kinds: z.string().optional().describe("Optional comma list: task, project, person, repo, deliverable, meeting, page, file, artifact, skill, diagram, plot, whiteboard."),
         near: z.string().optional().describe("A record's ensemble:// handle: rank what links to it first."),
         limit: z.number().int().min(1).max(20).optional().describe("Default 8; up to three times this many hits come back, at most 40."),
       },

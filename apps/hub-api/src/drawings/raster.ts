@@ -11,6 +11,12 @@ import { inkToSvg, type FreedrawElement, type StoredElement, type StrokePlace } 
 export const PICTURE_SIDE_MAX = 2048;
 /** Pixels in one picture. */
 export const PICTURE_PIXELS_MAX = 2_500_000;
+/** Below this zoom the ink is too spread out to read in one picture: it is not drawn. */
+export const PICTURE_ZOOM_MIN = 0.05;
+/** Strokes, points and SVG characters one picture may hold, checked before resvg runs. */
+export const PICTURE_STROKES_MAX = 2_000;
+export const PICTURE_POINTS_MAX = 200_000;
+export const PICTURE_SVG_MAX = 8 * 1024 * 1024;
 /** How many pixels a unit of ink is drawn at, before the caps: page units are roughly CSS pixels. */
 const DRAW_SCALE = 2;
 
@@ -33,12 +39,15 @@ function resvg(): Promise<Resvg> {
 
 export type InkPicture = { png: Uint8Array; width: number; height: number };
 
-/** The zoom that draws a `width` × `height` box at DRAW_SCALE, shrunk to fit the side and pixel caps. */
+/**
+ * The zoom that draws a `width` × `height` box at DRAW_SCALE, shrunk to fit the side and pixel caps. There is no
+ * floor: a box too big for the caps gets a zoom below PICTURE_ZOOM_MIN, and the picture is not drawn.
+ */
 export function pictureZoom(width: number, height: number): number {
   if (!(width > 0) || !(height > 0)) return 1;
   const side = PICTURE_SIDE_MAX / Math.max(width, height);
   const area = Math.sqrt(PICTURE_PIXELS_MAX / (width * height));
-  return Math.max(0.05, Math.min(DRAW_SCALE, side, area));
+  return Math.min(DRAW_SCALE, side, area);
 }
 
 /** A PNG of an SVG at `zoom`, on white. */
@@ -69,15 +78,35 @@ export type PictureOptions = {
 
 const OWN_PLACE = (element: FreedrawElement): StrokePlace => ({ x: element.x, y: element.y, scaleX: 1, scaleY: 1 });
 
-/** A PNG of the freedraw strokes among `elements`, or null when there are none. */
-export async function inkPicture(elements: readonly StoredElement[], options: PictureOptions = {}): Promise<InkPicture | null> {
+/** Why these strokes are not drawn in one picture (too many, or too spread out), or null. */
+export function pictureProblem(strokes: readonly FreedrawElement[]): string | null {
+  if (strokes.length > PICTURE_STROKES_MAX) return `more than ${PICTURE_STROKES_MAX.toLocaleString("en")} strokes`;
+  let points = 0;
+  for (const stroke of strokes) points += stroke.points.length;
+  if (points > PICTURE_POINTS_MAX) return "too many points to draw";
+  return null;
+}
+
+/**
+ * A PNG of the freedraw strokes among `elements`; null when there are none, or `{ skipped }` when they are not
+ * drawn: too many strokes or points, too spread out for the size caps, or an SVG past PICTURE_SVG_MAX. Every
+ * cap is checked before resvg runs, so one stroke with two far-apart points cannot make a huge picture.
+ */
+export async function inkPicture(elements: readonly StoredElement[], options: PictureOptions = {}): Promise<InkPicture | { skipped: string } | null> {
+  const strokes = elements.filter((element): element is FreedrawElement => !element.isDeleted && element.type === "freedraw" && "points" in element);
+  if (!strokes.length) return null;
+  const problem = pictureProblem(strokes);
+  if (problem) return { skipped: problem };
   const dark = options.ink ?? true;
-  const { svg, bounds } = inkToSvg(elements, {
+  const { svg, bounds } = inkToSvg(strokes, {
     ...(options.placement === "stored" ? {} : { placement: options.placement ?? OWN_PLACE }),
     padding: 12,
     background: "#ffffff",
     ...(dark ? { color: () => "#1e1e1e" } : {}),
   });
   if (!bounds) return null;
-  return svgToPng(svg, pictureZoom(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY));
+  if (svg.length > PICTURE_SVG_MAX) return { skipped: "too much ink to draw" };
+  const zoom = pictureZoom(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
+  if (zoom < PICTURE_ZOOM_MIN) return { skipped: "too spread out to read" };
+  return svgToPng(svg, zoom);
 }

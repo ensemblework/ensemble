@@ -12,7 +12,8 @@ import { createHttpHarness, type HttpUser } from "../test/http.js";
 
 const h = await createHttpHarness();
 const { setHandwritingReaderForTests } = await import("./transcribe.js");
-const { createWhiteboard, documentForTarget, findTarget, writeElements } = await import("./store.js");
+const { copyInk, createWhiteboard, documentForTarget, findTarget, sweepLostInk, writeElements } = await import("./store.js");
+const { answerContextTool } = await import("../workspace/context-tools.js");
 const { drawingTools } = await import("../assistant/tools/drawings.js");
 const { rankedSearch } = await import("../context/graph/search.js");
 const { recordContent } = await import("../workspace/mentioned.js");
@@ -23,11 +24,13 @@ after(() => h.close());
 
 const MODULES = "diagrams,drawings,skills";
 
-/** Every picture the stand-in reader was given, and what it answers. */
+/** Every picture the stand-in reader was given, and what it answers. `during` runs while it reads. */
 const seen: Uint8Array[][] = [];
 let answer = "call Sam about the budget";
+let during: (() => Promise<void>) | null = null;
 setHandwritingReaderForTests(async (pictures) => {
   seen.push(pictures);
+  if (during) await during();
   for (const png of pictures) assert.deepEqual([...png.slice(0, 4)], [0x89, 0x50, 0x4e, 0x47], "the reader gets PNGs");
   return pictures.map(() => answer);
 });
@@ -42,7 +45,7 @@ async function person(): Promise<HttpUser> {
 type Ctx = Parameters<(typeof drawingTools)[number]["run"]>[0];
 const ctx = (space: string, modules = MODULES) => ({ prisma: h.prisma, app: h.app, userId: space, actor: "agent", modules, settings: {} }) as unknown as Ctx;
 const tool = (name: string) => drawingTools.find((entry) => entry.name === name)!;
-type View = { text: string; strokes: number; handwriting: { groups: number; read: number; notAllowed: number; later: number }; ref: string; path: string | null };
+type View = { text: string; strokes: number; handwriting: { groups: number; read: number; notAllowed: number; later: number; skipped: number }; ref: string; path: string | null; pictureNote?: string | null };
 const get = async (space: string, input: Record<string, unknown>) => {
   const result = await tool("hub_get_drawing").run(ctx(space), tool("hub_get_drawing").input.parse(input));
   return { ...(result.data as View), pictures: result.pictures };
@@ -97,7 +100,7 @@ test("a page reads as its text with marks under their words; handwriting only wi
   assert.match(off.text, /\[writing space\]\n {2}\[ink\] handwritten \(3 strokes\), not read: its writer has not let Ensemble's AI read their handwriting/);
   assert.match(off.text, /Next steps\n {2}\[ink\] highlighted: “Next steps”/);
   assert.equal(off.strokes, 8);
-  assert.deepEqual(off.handwriting, { groups: 2, read: 0, notAllowed: 2, later: 0 });
+  assert.deepEqual(off.handwriting, { groups: 2, read: 0, notAllowed: 2, later: 0, skipped: 0 });
   assert.equal(seen.length, before, "no model call without consent");
   assert.equal(await h.prisma.drawingTranscription.count(), 0);
 
@@ -114,7 +117,7 @@ test("a page reads as its text with marks under their words; handwriting only wi
   assert.equal(seen.at(-1)!.length, 1, "one picture: Mira's group only");
   assert.match(read.text, /\[writing space\]\n {2}\[ink\] handwritten \(3 strokes\), read as \(uncertain\): “call Sam about the budget”/);
   assert.match(read.text, /handwritten \(2 strokes\), not read: its writer has not let/);
-  assert.deepEqual(read.handwriting, { groups: 2, read: 1, notAllowed: 1, later: 0 });
+  assert.deepEqual(read.handwriting, { groups: 2, read: 1, notAllowed: 1, later: 0, skipped: 0 });
   const rows = await h.prisma.drawingTranscription.findMany();
   assert.deepEqual(rows.map((row) => [row.authorId, row.strokes, row.text, row.uncertain, row.userId, [...row.elementIds].sort()]), [[mira.id, 3, "call Sam about the budget", true, mira.id, ["w1", "w2", "w3"]]]);
 
@@ -124,7 +127,9 @@ test("a page reads as its text with marks under their words; handwriting only wi
 
   // Search finds the page by its handwriting, only with drawings on.
   const found = await rankedSearch({ db: h.prisma, userId: mira.id, modules: MODULES }, "budget");
-  assert.ok(found.hits.some((hit) => hit.kind === "page" && hit.id === pageId), JSON.stringify(found.hits));
+  const hit = found.hits.find((row) => row.kind === "page" && row.id === pageId);
+  assert.ok(hit, JSON.stringify(found.hits));
+  assert.match(hit.snippet, /handwriting, read by AI: call Sam about the budget/, "the snippet says a model read it");
   const without = await rankedSearch({ db: h.prisma, userId: mira.id, modules: "diagrams" }, "budget");
   assert.equal(without.hits.some((hit) => hit.id === pageId), false);
 
@@ -149,7 +154,7 @@ test("a page reads as its text with marks under their words; handwriting only wi
   assert.equal(await h.prisma.drawingTranscription.count({ where: { authorId: mira.id } }), 0);
   const after = await get(mira.id, { kind: "page", id: pageId });
   assert.equal(seen.length, before + 2, "no model call once turned off");
-  assert.deepEqual(after.handwriting, { groups: 2, read: 0, notAllowed: 2, later: 0 });
+  assert.deepEqual(after.handwriting, { groups: 2, read: 0, notAllowed: 2, later: 0, skipped: 0 });
   answer = "call Sam about the budget";
 });
 
@@ -266,4 +271,107 @@ test("account export includes readings and the consent; deletion removes the rea
 
   await deleteAccountData(h.prisma, mira.id);
   assert.equal(await h.prisma.drawingTranscription.count({ where: { authorId: mira.id } }), 0, "her handwriting's readings in Sam's space go too");
+});
+
+test("consent is the writer's: copying a page or nudging a stroke never gets someone else's handwriting read", async () => {
+  const mira = await person();
+  const sam = await person();
+  assert.equal((await mira.inject({ method: "PATCH", url: "/api/auth/me", payload: { handwritingAi: true } })).statusCode, 200);
+  const pageId = await notes(mira, "Shared notes");
+  const { pageId: inkPage, documentId } = await ink(mira.id, sam.id, "page", pageId, [hand("s1", 0, 0), hand("s2", 30, 0)]);
+  const calls = seen.length;
+  assert.equal((await get(mira.id, { kind: "page", id: pageId })).handwriting.notAllowed, 1, "Sam's writing is not read");
+
+  // Mira duplicates the page: the copy keeps Sam as the writer.
+  const copyId = await notes(mira, "Copy of shared notes");
+  await h.prisma.$transaction((tx) => copyInk(tx, { space: mira.id, account: mira.id, from: { kind: "page", id: pageId }, to: { kind: "page", id: copyId } }));
+  const copied = await get(mira.id, { kind: "page", id: copyId });
+  assert.deepEqual([copied.handwriting.read, copied.handwriting.notAllowed], [0, 1], "the copy's handwriting is still Sam's");
+
+  // Mira nudges Sam's strokes: they stay Sam's.
+  const moved = await h.prisma.drawingElement.findMany({ where: { pageId: inkPage, isDeleted: false } });
+  await writeElements(h.prisma, { space: mira.id, account: mira.id, pageId: inkPage, documentId, targetKind: "page", elements: moved.map((row) => touch(row.data as unknown as FreedrawElement, { x: (row.data as unknown as FreedrawElement).x + 1 })), refused: [] });
+  assert.equal((await get(mira.id, { kind: "page", id: pageId })).handwriting.notAllowed, 1, "a nudge does not make it Mira's");
+  assert.equal(seen.length, calls, "no model call for any of it");
+
+  // Strict: Mira's own writing, last moved by Sam (who has not allowed it), is not read either.
+  const own = await notes(mira, "Mine");
+  const { pageId: ownPage, documentId: ownDoc } = await ink(mira.id, mira.id, "page", own, [hand("m1", 0, 0)]);
+  const stroke = (await h.prisma.drawingElement.findFirstOrThrow({ where: { pageId: ownPage, elementId: "m1" } })).data as unknown as FreedrawElement;
+  await writeElements(h.prisma, { space: mira.id, account: sam.id, pageId: ownPage, documentId: ownDoc, targetKind: "page", elements: [touch(stroke, { x: 3 })], refused: [] });
+  assert.equal((await get(mira.id, { kind: "page", id: own })).handwriting.notAllowed, 1, "an editor who has not allowed it blocks the reading");
+  assert.equal(seen.length, calls);
+});
+
+test("a picture holds only ink that may be read", async () => {
+  const mira = await person();
+  const sam = await person();
+  assert.equal((await mira.inject({ method: "PATCH", url: "/api/auth/me", payload: { handwritingAi: true } })).statusCode, 200);
+  const onlySam = await notes(mira, "Sam only");
+  await ink(mira.id, sam.id, "page", onlySam, [hand("x1", 0, 0)]);
+  const none = await get(mira.id, { kind: "page", id: onlySam, picture: true, handwriting: false });
+  assert.equal(none.pictures, undefined, "no picture of handwriting its writer has not allowed");
+  assert.match(none.pictureNote ?? "", /left out of the picture/);
+  const both = await notes(mira, "Both");
+  await ink(mira.id, sam.id, "page", both, [hand("y1", 0, 300)]);
+  await ink(mira.id, mira.id, "page", both, [mark("mk", "b1", "revenue", loop(40, 10, 48, 16)), hand("y2", 0, 0)]);
+  const some = await get(mira.id, { kind: "page", id: both, picture: true, handwriting: false });
+  assert.ok(some.pictures?.length === 1, "the allowed ink and the mark are drawn");
+  assert.match(some.pictureNote ?? "", /\(1 stroke\) is left out of the picture/);
+});
+
+test("a reading never outlives its strokes or its writer's consent", async () => {
+  const mira = await person();
+  assert.equal((await mira.inject({ method: "PATCH", url: "/api/auth/me", payload: { handwritingAi: true } })).statusCode, 200);
+  const pageId = await notes(mira, "Racing");
+  await ink(mira.id, mira.id, "page", pageId, [hand("r1", 0, 0)]);
+  // Consent is turned off while the model reads: the reading is not kept.
+  during = async () => {
+    during = null;
+    assert.equal((await mira.inject({ method: "PATCH", url: "/api/auth/me", payload: { handwritingAi: false } })).statusCode, 200);
+  };
+  const raced = await get(mira.id, { kind: "page", id: pageId });
+  assert.equal(raced.handwriting.read, 0);
+  assert.equal(await h.prisma.drawingTranscription.count({ where: { authorId: mira.id } }), 0, "nothing kept after the switch went off");
+  // Lost ink swept after 30 days takes its reading with it.
+  assert.equal((await mira.inject({ method: "PATCH", url: "/api/auth/me", payload: { handwritingAi: true } })).statusCode, 200);
+  await get(mira.id, { kind: "page", id: pageId });
+  assert.equal(await h.prisma.drawingTranscription.count({ where: { authorId: mira.id } }), 1);
+  await h.prisma.drawingElement.updateMany({ where: { elementId: "r1" }, data: { anchorLostAt: new Date(Date.now() - 40 * 86_400_000) } });
+  assert.equal(await sweepLostInk(h.prisma, mira.id, new Date(Date.now() - 30 * 86_400_000)), 1);
+  assert.equal(await h.prisma.drawingTranscription.count({ where: { authorId: mira.id } }), 0, "the sweep drops the reading");
+});
+
+test("one reading takes at most 24 new groups across a file's pages, and a group too large to be writing is a drawing", async () => {
+  const mira = await person();
+  assert.equal((await mira.inject({ method: "PATCH", url: "/api/auth/me", payload: { handwritingAi: true } })).statusCode, 200);
+  const upload = await mira.inject({ method: "POST", url: "/api/documents", payload: { filename: "Notes.txt", mediaType: "text/plain", dataBase64: Buffer.from("x").toString("base64"), summarize: false } });
+  const file = (upload.json() as { file: { id: string } }).file;
+  const sizes = [0, 1, 2].map(() => ({ width: 612, height: 792 }));
+  for (const index of [0, 1, 2]) {
+    const strokes = Array.from({ length: 10 }, (_, i) => newFreedraw({ id: `p${index}-${i}`, x: 20 + (i % 2) * 300, y: 20 + Math.floor(i / 2) * 150, points: [[0, 0], [8, 10], [16, 0]] }));
+    await ink(mira.id, mira.id, "file", file.id, strokes, sizes, index);
+  }
+  const before = seen.length;
+  const view = await get(mira.id, { kind: "file", id: file.id });
+  const pictures = seen.slice(before).reduce((sum, batch) => sum + batch.length, 0);
+  assert.equal(pictures, 24, "24 groups sent in one reading, across pages");
+  assert.deepEqual([view.handwriting.groups, view.handwriting.read, view.handwriting.later], [30, 24, 6]);
+
+  const wide = await notes(mira, "Wide");
+  await ink(mira.id, mira.id, "page", wide, [newFreedraw({ id: "wide", x: 0, y: 0, points: [[0, 0], [5_000, 10]], customData: { ensemble: { anchor: { kind: "block", id: "s1" }, w: 640 } } })]);
+  const calls = seen.length;
+  const skipped = await get(mira.id, { kind: "page", id: wide });
+  assert.equal(skipped.handwriting.skipped, 1);
+  assert.match(skipped.text, /a drawing, not read \(too large to be writing\)/);
+  assert.equal(seen.length, calls, "never sent to a model");
+});
+
+test("an ensemble://whiteboard handle is read only with drawing on", async () => {
+  const mira = await person();
+  const board = (await createWhiteboard(h.prisma, { space: mira.id, account: mira.id, title: "Plan board" })).document;
+  const on = await answerContextTool({ db: h.prisma, userId: mira.id, modules: MODULES }, "none", "ensemble_context", { item: `ensemble://whiteboard/${board.id}` });
+  assert.match(on, /Whiteboard: Plan board/);
+  const off = await answerContextTool({ db: h.prisma, userId: mira.id, modules: "diagrams" }, "none", "ensemble_context", { item: `ensemble://whiteboard/${board.id}` });
+  assert.match(off, /not in this space/);
 });

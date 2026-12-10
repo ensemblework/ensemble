@@ -5,8 +5,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { newFreedraw, touch, type FreedrawElement } from "@ensemble/drawing";
-import { blockLines, groupKey, handwritingStrokes, parseReadings, readMark, strokeGroups } from "./read.js";
-import { inkPicture, pictureZoom, PICTURE_SIDE_MAX } from "./raster.js";
+import { blockLines, groupKey, handwritingStrokes, pageLines, parseReadings, readMark, strokeGroups } from "./read.js";
+import { inkPicture, pictureZoom, PICTURE_SIDE_MAX, PICTURE_STROKES_MAX, PICTURE_ZOOM_MIN } from "./raster.js";
 
 const p = (text: string, blockId?: string, attrs: Record<string, unknown> = {}) => ({ type: "paragraph", attrs: { ...(blockId ? { blockId } : {}), ...attrs }, content: text ? [{ type: "text", text }] : [] });
 
@@ -30,14 +30,18 @@ test("a page's lines carry the block id ink anchors to, nested blocks and writin
     ],
   });
   assert.deepEqual(lines, [
-    { id: "h1", text: "## Goals", space: false },
-    { id: "b1", text: "Grow revenue by 20%.", space: false },
-    { id: "space1", text: "", space: true },
-    { id: "item1", text: "- Hire two engineers", space: false },
-    { id: "list", text: "- Ship the app", space: false },
-    { id: "b2", text: "Call", space: false },
+    { id: "h1", ids: ["h1"], text: "## Goals", space: false },
+    { id: "b1", ids: ["b1"], text: "Grow revenue by 20%.", space: false },
+    { id: "space1", ids: ["space1"], text: "", space: true },
+    { id: "item1", ids: ["list", "item1"], text: "- Hire two engineers", space: false },
+    { id: "list", ids: ["list"], text: "- Ship the app", space: false },
+    { id: "b2", ids: ["b2"], text: "Call", space: false },
   ]);
   assert.deepEqual(blockLines(null), []);
+  // A block with no text has a line of its own, and every id met is known, line or not.
+  const walked = pageLines({ type: "doc", content: [{ type: "horizontalRule", attrs: { blockId: "hr" } }, { type: "pageLink", attrs: { blockId: "pl", label: "Roadmap" } }, { type: "bulletList", attrs: { blockId: "outer" }, content: [{ type: "listItem", content: [p("a", "i1")] }] }] });
+  assert.deepEqual(walked.lines.map((line) => line.text), ["[divider]", "[link: Roadmap]", "- a"]);
+  assert.deepEqual([...walked.known].sort(), ["hr", "i1", "outer", "pl"]);
 });
 
 test("a mark reads as circled, underlined, struck through or highlighted", () => {
@@ -46,6 +50,8 @@ test("a mark reads as circled, underlined, struck through or highlighted", () =>
   assert.equal(readMark(under, { kind: "text", block: "b1", quote: "revenue", start: 0, end: 7, lines: 1, w: 80, h: 20 }).verb, "underlined");
   const through = textMark("s", [[0, 10], [40, 10.5], [80, 10]]);
   assert.equal(readMark(through, { kind: "text", block: "b1", quote: "revenue", start: 0, end: 7, lines: 1, w: 80, h: 20 }).verb, "struck through");
+  const above = textMark("a", [[0, -6], [40, -5.5], [80, -6]]);
+  assert.equal(readMark(above, { kind: "text", block: "b1", quote: "revenue", start: 0, end: 7, lines: 1, w: 80, h: 20 }).verb, "marked", "a line above the words is neither an underline nor a strike-through");
   const highlight = textMark("h", [[0, 10], [80, 10]], "two engineers", { role: "highlighter" });
   assert.deepEqual(readMark(highlight, { kind: "text", block: "b1", quote: "two  engineers", start: 0, end: 13, lines: 1, w: 80, h: 20 }), { verb: "highlighted", quote: "two engineers" });
 });
@@ -82,11 +88,18 @@ test("a model's readings are taken only as one string per picture", () => {
   assert.deepEqual(parseReadings('{"readings": [3, " budget "]}', 2), ["", "budget"]);
 });
 
-test("server pictures are PNGs, sized for reading within the caps", async () => {
+test("server pictures are PNGs, sized for reading within the caps, and never drawn past them", async () => {
   assert.equal(pictureZoom(100, 50), 2);
   assert.ok(pictureZoom(20_000, 100) * 20_000 <= PICTURE_SIDE_MAX + 0.001);
+  assert.ok(pictureZoom(1e6, 1e6) * 1e6 <= PICTURE_SIDE_MAX + 0.001, "no floor lifts a huge box past the side cap");
+  assert.ok(pictureZoom(1e6, 1e6) < PICTURE_ZOOM_MIN);
+  // One stroke with two far-apart points is not drawn at all.
+  const far = newFreedraw({ id: "far", x: 0, y: 0, points: [[0, 0], [300_000, 300_000]] }) as FreedrawElement;
+  assert.deepEqual(await inkPicture([far]), { skipped: "too spread out to read" });
+  const many = Array.from({ length: PICTURE_STROKES_MAX + 1 }, (_, i) => written(`m${i}`, i, 0));
+  assert.ok("skipped" in ((await inkPicture(many)) ?? {}), "too many strokes are not drawn");
   const picture = await inkPicture([written("a", 0, 0), written("b", 30, 0)]);
-  assert.ok(picture);
+  assert.ok(picture && !("skipped" in picture));
   assert.deepEqual([...picture.png.slice(0, 4)], [0x89, 0x50, 0x4e, 0x47], "a PNG");
   assert.ok(picture.width > 40 && picture.width <= PICTURE_SIDE_MAX);
   assert.equal(await inkPicture([]), null);

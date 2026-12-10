@@ -2240,6 +2240,8 @@ model DrawingElement {
   size         Int         @default(0)
   /// The page seq of the batch that last wrote this row.
   seq          Int
+  /// The account that first stored the element: whose handwriting it is. Never changed by later edits or copies.
+  createdBy    String?     @map("created_by")
   updatedBy    String?     @map("updated_by")
   updatedAt    DateTime    @default(now()) @map("updated_at")
   /// When the block or node this element is anchored to was last seen gone. Lost ink is deleted 30 days later.
