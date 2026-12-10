@@ -54,8 +54,7 @@ export function olderThan(answer: Dated, held: Dated | undefined): boolean {
 /**
  * After a change to one skill, from the API's answer: its list row, and its open copy. An answer older than
  * the row or the copy held is left out. An answer without versions (an edit) is merged into the open copy,
- * which is read again only when the edit made a new version. Lists elsewhere that carry texts (`["skills"]`)
- * read again when next shown.
+ * which is read again only when the edit made a new version. The task page and the run sheet read the same list.
  */
 export function applySkill(client: QueryClient, skill: SkillRecord | SkillSummary): void {
   client.setQueryData<ListData>(SKILL_LIST_KEY, (list) => {
@@ -76,20 +75,18 @@ export function applySkill(client: QueryClient, skill: SkillRecord | SkillSummar
     client.setQueryData<DetailData>(skillKey(skill.id), { skill: { ...open.skill, ...fields, ...("body" in skill ? { body: skill.body, source: skill.source } : {}), versions: open.skill.versions } });
     if (skill.version !== open.skill.version) void client.invalidateQueries({ queryKey: skillKey(skill.id) });
   }
-  void client.invalidateQueries({ queryKey: ["skills"], exact: true });
 }
 
 /** Skills just added: new rows in the list. */
 export function addSkillRows(client: QueryClient, added: SkillSummary[]): void {
   client.setQueryData<ListData>(SKILL_LIST_KEY, (list) => list && { skills: [...added.filter((row) => !list.skills.some((held) => held.id === row.id)), ...list.skills] });
-  void client.invalidateQueries({ queryKey: ["skills"], exact: true });
 }
 
 /** A deleted skill leaves the list, its open copy, and the lists and graph that name it. */
 export function removeSkill(client: QueryClient, id: string): void {
   client.setQueryData<ListData>(SKILL_LIST_KEY, (list) => list && { skills: list.skills.filter((row) => row.id !== id) });
   client.removeQueries({ queryKey: skillKey(id), exact: true });
-  for (const key of [["skills"], ["entities"], ["graph"], ["roles"]]) void client.invalidateQueries({ queryKey: key, exact: key[0] === "skills" });
+  for (const key of [["entities"], ["graph"], ["roles"]]) void client.invalidateQueries({ queryKey: key });
 }
 
 const TEXT_SEARCH_MIN = 3;

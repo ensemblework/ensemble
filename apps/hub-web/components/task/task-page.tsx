@@ -46,6 +46,7 @@ import { useToast } from "../toast";
 import { TaskSkeleton } from "@/components/motion/skeletons";
 import { useDelayedFlag } from "@/lib/motion/use-delayed-flag";
 import { useModuleOn } from "@/lib/use-module";
+import { SKILL_LIST_KEY } from "@/components/skills/skill-data";
 import { MenuItem, Popover, PriorityTag, Tag, cx, Skeleton } from "../ui";
 import { PageContent } from "../pages/page-content";
 import { PageTitleField } from "../pages/title-field";
@@ -150,7 +151,8 @@ export function TaskPage({
   const repos = useQuery({ queryKey: ["repos"], queryFn: api.repos, enabled: whole });
   const deliverables = useQuery({ queryKey: ["deliverables", "all"], queryFn: () => api.deliverables(true), enabled: whole });
   const skillsOn = useModuleOn("skills");
-  const skills = useQuery({ queryKey: ["skills"], queryFn: api.skills, enabled: skillsOn && whole });
+  // Names and on/off only: the list without texts, the Skills page's own.
+  const skills = useQuery({ queryKey: SKILL_LIST_KEY, queryFn: api.skillList, enabled: skillsOn && whole });
 
   const [propsState, setPropsState] = useState<"saved" | "saving">("saved");
   const [linkedOpen, setLinkedOpen] = useState(false);

@@ -45,6 +45,7 @@ import { friendlyDateTime, plural } from "@/lib/format";
 import { useFullscreen } from "@/lib/fullscreen";
 import { usePeek, useResizablePeek } from "../shell/peek";
 import { useModuleOn } from "@/lib/use-module";
+import { SKILL_LIST_KEY } from "@/components/skills/skill-data";
 import { useModalFocus } from "@/lib/modal-focus";
 import { looksLikeId } from "@/lib/code-repos";
 import { duration, modelsSeen, readableTraceValue, sameModel, toolStats, traceEntries, usd, type TraceCall, type TraceEntry, type TraceKind } from "@/lib/run-trace";
@@ -192,7 +193,7 @@ function RunSheet({ run, job, onClose, fullscreen, onFullscreen }: { run: RunDet
 /** The skills the run was given, by name, each opening on the Skills page; the ones deleted since only counted. */
 function RunSkills({ ids }: { ids: string[] }) {
   const skillsOn = useModuleOn("skills");
-  const skills = useQuery({ queryKey: ["skills"], queryFn: api.skills, enabled: skillsOn && ids.length > 0, staleTime: 60_000 });
+  const skills = useQuery({ queryKey: SKILL_LIST_KEY, queryFn: api.skillList, enabled: skillsOn && ids.length > 0, staleTime: 60_000 });
   if (!ids.length) return null;
   const found = ids.flatMap((id) => {
     const skill = skills.data?.skills.find((row) => row.id === id);
