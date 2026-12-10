@@ -115,7 +115,7 @@ export type Found = { id: string; text: string | null; usage?: SessionUsage; pro
 /**
  * The session to resume for this chat: the same agent, the chat not past where it left it, and not
  * past `ROTATE_MESSAGES`. `perTurn`: the agent takes the instructions with every turn (Claude Code's
- * system prompt, Codex's base instructions). For the others, a session whose instructions the store
+ * system prompt or what is added to it, Codex's base or developer instructions). For the others, a session whose instructions the store
  * has as text is resumed with an update (`instructionsUpdate`); an older entry with only a hash, on a
  * changed hash, is not.
  */

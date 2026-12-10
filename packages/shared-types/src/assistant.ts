@@ -114,7 +114,7 @@ export const AssistantSettings = z.object({
    * it, one at a time, and it is deleted 30 minutes after the last answer (hub-api assistant/ask-sessions.ts).
    */
   askTier: z.enum(["easy", "medium", "high", "max"]).default("medium"),
-  /** Tone and suggested actions only. Never permissions or tools. */
+  /** One line about the person's work in the assistant's instructions, and suggested actions. Never a tone, permissions or tools. */
   actAs: ActAs.default("general"),
   /** Lets the assistant propose changes in connected apps (calendar events, documents, MCP tools). Each one still waits for Apply. */
   connectedAppWrites: z.boolean().default(true),

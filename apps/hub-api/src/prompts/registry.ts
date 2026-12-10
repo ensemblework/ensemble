@@ -13,12 +13,12 @@ import { writeModeNote } from "../assistant/agent.js";
 import { appsPrompt } from "../assistant/apps.js";
 import type { AppConnection } from "../assistant/connections.js";
 import { playbooksFor } from "../assistant/skills/index.js";
-import { assistantInstructions, turnContext } from "../assistant/state.js";
+import { assistantInstructions, skillsBlock, turnContext } from "../assistant/state.js";
 import { TRIAGE_PROMPT } from "../connectors/triage.js";
 import { MEETING_AI_PROMPT } from "../connectors/meetings/ai.js";
 import { MEETING_PREP_PROMPT } from "../cowork/prep.js";
 import { SKILL_MINING_PROMPT } from "../jobs/skill-mining.js";
-import { howYouRun } from "../subscriptions/turn.js";
+import { agentConversation, type RunHow } from "../subscriptions/turn.js";
 import { chatPrompt, engineRules, ownAgentPrompt, workingNotes } from "../workspace/agent.js";
 import { buildPacket } from "../workspace/turn-packet.js";
 import type { JobContext } from "../workspace/tools.js";
@@ -45,7 +45,20 @@ let cached: PromptEntry[] | null = null;
 
 export function promptCatalog(): PromptEntry[] {
   if (cached) return cached;
-  const state = { skills: [{ id: "skill", name: "Release notes", description: "How I like release notes written" }], user: { firstName: "Mira", onboardingRole: "engineer", spaceName: "Mira's space" } };
+  const skill = { id: "skill", name: "Release notes", description: "How I like release notes written" };
+  const state = { skills: [skill], user: { firstName: "Mira", onboardingRole: "engineer", spaceName: "Mira's space" } };
+  const instructions = (ownWeb: boolean) =>
+    assistantInstructions(state, {
+      timezone: "Europe/London",
+      writeMode: writeModeNote(DEFAULT_SETTINGS.assistant.writePolicy),
+      persona: personaBlock("engineer"),
+      apps: appsPrompt({ connected: [SAMPLE_APP], broken: [], switchedOff: [] }, DEFAULT_SETTINGS),
+      playbooks: playbooksFor(),
+      ownSkills: true,
+      ...(ownWeb ? { ensembleWeb: "own" as const } : {}),
+    });
+  /** What the person's own agent is given on its plan: the instructions (facts from its own web search), then how it runs there. */
+  const onPlan = (how: RunHow) => agentConversation([{ role: "system", content: instructions(true) }], "claude-code", how).system;
   const run = sampleRun();
   cached = [
     {
@@ -53,37 +66,31 @@ export function promptCatalog(): PromptEntry[] {
       title: "Assistant: instructions",
       when: "Every message in the assistant chat. The same text all through a chat.",
       purpose: "How to work in Ensemble: look things up with tools, link records, how changes are applied, dates, sources. Records, playbooks and app details come from tools when needed.",
-      body: assistantInstructions(state, {
-        timezone: "Europe/London",
-        writeMode: writeModeNote(DEFAULT_SETTINGS.assistant.writePolicy),
-        persona: personaBlock("engineer", "Mira"),
-        apps: appsPrompt({ connected: [SAMPLE_APP], broken: [], switchedOff: [] }, DEFAULT_SETTINGS),
-        playbooks: playbooksFor(),
-      }),
+      body: instructions(false),
     },
     {
       id: "assistant.context",
       title: "Assistant: each message",
       when: "Before the message you type, every time.",
-      purpose: "Only what this message is about: today and its week, what you are looking at, the open item, what you selected or mentioned, and a guide for the area when your words point at one.",
+      purpose: "Only what this message is about: today and its week, what you are looking at, the open item, what you selected or mentioned, your own skills that fit it (at most five, ranked for the message), and a guide for the area when your words point at one.",
       body: `${turnContext(
         { path: "/tasks/<id>", label: "a task", timezone: "Europe/London", today: "2026-10-29", weekday: "Thursday", open: { id: "<id>", title: "Write the release notes", status: "todo", due: "2026-10-30", priority: "p1" } },
-        { today: "2026-10-29", weekday: "Thursday", timezone: "Europe/London" },
+        { today: "2026-10-29", weekday: "Thursday", timezone: "Europe/London", skills: skillsBlock({ listed: [skill], more: true }) },
       )}\n\nDraft these from what we finished this week.`,
     },
     {
       id: "assistant.subscription",
       title: "Assistant on your own AI plan",
-      when: "Added to the instructions when a chat, Ask Ensemble or a routine runs on Claude, Codex, Copilot or another agent on your computer. One chat is one session of that agent; a new chat starts a new one.",
-      purpose: "Says it has Ensemble's tools and all its own (shell, files, web search), where its working folder is, and what Ensemble refuses.",
-      body: howYouRun("claude-code", { ownTools: true, ownWeb: true }),
+      when: "A chat, Ask Ensemble or a routine on Claude, Codex, Copilot or another agent on your computer, which keeps its own tools. Claude Code and Codex keep their own system prompt and get this added to it; the other agents get it at the start of the session. One chat is one session of that agent; a new chat starts a new one.",
+      purpose: "The instructions, with facts from its own web search; then that it has Ensemble's tools and all its own (shell, files, web search), where its working folder is, and what Ensemble refuses.",
+      body: onPlan({ ownTools: true, ownWeb: true }),
     },
     {
       id: "assistant.subscription.ensemble-tools",
       title: "Assistant on your own AI plan: Ensemble's tools only",
-      when: "In place of the one above when the Ensemble on that computer is too old to let the agent keep its own tools.",
-      purpose: "Says it has Ensemble's tools and its own web search, with no shell or files of its own.",
-      body: howYouRun("claude-code", { ownWeb: true }),
+      when: "In place of the one above when the Ensemble on that computer is too old to let the agent keep its own tools. It is then the agent's whole system prompt.",
+      purpose: "The instructions, with facts from its own web search; then that it has Ensemble's tools and its own web search, with no shell or files of its own.",
+      body: onPlan({ ownWeb: true }),
     },
     {
       id: "agent.brief",

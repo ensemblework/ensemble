@@ -1,6 +1,6 @@
 import type { ActAs } from "./assistant.js";
 
-/** What the person does, as a sentence fragment after their name. General has none. */
+/** What the person does, as a sentence fragment after "The person". General has none. */
 const WORK: Record<ActAs, string | null> = {
   general: null,
   student: "is a student",
@@ -59,14 +59,13 @@ export function personaFor(actAs: ActAs | null | undefined, onboardingRole?: str
 }
 
 /**
- * One sentence about the person's work for the assistant's instructions ("Mira works as a
- * lawyer."), or nothing when they have not said. A fact, not a script: tools and permissions are
- * decided in code, and how to help comes from the request.
+ * One neutral line about the person's work for the assistant's instructions ("The person works as a
+ * lawyer."), or nothing when they have not said. A fact, never a tone or a script: tools and permissions
+ * are decided in code, and how to help comes from the request.
  */
-export function personaBlock(actAs: ActAs, name?: string | null): string {
-  const who = name?.trim().split(/\s+/)[0] || "The person";
+export function personaBlock(actAs: ActAs): string {
   const work = WORK[actAs];
-  return work ? `${who} ${work}.` : "";
+  return work ? `The person ${work}.` : "";
 }
 
 /** Suggested prompts for one surface. The preset adds its own; neither list changes tools. */

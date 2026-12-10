@@ -58,11 +58,23 @@ export const SECTIONS = {
     vars: ["playbooks"],
     sha256: "22b2bf78a31fbd155ad213a17b9471aa7b2f95ab5eefa3a15ecb3fef27af1d5a",
   },
+  "assistant/45-own-skills": {
+    folder: "assistant",
+    text: "- The person's own skills say how they want work done: hub_list_skills finds them, and those that fit a message come with it.",
+    vars: [],
+    sha256: "96c3738baa8de363cafcfd69270a3019ccab13077bdb38095e39d6a0a845d73f",
+  },
+  "assistant/50-skills-more": {
+    folder: "assistant",
+    text: "hub_list_skills finds more.",
+    vars: [],
+    sha256: "134236f6165f80738a00a2abc3094aca9fd7c94720715777687bf95dfa7c32a5",
+  },
   "assistant/50-skills": {
     folder: "assistant",
-    text: "Standing preferences {{name}} set; read the one that fits with hub_read_skill and its id:\n{{skills}}",
-    vars: ["name","skills"],
-    sha256: "b433c65b17abc6e72f99f19ed507d5f35ec625dbbd551f1c5e1e513ad4e5311f",
+    text: "The person's own skills that fit this message (how they want this kind of work done); read the one that fits with hub_read_skill and its id:\n{{skills}}",
+    vars: ["skills"],
+    sha256: "65b7acbb6027e674ee8f2c22a120a7238053297ef3b95693f871db54ccf48c3e",
   },
   "code/00-agent": {
     folder: "code",

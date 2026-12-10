@@ -115,7 +115,7 @@ If it is gone, the item stays read-only under "‹owner› stopped sharing this 
 ## 3. What stays private, and how
 
 - **Search** (`GET /api/context/search`): members search the open space with the usual visibility and deleted-item filters; single-item shares cannot call it.
-- **Settings** (`lib/settings.ts`): `loadSettings`/`saveSettings` resolve to your account, so theme, models, assistant tone and page width are yours. `/api/auth/me` and `/api/shell` report your account.
+- **Settings** (`lib/settings.ts`): `loadSettings`/`saveSettings` resolve to your account, so theme, models, the assistant's Act as and page width are yours. `/api/auth/me` and `/api/shell` report your account.
 - **Model keys** (`lib/runtime.ts`, `lib/model-turn.ts`): model calls send your account; the runtime uses it only for keys, pacing and host access.
 - **Connected apps**: for a guest, `guestMayUse` (`assistant/apps.ts`) removes connected-app, reminder and sync tools and `OWNER_TOOLS` (calendar events, layout edits, app relationships, imports, Fetch now, repo links, watchers); viewers get no write tools. The prompt says whose space it is and that their apps are private (`assistant/state.ts`); `loadConnections` returns nothing and `hub_list_connections` says the apps are private.
 - **Assistant actions** that call routes forward the person's own request credentials (`assistant/request.ts`), never an owner token, so route classes apply; workflows recheck each nested tool (`assistant/tools/workflows.ts`). See [34](34_ASSISTANT_ACTIONS.md). A node's actions send its delegated identity for the space each call acts in (§2).

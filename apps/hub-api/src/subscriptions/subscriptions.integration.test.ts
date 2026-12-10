@@ -10,7 +10,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
-import { ASSISTANT_TURN_ALL_WEB, ASSISTANT_TURNS_API } from "@ensemble/shared-types";
+import { ASSISTANT_TURN_ALL_WEB, ASSISTANT_TURN_OWN_TOOLS, ASSISTANT_TURNS_API } from "@ensemble/shared-types";
 import type { Prisma } from "@prisma/client";
 import { createHttpHarness, type HttpHarness, type HttpUser } from "../test/http.js";
 import { subscriptionRouteCoverage, type RouteCheck } from "../test/route-coverage.js";
@@ -139,6 +139,37 @@ test("a chat turn on the person's Claude plan runs on their computer; the tools 
     );
   } finally {
     simulated.stop();
+  }
+});
+
+test("a chat on the person's plan states one web rule: its facts come from the agent's own web search when its run notes say it has one", async () => {
+  const facts = (system: string) => [/come from your own web search and the page itself/.test(system), /come from hub_web_search/.test(system)];
+  for (const assistantTurns of [ASSISTANT_TURN_OWN_TOOLS, 1]) {
+    const person = await harness.asUser();
+    const { key, device } = await pairedComputer(person, "Studio Mac", { assistantTurns, agents: [CLAUDE] });
+    const set = await person.inject({ method: "PATCH", url: "/api/settings", payload: { models: { medium: { provider: "claude-code", model: "haiku", effort: "default" } }, assistant: { defaultTier: "medium" } } });
+    assert.equal(set.statusCode, 200, set.body);
+    let system = "";
+    const simulated = computer(device.id, async (event, data) => {
+      if (event !== "assistant.turn") return;
+      const id = String(data.id);
+      system = ((await key.inject({ method: "GET", url: `/api/devices/self/assistant-turns/${id}` })).json() as { spec: { system: string } }).spec.system;
+      await key.inject({ method: "POST", url: `/api/devices/self/assistant-turns/${id}/done`, payload: { result: { text: "Node 24.", model: "claude-haiku-5-5", tokensIn: 1, tokensOut: 1, costUsd: null } } });
+    });
+    try {
+      const turn = await person.inject({ method: "POST", url: "/api/assistant/turn", payload: { message: "What is the newest Node.js LTS?" } });
+      assert.equal(turn.statusCode, 200, turn.body);
+      assert.deepEqual(simulated.failures, []);
+      const ownWeb = /your own web search/.test(system.slice(system.indexOf("You run on their own")));
+      if (assistantTurns === ASSISTANT_TURN_OWN_TOOLS) {
+        assert.match(system, /all your own tools: your shell, files and web search/);
+        assert.deepEqual(facts(system), [true, false], "own tools: the facts line names its own web search, as its run notes do");
+      } else {
+        assert.deepEqual(facts(system), [ownWeb, !ownWeb], `a computer too old for its own tools: the facts line follows its run notes (${ownWeb ? "own web" : "Ensemble's web"})`);
+      }
+    } finally {
+      simulated.stop();
+    }
   }
 });
 
