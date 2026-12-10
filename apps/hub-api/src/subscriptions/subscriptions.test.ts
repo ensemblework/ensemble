@@ -10,7 +10,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { hostname, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
-import { agentProblem, answerCodexTurn, exitProblem, answerCursorTurn, claudeArgs, copilotArgs, copilotPrompt, copilotReadsStdin } from "./agents.js";
+import { agentProblem, answerCodexTurn, appendsInstructions, exitProblem, answerCursorTurn, claudeArgs, copilotArgs, copilotPrompt, copilotReadsStdin } from "./agents.js";
 import { appPresence, copilotProgram, cursorAgentProgram, cursorAppPaths, installedProgram, isCursorAgent, opencodeAppCopy, opencodeProgram, type Where } from "./agent-apps.js";
 import { copilotOutput } from "./copilot-output.js";
 import { contextFor, copilotEnv, copilotModels, tokenLabel } from "./copilot.js";
@@ -522,6 +522,15 @@ test("the agent's own calls reach a node's chat by what they do, the same for ev
   assert.deepEqual(ownToolShape("web_fetch", { url: "https://example.com/docs" }), { name: "Web page", summary: "https://example.com/docs", acts: false });
   assert.deepEqual(ownToolShape("Run `ls`", {}, { tool: "Bash", input: { command: "ls" } }), { name: "Shell", summary: "ls", acts: true }, "an ACP agent's call, as its request named it");
   assert.deepEqual(ownToolShape("TodoWrite", { todos: [] }), { name: "TodoWrite", summary: "", acts: false });
+});
+
+test("a chat that keeps the agent's own tools adds Ensemble's instructions to its own system prompt; a node's turn and Ensemble's tools alone replace it", () => {
+  assert.equal(appendsInstructions({ ownTools: true }), true);
+  assert.equal(appendsInstructions({ ownTools: true, node: { id: "n", slug: "ada", mission: "conversation:r:shared", attended: true, sudo: false } }), false);
+  assert.equal(appendsInstructions({}), false);
+  const appended = claudeArgs({ systemFile: "/t/system.md", mcpFile: "/t/mcp.json", model: null, effort: null, ownTools: true, hookCommand: "node hook.mjs", append: true });
+  assert.equal(appended[appended.indexOf("--append-system-prompt-file") + 1], "/t/system.md");
+  assert.ok(!appended.includes("--system-prompt-file"));
 });
 
 test("Claude Code runs with Ensemble's prompt and tools only, and none of the person's settings", () => {

@@ -876,6 +876,131 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   }
 });
 
+test("a chat that keeps Claude Code's own tools keeps its own system prompt, with Ensemble's added to it; a node's turn, a turn with Ensemble's tools alone and an older Claude Code get Ensemble's in its place", async () => {
+  const { forgetExecutablesForTests } = await import("../workspace/policy.js");
+  const { forgetHelpForTests } = await import("../workspace/engines/app-sessions.js");
+  const root = mkdtempSync(join(tmpdir(), "ensemble-claude-append-"));
+  const log = join(root, "claude.jsonl");
+  /** A stand-in claude whose --help lists the flags given; a turn records its arguments and the system text it was given. */
+  const standIn = (folder: string, help: string) => {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "claude"), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === '--help') { console.log(${JSON.stringify(help)}); process.exit(0); }
+const { appendFileSync, readFileSync } = require('node:fs');
+const flag = ['--append-system-prompt-file', '--system-prompt-file'].find((name) => args.includes(name));
+appendFileSync(process.env.STANDIN_LOG, JSON.stringify({ flag, text: readFileSync(args[args.indexOf(flag) + 1], 'utf8') }) + "\\n");
+process.stdin.resume();
+process.stdin.on('end', () => {
+  const say = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+  say({ type: 'system', subtype: 'init', session_id: 's1', model: 'claude-haiku-test' });
+  say({ type: 'result', subtype: 'success', is_error: false, result: 'Done.', total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1 } });
+});
+`);
+    chmodSync(join(folder, "claude"), 0o755);
+  };
+  standIn(join(root, "new"), "  --append-system-prompt <prompt>  Append a system prompt\n  via: --system-prompt[-file],\n  --append-system-prompt[-file], --add-dir");
+  standIn(join(root, "old"), "  --system-prompt <prompt>  System prompt to use");
+  const saved = { PATH: process.env.PATH, ENSEMBLE_DESKTOP: process.env.ENSEMBLE_DESKTOP, STANDIN_LOG: process.env.STANDIN_LOG };
+  process.env.ENSEMBLE_DESKTOP = "1";
+  process.env.STANDIN_LOG = log;
+  const io = { call: async () => ({ text: "{}" }), onDelta: () => undefined, signal: new AbortController().signal };
+  const turn = { agent: "claude-code" as const, model: "haiku", effort: null, system: "Ensemble's instructions.", prompt: "What's due?", tools: [] };
+  const run = async (folder: string, spec: Partial<Parameters<typeof runAgentTurn>[0]>) => {
+    process.env.PATH = `${join(root, folder)}:${saved.PATH ?? ""}`;
+    forgetExecutablesForTests();
+    forgetHelpForTests();
+    await runAgentTurn({ ...turn, ...spec }, io);
+  };
+  try {
+    await run("new", { ownTools: true });
+    await run("new", { ownTools: true, node: { id: "node-1", slug: "ada", mission: "conversation:room-1:shared", attended: true, sudo: true } });
+    await run("new", {});
+    await run("old", { ownTools: true });
+    const seen = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { flag: string; text: string });
+    assert.deepEqual(seen.map((row) => row.flag), ["--append-system-prompt-file", "--system-prompt-file", "--system-prompt-file", "--system-prompt-file"]);
+    for (const row of seen) assert.equal(row.text, "Ensemble's instructions.", "the same text either way");
+  } finally {
+    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    forgetExecutablesForTests();
+    forgetHelpForTests();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a Codex chat that keeps its own tools keeps Codex's own instructions, with Ensemble's as developer instructions; an older Codex that refuses them gets them as its base instructions", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ensemble-codex-developer-"));
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  const log = join(root, "codex.jsonl");
+  writeFileSync(join(bin, "codex"), `#!/usr/bin/env node
+if (process.argv[2] === 'mcp') { console.log('[]'); process.exit(0); }
+const { appendFileSync } = require('node:fs');
+const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const message = JSON.parse(line);
+  if (message.id === undefined) return;
+  if (message.method === 'initialize') return send({ id: message.id, result: { userAgent: 'codex_cli_rs/0.163.0' } });
+  if (message.method === 'account/read') return send({ id: message.id, result: { account: { type: 'chatgpt', planType: 'plus' }, requiresOpenaiAuth: true } });
+  if (message.method === 'model/list') return send({ id: message.id, result: { data: [] } });
+  if (message.method === 'thread/start' || message.method === 'thread/resume') {
+    const { baseInstructions, developerInstructions } = message.params;
+    appendFileSync(process.env.STANDIN_CODEX, JSON.stringify({ method: message.method, baseInstructions, developerInstructions }) + "\\n");
+    if (process.env.STANDIN_CODEX_OLD && developerInstructions !== undefined) return send({ id: message.id, error: { code: -32602, message: 'Invalid request: unknown field developerInstructions' } });
+    return send({ id: message.id, result: { thread: { id: message.params.threadId ?? 'thread-1' }, model: 'gpt-test' } });
+  }
+  if (message.method === 'turn/start') {
+    send({ id: message.id, result: { turn: { id: 'turn-1' } } });
+    send({ method: 'item/completed', params: { item: { type: 'agentMessage', text: 'Done.', phase: 'final_answer' } } });
+    return send({ method: 'turn/completed', params: { turn: { status: 'completed' } } });
+  }
+  send({ id: message.id, result: {} });
+});
+`);
+  chmodSync(join(bin, "codex"), 0o755);
+  const saved = { PATH: process.env.PATH, ENSEMBLE_DESKTOP: process.env.ENSEMBLE_DESKTOP, STANDIN_CODEX: process.env.STANDIN_CODEX, STANDIN_CODEX_OLD: process.env.STANDIN_CODEX_OLD, ENSEMBLE_REMOTE_STATE_DIR: process.env.ENSEMBLE_REMOTE_STATE_DIR };
+  process.env.PATH = `${bin}:${process.env.PATH ?? ""}`;
+  process.env.ENSEMBLE_DESKTOP = "1";
+  process.env.STANDIN_CODEX = log;
+  process.env.ENSEMBLE_REMOTE_STATE_DIR = join(root, "state");
+  const io = { call: async () => ({ text: "{}" }), onDelta: () => undefined, signal: new AbortController().signal };
+  const turn = { agent: "codex" as const, model: "default", effort: null, system: "Instructions.", prompt: "What's due?", tools: [] };
+  const calls = () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method: string; baseInstructions?: string; developerInstructions?: string });
+  const chat = (key: string, position: number) => runAgentTurn({ ...turn, ownTools: true, session: { key, history: "", position } }, io);
+  try {
+    await runAgentTurn(turn, io);
+    await runAgentTurn({ ...turn, ownTools: true, node: { id: "node-1", slug: "ada", mission: "conversation:room-1:shared", attended: true, sudo: true } }, io);
+    await chat("7c6b5a49-3827-4615-9a0b-1c2d3e4f5a6b", 0);
+    assert.equal((await chat("7c6b5a49-3827-4615-9a0b-1c2d3e4f5a6b", 2)).resumed, true);
+    assert.deepEqual(
+      calls().map((call) => [call.method, call.baseInstructions ?? null, call.developerInstructions ?? null]),
+      [
+        ["thread/start", "Instructions.", null],
+        ["thread/start", "Instructions.", null],
+        ["thread/start", null, "Instructions."],
+        ["thread/resume", null, "Instructions."],
+      ],
+      "Ensemble's tools alone and a node's turn: Ensemble's instructions in place of Codex's; a chat with its own tools: beside them",
+    );
+    writeFileSync(log, "");
+    process.env.STANDIN_CODEX_OLD = "1";
+    await chat("0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e", 0);
+    assert.equal((await chat("0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e", 2)).resumed, true, "the older Codex's thread goes on");
+    assert.deepEqual(
+      calls().map((call) => [call.method, call.baseInstructions ?? null, call.developerInstructions ?? null]),
+      [
+        ["thread/start", null, "Instructions."],
+        ["thread/start", "Instructions.", null],
+        ["thread/resume", null, "Instructions."],
+        ["thread/resume", "Instructions.", null],
+      ],
+    );
+  } finally {
+    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("Codex turns the person's own MCP servers off, unless a chat keeps all its own tools: their calls have no approval Ensemble could judge", async () => {
   const { forgetMcpServersForTests } = await import("./agent-mcp.js");
   forgetMcpServersForTests();

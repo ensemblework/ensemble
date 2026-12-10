@@ -75,7 +75,10 @@ export async function nameCopilotSession(rpc: Rpc, input: { sessionId: string; n
 
 const helpCache = new Map<string, Promise<boolean>>();
 
-/** Whether a program's help lists a flag (an option an older version lacks), asked once per program. */
+/**
+ * Whether a program's help lists a flag (an option an older version lacks), asked once per program. A flag may be
+ * written as its help shows it with an optional part (`--append-system-prompt[-file]`).
+ */
 export function helpHas(bin: string, args: string[], flag: string, env?: NodeJS.ProcessEnv): Promise<boolean> {
   const key = `${bin}\u0000${args.join(" ")}\u0000${flag}`;
   let known = helpCache.get(key);
@@ -88,7 +91,7 @@ export function helpHas(bin: string, args: string[], flag: string, env?: NodeJS.
       probe.once("error", () => done(false));
       probe.once("close", () => {
         clearTimeout(timer);
-        done(new RegExp(`(^|[\\s,])${flag.replace(/[-]/g, "\\-")}\\b`, "m").test(out));
+        done(new RegExp(`(^|[\\s,])${flag.replace(/[-.*+?^${}()|[\]\\]/g, "\\$&")}${/\w$/.test(flag) ? "\\b" : ""}`, "m").test(out));
       });
     });
     helpCache.set(key, known);

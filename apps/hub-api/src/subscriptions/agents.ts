@@ -19,6 +19,9 @@
  * the person's own settings (how their Claude Code signs in); `--session-id`, then `--resume`.
  * Codex: `codex app-server`, a thread with Ensemble's instructions as its base instructions, a
  * read-only sandbox, no environment, every approval declined; `thread/resume` for the next turn.
+ * A chat that keeps the agent's own tools (not a node's turn) keeps its own system prompt too: Ensemble's
+ * instructions are added to it (`appendsInstructions`): Claude Code's `--append-system-prompt-file` where its
+ * help lists it, Codex's developer instructions; an older agent gets them in place of its own, as above.
  * Cursor's agent and the ACP agents: every permission refused except Ensemble's own tools;
  * `session/load` (Antigravity: `session/resume`) when the agent offers it. In a turn someone else
  * can steer (`spec.others`) none of the person's own MCP servers load on any agent, through a switch
@@ -264,8 +267,21 @@ function aborted(): Error {
  */
 export const PARK_STOP = "park";
 
-/** The arguments for Claude Code (exported for tests). */
-export function claudeArgs(input: { systemFile: string; mcpFile: string; maxTurns?: number | null; model: string | null; effort: string | null; context?: "default" | "long_context" | null; files?: boolean; session?: TurnSession; web?: boolean; ownTools?: boolean; hookCommand?: string; name?: string | null }): string[] {
+/**
+ * Whether the turn adds Ensemble's instructions to the agent's own system prompt instead of replacing it: a chat, Ask
+ * Ensemble or a routine that keeps the agent's own tools, where it works as itself with Ensemble's tools besides. A node's
+ * turn, and a turn with Ensemble's tools alone, keep Ensemble's instructions as the whole system prompt.
+ */
+export const appendsInstructions = (spec: Pick<AgentTurnSpec, "ownTools" | "node">): boolean => spec.ownTools === true && !spec.node;
+
+/** Whether this Claude Code adds a file to its own system prompt (`--append-system-prompt-file`; its help may write it `--append-system-prompt[-file]`). */
+async function claudeAppendsFile(bin: string): Promise<boolean> {
+  const env = agentEnv({});
+  return (await helpHas(bin, ["--help"], "--append-system-prompt-file", env)) || (await helpHas(bin, ["--help"], "--append-system-prompt[-file]", env));
+}
+
+/** The arguments for Claude Code (exported for tests). `append`: Ensemble's instructions are added to Claude Code's own system prompt. */
+export function claudeArgs(input: { systemFile: string; mcpFile: string; maxTurns?: number | null; model: string | null; effort: string | null; context?: "default" | "long_context" | null; files?: boolean; session?: TurnSession; web?: boolean; ownTools?: boolean; hookCommand?: string; name?: string | null; append?: boolean }): string[] {
   // The model's own thinking levels and its 1M window (`[1m]`), as the Claude tile listed them.
   const launch = claudeLaunch({ model: chosen(input.model) ? input.model : null, effort: chosen(input.effort) ? input.effort : null, context: input.context ?? null });
   return [
@@ -276,7 +292,7 @@ export function claudeArgs(input: { systemFile: string; mcpFile: string; maxTurn
     "stream-json",
     "--verbose",
     "--include-partial-messages",
-    "--system-prompt-file",
+    input.append ? "--append-system-prompt-file" : "--system-prompt-file",
     input.systemFile,
     // All of Claude Code's own tools, each judged by Ensemble's hard floor through a hook (own-tools.ts);
     // otherwise none of them but its web search and page reading when asked. Ensemble's tools come from its MCP server.
@@ -308,7 +324,8 @@ const runClaude: Driver = async ({ spec, io, bin, folder, own, mcp, files, sessi
   await writeFile(mcpFile, JSON.stringify({ mcpServers: { ensemble: { type: "stdio", ...mcp } } }), "utf8");
   const title = sessionTitle(spec.session?.title);
   const name = session && !session.resume && title && (await helpHas(bin, ["--help"], "--name", agentEnv({}))) ? title : null;
-  const child = spawn(bin, claudeArgs({ systemFile, mcpFile, maxTurns: spec.maxTurns ?? null, model: spec.model, effort: spec.effort, context: spec.context ?? null, files: files.length > 0, session, web: spec.ownWeb === true, ownTools: spec.ownTools === true, hookCommand: chatHookCommand("claude"), name }), {
+  const append = appendsInstructions(spec) && (await claudeAppendsFile(bin));
+  const child = spawn(bin, claudeArgs({ systemFile, mcpFile, maxTurns: spec.maxTurns ?? null, model: spec.model, effort: spec.effort, context: spec.context ?? null, files: files.length > 0, session, web: spec.ownWeb === true, ownTools: spec.ownTools === true, hookCommand: chatHookCommand("claude"), name, append }), {
     cwd: folder,
     // A tool call may wait on a slow connected app; Claude Code must not give up first.
     env: withClaudeSubAgentLimits(agentEnv({ ...mcp.env, MCP_TOOL_TIMEOUT: String(TOOL_TIMEOUT_MS), ENSEMBLE_RUN: "assistant-turn" })),
@@ -491,13 +508,15 @@ const runCodex: Driver = async ({ spec, io, bin, folder, mcp, files, session, ju
     const account = (await server.request("account/read", {})) as { account?: unknown; requiresOpenaiAuth?: boolean };
     if (account.requiresOpenaiAuth && !account.account) throw agentProblem("codex", "not signed in");
     const model = chosen(spec.model);
+    const appends = appendsInstructions(spec);
     const settings = {
       cwd: folder,
       // Codex asks before every command it does not consider safe; with its own tools each is judged (own-tools.ts).
       approvalPolicy: "untrusted",
       approvalsReviewer: "user",
       sandbox: spec.ownTools ? "danger-full-access" : "read-only",
-      baseInstructions: spec.system,
+      // A chat that keeps Codex's own tools keeps its own instructions too; Ensemble's come as developer instructions.
+      ...(appends ? { developerInstructions: spec.system } : { baseInstructions: spec.system }),
       // A chat's thread is kept for its next turn; a one-off turn's is not.
       ephemeral: !session,
       serviceName: "ensemble",
@@ -519,8 +538,16 @@ const runCodex: Driver = async ({ spec, io, bin, folder, mcp, files, session, ju
     const group = !session?.resume && session && spec.session?.group ? spec.session.group : null;
     const projectId = group ? await codexProject(server, { id: group.id, name: group.name, folder }) : null;
     let inProject = projectId !== null;
+    // A Codex older than developer instructions takes Ensemble's as its base instructions, as before.
+    const older = <T extends object>(params: T, error: Error): T | null => {
+      if (!appends || !/developerInstructions|unknown field/i.test(error.message)) return null;
+      const { developerInstructions: _developer, ...rest } = params as T & { developerInstructions?: string };
+      return { ...rest, baseInstructions: spec.system } as T;
+    };
     const start = (params: typeof settings & { projectId?: string }) =>
       server.request("thread/start", spec.ownTools ? params : { ...params, environments: [] }).catch((error: Error) => {
+        const before = older(params, error);
+        if (before) return server.request("thread/start", before);
         if (/environments|unknown field/i.test(error.message)) return server.request("thread/start", params);
         throw error;
       });
@@ -532,17 +559,24 @@ const runCodex: Driver = async ({ spec, io, bin, folder, mcp, files, session, ju
     let told = false;
     // No environment: Codex's own shell and file tools are not there at all. A resumed thread does not
     // keep that, so every turn asks for it again (turn/start below).
+    const resumeWait = {
+      signal: io.signal,
+      ...BUSY_WAIT.chat,
+      waiting: () => {
+        if (told) return;
+        told = true;
+        io.onStatus?.(BUSY_STATUS);
+      },
+    };
+    const resume = (params: typeof resumeSettings & { threadId: string }) =>
+      resumeCodexThread((method, body) => server.request(method, body), params, resumeWait).catch((error: Error) => {
+        const before = older(params, error);
+        if (before && !io.signal.aborted) return resumeCodexThread((method, body) => server.request(method, body), before, resumeWait);
+        throw error;
+      });
     const thread = (
       session?.resume
-        ? await resumeCodexThread((method, params) => server.request(method, params), { threadId: session.id, ...resumeSettings }, {
-            signal: io.signal,
-            ...BUSY_WAIT.chat,
-            waiting: () => {
-              if (told) return;
-              told = true;
-              io.onStatus?.(BUSY_STATUS);
-            },
-          }).catch((error: Error) => {
+        ? await resume({ threadId: session.id, ...resumeSettings }).catch((error: Error) => {
             if (io.signal.aborted) throw error;
             throw Object.assign(error instanceof CodexThreadBusy ? new SessionBusy(error.message) : new SessionGone(error.message), { outside });
           })
