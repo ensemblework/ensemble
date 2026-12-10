@@ -49,6 +49,10 @@ test("a mobile key lists, makes, renames, pictures and draws on whiteboards, and
     const doc = (await phone.inject({ method: "GET", url: `/api/drawings/whiteboard/${id}` })).json() as { document: { pages: Array<{ id: string }> } };
     const pageId = doc.document.pages[0]!.id;
     const url = `/api/drawings/whiteboard/${id}/pages/${pageId}`;
+    // A screen draws once it holds one of the board's places: it watches the board, asking to edit, and renews.
+    const watched = await phone.inject({ method: "POST", url: `/api/whiteboards/${id}/watch`, payload: { client: "phone-screen", open: true, edit: true } });
+    assert.equal(watched.statusCode, 200, watched.body);
+    assert.equal((watched.json() as { editing: boolean }).editing, true);
     const stroke = newFreedraw({ id: "phone-1", x: 10, y: 20, points: [[0, 0], [12, 8]] });
     const wrote = await phone.inject({ method: "POST", url: `${url}/elements`, payload: { clientId: "phone", elements: [stroke], lastInput: "pen" } });
     assert.equal(wrote.statusCode, 200, wrote.body);
@@ -104,6 +108,7 @@ test("another account's mobile key reads and writes none of a whiteboard, not ev
     ["POST", `/api/drawings/whiteboard/${id}`, {}],
     ["GET", `/api/drawings/whiteboard/${id}/pages/${pageId}`, undefined],
     ["POST", `/api/drawings/whiteboard/${id}/pages/${pageId}/elements`, { clientId: "lee", elements: [newFreedraw({ id: "lee-1", points: [[0, 0], [5, 5]] })] }],
+    ["POST", `/api/whiteboards/${id}/watch`, { client: "lee-screen", open: true, edit: true }],
   ];
   for (const [method, url, payload] of calls) {
     const response = await stranger.inject({ method: method as "GET", url, ...(payload ? { payload } : {}) });
@@ -149,8 +154,9 @@ test("S16 end to end: the phone key's ticket opens the event stream, and a write
       }
     };
     await read((all) => all.length > 0);
-    // Another device of the account writes on the board, then renames it.
+    // Another device of the account writes on the board (holding the account's place), then renames it.
     const web = await h.asToken(mira, "full");
+    assert.equal((await web.inject({ method: "POST", url: `/api/whiteboards/${id}/watch`, payload: { client: "web-tab", open: true, edit: true } })).statusCode, 200);
     const wrote = await web.inject({ method: "POST", url: `/api/drawings/whiteboard/${id}/pages/${pageId}/elements`, payload: { clientId: "web", elements: [newFreedraw({ id: "web-1", points: [[0, 0], [9, 9]] })] } });
     assert.equal(wrote.statusCode, 200, wrote.body);
     await web.inject({ method: "PATCH", url: `/api/whiteboards/${id}`, payload: { title: "Live, renamed" } });
