@@ -79,6 +79,14 @@ runs:
         pnpm --filter @ensemble/hub-api exec tsx --test --test-concurrency=1 src/workspace/checkout-folder.test.ts
         pnpm --filter @ensemble/hub-api exec tsx --test --test-name-pattern="file questions go directly|session deletion stops|local session deletion" src/node/session-control.integration.test.ts
         pnpm --filter ensemblework exec node --import tsx --test src/runner-service.test.ts
+    - name: The skills a run reads, the floor, skill claims and cloud prompts
+      if: inputs.part == 'all' || inputs.part == 'regressions'
+      shell: bash
+      run: |
+        # The judge and the floor (Ensemble's data shut, a run's own skill folders read), the task run's Skills block, cloud prompts.
+        DATABASE_URL=postgresql://localhost/unused pnpm --filter @ensemble/hub-api exec tsx --test src/workspace/engines/judge.test.ts src/workspace/data-denies.test.ts src/workspace/task-skill-block.test.ts src/cloud/cloud.test.ts
+        # Skill references in claims (old and new computers, cloud), and a task run's brief.
+        pnpm --filter @ensemble/hub-api exec tsx --test --test-concurrency=1 src/devices/skill-claims.integration.test.ts src/workspace/task-brief.integration.test.ts
     - name: Sessions, Node plans and agent apps
       if: inputs.part == 'all' || inputs.part == 'sessions'
       shell: bash
