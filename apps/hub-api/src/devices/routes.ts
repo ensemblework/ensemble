@@ -986,7 +986,7 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
     const report = body.report === undefined ? null : parseReport(body.report);
     if (body.report !== undefined && !report) request.log.warn({ jobId: id }, "a computer sent a report that is not a valid StepReport; it was not kept");
     // Read one field at a time: a part that does not fit is left out, never the rest of the turn's result.
-    const codeTurn = body.codeTurn === undefined ? null : codeTurnResultFrom(body.codeTurn);
+    const codeTurn = body.codeTurn === undefined ? null : codeTurnResultFrom(body.codeTurn, (loss) => request.log.warn({ jobId: id, ...loss }, "a computer sent parts of a Code tab turn's result that did not fit; those were left out or cut"));
     if (body.codeTurn !== undefined && !codeTurn) request.log.warn({ jobId: id }, "a computer sent a Code tab turn's result that could not be read; it was not kept");
     const completion = body.completion === undefined ? null : parseCompletion(body.completion);
     if (body.completion !== undefined && !completion) request.log.warn({ jobId: id }, "a computer sent a run's checks that could not be read; they were not kept");

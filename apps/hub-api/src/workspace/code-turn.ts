@@ -249,26 +249,36 @@ export type CodeTurnResult = z.infer<typeof CodeTurnResult>;
 
 const LIST_CAPS: Partial<Record<keyof CodeTurnResult, number>> = { skillIds: RUN_SKILLS, skills: RUN_SKILLS, worktrees: TURN_WORKTREES };
 
+/** The fields of a turn's result that were left out because they did not fit, and the lists cut to their cap. */
+export type CodeTurnLoss = { dropped: string[]; cut: string[] };
+
 /**
  * A Code tab turn's result from anything (what this computer kept, what a computer sent), read one field at
  * a time: a list is cut to its cap, and a field that still does not fit is left out, never the whole result.
- * Null when no field fits.
+ * `onLoss` hears which, once, when anything was cut or left out. Null when no field fits.
  */
-export function codeTurnResultFrom(value: unknown): CodeTurnResult | null {
+export function codeTurnResultFrom(value: unknown, onLoss?: (loss: CodeTurnLoss) => void): CodeTurnResult | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
   const kept: Record<string, unknown> = {};
+  const loss: CodeTurnLoss = { dropped: [], cut: [] };
   for (const [key, field] of Object.entries(CodeTurnResult.shape) as Array<[keyof CodeTurnResult, z.ZodTypeAny]>) {
+    if (raw[key] === undefined) continue;
     const cap = LIST_CAPS[key];
-    const item = cap !== undefined && Array.isArray(raw[key]) ? (raw[key] as unknown[]).slice(0, cap) : raw[key];
-    const parsed = field.safeParse(item);
-    if (parsed.success && parsed.data !== undefined) kept[key] = parsed.data;
+    const long = cap !== undefined && Array.isArray(raw[key]) && (raw[key] as unknown[]).length > cap;
+    const parsed = field.safeParse(long ? (raw[key] as unknown[]).slice(0, cap) : raw[key]);
+    if (!parsed.success) loss.dropped.push(key);
+    else {
+      kept[key] = parsed.data;
+      if (long) loss.cut.push(key);
+    }
   }
+  if (loss.dropped.length || loss.cut.length) onLoss?.(loss);
   return Object.keys(kept).length ? (kept as CodeTurnResult) : null;
 }
 
 /** The turn's facts this computer kept (its run's packet, skills and completion, and its handoff record), to send with its end. */
-export async function codeTurnResultOf(db: Db, job: { id: string; runId: string | null; context: unknown }, scrub: (text: string) => string): Promise<CodeTurnResult | null> {
+export async function codeTurnResultOf(db: Db, job: { id: string; runId: string | null; context: unknown }, scrub: (text: string) => string, onLoss?: (loss: CodeTurnLoss) => void): Promise<CodeTurnResult | null> {
   if (!isCodeAgentTurn(job.context) || !job.runId) return null;
   const run = await db.run.findUnique({ where: { id: job.runId }, select: { completion: true, packet: true, skillIds: true, skillSignatures: true } });
   const completion = parseCompletion(run?.completion);
@@ -289,7 +299,7 @@ export async function codeTurnResultOf(db: Db, job: { id: string; runId: string 
     ...(Array.isArray(run?.skillSignatures) && run.skillSignatures.length ? { skills: run.skillSignatures } : {}),
     ...(handoff ? { handoff: { reason: handoff.reason, record: deep(handoff.record) } } : {}),
     ...(Array.isArray(worktrees) && worktrees.length ? { worktrees } : {}),
-  });
+  }, onLoss);
 }
 
 /** Keeps what a computer sent about a Code tab turn on the web's run, and its handoff record with the web's ids. */

@@ -317,17 +317,20 @@ test("a turn that gave its agent more than 12 owner and library skills still sen
   const signatures = ids.map((id, index) => ({ id, name: `owner-skill-${index}`, source: index % 2 ? "library" : "owner", sha256: "a".repeat(64) }));
   const completion = completionOf({ outcome: "success", files: [{ added: 2, removed: 1 }], report: null, runs: [], pr: { state: "none", url: null, source: null } });
   await db.run.update({ where: { id: job.runId! }, data: { skillIds: ids, skillSignatures: signatures, completion: completion as never } });
-  const sent = await codeTurnResultOf(db, job, (text) => text);
+  const losses: unknown[] = [];
+  const sent = await codeTurnResultOf(db, job, (text) => text, (loss) => losses.push(loss));
   assert.ok(sent?.completion, "the turn's checks reach the web");
+  assert.equal(losses.length, 0, "nothing to report when every field fits");
   assert.deepEqual(sent.skillIds, ids);
   assert.equal(sent.skills?.length, 24);
 
   // What the web reads from a computer: each field on its own.
   const many = Array.from({ length: 60 }, () => randomUUID());
-  const read = codeTurnResultFrom({ completion, skillIds: many, worktrees: [{ name: "builder" }] });
+  const read = codeTurnResultFrom({ completion, skillIds: many, worktrees: [{ name: "builder" }] }, (loss) => losses.push(loss));
   assert.ok(read?.completion, "a field that does not fit leaves the rest");
   assert.deepEqual(read.skillIds, many.slice(0, 40), "cut to the run's cap");
   assert.equal(read.worktrees, undefined);
+  assert.deepEqual(losses, [{ dropped: ["worktrees"], cut: ["skillIds"] }], "one report names what was left out and what was cut");
   assert.equal(codeTurnResultFrom({ worktrees: "none" }), null);
   assert.equal(codeTurnResultFrom([completion]), null);
 });
