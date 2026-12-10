@@ -4,6 +4,7 @@ description: Use when your owner asks about flights for a route and a day, look 
 license: FSL-1.1-MIT
 metadata:
   priority: p1
+  audience: node
   keywords: flight, flights, fare, fares, airfare, airfares, airline, airlines, one-way, one way, round trip, return flight, economy class, business class, departure, arrival, nonstop, non-stop, layover, airport, plane tickets, google flights, ixigo, skyscanner, kayak, makemytrip, cleartrip
   tools: browser_flights
   source: Ensemble.

@@ -32,6 +32,8 @@ temp-screenshots/
 docs/screenshots/
 
 .ensemble/
+# Ensemble's skills as files, written by the CLI's build (apps/cli/scripts/build.mjs).
+apps/cli/share/
 apps/quick-capture/src-tauri/target/
 apps/quick-capture/src-tauri/gen/
 apps/desktop/src-tauri/target/

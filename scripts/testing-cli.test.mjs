@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { testingInstallers } from "./testing-cli.mjs";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,6 +36,12 @@ test("package smoke initializes its channel before resolving either launcher, in
       if (channel !== "legacy") await writeFile(join(root, "CHANNEL"), `${channel}\n`);
       const command = channel === "testing" ? "ensemble-test" : "ensemble";
       await writeFile(join(root, "bin", command), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo 0.4.9-testing.0; else echo "testing only" >&2; exit 1; fi\n', { mode: 0o755 });
+      // Ensemble's skills as the package carries them (share/skills), which the smoke checks too.
+      const skill = "---\nname: ensemble\n---\n\nCall ensemble_brief first.\n";
+      await mkdir(join(root, "share", "skills", "ensemble"), { recursive: true });
+      await writeFile(join(root, "share", "skills", "ensemble", "SKILL.md"), skill);
+      const files = [{ path: "SKILL.md", size: skill.length, sha256: createHash("sha256").update(skill).digest("hex") }];
+      await writeFile(join(root, "share", "skills", "manifest.json"), JSON.stringify({ schema: "ensemble.skills.share.v1", release: "0.4.9", skills: [{ name: "ensemble", audience: ["agent"], files }] }));
       execFileSync(process.execPath, ["scripts/smoke-cli-package.mjs", root, "--skip-mcp", "--skip-sidecar-health"], { stdio: "pipe" });
     }
   } finally { await rm(temp, { recursive: true, force: true }); }

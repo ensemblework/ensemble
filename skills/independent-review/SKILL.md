@@ -4,6 +4,7 @@ description: Use when a deliverable is ready for your owner's acceptance, a step
 license: FSL-1.1-MIT
 metadata:
   priority: p0
+  audience: node
   keywords: review, reviewer, second opinion, check it, look over, audit, critique, feedback on, proofread, quality check, acceptance, accept, sign off, independent check
   tools: node_helper, node_delegate, node_plan
   source: Ensemble. The reviewer's brief, "do not trust the report" and the list of what was not judged follow superpowers requesting-code-review (MIT, see THIRD_PARTY_NOTICES).

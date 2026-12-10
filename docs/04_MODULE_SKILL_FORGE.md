@@ -39,14 +39,28 @@ A skill is guidance, never a permission, credential or schedule.
 
 ### 2.1 Ensemble's bundled skills
 
-Ensemble's own skills are `SKILL.md` files in the repository's `skills/<name>/` folder, written in Ensemble's words. Each has the frontmatter every agent harness reads: `name` (the folder's name), `description` (when to use it, starting "Use when", under 500 characters), `license`, and `metadata` with `priority` (`p0` for the process skills), `keywords` (the words and phrases that call for it), `tools` (it is offered only when the turn has one of them; none: always) and `source` (where its method comes from; adapted MIT texts are listed in `THIRD_PARTY_NOTICES`). The body is the guidance, as lines to follow, with no headings.
+Ensemble's own skills live in one place: the repository's `skills/<name>/` folder, one `SKILL.md` each, plus optional `references/*.md` files beside it. No other folder holds product skill text (`.agents/skills` and `skills-lock.json` are the repository's own developer tools, not product skills). Each `SKILL.md` has the frontmatter every agent harness reads: `name` (the folder's name), `description`, `license`, and `metadata` with `audience` (who reads it: `node`, `assistant`, `agent`), `priority` (`p0` for the process skills), `keywords` (the words and phrases that call for it), `tools` (a node is offered it only when the turn has one of them; none: always) and `source` (where its method comes from; adapted MIT texts are listed in `THIRD_PARTY_NOTICES`).
 
-| Priority | Skills |
-| --- | --- |
-| p0 (process) | `planning`, `verify-before-done`, `clarify-intent`, `debugging`, `delegation`, `independent-review`, `stuck-recovery` |
-| p1 | `research`, `writing`, `connected-apps`, `browser-tasks`, `desktop-tasks`, `recording`, `memory-notes`, `routine-design`, `shopping`, `screenshots`, `sign-in`, `travel`, `web-files`, `web-task` |
+| Skill | Audience | Priority | Files |
+| --- | --- | --- | --- |
+| `planning`, `verify-before-done`, `clarify-intent`, `debugging`, `delegation`, `independent-review`, `stuck-recovery` | `node` | p0 (process) | `SKILL.md` |
+| `research`, `recent-pulse`, `writing`, `connected-apps`, `browser-tasks`, `desktop-tasks`, `recording`, `memory-notes`, `routine-design`, `shopping`, `screenshots`, `sign-in`, `travel`, `web-files`, `web-task` | `node` | p1 | `SKILL.md` |
+| `web-research` | `agent` | p1 | `SKILL.md` |
+| `block-diagrams` | `assistant`, `agent` | p1 | `SKILL.md` |
+| `ensemble` (working with the Ensemble hub through MCP: brief, context, search, changes) | `agent` | p1 | `SKILL.md` |
 
-`packages/prompts` embeds them at build time (`scripts/generate.mjs` writes `src/skills.generated.ts`, exported as `SKILLS`), so the API, the desktop sidecar and the CLI read no file at run time; the generator refuses a skill whose frontmatter or wording breaks these rules, and `pnpm prompts:check` fails while the module is out of date. Each bundled skill's body fits the 1,500 characters a node gets in full (`src/node/skills.test.ts` checks it). Ensemble Node chooses among them for each turn ([35 §5.6](35_ENSEMBLE_NODE.md#56-context-db-memory-and-skills-implementation-reference)).
+Who reads them:
+
+- **Ensemble Node** chooses among the skills whose audience has `node` for each turn (the 22 above; `node/skills.ts`, [35 §5.6](35_ENSEMBLE_NODE.md#56-context-db-memory-and-skills-implementation-reference)). A node's skill is a prompt: its description starts "Use when" and stays under 500 characters, it has keywords, no headings, no dashes and no `references/`, and its body fits the 1,500 characters a node gets in full (`src/node/skills.test.ts`). `src/node/skills-snapshot.test.ts` pins what a node gets from them (its pool, the catalogue lines and skill in full for the routing phrases, every `node_skill` answer), so a change to how skills are stored or found cannot change Node's prompts unnoticed.
+- **Code tab agents** get the eight named in `CODE_TAB_SKILLS` (`workspace/engines/skill-folders.ts`: `clarify-intent`, `connected-apps`, `debugging`, `planning`, `stuck-recovery`, `verify-before-done`, `web-research`, `writing`) as `ensemble-<name>` folders ([16 §9](16_CODE_TAB.md#what-the-agent-gets-with-each-message)).
+- **The Hub assistant** includes `block-diagrams` in its diagrams playbook (`assistant/diagram-skill.ts`).
+
+Any skill whose audience has no `node` is a document an agent opens: a description of up to 1,024 characters, headings, tables and double hyphens in code allowed, never an em or en dash.
+
+`packages/prompts` builds them (`pnpm prompts:build`, `scripts/generate.mjs`, one parser for every skill; it refuses a skill that breaks its rules or names an unknown audience):
+
+- `src/skills.generated.ts` (`SKILLS`, committed): each skill's fields, `audience`, body and references, for the API on the server and in the sidecar; `pnpm prompts:check` fails while it is out of date.
+- `share/skills/` for each release (`writeSharedSkills`): `<name>/SKILL.md` (its frontmatter as written, then its instructions as compiled), `<name>/references/*.md` and `manifest.json` (`schema` `ensemble.skills.share.v1`, `release`, and per skill `name`, `description`, `audience`, `keywords`, `sha256` and every file with its size and SHA-256). The CLI's build writes it beside its bundle (`apps/cli/share/skills`, in the npm package), `scripts/package-cli.mjs` into each CLI archive (`<install>/share/skills`), and `scripts/assemble-desktop-sidecar.mjs` into the sidecar (`<sidecar>/share/skills`). `sharedSkillsDir` (`@ensemble/skill-library/local`) finds the folder from where the running code is installed, in its known layout only (beside an archive's `lib/` or the npm package's `dist/`, a sidecar's `app/`, or a built checkout's `apps/cli/`), never another install's above it; nothing about it is fetched.
 
 ### 2.2 Skills on your computer
 

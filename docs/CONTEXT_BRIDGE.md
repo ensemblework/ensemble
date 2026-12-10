@@ -147,7 +147,7 @@ claude mcp add --transport stdio \
   ensemble -- node "$PWD/apps/context-bridge/dist/index.js"
 ```
 
-The repo also ships `.github/agents/ensemble.md` (a custom agent that calls `ensemble_brief` and cites sources) and `.github/skills/ensemble-context/SKILL.md` (copy the folder to `~/.copilot/skills/ensemble-context/` to load it in Copilot CLI everywhere).
+The repo also has `.github/agents/ensemble.md` (a custom agent that calls `ensemble_brief` and cites sources). The `ensemble` skill (how to work with the hub through these tools; `skills/ensemble/SKILL.md`, [04 §2.1](04_MODULE_SKILL_FORGE.md#21-ensembles-bundled-skills)) ships with each CLI release in `share/skills/ensemble/SKILL.md` of the install (the archive's folder, or the npm package's), beside Ensemble's other skills ([26 §1](26_CLI.md#1-install)).
 
 ## 5. Tools and resources
 

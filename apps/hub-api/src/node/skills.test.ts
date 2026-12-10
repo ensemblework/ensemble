@@ -183,7 +183,7 @@ test("the strongest skill's guidance comes in full when its own words call for i
 
   const mine: CatalogueSkill = { name: "Release notes style", source: "owner", id: "s1", description: "Short bullet points, newest first.", keywords: [], tools: [], priority: "p1", body: "Group changes by area.", text: "Group changes by area.\nNewest first." };
   assert.deepEqual(inline("use the release notes style for 0.9", {}, [...BUNDLED_SKILLS, mine]), { name: "Release notes style", source: "owner", text: "Group changes by area.\nNewest first.", cut: false });
-  for (const skill of Object.values(SKILLS)) assert.ok(skill.body.length <= config.inline.chars, `${skill.name}'s guidance fits whole (${skill.body.length})`);
+  for (const skill of BUNDLED_SKILLS) assert.ok(skill.text!.length <= config.inline.chars, `${skill.name}'s guidance fits whole (${skill.text!.length})`);
 });
 
 test("node_skill reads a skill in full by its name, and refuses one that does not exist", async () => {

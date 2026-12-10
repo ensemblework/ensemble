@@ -4,6 +4,7 @@ description: Use when the work is several steps on a site your owner uses: a das
 license: FSL-1.1-MIT
 metadata:
   priority: p1
+  audience: node
   keywords: dashboard, dashboards, console, consoles, portal, portals, admin, fill in, fill out, form, forms, navigate, click through, billing, usage, invoice, invoices, order history, my orders, my account, settings page
   tools: web_task
   source: Ensemble Node's multi-step web work skill.

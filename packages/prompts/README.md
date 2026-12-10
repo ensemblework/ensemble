@@ -4,8 +4,8 @@ The instructions Ensemble gives its models, as Markdown sections, and `assemble(
 sections a request needs together in three tiers with a budget for each. The Hub assistant, Ensemble
 Node and the Code tab's agent use them (`apps/hub-api/src/assistant/state.ts`,
 `apps/hub-api/src/node/instructions.ts`, `apps/hub-api/src/workspace/turn-packet.ts`; docs/11, docs/35
-§5.5 and docs/16 §9). It also embeds Ensemble's bundled skills from the repository's `skills/` folder
-(`SKILLS`, below).
+§5.5 and docs/16 §9). It also builds Ensemble's own skills from the repository's `skills/` folder
+(`SKILLS` and `share/skills`, below).
 
 ## Layout
 
@@ -18,22 +18,30 @@ Node and the Code tab's agent use them (`apps/hub-api/src/assistant/state.ts`,
 
 `src/sections.generated.ts` holds every section's text, its variables and the SHA-256 of its text.
 It is written by `scripts/generate.mjs` and committed, so nothing reads a Markdown file at run time: the
-API, the desktop sidecar and the CLI's bundle import the module.
+API, on the server and in the sidecar, imports the module.
 
 ## Bundled skills
 
-`scripts/generate.mjs` also reads `../../skills/<name>/SKILL.md` and writes `src/skills.generated.ts`:
-`SKILLS`, each skill's `name`, `description`, `license`, `metadata`, its `keywords`, `tools` and
-`priority` (from `metadata`), its body and the SHA-256 of its frontmatter and body (type `BundledSkill`). Ensemble Node
-lists the ones that fit a turn and reads one with `node_skill` (docs/35 §5.6, docs/04 §2.1).
+`scripts/generate.mjs` also reads `../../skills/<name>/SKILL.md` (and its `references/*.md`) with one parser and
+writes `src/skills.generated.ts`: `SKILLS`, each skill's `name`, `description`, `license`, `metadata`, its
+`keywords`, `tools`, `priority` and `audience` (from `metadata`), its body, its references and the SHA-256 of
+its frontmatter, body and references (type `BundledSkill`). Ensemble Node lists the ones whose audience has
+`node` that fit a turn and reads one with `node_skill` (docs/35 §5.6, docs/04 §2.1).
 
 A skill's frontmatter has only `name` (the folder's name, lower-case words joined by hyphens),
-`description` (when to use it: it starts "Use when" and stays under 500 characters), `license` and
-`metadata`, whose indented lines are `priority` (`p0`, `p1` or `p2`), `keywords` (comma-separated
-words and phrases that call for it, required), `tools` (comma-separated: it is offered only with one of
-them) and `source` (where its method comes from). The body follows the same writing rules as a
-section. The generator refuses anything else, so a skill reads the same in every harness that accepts
-the Agent Skills format.
+`description`, `license` and `metadata`, whose indented lines are `audience` (comma-separated, required:
+`node`, `assistant`, `agent`), `priority` (`p0`, `p1` or `p2`), `keywords` (comma-separated words and phrases
+that call for it), `tools` (comma-separated: a node is offered it only with one of them) and `source` (where its
+method comes from). A skill a node reads is a prompt: its description starts "Use when" and stays under 500
+characters, keywords are required, it has no `references/`, and its body follows the same writing rules as a
+section. Any other skill is a document an agent opens: a description of up to 1,024 characters, headings,
+tables and double hyphens in code allowed, never an em or en dash. The generator refuses anything else, so a skill
+reads the same in every harness that accepts the Agent Skills format.
+
+`writeSharedSkills(dest, { release })` (or `node scripts/generate.mjs --share <dir>`) writes the same skills as
+files for a release: `<name>/SKILL.md`, `<name>/references/*.md` and `manifest.json` (`release`, and per skill
+its `audience`, `keywords`, `sha256` and every file's size and SHA-256). The CLI's build, its archives and the
+sidecar call it (docs/04 §2.1, docs/26).
 
 ## Writing a section
 

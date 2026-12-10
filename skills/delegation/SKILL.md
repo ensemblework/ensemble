@@ -4,6 +4,7 @@ description: Use when work splits into parts that can run on their own, or anoth
 license: FSL-1.1-MIT
 metadata:
   priority: p0
+  audience: node
   keywords: delegate, hand off, hand over, assign, crew, team, helper, helpers, in parallel, at the same time, split, divide, coding agent, agent session, claude code, codex, copilot, cursor, someone else, another node
   tools: node_delegate, node_helper, node_session_start, node_plan, node_work_start
   source: Ensemble. The brief and the rule that whoever delegates owns the result follow superpowers dispatching-parallel-agents (MIT, see THIRD_PARTY_NOTICES).

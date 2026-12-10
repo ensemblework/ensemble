@@ -10,7 +10,10 @@ export type GeneratedSection = {
   sha256: string;
 };
 
-/** One bundled skill (skills/<name>/SKILL.md at the repository root) as the generator stores it. */
+/** Who reads one of Ensemble's skills: Ensemble Node, the Hub assistant, the agents Ensemble starts or serves (`metadata.audience`). */
+export type SkillAudience = "node" | "assistant" | "agent";
+
+/** One of Ensemble's skills (skills/<name>/SKILL.md at the repository root) as the generator stores it. */
 export type BundledSkill = {
   /** The folder's name: lower-case words joined by hyphens. */
   name: string;
@@ -23,10 +26,14 @@ export type BundledSkill = {
   keywords: readonly string[];
   /** `metadata.tools`: it is offered only when a turn has one of these tools; empty when it needs none. */
   tools: readonly string[];
+  /** `metadata.audience`: who reads it. A node's pool is the skills whose audience has `node`. */
+  audience: readonly SkillAudience[];
   /** Every metadata field as written. */
   metadata: Readonly<Record<string, string>>;
   /** The instructions after the frontmatter, notes for people removed. */
   body: string;
-  /** SHA-256 of the frontmatter fields and the body, hex. */
+  /** Its references/*.md files (`references/dsl.md`), notes for people removed. A node's skills have none. */
+  references: readonly { path: string; text: string }[];
+  /** SHA-256 of the frontmatter fields, the body and the references, hex. */
   sha256: string;
 };

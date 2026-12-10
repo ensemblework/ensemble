@@ -4,6 +4,7 @@ description: Use when the answer depends on current or contested facts or on thi
 license: FSL-1.1-MIT
 metadata:
   priority: p1
+  audience: node
   keywords: research, look up, find out, latest, news, facts, fact check, compare, comparison, vs, versus, reviews, specs, specifications, sources, cite, citations, explain, what is, who is, how does, statistics, pros and cons, alternatives, background on, papers, arxiv, preprints, related papers, related work, github repository, official code, repository license, repository licence, stock price, stock quote, stock quotes, share price, ticker, investment advice
   tools: hub_web_search, hub_deep_research, hub_search_papers, hub_stock_quote
   source: Ensemble. The search lines are the Node research skill (its method follows DeerFlow's deep-research skill, MIT); evidence labels and untrusted pages follow ECC deep-research and research-ops (MIT, see THIRD_PARTY_NOTICES).

@@ -12,7 +12,7 @@ const files = [
   resolve(root, "docs/21_BLOCK_DIAGRAMS_DSL.md"),
   resolve(root, "docs/21_BLOCK_DIAGRAMS_CHEATSHEET.md"),
   resolve(root, "docs/22_BLOCK_DIAGRAMS_FOR_AGENTS.md"),
-  resolve(root, ".github/skills/block-diagrams/SKILL.md"),
+  resolve(root, "skills/block-diagrams/SKILL.md"),
   resolve(root, "apps/hub-api/src/assistant/skills/diagrams.md"),
 ];
 

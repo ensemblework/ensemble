@@ -4,6 +4,7 @@ description: Use when you are about to say work is done, fixed, sent, saved, del
 license: FSL-1.1-MIT
 metadata:
   priority: p0
+  audience: node
   keywords: done, finished, complete, completed, fixed, it works, working now, passes, passing, tests pass, sent, delivered, saved, uploaded, published, deployed, ready, verify, verified, confirm, make sure, double check
   source: Ensemble. The rule of fresh evidence before a claim and the claim to evidence list follow superpowers verification-before-completion (MIT, see THIRD_PARTY_NOTICES).
 ---

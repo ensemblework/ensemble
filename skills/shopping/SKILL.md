@@ -4,6 +4,7 @@ description: Use when your owner asks about prices, costs, deals or where to buy
 license: FSL-1.1-MIT
 metadata:
   priority: p1
+  audience: node
   keywords: price, prices, flipkart, croma, pricing, priced, cost, costs, how much, going rate, cheap, cheapest, cheaper, deal, deals, discount, discounts, on sale, for sale, buy, buying, purchase, shop, shopping, in stock, out of stock, msrp, retailer, retailers, store, stores, amazon, walmart, target, best buy, costco
   tools: browser_shop
   source: Ensemble Node's shopping skill.

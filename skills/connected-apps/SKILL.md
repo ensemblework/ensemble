@@ -4,6 +4,7 @@ description: Use when you read, draft or send through your owner's connected app
 license: FSL-1.1-MIT
 metadata:
   priority: p1
+  audience: node
   keywords: email, emails, inbox, gmail, outlook, mail, reply to, send, calendar, invite, slack, teams, message, google docs, sheets, drive, notion, jira, linear, github, connected app, connected apps
   source: Ensemble. Exact item first, draft first and proof from the sent copy follow ECC email-ops and google-workspace-ops (MIT, see THIRD_PARTY_NOTICES).
 ---
