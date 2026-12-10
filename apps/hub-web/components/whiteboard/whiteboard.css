@@ -165,8 +165,9 @@ input.wb-title:focus {
 }
 /* Who is on the board shows in the editor bar (people.tsx). Excalidraw's own avatar row would say it twice and
    offers following a view this board does not share. Hidden by its class name: check it on an Excalidraw upgrade. */
-.wb-canvas .UserList__wrapper {
-  display: none;
+.wb-canvas .excalidraw .UserList__wrapper,
+.wb-canvas .excalidraw .UserList-Wrapper {
+  display: none !important;
 }
 /* Excalidraw's footer (its height measured): the Hub's Ask button stays above it. */
 .wb-floor {

@@ -70,6 +70,10 @@ try {
   await edaPage.waitForFunction(() => window.__wbFrames.some((frame) => frame.event === "drawing.pointer"), null, { timeout: 10_000 });
   const pointer = (await frames(edaPage, "drawing.pointer")).at(-1);
   assert.equal(pointer.data.accountId, mira.id, "the cursor is Mira's");
+  // Who is here shows once, in the bar: Excalidraw's own avatar row (it now knows Mira) stays hidden.
+  const avatarRow = edaPage.locator(".excalidraw .UserList__wrapper").first();
+  await avatarRow.waitFor({ state: "attached", timeout: 5_000 });
+  assert.equal(await avatarRow.isVisible(), false, "Excalidraw's avatar row is there and hidden");
 
   // A stroke in progress: Eda sees it drawn over her canvas before Mira lifts the pen, and nobody saved it. (Strokes
   // start right of Excalidraw's tool properties panel, which covers the left of the canvas once the pen is picked.)
