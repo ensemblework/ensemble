@@ -5,7 +5,7 @@
 import { Minus, Plus, Scan } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { stepZoom } from "@/lib/files/zoom";
-import { FileInkDock, FileInkSurface, FilePageInk, useFileInk, useInkRowSpace } from "../annotate";
+import { FileInkDock, FileInkSurface, FilePageInk, useFileInk, useInkRowSpace } from "../file-ink-context";
 import { useBlobUrl } from "../use-file";
 import { Toolbar, ViewerNote, type ViewerProps } from "./shared";
 import "./image-viewer.css";

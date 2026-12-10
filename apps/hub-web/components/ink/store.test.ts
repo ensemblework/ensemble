@@ -91,6 +91,7 @@ test("undo and redo write the old content back as new versions, and remote edits
   assert.equal(store.ui().canUndo, true);
 
   assert.equal(store.undo(), true);
+  assert.deepEqual(out[1]!.meta, { input: "pointer", source: "undo" }, "the host learns the change was a step undone");
   const undone = out[1]!.changed[0]!;
   assert.equal(undone.id, mine.id);
   assert.equal(undone.isDeleted, true);
@@ -99,6 +100,7 @@ test("undo and redo write the old content back as new versions, and remote edits
   assert.equal(store.ui().canRedo, true);
 
   assert.equal(store.redo(), true);
+  assert.equal(out[2]!.meta.source, "redo");
   const redone = out[2]!.changed[0]!;
   assert.equal(redone.isDeleted, false);
   assert.equal(redone.version, mine.version + 2);

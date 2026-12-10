@@ -7,7 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { loadPdfjs } from "@/lib/files/pdfjs";
 import { Spinner } from "../../ui";
-import { FileInkDock, FileInkSurface, FilePageInk, INK_PAGES_MAX, useFileInk, useInkRowSpace, useKeptPage } from "../annotate";
+import { FileInkDock, FileInkSurface, FilePageInk, INK_PAGES_MAX, useFileInk, useInkRowSpace, useKeptPage } from "../file-ink-context";
 import { Toolbar, ViewerNote, type ViewerProps } from "./shared";
 
 type Size = { width: number; height: number };
