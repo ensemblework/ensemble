@@ -71,6 +71,10 @@ test("two people on a board each hold a place, see each other's pointer and stro
   assert.equal(second.editing, true);
   assert.deepEqual(second.people.map((row) => [row.name, row.editing]), [["Mira", true], ["Eda", true]]);
   assert.notEqual(second.people[0]!.color, second.people[1]!.color, "two people never share a colour");
+  // A third member has another whiteboard of the space open: this board's frames are not theirs.
+  const cy = await member(mira, "editor", "Cy");
+  const elsewhere = await board(mira);
+  await watch(cy, mira.id, elsewhere.id, { client: "cy-1" });
 
   const { frames, stop } = capture(mira.id);
   const pointer = await as(mira, { method: "POST", url: `/api/whiteboards/${made.id}/pointer`, payload: { client: "mira-1", pointer: { x: 120.5, y: -40, tool: "pointer", down: false } } });
@@ -93,6 +97,12 @@ test("two people on a board each hold a place, see each other's pointer and stro
   assert.equal(delivers(listener(mira.id, "mira-2"), inked as never, undefined), false);
   assert.equal(delivers(listener(mira.id), inked as never, undefined), false);
   assert.equal(delivers(listener(eda.id, "mira-1"), inked as never, undefined), false, "a client id is only good with its own account");
+  assert.ok(![...(moved?.watchers ?? []), ...(inked?.watchers ?? [])].includes(`${cy.id}:cy-1`), "a screen on another whiteboard is not a watcher of this one");
+  assert.equal(delivers(listener(cy.id, "cy-1"), inked as never, undefined), false);
+  assert.equal(delivers(listener(cy.id, "cy-1"), moved as never, undefined), false);
+  // A stroke in progress is never stored, by its sender or by anyone who saw it.
+  const page = await as(mira, { method: "GET", url: `/api/drawings/whiteboard/${made.id}/pages/${made.pageId}` });
+  assert.equal(page.json().elements.length, 0);
   // Notices about elements still reach every member, as before.
   assert.equal(delivers(listener(eda.id), { event: "drawing.changed", data: { kind: "whiteboard", id: made.id } }, undefined), true);
 

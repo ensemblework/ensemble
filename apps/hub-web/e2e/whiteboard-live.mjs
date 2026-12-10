@@ -73,6 +73,11 @@ try {
 
   // A stroke in progress: Eda sees it drawn over her canvas before Mira lifts the pen, and nobody saved it. (Strokes
   // start right of Excalidraw's tool properties panel, which covers the left of the canvas once the pen is picked.)
+  // Eda only watches here: whatever she is shown, she writes nothing.
+  const edaPosts = [];
+  edaPage.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/elements")) edaPosts.push(request.url());
+  });
   await pickTool(miraPage, "freedraw");
   await penDown(miraPage, scribble(0.62, 0.45, 0.4, 0.12, 2));
   await edaPage.locator("svg.wb-live-ink path").first().waitFor({ timeout: 10_000 });
@@ -89,6 +94,8 @@ try {
   await edaPage.waitForFunction(() => !document.querySelector("svg.wb-live-ink path"), null, { timeout: 15_000 });
   const after = await eda.call(`/api/drawings/whiteboard/${board.id}/pages/${board.pageId}`, { headers: { cookie: `ensemble_session=${eda.session}; ensemble_space=${mira.id}` } });
   assert.equal(after.elements.filter((element) => element.type === "freedraw").length, 1);
+  await edaPage.waitForTimeout(1_500);
+  assert.deepEqual(edaPosts, [], "the receiver saved nothing: not the stroke in progress, not the element that landed");
 
   // Both draw at once: their strokes in progress cross on each other's screens.
   await pickTool(edaPage, "freedraw");
