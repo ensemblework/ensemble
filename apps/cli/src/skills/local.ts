@@ -1,10 +1,14 @@
 /**
  * find-skill answered on this computer (docs/CONTEXT_BRIDGE.md §5.6, docs/26 §3.1): `ensemble mcp` keeps
  * the copy of the owner's skills in `<data>/skills` in step with one conditional request when it starts
- * (and when the copy is half an hour old and an editor asks), and answers `ensemble_find_skill` and
- * `ensemble_load_skill` from the files. No server call per find or load.
+ * with a copy that is missing, half an hour old or out of step with the switch (and when the copy is half an
+ * hour old and an editor asks), and answers `ensemble_find_skill`, `ensemble_load_skill` and
+ * `ensemble_skills` from the files. No server call per find, load, list or read.
  */
-import type { FindSkillArgs, LoadSkillArgs, SkillTools } from "@ensemble/context-bridge/skills";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { FindSkillArgs, ListSkillsArgs, LoadSkillArgs, SkillTools } from "@ensemble/context-bridge/skills";
+import { SKILL_TRUST, type SkillSource } from "@ensemble/shared-types";
 import { cardFor, findSkill, type SkillFinder } from "@ensemble/skill-library";
 import {
   copyStamp,
@@ -17,9 +21,12 @@ import {
   readLocalCopy,
   readUsage,
   recordUse,
+  skillFolderPath,
   spaceOf,
   syncSkills,
   type LocalCopy,
+  type LocalSkill,
+  type LocalSpace,
   type SyncResult,
 } from "@ensemble/skill-library/local";
 
@@ -42,9 +49,14 @@ export type LocalSkillsOptions = {
   now?: () => Date;
 };
 
-export type LocalSkills = SkillTools & {
+export type LocalSkills = Required<SkillTools> & {
   /** Brings the copy up to date now; a call while one runs waits for it. */
   sync(): Promise<SyncResult>;
+  /**
+   * When `ensemble mcp` starts: syncs only when this key's copy is missing, older than `STALE_MS`, or says otherwise
+   * than Ensemble just did about the switch (`live`, when it answered); else the copy is used as it is, no request.
+   */
+  start(live?: boolean): Promise<void>;
   /** Told when the key's space starts or stops letting editors find skills (a sync here, or the runtime's). */
   onChange(listener: (findSkills: boolean) => void): void;
   /** Whether the copy says editors may find skills in the key's space; null when this key has not synced it. */
@@ -61,6 +73,35 @@ export type LocalSkills = SkillTools & {
 
 /** How often `ensemble mcp` looks at the copy while it runs: a `stat`, and a conditional request at most every `STALE_MS`. */
 export const CHECK_MS = 5 * 60_000;
+
+/** One skill's text in an `ensemble_skills` read, as Ensemble pages it. */
+const READ_CHARS = 8_000;
+const FROM_COPY = "Answered from this computer's copy of the owner's skills: the ones turned on.";
+
+/** Where a library skill came from, as Ensemble's `ensemble_skills` says it. */
+function originOf(source: SkillSource | undefined) {
+  if (!source) return null;
+  if (source.kind === "github") return { kind: "github" as const, repo: source.repo, commit: source.commit, path: source.path, url: source.url };
+  return source.kind === "url" ? { kind: "url" as const, url: source.url } : { kind: "text" as const };
+}
+
+/** A skill as `ensemble_skills` lists it, from the copy: Ensemble's fields, with its folder here in place of its page. */
+function listed(copy: LocalCopy, space: LocalSpace, skill: LocalSkill) {
+  return {
+    id: skill.id,
+    slug: skill.slug,
+    name: skill.name,
+    description: skill.description,
+    version: skill.version,
+    enabled: true,
+    kind: "skill" as const,
+    skillKind: skill.kind,
+    source: originOf(skill.source),
+    license: skill.license ?? null,
+    folder: skillFolderPath(copy, space, skill),
+    ...(skill.kind === "library" ? { trust: "untrusted" as const, trustLabel: SKILL_TRUST.library } : { trust: "trusted" as const, trustLabel: SKILL_TRUST.learnedListed }),
+  };
+}
 /** While syncing keeps failing, the wait before the next try doubles from `CHECK_MS` up to this. */
 export const BACKOFF_MAX_MS = 60 * 60_000;
 
@@ -137,6 +178,13 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
     return read;
   };
 
+  async function start(live?: boolean): Promise<void> {
+    const at = mine(await current())?.at;
+    const fresh = Boolean(at) && now().getTime() - Date.parse(at!) <= STALE_MS && (live === undefined || (await findSkills()) === live);
+    if (!fresh && due()) await sync();
+    else await tell();
+  }
+
   async function check(): Promise<void> {
     const read = await current();
     await tell();
@@ -149,6 +197,15 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
     if (!ours(read)) return null;
     return spaceOf(read, undefined, home(read), mine(read)!.spaces)?.findSkills ?? null;
   }
+
+  /** The space of the copy a list or read is answered from, refused like find while the switch is off; null when the copy cannot answer. */
+  const listedSpace = async (wanted: string | undefined): Promise<{ read: LocalCopy; space: LocalSpace } | null> => {
+    const read = await ready();
+    const space = ours(read) ? spaceOf(read, wanted, home(read), mine(read)!.spaces) : undefined;
+    if (!space) return null;
+    if (!space.findSkills) throw new Error(FIND_OFF);
+    return { read, space };
+  };
 
   const finderFor = async (wanted: string | undefined) => {
     const read = await ready();
@@ -166,6 +223,7 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
 
   return {
     sync,
+    start,
     findSkills,
     check,
     watch(everyMs = CHECK_MS) {
@@ -200,6 +258,32 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
       if (!loaded) throw new Error("That skill's text is missing on this computer. Run `ensemble skills sync`.");
       await recordUse(options.root, [card.id], now());
       return { ...loaded, ...(card.origin ? { source: { repo: card.origin.repo, commit: card.origin.commit, path: card.origin.path, license: card.origin.license ?? null } } : {}) };
+    },
+    async list(args: ListSkillsArgs, wanted) {
+      // The copy holds the skills that are on: one turned off is Ensemble's to list.
+      if (args.includeDisabled) return null;
+      const at = await listedSpace(wanted);
+      if (!at) return null;
+      const words = args.query?.trim().toLowerCase();
+      const skills = at.space.skills
+        .filter((skill) => !words || skill.name.toLowerCase().includes(words) || skill.description.toLowerCase().includes(words))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .slice(0, args.limit ?? 20);
+      return { skills: skills.map((skill) => listed(at.read, at.space, skill)), notes: SKILL_TRUST.listNote, from: FROM_COPY };
+    },
+    async read(id, wanted) {
+      const at = await listedSpace(wanted);
+      const skill = at?.space.skills.find((row) => row.id === id);
+      if (!at || !skill) return null;
+      const text = await readFile(join(skillFolderPath(at.read, at.space, skill), "SKILL.md"), "utf8").catch(() => null);
+      if (text === null) return null;
+      const more = text.length > READ_CHARS;
+      return {
+        ...listed(at.read, at.space, skill),
+        body: { text: text.slice(0, READ_CHARS), offset: 0, limit: READ_CHARS, totalCharacters: text.length, truncated: more, nextOffset: more ? READ_CHARS : null },
+        ...(skill.kind === "library" ? { trustLabel: `${SKILL_TRUST.library} Current text only.` } : { trustLabel: SKILL_TRUST.learnedRead }),
+        from: FROM_COPY,
+      };
     },
   };
 }

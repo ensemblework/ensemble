@@ -516,12 +516,16 @@ export function buildServer(deps: BridgeDeps = {}): McpServer {
     },
     async (args) => {
       try {
-        if (args.id) return ok(await hub.get(`/api/bridge/skills/${args.id}`));
+        // The CLI answers from its copy of the skills when it can; Ensemble otherwise.
+        const local = deps.skills;
+        const space = inSpace.getStore();
+        if (args.id) return ok((await local?.read?.(args.id, space)) ?? (await hub.get(`/api/bridge/skills/${args.id}`)));
         return ok(
-          await hub.get(
-            "/api/bridge/skills",
-            query({ q: args.query, limit: args.limit, includeDisabled: args.includeDisabled ? "true" : undefined }),
-          ),
+          (await local?.list?.({ query: args.query, includeDisabled: args.includeDisabled, limit: args.limit }, space)) ??
+            (await hub.get(
+              "/api/bridge/skills",
+              query({ q: args.query, limit: args.limit, includeDisabled: args.includeDisabled ? "true" : undefined }),
+            )),
         );
       } catch (error) {
         return fail(error);

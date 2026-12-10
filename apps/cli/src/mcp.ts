@@ -9,11 +9,12 @@ import { resolveCliPaths } from "./paths.js";
 import { localSkills, type LocalSkills, type LocalSkillsOptions } from "./skills/local.js";
 
 /**
- * The MCP server `ensemble mcp` runs: the Context Bridge over Ensemble with this key, with find-skill answered
- * from this computer's copy of the skills. The copy is synced in the background and looked at every few
- * minutes, and the two tools come and go with the owner's switch while the session runs.
+ * The MCP server `ensemble mcp` runs: the Context Bridge over Ensemble with this key, with find-skill and
+ * `ensemble_skills` answered from this computer's copy of the skills. The copy is synced in the background when
+ * it is not fresh and looked at every few minutes, and the two find-skill tools come and go with the owner's
+ * switch while the session runs. `live`: the switch as Ensemble said it just now, when it answered.
  */
-export async function buildMcp(input: { hub: HubClient; dataHome: string; apiBase: string; token: string | null; skills?: Partial<LocalSkillsOptions>; checkMs?: number }): Promise<{ server: McpServer; skills: LocalSkills | null; stop: () => void }> {
+export async function buildMcp(input: { hub: HubClient; dataHome: string; apiBase: string; token: string | null; skills?: Partial<LocalSkillsOptions>; checkMs?: number }): Promise<{ server: McpServer; skills: LocalSkills | null; stop: () => void; live?: boolean }> {
   const grants = await keyGrants(input.hub);
   const skills = input.token ? localSkills({ root: skillsRoot(input.dataHome), apiBase: input.apiBase, token: input.token, spaceId: grants.spaceId, ...input.skills }) : null;
   const findSkills = grants.reached ? grants.findSkills : ((await skills?.findSkills()) ?? false);
@@ -29,7 +30,7 @@ export async function buildMcp(input: { hub: HubClient; dataHome: string; apiBas
     }
   });
   const stop = skills ? skills.watch(input.checkMs) : () => undefined;
-  return { server, skills, stop };
+  return { server, skills, stop, ...(grants.reached ? { live: grants.findSkills } : {}) };
 }
 
 export async function runMcp(input: { api?: string } = {}): Promise<void> {
@@ -45,8 +46,8 @@ export async function runMcp(input: { api?: string } = {}): Promise<void> {
     httpPort: 0,
     httpToken: null,
   });
-  const { server, skills } = await buildMcp({ hub, dataHome: paths.dataHome, apiBase, token });
+  const { server, skills, live } = await buildMcp({ hub, dataHome: paths.dataHome, apiBase, token });
   await server.connect(new StdioServerTransport());
-  void skills?.sync();
+  void skills?.start(live);
   console.error("ensemble MCP server listening on stdio");
 }

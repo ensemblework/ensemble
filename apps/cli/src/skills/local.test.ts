@@ -230,3 +230,67 @@ test("ensemble mcp: tools off at start come back when the owner turns find-skill
     await client.close();
   }
 });
+
+test("ensemble mcp starts with no request while this key's copy is fresh and agrees with Ensemble's switch", async () => {
+  const { skills, asked, clock } = await setup();
+  await skills.start(true);
+  assert.deepEqual(asked.api.filter((path) => path.endsWith("/manifest")), ["/api/bridge/skills/manifest"], "no copy yet: one sync");
+  asked.api.length = 0;
+  clock.at = new Date("2026-12-02T10:20:00Z");
+  await skills.start(true);
+  await skills.start();
+  assert.deepEqual(asked.api, [], "a copy 20 minutes old that agrees: no request");
+  await skills.start(false);
+  assert.deepEqual(asked.api, ["/api/bridge/skills/manifest"], "Ensemble says otherwise about the switch: one conditional request");
+  asked.api.length = 0;
+  clock.at = new Date("2026-12-02T10:51:00Z");
+  await skills.start(true);
+  assert.deepEqual(asked.api, ["/api/bridge/skills/manifest"], "older than half an hour: one conditional request");
+});
+
+test("ensemble_skills lists and reads from the copy with no request; turned-off skills and others go to Ensemble; refused while the switch is off", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ensemble-cli-mcp-"));
+  temps.push(dir);
+  const fake = world();
+  const hubAsked: string[] = [];
+  const hub: HubClient = {
+    get: async (path) => {
+      hubAsked.push(path);
+      return path === "/api/bridge/whoami" ? { canWrite: false, canUseApps: false, apps: [], spaceId: "space-1", findSkills: true } : { skills: [], from: "Ensemble" };
+    },
+  };
+  const built = await buildMcp({ hub, dataHome: dir, apiBase: "https://api.test", token: "ens_test", skills: { fetch: fake.fetcher, rawBase: "https://raw.test", now: () => new Date("2026-12-02T10:00:00Z") }, checkMs: 60 * 60_000 });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await built.server.connect(serverTransport);
+  const client = new Client({ name: "ensemble-cli-mcp-test", version: "0" });
+  await client.connect(clientTransport);
+  try {
+    assert.equal(built.live, true);
+    await built.skills!.start(built.live);
+    hubAsked.length = 0;
+    fake.asked.api.length = 0;
+    const call = async (args: Record<string, unknown>) => (await client.callTool({ name: "ensemble_skills", arguments: args })) as { structuredContent?: Record<string, any>; isError?: boolean; content: Array<{ text: string }> };
+    const list = (await call({})).structuredContent!;
+    assert.deepEqual(list.skills.map((skill: { name: string; skillKind: string; trust: string }) => [skill.name, skill.skillKind, skill.trust]), [["systematic-debugging", "library", "untrusted"], ["Weekly digest", "learned", "trusted"]]);
+    assert.deepEqual(list.skills[0].source, { kind: "github", repo: "obra/superpowers", commit: COMMIT, path: "skills/systematic-debugging", url: "https://github.com/obra/superpowers" });
+    assert.match(list.notes, /Library skills \(skillKind library, trust untrusted\)/);
+    assert.deepEqual((await call({ query: "friday" })).structuredContent!.skills.map((skill: { id: string }) => skill.id), ["s2"]);
+    const digest = (await call({ id: "s2" })).structuredContent!;
+    assert.deepEqual([digest.body.text, digest.body.totalCharacters, digest.trustLabel], [DIGEST, DIGEST.length, "Current skill body only. Version history is not an MCP source."]);
+    assert.match((await call({ id: "s1" })).structuredContent!.trustLabel, /Current text only\.$/);
+    assert.deepEqual([hubAsked, fake.asked.api], [[], []], "answered here: no call to Ensemble");
+
+    assert.equal((await call({ includeDisabled: true })).structuredContent!.from, "Ensemble", "turned-off skills are Ensemble's to list");
+    assert.equal((await call({ id: "not-in-the-copy" })).structuredContent!.from, "Ensemble");
+    assert.deepEqual(hubAsked, ["/api/bridge/skills", "/api/bridge/skills/not-in-the-copy"]);
+
+    fake.spaces[0]!.findSkills = false;
+    await built.skills!.sync();
+    const refused = await call({});
+    assert.equal(refused.isError, true);
+    assert.equal(refused.content[0]!.text, FIND_OFF, "as find refuses");
+  } finally {
+    built.stop();
+    await client.close();
+  }
+});
