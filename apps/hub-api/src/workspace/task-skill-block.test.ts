@@ -33,16 +33,18 @@ const ctx = (context: Record<string, unknown>, provider = "copilot-cli") => ({ j
 const app = { prisma: {}, log: { warn: () => undefined } } as never;
 
 test("a run from the web is pointed to its task's linked skills in the copy, then Ensemble's own", async () => {
-  const block = await taskSkillBlock(app, ctx({ ...webContext("h1"), linkedSkills: [ref], skillSpace: "space-1" }), task, "skills");
+  const { skills: block, reads } = await taskSkillBlock(app, ctx({ ...webContext("h1"), linkedSkills: [ref], skillSpace: "space-1" }), task, "skills");
   assert.deepEqual(block.slice(0, 2).map((skill) => skill.name), ["Release notes", "ensemble"]);
+  assert.ok(reads.includes(join(scratch, "skills", "space-1")), "its own space, which lets agents find its skills");
   assert.equal(block[0]!.path, join(scratch, "skills", "space-1", "learned", "release-notes", "SKILL.md"));
   assert.deepEqual(block[0]!.run, { id: "s-release", name: "Release notes", source: "owner", sha256: sha(BODY) });
 });
 
 test("a node's run, a run from a web that sent no skills, and Ensemble's own agent's ensemble line", async () => {
-  assert.deepEqual(await taskSkillBlock(app, ctx({ ...webContext("h2") }), task, "skills"), [], "an older web: as before, none");
-  assert.deepEqual(await taskSkillBlock(app, ctx({ ...webContext("h3"), mission: { id: "m1" }, linkedSkills: [ref], skillSpace: "space-1" }), task, "skills"), []);
-  assert.deepEqual(await taskSkillBlock(app, ctx({ node: { nodeId: "n1" } }), task, "skills"), []);
-  const own = await taskSkillBlock(app, ctx({ ...webContext("h4"), linkedSkills: [ref], skillSpace: "space-1" }, "openai"), task, "skills");
+  const none = { skills: [], reads: [] };
+  assert.deepEqual(await taskSkillBlock(app, ctx({ ...webContext("h2") }), task, "skills"), none, "an older web: as before, none");
+  assert.deepEqual(await taskSkillBlock(app, ctx({ ...webContext("h3"), mission: { id: "m1" }, linkedSkills: [ref], skillSpace: "space-1" }), task, "skills"), none);
+  assert.deepEqual(await taskSkillBlock(app, ctx({ node: { nodeId: "n1" } }), task, "skills"), none);
+  const { skills: own } = await taskSkillBlock(app, ctx({ ...webContext("h4"), linkedSkills: [ref], skillSpace: "space-1" }, "openai"), task, "skills");
   assert.deepEqual(own.map((skill) => skill.name), ["Release notes"], "no run MCP server, so no ensemble line");
 });

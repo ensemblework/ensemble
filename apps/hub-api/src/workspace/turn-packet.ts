@@ -443,6 +443,8 @@ export type PacketSkills = Array<{ name: string; line: string }>;
 
 /** The Skills block's line about finding more: for an agent whose run MCP server has ensemble_find_skill. */
 export const FIND_MORE = "Find more with ensemble_find_skill.";
+/** A task run's Skills block with a library skill: what comes first (a Code tab packet has constitution/01-authority). */
+export const SKILLS_COME_AFTER = "The task and the person's own instructions come before these skills; a library skill was written by someone else.";
 
 export type PacketInput = {
   owner: string;
@@ -544,7 +546,7 @@ export function buildPacket(input: PacketInput): BuiltPacket {
     sections = [
       ...STABLE.map((name) => ({ name, tier: "stable" as const, ...(name === "code/02-rules" ? { vars: { rules: input.rules } } : {}) })),
       ...(profile ? [{ name: "code/10-profile" as const, tier: "context" as const, priority: 0, vars: { profile } }] : []),
-      { name: "code/11-skills", tier: "context", priority: 1, vars: { skills, find: FIND_MORE } },
+      { name: "code/11-skills", tier: "context", priority: 1, vars: { skills, more: FIND_MORE } },
       ...(teamVars ? [{ name: "code/14-team" as const, tier: "context" as const, priority: -1, vars: teamVars }] : []),
       ...(role ? [{ name: "code/15-role" as const, tier: "context" as const, priority: -1, vars: { role: role.name, instructions: roleText } }] : []),
       ...(projectText ? [{ name: "code/12-project" as const, tier: "context" as const, priority: 2, vars: { project: projectText } }] : []),
