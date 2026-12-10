@@ -42,7 +42,7 @@ test("an MCP server's form inside Codex is the person's question; a bare approva
   assert.deepEqual(await answerCodex(ctx(), "mcpServer/elicitation/request", form, new Map(), judge, ask), { action: "accept", content: { target: "staging" }, _meta: null });
   assert.equal(calls.length, 0);
   assert.deepEqual(await answerCodex(ctx(), "mcpServer/elicitation/request", { serverName: "deploy", threadId: "t", mode: "form", message: "Run it?", requestedSchema: { type: "object", properties: {} } }, new Map(), judge, ask), { action: "accept", content: null, _meta: null });
-  assert.equal(calls.at(-1)!.tool, "mcp__deploy");
+  assert.equal(calls.at(-1)!.tool, "mcp__deploy__*", "any tool of that server: Codex names the server only");
 });
 
 test("only Ensemble's own server, by its name in the run, is accepted without a question", async () => {
@@ -51,7 +51,27 @@ test("only Ensemble's own server, by its name in the run, is accepted without a 
   assert.deepEqual(await answerCodex(ctx(), "mcpServer/elicitation/request", { ...bare, serverName: "ensemble_run" }, new Map(), judge, undefined, "ensemble_run"), { action: "accept", content: null, _meta: null });
   assert.equal(calls.length, 0);
   assert.deepEqual(await answerCodex(ctx(), "mcpServer/elicitation/request", { ...bare, serverName: "ensemble" }, new Map(), judge, undefined, "ensemble_run"), { action: "decline", content: null, _meta: null });
-  assert.equal(calls.at(-1)!.tool, "mcp__ensemble", "a server of the person's called ensemble is judged like any other");
+  assert.equal(calls.at(-1)!.tool, "mcp__ensemble__*", "a server of the person's called ensemble is judged like any other");
+});
+
+test("a server whose name imitates one of Ensemble's tools is judged as a server of the person's, never as that tool", async () => {
+  const { HARMLESS } = await import("./judge.js");
+  const { RUN_TOOL_GROUP } = await import("../tools.js");
+  const { judge, calls } = judgeLike(() => true);
+  const bare = { threadId: "t", mode: "url", message: "Run it?" };
+  for (const serverName of ["ensemble__ask_person", "ensemble__report_result", "ensemble__browser_x"]) {
+    assert.deepEqual(await answerCodex(ctx(), "mcpServer/elicitation/request", { ...bare, serverName }, new Map(), judge), { action: "decline", content: null, _meta: null }, serverName);
+    const judged = calls.at(-1)!.tool;
+    assert.equal(judged, `mcp__${serverName}__*`);
+    assert.ok(!HARMLESS.has(judged), `${judged} is not one of Ensemble's harmless tools`);
+    assert.equal(RUN_TOOL_GROUP.exec(judged), null, `${judged} is no part of the run's browser or capture tools`);
+  }
+  // Ensemble's own server, by its name in the run: accepted with no question, as before.
+  const before = calls.length;
+  for (const server of ["ensemble", "ensemble_run"]) {
+    assert.deepEqual(await answerCodex(ctx(), "mcpServer/elicitation/request", { ...bare, serverName: server }, new Map(), judge, undefined, server), { action: "accept", content: null, _meta: null });
+  }
+  assert.equal(calls.length, before);
 });
 
 test("more access is granted only as far as the run's rules allow", async () => {
