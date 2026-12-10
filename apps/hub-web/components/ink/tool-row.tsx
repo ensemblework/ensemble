@@ -6,7 +6,7 @@ import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "rea
 import { useHubScheme, useInk, useInkContext, useSelectedStrokes } from "./context";
 import { isHighlighter } from "./element";
 import { useRovingFocus } from "./roving";
-import { type DrawingTool, type InkScheme, type InkTool, type Swatch, type WidthChoice, colorsFor, displayColor, isLightColor, widthsFor } from "./theme";
+import { type DrawingTool, type InkScheme, type InkTool, type Swatch, type WidthChoice, colorsFor, displayColor, faintOn, widthsFor } from "./theme";
 
 const TOOL_NAMES: Record<InkTool, string> = { pen: "Pen", highlighter: "Highlighter", eraser: "Eraser", lasso: "Lasso" };
 
@@ -37,7 +37,11 @@ const SAMPLE_Y = [12, 8.5, 7.5, 10, 12.5, 11, 7.5];
 const SAMPLE_PRESSURE = [0.35, 0.5, 0.6, 0.62, 0.55, 0.45, 0.3];
 
 /** A short line drawn by the real stroke engine at this width, so the button shows what the pen will draw. */
-function WidthSample({ width, color, tool }: { width: number; color: string; tool: DrawingTool }) {
+/**
+ * A width drawn as a short stroke in the ink's colour, or in the row's own foreground when that colour would
+ * vanish on the row (black ink for a light page in a dark app): the button's checked state shows the choice.
+ */
+function WidthSample({ width, color, row, tool }: { width: number; color: string; row: InkScheme; tool: DrawingTool }) {
   const d = useMemo(() => {
     // Highlighter widths are taller than the button; draw them at half size.
     const scale = tool === "highlighter" ? 0.45 : 1;
@@ -47,7 +51,7 @@ function WidthSample({ width, color, tool }: { width: number; color: string; too
   }, [tool, width]);
   return (
     <svg className="ink-sample" width="28" height="20" viewBox="0 0 28 20" aria-hidden="true">
-      <path d={d} fill={color} fillOpacity={tool === "highlighter" ? 0.55 : undefined} />
+      <path d={d} fill={faintOn(color, row) ? "currentColor" : color} fillOpacity={tool === "highlighter" ? 0.55 : undefined} />
     </svg>
   );
 }
@@ -94,14 +98,14 @@ type Palette = {
   onWidth: (width: number) => void;
 };
 
-function Swatches({ palette, scheme }: { palette: Palette; scheme: InkScheme }) {
+function Swatches({ palette, scheme, row }: { palette: Palette; scheme: InkScheme; row: InkScheme }) {
   return (
     <div className="ink-group" role="radiogroup" aria-label={`${palette.label} colour`}>
       {colorsFor(palette.kind).map((swatch: Swatch) => {
         const shown = displayColor(swatch.color, scheme, palette.kind === "highlighter");
         return (
           <RowButton key={swatch.color} label={swatch.name} checked={swatch.color === palette.color} onClick={() => palette.onColor(swatch.color)} className="ink-swatch">
-            <span className="ink-dot" data-light={scheme === "light" && isLightColor(shown) ? "" : undefined} style={{ background: shown }} />
+            <span className="ink-dot" data-faint={faintOn(shown, row) ? "" : undefined} style={{ background: shown }} />
           </RowButton>
         );
       })}
@@ -109,12 +113,12 @@ function Swatches({ palette, scheme }: { palette: Palette; scheme: InkScheme }) 
   );
 }
 
-function Widths({ palette, color }: { palette: Palette; color: string }) {
+function Widths({ palette, color, row }: { palette: Palette; color: string; row: InkScheme }) {
   return (
     <div className="ink-group" role="radiogroup" aria-label={`${palette.label} width`}>
       {widthsFor(palette.kind).map((choice: WidthChoice) => (
         <RowButton key={choice.width} label={choice.name} checked={choice.width === palette.width} onClick={() => palette.onWidth(choice.width)} className="ink-width">
-          <WidthSample width={choice.width} color={color} tool={palette.kind} />
+          <WidthSample width={choice.width} color={color} row={row} tool={palette.kind} />
         </RowButton>
       ))}
     </div>
@@ -220,9 +224,9 @@ export function InkToolRow({ className }: InkToolRowProps) {
         </div>
         <span className="ink-sep" aria-hidden="true" />
         <div className="ink-inline-style">
-          <Swatches palette={palette} scheme={scheme} />
+          <Swatches palette={palette} scheme={scheme} row={app} />
           <span className="ink-sep" aria-hidden="true" />
-          <Widths palette={palette} color={shownInk} />
+          <Widths palette={palette} color={shownInk} row={app} />
         </div>
         <div className="ink-style-menu" ref={styleRef}>
           <button
@@ -233,12 +237,12 @@ export function InkToolRow({ className }: InkToolRowProps) {
             aria-controls={popoverId}
             onClick={() => setStyleOpen((open) => !open)}
           >
-            <span className="ink-dot" style={{ background: shownInk }} />
+            <span className="ink-dot" data-faint={faintOn(shownInk, app) ? "" : undefined} style={{ background: shownInk }} />
           </button>
           {styleOpen ? (
             <div id={popoverId} className="ink-popover" role="group" aria-label={`${palette.label} colour and width`}>
-              <Swatches palette={palette} scheme={scheme} />
-              <Widths palette={palette} color={shownInk} />
+              <Swatches palette={palette} scheme={scheme} row={app} />
+              <Widths palette={palette} color={shownInk} row={app} />
             </div>
           ) : null}
         </div>

@@ -3,6 +3,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AnchorFrame, nodeAnchorFor } from "@ensemble/drawing";
 import { type InkAnchor, type InkElement, type InkMode, type InkStrokeShape, InkLayer, defaultInkTap, useInk } from "../index";
+import { inkPathCache } from "../frame";
 import { PageDemo } from "./page-demo";
 import { type Log, frames, log, useFrameElements } from "./state";
 import "./harness.css";
@@ -16,7 +17,7 @@ import "./harness.css";
  * writing space on the page, for `e2e/ink-budget.mjs`).
  */
 
-type HarnessWindow = Window & { __ink?: { elements: (frame: string) => InkElement[]; log: Log[] } };
+type HarnessWindow = Window & { __ink?: { elements: (frame: string) => InkElement[]; log: Log[]; paths: typeof inkPathCache } };
 
 type FlowNode = { id: string; label: string; x: number; y: number; w: number; h: number };
 
@@ -158,7 +159,7 @@ export default function InkHarness() {
   const theme = params.get("theme");
 
   useLayoutEffect(() => {
-    (window as HarnessWindow).__ink = { elements: (frame) => frames.get(frame) ?? [], log };
+    (window as HarnessWindow).__ink = { elements: (frame) => frames.get(frame) ?? [], log, paths: inkPathCache };
     if (theme !== "light" && theme !== "dark") return;
     const root = document.documentElement;
     const apply = () => {

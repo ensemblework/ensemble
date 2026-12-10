@@ -73,6 +73,12 @@ export class InkHistory {
     this.undone = this.undone.map(keep).filter((step) => step.length > 0);
   }
 
+  /** Whether any undo or redo step changes an element of this frame. */
+  mentions(frameId: string): boolean {
+    const touches = (step: InkStep) => step.some((change) => change.frameId === frameId);
+    return this.done.some(touches) || this.undone.some(touches);
+  }
+
   /** The step to reverse, moved to the redo list. Apply each change's `before` (or delete when null). */
   undo(): InkStep | null {
     const step = this.done.pop();

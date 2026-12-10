@@ -213,8 +213,9 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent);
 }
 /* A pale swatch (yellow on a light panel) gets a firmer ring. */
-.ink-dot[data-light] {
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 40%, transparent);
+/* A colour close to the row's own background (black in a dark row, a pale highlighter in a light one). */
+.ink-dot[data-faint] {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 45%, transparent);
 }
 .ink-swatch[aria-checked="true"] .ink-dot {
   box-shadow:

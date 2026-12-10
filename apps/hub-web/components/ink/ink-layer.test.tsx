@@ -213,6 +213,41 @@ test("every stroke in view is drawn, past the path cache's 3,000, and ink appear
   }
 });
 
+test("a stroke just written on a dense page is drawn in the same render, even when the render's slice is spent", async () => {
+  const { keysBetween, newFreedraw } = await import("@ensemble/drawing");
+  const count = 1_200;
+  const keys = keysBetween(null, null, count + 1);
+  const make = (i: number) =>
+    newFreedraw({ id: `d${i}`, index: keys[i]!, x: (i % 60) * 16 + 4, y: Math.floor(i / 60) * 12 + 4, points: [[0, 0], [6, 2], [10, 1]], pressures: [0.3, 0.5, 0.4], strokeWidth: 0.5 });
+  const elements = Array.from({ length: count }, (_, i) => make(i));
+  const view = (list: typeof elements) => (
+    <InkLayer.Root>
+      <InkLayer.Surface>
+        <InkLayer.Frame id="newest" elements={list} />
+      </InkLayer.Surface>
+    </InkLayer.Root>
+  );
+  const mounted = await mount(view(elements));
+  const realNow = performance.now.bind(performance);
+  try {
+    const drawn = () => document.querySelectorAll("path[data-ink-id]").length;
+    const deadline = Date.now() + 15_000;
+    while (drawn() < count && Date.now() < deadline) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    assert.equal(drawn(), count);
+    // A slow device: every clock read is 10 ms later, so the walk's slice is spent before it starts.
+    let skew = 0;
+    performance.now = () => realNow() + (skew += 10);
+    const written = { ...make(count), x: 300, y: 200 };
+    await act(async () => mounted.root.render(view([...elements, written])));
+    performance.now = realNow;
+    assert.ok(document.querySelector(`path[data-ink-id="${written.id}"]`), "drawn at once, not a frame and a second walk later");
+  } finally {
+    performance.now = realNow;
+    await act(async () => mounted.root.unmount());
+    mounted.host.remove();
+  }
+});
+
 test("in a dark app the tool row shows a light page's swatches as that page draws them", async () => {
   const before = document.documentElement.dataset.theme;
   document.documentElement.dataset.theme = "dark";
@@ -294,5 +329,46 @@ test("a frameFor that throws hides its ink without listing it as lost", async ()
     await act(async () => mounted.root.unmount());
     mounted.host.remove();
     console.error = quiet;
+  }
+});
+
+test("over a light page in a dark app, width samples use the row's own foreground and black gets a ring", async () => {
+  const before = document.documentElement.dataset.theme;
+  document.documentElement.dataset.theme = "dark";
+  const mounted = await mount(
+    <InkLayer.Root defaultMode="draw">
+      <InkLayer.ToolRow />
+      <InkLayer.Surface>
+        <InkLayer.Frame id="pdf-1" scheme="light" elements={[]} />
+      </InkLayer.Surface>
+    </InkLayer.Root>,
+  );
+  try {
+    const fills = [...document.querySelectorAll(".ink-width .ink-sample path")].map((path) => path.getAttribute("fill"));
+    assert.ok(fills.length > 0);
+    assert.ok(fills.every((fill) => fill === "currentColor"), `black ink on the dark row is drawn in the row's foreground (${fills.join(", ")})`);
+    assert.ok(document.querySelector('[aria-label="Black"] .ink-dot')!.hasAttribute("data-faint"), "the black swatch gets the stronger ring");
+    assert.ok(!document.querySelector('[aria-label="Blue"] .ink-dot')!.hasAttribute("data-faint"));
+  } finally {
+    await act(async () => mounted.root.unmount());
+    mounted.host.remove();
+    if (before === undefined) delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = before;
+  }
+  // In a light app with a light page, the samples keep the ink's colour.
+  const light = await mount(
+    <InkLayer.Root defaultMode="draw">
+      <InkLayer.ToolRow />
+      <InkLayer.Surface>
+        <InkLayer.Frame id="pdf-1" scheme="light" elements={[]} />
+      </InkLayer.Surface>
+    </InkLayer.Root>,
+  );
+  try {
+    const fills = [...document.querySelectorAll(".ink-width .ink-sample path")].map((path) => path.getAttribute("fill"));
+    assert.ok(fills.every((fill) => fill === "#1e1e1e"), fills.join(", "));
+  } finally {
+    await act(async () => light.root.unmount());
+    light.host.remove();
   }
 });

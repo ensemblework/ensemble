@@ -177,7 +177,20 @@ export class InkStore {
   subscribeFrame(frameId: string, listener: () => void): () => void {
     const record = this.record(frameId);
     record.listeners.add(listener);
-    return () => record.listeners.delete(listener);
+    return () => {
+      record.listeners.delete(listener);
+      this.forgetIfIdle(frameId);
+    };
+  }
+
+  /**
+   * Drops a frame nobody shows or watches and undo never mentions (a page of a long document scrolled past),
+   * so its ink does not stay in memory. Mounting it again reads its elements from the host as before.
+   */
+  private forgetIfIdle(frameId: string): void {
+    const record = this.frames.get(frameId);
+    if (!record || record.host || record.listeners.size || this.history.mentions(frameId)) return;
+    this.frames.delete(frameId);
   }
 
   private setUi(patch: Partial<InkUiState>): void {
@@ -237,6 +250,7 @@ export class InkStore {
     if (this.uiState.selection?.frameId === frameId) this.clearSelection();
     if (this.uiState.activeFrame === frameId) this.setUi({ activeFrame: null });
     this.countFrames();
+    this.forgetIfIdle(frameId);
   }
 
   /** The frame a gesture starts on. */

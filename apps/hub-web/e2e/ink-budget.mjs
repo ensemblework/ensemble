@@ -186,10 +186,20 @@ try {
       const afterScroll = await viewComplete(page, scrollEnd);
       await page.waitForTimeout(rate > 1 ? 8000 : 3000);
       const heap = rate === 1 ? (await heapMB(cdp)) - baseHeap : NaN;
-      rows.push({ size, rate, firstPaint, view, afterScroll, strokeP50: pct(strokeFrames, 50), strokeP95: pct(strokeFrames, 95), strokeMax: Math.max(...strokeFrames), commit, scrollP95: pct(scrollFrames, 95), scrollMax: Math.max(...scrollFrames), rendered, payload, heap, strokeLoaf, scrollLoaf });
+      // What the shared path cache holds: its paths and their text, and the heap once it is emptied.
+      let cache = null;
+      if (rate === 1) {
+        cache = await page.evaluate(() => {
+          const paths = window.__ink.paths();
+          return { paths: paths.paths, chars: paths.chars, limit: paths.limit };
+        });
+        await page.evaluate(() => window.__ink.paths().drop());
+        cache.heldMB = heap - ((await heapMB(cdp)) - baseHeap);
+      }
+      rows.push({ size, rate, firstPaint, view, afterScroll, strokeP50: pct(strokeFrames, 50), strokeP95: pct(strokeFrames, 95), strokeMax: Math.max(...strokeFrames), commit, scrollP95: pct(scrollFrames, 95), scrollMax: Math.max(...scrollFrames), rendered, payload, heap, cache, strokeLoaf, scrollLoaf });
       const r = rows.at(-1);
       console.log(
-        `${String(size).padStart(5)} strokes, cpu ${rate}x: first paint ${ms(r.firstPaint)} ms · view complete ${ms(r.view.ms)} ms (${r.view.count} strokes), after scrolling ${ms(r.afterScroll.ms)} ms · drawing frames p50 ${ms(r.strokeP50)} p95 ${ms(r.strokeP95)} max ${ms(r.strokeMax)} ms · pen-up to stroke ${ms(r.commit)} ms · long frames drawing ${describe(r.strokeLoaf)} · scroll p95 ${ms(r.scrollP95)} max ${ms(r.scrollMax)} ms, long frames ${describe(r.scrollLoaf)} · ${r.rendered} paths in the DOM · payload ${(r.payload / 1024).toFixed(0)} KB${Number.isNaN(r.heap) ? "" : ` · heap +${r.heap.toFixed(1)} MB`}`,
+        `${String(size).padStart(5)} strokes, cpu ${rate}x: first paint ${ms(r.firstPaint)} ms · view complete ${ms(r.view.ms)} ms (${r.view.count} strokes), after scrolling ${ms(r.afterScroll.ms)} ms · drawing frames p50 ${ms(r.strokeP50)} p95 ${ms(r.strokeP95)} max ${ms(r.strokeMax)} ms · pen-up to stroke ${ms(r.commit)} ms · long frames drawing ${describe(r.strokeLoaf)} · scroll p95 ${ms(r.scrollP95)} max ${ms(r.scrollMax)} ms, long frames ${describe(r.scrollLoaf)} · ${r.rendered} paths in the DOM · payload ${(r.payload / 1024).toFixed(0)} KB${Number.isNaN(r.heap) ? "" : ` · heap +${r.heap.toFixed(1)} MB`}${r.cache ? ` (path cache: ${r.cache.paths} paths of ${r.cache.limit}, ${(r.cache.chars / 1e6).toFixed(1)} M characters, ${r.cache.heldMB.toFixed(1)} MB of the heap)` : ""}`,
       );
       await context.close();
     }
