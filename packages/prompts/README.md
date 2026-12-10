@@ -41,7 +41,8 @@ reads the same in every harness that accepts the Agent Skills format.
 The `ensemble` skill's references with routing frontmatter are the Hub assistant's guides, one per area, and its own
 instructions are the map of Ensemble: `parseGuide` reads a guide's `name` (its file's), `title`, `when`, `tools`,
 `requires`, `appTools`, `module`, `match`, `paths`, `mentions` and `include` (another of these skills, or one of its
-references as `diagrams/dsl`, appended to its steps; a guide with an include may have no steps of its own) into the
+references as `diagrams/dsl`, never another guide, appended to its steps; a guide with an include may have no steps of
+its own, and a Node skill is included only when every tool it names is the assistant's) into the
 reference's `guide`, with `bodyFrom` (where its steps start in its text), which
 `apps/hub-api/src/assistant/skills/index.ts` turns into playbooks. A guide is kept as written, byte for byte, under
 the same copy rules as any reference (no em or en dash); its text reaches Node turns too, so an edit runs the guides
