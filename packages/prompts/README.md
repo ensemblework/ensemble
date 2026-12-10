@@ -38,6 +38,13 @@ section. Any other skill is a document an agent opens: a description of up to 1,
 tables and double hyphens in code allowed, never an em or en dash. The generator refuses anything else, so a skill
 reads the same in every harness that accepts the Agent Skills format.
 
+The `ensemble` skill's references with routing frontmatter are the Hub assistant's guides, one per area: `parseGuide`
+reads its `name` (its file's), `title`, `when`, `tools`, `requires`, `appTools`, `module`, `match`, `paths`,
+`mentions` and `include` (another of these skills, appended to its steps) into the reference's `guide`, with
+`bodyFrom` (where its steps start in its text), which `apps/hub-api/src/assistant/skills/index.ts` turns into
+playbooks. A guide is kept as written, byte for byte, and keeps its wording, dashes included, until an evaluated
+rewrite (it reaches Node turns too); every other reference, `map.md` included, keeps the copy rules.
+
 `writeSharedSkills(dest, { release })` (or `node scripts/generate.mjs --share <dir>`) writes the same skills as
 files for a release: `<name>/SKILL.md`, `<name>/references/*.md` and `manifest.json` (`release`, and per skill
 its `audience`, `keywords`, `sha256` and every file's size and SHA-256). The CLI's build, its archives and the

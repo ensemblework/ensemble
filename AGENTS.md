@@ -28,7 +28,7 @@ Where a change usually needs a doc update:
 | CI and deploy workflows (`.github/workflows`, `.github/actions`, `infra/deploy/autodeploy.sh`, `infra/deploy/home`) | [`docs/01` §8](docs/01_TECH_STACK_AND_ENVIRONMENT.md#8-ci-and-deploys), `README.md` (CI and deploys) |
 | Web testing branch, testing deploys (`infra/deploy/testing`, `.github/workflows/test-web.yml`) | [`docs/36`](docs/36_WEB_TESTING.md), [`docs/01` §8](docs/01_TECH_STACK_AND_ENVIRONMENT.md#8-ci-and-deploys), `README.md` (CI and deploys) |
 | API routes (`apps/hub-api/src/routes`) | The API tables in [`docs/02`](docs/02_MODULE_INTERACTION_HUB_UI.md), plus the module doc for that area |
-| The Hub assistant (`apps/hub-api/src/assistant`, `components/assistant`) | [`docs/11`](docs/11_HOW_THE_ASSISTANT_WORKS.md) |
+| The Hub assistant (`apps/hub-api/src/assistant`, `components/assistant`, its guides in `skills/ensemble/references`) | [`docs/11`](docs/11_HOW_THE_ASSISTANT_WORKS.md) |
 | Instructions the models get (`packages/prompts`: the constitution, node and assistant sections, `assemble`) | [`packages/prompts/README.md`](packages/prompts/README.md), [`docs/11`](docs/11_HOW_THE_ASSISTANT_WORKS.md) for the assistant, [`docs/35` §5.5](docs/35_ENSEMBLE_NODE.md) for nodes |
 | Connectors, triage, sync, remote MCP connections (`apps/hub-api/src/connectors`, `routes/connectors.ts`, `routes/mcp-connections.ts`, `packages/shared-types/src/connectors.ts`) | [`docs/03`](docs/03_MODULE_CONTEXT_ENGINE.md), the connector table in [`docs/31`](docs/31_CONNECTORS_IN_USE.md), the connector store in [`docs/02` §3.9](docs/02_MODULE_INTERACTION_HUB_UI.md) |
 | Ensemble spaces (`apps/hub-api/src/spaces`, the space cookie in `src/lib/auth.ts`, `components/shell/space-switcher.tsx`, `app/(hub)/spaces`, `components/settings/tab-spaces.tsx`, `lib/spaces.ts`) | [`docs/28`](docs/28_ENSEMBLE_SPACES.md), [`docs/00` §7](docs/00_PROJECT_OVERVIEW.md#7-core-domain-model-shared-across-modules) |
@@ -84,7 +84,7 @@ New docs go in `docs/` and get a row in [`docs/README.md`](docs/README.md). Plan
 | `apps/quick-capture` | Tauri tray app with a global shortcut |
 | `apps/skill-forge` | Skill Forge package (stub) |
 | `packages/*` | `shared-types` (Zod), `block-diagrams`, `drawing`, `ide-theme`, `skill-library`, `prompts` |
-| `skills/` | Ensemble's own skills, the one source of their text: `<name>/SKILL.md` and `references/`, each with `metadata.audience` (`node`, `assistant`, `agent`); built by `packages/prompts` into the API's module and each release's `share/skills` ([`docs/04` §2.1](docs/04_MODULE_SKILL_FORGE.md#21-ensembles-bundled-skills)) |
+| `skills/` | Ensemble's own skills, the one source of their text: `<name>/SKILL.md` and `references/`, each with `metadata.audience` (`node`, `assistant`, `agent`); the Hub assistant's guides are `ensemble/references/`; built by `packages/prompts` into the API's module and each release's `share/skills` ([`docs/04` §2.1](docs/04_MODULE_SKILL_FORGE.md#21-ensembles-bundled-skills)) |
 | `packaging/` | CLI release metadata: Homebrew, Scoop, winget, nfpm, AUR |
 | `infra/` | Local docker-compose (Postgres + Redis) and `deploy/` for a VM |
 | `docs/` | Design and operating docs; start at `docs/README.md` |

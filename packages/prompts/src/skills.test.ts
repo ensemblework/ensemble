@@ -36,7 +36,7 @@ test("every skill says who reads it: Ensemble Node's 22, the agents' and the ass
     all.filter((skill) => !forNodes.includes(skill)).map((skill) => [skill.name, skill.audience]),
     [
       ["block-diagrams", ["assistant", "agent"]],
-      ["ensemble", ["agent"]],
+      ["ensemble", ["assistant", "agent"]],
       ["web-research", ["agent"]],
     ],
   );
@@ -91,7 +91,7 @@ test("the generator refuses a skill that breaks the frontmatter or copy rules", 
 
 test("a skill no node reads is a document: headings, tables and code with -- allowed, a longer description, references", () => {
   const skill = (head: string, body = "# Steps\n\n| a | b |\n|---|---|\n\n`edge a -- b` has no arrowhead.") => `---\n${head}\n---\n${body}\n`;
-  const doc = "name: demo\ndescription: Draw a demo. Use when a demo is asked for.\nlicense: MIT\nmetadata:\n  audience: assistant, agent";
+  const doc = "name: demo\ndescription: Draw a demo. Use when a demo is asked for.\nlicense: MIT\nmetadata:\n  audience: agent";
   assert.equal(parsed(skill(doc)), "ok");
   assert.equal(parsed(skill(doc.replace("Draw a demo.", "x".repeat(900)))), "ok");
   assert.match(parsed(skill(doc.replace("Draw a demo.", "x".repeat(1100)))), /keep it to 1024/);
@@ -99,11 +99,85 @@ test("a skill no node reads is a document: headings, tables and code with -- all
   assert.match(parsed(skill(doc.replace("Draw a demo.", "Draw -- a demo."))), /double hyphen/, "the description and metadata keep the copy rules");
   assert.match(parsed(skill(doc.replace("license: MIT\n", ""))), /needs a license/);
   const withRef = generator("parseSkill", skill(doc), "demo", [{ file: "dsl.md", source: "# The language\r\n\r\n`a -- b`\r\n" }]) as { references: unknown; sha256: string };
-  assert.deepEqual(withRef.references, [{ path: "references/dsl.md", text: "# The language\n\n`a -- b`" }]);
+  assert.deepEqual(withRef.references, [{ path: "references/dsl.md", text: "# The language\n\n`a -- b`", file: "# The language\n\n`a -- b`\n" }]);
   const alone = generator("parseSkill", skill(doc), "demo") as { sha256: string };
   assert.notEqual(withRef.sha256, alone.sha256, "its references are part of its identity");
   assert.match(parsed(skill(doc), "demo", [{ file: "The DSL.md", source: "x" }]), /lower-case words joined by hyphens/);
   assert.match(parsed(skill(doc), "demo", [{ file: "dsl.md", source: "a \u2014 b" }]), /references\/dsl\.md has an em dash/);
+});
+
+test("the ensemble skill's references with routing frontmatter are the assistant's guides: kept as written, routing compiled", () => {
+  const head = "---\nname: ensemble\ndescription: Ensemble's own guides. Use when the assistant works in an area.\nlicense: MIT\nmetadata:\n  audience: assistant, agent\n---\nThe guides.\n";
+  const tasks = "---\nname: tasks\ntitle: Tasks and todos\nwhen: todos \u2014 and tasks\ntools: hub_list_tasks, hub_create_tasks\nmodule: workspace\nmatch: \\b(todo|task)s?\\b\npaths: /board, /tasks\nmentions: task\ninclude: ensemble\n---\nSteps \u2014 with a dash, as evaluated.\n\n\n  \n";
+  const map = "Map of Ensemble:\n- Today /today.\n";
+  const unix = generator("parseSkill", head, "ensemble", [{ file: "tasks.md", source: tasks }, { file: "map.md", source: map }]) as { references: Array<Record<string, unknown>> };
+  const windows = generator("parseSkill", head, "ensemble", [{ file: "tasks.md", source: tasks.replace(/\n/g, "\r\n") }, { file: "map.md", source: map.replace(/\n/g, "\r\n") }]);
+  const mac = generator("parseSkill", head, "ensemble", [{ file: "tasks.md", source: tasks.replace(/\n/g, "\r") }, { file: "map.md", source: map }]);
+  assert.deepEqual(windows, unix, "a Windows checkout compiles the same");
+  assert.deepEqual(mac, unix, "lone carriage returns too, as the assistant always read them");
+  assert.deepEqual(unix.references.find((ref) => ref.path === "references/map.md"), { path: "references/map.md", text: "Map of Ensemble:\n- Today /today.", file: map }, "a reference that is not a guide follows the copy rules, and ships as it was");
+  const guide = unix.references.find((ref) => ref.path === "references/tasks.md")!;
+  assert.equal(guide.text, tasks, "a guide byte for byte, dashes and all");
+  assert.equal(guide.file, tasks);
+  assert.deepEqual(guide.guide, {
+    name: "tasks",
+    title: "Tasks and todos",
+    when: "todos \u2014 and tasks",
+    tools: ["hub_list_tasks", "hub_create_tasks"],
+    requires: [],
+    appTools: false,
+    module: "workspace",
+    match: "\\b(todo|task)s?\\b",
+    paths: ["/board", "/tasks"],
+    mentions: ["task"],
+    include: ["ensemble"],
+    bodyFrom: tasks.indexOf("\n---\n") + 5,
+  });
+  assert.equal(tasks.slice((guide.guide as { bodyFrom: number }).bodyFrom).trim(), "Steps \u2014 with a dash, as evaluated.", "its steps, stored once, in its text");
+  // A reference that is not a guide keeps the copy rules; a guide's frontmatter has its own.
+  assert.match(parsed(head, "ensemble", [{ file: "map.md", source: "a \u2014 b" }]), /references\/map\.md has an em dash/);
+  assert.match(parsed(head, "ensemble", [{ file: "tasks.md", source: tasks.replace("mentions:", "colour: blue\nmentions:") }]), /frontmatter has colour/);
+  assert.match(parsed(head, "ensemble", [{ file: "tasks.md", source: tasks.replace(/when: .*\n/, "") }]), /needs name, title and when/);
+  assert.match(parsed(head, "ensemble", [{ file: "todos.md", source: tasks }]), /named as its file/);
+  assert.match(parsed(head, "ensemble", [{ file: "tasks.md", source: tasks.replace(/match: .*\n/, "match: (todo\n") }]), /not a regular expression/);
+  // Another skill has no guides: its references keep the copy rules, frontmatter or not.
+  const other = head.replace("name: ensemble", "name: area");
+  assert.match(parsed(other, "area", [{ file: "tasks.md", source: tasks }]), /references\/tasks\.md has an em dash/);
+});
+
+test("a guide includes only a skill of the registry, and ships byte for byte", () => {
+  const dir = join(scratch, "guides");
+  mkdirSync(join(dir, "ensemble", "references"), { recursive: true });
+  const head = "---\nname: ensemble\ndescription: Ensemble's own guides. Use when the assistant works in an area.\nlicense: MIT\nmetadata:\n  audience: assistant, agent\n---\nThe guides.\n";
+  const guide = "---\nname: pages\ntitle: Pages\nwhen: pages \u2014 notes\ninclude: missing\n---\n\nSteps.\n";
+  writeFileSync(join(dir, "ensemble", "SKILL.md"), head);
+  writeFileSync(join(dir, "ensemble", "references", "pages.md"), guide);
+  const read = `import { readSkills } from ${JSON.stringify(SCRIPT)}; try { readSkills(${JSON.stringify(dir)}); console.log("ok"); } catch (error) { console.log(error.message); }`;
+  assert.match(execFileSync(process.execPath, ["--input-type=module", "-e", read], { encoding: "utf8" }), /include names missing, which is not one of these skills/);
+  writeFileSync(join(dir, "ensemble", "references", "pages.md"), guide.replace("include: missing", "include: ensemble"));
+  const out = join(scratch, "guides-share");
+  const write = `import { readSkills, writeSharedSkills } from ${JSON.stringify(SCRIPT)}; writeSharedSkills(${JSON.stringify(out)}, { release: "1.2.3", skills: readSkills(${JSON.stringify(dir)}) });`;
+  execFileSync(process.execPath, ["--input-type=module", "-e", write]);
+  const shipped = readFileSync(join(out, "ensemble", "references", "pages.md"), "utf8");
+  assert.equal(shipped, guide.replace("include: missing", "include: ensemble"));
+  const manifest = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"));
+  assert.deepEqual(manifest.skills[0].files.map((file: { path: string }) => file.path), ["SKILL.md", "references/pages.md"]);
+});
+
+test("the assistant's guides are the ensemble skill's references, each file as written", () => {
+  const dir = `${SKILLS_DIR}ensemble/references/`;
+  const files = readdirSync(dir).sort();
+  assert.ok(files.length >= 22 && files.includes("map.md"), `${files.length} guides`);
+  const references = SKILLS.ensemble.references;
+  assert.deepEqual(references.map((ref) => ref.path).sort(), files.map((file) => `references/${file}`));
+  for (const ref of references) {
+    const file = readFileSync(`${dir}${ref.path.slice("references/".length)}`, "utf8");
+    const guide = "guide" in ref ? ref.guide : undefined;
+    // The map follows the copy rules (compiled, then shipped with its newline); every guide is its file.
+    assert.equal(guide ? ref.text : `${ref.text}\n`, file, ref.path);
+    assert.equal(guide !== undefined, ref.path !== "references/map.md", `${ref.path}: a guide unless it is the map`);
+    for (const name of guide?.include ?? []) assert.ok(name in SKILLS, `${ref.path} includes ${name}`);
+  }
 });
 
 test("the skills ship as files with a manifest: who reads each, its identity and every file's hash, for one release", () => {
