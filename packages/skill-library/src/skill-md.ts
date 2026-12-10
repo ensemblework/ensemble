@@ -186,6 +186,26 @@ export function toolList(value: YamlValue | undefined): string[] {
 const truthy = (value: YamlValue | undefined) => value === true || value === "true" || value === "1" || value === 1;
 const falsy = (value: YamlValue | undefined) => value === false || value === "false" || value === "0" || value === 0;
 
+/** How much of a skill's text `manualOnlyIn` reads: its front matter (at most `FRONT_MATTER_MAX`) ends within it. */
+export const MANUAL_ONLY_HEAD = 20_000;
+
+/**
+ * Whether a skill's own front matter says an agent never loads it by itself, whatever its source:
+ * `disable-model-invocation: true` (in any key form), or Codex's `allow_implicit_invocation: false` (at the
+ * top or under `policy`). Read from the first `MANUAL_ONLY_HEAD` characters, so Ensemble decides it from the
+ * start of a stored body as the computer does from the whole file. A GitHub source's `agents/openai.yaml`
+ * says it in `SkillSource.manualOnly` instead.
+ */
+export function manualOnlyIn(text: string): boolean {
+  const head = text.slice(0, MANUAL_ONLY_HEAD);
+  // A longer text: whole lines only, so a line cut short is never taken for the closing ---.
+  const split = frontMatterOf(head.length < text.length ? head.slice(0, head.lastIndexOf("\n") + 1) : head);
+  const read = split ? readYaml(split.yaml) : null;
+  if (!read || "error" in read) return false;
+  const policy = field(read.map, "policy");
+  return truthy(field(read.map, "disable-model-invocation")) || falsy(field(read.map, "allow_implicit_invocation")) || (isMap(policy) && falsy(field(policy, "allow_implicit_invocation")));
+}
+
 /** A file a licence string points to: `LICENSE`, `LICENSE.txt`, "Complete terms in LICENSE.txt". */
 export function licenseFileIn(license: string): string | null {
   if (license.length > 300) return null;

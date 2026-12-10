@@ -18,7 +18,7 @@ import { hasModule } from "@ensemble/shared-types";
 import { defineTool, toolOk, ToolBlockedError, type AnyHubTool } from "../assistant/types.js";
 import { activeContextConfig, DEFAULT_TOOL_TIERS, type SkillsConfig, type ToolTiersConfig } from "../context/config.js";
 import { purposeOf } from "../lib/skill-purpose.js";
-import { LEARNED_ONLY } from "../lib/skill-kinds.js";
+import { LEARNED_ONLY, LEARNED_ONLY_SQL } from "../lib/skill-kinds.js";
 import { truncateText } from "../lib/text.js";
 import { skillInstructions } from "../lib/skill-body.js";
 import { stem, STOPWORDS } from "../workspace/session-choice/text.js";
@@ -36,7 +36,7 @@ export type CatalogueSkill = {
   priority: string;
   /** The start of an owner's skill's instructions, which are scored too. */
   body?: string;
-  /** Its guidance in full, for `inlineGuidance`. */
+  /** Its guidance in full, for `inlineGuidance`: an owner's skill's is read only when it is the one inlined (`withOwnerText`). */
   text?: string;
 };
 
@@ -235,28 +235,63 @@ export function inlineGuidance(choices: readonly SkillChoice[], config: SkillsCo
   return kept.length ? { name, source, text: [...kept, rest].join("\n"), cut: true } : null;
 }
 
-/** The owner's enabled learned skills (not one made for a feature, not a library one), as catalogue entries. */
+/** The first line of a skill's instructions that is not a heading, as an owner's skill without a description is described. */
+function firstLine(body: string): string {
+  return skillInstructions(body).split("\n").find((line) => line.trim() && !line.trim().startsWith("#"))?.trim() ?? "";
+}
+
+/**
+ * `firstLine` from the start of a body (`head`, all of it when `whole`): null when the start cannot tell, because the line
+ * found may go on past it, or none is found in it, or a front matter block does not end in it.
+ */
+export function firstLineFrom(head: string, whole: boolean): string | null {
+  if (whole) return firstLine(head);
+  const fence = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(head);
+  if (/^\uFEFF?---\r?\n/.test(head) && !fence?.[0].endsWith("\n")) return null;
+  const lines = head.slice(fence ? fence[0].length : 0).split("\n");
+  const at = lines.findIndex((line) => line.trim() && !line.trim().startsWith("#"));
+  return at >= 0 && at < lines.length - 1 ? lines[at]!.trim() : null;
+}
+
+type OwnerRow = { id: string; name: string; description: string; scope: unknown; head: string; whole: boolean };
+
+/**
+ * The owner's enabled learned skills (not one made for a feature, not a library one), as catalogue entries: the 50
+ * changed last, each read only as far as it is scored (`OWNER_BODY_SCORED`). The whole body of one without a description
+ * is read only when its first line does not end in that start; the text inlined for the best one is read for it alone.
+ */
 export async function ownerSkills(prisma: PrismaClient, spaceId: string, modules: string | null | undefined): Promise<CatalogueSkill[]> {
   if (!hasModule(modules, "skills")) return [];
-  const rows = await prisma.skill.findMany({
-    where: { userId: spaceId, deletedAt: null, enabled: true, ...LEARNED_ONLY },
-    select: { id: true, name: true, description: true, body: true, scope: true },
-    orderBy: { updatedAt: "desc" },
-    take: 50,
-  });
-  return rows
-    .filter((row) => !purposeOf(row.scope))
-    .map((row) => ({
-      name: row.name.trim() || "Untitled skill",
-      source: "owner" as const,
-      id: row.id,
-      description: row.description.trim() || (skillInstructions(row.body).split("\n").find((line) => line.trim() && !line.trim().startsWith("#"))?.trim() ?? ""),
-      keywords: [],
-      tools: [],
-      priority: "p1",
-      body: row.body.slice(0, OWNER_BODY_SCORED),
-      text: row.body.slice(0, OWNER_TEXT_CHARS),
-    }));
+  const rows = await prisma.$queryRaw<OwnerRow[]>`
+    SELECT id, name, description, scope, left(body, ${OWNER_BODY_SCORED}::int) AS head, char_length(left(body, ${OWNER_BODY_SCORED + 1}::int)) <= ${OWNER_BODY_SCORED}::int AS whole
+    FROM skills
+    WHERE user_id = ${spaceId} AND deleted_at IS NULL AND enabled = true AND ${LEARNED_ONLY_SQL}
+    ORDER BY updated_at DESC
+    LIMIT 50`;
+  const kept = rows.filter((row) => !purposeOf(row.scope));
+  const unclear = kept.filter((row) => !row.description.trim() && firstLineFrom(row.head, row.whole) === null).map((row) => row.id);
+  const bodies = unclear.length ? new Map((await prisma.skill.findMany({ where: { id: { in: unclear }, ...LEARNED_ONLY }, select: { id: true, body: true } })).map((row) => [row.id, row.body])) : new Map<string, string>();
+  return kept.map((row) => ({
+    name: row.name.trim() || "Untitled skill",
+    source: "owner" as const,
+    id: row.id,
+    description: row.description.trim() || (firstLineFrom(row.head, row.whole) ?? firstLine(bodies.get(row.id) ?? row.head)),
+    keywords: [],
+    tools: [],
+    priority: "p1",
+    body: row.head.slice(0, OWNER_BODY_SCORED),
+  }));
+}
+
+/**
+ * The choices with the best one's text in full when it is an owner's skill `inlineGuidance` would inline: read for that
+ * one skill only, as far as `OWNER_TEXT_CHARS`.
+ */
+export async function withOwnerText(prisma: PrismaClient, spaceId: string, choices: SkillChoice[], config: SkillsConfig): Promise<SkillChoice[]> {
+  const top = choices[0];
+  if (!top || top.skill.source !== "owner" || !top.skill.id || top.skill.text !== undefined || top.strength < config.inline.minScore) return choices;
+  const [row] = await prisma.$queryRaw<Array<{ text: string }>>`SELECT left(body, ${OWNER_TEXT_CHARS}::int) AS text FROM skills WHERE id = ${top.skill.id} AND user_id = ${spaceId} AND ${LEARNED_ONLY_SQL}`;
+  return row ? [{ ...top, skill: { ...top.skill, text: row.text.slice(0, OWNER_TEXT_CHARS) } }, ...choices.slice(1)] : choices;
 }
 
 /** Skills `node_skill` read in this conversation's last `replies` replies, by name (lower case). */
@@ -303,17 +338,19 @@ export function skillTool(scope: { prisma: PrismaClient; node: { userId: string 
       if (scope.ownerOnly && !scope.lineage.fromNonOwner) {
         const user = await prisma.user.findUnique({ where: { id: node.userId }, select: { moduleSet: true } });
         if (hasModule(user?.moduleSet, "skills")) {
-          const rows = await prisma.skill.findMany({ where: { userId: node.userId, deletedAt: null, enabled: true, ...LEARNED_ONLY }, select: { id: true, name: true, slug: true, description: true, body: true, scope: true }, take: 200 });
+          // Names first; then the one body, as far as it is answered.
+          const rows = await prisma.skill.findMany({ where: { userId: node.userId, deletedAt: null, enabled: true, ...LEARNED_ONLY }, select: { id: true, name: true, slug: true, scope: true }, take: 200 });
           const own = rows.filter((row) => !purposeOf(row.scope)).find((row) => row.name.trim().toLowerCase() === lower || row.slug.toLowerCase() === lower || row.id === wanted);
-          if (own) {
+          const [read] = own ? await prisma.$queryRaw<Array<{ description: string; text: string }>>`SELECT description, left(body, ${SKILL_TEXT_CHARS + 1}::int) AS text FROM skills WHERE id = ${own.id} AND user_id = ${node.userId} AND ${LEARNED_ONLY_SQL}` : [];
+          if (own && read) {
             return toolOk(
               `Read your owner's skill “${own.name}”.`,
               {
                 name: own.name,
                 source: "your owner's skill",
-                description: own.description,
-                text: own.body.slice(0, SKILL_TEXT_CHARS),
-                ...(own.body.length > SKILL_TEXT_CHARS ? { more: `The rest: hub_read_skill with skillId ${own.id} and offset ${SKILL_TEXT_CHARS}.` } : {}),
+                description: read.description,
+                text: read.text.slice(0, SKILL_TEXT_CHARS),
+                ...(read.text.length > SKILL_TEXT_CHARS ? { more: `The rest: hub_read_skill with skillId ${own.id} and offset ${SKILL_TEXT_CHARS}.` } : {}),
               },
               { href: `/skills?skill=${own.id}` },
             );

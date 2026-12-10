@@ -1,8 +1,9 @@
 /**
  * find-skill for editors (docs/CONTEXT_BRIDGE.md §5.6): `ensemble_find_skill` finds the owner's skills
  * that fit the task and loads the clearly best ones, `ensemble_load_skill` loads one by id. The CLI's
- * `ensemble mcp` answers both from this computer's copy of the skills; elsewhere Ensemble answers them
- * (`/api/bridge/skills/find` and `/load`). Both exist only while the owner lets editors find skills.
+ * `ensemble mcp` answers both from this computer's copy of the skills, and `ensemble_skills` too; elsewhere
+ * Ensemble answers them (`/api/bridge/skills/find` and `/load`). Find and load exist only while the owner
+ * lets editors find skills.
  */
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -27,10 +28,21 @@ export type FindSkillArgs = {
 
 export type LoadSkillArgs = { id: string; resource?: string };
 
-/** What answers the two tools. `space`: the id a call's `space` named, else the connection's own. */
+export type ListSkillsArgs = { query?: string; includeDisabled?: boolean; limit?: number };
+
+/**
+ * What answers the two tools. `space`: the id a call's `space` named, else the connection's own. A copy on this
+ * computer answers `load` with null for a skill it does not hold: Ensemble answers then.
+ */
 export interface SkillTools {
   find(args: FindSkillArgs, space: string | undefined): Promise<unknown>;
   load(args: LoadSkillArgs, space: string | undefined): Promise<unknown>;
+  /**
+   * `ensemble_skills` from a copy on this computer: the list, or one skill by id. Null when the copy cannot answer
+   * (turned-off skills asked for, a skill or space it does not hold): Ensemble answers then.
+   */
+  list?(args: ListSkillsArgs, space: string | undefined): Promise<unknown>;
+  read?(id: string, space: string | undefined): Promise<unknown>;
 }
 
 /** Ensemble's own ranking over the space's skills, for the hosted `/mcp` and a bridge without a local copy. */

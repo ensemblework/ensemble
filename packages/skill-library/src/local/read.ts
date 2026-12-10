@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { catalogSkill, CATALOG_CATEGORIES } from "../catalog.js";
 import { skillContent, skillFinder, type LoadedSkill, type SkillCard, type SkillFinder } from "../find.js";
 import { frontMatterValue } from "../rank.js";
+import { manualOnlyIn } from "../skill-md.js";
 import { INDEX_FILE, readJson, STORE_SCHEMA, USAGE_FILE, writeJsonInStore, type LocalCredential, type LocalIndex, type LocalSkill, type LocalSpace, type LocalUsage } from "./store.js";
 import { readLocalSpaces } from "./sync.js";
 
@@ -94,7 +95,8 @@ export async function localCards(copy: LocalCopy, space: LocalSpace, usage: Loca
       keywords: keywordsOf(skill),
       body: text,
       size: skill.size ?? text.length,
-      manualOnly: skill.manualOnly === true,
+      // The manifest says so for its source; the text, whatever its source (a copy an older Ensemble listed too).
+      manualOnly: skill.manualOnly === true || manualOnlyIn(text),
       ...(used ? { usedAt: used } : {}),
       ...(github ? { origin: { repo: github.repo, commit: github.commit, path: github.path, license: skill.license ?? null } } : {}),
       repos: [...new Set([...(skill.repos ?? []), ...(github ? [github.repo] : [])])],

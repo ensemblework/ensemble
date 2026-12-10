@@ -19,6 +19,7 @@ import { addLibrarySkills, guestName, isFetchedNote, LIBRARY_ITEMS_MAX, LIBRARY_
 import { nextSlug, slugify, slugStem } from "../skills/slugs.js";
 import { KEEP_VERSIONS, trimVersions } from "../skills/versions.js";
 import { notifySkillsChanged } from "../skills/notify.js";
+import { sourceAfterEdit } from "../skills/manual-only.js";
 
 export { nextSlug } from "../skills/slugs.js";
 
@@ -125,19 +126,20 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
       const changed = guardedSave(current, body, saveBase(request));
       if (!saveBase(request) && body.expectedVersion !== undefined && body.expectedVersion !== current.version) throw Object.assign(new Error("The skill changed. Read it again before editing."), { statusCode: 409 });
       bodyChanged = changed.body !== undefined && changed.body !== current.body;
-      // A library skill a person edits says so; its version keeps the source the text came from.
+      // A library skill a person edits says so; its version keeps the source the text came from, with manualOnly as the new text says.
       const library = current.provenance === "library";
+      const source = bodyChanged && library ? sourceAfterEdit(current.source, current.body, changed.body!) : null;
       const next = await tx.skill.update({
         where: { id },
         data: {
           name: changed.name,
           description: changed.description,
           enabled: changed.enabled,
-          ...(bodyChanged ? { body: changed.body, version: current.version + 1, ...(library ? { edited: true } : {}) } : {}),
+          ...(bodyChanged ? { body: changed.body, version: current.version + 1, ...(library ? { edited: true } : {}), ...(source ? { source } : {}) } : {}),
         },
       });
       if (bodyChanged) {
-        await tx.skillVersion.create({ data: { skillId: id, version: next.version, body: changed.body!, note, ...(library && current.source ? { source: current.source as Prisma.InputJsonValue } : {}) } });
+        await tx.skillVersion.create({ data: { skillId: id, version: next.version, body: changed.body!, note, ...(library && current.source ? { source: (source ?? current.source) as Prisma.InputJsonValue } : {}) } });
         await trimVersions(tx, id);
       }
       return next;

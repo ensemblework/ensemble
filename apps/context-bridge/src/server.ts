@@ -125,6 +125,8 @@ export interface KeyGrants {
   spaceId?: string;
   /** Ensemble answered, even with a refusal; false when it could not be reached. */
   reached: boolean;
+  /** Ensemble refused the key (revoked, or not a bridge key). */
+  refused?: boolean;
 }
 
 /** What the key behind this hub client may do; nothing beyond reads when Ensemble cannot be asked. */
@@ -141,7 +143,7 @@ export async function keyGrants(hub: HubClient): Promise<KeyGrants> {
       reached: true,
     };
   } catch (error) {
-    return { canWrite: false, canUseApps: false, apps: [], findSkills: false, reached: !(error instanceof HubError && error.code === "down") };
+    return { canWrite: false, canUseApps: false, apps: [], findSkills: false, reached: !(error instanceof HubError && error.code === "down"), ...(error instanceof HubError && error.code === "auth" ? { refused: true } : {}) };
   }
 }
 
@@ -516,12 +518,16 @@ export function buildServer(deps: BridgeDeps = {}): McpServer {
     },
     async (args) => {
       try {
-        if (args.id) return ok(await hub.get(`/api/bridge/skills/${args.id}`));
+        // The CLI answers from its copy of the skills when it can; Ensemble otherwise.
+        const local = deps.skills;
+        const space = inSpace.getStore();
+        if (args.id) return ok((await local?.read?.(args.id, space)) ?? (await hub.get(`/api/bridge/skills/${args.id}`)));
         return ok(
-          await hub.get(
-            "/api/bridge/skills",
-            query({ q: args.query, limit: args.limit, includeDisabled: args.includeDisabled ? "true" : undefined }),
-          ),
+          (await local?.list?.({ query: args.query, includeDisabled: args.includeDisabled, limit: args.limit }, space)) ??
+            (await hub.get(
+              "/api/bridge/skills",
+              query({ q: args.query, limit: args.limit, includeDisabled: args.includeDisabled ? "true" : undefined }),
+            )),
         );
       } catch (error) {
         return fail(error);
@@ -703,7 +709,11 @@ export function buildServer(deps: BridgeDeps = {}): McpServer {
   );
 
   if (deps.findSkills || deps.skills) {
-    const skillTools = registerSkillTools(tool, deps.skills ?? hubSkillTools(hub), () => inSpace.getStore());
+    const ensemble = hubSkillTools(hub);
+    const local = deps.skills;
+    // A copy on this computer that lacks a skill (one made since it synced): Ensemble loads it.
+    const answers: SkillTools = local ? { ...local, load: async (args, space) => (await local.load(args, space)) ?? ensemble.load(args, space) } : ensemble;
+    const skillTools = registerSkillTools(tool, answers, () => inSpace.getStore());
     if (!deps.findSkills) {
       skillTools.find.disable();
       skillTools.load.disable();

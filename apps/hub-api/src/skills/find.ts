@@ -8,8 +8,9 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { catalogSkill, CATALOG_CATEGORIES, cardFor, findSkill, skillContent, skillFinder, type FindSkillInput, type FindSkillResult, type LoadedSkill, type SkillCard } from "@ensemble/skill-library";
 import { skillKind, SkillSource } from "@ensemble/shared-types";
 import { reposOf } from "./manifest.js";
+import { manualOnlyFlag, UNKNOWN_MANUAL_HEAD } from "./manual-only.js";
 
-type Row = { id: string; slug: string; name: string; description: string; provenance: string; scope: unknown; source: unknown; license: string | null; size: number };
+type Row = { id: string; slug: string; name: string; description: string; provenance: string; scope: unknown; source: unknown; license: string | null; size: number; manualOnly: boolean | null; head: string | null };
 
 const RAW = "https://raw.githubusercontent.com";
 
@@ -23,10 +24,11 @@ function githubOf(value: unknown): Extract<SkillSource, { kind: "github" }> | nu
   return parsed?.success && parsed.data.kind === "github" ? parsed.data : null;
 }
 
-/** The space's enabled skills as cards: one read, without bodies. */
+/** The space's enabled skills as cards: one read, without bodies (the start of one only when its manual-only flag is unknown). */
 export async function hostedCards(db: Pick<PrismaClient, "$queryRaw">, spaceId: string): Promise<SkillCard[]> {
   const rows = await db.$queryRaw<Row[]>(Prisma.sql`
-    SELECT id, slug, name, description, provenance::text AS provenance, scope, source, license, char_length(body) AS size
+    SELECT id, slug, name, description, provenance::text AS provenance, scope, source, license, COALESCE(body_chars, char_length(body)) AS size,
+           manual_only AS "manualOnly", ${UNKNOWN_MANUAL_HEAD} AS head
     FROM skills
     WHERE user_id = ${spaceId} AND deleted_at IS NULL AND enabled = true AND COALESCE(scope->>'purpose', '') = ''`);
   return rows.map((row): SkillCard => {
@@ -40,7 +42,7 @@ export async function hostedCards(db: Pick<PrismaClient, "$queryRaw">, spaceId: 
       description: row.description,
       keywords: category ? [category, CATALOG_CATEGORIES.find((item) => item.id === category)?.label ?? ""] : [],
       size: Number(row.size),
-      manualOnly: github?.manualOnly === true,
+      manualOnly: manualOnlyFlag(row),
       repos: reposOf(row.scope, github ?? undefined),
       ...(github ? { origin: { repo: github.repo, commit: github.commit, path: github.path, license: row.license } } : {}),
       resources: github ? github.files.map((file) => file.path).filter((path) => path !== "SKILL.md") : [],

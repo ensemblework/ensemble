@@ -111,6 +111,246 @@ test("the manifest lists the enabled skills of the spaces a key's account owns, 
   assert.equal((await key.get(`/api/bridge/skills/${purpose.id}/body`)).statusCode, 404);
 });
 
+test("a 304 is one read of the spaces: the stored hash and each space's revision follow every write of what the manifest lists, and only that", async () => {
+  const { mira, learned, lib, fieldnote } = await world();
+  const { ownedScopes, manifestTag } = await import("./manifest.js");
+  // The manifest's reads, counted: the route answers 304 from these alone.
+  const reads: string[] = [];
+  const counted = {
+    $queryRaw: (...args: Parameters<typeof db.$queryRaw>) => (reads.push("raw"), db.$queryRaw(...args)),
+    preference: { findMany: (...args: Parameters<typeof db.preference.findMany>) => (reads.push("preference"), db.preference.findMany(...args)) },
+  } as never;
+  const tag = async () => manifestTag(await ownedScopes(counted, mira.id));
+  const first = await tag();
+  assert.deepEqual(reads, ["raw"], "one read of the spaces, with their revision and switch");
+  const key = await mint(mira);
+  const listed = await key.get("/api/bridge/skills/manifest");
+  assert.equal(listed.headers.etag, `"${first}"`);
+  assert.equal((await key.get("/api/bridge/skills/manifest", { "if-none-match": `"${first}"` })).statusCode, 304);
+
+  const stored = async (id: string) => (await db.$queryRaw<Array<{ hash: string }>>`SELECT body_sha256 AS hash FROM skills WHERE id = ${id}`)[0]!.hash;
+  assert.equal(await stored(lib.id), sha256(DEBUG_BODY), "kept from the first write, even one made without the routes");
+  const revision = async (space: string = mira.id) => (await db.skillRevision.findUnique({ where: { spaceId: space } }))?.revision ?? 0;
+
+  // What the manifest does not hold leaves the tag alone.
+  const before = await revision();
+  await db.skill.updateMany({ where: { userId: mira.id }, data: { lastUsedAt: new Date(), acceptedCount: { increment: 1 } } });
+  await db.skill.update({ where: { id: learned.id }, data: { proposedChanges: { body: "Fridays." }, proposedAt: new Date() } });
+  assert.equal(await revision(), before);
+  assert.equal(await tag(), first);
+  assert.equal((await key.get("/api/bridge/skills/manifest", { "if-none-match": `"${first}"` })).statusCode, 304);
+
+  // Each change to what it lists moves the space's revision, once per row, at commit: the next request gets the whole manifest.
+  const changes: Array<[string, () => Promise<unknown>, number?]> = [
+    ["a body written past the routes", () => db.skill.updateMany({ where: { id: learned.id }, data: { body: "## When to use\n\nMondays.\n" } })],
+    ["turned off", () => db.skill.update({ where: { id: learned.id }, data: { enabled: false } })],
+    ["turned on", () => db.skill.update({ where: { id: learned.id }, data: { enabled: true } })],
+    ["described", () => db.skill.update({ where: { id: learned.id }, data: { description: "Mondays." } })],
+    ["to Trash", () => db.skill.update({ where: { id: learned.id }, data: { deletedAt: new Date() } })],
+    ["back", () => db.skill.update({ where: { id: learned.id }, data: { deletedAt: null } })],
+    ["added", () => db.skill.create({ data: { userId: mira.id, slug: "new-one", name: "New one", body: "x", provenance: "declared" } })],
+    ["deleted for good", () => db.skill.deleteMany({ where: { userId: mira.id, slug: "new-one" } })],
+    ["all turned off in one statement: once per row it changed", () => db.skill.updateMany({ where: { userId: mira.id }, data: { enabled: false } }), await db.skill.count({ where: { userId: mira.id, enabled: true } })],
+    ["and on again", () => db.skill.updateMany({ where: { userId: mira.id }, data: { enabled: true } }), await db.skill.count({ where: { userId: mira.id } })],
+  ];
+  let last = first;
+  for (const [what, change, rows = 1] of changes) {
+    const at = await revision();
+    await change();
+    assert.equal(await revision(), at + rows, what);
+    const now = await tag();
+    assert.notEqual(now, last, what);
+    last = now;
+  }
+  assert.equal(await stored(learned.id), sha256("## When to use\n\nMondays.\n"));
+  const elsewhere = await revision(fieldnote);
+  await db.skill.update({ where: { id: learned.id }, data: { userId: fieldnote } });
+  assert.deepEqual([await revision(fieldnote), await tag() !== last], [elsewhere + 1, true], "moved: both spaces");
+  // The switch, the Skills module and a space's name are read with the spaces, not counted in the revision.
+  for (const [what, change] of [
+    ["find-skill off", () => mira.inject({ method: "PATCH", url: "/api/settings", payload: { skills: { findInEditors: false } } })],
+    ["Skills off", () => mira.inject({ method: "PUT", url: "/api/settings/modules", payload: { id: "skills", on: false } })],
+    ["a space renamed", () => mira.inject({ method: "PATCH", url: `/api/spaces/${fieldnote}`, payload: { name: "Fieldnote Labs" } })],
+  ] as const) {
+    const at = await tag();
+    assert.equal((await change()).statusCode, 200, what);
+    assert.notEqual(await tag(), at, what);
+  }
+
+  // A computer holding a tag Ensemble gave before (another form) gets the whole manifest, in the same shape.
+  const old = await key.get("/api/bridge/skills/manifest", { "if-none-match": `"${"0".repeat(64)}"` });
+  assert.equal(old.statusCode, 200);
+  const manifest = SkillManifest.parse(old.json());
+  assert.equal(old.headers.etag, `"${manifest.etag}"`);
+  assert.equal(manifest.spaces.find((space) => space.spaceId === fieldnote)!.skills.find((skill) => skill.id === learned.id)!.sha256, sha256("## When to use\n\nMondays.\n"));
+});
+
+const MIGRATION = new URL("../../prisma/migrations/20261223100000_skills_manifest_revision/migration.sql", import.meta.url);
+const AFTER_PUSH = new URL("../../prisma/after-db-push.sql", import.meta.url);
+const TRIGGERS = ["skills_body_facts", "skills_manual_only", "skills_revision_added", "skills_revision_changed", "skills_revision_deleted"];
+
+/** prisma/after-db-push.sql statement by statement, as `prisma db execute` runs it (its transaction left out). */
+async function afterDbPush() {
+  const { readFileSync } = await import("node:fs");
+  const statements = readFileSync(AFTER_PUSH, "utf8").split(/;\n\n|;\n$/).map((part) => part.replace(/^(?:--[^\n]*\n|\n)+/, "").trim()).filter((part) => part && part !== "BEGIN" && part !== "COMMIT");
+  for (const sql of statements) await db.$executeRawUnsafe(sql);
+}
+
+test("the skills triggers: the migration makes them, and after-db-push.sql makes the same ones on a pushed database and mends what was written without them", async () => {
+  const { readFileSync } = await import("node:fs");
+  const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+  const migration = flat(readFileSync(MIGRATION, "utf8"));
+  const afterPush = readFileSync(AFTER_PUSH, "utf8");
+  const statements = [...afterPush.matchAll(/CREATE OR REPLACE FUNCTION[\s\S]*?\$\$ LANGUAGE plpgsql(?: IMMUTABLE)?|CREATE (?:CONSTRAINT )?TRIGGER[\s\S]*?EXECUTE FUNCTION "\w+"\(\)/g)].map((match) => match[0]);
+  assert.equal(statements.length, 5 + TRIGGERS.length);
+  for (const sql of statements) assert.ok(migration.includes(flat(sql)), `the migration has: ${sql.slice(0, 80)}`);
+  const present = async () => (await db.$queryRaw<Array<{ name: string }>>`SELECT tgname AS name FROM pg_trigger WHERE tgrelid = '"skills"'::regclass AND NOT tgisinternal`).map((row) => row.name).filter((name) => TRIGGERS.includes(name)).sort();
+  assert.deepEqual(await present(), [...TRIGGERS].sort());
+
+  // What db push leaves: the columns and the table, no triggers.
+  const { mira, learned, lib } = await world();
+  for (const name of TRIGGERS) await db.$executeRawUnsafe(`DROP TRIGGER "${name}" ON "skills"`);
+  const revision = async () => (await db.skillRevision.findUnique({ where: { spaceId: mira.id } }))?.revision ?? 0;
+  const before = await revision();
+  const { bodySha256: was } = await db.skill.findUniqueOrThrow({ where: { id: learned.id }, select: { bodySha256: true } });
+  await db.skill.update({ where: { id: learned.id }, data: { body: "Written while the triggers were gone." } });
+  await db.skill.update({ where: { id: lib.id }, data: { manualOnly: null } });
+  const stale = await db.skill.findUniqueOrThrow({ where: { id: learned.id }, select: { bodySha256: true } });
+  assert.deepEqual([stale.bodySha256, await revision()], [was, before], "an old hash kept, nothing moved");
+
+  await afterDbPush();
+  assert.deepEqual(await present(), [...TRIGGERS].sort());
+  const row = await db.skill.findUniqueOrThrow({ where: { id: learned.id }, select: { bodySha256: true, bodyChars: true } });
+  assert.deepEqual([row.bodySha256, row.bodyChars], [sha256("Written while the triggers were gone."), 37], "a hash that no longer fits its text is mended");
+  assert.equal((await db.skill.findUniqueOrThrow({ where: { id: lib.id } })).manualOnly, false);
+  assert.ok((await revision()) > before, "and its computers get the whole manifest again");
+  await afterDbPush();
+  const moved = await revision();
+  await db.skill.update({ where: { id: learned.id }, data: { description: "Back." } });
+  assert.equal(await revision(), moved + 1, "run twice, the triggers work once");
+});
+
+test("the database's manual-only rule never says false where manualOnlyIn says true, and is unsure only when a front matter names a key", async () => {
+  const { manualOnlyIn } = await import("@ensemble/skill-library/skill-md");
+  const rule = async (body: string, source: object | null = null) => (await db.$queryRaw<Array<{ flag: boolean | null }>>`SELECT skills_manual_only_of(${body}, ${source === null ? null : JSON.stringify(source)}::jsonb) AS flag`)[0]!.flag;
+  const front = (lines: string) => `---\nname: a\ndescription: b\n${lines}---\n\nBody\n`;
+  const cases: Array<[string, boolean | null]> = [
+    ["Plain text\ndisable-model-invocation: true\n", false],
+    [front(""), false],
+    [front("license: MIT\nmetadata:\n  tags: [docs]\n"), false],
+    [front("disable-model-invocation: true\n"), null],
+    [front("Disable_Model_Invocation: \"true\"\n"), null],
+    [front("disable-model-invocation: false\n"), null],
+    [front("policy:\n  allow_implicit_invocation: false\n"), null],
+    [front("\"disable\\x2dmodel-invocation\": true\n"), null],
+    [`\uFEFF${front("disable-model-invocation: true\n").replace(/\n/g, "\r\n")}`, null],
+    ["---\ndisable-model-invocation: true\n...\nBody\n", null],
+    ["---\ndisable-model-invocation: true\nno closing line\n", false],
+    [`---\nx: ${"a".repeat(20_100)}\ndisable-model-invocation: true\n---\n`, false],
+    [`${"\n".repeat(3)}${front("disable-model-invocation: true\n")}`, false],
+  ];
+  for (const [body, flag] of cases) {
+    const said = await rule(body);
+    assert.equal(said, flag, JSON.stringify(body.slice(0, 80)));
+    if (said === false) assert.equal(manualOnlyIn(body), false, `never false where the text says true: ${JSON.stringify(body.slice(0, 80))}`);
+  }
+  assert.equal(await rule(front(""), { kind: "github", manualOnly: true }), true, "a GitHub source that says so");
+  assert.equal(await rule(front("disable-model-invocation: true\n"), { kind: "text" }), null);
+});
+
+test("two writers of one space's skills neither wait on each other through its revision nor deadlock", { skip: process.env.ENSEMBLE_TEST_DATABASE_URL ? false : "needs Postgres (ENSEMBLE_TEST_DATABASE_URL): PGlite runs one transaction at a time" }, async () => {
+  const { mira, learned, lib } = await world();
+  const triage = await db.skill.findFirstOrThrow({ where: { userId: mira.id, slug: "triage" } });
+  const revision = async () => (await db.skillRevision.findUnique({ where: { spaceId: mira.id } }))?.revision ?? 0;
+  const before = await revision();
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  // T1 changes one skill, works a while, then changes a second; meanwhile T2 changes that second skill and a third.
+  const first = db.$transaction(async (tx) => {
+    await tx.skill.update({ where: { id: learned.id }, data: { description: "One, first." } });
+    await pause(1_500);
+    await tx.skill.update({ where: { id: lib.id }, data: { description: "One, second." } });
+  }, { timeout: 20_000, maxWait: 5_000 });
+  await pause(300);
+  const started = Date.now();
+  await db.$transaction(async (tx) => {
+    await tx.skill.update({ where: { id: lib.id }, data: { description: "Two, first." } });
+    await tx.skill.update({ where: { id: triage.id }, data: { description: "Two, second." } });
+  }, { timeout: 20_000, maxWait: 5_000 });
+  const waited = Date.now() - started;
+  await first;
+  assert.ok(waited < 1_000, `the second writer waited ${waited} ms`);
+  assert.equal(await revision(), before + 4, "both committed, each change counted");
+});
+
+test("an entry says what it said when its form was set: change MANIFEST_FORM with what an entry says, then this", async () => {
+  const { mira } = await world();
+  const { MANIFEST_FORM } = await import("./manifest.js");
+  const key = await mint(mira);
+  const entry = SkillManifest.parse((await key.get("/api/bridge/skills/manifest")).json()).spaces[0]!.skills.find((skill) => skill.slug === "triage")!;
+  const shown = { ...entry, id: "<id>", url: entry.url?.replace(entry.id, "<id>"), source: { ...entry.source, files: entry.source?.kind === "github" ? entry.source.files.length : 0 } };
+  assert.deepEqual([MANIFEST_FORM, shown], [2, {
+    id: "<id>", slug: "triage", name: "triage", description: "Find the root cause before fixing a failing test or a bug.", kind: "library", provenance: "library", url: shown.url, enabled: true, version: 1,
+    sha256: sha256("# Triage\n"), size: 9, manualOnly: true, source: { kind: "github", repo: "obra/superpowers", ref: "main", commit: COMMIT, path: "skills/triage", url: "https://github.com/obra/superpowers/tree/main/skills/triage", files: 2, manualOnly: true }, license: "MIT", repos: ["obra/superpowers"],
+  }]);
+  assert.match(shown.url ?? "", /\/skills\?skill=<id>$/);
+  // The entries' url comes from the web origin: another origin is another tag.
+  const { manifestTag, ownedScopes } = await import("./manifest.js");
+  const scopes = await ownedScopes(db, mira.id);
+  const origin = process.env.HUB_WEB_ORIGIN;
+  const here = manifestTag(scopes);
+  process.env.HUB_WEB_ORIGIN = "https://elsewhere.test";
+  try {
+    assert.notEqual(manifestTag(scopes), here);
+  } finally {
+    if (origin === undefined) delete process.env.HUB_WEB_ORIGIN;
+    else process.env.HUB_WEB_ORIGIN = origin;
+  }
+});
+
+test("find-skill never loads a manual-only skill by itself, whatever its source, and an edit of its text keeps that in step", async () => {
+  const { mira } = await world();
+  const key = await mint(mira);
+  const manual = "---\nname: release-checklist\ndescription: Use when you cut a release of the app\ndisable-model-invocation: true\n---\n\n# Release checklist\n\nTag, build, publish.\n";
+  const text = await db.skill.create({ data: { userId: mira.id, slug: "release-checklist", name: "release-checklist", description: "Use when you cut a release of the app", body: manual, provenance: "library", source: { kind: "text" } } });
+  const own = (await mira.inject({ method: "POST", url: "/api/skills", payload: { name: "Release notes", description: "Use when you write the release notes of the app", body: "---\ndisable-model-invocation: true\n---\n\nShort, newest first.\n" } })).json<{ skill: { id: string } }>().skill;
+  const github = await library(mira.id, "release-runbook", manual.replace(/release-checklist/g, "release-runbook"), { manualOnly: true });
+  const codex = await library(mira.id, "release-codex", "---\nname: release-codex\ndescription: Use when you cut a release\n---\n\nCodex says by hand.\n", { manualOnly: true });
+  // A GitHub skill whose front matter says it and whose source has agents/openai.yaml (which may say it too).
+  const both = await db.skill.create({ data: { userId: mira.id, slug: "release-both", name: "release-both", description: "Use when you cut a release.", body: manual.replace(/release-checklist/g, "release-both"), provenance: "library", license: "MIT",
+    source: { kind: "github", repo: "obra/superpowers", ref: "main", commit: COMMIT, path: "skills/release-both", url: "https://github.com/obra/superpowers/tree/main/skills/release-both", files: [{ path: "SKILL.md", size: 10, sha: "a".repeat(40) }, { path: "agents/openai.yaml", size: 10, sha: "d".repeat(40) }], manualOnly: true } } });
+  const stored = async (ids: string[]) => {
+    const rows = await db.skill.findMany({ where: { id: { in: ids } }, select: { id: true, manualOnly: true } });
+    return ids.map((id) => rows.find((row) => row.id === id)!.manualOnly);
+  };
+  const ids = [text.id, own.id, github.id, codex.id, both.id];
+  assert.deepEqual(await stored(ids), [null, null, true, true, true], "set when written; unsure only where a front matter names the key");
+  const entries = async () => new Map(SkillManifest.parse((await key.get("/api/bridge/skills/manifest")).json()).spaces[0]!.skills.map((skill) => [skill.id, skill.manualOnly === true]));
+  assert.deepEqual([...(await entries())].filter(([id]) => ids.includes(id)).map(([, on]) => on), [true, true, true, true, true]);
+  assert.deepEqual(await stored(ids), [null, null, true, true, true], "a read writes nothing");
+  const { hostedCards } = await import("./find.js");
+  const heads = new Map<string, unknown>();
+  await hostedCards({ $queryRaw: (...args: unknown[]) => (db.$queryRaw as (...a: unknown[]) => Promise<Array<{ id: string; head: unknown }>>)(...args).then((rows) => (rows.forEach((row) => heads.set(row.id, row.head)), rows)) } as never, mira.id);
+  assert.deepEqual([...heads].filter(([, head]) => head !== null).map(([id]) => id).sort(), [text.id, own.id].sort(), "hosted find reads text only for the two it is unsure of");
+  const found = (await key.get(`/api/bridge/skills/find?task=${encodeURIComponent("cut a release of the app")}&limit=5`)).json<{ matches: Array<{ id: string; manualOnly: boolean }>; loadedAutomatically: string[] }>();
+  assert.ok(found.matches.some((match) => match.id === text.id && match.manualOnly), JSON.stringify(found.matches));
+  assert.deepEqual(found.loadedAutomatically, [], "listed, never loaded by itself");
+
+  // The person edits the line away: the text, the learned one and the GitHub one whose text said it follow; Codex's own policy stays.
+  for (const [id, body] of [[text.id, manual.replace("disable-model-invocation: true\n", "")], [own.id, "Short, newest first.\n"], [github.id, manual.replace(/release-checklist/g, "release-runbook").replace("disable-model-invocation: true\n", "")], [codex.id, "---\nname: release-codex\ndescription: Use when you cut a release\n---\n\nStill Codex's.\n"], [both.id, manual.replace(/release-checklist/g, "release-both").replace("disable-model-invocation: true\n", "")]] as const) {
+    const edited = await mira.inject({ method: "PATCH", url: `/api/skills/${id}`, payload: { body } });
+    assert.equal(edited.statusCode, 200, edited.body);
+  }
+  const after = await entries();
+  assert.deepEqual([after.get(text.id), after.get(own.id), after.get(github.id), after.get(codex.id), after.get(both.id)], [false, false, false, true, true], "its openai.yaml may still say it");
+  const kept = await db.skill.findUniqueOrThrow({ where: { id: github.id }, select: { source: true, versions: { orderBy: { version: "desc" }, take: 1, select: { source: true } } } });
+  assert.equal((kept.source as { manualOnly?: boolean }).manualOnly, undefined);
+  assert.equal((kept.versions[0]!.source as { manualOnly?: boolean }).manualOnly, undefined, "its version keeps the source as it now is");
+  // And back: writing the line in again makes it manual-only, whatever its source.
+  await mira.inject({ method: "PATCH", url: `/api/skills/${github.id}`, payload: { body: manual.replace(/release-checklist/g, "release-runbook") } });
+  assert.equal((await entries()).get(github.id), true);
+  assert.equal(((await db.skill.findUniqueOrThrow({ where: { id: github.id } })).source as { manualOnly?: boolean }).manualOnly, true);
+});
+
 test("a key made inside one space reaches only that space; another account's skills never", async () => {
   const { mira, fieldnote, bens } = await world();
   const narrow = await h.asToken({ ...mira, id: fieldnote } as HttpUser, "bridge");
@@ -148,6 +388,13 @@ test("the computer reads the same manifest with its device token, and hears skil
   await mira.inject({ method: "PATCH", url: "/api/settings", payload: { timezone: "Europe/London" } });
   await flushSkillsChanged();
   assert.equal(heard.heard.length, 3, "other settings do not");
+  const library = await db.skill.findFirstOrThrow({ where: { userId: mira.id, provenance: "library" } });
+  const tag = (await deviceKey.inject({ method: "GET", url: "/api/devices/self/skills/manifest" })).headers.etag as string;
+  const upstream = await mira.inject({ method: "PATCH", url: `/api/skills/${library.id}/upstream`, payload: { upstream: { commit: "e".repeat(40), checkedAt: new Date().toISOString() } } });
+  assert.equal(upstream.statusCode, 200, upstream.body);
+  await flushSkillsChanged();
+  assert.equal(heard.heard.length, 3, "a newer commit at a source is not in the manifest: the computers are not told");
+  assert.equal((await deviceKey.inject({ method: "GET", url: "/api/devices/self/skills/manifest", headers: { "if-none-match": tag } })).statusCode, 304);
   heard.stop();
 });
 

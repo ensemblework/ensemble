@@ -567,7 +567,8 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
             ? await nodeProjectBrief(prisma, nodeId!).catch(() => null)
             : null;
       const related = ownAgent ? await factsOf(prisma, next.userId, next.taskId, next.instructions, { space: next.userId, runner: next.runnerAccountId }).catch(() => null) : null;
-      const codePacket = codeTurn ? await packetSource(prisma, next.userId, next).catch(() => null) : null;
+      // A cloud turn's agent starts in its own cloud from the task alone (cloud/computer/run.ts): no packet.
+      const codePacket = codeTurn && !cloudRequest ? await packetSource(prisma, next.userId, next).catch(() => null) : null;
       // An assigned run: the commands its task's or its node's plan step's acceptance criteria name, run again on the computer when the agent says it is done.
       const acceptance = next.kind === "code" && runContext.chat !== true && !cloudRequest ? await acceptanceChecksFor(prisma, { userId: next.userId, jobId: next.id, parts: [next.task.description, next.task.notes, page] }).catch(() => null) : null;
       const choiceConfig = runSettings ? await activeConfig(app.log) : null;

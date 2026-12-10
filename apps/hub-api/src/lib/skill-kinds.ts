@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 /**
  * Learned skills: every provenance but `library` (skills fetched from a source, docs/04). The Hub
@@ -6,6 +6,9 @@ import type { Prisma, PrismaClient } from "@prisma/client";
  * filters with this rule (`skill-kinds.test.ts`).
  */
 export const LEARNED_ONLY = { provenance: { not: "library" } } satisfies Prisma.SkillWhereInput;
+
+/** `LEARNED_ONLY` in a raw read of `skills` (one that reads only the start of a body). */
+export const LEARNED_ONLY_SQL = Prisma.sql`provenance <> 'library'`;
 
 export const isLearned = (skill: { provenance: string }) => skill.provenance !== "library";
 

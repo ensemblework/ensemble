@@ -378,7 +378,8 @@ export async function replaceLibrarySkill(prisma: Db, who: LibraryActor, id: str
 /**
  * Keeps the newest commit seen at a library skill's source (`SkillUpstream`); the Skills page shows "Update
  * available" from it. For a skill added from the catalog only the commit Ensemble reviewed is kept
- * (`reviewedCommit`): a check that saw where its ref moved since changes nothing.
+ * (`reviewedCommit`): a check that saw where its ref moved since changes nothing. Not in the skills manifest,
+ * so the computers are not told.
  */
 export async function recordUpstream(prisma: Db, who: Pick<LibraryActor, "spaceId">, id: string, input: unknown): Promise<SkillSummary> {
   const upstream = SkillUpstream.parse(input);
@@ -389,6 +390,5 @@ export async function recordUpstream(prisma: Db, who: Pick<LibraryActor, "spaceI
   const reviewed = source.success ? reviewedCommit(source.data) : undefined;
   if (reviewed !== undefined && upstream.commit !== reviewed) return skillSummary(current);
   const skill = await prisma.skill.update({ where: { id }, data: { upstream: upstream as Prisma.InputJsonValue }, select: SUMMARY_SELECT });
-  notifySkillsChanged(who.spaceId);
   return skillSummary(skill);
 }

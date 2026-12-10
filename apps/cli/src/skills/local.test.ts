@@ -35,10 +35,10 @@ function world() {
     default: true,
     skills: [
       {
-        id: "s1", slug: "systematic-debugging", name: "systematic-debugging", description: "Use when a test fails or a bug appears, before proposing fixes", kind: "library", enabled: true, version: 1, sha256: sha256(DEBUG), size: DEBUG.length, license: "MIT",
+        id: "s1", slug: "systematic-debugging", name: "systematic-debugging", description: "Use when a test fails or a bug appears, before proposing fixes", kind: "library", provenance: "library", url: "https://app.test/skills?skill=s1", enabled: true, version: 1, sha256: sha256(DEBUG), size: DEBUG.length, license: "MIT",
         source: { kind: "github", repo: "obra/superpowers", ref: "main", commit: COMMIT, path: "skills/systematic-debugging", url: "https://github.com/obra/superpowers", files: [{ path: "root-cause-tracing.md", size: TRACING.length, sha: blobSha(TRACING) }] },
       } satisfies SkillManifestEntry,
-      { id: "s2", slug: "weekly-digest", name: "Weekly digest", description: "The Friday summary.", kind: "learned", enabled: true, version: 1, sha256: sha256(DIGEST), size: DIGEST.length },
+      { id: "s2", slug: "weekly-digest", name: "Weekly digest", description: "The Friday summary.", kind: "learned", provenance: "declared", url: "https://app.test/skills?skill=s2", enabled: true, version: 1, sha256: sha256(DIGEST), size: DIGEST.length },
     ],
   }];
   const bodies: Record<string, string> = { s1: DEBUG, s2: DIGEST };
@@ -58,7 +58,7 @@ function world() {
     const id = /\/skills\/([^/]+)\/body$/.exec(url.pathname)?.[1];
     return id && bodies[id] ? new Response(bodies[id]) : Response.json({ error: "Not found" }, { status: 404 });
   };
-  return { spaces, asked, fetcher };
+  return { spaces, asked, fetcher, bodies };
 }
 
 async function setup(clock = { at: new Date("2026-12-02T10:00:00Z") }) {
@@ -87,8 +87,9 @@ test("the first find waits for the copy, then answers from it with no server cal
   const file = (await skills.load({ id: "s1", resource: "root-cause-tracing.md" }, undefined)) as { resource: { text: string } };
   assert.equal(file.resource.text, TRACING);
   await assert.rejects(skills.load({ id: "s1", resource: "../../index.json" }, undefined), /not one of this skill's files/);
-  await assert.rejects(skills.load({ id: "nope" }, undefined), /Call ensemble_find_skill/);
   assert.deepEqual(asked.api, [], "finds and loads never ask Ensemble");
+  assert.equal(await skills.load({ id: "nope" }, undefined), null, "not in the copy even after a sync: Ensemble's to answer");
+  assert.deepEqual(asked.api, ["/api/bridge/skills/manifest"], "an id the copy lacks: one conditional request");
   const usage = await readUsage(root);
   assert.equal(usage.s1?.count, 1);
   assert.equal(usage.s2?.count, 2, "loaded with the find, then by name");
@@ -225,6 +226,135 @@ test("ensemble mcp: tools off at start come back when the owner turns find-skill
     assert.ok((await names()).includes("ensemble_find_skill"));
     const found = await client.callTool({ name: "ensemble_find_skill", arguments: { task: "debug why the test fails" } });
     assert.equal((found.structuredContent as { matches: Array<{ id: string }> }).matches[0]!.id, "s1");
+  } finally {
+    built.stop();
+    await client.close();
+  }
+});
+
+test("ensemble mcp asks Ensemble once at start, unless this key synced a moment ago and its copy agrees about the switch", async () => {
+  const { skills, asked, clock } = await setup();
+  await skills.start({ findSkills: true });
+  assert.deepEqual(asked.api.filter((path) => path.endsWith("/manifest")), ["/api/bridge/skills/manifest"], "no copy yet: one sync");
+  asked.api.length = 0;
+  clock.at = new Date("2026-12-02T10:01:30Z");
+  await skills.start({ findSkills: true });
+  await skills.start();
+  assert.deepEqual(asked.api, [], "synced 90 seconds ago (sessions starting together): no request");
+  await skills.start({ findSkills: false });
+  assert.deepEqual(asked.api, ["/api/bridge/skills/manifest"], "Ensemble says otherwise about the switch: one conditional request");
+  asked.api.length = 0;
+  clock.at = new Date("2026-12-02T10:05:00Z");
+  await skills.start({ findSkills: true });
+  assert.deepEqual(asked.api, ["/api/bridge/skills/manifest"], "a few minutes old: one conditional request, so a new session sees today's skills");
+});
+
+test("ensemble_skills leaves the answer to Ensemble when it refused the key, or says otherwise about the switch than the copy", async () => {
+  const { spaces, fetcher, clock, root } = await setup();
+  let offline = false;
+  const skills = localSkills({ root, apiBase: "https://api.test", token: "ens_test", spaceId: "space-1", fetch: (input, init) => (offline ? Promise.reject(new TypeError("fetch failed")) : fetcher(input, init)), rawBase: "https://raw.test", now: () => clock.at });
+  await skills.sync();
+  assert.ok(await skills.list({}, undefined), "the copy answers");
+  // whoami says the switch is off, and the copy cannot be brought in step.
+  offline = true;
+  await skills.start({ findSkills: false });
+  assert.equal(await skills.list({}, undefined), null, "Ensemble says otherwise than the copy: Ensemble answers");
+  assert.equal(await skills.read("s2", undefined), null);
+  // In step again, both off: refused here with Ensemble's own words.
+  offline = false;
+  spaces[0]!.findSkills = false;
+  await skills.sync();
+  await assert.rejects(skills.list({}, undefined), (error: Error) => error.message === FIND_OFF);
+
+  const revoked = localSkills({ root, apiBase: "https://api.test", token: "ens_revoked", spaceId: "space-1", fetch: async () => Response.json({ error: "This key was revoked." }, { status: 401 }), rawBase: "https://raw.test", now: () => clock.at });
+  await revoked.start({ refused: true });
+  assert.equal(await revoked.list({}, undefined), null, "a revoked key: Ensemble answers with its refusal");
+  assert.equal(await revoked.read("s2", undefined), null);
+  assert.equal(await revoked.findSkills(), false, "and find-skill is offered to it no more");
+});
+
+test("ensemble_skills lists and reads from the copy with no request; turned-off skills and others go to Ensemble; refused while the switch is off", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ensemble-cli-mcp-"));
+  temps.push(dir);
+  const fake = world();
+  const hubAsked: string[] = [];
+  const hub: HubClient = {
+    get: async (path) => {
+      hubAsked.push(path);
+      return path === "/api/bridge/whoami" ? { canWrite: false, canUseApps: false, apps: [], spaceId: "space-1", findSkills: true } : { skills: [], from: "Ensemble" };
+    },
+  };
+  const built = await buildMcp({ hub, dataHome: dir, apiBase: "https://api.test", token: "ens_test", skills: { fetch: fake.fetcher, rawBase: "https://raw.test", now: () => new Date("2026-12-02T10:00:00Z") }, checkMs: 60 * 60_000 });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await built.server.connect(serverTransport);
+  const client = new Client({ name: "ensemble-cli-mcp-test", version: "0" });
+  await client.connect(clientTransport);
+  try {
+    assert.deepEqual(built.live, { findSkills: true });
+    await built.skills!.start(built.live);
+    hubAsked.length = 0;
+    fake.asked.api.length = 0;
+    const call = async (args: Record<string, unknown>) => (await client.callTool({ name: "ensemble_skills", arguments: args })) as { structuredContent?: Record<string, any>; isError?: boolean; content: Array<{ text: string }> };
+    const list = (await call({})).structuredContent!;
+    assert.deepEqual(list.skills.map((skill: { name: string; skillKind: string; provenance: string; url: string; trust: string }) => [skill.name, skill.skillKind, skill.provenance, skill.url, skill.trust]), [["systematic-debugging", "library", "library", "https://app.test/skills?skill=s1", "untrusted"], ["Weekly digest", "learned", "declared", "https://app.test/skills?skill=s2", "trusted"]]);
+    assert.equal(list.skills[0].confidence, undefined);
+    assert.deepEqual(list.skills[0].source, { kind: "github", repo: "obra/superpowers", commit: COMMIT, path: "skills/systematic-debugging", url: "https://github.com/obra/superpowers" });
+    assert.match(list.notes, /Library skills \(skillKind library, trust untrusted\)/);
+    assert.deepEqual((await call({ query: "friday" })).structuredContent!.skills.map((skill: { id: string }) => skill.id), ["s2"]);
+    const digest = (await call({ id: "s2" })).structuredContent!;
+    assert.deepEqual([digest.body.text, digest.body.totalCharacters, digest.trustLabel], [DIGEST, DIGEST.length, "Current skill body only. Version history is not an MCP source."]);
+    assert.match((await call({ id: "s1" })).structuredContent!.trustLabel, /Current text only\.$/);
+    assert.deepEqual([hubAsked, fake.asked.api], [[], []], "answered here: no call to Ensemble");
+
+    assert.equal((await call({ includeDisabled: true })).structuredContent!.from, "Ensemble", "turned-off skills are Ensemble's to list");
+    assert.equal((await call({ id: "not-in-the-copy" })).structuredContent!.from, "Ensemble");
+    assert.deepEqual(hubAsked, ["/api/bridge/skills", "/api/bridge/skills/not-in-the-copy"]);
+
+    fake.spaces[0]!.findSkills = false;
+    await built.skills!.sync();
+    const refused = await call({});
+    assert.equal(refused.isError, true);
+    assert.equal(refused.content[0]!.text, FIND_OFF, "as find refuses");
+  } finally {
+    built.stop();
+    await client.close();
+  }
+});
+
+test("ensemble_load_skill for a skill the copy lacks: one sync and the copy answers; one it never lists, Ensemble answers", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ensemble-cli-mcp-"));
+  temps.push(dir);
+  const fake = world();
+  const hubAsked: string[] = [];
+  const hub: HubClient = {
+    get: async (path) => {
+      hubAsked.push(path);
+      return path === "/api/bridge/whoami" ? { canWrite: false, canUseApps: false, apps: [], spaceId: "space-1", findSkills: true } : { id: "s9", content: "<skill_content>From Ensemble</skill_content>", from: "Ensemble" };
+    },
+  };
+  const built = await buildMcp({ hub, dataHome: dir, apiBase: "https://api.test", token: "ens_test", skills: { fetch: fake.fetcher, rawBase: "https://raw.test", now: () => new Date("2026-12-02T10:00:00Z") }, checkMs: 60 * 60_000 });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await built.server.connect(serverTransport);
+  const client = new Client({ name: "ensemble-cli-mcp-test", version: "0" });
+  await client.connect(clientTransport);
+  try {
+    await built.skills!.start(built.live);
+    // Made a moment ago, after this key's copy: the brief names it.
+    const NEW = "## When to use\n\nRelease days.\n";
+    fake.bodies.s3 = NEW;
+    fake.spaces[0]!.skills.push({ id: "s3", slug: "release-day", name: "Release day", description: "Release days.", kind: "learned", enabled: true, version: 1, sha256: sha256(NEW), size: NEW.length });
+    hubAsked.length = 0;
+    fake.asked.api.length = 0;
+    const load = async (id: string) => (await client.callTool({ name: "ensemble_load_skill", arguments: { id } })) as { structuredContent?: Record<string, any>; isError?: boolean };
+    const fresh = await load("s3");
+    assert.notEqual(fresh.isError, true);
+    assert.match(fresh.structuredContent!.content, /^<skill_content name="Release day" kind="learned">\n## When to use/);
+    assert.deepEqual(fake.asked.api.sort(), ["/api/bridge/skills/manifest", "/api/bridge/skills/s3/body"], "one sync brought it");
+    assert.deepEqual(hubAsked, []);
+    fake.asked.api.length = 0;
+    const elsewhere = await load("s9");
+    assert.equal(elsewhere.structuredContent!.from, "Ensemble", "still missing after a sync: Ensemble loads it");
+    assert.deepEqual([fake.asked.api, hubAsked], [["/api/bridge/skills/manifest"], ["/api/bridge/skills/s9/load"]]);
   } finally {
     built.stop();
     await client.close();
