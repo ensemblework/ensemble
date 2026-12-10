@@ -1,3 +1,4 @@
+import { madeByAfter } from "../../diagrams/authorship.js";
 import { z } from "zod";
 import { judgeDiagramInk } from "../../drawings/store.js";
 import { applyDiagramEdits, explainDiagram, looksLikeMermaid, parseDiagram, patchDiagram, withoutOverlappingLayout, type DiagramModel, type DiagramOp } from "@ensemble/block-diagrams";
@@ -165,6 +166,7 @@ export const diagramTools = [
             title: input.title.trim().slice(0, 200),
             source,
             document: laid.model as object,
+            madeBy: "agent",
           },
         });
         for (const link of input.links ?? []) {
@@ -236,6 +238,7 @@ export const diagramTools = [
             title: laid.model.meta.title.trim().slice(0, 200) || current.title,
             source,
             document: laid.model as object,
+            madeBy: madeByAfter(current.madeBy, "agent"),
             version: { increment: 1 },
           },
         });
@@ -319,6 +322,7 @@ export const diagramTools = [
             title: edited.model.meta.title.trim().slice(0, 200) || current.title,
             source: edited.source,
             document: edited.model as object,
+            madeBy: madeByAfter(current.madeBy, "agent"),
             version: { increment: 1 },
           },
         });

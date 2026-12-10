@@ -2143,6 +2143,8 @@ model BlockDiagram {
   source    String                 @default("")
   document  Json                   @default("{}")
   version   Int                    @default(1)
+  /// Who made its content: "person", "agent" or "both"; null when unknown (made before this was recorded).
+  madeBy    String?                @map("made_by")
   createdAt DateTime               @default(now()) @map("created_at")
   updatedAt DateTime               @updatedAt @map("updated_at")
   deletedAt DateTime?              @map("deleted_at")

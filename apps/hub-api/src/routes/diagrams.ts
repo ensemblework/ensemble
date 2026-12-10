@@ -7,6 +7,7 @@ import { rememberRevision } from "../diagrams/history.js";
 import { declareModule } from "../lib/module-gate.js";
 import { sseHub } from "../lib/sse.js";
 import { copyInk, judgeDiagramInk, readPage } from "../drawings/store.js";
+import { madeByAfter, writerOf } from "../diagrams/authorship.js";
 import { inkOnNodes, strokeSvgPath, type FreedrawElement } from "@ensemble/drawing";
 import { hasModule } from "@ensemble/shared-types";
 import { accountIdOf } from "../lib/auth.js";
@@ -226,6 +227,7 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
         title: titleFor(body.title, normalized.model, "Untitled diagram"),
         source: normalized.source,
         document: normalized.model as unknown as Prisma.InputJsonValue,
+        madeBy: madeByAfter(null, writerOf(request), true),
       },
     });
     return reply.code(201).send({ diagram: present(created) });
@@ -300,7 +302,7 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
         data: {
           title,
           ...(normalized
-            ? { source: normalized.source, document: normalized.model as unknown as Prisma.InputJsonValue }
+            ? { source: normalized.source, document: normalized.model as unknown as Prisma.InputJsonValue, madeBy: madeByAfter(current.madeBy, writerOf(request)) }
             : {}),
           version: { increment: 1 },
         },
@@ -357,6 +359,8 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
           title: revision.title,
           source: revision.source,
           document: revision.document as object,
+          // An earlier version's content was made by whoever made the diagram so far.
+          madeBy: madeByAfter(current.madeBy, writerOf(request)),
           version: { increment: 1 },
         },
       });
@@ -378,6 +382,7 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
           title: `Copy of ${current.title}`.slice(0, 200),
           source: current.source,
           document: current.document as object,
+          madeBy: current.madeBy,
         },
       });
       // The diagram's ink comes along, anchored to the same node ids (docs/stylus-drawing-build.md), unless the space's ink is full.
