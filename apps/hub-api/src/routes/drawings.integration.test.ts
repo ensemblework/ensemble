@@ -817,6 +817,37 @@ test("a public link reads only the ink on the page: lost ink is left out, and co
   assert.equal(own.elements.find((element) => element.id === "gone")?.isDeleted, false, "the owner's changes carry it as it is");
 });
 
+test("a lost-ink notice goes out once the record's write commits, and never for one rolled back", async () => {
+  const mira = await person();
+  const pageId = await note(mira, "Told after the commit");
+  const { url, document } = await pageInk(mira, "page", pageId);
+  await write(mira, url, [stroke("mark", 1, 5, "a0", { customData: { ensemble: { anchor: { kind: "block", id: "b1" }, w: 700, at: { x: 5, y: 5 } } } })]);
+  const target = { kind: "page" as const, id: pageId };
+  const frames: unknown[] = [];
+  const stop = sseHub.onFrame(({ userId, frame }) => {
+    if (userId === mira.id && frame.event === "drawing.changed") frames.push(frame.data);
+  });
+  try {
+    // Inside the record's write: nothing is said until it commits.
+    await h.prisma.$transaction(async (tx) => {
+      await markLostInk(tx, { space: mira.id, target, ids: [] });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(frames.length, 0, "not before the commit");
+    });
+    assert.equal(frames.length, 1, "once it has committed");
+    // A write that rolls back says nothing, and leaves the mark as it was.
+    await assert.rejects(h.prisma.$transaction(async (tx) => {
+      await markLostInk(tx, { space: mira.id, target, ids: ["b1"] });
+      throw new Error("rolled back");
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(frames.length, 1);
+    assert.ok((await h.prisma.drawingElement.findFirstOrThrow({ where: { pageId: document.pages[0]!.id, elementId: "mark" } })).anchorLostAt, "still lost");
+  } finally {
+    stop();
+  }
+});
+
 test("a mark lost and found again moves to a new seq, so a link reader's catch-up brings it back", async () => {
   const mira = await person();
   const pageId = await note(mira, "Back on a link");
