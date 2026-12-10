@@ -235,7 +235,7 @@ export function classifyRateLimit(method: string, path: string): RateBucket | nu
   if (method === "POST" && isSkillLibraryWrite(path)) return "skills";
   if (method === "POST" && isDrawingWrite(path)) return "drawings";
   // A person's handwriting: each save is up to about 400 KB.
-  if ((method === "PUT" || method === "DELETE") && path === "/api/drawings/style") return "drawingStyle";
+  if (((method === "PUT" || method === "DELETE") && path === "/api/drawings/style") || (method === "POST" && path === "/api/drawings/style/learn")) return "drawingStyle";
   if (method === "POST" && isWhiteboardLive(path)) return "whiteboardLive";
   if (method === "POST" && isWhiteboardWatch(path)) return "whiteboardWatch";
   if (method === "POST" && (path === "/api/assistant/turn" || path === "/api/models/test")) return "model";

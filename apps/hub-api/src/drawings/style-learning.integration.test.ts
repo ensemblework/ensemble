@@ -1,0 +1,193 @@
+/**
+ * Learning the person's handwriting from their notes (docs/stylus-drawing-build.md D6, "The style profile"), through
+ * the whole app on in-memory PGlite with a stand-in reader: the scheduled pass gives a day's notice and then learns,
+ * Learn now learns at once, nothing runs without consent or new ink or outside the account's own spaces, taught
+ * glyphs are never replaced, and Delete or turning the setting off forget what learning kept.
+ */
+import assert from "node:assert/strict";
+import test, { after } from "node:test";
+import { defaultStyleProfile, newFreedraw, type FreedrawElement, type StoredElement, type StyleProfile } from "@ensemble/drawing";
+import { createHttpHarness, type HttpUser } from "../test/http.js";
+
+const h = await createHttpHarness();
+const { setHandwritingReaderForTests } = await import("./transcribe.js");
+const { documentForTarget, findTarget, writeElements } = await import("./store.js");
+const { learnHandwritingStyle, STYLE_LEARNING, STYLE_LEARNING_STATE } = await import("./style-learning.js");
+after(() => h.close());
+
+const MODULES = "diagrams,drawings,skills";
+const URL = "/api/drawings/style";
+let read = 0;
+setHandwritingReaderForTests(async (pictures) => {
+  read += pictures.length;
+  return pictures.map(() => "the");
+});
+after(() => setHandwritingReaderForTests(null));
+
+async function person({ consent = true } = {}): Promise<HttpUser> {
+  const user = await h.asUser();
+  await h.prisma.user.update({
+    where: { id: user.id },
+    data: { onboardingRole: "student", onboardingCompletedAt: new Date(), emailVerifiedAt: new Date(), moduleSet: MODULES, handwritingAiAt: consent ? new Date() : null },
+  });
+  return user;
+}
+
+const p = (text: string, blockId: string, attrs: Record<string, unknown> = {}) => ({ type: "paragraph", attrs: { blockId, ...attrs }, content: text ? [{ type: "text", text }] : [] });
+
+/** A page in `space` with a writing space, and `elements` written on it as `account`. */
+async function notes(space: string, account: string, elements: StoredElement[]) {
+  const page = await h.prisma.taskPage.create({ data: { userId: space, title: "Notes", content: { type: "doc", content: [p("Plan", "b1"), p("", "s1", { space: 4 })] } } });
+  const target = (await findTarget(h.prisma, space, "page", page.id, MODULES))!;
+  const made = await documentForTarget(h.prisma, { space, account, target });
+  await writeElements(h.prisma, { space, account, pageId: made.pages[0]!.id, documentId: made.document.id, targetKind: target.kind, elements, refused: [] });
+  return made.pages[0]!.id;
+}
+
+let ids = 0;
+const stroke = (x: number, y: number, points: Array<[number, number]>, extra: Partial<FreedrawElement> = {}) =>
+  newFreedraw({
+    id: `s${(ids += 1)}`,
+    x,
+    y,
+    points,
+    pressures: points.map((_, i) => 0.3 + 0.4 * Math.sin((Math.PI * i) / Math.max(1, points.length - 1))),
+    strokeColor: "#1971c2",
+    strokeWidth: 2,
+    customData: { ensemble: { anchor: { kind: "block", id: "s1" }, w: 640 } },
+    ...extra,
+  }) as FreedrawElement;
+
+/** "the" in three strokes on a baseline at `y`: t and h reach 1.75 x-heights (35 units), so the x-height is 20. */
+function word(x: number, y: number): FreedrawElement[] {
+  return [
+    stroke(x, y - 35, [[0, 0], [0, 35]]),
+    stroke(x + 12, y - 35, [[0, 0], [0, 35], [0, 15], [6, 10], [12, 15], [12, 35]]),
+    stroke(x + 30, y - 10, [[0, 0], [14, 0], [10, -9], [2, -9], [0, 0], [3, 9], [14, 10]]),
+  ];
+}
+
+/** `count` words of handwriting, far enough apart to be read one by one, and five highlights on typed words. */
+function handwriting(count: number): FreedrawElement[] {
+  const out: FreedrawElement[] = [];
+  for (let i = 0; i < count; i += 1) out.push(...word(20 + (i % 5) * 150, 60 + Math.floor(i / 5) * 200));
+  for (let i = 0; i < 5; i += 1) {
+    out.push(
+      stroke(0, 0, [[0, 0], [60, 1]], {
+        strokeColor: "#ffd43b",
+        strokeWidth: 9,
+        customData: { ensemble: { anchor: { kind: "text", block: "b1", quote: "Plan", start: 0, end: 4, lines: 1, w: 40, h: 20 }, role: "highlighter" } },
+      }),
+    );
+  }
+  return out;
+}
+
+const DAY = 86_400_000;
+const getStyle = async (user: HttpUser) => (await user.inject({ method: "GET", url: URL })).json() as { profile: StyleProfile | null; version: number; learning: { last: { words: string[]; habits: string[]; strokes: number } | null; after: string | null; learned: string[] } };
+
+test("a scheduled pass gives a day's notice, then learns the pen, the size and a common word", async () => {
+  const mira = await person();
+  await notes(mira.id, mira.id, handwriting(50));
+  const start = new Date();
+  const noticed = await learnHandwritingStyle(h.prisma, mira.id, { at: start });
+  assert.equal(noticed.status, "noticed");
+  const notice = await h.prisma.notification.findFirst({ where: { userId: mira.id, kind: "style_learning" } });
+  assert.equal(notice?.title, "Learning your handwriting tomorrow");
+  assert.equal(notice?.url, "/settings?tab=handwriting");
+  assert.equal((await learnHandwritingStyle(h.prisma, mira.id, { at: new Date(start.getTime() + 3_600_000) })).status, "waiting");
+  assert.equal(read, 0, "nothing is read before the pass");
+
+  const learned = await learnHandwritingStyle(h.prisma, mira.id, { at: new Date(start.getTime() + STYLE_LEARNING.noticeHours * 3_600_000) });
+  assert.equal(learned.status, "learned");
+  assert.ok(read > 0 && read <= 24, `${read} groups read, within one reading's limit`);
+  const style = await getStyle(mira);
+  const profile = style.profile!;
+  assert.equal(profile.pen.color, "#1971c2");
+  assert.equal(profile.pen.width, 2);
+  assert.equal(profile.highlighter.color, "#ffd43b");
+  assert.equal(profile.highlighter.width, 9);
+  assert.ok(Math.abs(profile.pen.size - 20) < 1, `x-height ${profile.pen.size}`);
+  assert.ok(profile.pen.pressure.max > profile.pen.pressure.min);
+  assert.ok(profile.glyphs.the, "a group read as a common word becomes its glyph");
+  assert.equal(profile.glyphs.the!.strokes.length, 3);
+  assert.deepEqual(style.learning.learned, ["the"]);
+  assert.deepEqual(style.learning.last?.words, ["the"]);
+  assert.ok(style.learning.last!.habits.includes("pen") && style.learning.last!.habits.includes("size"));
+  assert.equal(style.learning.after, null);
+
+  // Nothing new since: no notice, no pass; a week later with new notes, a notice again.
+  const before = read;
+  assert.equal((await learnHandwritingStyle(h.prisma, mira.id, { at: new Date(start.getTime() + DAY) })).status, "nothing");
+  await notes(mira.id, mira.id, handwriting(50));
+  assert.equal((await learnHandwritingStyle(h.prisma, mira.id, { at: new Date(start.getTime() + 2 * DAY) })).status, "nothing", "not before a week");
+  assert.equal((await learnHandwritingStyle(h.prisma, mira.id, { at: new Date(start.getTime() + 8 * DAY) })).status, "noticed");
+  assert.equal(read, before);
+});
+
+test("nothing is learned without consent, without enough new ink, or from ink in someone else's space", async () => {
+  const off = await person({ consent: false });
+  await notes(off.id, off.id, handwriting(60));
+  assert.equal((await learnHandwritingStyle(h.prisma, off.id)).status, "off");
+  assert.equal((await learnHandwritingStyle(h.prisma, off.id, { now: true })).status, "off");
+
+  const few = await person();
+  await notes(few.id, few.id, handwriting(10));
+  assert.equal((await learnHandwritingStyle(h.prisma, few.id)).status, "nothing");
+
+  // Ink the person wrote on another account's page is theirs, but reading it would use that account's models.
+  const owner = await person();
+  const guest = await person();
+  await notes(owner.id, guest.id, handwriting(60));
+  assert.equal((await learnHandwritingStyle(h.prisma, guest.id)).status, "nothing");
+  assert.equal((await learnHandwritingStyle(h.prisma, guest.id, { now: true })).status, "nothing");
+  assert.equal(await h.prisma.notification.count({ where: { userId: { in: [off.id, few.id, guest.id] }, kind: "style_learning" } }), 0);
+});
+
+test("Learn now learns at once and never replaces a glyph the person taught", async () => {
+  const ada = await person();
+  // A taught "the": one stroke, unlike the three the notes have.
+  const taught = { ...defaultStyleProfile(), glyphs: { the: { strokes: [{ points: [[0, -1], [1, 0]], pressures: [] }], advance: 1 } } };
+  assert.equal((await ada.inject({ method: "PUT", url: URL, payload: { profile: taught, version: 0 } })).statusCode, 200);
+  await notes(ada.id, ada.id, handwriting(12));
+
+  const response = await ada.inject({ method: "POST", url: `${URL}/learn` });
+  assert.equal(response.statusCode, 200, response.body);
+  const body = response.json() as { profile: StyleProfile; version: number; result: { status: string }; learning: { last: { words: string[] } } };
+  assert.equal(body.result.status, "learned");
+  assert.equal(body.version, 2);
+  assert.equal(body.profile.glyphs.the!.strokes.length, 1, "the taught glyph stays");
+  assert.deepEqual(body.learning.last.words, []);
+  assert.equal(body.profile.pen.color, "#1971c2", "habits are still learned");
+  assert.equal(await h.prisma.notification.count({ where: { userId: ada.id, kind: "style_learning" } }), 0, "Learn now needs no notice");
+  // Nothing new: the pass says so.
+  assert.equal(((await ada.inject({ method: "POST", url: `${URL}/learn` })).json() as { result: { status: string } }).result.status, "nothing");
+
+  // Only from a signed-in page or the phone, and only with consent.
+  const key = await h.asToken(ada, "full");
+  assert.equal((await key.inject({ method: "POST", url: `${URL}/learn` })).statusCode, 403);
+  const off = await person({ consent: false });
+  assert.equal((await off.inject({ method: "POST", url: `${URL}/learn` })).statusCode, 403);
+});
+
+test("Delete keeps what was read but not what was learned; turning the setting off forgets it all", async () => {
+  const kai = await person();
+  await notes(kai.id, kai.id, handwriting(12));
+  assert.equal(((await kai.inject({ method: "POST", url: `${URL}/learn` })).json() as { result: { status: string } }).result.status, "learned");
+  assert.deepEqual((await getStyle(kai)).learning.learned, ["the"]);
+
+  assert.equal((await kai.inject({ method: "DELETE", url: URL })).statusCode, 204);
+  const cleared = await getStyle(kai);
+  assert.equal(cleared.profile, null);
+  assert.deepEqual(cleared.learning.learned, []);
+  assert.equal(cleared.learning.last, null);
+  // The old notes stay read: deleted handwriting is not learned again from them.
+  assert.equal(((await kai.inject({ method: "POST", url: `${URL}/learn` })).json() as { result: { status: string } }).result.status, "nothing");
+
+  await notes(kai.id, kai.id, handwriting(12));
+  assert.equal(((await kai.inject({ method: "POST", url: `${URL}/learn` })).json() as { result: { status: string } }).result.status, "learned");
+  const response = await kai.inject({ method: "PATCH", url: "/api/auth/me", payload: { handwritingAi: false } });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(await h.prisma.preference.count({ where: { userId: kai.id, key: STYLE_LEARNING_STATE } }), 0);
+  assert.equal(await h.prisma.drawingStyleProfile.count({ where: { userId: kai.id } }), 0);
+});

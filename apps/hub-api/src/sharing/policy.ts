@@ -63,6 +63,7 @@ const RULES: Rule[] = [
   ["*", "/api/settings", "personal"],
   // A person's drawing style and handwriting: theirs in every space, so before the shared `/api/drawings/*` rule.
   ["*", "/api/drawings/style", "personal"],
+  ["*", "/api/drawings/style/learn", "personal"],
   ["*", "/api/model-keys*", "personal"],
   ["*", "/api/models*", "personal"],
   ["*", "/api/secrets/*", "personal"],

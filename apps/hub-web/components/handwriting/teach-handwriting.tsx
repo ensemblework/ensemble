@@ -15,7 +15,7 @@ import { confirmHandwritingOff, handwritingOffNote } from "./consent";
 import { useToast } from "@/components/toast";
 import { SectionCard, SettingRow, SkeletonRows, Toggle, cx } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
-import { DRAWING_STYLE_QUERY, type DrawingStyleView, drawingStyleApi } from "@/lib/api-draw-style";
+import { DRAWING_STYLE_QUERY, type DrawingStyleView, type LearningView, drawingStyleApi } from "@/lib/api-draw-style";
 import {
   GUIDE,
   PREVIEW_TEXT,
@@ -70,6 +70,18 @@ function startingMode(): InkMode {
 /** The account's switch, as Settings › Account shows it (docs/stylus-drawing-build.md D6). */
 const CONSENT_TITLE = "Let Ensemble's AI read and learn my handwriting";
 const CONSENT_NOTE = "Needed to save your handwriting. Turning this off deletes the handwriting you taught and what was learned.";
+
+/** What learning from notes does, and what it last did (`at` in the person's own date format). */
+function learningNote(learning: LearningView | undefined, allowed: boolean): string {
+  const how = "Each week, once you have written enough in your notes, Ensemble learns your pen, size and slant from them, and common words you write. It never replaces a letter you taught.";
+  if (!allowed) return how;
+  if (learning?.after) return `Learning from your notes ${new Date(learning.after).toDateString() === new Date().toDateString() ? "later today" : "tomorrow"}. ${how}`;
+  const last = learning?.last;
+  if (!last) return how;
+  const when = new Date(last.at).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const what = [...last.habits, ...(last.words.length ? [`${last.words.length === 1 ? "the word" : `${last.words.length} words:`} ${last.words.map((word) => `“${word}”`).join(", ")}`] : [])];
+  return what.length ? `Last learned ${when}: ${what.join(", ")}. ${how}` : `Nothing new was learned ${when}. ${how}`;
+}
 
 type Boxes = ReadonlyMap<string, InkElement[]>;
 
@@ -138,7 +150,7 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
   const save = useMutation({
     mutationFn: () => drawingStyleApi.save(profileFromBoxes(view.profile, boxes, glyphs), version),
     onSuccess: (next) => {
-      client.setQueryData(DRAWING_STYLE_QUERY, next);
+      client.setQueryData(DRAWING_STYLE_QUERY, { ...next, learning: next.learning ?? view.learning });
       setVersion(next.version);
       setDirty(false);
       setConflict(null);
@@ -158,6 +170,20 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
       await onReload();
     },
     onError: (error) => toast(`Handwriting not deleted. ${error.message}`, { tone: "error" }),
+  });
+
+  // Learn now: what the person wrote in their notes since the last pass, at once. It saves the profile, so it waits
+  // for unsaved boxes to be saved or discarded.
+  const learn = useMutation({
+    mutationFn: drawingStyleApi.learn,
+    onSuccess: async (next) => {
+      client.setQueryData(DRAWING_STYLE_QUERY, next);
+      if (next.result.status === "learned") {
+        toast("Learned from your notes", { tone: "ok" });
+        await onReload();
+      } else toast("Nothing new to learn from yet. Write in your notes and try again.", { tone: "ok" });
+    },
+    onError: (error) => toast(`Not learned. ${error.message}`, { tone: "error" }),
   });
 
   const askDelete = async () => {
@@ -185,7 +211,18 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
           <Preview base={view.profile} boxes={boxes} glyphs={glyphs} />
           <div className="hw-consent">
             <SettingRow title={CONSENT_TITLE} description={CONSENT_NOTE}>
-              <Toggle label={CONSENT_TITLE} checked={allowed} disabled={!me.data || consent.isPending || save.isPending} onChange={(on) => void switchConsent(on)} />
+              <Toggle label={CONSENT_TITLE} checked={allowed} disabled={!me.data || consent.isPending || save.isPending || learn.isPending} onChange={(on) => void switchConsent(on)} />
+            </SettingRow>
+            <SettingRow title="Learn from my notes" description={learningNote(view.learning, allowed)}>
+              <button
+                type="button"
+                className="btn"
+                disabled={!allowed || dirty || learn.isPending || save.isPending || consent.isPending}
+                title={!allowed ? "Turn on the switch above first" : dirty ? "Save or discard your changes first" : undefined}
+                onClick={() => learn.mutate()}
+              >
+                {learn.isPending ? "Learning…" : "Learn now"}
+              </button>
             </SettingRow>
           </div>
         </SectionCard>

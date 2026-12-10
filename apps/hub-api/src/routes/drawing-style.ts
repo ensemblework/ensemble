@@ -5,9 +5,10 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { requireBrowserOrPhone } from "../bridge/auth.js";
 import { accountIdOf } from "../lib/auth.js";
 import { declareModule } from "../lib/module-gate.js";
+import { learnHandwritingStyle, learningView, resetLearning, type LearningResult } from "../drawings/style-learning.js";
 
 // The drawing style profile (docs/stylus-drawing-build.md D6): one per account, written by Teach my handwriting
-// (and later the weekly learning job, through a function, not this route), read when an agent draws in the person's
+// and by learning from their notes (drawings/style-learning.ts: the weekly pass, or Learn now here), read when an agent draws in the person's
 // hand. The routes are `personal` in sharing/policy.ts, so in a shared space they act on the signed-in account,
 // never the space's owner. Saving needs the account's consent ("Let Ensemble's AI read and learn my handwriting",
 // `users.handwriting_ai_at`); turning it off deletes the profile (drawings/consent.ts). Handwriting good enough to
@@ -39,13 +40,39 @@ function view(row: Row | null) {
   return { profile: row.profile as unknown as StyleProfile, version: row.version, glyphCount: row.glyphCount, updatedAt: row.updatedAt.toISOString() };
 }
 
+/** Accounts with a Learn now pass running in this process. */
+const learningNow = new Set<string>();
+
 export async function drawingStyleRoutes(app: FastifyInstance): Promise<void> {
   declareModule(app, "drawings");
   const db = app.prisma;
   const account = (request: FastifyRequest) => accountIdOf(request);
   const select = { version: true, profile: true, glyphCount: true, updatedAt: true } as const;
 
-  app.get("/api/drawings/style", async (request) => view(await db.drawingStyleProfile.findUnique({ where: { userId: account(request) }, select })));
+  app.get("/api/drawings/style", async (request) => {
+    const userId = account(request);
+    const [row, learning] = await Promise.all([db.drawingStyleProfile.findUnique({ where: { userId }, select }), learningView(db, userId)]);
+    return { ...view(row), learning };
+  });
+
+  // Learn now (Settings › Handwriting): a learning pass at once, from whatever the person wrote since the last.
+  app.post("/api/drawings/style/learn", async (request, reply) => {
+    requireBrowserOrPhone(request);
+    const userId = account(request);
+    if (!(await consented(db, userId))) return reply.code(403).send({ error: CONSENT_NEEDED });
+    if (learningNow.has(userId)) return reply.code(409).send({ error: "Ensemble is already learning your handwriting. Try again in a minute." });
+    learningNow.add(userId);
+    let result: LearningResult;
+    try {
+      result = await learnHandwritingStyle(db, userId, { now: true });
+    } finally {
+      learningNow.delete(userId);
+    }
+    if (result.status === "off") return reply.code(403).send({ error: CONSENT_NEEDED });
+    if (result.status === "stale") return reply.code(409).send({ error: STALE });
+    const [row, state] = await Promise.all([db.drawingStyleProfile.findUnique({ where: { userId }, select }), learningView(db, userId)]);
+    return { ...view(row), learning: state, result };
+  });
 
   app.put("/api/drawings/style", { bodyLimit: STYLE_PROFILE_MAX_BYTES + 16 * 1024 }, async (request, reply) => {
     requireBrowserOrPhone(request);
@@ -79,7 +106,12 @@ export async function drawingStyleRoutes(app: FastifyInstance): Promise<void> {
 
   app.delete("/api/drawings/style", async (request, reply) => {
     requireBrowserOrPhone(request);
-    await db.drawingStyleProfile.deleteMany({ where: { userId: account(request) } });
+    const userId = account(request);
+    await db.$transaction(async (tx) => {
+      await tx.drawingStyleProfile.deleteMany({ where: { userId } });
+      // What learning read stays read, so deleted handwriting is not learned again from old notes.
+      await resetLearning(tx, userId);
+    });
     return reply.code(204).send();
   });
 }

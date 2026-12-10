@@ -218,6 +218,8 @@ if (SESSION_NO_INK) {
   await consent.click();
   await page.waitForFunction(() => document.querySelector('[role="switch"][aria-checked="true"]'));
   await page.locator(".hw-savebar").getByText("not saved").waitFor();
+  // Learn now waits for unsaved boxes: it saves the profile too.
+  assert.equal(await page.getByRole("button", { name: "Learn now" }).isDisabled(), true, "Learn now waits for unsaved boxes");
   await scrollTo(page, '[data-section="words"]', -40);
   await page.waitForTimeout(300);
   await shot(page, "02-unsaved-words-desktop-light");
@@ -242,6 +244,11 @@ if (SESSION_NO_INK) {
   assert.ok(Math.abs(saved.json.profile.pen.slant - 7) < 2.5, `slant ${saved.json.profile.pen.slant}`);
   assert.ok(Math.abs(Math.min(...a.strokes.flatMap((s) => s.points.map(([, y]) => y))) + 1) < 0.15, "the bowl reaches the x-height line");
   await shot(page, "03-saved-desktop-light");
+  // Learn now, with no notes written yet: nothing to learn from, said so; the profile is unchanged.
+  await page.getByRole("button", { name: "Learn now" }).click();
+  await page.getByText("Nothing new to learn from yet").waitFor();
+  assert.equal((await call("GET", "/api/drawings/style")).json.version, 1);
+  await page.getByText("Each week, once you have written enough in your notes").waitFor();
   assert.deepEqual(errors, []);
   await context.close();
   console.log("ok: 29 boxes written with a pen, previewed and saved with pressure and slant");
@@ -342,8 +349,15 @@ if (SESSION_NO_INK) {
       const launcher = document.querySelector("body > .ask-launcher");
       return { onFinger: Boolean(hit?.closest(".hw-mouse")), launcherShown: getComputedStyle(launcher).visibility !== "hidden", aside: document.documentElement.hasAttribute("data-launcher-aside") };
     });
+  // The tray where it sits before it sticks, at the bottom of the screen, under the button's corner.
+  await p.evaluate(() => {
+    const main = document.querySelector("[data-settings-main]");
+    const tray = document.querySelector(".hw-tray").getBoundingClientRect();
+    main.scrollTop += tray.bottom - (window.innerHeight - 24);
+  });
+  await p.waitForTimeout(400);
   const first = await finger();
-  assert.ok(first.onFinger, `the Finger switch is not covered on a phone: ${JSON.stringify(first)}`);
+  assert.ok(first.onFinger && first.aside, `the Finger switch is not covered on a phone: ${JSON.stringify(first)}`);
   await shot(p, "09-phone-light");
   await scrollTo(p, '[data-section="lower"]');
   await p.waitForTimeout(400);
@@ -351,7 +365,7 @@ if (SESSION_NO_INK) {
   assert.ok(stuck.onFinger && stuck.launcherShown && !stuck.aside, `with the tray at the top the button is back: ${JSON.stringify(stuck)}`);
   await shot(p, "09b-phone-scrolled-light");
   await phone.context.close();
-  console.log(`ok: on a phone the assistant button never covers the Finger switch (stepped aside at first: ${first.aside})`);
+  console.log("ok: on a phone the assistant button steps aside from the Finger switch, and is back once the tray sticks");
 }
 
 // ---------------------------------------------------------------- delete
