@@ -24,7 +24,7 @@ import { logAi } from "../lib/ai-activity.js";
 import { hookScriptPath } from "../workspace/engines/registry.js";
 import { CLAUDE_SETTINGS_ENV } from "../workspace/engines/sub-agents.js";
 import type { OwnJudge, OwnToolEvent, OwnVerdict } from "./bridge.js";
-import { judgedTool, RUN_SERVER } from "./agent-mcp.js";
+import { isEnsembleTool, judgedTool, RUN_SERVER } from "./agent-mcp.js";
 
 const words = (value: unknown): string => (typeof value === "string" ? value : Array.isArray(value) ? value.join(" ") : "");
 
@@ -208,6 +208,8 @@ export class OwnToolLog {
     private readonly app: string,
     private readonly listen?: (event: OwnToolEvent) => void,
     private readonly verdicts?: OwnVerdicts,
+    /** Ensemble's server by its name in the turn: its tools are not the agent's own calls. */
+    readonly server: string = RUN_SERVER,
   ) {
     verdicts?.attach((key, verdict) => {
       const call = [...this.open.values()].find((row) => row.key === key && !row.verdict);
@@ -217,7 +219,7 @@ export class OwnToolLog {
   }
 
   start(id: string, name: string, input: unknown, call?: EngineCall): void {
-    if (!id || ensembleTool(name) || this.open.size >= 200) return;
+    if (!id || isEnsembleTool(name, this.server) || this.open.size >= 200) return;
     const shape = ownToolShape(name, input, call);
     const key = shapeKey(shape);
     const verdict = this.verdicts?.take(key);
@@ -255,7 +257,7 @@ export function logAcpTool(log: OwnToolLog, update: Record<string, unknown>): vo
   const id = typeof update.toolCallId === "string" ? update.toolCallId : "";
   if (update.sessionUpdate === "tool_call") {
     const calls = acpCalls(update as Parameters<typeof acpCalls>[0]);
-    if (calls.some((call) => ensembleTool(call.tool))) return;
+    if (calls.some((call) => isEnsembleTool(call.tool, log.server))) return;
     log.start(id, String(update.title ?? update.kind ?? "tool"), update.rawInput ?? {}, calls[0]);
   } else if (update.sessionUpdate === "tool_call_update" && (update.status === "completed" || update.status === "failed")) {
     const parts = Array.isArray(update.content) ? (update.content as Array<{ content?: { text?: unknown } }>) : [];
@@ -264,7 +266,4 @@ export function logAcpTool(log: OwnToolLog, update: Record<string, unknown>): vo
   }
 }
 
-/** Ensemble's MCP tools as each agent names them: mcp__ensemble__hub_x (Claude), ensemble-hub_x (Copilot). */
-function ensembleTool(name: string): boolean {
-  return /^(?:mcp__ensemble__|ensemble[-_./:])/.test(name);
-}
+

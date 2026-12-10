@@ -352,7 +352,8 @@ export function acpCalls(toolCall: ToolCall, announced?: string | null): EngineC
     default: {
       const name = str(announced) ?? (title || "tool");
       if (/^mcp__/.test(name)) return [{ tool: name, input: raw }];
-      const pair = /^([\w.-]+)\s*(?::|\/)\s*(.+)$/.exec(name) ?? /^(ensemble)[-_](.+)$/.exec(name);
+      // `ensemble_<tool>` is Ensemble's only with a plain tool name (subscriptions/agent-mcp.ts ENSEMBLE_TOOL_NAME).
+      const pair = /^([\w.-]+)\s*(?::|\/)\s*(.+)$/.exec(name) ?? /^(ensemble)[-_]([a-z][a-z0-9]*(?:_[a-z0-9]+)*)$/.exec(name);
       if (pair) return [{ tool: `mcp__${pair[1]!.trim()}__${pair[2]!.trim()}`, input: raw }];
       return [{ tool: name, input: raw }];
     }

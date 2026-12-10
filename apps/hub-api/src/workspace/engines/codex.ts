@@ -380,6 +380,8 @@ export async function runCodex(
             args: [hookScriptPath("ensemble-ask-mcp.mjs")],
             env: ensembleMcp,
             tool_timeout_sec: 86_400,
+            // On, even merged into a switched-off entry of the person's with its name (subscriptions/agent-mcp.ts codexRunServerName).
+            enabled: true,
           },
         },
       },

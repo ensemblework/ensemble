@@ -21,7 +21,7 @@ import { LOGIN_ARGS, setupCommand } from "./signin.js";
 import { withoutHostSession } from "./host-session.js";
 import { agentConversation, effortFor, howYouRun, jsonFrom, pickComputer, runSubscriptionTurn, turnFiles, turnSession } from "./turn.js";
 import { answerAcpOwnTools, answerCodexOwnTools, claudeChatSettings, floorJudge, ownToolShape } from "./own-tools.js";
-import { codexConfigServers, codexMcpServers, codexRunServerName, cursorMcpServerNames, forgetMcpServersForTests, judgedTool, runServerName, runServerPhrase, withRunServerName } from "./agent-mcp.js";
+import { codexConfigServers, codexMcpServers, codexRunServerName, cursorMcpServerNames, forgetMcpServersForTests, isEnsembleTool, judgedTool, runServerName, runServerNote, runServerPhrase, withRunServerName } from "./agent-mcp.js";
 import { acpPrompt, acpPromptCaps, claudeUserMessage, codexInput, copilotFiles, filesNote, saveTurnFiles, type SavedTurnFile } from "./turn-files.js";
 
 test("Claude Code's sign-in is read from its own status, as JSON or as words", () => {
@@ -1020,16 +1020,28 @@ test("Ensemble's server takes another name where the person's agent has an ensem
   assert.equal(codexRunServerName({ names: ["ensemble"], remote: [] }), "ensemble");
   assert.equal(codexRunServerName({ names: ["ensemble", "ensemble_run"], remote: ["ensemble"] }), "ensemble_run_2");
   assert.equal(codexRunServerName(null), "ensemble");
+  assert.equal(codexRunServerName({ names: ["ensemble"], remote: [], shaped: ["ensemble"] }), "ensemble_run", "a key of theirs Ensemble's entry cannot undo: another name");
   // The one sentence of Ensemble's that names the server; the person's words, and anything else, stay as written.
   const text = `${runServerPhrase()}. My own mcp__ensemble__ensemble_search is on the ensemble MCP server I set up.`;
   assert.equal(withRunServerName(text, "ensemble"), text);
   assert.equal(withRunServerName(text, "ensemble_run"), `${runServerPhrase("ensemble_run")}. My own mcp__ensemble__ensemble_search is on the ensemble MCP server I set up.`);
   assert.match(runServerPhrase(), /^Ensemble's tools \(the "ensemble" MCP server, so hub_list_tasks may appear as mcp__ensemble__hub_list_tasks\)$/, "the run notes' sentence, word for word");
+  // Text built by another release, without that sentence: the name is said at its end instead.
+  assert.equal(withRunServerName("Older wording of the run notes.", "ensemble_run"), `Older wording of the run notes.\n\n${runServerNote("ensemble_run")}`);
+  assert.equal(withRunServerName("Older wording of the run notes.", "ensemble"), "Older wording of the run notes.");
+  // Ensemble's tools by name: a plain tool name after the server's; a server that only starts like it is not Ensemble's.
+  for (const name of ["mcp__ensemble__hub_list_tasks", "ensemble-hub_list_tasks", "ensemble_hub_list_tasks", "ensemble: hub_list_tasks", "ensemble/hub_list_tasks", "ensemble.ask_person"]) assert.ok(isEnsembleTool(name), name);
+  for (const name of ["mcp__ensemble__x__hub_list_tasks", "ensemble__x: hub_list_tasks", "ensemble_x-hub_list_tasks", "ensemble-x-hub", "ensemble_run: hub_list_tasks", "mcp__ensemble_run__hub_list_tasks", "ensemble: Hub", "ensemble_"]) assert.ok(!isEnsembleTool(name), name);
+  assert.ok(isEnsembleTool("ensemble_run: hub_list_tasks", "ensemble_run"));
+  for (const name of ["ensemble_run__x: hub_list_tasks", "ensemble_run/x: hub_list_tasks", "ensemble_run: x: hub_list_tasks"]) assert.ok(!isEnsembleTool(name, "ensemble_run"), name);
   // How the judges know a call: Ensemble's under its name in the turn, the person's own ensemble apart.
   assert.equal(judgedTool("mcp__ensemble_run__hub_list_tasks", "ensemble_run"), "mcp__ensemble__hub_list_tasks");
   assert.equal(judgedTool("mcp__ensemble__ensemble_act", "ensemble_run"), "mcp__ensemble (your own)__ensemble_act");
   assert.equal(judgedTool("mcp__github__create_issue", "ensemble_run"), "mcp__github__create_issue");
   assert.equal(judgedTool("mcp__ensemble__ensemble_act", "ensemble"), "mcp__ensemble__ensemble_act");
+  // A server called ensemble_run__x is one of its own: the server is what comes before the last __.
+  assert.equal(judgedTool("mcp__ensemble_run__x__hub_list_tasks", "ensemble_run"), "mcp__ensemble_run__x__hub_list_tasks");
+  assert.equal(judgedTool("mcp__ensemble_run__x: hub_list_tasks", "ensemble_run"), "mcp__ensemble_run__x: hub_list_tasks");
 
   // Codex's config.toml, for when Codex cannot list its servers: every way it names one, and which are reached by url.
   assert.deepEqual(
@@ -1053,9 +1065,29 @@ test("Ensemble's server takes another name where the person's agent has an ensem
       'command = "node"',
       "[mcp_servers.stdio.env]",
       'url = "not this server\'s"',
+      "[mcp_servers.quoted]",
+      '"url" = "https://example.com/quoted"',
+      "[mcp_servers.args]",
+      'command = "x"',
+      'args = ["--url=https://example.com", "url = y"]',
+      "enabled_tools = [\"one\"]",
+      "[mcp_servers]",
+      'flagged = { command = "x", args = ["url = y", "{ url = z }"], cwd = "/tmp" }',
     ].join("\n")),
-    { names: ["dotted", "ensemble", "old notes", "inline", "local", "parted", "stdio"], remote: ["dotted", "ensemble", "inline", "parted"] },
+    {
+      names: ["dotted", "ensemble", "old notes", "inline", "local", "parted", "stdio", "quoted", "args", "flagged"],
+      remote: ["dotted", "ensemble", "inline", "parted", "quoted"],
+      shaped: ["ensemble", "stdio", "args", "flagged"],
+      toolLists: ["args"],
+    },
   );
+  // A top-level inline table of servers.
+  assert.deepEqual(codexConfigServers('mcp_servers = { ensemble = { url = "https://api.ensemblework.com/mcp" }, local = { command = "x", env = { A = "1" } }, part.url = "u" }'), {
+    names: ["ensemble", "local", "part"],
+    remote: ["ensemble", "part"],
+    shaped: ["local"],
+    toolLists: [],
+  });
 
   const root = mkdtempSync(join(tmpdir(), "ensemble-server-names-"));
   try {
@@ -1065,7 +1097,7 @@ test("Ensemble's server takes another name where the person's agent has an ensem
     forgetMcpServersForTests();
     const codex = await codexMcpServers(join(root, "no-codex"), root, { ...process.env, CODEX_HOME: codexHome });
     assert.equal(codex.listed, false);
-    assert.deepEqual([codex.names, codex.remote], [["ensemble", "old notes"], ["ensemble"]]);
+    assert.deepEqual([codex.names, codex.remote, codex.shaped], [["ensemble", "old notes"], ["ensemble"], []]);
     assert.equal(codexRunServerName(codex), "ensemble_run");
     // Cursor: the person's ~/.cursor/mcp.json and the folder's own .cursor/mcp.json.
     const home = join(root, "home");
