@@ -260,7 +260,13 @@ try {
   await until(() => page.evaluate(() => getSelection()?.anchorNode?.parentElement?.closest(".ProseMirror > p")?.textContent?.startsWith("Hiring")), "the caret is in the third paragraph");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Backspace");
-  await page.locator(".page-ink-status").getByText("2 marks lost their place").waitFor();
+  try {
+    await page.locator(".page-ink-status").getByText("2 marks lost their place").waitFor({ timeout: 20_000 });
+  } catch (error) {
+    await page.screenshot({ path: join(SHOTS, "failed-lost.png") });
+    const status = await page.locator(".page-ink-status").textContent().catch(() => null);
+    throw new Error(`lost ink: status ${JSON.stringify(status)}, strokes ${await strokes(page)}, blocks ${JSON.stringify(await page.locator(".ProseMirror > *").allTextContents())}`, { cause: error });
+  }
   await page.screenshot({ path: join(SHOTS, "light-desktop-lost.png") });
   await page.locator(".page-ink-status").getByRole("button", { name: "Show" }).click();
   await until(async () => (await page.locator(".page-ink-status").count()) === 0, "Show frees the lost ink");
