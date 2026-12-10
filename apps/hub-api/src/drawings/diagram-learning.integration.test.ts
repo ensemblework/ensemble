@@ -32,7 +32,7 @@ async function person({ consent = true, taught = true } = {}): Promise<HttpUser>
 const source = (head: string, shapes: string[]) =>
   [head, ...shapes.map((shape, i) => `node n${i} "Block ${i}" shape ${shape}`), ...shapes.slice(1).map((_, i) => `edge n${i} > n${i + 1}`)].join("\n");
 
-async function draw(user: HttpUser, title: string, text: string): Promise<string> {
+async function draw(user: Pick<HttpUser, "inject">, title: string, text: string): Promise<string> {
   const made = await user.inject({ method: "POST", url: "/api/diagrams", payload: { title, source: text } });
   assert.equal(made.statusCode, 201, made.body);
   return (made.json() as { diagram: { id: string } }).diagram.id;
