@@ -497,7 +497,45 @@ export type WriteResult = {
   wrote: boolean;
 };
 
-type CurrentRow = { element_id: string; version: number; version_nonce: number; is_deleted: boolean; size: number; type: string | null };
+type CurrentRow = {
+  element_id: string;
+  version: number;
+  version_nonce: number;
+  is_deleted: boolean;
+  size: number;
+  type: string | null;
+  /** Ensemble's own marks on the stored element (a tombstone keeps them): see `AGENT_MARKS`. */
+  agent_by: string | null;
+  agent_change: string | null;
+  agent_text: string | null;
+};
+
+/**
+ * What only Ensemble writes on ink: `by: "agent"`, the agent change's id, and the text it wrote in the person's hand
+ * (`customData.ensemble`). A request carries them only as the stored element has them (a move or recolour of real
+ * agent ink), never on new ink and never changed, so no writer can make a stroke read as Ensemble's own.
+ */
+const AGENT_MARKS = ["by", "change", "text"] as const;
+type AgentMarks = Partial<Record<(typeof AGENT_MARKS)[number], string>>;
+
+function agentMarks(element: StoredElement): AgentMarks {
+  const ensemble = "customData" in element ? (element.customData?.ensemble as Record<string, unknown> | undefined) : undefined;
+  const marks: AgentMarks = {};
+  for (const key of AGENT_MARKS) if (typeof ensemble?.[key] === "string") marks[key] = ensemble[key] as string;
+  return marks;
+}
+
+const storedMarks = (row: CurrentRow | undefined): AgentMarks =>
+  row ? Object.fromEntries(AGENT_MARKS.flatMap((key) => (row[`agent_${key}`] === null ? [] : [[key, row[`agent_${key}`]!]]))) : {};
+
+const sameMarks = (a: AgentMarks, b: AgentMarks) => AGENT_MARKS.every((key) => (a[key] ?? null) === (b[key] ?? null));
+
+/** A tombstone that keeps the marks of the agent ink it erased, so putting that ink back (Undo) keeps it Ensemble's. */
+function withMarks(element: StoredElement, row: CurrentRow | undefined): StoredElement {
+  const marks = storedMarks(row);
+  if (!element.isDeleted || !Object.keys(marks).length || "customData" in element) return element;
+  return { ...element, customData: { ensemble: marks } } as StoredElement;
+}
 
 /** Bytes of an element as UTF-8 JSON, the unit of every size cap. */
 function sizeOf(element: StoredElement): number {
@@ -513,6 +551,8 @@ type WriteInput = {
   elements: StoredElement[];
   refused: Refusal[];
   lastInput?: "pen" | "pointer";
+  /** Ensemble writing its own ink (an Apply, an Undo of it): the only write that may set `AGENT_MARKS`. */
+  agentInk?: boolean;
 };
 
 type Prepared = { candidates: StoredElement[]; refused: Refusal[]; spaceBefore: number };
@@ -561,7 +601,10 @@ async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prep
   const ids = candidates.map((element) => element.id);
   const current = ids.length
     ? await tx.$queryRaw<CurrentRow[]>`
-        SELECT element_id, version, version_nonce, is_deleted, size, data->>'type' AS type FROM drawing_elements
+        SELECT element_id, version, version_nonce, is_deleted, size, data->>'type' AS type,
+          data->'customData'->'ensemble'->>'by' AS agent_by, data->'customData'->'ensemble'->>'change' AS agent_change,
+          data->'customData'->'ensemble'->>'text' AS agent_text
+        FROM drawing_elements
         WHERE page_id = ${input.pageId} AND element_id = ANY(${ids}::text[])`
     : [];
   const byId = new Map(current.map((row) => [row.element_id, row]));
@@ -574,6 +617,10 @@ async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prep
     const stored = row ? { id: row.element_id, version: row.version, versionNonce: row.version_nonce } : null;
     if (stored && stored.version === element.version && stored.versionNonce === element.versionNonce) {
       accepted.push(element.id);
+      continue;
+    }
+    if (!input.agentInk && !element.isDeleted && !sameMarks(agentMarks(element), storedMarks(row))) {
+      refused.push({ id: element.id, code: "custom_data", reason: "Only Ensemble marks ink as its own writing." });
       continue;
     }
     // A delete of a mark the page never had (drawn and erased before it was sent): nothing exists to delete
@@ -619,15 +666,18 @@ async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prep
   let wrote = false;
   if (winners.length) {
     const next = locked.seq + 1;
-    const records = winners.map((element) => ({
-      element_id: element.id,
-      version: element.version,
-      version_nonce: element.versionNonce,
-      z_index: element.index ?? null,
-      is_deleted: element.isDeleted === true,
-      data: element,
-      size: sizeOf(element),
-    }));
+    const records = winners.map((element) => {
+      const data = withMarks(element, byId.get(element.id));
+      return {
+        element_id: element.id,
+        version: element.version,
+        version_nonce: element.versionNonce,
+        z_index: element.index ?? null,
+        is_deleted: element.isDeleted === true,
+        data,
+        size: sizeOf(data),
+      };
+    });
     // An edited element is judged again on the target's next write, so it no longer counts as lost. `created_by`
     // is set when the element is first stored and never changed: whose handwriting it is (drawings/consent.ts).
     const upserted = await tx.$queryRaw<Array<{ element_id: string }>>`
@@ -656,7 +706,7 @@ async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prep
       for (const element of winners) {
         if (!done.has(element.id)) continue;
         const row = byId.get(element.id);
-        bytes += sizeOf(element) - (row?.size ?? 0);
+        bytes += sizeOf(withMarks(element, row)) - (row?.size ?? 0);
         if (!element.isDeleted && (!row || row.is_deleted)) liveDelta += 1;
         if (element.isDeleted && row && !row.is_deleted) liveDelta -= 1;
         if (element.type === "text" || row?.type === "text") textChanged = true;
@@ -757,7 +807,8 @@ export function writeElementsTx(
 
 /** `writeElementsTx` for elements already checked (the store's own rows): one per id, under the page's lock. */
 async function writeChecked(tx: Prisma.TransactionClient, input: WriteInput): Promise<{ result: WriteResult; after: (db: PrismaClient) => Promise<void> }> {
-  const checked: WriteInput = { ...input, elements: dedupeById(input.elements) };
+  // Ensemble's own write (an Apply, or an Undo of one): it may set the marks only it sets.
+  const checked: WriteInput = { ...input, elements: dedupeById(input.elements), agentInk: true };
   const prepared = await prepareWrite(tx, checked, { keep: false });
   const done = await writeLocked(tx, checked, prepared);
   return {

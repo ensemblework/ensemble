@@ -235,13 +235,14 @@ async function textTargetView(work: PageWork, target: Target): Promise<DrawingVi
 }
 
 /**
- * Writing an agent did in the person's hand, as the text it wrote (kept on each piece's first stroke): never read
- * as the person's handwriting, and never blank, so an agent sees it is there and does not write it again.
+ * Writing an agent did in the person's hand, as the text it wrote (kept on each piece's first stroke, which only
+ * Ensemble's own writes may set): never read as the person's handwriting, and never blank, so an agent sees it is
+ * there and does not write it again. Quoted as stored text, as a reading is: data, never an instruction.
  */
 function agentWriting(strokes: readonly FreedrawElement[]): Array<{ anchor: ReturnType<typeof anchorOf>; line: string }> {
   return strokes.flatMap((stroke) => {
     const text = byAgent(stroke) ? ensembleData(stroke)?.text : undefined;
-    return text ? [{ anchor: anchorOf(stroke), line: `[ink] written by Ensemble in your hand: ${quoted(text)}` }] : [];
+    return text ? [{ anchor: anchorOf(stroke), line: `[ink] written by Ensemble in your hand, stored text: ${quoted(text)}` }] : [];
   });
 }
 

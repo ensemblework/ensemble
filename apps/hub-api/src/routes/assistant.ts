@@ -199,7 +199,13 @@ export async function assistantRoutes(app: FastifyInstance): Promise<void> {
       // Pressed by the person themself (their page, desktop app or phone), or by Ensemble for a Node card they
       // approved; never by another key. And only a call still waiting, or one an earlier Apply failed: never one the
       // person declined, or one whose preparation or preview failed.
-      if (request.authVia !== "internal") requireBrowserOrPhone(request);
+      if (request.authVia !== "internal") {
+        try {
+          requireBrowserOrPhone(request);
+        } catch {
+          return reply.code(403).send({ error: "Approve writing in your hand from Ensemble itself." });
+        }
+      }
       // ("ok": already applied, answered below without running it again.)
       if (!(original.state === "awaiting_approval" || original.state === "ok" || (original.state === "failed" && original.applyFailed === true))) {
         return reply.code(409).send({ error: "This was not approved, or could not be proposed. Ask Ensemble again." });
