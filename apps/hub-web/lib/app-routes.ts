@@ -56,7 +56,7 @@ const ONE_SEGMENT = ["/tasks/", "/pages/", "/files/", "/projects/", "/plots/", "
 const ANY_DEPTH = ["/nodes/"];
 
 /** Development-only pages (`app/dev`). They answer 404 in production builds and need no account. */
-const DEV_ONLY = new Set(["/dev/ink"]);
+const DEV_ONLY = new Set(["/dev/ink", "/dev/annotate"]);
 
 export function isDevRoute(pathname: string): boolean {
   return (process.env.NODE_ENV !== "production" || process.env.ENSEMBLE_INK_HARNESS === "1") && DEV_ONLY.has(pathname);

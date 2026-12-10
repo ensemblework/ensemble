@@ -50,6 +50,8 @@
   align-items: center;
   justify-content: center;
   padding: clamp(12px, 3vw, 32px);
+  /* Room for the ink tool row while it shows (annotation, components/files/annotate.tsx). */
+  padding-top: calc(clamp(12px, 3vw, 32px) + var(--ink-row-space, 0px));
 }
 
 .image-stage[data-compact="true"] .image-stage-frame {

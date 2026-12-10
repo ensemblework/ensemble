@@ -6,6 +6,7 @@ import { BarChart3, ChevronLeft, ChevronRight, EyeOff } from "lucide-react";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parsePptx, type PptxDeck, type PptxFill, type PptxParagraph, type PptxShape, type PptxSlide, type PptxText } from "@/lib/files/pptx";
 import { Spinner, cx } from "../../ui";
+import { FileInkDock, FileInkSurface, FilePageInk, useFileInk, useInkRowSpace } from "../annotate";
 import { Presenter } from "./present";
 import { PresentContext, Toolbar, ViewerNote, type ViewerProps } from "./shared";
 
@@ -177,8 +178,8 @@ function Shape({ shape, urls }: { shape: PptxShape; urls: Urls }) {
   }
 }
 
-/** One slide at its own size, scaled into `width` pixels. */
-export const SlideView = memo(function SlideView({ deck, slide, urls, width }: { deck: PptxDeck; slide: PptxSlide; urls: Urls; width: number }) {
+/** One slide at its own size, scaled into `width` pixels. `children` lie over it (the slide's ink). */
+export const SlideView = memo(function SlideView({ deck, slide, urls, width, children }: { deck: PptxDeck; slide: PptxSlide; urls: Urls; width: number; children?: React.ReactNode }) {
   const scale = width / deck.width;
   return (
     <div className="relative overflow-hidden bg-white shadow-sm" style={{ width, height: deck.height * scale }} data-slide={slide.number}>
@@ -187,9 +188,30 @@ export const SlideView = memo(function SlideView({ deck, slide, urls, width }: {
           <Shape key={index} shape={shape} urls={urls} />
         ))}
       </div>
+      {children}
     </div>
   );
 });
+
+/**
+ * The ink frames of the slides in `pages`, all the slide's size. The one shown lies over the slide; the others
+ * wait off-screen and hidden, where no pointer reaches them (the ink layer picks a frame by its place on screen),
+ * so their undo history and their saving go on while another slide shows.
+ */
+function SlideInks({ pages, shown, size }: { pages: readonly number[]; shown: number; size: { width: number; height: number } }) {
+  const units = useMemo(() => ({ width: size.width, height: size.height }), [size.width, size.height]);
+  return pages.map((page) => (
+    <div
+      key={page}
+      className="absolute"
+      style={page === shown ? { inset: 0 } : { left: -100_000, top: 0, width: "100%", height: "100%", visibility: "hidden", pointerEvents: "none" }}
+      aria-hidden={page === shown ? undefined : true}
+      data-slide-ink={page}
+    >
+      <FilePageInk page={page} size={units} />
+    </div>
+  ));
+}
 
 function useDeck(bytes: ArrayBuffer): { deck: PptxDeck | null; error: string | null } {
   const [state, setState] = useState<{ deck: PptxDeck | null; error: string | null }>({ deck: null, error: null });
@@ -258,13 +280,33 @@ export default function PptxViewer({ file, bytes, compact }: ViewerProps) {
   useEffect(() => {
     strip.current?.querySelector<HTMLElement>(`[data-thumb="${index}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [index]);
+  // The ink tool row floats over the stage's top while it shows: the slide is laid out below it.
+  const rowSpace = useInkRowSpace();
   const slideWidth = useMemo(() => {
     if (!deck || !size.width) return 0;
     const pad = compact ? 0 : narrow ? 24 : 32;
     // Narrow, the stage is as tall as the slide, so only the viewer's own height limits a tall slide.
-    const height = narrow ? bodySize.height * 0.7 : size.height;
+    const height = (narrow ? bodySize.height * 0.7 : size.height) - rowSpace;
     return Math.max(80, Math.min(size.width - pad, ((height - pad) * deck.width) / deck.height));
-  }, [deck, size, compact, narrow, bodySize.height]);
+  }, [deck, size, compact, narrow, bodySize.height, rowSpace]);
+
+  // Annotation: one page per slide, in the deck's own units (every slide is the same size).
+  const setInkPages = useFileInk()?.setPages;
+  useEffect(() => {
+    if (!setInkPages || compact) return;
+    if (error) setInkPages(false);
+    else if (deck) setInkPages(() => Promise.resolve(deck.slides.map(() => ({ width: deck.width, height: deck.height }))));
+    return () => setInkPages(null);
+  }, [setInkPages, deck, error, compact]);
+  // Ink frames for the slide shown and every slide drawn on in this visit or with unsent marks (`keep`): one
+  // frame per slide, keyed by it, so moving between slides never remounts one. Undo still reaches a stroke on
+  // a slide left behind, and an unsent stroke there keeps retrying while another slide shows.
+  const kept = useFileInk()?.keep;
+  const inkPages = useMemo(() => {
+    if (!deck || !count) return [];
+    const shown = Math.min(index, count - 1);
+    return [...new Set([shown, ...(kept ?? [])])].filter((page) => page < count).sort((a, b) => a - b);
+  }, [deck, count, index, kept]);
 
   const context = useContext(PresentContext);
   const present = compact ? null : context;
@@ -313,10 +355,24 @@ export default function PptxViewer({ file, bytes, compact }: ViewerProps) {
     <div
       ref={stage}
       {...swipeHandlers}
-      style={{ touchAction: "pan-y pinch-zoom" }}
+      style={{ touchAction: "pan-y pinch-zoom", ...(rowSpace ? { paddingTop: (narrow ? 12 : 16) + rowSpace } : {}) }}
       className={cx("relative flex min-h-0 min-w-0 justify-center overflow-hidden bg-raised", narrow ? "flex-none items-start p-3" : "flex-1 items-center", compact ? null : narrow ? null : "p-4")}
     >
-      {deck && slide && slideWidth ? <SlideView deck={deck} slide={slide} urls={urls} width={slideWidth} /> : <Spinner />}
+      {compact ? null : <FileInkDock />}
+      {deck && slide && slideWidth ? (
+        compact ? (
+          <SlideView deck={deck} slide={slide} urls={urls} width={slideWidth} />
+        ) : (
+          <FileInkSurface>
+            <div className="relative overflow-hidden" style={{ width: slideWidth, height: (deck.height * slideWidth) / deck.width }} data-slide={slide.number}>
+              <SlideView deck={deck} slide={slide} urls={urls} width={slideWidth} />
+              <SlideInks pages={inkPages} shown={Math.min(index, count - 1)} size={deck} />
+            </div>
+          </FileInkSurface>
+        )
+      ) : (
+        <Spinner />
+      )}
     </div>
   );
   const arrows = (

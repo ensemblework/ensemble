@@ -26,6 +26,12 @@ export type InkFrameProps = {
    */
   size?: { width: number; height: number };
   /**
+   * The pen's width is chosen in screen pixels and stored in frame units: a bounded frame whose units are not
+   * CSS pixels (a PDF page in points, a 4,000 px photo, a slide) gets the same on-screen thickness as a page at
+   * pen-down, whatever the file's resolution or the viewer's zoom. Off by default.
+   */
+  screenWidth?: boolean;
+  /**
    * The colours ink is shown in: `app` (default; `auto` is the same) follows the Hub's theme; `light` or `dark`
    * for content that keeps its own whatever the theme (a PDF page, a photo, a slide stays light). The tool row's
    * swatches follow the frame last drawn on, or the scheme every frame shares.
@@ -386,6 +392,13 @@ export function InkFrame(props: InkFrameProps) {
       toFrame(x, y) {
         const own = latest.current.toFrame;
         return own ? own(x, y) : clientToSvg(svgRef.current, x, y);
+      },
+      widthScale(x, y) {
+        if (!latest.current.screenWidth) return 1;
+        const a = this.toFrame(x, y);
+        const b = this.toFrame(x + 100, y);
+        const units = Math.hypot(b.x - a.x, b.y - a.y);
+        return units > 0 && Number.isFinite(units) ? units / 100 : 1;
       },
       // A host callback that throws makes the stroke free ink (anchorFor) or hides it (frameFor: "hidden", so
       // it is not listed as lost), and never stops the pen or a render.

@@ -2,11 +2,12 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource react */
 
-import { Component, Suspense, lazy, useState, type ComponentType, type ReactNode } from "react";
+import { Component, Suspense, lazy, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { fileFormat, type FileFormat, type FileRecord } from "@ensemble/shared-types";
 import { ApiError, inItemView } from "@/lib/api";
 import { viewerFor, type ViewerKind } from "@/lib/files/formats";
 import { Spinner, cx } from "../ui";
+import { useFileInk } from "./file-ink-context";
 import { useFileBytes, useFileRecord } from "./use-file";
 import { DetailsCard } from "./viewers/details-card";
 import { ViewerNote, type ViewerProps } from "./viewers/shared";
@@ -49,6 +50,17 @@ function Loading() {
   );
 }
 
+/** A preview that stopped working takes no ink: the file bar's Annotate goes (annotate.tsx). */
+function NoInk() {
+  const setPages = useFileInk()?.setPages;
+  useEffect(() => {
+    if (!setPages) return;
+    setPages(false);
+    return () => setPages(null);
+  }, [setPages]);
+  return null;
+}
+
 class ViewerBoundary extends Component<{ children: ReactNode; file: FileRecord; compact: boolean }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
@@ -59,6 +71,7 @@ class ViewerBoundary extends Component<{ children: ReactNode; file: FileRecord; 
       return (
         <ViewerNote title="This preview stopped working" file={this.props.file} compact={this.props.compact}>
           Reload the page to try again, or download the file to open it on your computer.
+          {this.props.compact ? null : <NoInk />}
         </ViewerNote>
       );
     }

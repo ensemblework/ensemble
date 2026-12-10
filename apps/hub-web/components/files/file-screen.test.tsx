@@ -10,6 +10,8 @@ import { bindToast } from "@/lib/toast-bus";
 import { FileScreen } from "./file-screen.js";
 
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
+// The ink layer (annotation) is compiled with the classic JSX runtime here, as its own tests are.
+(globalThis as { React?: typeof React }).React = React;
 class Observer {
   observe() {}
   unobserve() {}
@@ -163,3 +165,76 @@ test("while a sheet has unsaved edits, Make a page, Attach and Move to Trash wai
     await view.done();
   }
 });
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const SHELL_DRAWING = { user: { id: "u1", name: "Mira Chen" }, space: null, modules: "drawings" };
+
+test("Annotate is on the bar of a picture, a PDF and a deck when drawing is on in the space, for people who can edit", async () => {
+  for (const [name, kind, mediaType] of [
+    ["Site plan.png", "image", "image/png"],
+    ["Contract.pdf", "pdf", "application/pdf"],
+    ["Review.pptx", "slides", "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+  ] as const) {
+    const view = await mount("a1", { file: record("a1", name, { kind, mediaType }), bytes: PNG }, { shell: SHELL_DRAWING });
+    try {
+      if (kind !== "image") {
+        // These bytes are a PNG: the PDF and the deck do not open, and Annotate goes, as on any failed preview.
+        await waitFor(() => Boolean(document.querySelector("[data-file-screen]")) && /stopped working|could not|couldn't|can read/i.test(text()), `${name}'s failed preview`);
+        await waitFor(() => !find(/^Annotate$/), `Annotate gone from ${name}'s failed preview`);
+        continue;
+      }
+      await waitFor(() => Boolean(find(/^Annotate$/)), `Annotate on ${name}`);
+      const button = document.querySelector("[data-annotate]")!;
+      assert.equal(button.getAttribute("aria-pressed"), "false");
+      await click(button);
+      assert.equal(button.getAttribute("aria-pressed"), "true", "Annotate lets a mouse draw until it is pressed again");
+      await fire(button, new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      assert.equal(button.getAttribute("aria-pressed"), "false", "Esc on the button turns it off");
+      assert.ok(!view.calls.some((call) => call.method !== "GET"), "turning it on writes nothing");
+      assert.ok(!view.calls.some((call) => call.path.startsWith("/api/documents") && call.method !== "GET"), "no file is made or changed");
+    } finally {
+      await view.done();
+    }
+  }
+});
+
+test("Full screen lifts the preview out of the page: the container is fixed, never relative and fixed at once", async () => {
+  for (const shell of [undefined, SHELL_DRAWING]) {
+    const view = await mount("f1", { file: record("f1", "Site plan.png", { kind: "image", mediaType: "image/png" }), bytes: PNG }, { shell });
+    try {
+      await waitFor(() => Boolean(find(/^Full screen$/)), "Full screen");
+      const container = () => document.querySelector<HTMLElement>("[data-file-screen] [data-window-layer], [data-file-screen] .min-h-\\[420px\\]")!;
+      const classes = () => container().className.split(/\s+/);
+      assert.ok(classes().includes("relative") && !classes().includes("fixed"), `in the page: ${container().className}`);
+      await click(find(/^Full screen$/)!);
+      await waitFor(() => document.querySelector("[data-file-full-screen]") !== null, "full screen");
+      const full = document.querySelector<HTMLElement>("[data-file-full-screen]")!.className.split(/\s+/);
+      assert.ok(full.includes("fixed") && full.includes("inset-0"), "fixed over the window");
+      assert.ok(!full.includes("relative"), "relative would win over fixed and keep it in the page");
+    } finally {
+      await view.done();
+    }
+  }
+});
+
+test("Annotate is absent with drawing off, on files it does not apply to, and for view-only access", async () => {
+  const cases: Array<[string, Partial<FileRecord>, unknown]> = [
+    ["Site plan.png", { kind: "image", mediaType: "image/png" }, { user: { id: "u1", name: "Mira Chen" }, space: null }],
+    ["Logo.svg", { kind: "image", mediaType: "image/svg+xml" }, SHELL_DRAWING],
+    ["Hours.csv", {}, SHELL_DRAWING],
+    ["Site plan.png", { kind: "image", mediaType: "image/png" }, { ...SHELL_VIEWER, modules: "drawings" }],
+  ];
+  for (const [name, more, shell] of cases) {
+    const view = await mount("b1", { file: record("b1", name, more), bytes: name.endsWith(".csv") ? CSV : PNG }, { shell });
+    try {
+      await waitFor(() => view.calls.some((call) => call.path === "/api/shell") && Boolean(document.querySelector("[data-file-screen]")), name);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      });
+      assert.equal(find(/^Annotate$/), undefined, name);
+    } finally {
+      await view.done();
+    }
+  }
+});
+
