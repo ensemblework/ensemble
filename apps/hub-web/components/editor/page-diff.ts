@@ -166,6 +166,9 @@ function inklessKey(node: Node): string {
 function pairBlocks(a: Node[], b: Node[]): Array<[number, number]> {
   if (a.length * b.length > 10_000) return [];
   const score = (x: Node, y: Node) => {
+    // The same block by its id beats any likeness of text: typing on both sides stays in it.
+    const id = x.attrs[BLOCK_ID];
+    if (typeof id === "string" && id === y.attrs[BLOCK_ID]) return x.type === y.type ? 1000 : 0;
     if (x.type !== y.type) return 0;
     const left = x.textContent;
     const right = y.textContent;
@@ -272,52 +275,72 @@ function inkOnly(a: Node, b: Node): boolean {
 }
 
 /**
- * A run of attribute steps on top-level blocks, each block and attribute once: applied in one pass (one new
- * list of blocks), where applying them one by one rebuilds the list for each. Null when `steps` is not such a
- * run. Naming a page saved before ids is one such step per block.
+ * A run of attribute steps, applied with one new list of top-level blocks (the steps on top-level blocks) and
+ * the rest one by one: applying them all one by one rebuilds the list for each, and naming a page saved before
+ * ids is one such step per block. Attribute steps move nothing, so they commute on distinct nodes. Null when
+ * one does not apply.
  */
-export function applyTopAttrs(doc: Node, steps: readonly Step[]): Node | null {
+export function applyAttrRun(doc: Node, steps: readonly Step[]): Node | null {
   const at = new Map<number, number>();
   doc.forEach((_child, offset, index) => at.set(offset, index));
-  const changes = new Map<number, Record<string, unknown>>();
+  const top = new Map<number, Record<string, unknown>>();
+  const nested: AttrStep[] = [];
   for (const step of steps) {
     if (!(step instanceof AttrStep)) return null;
     const index = at.get(step.pos);
-    if (index === undefined) return null;
-    const attrs = changes.get(index) ?? {};
-    if (Object.prototype.hasOwnProperty.call(attrs, step.attr)) return null;
-    attrs[step.attr] = step.value;
-    changes.set(index, attrs);
+    if (index === undefined) nested.push(step);
+    else top.set(index, { ...top.get(index), [step.attr]: step.value });
   }
-  const children: Node[] = [];
-  doc.forEach((child) => children.push(child));
-  for (const [index, attrs] of changes) {
-    const child = children[index]!;
-    if (Object.keys(attrs).some((name) => !Object.prototype.hasOwnProperty.call(child.attrs, name))) return null;
-    children[index] = child.type.create({ ...child.attrs, ...attrs }, child.content, child.marks);
+  let next = doc;
+  if (top.size) {
+    const children: Node[] = [];
+    doc.forEach((child) => children.push(child));
+    for (const [index, attrs] of top) {
+      const child = children[index]!;
+      if (Object.keys(attrs).some((name) => !Object.prototype.hasOwnProperty.call(child.attrs, name))) return null;
+      children[index] = child.type.create({ ...child.attrs, ...attrs }, child.content, child.marks);
+    }
+    next = doc.copy(Fragment.fromArray(children));
   }
-  return changes.size ? doc.copy(Fragment.fromArray(children)) : doc;
+  for (const step of nested) {
+    const result = step.apply(next);
+    if (!result.doc) return null;
+    next = result.doc;
+  }
+  return next;
 }
 
-/** How many of `steps`, from the first, form a run `applyTopAttrs` takes on `doc`. */
-export function topAttrRun(doc: Node, steps: readonly Step[]): number {
-  const at = new Set<number>();
-  doc.forEach((_child, offset) => at.add(offset));
-  const seen = new Set<string>();
-  let count = 0;
-  for (const step of steps) {
-    if (!(step instanceof AttrStep) || !at.has(step.pos) || seen.has(`${step.pos}:${step.attr}`)) break;
-    seen.add(`${step.pos}:${step.attr}`);
-    count += 1;
+/** How many steps from `start` are attribute steps, the run `applyAttrRun` takes. */
+export function attrRun(steps: readonly Step[], start = 0): number {
+  let end = start;
+  while (end < steps.length && steps[end] instanceof AttrStep) end += 1;
+  return end - start;
+}
+
+/**
+ * `steps` applied in order, each run of attribute steps in one pass. The document after each step is not
+ * kept; null when a step does not apply.
+ */
+export function applySteps(doc: Node, steps: readonly Step[]): Node | null {
+  let next: Node | null = doc;
+  for (let index = 0; index < steps.length && next; ) {
+    const run = attrRun(steps, index);
+    if (run > 1) {
+      next = applyAttrRun(next, steps.slice(index, index + run));
+      index += run;
+    } else {
+      next = steps[index]!.apply(next).doc;
+      index += 1;
+    }
   }
-  return count;
+  return next;
 }
 
 /** Steps that turn `from` into `to`, each as small as it can be. Empty when they are the same. */
 export function diffSteps(from: Node, to: Node): Step[] {
   if (from.eq(to)) return [];
   // Top-level blocks that differ only in their ink attributes (a page named since, or a writer that drops
-  // them) first, as one pass: on a long page these are most of the steps.
+  // them) first, as one pass (`applyAttrRun`): on a long page these are most of the steps.
   const ink: Step[] = [];
   const left: Node[] = [];
   const right: Node[] = [];
@@ -334,7 +357,7 @@ export function diffSteps(from: Node, to: Node): Step[] {
       if (!same(a.attrs[name], b.attrs[name])) ink.push(new AttrStep(offsets[i]!, name, b.attrs[name]));
     }
   }
-  const start = ink.length ? applyTopAttrs(from, ink) : from;
+  const start = ink.length ? applyAttrRun(from, ink) : from;
   if (!start) return diffRest(from, to);
   if (start.eq(to)) return ink;
   return [...ink, ...diffRest(start, to)];

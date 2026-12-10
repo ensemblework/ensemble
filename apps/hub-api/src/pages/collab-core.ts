@@ -14,7 +14,7 @@ import { AttrStep, Mapping, ReplaceAroundStep, ReplaceStep, Step } from "prosemi
 import { PAGE_IMAGE_MAX_BYTES, PAGE_IMAGE_MAX_LABEL, PageMention, dataUrlBytes, type PageDocument } from "@ensemble/shared-types";
 import { mergeDocs } from "@ensemble/shared-types/page-merge";
 import { blockAttrChanges, type BlockAttrChange } from "@ensemble/shared-types/page-blocks";
-import { applyTopAttrs, diffSteps, rebaseSteps, topAttrRun } from "./page-diff.js";
+import { applyAttrRun, attrRun, diffSteps, rebaseSteps } from "./page-diff.js";
 import { LONE_SURROGATE } from "./content.js";
 
 export type ClientID = string;
@@ -365,8 +365,8 @@ export class Authority {
     if (known.exact && known.version >= this.first) {
       // Naming a page saved before ids leads the change as one attribute step per block: those move over
       // the typing since by their positions alone and apply in one pass; the rest is rebased as before.
-      const run = topAttrRun(known.doc, change);
-      const base = run ? applyTopAttrs(known.doc, change.slice(0, run)) : known.doc;
+      const run = attrRun(change);
+      const base = run ? applyAttrRun(known.doc, change.slice(0, run)) : known.doc;
       const over = this.log.slice(known.version - this.first);
       const mapping = new Mapping(over.map((step) => step.getMap()));
       const named = change.slice(0, run).flatMap((step) => step.map(mapping) ?? []);
@@ -374,19 +374,23 @@ export class Authority {
       steps = base && rest ? [...named, ...rest] : null;
     }
     steps ??= this.merged(known.doc, theirs);
+    // Applied in order, every run of attribute steps in one pass; up to the first step that no longer fits.
     let doc = this.doc;
     const applied: Step[] = [];
-    const lead = topAttrRun(doc, steps);
-    const ahead = lead ? applyTopAttrs(doc, steps.slice(0, lead)) : null;
-    if (ahead) {
-      doc = ahead;
-      applied.push(...steps.slice(0, lead));
-    }
-    for (const step of steps.slice(applied.length)) {
-      const result = step.apply(doc);
+    for (let index = 0; index < steps.length; ) {
+      const run = attrRun(steps, index);
+      const ahead = run > 1 ? applyAttrRun(doc, steps.slice(index, index + run)) : null;
+      if (ahead) {
+        doc = ahead;
+        applied.push(...steps.slice(index, index + run));
+        index += run;
+        continue;
+      }
+      const result = steps[index]!.apply(doc);
       if (!result.doc) break;
       doc = result.doc;
-      applied.push(step);
+      applied.push(steps[index]!);
+      index += 1;
     }
     let fixed: Step[] = [];
     if (applied.length) {

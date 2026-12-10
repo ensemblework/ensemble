@@ -371,13 +371,13 @@ export class CollabHub {
     }
   }
 
-  /** Writes back one document now (before converting or deleting it, say). */
   /** The live document of an open page, as stored (`docJson`), or null when it is not open here. */
   liveDoc(key: DocKey): PageDocument | null {
     const entry = this.entries.get(nameOf(key));
     return entry && !entry.gone ? docJson(entry.authority.doc) : null;
   }
 
+  /** Writes back one document now (before converting or deleting it, say). */
   async flush(key: DocKey): Promise<void> {
     const entry = this.entries.get(nameOf(key)) ?? (await this.loading.get(nameOf(key))?.catch(() => null));
     if (entry) await this.persist(entry);

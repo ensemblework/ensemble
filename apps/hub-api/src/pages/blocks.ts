@@ -23,8 +23,9 @@ export type InkRecordKind = "page" | "project" | "meeting";
 export function withBlocks(content: PageDocument, previous?: unknown, live?: PageDocument | null): { content: PageDocument; moved: boolean } {
   const asDoc = (value: unknown) => (value && typeof value === "object" && Array.isArray((value as PageDocument).content) ? (value as PageDocument) : null);
   const prior = asDoc(previous);
-  // An open page's ids come from its live document (`live-pages.ts`); `moved` is judged against the stored copy.
-  const result = normalizeBlocks(content, { previous: asDoc(live) ?? prior });
+  // An open page's ids come from its live document (`live-pages.ts`) first, then from the stored copy for blocks
+  // the live page changed since (typed or pasted into); `moved` is judged against the stored copy.
+  const result = normalizeBlocks(content, { previous: [asDoc(live), prior] });
   return { content: result.doc, moved: !sameBlockIds(blockIdsOf(prior), result.ids) };
 }
 

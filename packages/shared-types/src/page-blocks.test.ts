@@ -247,3 +247,32 @@ describe("re-review of #518: carry-over by shared words", () => {
     assert.equal(edit("one two three four five", "one two and more besides"), "new1", "fewer than half the stored words kept");
   });
 });
+
+describe("round 4 of #518", () => {
+  it("takes ids from the live page first, then from the stored copy for blocks the live page changed since", () => {
+    const stored = doc(p("Intro line here", { blockId: "a" }), p("Short note", { blockId: "b" }));
+    const live = doc(p("Intro line here", { blockId: "a" }), p("Short note, and a long paste of other words entirely about something else", { blockId: "b" }));
+    // A writer that drops ids rewrites from the stored copy (block b as it was stored).
+    const result = normalizeBlocks(doc(p("Intro line here, edited"), p("Short note")), { previous: [live, stored], newId: counter() });
+    assert.deepEqual(ids(result.doc), ["a", "b"]);
+  });
+
+  it("pairs an empty stored line with text only one to one, and never carries a space onto text", () => {
+    const stored = doc(p("Keep", { blockId: "k" }), p("", { blockId: "e1", space: 0.5 }), p("", { blockId: "e2" }), p("End", { blockId: "z" }));
+    const rewritten = normalizeBlocks(doc(p("Keep"), p("A rewritten paragraph"), p("Another new one"), p("End")), { previous: stored, newId: counter() });
+    assert.deepEqual(ids(rewritten.doc), ["k", "new1", "new2", "z"]);
+    const typed = normalizeBlocks(doc(p("Keep"), p("Typed into the space"), p(""), p("End")), { previous: stored, newId: counter() });
+    // The untouched empty line lines up with its twin, which leaves the typed line one to one with e1.
+    assert.deepEqual((typed.doc.content![1] as PageNode).attrs, { blockId: "e1" }, "its id, never its space");
+    const oneToOne = normalizeBlocks(doc(p("Keep"), p("Typed into the space"), p("End")), { previous: doc(p("Keep", { blockId: "k" }), p("", { blockId: "e1", space: 0.5 }), p("End", { blockId: "z" })), newId: counter() });
+    assert.deepEqual((oneToOne.doc.content![1] as PageNode).attrs, { blockId: "e1" }, "the id, without the space");
+  });
+
+  it("keeps the id through a typo in a one-word line and through edits in writing without spaces", () => {
+    const one = (before: string, after: string) => ids(normalizeBlocks(doc(p("Top"), p(after)), { previous: doc(p("Top", { blockId: "t" }), p(before, { blockId: "it" })), newId: counter() }).doc)[1];
+    assert.equal(one("Budget", "Budgte"), "it");
+    assert.equal(one("会议进行得很顺利", "会议进行得非常顺利。"), "it");
+    assert.equal(one("会议进行得很顺利", "预算周五到期"), "new1");
+    assert.equal(one("Budget", "Agenda"), "new1");
+  });
+});

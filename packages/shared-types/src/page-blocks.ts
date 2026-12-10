@@ -138,6 +138,25 @@ const kin = (a: string, b: string) => a === b || ((a === "paragraph" || a === "h
 
 const textOf = (node: PageNode): string => (node.type === "text" ? (node.text ?? "") : (node.content ?? []).map(textOf).join(" "));
 
+/** Whether two texts share at least 60% of their letter pairs (Dice), spaces and punctuation aside. */
+function letterKin(x: string, y: string): boolean {
+  const pairs = (text: string) => {
+    const letters = Array.from(text.replace(/[^\p{L}\p{N}]+/gu, ""));
+    const counts = new Map<string, number>();
+    for (let index = 0; index + 1 < letters.length; index += 1) {
+      const pair = letters[index]! + letters[index + 1]!;
+      counts.set(pair, (counts.get(pair) ?? 0) + 1);
+    }
+    return { counts, total: Math.max(0, letters.length - 1) };
+  };
+  const a = pairs(x);
+  const b = pairs(y);
+  if (!a.total || !b.total) return false;
+  let shared = 0;
+  for (const [pair, count] of a.counts) shared += Math.min(count, b.counts.get(pair) ?? 0);
+  return (2 * shared) / (a.total + b.total) >= 0.6;
+}
+
 /** A block's words and how often each occurs, in lower case. */
 function wordCounts(node: PageNode): Map<string, number> {
   const counts = new Map<string, number>();
@@ -155,6 +174,8 @@ function pairChanged(a: readonly PageNode[], b: readonly PageNode[]): Array<[num
   const pairs: Array<[number, number]> = [];
   const left = a.map(wordCounts);
   const right = b.map(wordCounts);
+  const leftText = a.map((node) => textOf(node).toLowerCase());
+  const rightText = b.map((node) => textOf(node).toLowerCase());
   const sameBlock = (i: number, j: number) => key(a[i]) === key(b[j]);
   // As page-merge's kinship: blocks of a kind pair when the incoming one keeps at least half the stored one's
   // words, wherever they are (an edit at both ends of a sentence keeps the id), or when the stored one has
@@ -172,8 +193,12 @@ function pairChanged(a: readonly PageNode[], b: readonly PageNode[]): Array<[num
       other += count;
       shared += Math.min(count, stored.get(word) ?? 0);
     }
-    if (!total) return 2;
-    return shared / total >= 0.5 ? 2 + Math.floor((9 * shared) / Math.max(total, other)) : 0;
+    // An empty stored block (a blank line typed into) pairs with text only when nothing else could: one
+    // block on each side.
+    if (!total) return a.length === 1 && b.length === 1 ? 2 : 0;
+    if (shared / total >= 0.5) return 2 + Math.floor((9 * shared) / Math.max(total, other));
+    // A typo in a short line, or writing without spaces (Chinese, Japanese): close by its letters.
+    return letterKin(leftText[i]!, rightText[j]!) ? 2 : 0;
   };
   if (a.length * b.length > 10_000) {
     let i = 0;
@@ -288,7 +313,8 @@ function carry(node: PageNode, from: PageNode, deep: boolean): PageNode {
   for (const name of INK_ATTRS) {
     const value = from.attrs?.[name];
     if (has(attrs, name) || value === null || value === undefined) continue;
-    if (name === SPACE_ATTR && node.type !== "paragraph") continue;
+    // A writing space is never carried onto a block with text: a paragraph typed over a space is a new one.
+    if (name === SPACE_ATTR && (node.type !== "paragraph" || node.content?.length)) continue;
     attrs = { ...attrs, [name]: value };
   }
   let content = node.content;
@@ -463,26 +489,34 @@ export type NormalizedBlocks = {
 };
 
 /**
- * The document every page write stores. With `previous` (the stored document), a write that
- * arrives without the ink attributes gets them back from the stored blocks it pairs with.
+ * The document every page write stores. With `previous` (the stored document, or several in order: the
+ * live page, then the stored copy), a write that arrives without the ink attributes gets them back from the
+ * blocks it pairs with, from the first source each block pairs in.
  * Then ids are made unique in document order (a later copy is renamed at the top level and
  * loses its id below it), each top-level block without an id gets one, and `space` is kept to
  * paragraphs with a valid height. The input is never changed.
  */
 export function normalizeBlocks(
   incoming: PageDocument,
-  options: { previous?: PageDocument | null; newId?: () => string } = {},
+  options: { previous?: PageDocument | null | ReadonlyArray<PageDocument | null | undefined>; newId?: () => string } = {},
 ): NormalizedBlocks {
   const newId = options.newId ?? newBlockId;
   let blocks = (incoming.content ?? []) as PageNode[];
   let changed = false;
 
-  const stored = (options.previous?.content ?? []) as PageNode[];
-  if (stored.length && blocks.length && blocks.some((node) => INK_ATTRS.some((name) => !has(node.attrs, name)))) {
+  // Carried from each source in turn (the live page, then the stored copy): a block takes its ink attributes
+  // from the first source it pairs with.
+  const sources = Array.isArray(options.previous) ? options.previous : [options.previous as PageDocument | null | undefined];
+  const done = new Set<number>();
+  for (const source of sources) {
+    const stored = (source?.content ?? []) as PageNode[];
+    if (!stored.length || !blocks.length || !blocks.some((node, index) => !done.has(index) && INK_ATTRS.some((name) => !has(node.attrs, name)))) continue;
     const pairs = pairBlocks(stored, blocks);
     const next = blocks.map((node, index) => {
       const pair = pairs[index];
-      return pair ? carry(node, stored[pair.from]!, pair.equal) : node;
+      if (!pair || done.has(index)) return node;
+      done.add(index);
+      return carry(node, stored[pair.from]!, pair.equal);
     });
     if (next.some((node, index) => node !== blocks[index])) {
       blocks = next;

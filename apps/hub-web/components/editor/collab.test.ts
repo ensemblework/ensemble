@@ -14,7 +14,11 @@ import { blockIdsOf, normalizeBlocks } from "@ensemble/shared-types/page-blocks"
 import { Authority, CollabError, LIMITS } from "../../../hub-api/src/pages/collab-core";
 import { pageDoc, pageSchema } from "../../../hub-api/src/pages/schema";
 import { editorExtensions } from "./extensions";
-import { CollabSession, CollabSync, collabTab, type CollabBatch, type CollabStatus, type CollabTab, type CollabTransport, type Draft, type DraftStore } from "./collab";
+import { EditorState, TextSelection } from "@tiptap/pm/state";
+import { AttrStep, ReplaceStep, type Step } from "@tiptap/pm/transform";
+import { Fragment, Slice } from "@tiptap/pm/model";
+import { collab, getVersion, receiveTransaction, sendableSteps } from "@tiptap/pm/collab";
+import { CollabSession, CollabSync, collabTab, receiveSteps, type CollabBatch, type CollabStatus, type CollabTab, type CollabTransport, type Draft, type DraftStore } from "./collab";
 
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
 
@@ -498,6 +502,84 @@ test("two identical empty lines stay apart when a writer that keeps ids deletes 
   } finally {
     a.close();
     b.close();
+  }
+});
+
+test("a writer that keeps ids deletes an empty line and types into its twin while a tab types there offline: both keep their words", async () => {
+  const server = new Server(TWINS, random(9));
+  const a = await open(server, "a");
+  const b = await open(server, "b");
+  try {
+    server.offline.add("b");
+    typeIn(b, "e2", "offlineword");
+    await sleep(10);
+    server.external((stored) => ({
+      ...stored,
+      content: stored.content.filter((node) => node.attrs?.blockId !== "e1").map((node) => (node.attrs?.blockId === "e2" ? { ...node, content: [{ type: "text", text: "savedword" }] } : node)),
+    }));
+    server.offline.delete("b");
+    await settle(server, [a, b]);
+    assertConverged(server, [a, b]);
+    const text = textIn(server.stored, "e2");
+    assert.ok(text.includes("offlineword") && text.includes("savedword"), `both words in e2: ${text}`);
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
+test("an editor takes in a naming batch by runs: the same document, in a fraction of the time", () => {
+  const size = 3000;
+  const doc = pageDoc({ type: "doc", content: Array.from({ length: size }, (_, index) => ({ type: "paragraph", content: [{ type: "text", text: `Line ${index}` }] })) });
+  const steps: Step[] = [];
+  doc.forEach((_node, offset, index) => steps.push(new AttrStep(offset, "blockId", `b${index}`)));
+  const state = EditorState.create({ schema: pageSchema, doc, plugins: [collab({ version: 0, clientID: "me" })] });
+  const ids = steps.map(() => "server");
+  let started = performance.now();
+  const plain = state.apply(receiveTransaction(state, steps, ids));
+  const plainMs = performance.now() - started;
+  started = performance.now();
+  const fast = state.apply(receiveSteps(state, steps, ids, "me"));
+  const fastMs = performance.now() - started;
+  assert.ok(fast.doc.eq(plain.doc), "the same document");
+  assert.equal(getVersion(fast), getVersion(plain));
+  assert.equal(sendableSteps(fast), null);
+  assert.ok(fastMs * 3 < plainMs, `by runs ${Math.round(fastMs)} ms, step by step ${Math.round(plainMs)} ms`);
+});
+
+test("by runs or step by step, a batch leaves the cursor where it was when others type at it", () => {
+  const doc = pageDoc({ type: "doc", content: Array.from({ length: 100 }, (_, index) => ({ type: "paragraph", content: [{ type: "text", text: `Line ${index}` }] })) });
+  const steps: Step[] = [];
+  doc.forEach((_node, offset, index) => steps.push(new AttrStep(offset, "blockId", `b${index}`)));
+  const cursor = doc.resolve(doc.child(0).nodeSize + doc.child(1).nodeSize + 3).pos;
+  steps.push(new ReplaceStep(cursor, cursor, new Slice(Fragment.from(pageSchema.text("typed ")), 0, 0)));
+  steps.push(...Array.from({ length: 3 }, (_, index) => new AttrStep(0, "blockId", `again${index}`)));
+  const start = EditorState.create({ schema: pageSchema, doc, plugins: [collab({ version: 0, clientID: "me" })] });
+  const state = start.apply(start.tr.setSelection(TextSelection.create(doc, cursor)));
+  const ids = steps.map(() => "server");
+  const plain = state.apply(receiveTransaction(state, steps, ids, { mapSelectionBackward: true }));
+  const fast = state.apply(receiveSteps(state, steps, ids, "me"));
+  assert.ok(fast.doc.eq(plain.doc), "the same document");
+  assert.ok(fast.selection.eq(plain.selection), `cursor at ${fast.selection.head}, step by step at ${plain.selection.head}`);
+  assert.equal(fast.selection.head, cursor, "the typing lands after the cursor");
+  assert.equal(getVersion(fast), steps.length);
+});
+
+test("tabs take in the server naming a long page saved before ids in one pass per run, not one block list per step", async () => {
+  const size = 1500;
+  const page: PageDocument = { type: "doc", content: Array.from({ length: size }, (_, index) => ({ type: "paragraph", content: [{ type: "text", text: `Line ${index} ` }] })) };
+  const server = new Server(page, random(10));
+  const a = await open(server, "a");
+  try {
+    const started = performance.now();
+    server.external((stored) => normalizeBlocks(stored, { previous: stored }).doc);
+    await settle(server, [a]);
+    const took = performance.now() - started;
+    assertConverged(server, [a]);
+    assertNamed(server);
+    assert.ok(took < 1500, `the tab took ${size} names in ${Math.round(took)} ms`);
+  } finally {
+    a.close();
   }
 });
 

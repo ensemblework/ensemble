@@ -174,3 +174,19 @@ test("a whole-page write to a page open live takes its ids from the live page, n
   const written = ids((await h.prisma.taskPage.findUniqueOrThrow({ where: { id } })).content);
   assert.deepEqual(written.slice(0, 3), liveIds, "the live session's names are kept");
 });
+
+test("a block the live page changed since its last write-back keeps its id through a rewrite from the stored copy", async () => {
+  const u = await h.asUser();
+  const id = await newPage(u);
+  const named = ids(await save(u, id, doc(p("Plan for the week"), p("Short note"))));
+  const joined = (await u.inject({ method: "GET", url: `/api/pages/${id}/collab` })).json() as { epoch: string; version: number; clientID: string; token?: string; doc: PageDocument };
+  // A long paste into the second block, not written back yet: the live block no longer looks like the stored one.
+  const at = 2 + "Plan for the week".length + 1 + "Short note".length;
+  const paste = " and then a long paste of many other words about something else entirely, far longer than the note";
+  const typed = await u.inject({ method: "POST", url: `/api/pages/${id}/collab`, payload: { epoch: joined.epoch, version: joined.version, clientID: joined.clientID, token: joined.token, steps: [{ stepType: "replace", from: at, to: at, slice: { content: [{ type: "text", text: paste }] } }] } });
+  assert.equal(typed.statusCode, 200, typed.body);
+  // The assistant rewrites the page from its stored copy (Markdown: no ids), changing the first line.
+  await run(u, "hub_update_page", { pageId: id, matchTitle: "Notebook", mode: "replace", markdown: "Plan for the week, revised\n\nShort note" });
+  const written = ids((await h.prisma.taskPage.findUniqueOrThrow({ where: { id } })).content);
+  assert.deepEqual(written, named, "both blocks keep their ids: the first from the live page, the second from the stored copy");
+});

@@ -626,3 +626,28 @@ test("stored pages leave out empty ink attributes", () => {
   const doc = pageDoc({ type: "doc", content: [{ type: "paragraph", attrs: { blockId: "a" }, content: [{ type: "text", text: "x" }] }, { type: "bulletList", attrs: { blockId: "l" }, content: [{ type: "listItem", content: [{ type: "paragraph" }] }] }] });
   assert.deepEqual(JSON.parse(JSON.stringify(docJson(doc))), { type: "doc", content: [{ type: "paragraph", attrs: { blockId: "a" }, content: [{ type: "text", text: "x" }] }, { type: "bulletList", attrs: { blockId: "l" }, content: [{ type: "listItem", content: [{ type: "paragraph" }] }] }] });
 });
+
+test("runs of attribute steps anywhere in a change apply in one pass and give the document the steps give one by one", async () => {
+  const { applySteps } = await import("./page-diff.js");
+  const { AttrStep } = await import("prosemirror-transform");
+  const doc = pageDoc({ type: "doc", content: [
+    { type: "paragraph", content: [{ type: "text", text: "One" }] },
+    { type: "blockquote", content: [{ type: "paragraph", attrs: { blockId: "inner" }, content: [{ type: "text", text: "Two" }] }] },
+    { type: "paragraph", content: [{ type: "text", text: "Three" }] },
+  ] });
+  const second = doc.child(0).nodeSize;
+  const third = second + doc.child(1).nodeSize;
+  const typed = new Transform(doc).insert(third + 1, pageSchema.text("x")).steps[0]!;
+  const steps: Step[] = [
+    new AttrStep(0, "blockId", "a"),
+    new AttrStep(second + 1, "blockId", null),
+    new AttrStep(second, "blockId", "q"),
+    typed,
+    new AttrStep(third, "blockId", "c"),
+    new AttrStep(third, "space", 0.5),
+  ];
+  let stepwise = doc;
+  for (const step of steps) stepwise = step.apply(stepwise).doc!;
+  const runs = applySteps(doc, steps);
+  assert.ok(runs?.eq(stepwise));
+});
