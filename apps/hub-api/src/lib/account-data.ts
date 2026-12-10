@@ -36,6 +36,7 @@ export async function exportAccountData(prisma: PrismaClient, userId: string) {
         organization: true,
         heardFrom: true,
         profileCompletedAt: true,
+        handwritingAiAt: true,
       },
     });
     const tables: Record<string, Prisma.JsonValue[]> = {};
@@ -105,6 +106,8 @@ export async function deleteAccountData(prisma: PrismaClient, userId: string): P
         scope,
       );
     }
+    // What was read of their handwriting in other people's spaces goes with them (docs/stylus-drawing-build.md, D6).
+    await tx.drawingTranscription.deleteMany({ where: { authorId: userId } });
     // Room requests name two accounts and belong to neither's userId-scoped tables.
     await tx.nodeRoomInvite.deleteMany({ where: { OR: [{ inviterId: { in: scopes } }, { inviteeId: { in: scopes } }] } });
     await tx.nodePeerRequest.deleteMany({ where: { OR: [{ fromAccountId: { in: scopes } }, { toAccountId: { in: scopes } }] } });

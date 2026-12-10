@@ -130,6 +130,16 @@ test("every assistant tool stays inside the open space", async () => {
     watcher: watcher.id,
     routine: routine.routine.id,
   };
+  // Ink on the other space's page, so the drawing reads have something there to leak.
+  const { documentForTarget, findTarget, writeElements } = await import("../drawings/store.js");
+  const { newFreedraw } = await import("@ensemble/drawing");
+  const inkTarget = (await findTarget(db, other, "page", ids.page, MODULES))!;
+  const inkDocument = await documentForTarget(db, { space: other, account: mira.id, target: inkTarget });
+  await writeElements(db, { space: other, account: mira.id, pageId: inkDocument.pages[0]!.id, documentId: inkDocument.document.id, targetKind: "page", elements: [newFreedraw({ id: `${MARK}-ink`, x: 4, y: 4, points: [[0, 0], [20, 4], [40, 0]] })], refused: [] });
+  // A reading of handwriting there, and a whiteboard: search and the drawing reads must find neither from here.
+  await db.drawingTranscription.create({ data: { userId: other, documentId: inkDocument.document.id, pageId: inkDocument.pages[0]!.id, groupKey: `${MARK}-group`, authorId: mira.id, elementIds: [`${MARK}-ink`], strokes: 1, text: `Secret ${MARK} plan` } });
+  const { createWhiteboard } = await import("../drawings/store.js");
+  const whiteboard = (await createWhiteboard(db, { space: other, account: mira.id, title: `${MARK} board` })).document.id;
   // The other space's records: their ids and the words stored in them (a tool echoing the search word is not a leak).
   const stored = `${MARK} (task|project|Bee|detail|deliverable|reminder|routine|digest|page|sync|data|mail|space|contract|decided|wants|flow|step|chart|server|board|lane|watch)|${MARK}-vercel|${MARK}\\.txt|Secret ${MARK}|${MARK},10`;
   const secret = new RegExp([stored, ...Object.values(ids)].join("|"), "i");
@@ -165,6 +175,7 @@ test("every assistant tool stays inside the open space", async () => {
       hub_delete_entity: [{ kind: "project", id: ids.project }, { kind: "document", id: ids.file }],
       hub_restore_entity: [{ kind: "task", id: ids.task }],
       hub_diagram_context: [{ taskId: ids.task }, { projectId: ids.project }, { deliverableId: ids.deliverable }],
+      hub_get_drawing: [{ kind: "page", id: ids.page }, { kind: "task", id: ids.task }, { kind: "project", id: ids.project }, { kind: "diagram", id: ids.diagram }, { kind: "file", id: ids.file }, { kind: "whiteboard", id: whiteboard }],
       hub_update_diagram: [{ diagramId: ids.diagram, find: "Done", replace: "Changed" }],
       hub_edit_diagram: [{ diagramId: ids.diagram, ops: [{ op: "rename_node", id: "b", label: "Changed" }] }],
       hub_create_plot: [{ title: "Copy", datasetId: ids.dataset }],
@@ -209,7 +220,7 @@ test("every assistant tool stays inside the open space", async () => {
   }
 
   // The control: the same reads do find the other space's records when run inside it.
-  for (const name of ["hub_list_tasks", "hub_list_projects", "hub_list_people", "hub_list_pages", "hub_read_page", "hub_list_files", "hub_view_file", "hub_search_context", "hub_list_meeting_notes", "hub_read_meeting_note", "hub_list_datasets", "hub_get_diagram", "hub_get_plot", "hub_diagram_context", "hub_list_connections", "hub_list_boards", "hub_read_board", "hub_list_watchers", "hub_list_routines"]) {
+  for (const name of ["hub_list_tasks", "hub_list_projects", "hub_list_people", "hub_list_pages", "hub_read_page", "hub_list_files", "hub_view_file", "hub_search_context", "hub_list_meeting_notes", "hub_read_meeting_note", "hub_list_datasets", "hub_get_diagram", "hub_get_plot", "hub_diagram_context", "hub_list_drawings", "hub_get_drawing", "hub_list_connections", "hub_list_boards", "hub_read_board", "hub_list_watchers", "hub_list_routines"]) {
     assert.ok(seenThere.includes(name), `${name} finds the records inside their own space (saw: ${seenThere.join(", ")})`);
   }
   const kept = await db.assistantRoutine.findUniqueOrThrow({ where: { id: ids.routine } });

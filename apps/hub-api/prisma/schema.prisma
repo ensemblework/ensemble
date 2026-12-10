@@ -1968,6 +1968,8 @@ model User {
   moduleSet             String                @default("code,diagrams,metrics,runs,skills,workspace") @map("module_set")
   /// Tester accounts may open the marketplace and switch desks. Everyone else keeps the signup role.
   tester                Boolean               @default(false)
+  /// When the account let Ensemble's AI read and learn its handwriting (docs/stylus-drawing-build.md, D6); null is off.
+  handwritingAiAt       DateTime?             @map("handwriting_ai_at")
   activeTemplateId      String?               @map("active_template_id")
   appliedVersion        Int                   @default(0) @map("applied_version")
   chromeLabels          Json                  @default("{}") @map("chrome_labels")
@@ -2022,6 +2024,7 @@ model User {
   drawingPages          DrawingPage[]
   drawingElements       DrawingElement[]
   drawingBlobs          DrawingBlob[]
+  drawingTranscriptions DrawingTranscription[]
   plotDatasets          PlotDataset[]
   plots                 Plot[]
   widgetLayouts         WidgetLayout[]
@@ -2175,6 +2178,7 @@ model DrawingDocument {
   user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   pages        DrawingPage[]
   blobs        DrawingBlob[]
+  transcriptions DrawingTranscription[]
 
   @@unique([userId, targetKind, targetId])
   @@index([userId, targetKind, updatedAt])
@@ -2213,6 +2217,7 @@ model DrawingPage {
   user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   document         DrawingDocument  @relation(fields: [documentId], references: [id], onDelete: Cascade)
   elements         DrawingElement[]
+  transcriptions   DrawingTranscription[]
 
   @@unique([documentId, sourcePageIndex])
   @@index([documentId, position])
@@ -2235,6 +2240,8 @@ model DrawingElement {
   size         Int         @default(0)
   /// The page seq of the batch that last wrote this row.
   seq          Int
+  /// The account that first stored the element: whose handwriting it is. Never changed by later edits or copies.
+  createdBy    String?     @map("created_by")
   updatedBy    String?     @map("updated_by")
   updatedAt    DateTime    @default(now()) @map("updated_at")
   /// When the block or node this element is anchored to was last seen gone. Lost ink is deleted 30 days later.
@@ -2273,6 +2280,36 @@ model DrawingBlob {
   @@unique([documentId, fileId])
   @@index([userId, createdAt])
   @@map("drawing_blobs")
+}
+
+/// Handwriting read by the AI, one row per stroke group of a page (docs/stylus-drawing-build.md, D6). Only for
+/// writers who let Ensemble's AI read their handwriting; `group_key` names the strokes and their versions, so
+/// any change to them is a new key and the old row is dropped. Derived data: it goes with its page.
+model DrawingTranscription {
+  id         String          @id @default(uuid())
+  userId     String          @map("user_id")
+  documentId String          @map("document_id")
+  pageId     String          @map("page_id")
+  /// SHA-256 of the group's element ids and versions.
+  groupKey   String          @map("group_key")
+  /// The account whose strokes these are: turning the setting off deletes its rows.
+  authorId   String          @map("author_id")
+  /// The group's strokes: a write to any of them drops the reading (`writeElements`).
+  elementIds String[]        @default([]) @map("element_ids")
+  strokes    Int
+  /// What the model read, or "" for strokes it found no words in.
+  text       String          @default("")
+  /// Always true today: a model's reading of handwriting is a guess, shown as one.
+  uncertain  Boolean         @default(true)
+  createdAt  DateTime        @default(now()) @map("created_at")
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  document   DrawingDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  page       DrawingPage     @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@unique([pageId, groupKey])
+  @@index([userId, authorId])
+  @@index([documentId])
+  @@map("drawing_transcriptions")
 }
 
 /// A table the person imported. Bytes live on disk; this row never stores a path the client can see.

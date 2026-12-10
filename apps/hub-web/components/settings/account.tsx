@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SignOutButton } from "../account/sign-out";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PASSWORD_RULE, passwordProblem } from "@ensemble/shared-types";
+import { hasModule } from "@ensemble/shared-types/modules";
 import { DESK_IDS, DESKS, MARKET_ID } from "@/components/desk/desks";
 import { PasswordField } from "@/components/password-field";
 import { ProfileForm } from "@/components/profile-form";
@@ -13,7 +14,7 @@ import { clearBrowserTabSession } from "@/lib/tab-session";
 import { showAppAccountScreen } from "@/lib/native-app";
 import { Modal } from "./modal";
 import { BrandLogo } from "../connectors/brand-logo";
-import { SectionCard, SettingRow } from "../ui";
+import { SectionCard, SettingRow, Toggle } from "../ui";
 import { markUnsaved } from "./unsaved";
 
 export function AccountSection() {
@@ -93,6 +94,15 @@ export function AccountSection() {
       setPassword("");
       setRepeat("");
       await client.invalidateQueries({ queryKey: ["me"] });
+    },
+    onError: (error) => toast((error as Error).message, { tone: "error" }),
+  });
+  // "Let Ensemble's AI read and learn my handwriting" (docs/stylus-drawing-build.md, D6): the account's own, off by default.
+  const handwriting = useMutation({
+    mutationFn: (on: boolean) => api.updateMe({ handwritingAi: on }),
+    onSuccess: (result, on) => {
+      client.setQueryData<Awaited<ReturnType<typeof api.me>>>(["me"], (old) => (old ? { ...old, user: { ...old.user, ...result.user } } : old));
+      toast(on ? "Ensemble's AI can now read your handwriting." : "Turned off. What was read of your handwriting is deleted.", { tone: "ok" });
     },
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
@@ -275,6 +285,21 @@ export function AccountSection() {
           </Modal>
         </div>
       )}
+      {hasModule(me.data.modules, "drawings") || me.data.user.handwritingAi ? (
+        <div className="mt-3 divide-y divide-[var(--line)]">
+          <SettingRow
+            title="Let Ensemble's AI read and learn my handwriting"
+            description="Agents always read your typed text and the marks you make on it. With this on, they also read your handwriting when you or your node asks about a page, with your Automations model, and show it as uncertain. Turning it off deletes what was read; answers already given in chats keep what they quoted."
+          >
+            <Toggle
+              label="Let Ensemble's AI read and learn my handwriting"
+              checked={me.data.user.handwritingAi === true}
+              disabled={handwriting.isPending}
+              onChange={(on) => handwriting.mutate(on)}
+            />
+          </SettingRow>
+        </div>
+      ) : null}
       {!local ? (
         <div className="mt-3 divide-y divide-[var(--line)]">
           <SettingRow title="Password" description={needsCurrent ? "Other devices are signed out when it changes." : "You sign in with a linked login. Add a password to sign in without it."}>

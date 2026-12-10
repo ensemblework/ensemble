@@ -14,6 +14,7 @@ import { flashSetting, scrollSettingIntoView, type SettingsCondition } from "./n
 import { searchSettings, type SettingsHit } from "./settings-search";
 import { SettingsTabs } from "./settings-tabs";
 import type { SettingsTab } from "./url-state";
+import { hasModule } from "@ensemble/shared-types/modules";
 
 type NavProps = {
   value: SettingsTab;
@@ -70,6 +71,7 @@ export function SettingsSearch({ hidden, guest, focus, onJump, onDismiss }: { hi
   // What the page would not draw now, read only once the person searches.
   const asking = Boolean(query.trim());
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings, enabled: asking });
+  const me = useQuery({ queryKey: ["me"], queryFn: api.me, enabled: asking });
   const watchers = useQuery({ queryKey: ["watchers"], queryFn: api.watchers, enabled: asking });
   const imports = useQuery({ queryKey: ["imports"], queryFn: importsApi.jobs, retry: false, enabled: asking && !guest });
   const [desktop, setDesktop] = useState(false);
@@ -85,8 +87,9 @@ export function SettingsSearch({ hidden, guest, focus, onJump, onDismiss }: { hi
     if (!watchers.data?.watchers.some((row) => row.status === "active")) out.add("watchers");
     if (!imports.data?.jobs.length) out.add("imports");
     if (!settings.data?.settings.automations.meetings.enabled) out.add("meetings");
+    if (!hasModule(me.data?.modules, "drawings")) out.add("drawings");
     return out;
-  }, [desktop, zoom, watchers.data, imports.data, settings.data]);
+  }, [desktop, zoom, watchers.data, imports.data, settings.data, me.data]);
   const hits = useMemo(() => searchSettings(query, { guest, hidden, missing }), [query, guest, hidden, missing]);
   useEffect(() => setActive(0), [query]);
   useEffect(() => {

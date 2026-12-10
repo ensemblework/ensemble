@@ -391,8 +391,8 @@ export async function copyInk(
     });
     const copied = await db.$queryRaw<Array<{ count: number; bytes: number }>>`
       WITH rows AS (
-        INSERT INTO drawing_elements (page_id, element_id, user_id, version, version_nonce, z_index, is_deleted, data, size, seq, updated_by, updated_at)
-        SELECT ${next.id}, element_id, user_id, version, version_nonce, z_index, false, data, size, 1, ${input.account}, (NOW() AT TIME ZONE 'UTC')
+        INSERT INTO drawing_elements (page_id, element_id, user_id, version, version_nonce, z_index, is_deleted, data, size, seq, created_by, updated_by, updated_at)
+        SELECT ${next.id}, element_id, user_id, version, version_nonce, z_index, false, data, size, 1, COALESCE(created_by, updated_by), ${input.account}, (NOW() AT TIME ZONE 'UTC')
         FROM drawing_elements WHERE page_id = ${page.id} AND NOT is_deleted AND anchor_lost_at IS NULL
         RETURNING size
       )
@@ -590,16 +590,17 @@ export async function writeElements(
           data: element,
           size: sizeOf(element),
         }));
-        // An edited element is judged again on the target's next write, so it no longer counts as lost.
+        // An edited element is judged again on the target's next write, so it no longer counts as lost. `created_by`
+        // is set when the element is first stored and never changed: whose handwriting it is (drawings/consent.ts).
         const upserted = await tx.$queryRaw<Array<{ element_id: string }>>`
-          INSERT INTO drawing_elements (page_id, element_id, user_id, version, version_nonce, z_index, is_deleted, data, size, seq, updated_by, updated_at)
-          SELECT ${input.pageId}, x.element_id, ${input.space}, x.version, x.version_nonce, x.z_index, x.is_deleted, x.data, x.size, ${next}, ${input.account}, (NOW() AT TIME ZONE 'UTC')
+          INSERT INTO drawing_elements (page_id, element_id, user_id, version, version_nonce, z_index, is_deleted, data, size, seq, created_by, updated_by, updated_at)
+          SELECT ${input.pageId}, x.element_id, ${input.space}, x.version, x.version_nonce, x.z_index, x.is_deleted, x.data, x.size, ${next}, ${input.account}, ${input.account}, (NOW() AT TIME ZONE 'UTC')
           FROM jsonb_to_recordset(${JSON.stringify(records)}::jsonb)
             AS x(element_id text, version int, version_nonce int, z_index text, is_deleted boolean, data jsonb, size int)
           ON CONFLICT (page_id, element_id) DO UPDATE SET
             version = EXCLUDED.version, version_nonce = EXCLUDED.version_nonce, z_index = EXCLUDED.z_index,
             is_deleted = EXCLUDED.is_deleted, data = EXCLUDED.data, size = EXCLUDED.size, seq = EXCLUDED.seq,
-            updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at, anchor_lost_at = NULL
+            created_by = COALESCE(drawing_elements.created_by, drawing_elements.updated_by), updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at, anchor_lost_at = NULL
           WHERE EXCLUDED.version > drawing_elements.version
              OR (EXCLUDED.version = drawing_elements.version AND EXCLUDED.version_nonce < drawing_elements.version_nonce)
           RETURNING element_id`;
@@ -677,6 +678,8 @@ export async function writeElements(
     // After the commit and outside the page lock: a purge deletes the document before its pages, so the write
     // must not take the document's row while it holds a page's.
     await db.drawingDocument.updateMany({ where: { id: input.documentId }, data: { updatedBy: input.account, updatedAt: new Date() } });
+    // Handwriting read from strokes this write changed or erased is read again when next asked (drawings/transcribe.ts).
+    if (result.result.accepted.length) await db.drawingTranscription.deleteMany({ where: { pageId: input.pageId, elementIds: { hasSome: result.result.accepted } } });
   }
   return result.result;
 }
@@ -736,14 +739,18 @@ export async function sweepLostInk(db: PrismaClient, userId: string, before: Dat
         const stone = toTombstone({ id: row.element_id, type: row.type as StoredElement["type"], version: row.version + 1, versionNonce: row.version_nonce, index: row.z_index });
         return { element_id: row.element_id, version: stone.version, data: stone, size: sizeOf(stone) };
       });
+      // The writer stays known (a legacy row has only `updated_by`): a stroke restored after the sweep is still
+      // its writer's, never the restorer's, for reading it (drawings/consent.ts).
       await tx.$executeRaw`
         UPDATE drawing_elements e
         SET is_deleted = true, version = x.version, data = x.data, size = x.size, seq = ${next},
-            anchor_lost_at = NULL, updated_by = NULL, updated_at = (NOW() AT TIME ZONE 'UTC')
+            anchor_lost_at = NULL, created_by = COALESCE(e.created_by, e.updated_by), updated_by = NULL, updated_at = (NOW() AT TIME ZONE 'UTC')
         FROM jsonb_to_recordset(${JSON.stringify(stones)}::jsonb) AS x(element_id text, version int, data jsonb, size int)
         WHERE e.page_id = ${pageId} AND e.element_id = x.element_id`;
       const bytes = stones.reduce((sum, row) => sum + row.size, 0) - lost.reduce((sum, row) => sum + row.size, 0);
       await tx.drawingPage.update({ where: { id: pageId }, data: { seq: next, elementCount: { decrement: lost.length }, approxBytes: { increment: bytes } } });
+      // What was read of swept handwriting goes with it, so search no longer finds it.
+      await tx.drawingTranscription.deleteMany({ where: { pageId, elementIds: { hasSome: lost.map((row) => row.element_id) } } });
       return { count: lost.length, bytes };
     });
     if (swept.count) {

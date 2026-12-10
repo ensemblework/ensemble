@@ -123,6 +123,8 @@ export function hubPath(kind: string, id: string, label = ""): string | null {
       return `/skills?skill=${encoded}`;
     case "diagram":
       return `/diagrams/${encoded}`;
+    case "whiteboard":
+      return `/whiteboard/${encoded}`;
     case "plot":
       return `/plots/${encoded}`;
     default:

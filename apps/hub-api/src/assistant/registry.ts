@@ -26,6 +26,7 @@ import { graphTools } from "./tools/graph.js";
 import { watcherTools } from "./tools/watchers.js";
 import { diagramTools } from "./tools/diagrams.js";
 import { diagramContextTools } from "./tools/diagram-context.js";
+import { drawingTools } from "./tools/drawings.js";
 import { repoReadTools } from "./tools/repos.js";
 import { plotTools } from "./tools/plots.js";
 import { googleWorkspaceTools } from "./tools/google-workspace.js";
@@ -84,6 +85,7 @@ const UNGUARDED: readonly AnyHubTool[] = [
   ...watcherTools,
   ...diagramTools,
   ...diagramContextTools,
+  ...drawingTools,
   ...repoReadTools,
   ...plotTools,
   ...pageTools,
@@ -159,6 +161,8 @@ export const catalog = (): AssistantToolInfo[] => [...ALL, ...APP_TOOL_LIST].map
  */
 /** Drawing and reading diagrams follow the diagrams module. */
 const DIAGRAM_TOOLS = new Set<string>([...diagramTools, ...diagramContextTools].map((tool) => tool.name));
+/** Reading ink follows the drawings module, as the drawing routes do. */
+const DRAWING_TOOLS = new Set<string>(drawingTools.map((tool) => tool.name));
 const PLOT_TOOLS = new Set<string>(plotTools.map((tool) => tool.name));
 /** Reading a repo's files is code-space work. Without Code a diagram still draws, it just cannot read a repo. */
 const CODE_TOOLS = new Set<string>([...repoReadTools, ...workspaceTools].map((tool) => tool.name));
@@ -170,6 +174,7 @@ export function toolModule(tool: AnyHubTool): OptionalModule | null {
   if (AGENT_TOOLS.has(tool.name)) return "workspace";
   if (tool.area === "skills" || tool.area === "runs") return tool.area;
   if (DIAGRAM_TOOLS.has(tool.name)) return "diagrams";
+  if (DRAWING_TOOLS.has(tool.name)) return "drawings";
   if (PLOT_TOOLS.has(tool.name)) return "plots";
   if (CODE_TOOLS.has(tool.name)) return "code";
   return null;

@@ -86,6 +86,8 @@ Custom boards (`tools/boards.ts`) share `pages/boards.ts` with `routes/page-boar
 
 Task labels are names (`tools/tasks.ts`): `hub_create_tasks` and `hub_update_task` go through `services/tasks.ts`, where a name takes the spelling of the label the task's board has, in any case, and a new one joins that board's list (`labels/board-labels.ts`, [02 §3.2](02_MODULE_INTERACTION_HUB_UI.md#labels)). The `label` filter of `hub_list_tasks` and `hub_delete_tasks` matches whatever the case.
 
+Ink (`tools/drawings.ts`, with the `drawings` module) is read, never written: `hub_list_drawings` lists what has ink, and `hub_get_drawing` reads one target's ink as text, resolved as the drawing routes resolve it (this space, not in Trash; a single shared item reaches its own ink only). Handwriting is read with a model only for writers who allowed it, and cached ([stylus-drawing-build.md, D6](stylus-drawing-build.md#d6-ai-reading-drawings-and-drawing-like-the-person)).
+
 Profile layouts differ from the widgets view ([34 §3](34_ASSISTANT_ACTIONS.md#3-tiles-and-layouts)). Personal skills use versioned routes ([04](04_MODULE_SKILL_FORGE.md)). The skill tools see learned skills only: `hub_list_skills` and `hub_search_work` leave library skills (added from a source) out, typed `@skill:` mentions do not match them, and `hub_read_skill`, `hub_manage_skill`, `hub_delete_entity`, `hub_restore_entity` and `hub_manage_record` refuse a library skill's id ([04 §9.4](04_MODULE_SKILL_FORGE.md#94-what-agents-get)).
 
 ### 8.2 Connected apps
