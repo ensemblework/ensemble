@@ -3,7 +3,7 @@ name: ensemble
 description: Read the user's Ensemble workspace (tasks, projects, people and their roles, meetings with transcripts, deliverables, repos, skills and Needs-me items) when the work depends on context that is not in the repository. Use for "why does this task exist", "what was decided", "who asked for this", "who is waiting", "how do I usually write this", and the current task.
 license: FSL-1.1-MIT
 metadata:
-  audience: agent
+  audience: assistant, agent
   keywords: ensemble, workspace, brief, task context, why does this task exist, what was decided, who asked, who is waiting, meeting, transcript, deliverable
 ---
 

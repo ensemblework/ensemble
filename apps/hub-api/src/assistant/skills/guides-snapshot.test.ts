@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import test, { mock } from "node:test";
+import { SKILLS } from "@ensemble/prompts";
 import { DEFAULT_SETTINGS, OPTIONAL_MODULES, serializeModules, type Settings } from "@ensemble/shared-types";
 import type { FastifyInstance } from "fastify";
 import { setAskRuntimeStreamForTests, type RuntimeTurn } from "../../lib/model-turn.js";
@@ -20,7 +21,8 @@ import { NODE_CORE_TOOLS, NODE_REPLACED_TOOLS } from "../../node/brain.js";
 import { runAssistantTurn } from "../agent.js";
 
 const SNAPSHOT = new URL("./guides.snapshot.json", import.meta.url);
-const GUIDES = new URL("./", import.meta.url);
+/** The guides' files: the `ensemble` skill's references in the registry. */
+const GUIDES = new URL("../../../../../skills/ensemble/references/", import.meta.url);
 const sha = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
 
 // Today's date is in every message's context.
@@ -163,6 +165,9 @@ test("the guides every assistant and Node turn gets stay byte for byte as pinned
   }
   const pinned = JSON.parse(readFileSync(SNAPSHOT, "utf8")) as typeof now;
   assert.deepEqual(now.files, pinned.files, "every guide file, byte for byte");
+  // The compiled module holds each file's text as written: the turns above read nothing else.
+  const compiled = Object.fromEntries(SKILLS.ensemble.references.map((ref) => [ref.path.slice("references/".length), sha(ref.text)]));
+  assert.deepEqual(compiled, pinned.files, "the compiled guides, byte for byte");
   for (const [name, seen] of Object.entries(now.cases)) assert.deepEqual(seen, pinned.cases[name], name);
   assert.deepEqual(Object.keys(now.cases), Object.keys(pinned.cases));
   assert.deepEqual(now.texts, pinned.texts);

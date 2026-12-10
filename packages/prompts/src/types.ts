@@ -32,8 +32,46 @@ export type BundledSkill = {
   metadata: Readonly<Record<string, string>>;
   /** The instructions after the frontmatter, notes for people removed. */
   body: string;
-  /** Its references/*.md files (`references/dsl.md`), notes for people removed. A node's skills have none. */
-  references: readonly { path: string; text: string }[];
+  /**
+   * Its references/*.md files (`references/dsl.md`), notes for people removed; for a skill the Hub assistant reads,
+   * as written, and a guide with its routing compiled (`guide`). A node's skills have none.
+   */
+  references: readonly BundledReference[];
   /** SHA-256 of the frontmatter fields, the body and the references, hex. */
   sha256: string;
+};
+
+/** One of a skill's references/*.md files. */
+export type BundledReference = {
+  path: string;
+  text: string;
+  /** For one of the Hub assistant's guides (a reference with routing frontmatter): its routing and steps. */
+  guide?: GuideRouting;
+};
+
+/** A guide's routing frontmatter and its steps (assistant/skills/index.ts turns it into a `Playbook`). */
+export type GuideRouting = {
+  /** The name hub_how_to takes: its file's name. */
+  name: string;
+  title: string;
+  /** One line for hub_how_to's index: what requests it covers. */
+  when: string;
+  /** Tools its steps call. */
+  tools: readonly string[];
+  /** Tools a build must have for it to be offered. */
+  requires: readonly string[];
+  /** Every connected-app tool while it is in play. */
+  appTools: boolean;
+  /** The optional module it needs. */
+  module?: string;
+  /** Words that preload it: a regular expression's source, read case-insensitively. */
+  match?: string;
+  /** Open pages that preload it. */
+  paths: readonly string[];
+  /** Mention kinds that preload it. */
+  mentions: readonly string[];
+  /** Skills whose instructions follow its steps (`block-diagrams`). */
+  include: readonly string[];
+  /** Its steps: the text after the frontmatter, trimmed. */
+  body: string;
 };

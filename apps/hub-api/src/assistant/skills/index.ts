@@ -2,6 +2,8 @@
  * The assistant's built-in playbooks: one short how-to per area of Ensemble, written so a
  * small, cheap model can do the work without exploring. People call them the assistant's
  * skills; they are not the person's own Skills (hub_list_skills), which stay as they were.
+ * They are the `ensemble` skill's references in the registry (skills/ensemble/references at the
+ * repository root, with map.md), read from the compiled module (@ensemble/prompts), never from disk.
  *
  * The assistant's instructions name the playbooks; hub_how_to's description says what each covers
  * and loads one (or the map of Ensemble, map.md). A message whose words or mentions point at a
@@ -9,8 +11,7 @@
  * a turn advertises the core tools plus those of the playbooks in play, not all hundred-odd.
  * What a turn may *run* is unchanged: every tool the person's settings allow.
  */
-import { readdirSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { SKILLS, type GuideRouting } from "@ensemble/prompts";
 import { hasModule, type OptionalModule } from "@ensemble/shared-types";
 import { diagramSkillText } from "../diagram-skill.js";
 import type { AnyHubTool } from "../types.js";
@@ -38,45 +39,28 @@ export interface Playbook {
   body: string;
 }
 
-const DIR = fileURLToPath(new URL(".", import.meta.url));
 const INCLUDES: Record<string, () => string> = { "block-diagrams": diagramSkillText };
 
-/** LF line endings, whatever the checkout gave the file. */
-export function lf(text: string): string {
-  return text.replace(/\r\n?/g, "\n");
-}
-
-/** `key: value` lines between `---` fences, then the body. */
-export function parsePlaybook(raw: string, file = "playbook"): Playbook {
-  // A Windows checkout (git's autocrlf) gives these files CRLF line endings.
-  const source = lf(raw);
-  const fence = /^---\n([\s\S]*?)\n---\n?/.exec(source);
-  if (!fence) throw new Error(`${file} has no frontmatter.`);
-  const meta: Record<string, string> = {};
-  for (const line of fence[1]!.split("\n")) {
-    const colon = line.indexOf(":");
-    if (colon > 0) meta[line.slice(0, colon).trim()] = line.slice(colon + 1).trim();
-  }
-  const list = (value?: string) => (value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
-  if (!meta.name || !meta.title || !meta.when) throw new Error(`${file} needs name, title and when.`);
-  let body = source.slice(fence[0].length).trim();
-  for (const name of list(meta.include)) {
+/** A compiled guide as a playbook: its routing, and its steps with the skills it includes after them. */
+function playbookOf(guide: GuideRouting, file: string): Playbook {
+  let body = guide.body;
+  for (const name of guide.include) {
     const include = INCLUDES[name];
     if (!include) throw new Error(`${file} includes unknown ${name}.`);
     // The included skill keeps its own frontmatter out of the prompt.
     body += `\n\n${include().replace(/^---\n[\s\S]*?\n---\n?/, "").trim()}`;
   }
   return {
-    name: meta.name,
-    title: meta.title,
-    when: meta.when,
-    tools: list(meta.tools),
-    requires: list(meta.requires),
-    appTools: meta.appTools === "true",
-    ...(meta.module ? { module: meta.module as OptionalModule } : {}),
-    ...(meta.match ? { match: new RegExp(meta.match, "gi") } : {}),
-    paths: list(meta.paths),
-    mentions: list(meta.mentions),
+    name: guide.name,
+    title: guide.title,
+    when: guide.when,
+    tools: [...guide.tools],
+    requires: [...guide.requires],
+    appTools: guide.appTools,
+    ...(guide.module ? { module: guide.module as OptionalModule } : {}),
+    ...(guide.match ? { match: new RegExp(guide.match, "gi") } : {}),
+    paths: [...guide.paths],
+    mentions: [...guide.mentions],
     body,
   };
 }
@@ -85,9 +69,10 @@ let cached: { playbooks: Playbook[]; map: string } | null = null;
 
 function load() {
   if (cached) return cached;
-  const files = readdirSync(DIR).filter((file) => file.endsWith(".md")).sort();
-  const map = files.includes("map.md") ? lf(readFileSync(`${DIR}/map.md`, "utf8")).trim() : "";
-  const playbooks = files.filter((file) => file !== "map.md").map((file) => parsePlaybook(readFileSync(`${DIR}/${file}`, "utf8"), file));
+  // In file name order, as the guides were always listed.
+  const references = [...SKILLS.ensemble.references].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const map = references.find((ref) => ref.path === "references/map.md")?.text.trim() ?? "";
+  const playbooks = references.flatMap((ref) => ("guide" in ref && ref.guide ? [playbookOf(ref.guide, ref.path)] : []));
   cached = { playbooks, map };
   return cached;
 }

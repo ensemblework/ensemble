@@ -37,11 +37,15 @@ test("package smoke initializes its channel before resolving either launcher, in
       const command = channel === "testing" ? "ensemble-test" : "ensemble";
       await writeFile(join(root, "bin", command), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo 0.4.9-testing.0; else echo "testing only" >&2; exit 1; fi\n', { mode: 0o755 });
       // Ensemble's skills as the package carries them (share/skills), which the smoke checks too.
-      const skill = "---\nname: ensemble\n---\n\nCall ensemble_brief first.\n";
-      await mkdir(join(root, "share", "skills", "ensemble"), { recursive: true });
-      await writeFile(join(root, "share", "skills", "ensemble", "SKILL.md"), skill);
-      const files = [{ path: "SKILL.md", size: skill.length, sha256: createHash("sha256").update(skill).digest("hex") }];
-      await writeFile(join(root, "share", "skills", "manifest.json"), JSON.stringify({ schema: "ensemble.skills.share.v1", release: "0.4.9", skills: [{ name: "ensemble", audience: ["agent"], files }] }));
+      // The ensemble skill with the assistant's guides as its references.
+      const shipped = { "SKILL.md": "---\nname: ensemble\n---\n\nCall ensemble_brief first.\n", "references/map.md": "Map of Ensemble:\n", "references/tasks.md": "---\nname: tasks\n---\nSteps.\n" };
+      await mkdir(join(root, "share", "skills", "ensemble", "references"), { recursive: true });
+      const files = [];
+      for (const [path, text] of Object.entries(shipped)) {
+        await writeFile(join(root, "share", "skills", "ensemble", ...path.split("/")), text);
+        files.push({ path, size: text.length, sha256: createHash("sha256").update(text).digest("hex") });
+      }
+      await writeFile(join(root, "share", "skills", "manifest.json"), JSON.stringify({ schema: "ensemble.skills.share.v1", release: "0.4.9", skills: [{ name: "ensemble", audience: ["assistant", "agent"], files }] }));
       execFileSync(process.execPath, ["scripts/smoke-cli-package.mjs", root, "--skip-mcp", "--skip-sidecar-health"], { stdio: "pipe" });
     }
   } finally { await rm(temp, { recursive: true, force: true }); }

@@ -4,8 +4,8 @@
  * <!-- --> removed, trimmed), the {{variables}} it uses and the SHA-256 of that text. Writes
  * src/skills.generated.ts from Ensemble's own skills at the repository root (skills/<name>/SKILL.md and its
  * references/*.md): each skill's frontmatter (name, description, license, metadata), who it is for
- * (`metadata.audience`), its instructions and its references. The API and the sidecar's API import the
- * generated modules, never the Markdown files.
+ * (`metadata.audience`), its instructions and its references, with a guide's routing compiled (`parseGuide`).
+ * The API and the sidecar's API import the generated modules, never the Markdown files.
  *
  * `writeSharedSkills` writes the same skills as real files for a release (share/skills/<name>/SKILL.md,
  * references/ and manifest.json): the CLI's build, its archives and the sidecar carry them (docs/04 §2.1).
@@ -43,6 +43,8 @@ export const AUDIENCES = ["node", "assistant", "agent"];
 // The Agent Skills limit, for a skill no node reads.
 const DOCUMENT_DESCRIPTION_MAX = 1024;
 const REFERENCE_FILE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
+// A guide's routing frontmatter (assistant/skills/index.ts `Playbook`): nothing else.
+const GUIDE_FIELDS = new Set(["name", "title", "when", "tools", "requires", "appTools", "module", "match", "paths", "mentions", "include"]);
 /** The shape of share/skills/manifest.json; a reader refuses any other. */
 export const SHARE_SCHEMA = "ensemble.skills.share.v1";
 
@@ -85,6 +87,48 @@ export function readSections(dir = join(root, "sections")) {
   return sections;
 }
 
+/**
+ * One of the Hub assistant's guides: a reference of a skill the assistant reads (`audience` has `assistant`),
+ * routed by its frontmatter (`key: value` lines between `---` fences, read as the assistant always read them:
+ * split at the first colon, trimmed), then its steps. Null for a reference without frontmatter (the map of
+ * Ensemble). Throws when the frontmatter breaks a rule.
+ */
+export function parseGuide(source, where, stem) {
+  const fence = /^---\n([\s\S]*?)\n---\n?/.exec(source);
+  if (!fence) return null;
+  const meta = {};
+  for (const line of fence[1].split("\n")) {
+    const colon = line.indexOf(":");
+    if (colon <= 0) continue;
+    const key = line.slice(0, colon).trim();
+    if (!GUIDE_FIELDS.has(key)) throw new Error(`${where}: a guide's frontmatter has ${key}; it has only ${[...GUIDE_FIELDS].join(", ")}.`);
+    meta[key] = line.slice(colon + 1).trim();
+  }
+  if (!meta.name || !meta.title || !meta.when) throw new Error(`${where}: a guide needs name, title and when.`);
+  if (meta.name !== stem) throw new Error(`${where}: name is “${meta.name}”; a guide is named as its file.`);
+  if (meta.match) {
+    try {
+      new RegExp(meta.match, "gi");
+    } catch (error) {
+      throw new Error(`${where}: match is not a regular expression: ${error.message}`);
+    }
+  }
+  return {
+    name: meta.name,
+    title: meta.title,
+    when: meta.when,
+    tools: list(meta.tools),
+    requires: list(meta.requires),
+    appTools: meta.appTools === "true",
+    ...(meta.module ? { module: meta.module } : {}),
+    ...(meta.match ? { match: meta.match } : {}),
+    paths: list(meta.paths),
+    mentions: list(meta.mentions),
+    include: list(meta.include),
+    body: source.slice(fence[0].length).trim(),
+  };
+}
+
 const unquote = (value) => {
   const trimmed = value.trim();
   return /^(["']).*\1$/.test(trimmed) ? trimmed.slice(1, -1) : trimmed;
@@ -101,7 +145,9 @@ const list = (value) => (value ?? "").split(",").map((item) => item.trim()).filt
  * keywords (node/skills.ts scores them), no reference files (node_skill reads SKILL.md alone), and its text
  * follows the sections' rules (no dash, no `--`, no heading). Any other skill is a document an agent opens:
  * a description of at most 1,024 characters, headings, tables and code with `--` allowed, never an em or en
- * dash. Throws with the reason when the file breaks a rule.
+ * dash. A skill the Hub assistant reads keeps its references as written (byte for byte, its guides with their
+ * routing frontmatter); a guide's wording is the assistant's and Node's as evaluated and is rewritten only in an
+ * evaluated step, so the copy rules do not reach guides yet. Throws with the reason when the file breaks a rule.
  */
 export function parseSkill(source, folder, references = []) {
   const where = `skills/${folder}/SKILL.md`;
@@ -152,14 +198,24 @@ export function parseSkill(source, folder, references = []) {
   checkText(where, [description, ...Object.values(metadata)].join("\n"), { headings: false });
   checkText(where, body, prompt ? {} : { headings: false, hyphens: false });
   if (prompt && references.length) throw new Error(`${where}: a skill a node reads keeps everything in SKILL.md (node_skill reads it alone), not in references/.`);
+  const guides = audience.includes("assistant");
   const refs = references
     .map(({ file, source: text }) => {
       const path = `references/${file}`;
-      if (!REFERENCE_FILE.test(file)) throw new Error(`skills/${folder}/${path}: a reference is a Markdown file named in lower-case words joined by hyphens.`);
+      const at = `skills/${folder}/${path}`;
+      if (!REFERENCE_FILE.test(file)) throw new Error(`${at}: a reference is a Markdown file named in lower-case words joined by hyphens.`);
+      if (guides) {
+        const written = text.replace(/\r\n/g, "\n");
+        if (!written.trim()) throw new Error(`${at} is empty.`);
+        const guide = parseGuide(written, at, file.slice(0, -3));
+        // Only a guide's wording waits for its evaluated rewrite: any other reference keeps the copy rules.
+        if (!guide) checkText(at, written, { headings: false, hyphens: false });
+        return { path, text: written, ...(guide ? { guide } : {}), file: written };
+      }
       const body = sectionText(text);
-      if (!body) throw new Error(`skills/${folder}/${path} is empty.`);
-      checkText(`skills/${folder}/${path}`, body, { headings: false, hyphens: false });
-      return { path, text: body };
+      if (!body) throw new Error(`${at} is empty.`);
+      checkText(at, body, { headings: false, hyphens: false });
+      return { path, text: body, file: `${body}\n` };
     })
     .sort((a, b) => a.path.localeCompare(b.path));
   const text = `${JSON.stringify({ name, description, license: fields.license, metadata })}\n${body}${refs.map((ref) => `\n${ref.path}\n${ref.text}`).join("")}`;
@@ -195,12 +251,20 @@ function readReferences(dir, folder) {
 /** Every one of Ensemble's skills (a folder with a SKILL.md under skills/), by name. */
 export function readSkills(dir = SKILLS_DIR) {
   if (!existsSync(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true })
+  const skills = readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .sort()
     .filter((folder) => existsSync(join(dir, folder, "SKILL.md")))
     .map((folder) => parseSkill(readFileSync(join(dir, folder, "SKILL.md"), "utf8"), folder, readReferences(dir, folder)));
+  // A guide's `include` appends another of these skills to its steps (assistant/skills/index.ts).
+  const names = new Set(skills.map((skill) => skill.name));
+  for (const skill of skills) {
+    for (const ref of skill.references) {
+      for (const name of ref.guide?.include ?? []) if (!names.has(name)) throw new Error(`skills/${skill.name}/${ref.path}: include names ${name}, which is not one of these skills.`);
+    }
+  }
+  return skills;
 }
 
 /** The release number the skills ship with (release.json). */
@@ -223,7 +287,7 @@ export function shareManifest(skills, release) {
       sha256: skill.sha256,
       files: [
         { path: "SKILL.md", text: skill.file },
-        ...skill.references.map((ref) => ({ path: ref.path, text: `${ref.text}\n` })),
+        ...skill.references.map((ref) => ({ path: ref.path, text: ref.file })),
       ].map(({ path, text }) => ({ path, size: Buffer.byteLength(text), sha256: fileSha(text) })),
     })),
   };
@@ -249,7 +313,7 @@ export function writeSharedSkills(dest, { release = releaseOf(), skills = readSk
   for (const skill of skills) {
     mkdirSync(join(target, skill.name, "references"), { recursive: true });
     writeFileSync(join(target, skill.name, "SKILL.md"), skill.file);
-    for (const ref of skill.references) writeFileSync(join(target, skill.name, ...ref.path.split("/")), `${ref.text}\n`);
+    for (const ref of skill.references) writeFileSync(join(target, skill.name, ...ref.path.split("/")), ref.file);
     if (!skill.references.length) rmSync(join(target, skill.name, "references"), { recursive: true });
   }
   const manifest = shareManifest(skills, release);
@@ -307,7 +371,7 @@ export function generatedSkillsSource(skills = readSkills()) {
         `    audience: ${JSON.stringify(skill.audience)},`,
         `    metadata: ${JSON.stringify(skill.metadata)},`,
         `    body: ${JSON.stringify(skill.body)},`,
-        `    references: ${JSON.stringify(skill.references)},`,
+        `    references: ${JSON.stringify(skill.references.map(({ file: _file, ...ref }) => ref))},`,
         `    sha256: ${JSON.stringify(skill.sha256)},`,
         "  },",
       ].join("\n"),
