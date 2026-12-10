@@ -203,11 +203,12 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
   const dirtyNow = useRef(dirty);
   dirtyNow.current = dirty;
   useEffect(() => {
-    if (wasRunning.current && !running) {
+    // Only a pass this page asked for is reported; a daily pass ending while the page is open just updates the row.
+    if (wasRunning.current && !running && asked.current) {
       const attempt = view.learning?.attempt;
       const since = asked.current;
       asked.current = null;
-      if (since && (!attempt || attempt.at < since)) toast("Ensemble could not learn from your notes just now. Try again in a minute.", { tone: "error" });
+      if (!attempt || attempt.at < since) toast("Ensemble could not learn from your notes just now. Try again in a minute.", { tone: "error" });
       else if (attempt?.status === "learned") {
         toast("Learned from your notes", { tone: "ok" });
         // Boxes being written in keep their ink; the next save is told the handwriting changed.

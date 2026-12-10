@@ -87,7 +87,8 @@ export async function runRetention(
   // daily passes never flood the raster worker or the reader), and retention never waits for it.
   try {
     if (!isLearning(userId) && (await learningDue(app.prisma, userId, now))) {
-      void queueLearning(userId, () => learnHandwritingStyle(app.prisma, userId, { at: now })).catch((error: unknown) =>
+      // The pass's time is when it starts (it may wait its turn), unless a test fixed `now`.
+      void queueLearning(userId, () => learnHandwritingStyle(app.prisma, userId, { at: options.now ?? new Date() })).catch((error: unknown) =>
         app.log?.warn({ err: error, userId }, "Learning handwriting failed; it tries again tomorrow"),
       );
     }

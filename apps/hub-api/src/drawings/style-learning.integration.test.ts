@@ -316,3 +316,23 @@ test("pages where only others wrote are recorded as read, and learned words keep
   const row = await h.prisma.preference.findUnique({ where: { userId_key: { userId: owner.id, key: STYLE_LEARNING_STATE } } });
   assert.ok(Array.isArray((row!.value as { learned?: unknown }).learned));
 });
+
+test("Delete never writes learning's state back once the switch is off", async () => {
+  const zoe = await person();
+  await notes(zoe.id, zoe.id, handwriting(12));
+  assert.equal((await learnHandwritingStyle(h.prisma, zoe.id, { now: true })).status, "learned");
+  // The switch went off and the state was just deleted, as forgetHandwriting does, when Delete runs.
+  await h.prisma.user.update({ where: { id: zoe.id }, data: { handwritingAiAt: null } });
+  await h.prisma.preference.deleteMany({ where: { userId: zoe.id, key: STYLE_LEARNING_STATE } });
+  assert.equal((await zoe.inject({ method: "DELETE", url: URL })).statusCode, 204);
+  assert.equal(await h.prisma.preference.count({ where: { userId: zoe.id, key: STYLE_LEARNING_STATE } }), 0);
+  // With the switch on, Delete keeps the pages read and drops the rest.
+  const ben = await person();
+  await notes(ben.id, ben.id, handwriting(12));
+  await learnHandwritingStyle(h.prisma, ben.id, { now: true });
+  await h.prisma.user.update({ where: { id: ben.id }, data: { handwritingAiAt: null } });
+  const before = await h.prisma.preference.findUniqueOrThrow({ where: { userId_key: { userId: ben.id, key: STYLE_LEARNING_STATE } } });
+  assert.equal((await ben.inject({ method: "DELETE", url: URL })).statusCode, 204);
+  const after = await h.prisma.preference.findUniqueOrThrow({ where: { userId_key: { userId: ben.id, key: STYLE_LEARNING_STATE } } });
+  assert.deepEqual(after.value, before.value, "the switch is off: Delete writes nothing to it");
+});

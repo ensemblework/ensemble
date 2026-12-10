@@ -211,15 +211,21 @@ export async function learningDue(db: PrismaClient, account: string, at = new Da
   if (!user || user.ownerId || !user.handwritingAiAt || !hasModule(user.moduleSet, "drawings")) return false;
   const state = await loadState(db, account);
   if (state.after) return true;
+  // An account that has never learned is queued every day; its pass is a cheap scan of pages whose seq moved.
   return !state.last || at.getTime() - Date.parse(state.last.at) >= STYLE_LEARNING.intervalDays * DAY;
 }
 
-/** After the profile is deleted: learning starts again from new notes only, with no glyph of its own. */
-export async function resetLearning(db: PrismaClient | Prisma.TransactionClient, account: string): Promise<void> {
-  const row = await db.preference.findUnique({ where: { userId_key: { userId: account, key: STYLE_LEARNING_STATE } }, select: { value: true } });
+/**
+ * After the profile is deleted (in the same transaction): learning starts again from new notes only, with no glyph of
+ * its own. Written only while the switch is on, with the account row held, as every state write is: a Delete that
+ * races turning the switch off never writes the state back after it was deleted.
+ */
+export async function resetLearning(tx: Prisma.TransactionClient, account: string): Promise<void> {
+  if (!(await allowed(tx, account))) return;
+  const row = await tx.preference.findUnique({ where: { userId_key: { userId: account, key: STYLE_LEARNING_STATE } }, select: { value: true } });
   const parsed = State.safeParse(row?.value ?? {});
   if (!row || !parsed.success) return;
-  await saveState(db, account, { pages: parsed.data.pages, learned: [] });
+  await saveState(tx, account, { pages: parsed.data.pages, learned: [] });
 }
 
 // ---------------------------------------------------------------- what is new

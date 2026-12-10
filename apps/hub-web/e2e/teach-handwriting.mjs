@@ -403,7 +403,12 @@ if (SESSION_NO_INK) {
   // Save waits for the letter's glyph; when it stays disabled, the save bar says why.
   await page.waitForTimeout(300);
   const saveButton = page.getByRole("button", { name: "Save handwriting" });
-  if (await saveButton.isDisabled()) throw new Error(`Save is disabled: ${await page.locator(".hw-savebar").innerText()} (switch on: ${(await call("GET", "/api/auth/me")).json.user.handwritingAi})`);
+  if (await saveButton.isDisabled()) {
+    const switchState = await consent.evaluate((node) => ({ checked: node.getAttribute("aria-checked"), disabled: node.disabled }));
+    throw new Error(
+      `Save is disabled: ${await page.locator(".hw-savebar").innerText()} | page switch ${JSON.stringify(switchState)}, written boxes ${await written(page)}, account switch on: ${(await call("GET", "/api/auth/me")).json.user.handwritingAi}`,
+    );
+  }
   await saveButton.click();
   await page.getByRole("button", { name: "Saving…" }).waitFor();
   assert.equal(await consent.isDisabled(), true, "the switch waits for the save");
