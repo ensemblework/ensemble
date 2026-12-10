@@ -42,7 +42,7 @@ const SITES: Record<string, { learnedOnly: number; checked?: number; everyKind?:
   "assistant/tools/skills.ts": { learnedOnly: 1, checked: 3, everyKind: 3 },
   // @skill:Name typed in a message.
   "assistant/mentions.ts": { learnedOnly: 1 },
-  // The existing skills the model reads; a draft's slug match gets a new slug when it is a library skill's.
+  // The existing skills the model reads; a draft's slug match gets a new slug when it is a library skill's or one the model was not shown.
   "jobs/skill-mining.ts": { learnedOnly: 1, checked: 1, everyKind: 2 },
   // The Node's catalogue of the owner's skills and node_skill.
   "node/skills.ts": { learnedOnly: 2 },
