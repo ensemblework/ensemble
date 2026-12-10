@@ -5,7 +5,6 @@ import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
 import { anchorElement, blockAnchorFor, classifyStroke, touch, type AnchorFrame, type StoredElement, type TextAnchor } from "@ensemble/drawing";
-import { StepMap } from "@tiptap/pm/transform";
 import { BLOCK_ID_ATTR, SPACE_ATTR, SPACE_MAX, SPACE_MIN, newBlockId, spaceHeight } from "@ensemble/shared-types/page-blocks";
 import type { PageMention } from "@ensemble/shared-types";
 import { InkLayer, defaultInkTap, useInk, useInkSurface, useLostInk, type FreedrawElement, type InkAnchor, type InkElement, type InkMode, type InkStrokeShape } from "../../ink";
@@ -16,6 +15,7 @@ import { useDrawingSync } from "@/lib/draw/use-drawing";
 import { blockText, boxOf, keyOf, pageBlocks, textAnchorFor, textPlace, wordsNear, type Box, type PageBlock } from "./anchors";
 import { drawKey, setDrawMode, useDrawMode } from "./draw-mode";
 import { lowerInkUndoBase, releaseInkUndo, setInkUndo } from "./ink-undo";
+import { type Dirty, LayoutPasses, touched } from "./layout-pass";
 import type { PageInkSlots, PageRef, TapRoutes } from "./page-ink";
 
 /**
@@ -226,7 +226,6 @@ function reanchored(element: FreedrawElement, moved: { block: string; start: num
 }
 
 /** Changed ranges since the last layout pass, in the current document, and whether only others' steps made them. */
-type Dirty = { full: boolean; ranges: Array<[number, number]>; local: boolean; remote: boolean };
 
 /** The nearest scroller above `element`, or the page's. */
 function scrollerOf(element: HTMLElement): HTMLElement {
@@ -274,63 +273,6 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
     };
   }, [body, room]);
 
-  // What changed since the last layout pass: re-placing every mark on every keystroke would cost a text search
-  // per mark. Marks in blocks no change touched move with their block's box instead (`frameFor`).
-  const dirty = useRef<Dirty>({ full: true, ranges: [], local: false, remote: false });
-  const frame = useRef(0);
-  useEffect(() => {
-    if (!body || !host?.loaded) return;
-    // At most one layout pass a frame, however many transactions came.
-    const schedule = () => {
-      if (frame.current) return;
-      frame.current = requestAnimationFrame(() => {
-        frame.current = 0;
-        // Re-placed at once, and drawn again only when a stroke moved.
-        reflow(frameId);
-      });
-    };
-    const onTransaction = ({ transaction }: { transaction: Transaction }) => {
-      if (!transaction.docChanged) return;
-      const state = dirty.current;
-      state.ranges = state.ranges.map(([from, to]) => [transaction.mapping.map(from, -1), transaction.mapping.map(to, 1)]);
-      transaction.mapping.maps.forEach((map, index) => {
-        map.forEach((_oldStart, _oldEnd, start, end) => {
-          let from = start;
-          let to = end;
-          for (const later of transaction.mapping.maps.slice(index + 1)) {
-            from = later.map(from, -1);
-            to = later.map(to, 1);
-          }
-          state.ranges.push([from, to]);
-        });
-      });
-      // An attribute step maps nothing: the block it changed is touched all the same.
-      if (!transaction.mapping.maps.some((map) => map !== StepMap.empty)) state.full = true;
-      const remote = Boolean(transaction.getMeta("collab$"));
-      if (remote) state.remote = true;
-      else state.local = true;
-      // The page's own typing gives ⌘Z back to the editor; ink's own steps (an id, a space grown) do not.
-      if (!remote && !transaction.getMeta(INK_HOST) && !transaction.getMeta("preventUpdate")) releaseInkUndo(editor);
-      schedule();
-    };
-    editor.on("transaction", onTransaction);
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(() => {
-            dirty.current.full = true;
-            schedule();
-          });
-    observer?.observe(body);
-    observer?.observe(editor.view.dom);
-    return () => {
-      editor.off("transaction", onTransaction);
-      observer?.disconnect();
-      cancelAnimationFrame(frame.current);
-      frame.current = 0;
-    };
-  }, [editor, body, host?.loaded, reflow, frameId]);
-
   // Block positions, boxes and text are read once per layout pass: frameFor runs once per stroke.
   type Pass = {
     blocks: PageBlock[];
@@ -342,36 +284,74 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
     texts: Map<Element, ReturnType<typeof blockText>>;
     dirty: Dirty;
   };
-  const pass = useRef<Pass | null>(null);
-  const measure = useCallback((): Pass | null => {
-    if (!body) return null;
-    if (!pass.current) {
-      const blocks = pageBlocks(editor.view);
-      const origin = body.getBoundingClientRect();
-      // Margin ink is kept where it can be seen: the host's area, cut to its scroller's visible box.
-      const areaElement = wrapper.closest("[data-ink-area]") ?? wrapper;
-      const outer = areaElement.getBoundingClientRect();
-      const view = scroller.current && scroller.current !== document.documentElement ? scroller.current.getBoundingClientRect() : { left: 0, right: window.innerWidth };
-      const left = Math.max(outer.left, view.left);
-      const right = Math.min(outer.right, view.right);
-      const taken = dirty.current;
-      dirty.current = { full: false, ranges: [], local: false, remote: false };
-      pass.current = {
-        blocks,
-        byId: new Map(blocks.filter((block) => block.id).map((block) => [block.id!, block])),
-        origin,
-        column: editor.view.dom.clientWidth || body.clientWidth,
-        area: right > left ? { x: left - origin.left, y: outer.top - origin.top, w: right - left, h: outer.height } : null,
-        boxes: new Map(),
-        texts: new Map(),
-        dirty: taken,
-      };
-      queueMicrotask(() => {
-        pass.current = null;
+  const passes = useMemo(
+    () =>
+      new LayoutPasses<Pass>((dirty) => {
+        if (!body) return null;
+        const blocks = pageBlocks(editor.view);
+        const origin = body.getBoundingClientRect();
+        // Margin ink is kept where it can be seen: the host's area, cut to its scroller's visible box.
+        const areaElement = wrapper.closest("[data-ink-area]") ?? wrapper;
+        const outer = areaElement.getBoundingClientRect();
+        const view = scroller.current && scroller.current !== document.documentElement ? scroller.current.getBoundingClientRect() : { left: 0, right: window.innerWidth };
+        const left = Math.max(outer.left, view.left);
+        const right = Math.min(outer.right, view.right);
+        return {
+          blocks,
+          byId: new Map(blocks.filter((block) => block.id).map((block) => [block.id!, block])),
+          origin,
+          column: editor.view.dom.clientWidth || body.clientWidth,
+          area: right > left ? { x: left - origin.left, y: outer.top - origin.top, w: right - left, h: outer.height } : null,
+          boxes: new Map(),
+          texts: new Map(),
+          dirty,
+        };
+      }),
+    [editor, body, wrapper],
+  );
+  // Placing ink outside the frame's own pass (a stroke ending, Show, a stroke arriving) reads what changed and leaves it.
+  const measure = useCallback(() => passes.read(), [passes]);
+
+  // What changed since the last layout pass (`layout-pass.ts`): re-placing every mark on every keystroke would
+  // cost a text search per mark. Marks in blocks no change touched move with their block's box instead (`frameFor`).
+  const frame = useRef(0);
+  useEffect(() => {
+    if (!body || !host?.loaded) return;
+    // At most one layout pass a frame, however many transactions came.
+    const schedule = () => {
+      if (frame.current) return;
+      frame.current = requestAnimationFrame(() => {
+        frame.current = 0;
+        // The frame's own pass takes what changed; ink is re-placed at once and drawn again only when a stroke moved.
+        passes.take();
+        reflow(frameId);
       });
-    }
-    return pass.current;
-  }, [editor, body, wrapper]);
+    };
+    const onTransaction = ({ transaction }: { transaction: Transaction }) => {
+      if (!transaction.docChanged) return;
+      passes.note(transaction);
+      // The page's own typing gives ⌘Z back to the editor; ink's own steps (an id, a space grown) do not.
+      if (!transaction.getMeta("collab$") && !transaction.getMeta(INK_HOST) && !transaction.getMeta("preventUpdate")) releaseInkUndo(editor);
+      schedule();
+    };
+    editor.on("transaction", onTransaction);
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(() => {
+            passes.noteResize();
+            schedule();
+          });
+    observer?.observe(body);
+    observer?.observe(editor.view.dom);
+    return () => {
+      editor.off("transaction", onTransaction);
+      observer?.disconnect();
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+    };
+  }, [editor, body, host?.loaded, reflow, frameId, passes]);
+
   const boxIn = (now: Pass, element: Element) => {
     if (!now.boxes.has(element)) now.boxes.set(element, boxOf(element, now.origin));
     return now.boxes.get(element) ?? null;
@@ -400,10 +380,10 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
       if (!block || !node) return null;
       const id = newBlockId();
       editor.view.dispatch(editor.state.tr.setNodeAttribute(block.pos, BLOCK_ID_ATTR, id).setMeta("addToHistory", false).setMeta(INK_HOST, true));
-      pass.current = null;
+      passes.invalidate();
       return id;
     },
-    [editor, editable],
+    [editor, editable, passes],
   );
 
   /**
@@ -453,7 +433,7 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
       const lastBox = boxes.at(-1);
       if (last && lastBox && stroke.bounds.minY > lastBox.y + lastBox.h + 2) {
         const grown = growSpace(stroke.bounds, last, lastBox, now.column);
-        pass.current = null;
+        passes.invalidate();
         if (grown) return { kind: "block", id: grown };
       }
       const { bounds } = stroke;
@@ -461,12 +441,11 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
       const id = key ? named(key, blocks) : null;
       return id ? { kind: "block", id } : null;
     },
-    [measure, named, growSpace],
+    [measure, named, growSpace, passes],
   );
 
   // Where each mark was placed last, and its block's box then: a mark in a block no change touched moves with it.
   const placed = useRef(new Map<string, { block: string; box: Box; frame: InkAnchorFrame }>());
-  const touchedBlock = (now: Pass, block: PageBlock) => now.dirty.full || now.dirty.ranges.some(([from, to]) => from <= block.pos + block.node.nodeSize && to >= block.pos);
 
   const frameFor = useCallback(
     (anchor: InkAnchor, element: FreedrawElement): InkAnchorFrame => {
@@ -476,7 +455,7 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
         const own = now.byId.get(anchor.block);
         const before = placed.current.get(element.id);
         const box = own ? boxIn(now, own.dom) : null;
-        if (own && box && before && before.block === anchor.block && !touchedBlock(now, own)) {
+        if (own && box && before && before.block === anchor.block && !touched(now.dirty, own)) {
           const shifted = before.frame && before.frame !== "hidden" ? { ...before.frame, x: before.frame.x + box.x - before.box.x, y: before.frame.y + box.y - before.box.y } : before.frame;
           placed.current.set(element.id, { block: anchor.block, box, frame: shifted });
           return shifted;
@@ -530,17 +509,18 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
       const now = measure();
       const at = element.customData?.ensemble?.at;
       if (!now || !at) return null;
-      let best: { id: string; box: Box; gap: number } | null = null;
+      let best: { block: PageBlock; box: Box; gap: number } | null = null;
       for (const block of now.blocks) {
-        if (block.index < 0) continue;
+        if (block.index < 0 || (!block.id && !editable)) continue;
         const box = boxIn(now, block.dom);
-        const id = block.id ?? (editable ? named(keyOf(block), now.blocks) : null);
-        if (!box || !id) continue;
+        if (!box) continue;
         const gap = at.y < box.y ? box.y - at.y : at.y > box.y + box.h ? at.y - box.y - box.h : 0;
-        if (!best || gap < best.gap) best = { id, box, gap };
+        if (!best || gap < best.gap) best = { block, box, gap };
       }
-      if (!best) return null;
-      return anchorElement(element, { kind: "block", id: best.id }, { x: best.box.x, y: best.box.y, w: now.column }, at);
+      // Only the block chosen is named, if it has no id yet.
+      const id = best ? (best.block.id ?? named(keyOf(best.block), now.blocks)) : null;
+      if (!best || !id) return null;
+      return anchorElement(element, { kind: "block", id }, { x: best.box.x, y: best.box.y, w: now.column }, at);
     };
     return () => {
       placeFreed.current = null;
