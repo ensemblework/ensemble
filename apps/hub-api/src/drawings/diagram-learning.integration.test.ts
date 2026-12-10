@@ -71,7 +71,7 @@ async function writeNotes(space: string, diagram: string, elements: FreedrawElem
     assert.equal(written.accepted.length, mine.length, JSON.stringify(written.refused));
   }
   if (agents.length) {
-    const done = await h.prisma.$transaction((tx) => writeElementsTx(tx, { ...input, elements: agents }));
+    const done = await h.prisma.$transaction((tx) => writeElementsTx(tx, { ...input, elements: agents, agentInk: true }));
     await done.after(h.prisma);
     assert.equal(done.result.accepted.length, agents.length, JSON.stringify(done.result.refused));
   }
