@@ -370,6 +370,8 @@ test("over a light page in a dark app, width samples use the row's own foregroun
   } finally {
     await act(async () => light.root.unmount());
     light.host.remove();
+  }
+});
 
 test("with a host history, ink announces each step and the tool row's Undo and the keys are the host's", async () => {
   const changes: Change[] = [];

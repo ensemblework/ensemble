@@ -94,7 +94,6 @@ function pathOf(element: FreedrawElement): string {
   return d;
 }
 
-/** Marks a cached path as used now, so paths made next push out others first. */
 /**
  * The shared path cache, for the dev-only harness's stroke budget (`e2e/ink-budget.mjs`): how many paths it keeps
  * and their text, and a way to empty it to see what it holds in the heap.
@@ -105,6 +104,7 @@ export function inkPathCache(): { paths: number; chars: number; limit: number; d
   return { paths: pathCache.size, chars, limit: pathLimit(), drop: () => pathCache.clear() };
 }
 
+/** Marks a cached path as used now, so paths made next push out others first. */
 function touchPath(element: FreedrawElement): void {
   const d = pathCache.get(element);
   if (d === undefined) return;

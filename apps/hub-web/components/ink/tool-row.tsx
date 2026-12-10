@@ -36,10 +36,10 @@ const SAMPLE_X = [2, 6, 10, 14, 18, 22, 26];
 const SAMPLE_Y = [12, 8.5, 7.5, 10, 12.5, 11, 7.5];
 const SAMPLE_PRESSURE = [0.35, 0.5, 0.6, 0.62, 0.55, 0.45, 0.3];
 
-/** A short line drawn by the real stroke engine at this width, so the button shows what the pen will draw. */
 /**
- * A width drawn as a short stroke in the ink's colour, or in the row's own foreground when that colour would
- * vanish on the row (black ink for a light page in a dark app): the button's checked state shows the choice.
+ * A short line drawn by the real stroke engine at this width, so the button shows what the pen will draw: in the
+ * ink's colour, or in the row's own foreground when that colour would vanish on the row (black ink for a light page
+ * in a dark app). The button's checked state shows the choice.
  */
 function WidthSample({ width, color, row, tool }: { width: number; color: string; row: InkScheme; tool: DrawingTool }) {
   const d = useMemo(() => {
