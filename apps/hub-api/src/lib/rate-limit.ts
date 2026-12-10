@@ -1,6 +1,6 @@
 import type { FastifyRequest } from "fastify";
 
-export type RateBucket = "login" | "signup" | "email" | "model" | "token" | "device" | "deviceFiles" | "deviceTerminal" | "deviceAssistant" | "browse" | "code" | "cliStart" | "cliToken" | "cliApprove" | "mcp" | "skills" | "drawings" | "drawingStyle" | "whiteboardLive" | "whiteboardWatch";
+export type RateBucket = "login" | "signup" | "email" | "model" | "token" | "device" | "deviceFiles" | "deviceTerminal" | "deviceAssistant" | "browse" | "code" | "cliStart" | "cliToken" | "cliApprove" | "mcp" | "skills" | "drawings" | "drawingStyle" | "styleLearn" | "whiteboardLive" | "whiteboardWatch";
 
 export type RateLimitConfig = Record<RateBucket, { limit: number; windowMs: number; error: string }>;
 
@@ -129,6 +129,11 @@ export function rateLimitConfig(env: NodeJS.ProcessEnv = process.env): RateLimit
       windowMs: intEnv(env, "ENSEMBLE_RATE_DRAWING_STYLE_WINDOW_SEC", 60) * 1000,
       error: "Too many saves of your handwriting. Wait a moment and try again.",
     },
+    styleLearn: {
+      limit: intEnv(env, "ENSEMBLE_RATE_STYLE_LEARN_LIMIT", 6),
+      windowMs: intEnv(env, "ENSEMBLE_RATE_STYLE_LEARN_WINDOW_SEC", 3600) * 1000,
+      error: "Ensemble has learned from your notes several times this hour. Try again later.",
+    },
     whiteboardLive: {
       limit: intEnv(env, "ENSEMBLE_RATE_WHITEBOARD_LIVE_LIMIT", 1200),
       windowMs: intEnv(env, "ENSEMBLE_RATE_WHITEBOARD_LIVE_WINDOW_SEC", 60) * 1000,
@@ -235,7 +240,8 @@ export function classifyRateLimit(method: string, path: string): RateBucket | nu
   if (method === "POST" && isSkillLibraryWrite(path)) return "skills";
   if (method === "POST" && isDrawingWrite(path)) return "drawings";
   // A person's handwriting: each save is up to about 400 KB.
-  if (((method === "PUT" || method === "DELETE") && path === "/api/drawings/style") || (method === "POST" && path === "/api/drawings/style/learn")) return "drawingStyle";
+  if ((method === "PUT" || method === "DELETE") && path === "/api/drawings/style") return "drawingStyle";
+  if (method === "POST" && path === "/api/drawings/style/learn") return "styleLearn";
   if (method === "POST" && isWhiteboardLive(path)) return "whiteboardLive";
   if (method === "POST" && isWhiteboardWatch(path)) return "whiteboardWatch";
   if (method === "POST" && (path === "/api/assistant/turn" || path === "/api/models/test")) return "model";
@@ -262,7 +268,7 @@ export function clientAddress(request: FastifyRequest): string {
 export function rateLimitKey(bucket: RateBucket, request: FastifyRequest, path = ""): string {
   if ((bucket === "device" || bucket === "deviceFiles" || bucket === "deviceTerminal") && request.tokenId) return `${bucket}:${request.tokenId}`;
   if ((bucket === "mcp" || bucket === "cliApprove" || bucket === "skills") && request.userId) return `${bucket}:user:${request.userId}`;
-  if (bucket === "drawingStyle" && request.userId) return `${bucket}:account:${request.accountId ?? request.userId}`;
+  if ((bucket === "drawingStyle" || bucket === "styleLearn") && request.userId) return `${bucket}:account:${request.accountId ?? request.userId}`;
   // Per person and board: pointer and live frames together; watches on their own.
   if (bucket === "whiteboardLive" && request.userId) return `${bucket}:account:${request.accountId ?? request.userId}:board:${WHITEBOARD_LIVE.exec(path)?.[1] ?? path}`;
   if (bucket === "whiteboardWatch" && request.userId) return `${bucket}:account:${request.accountId ?? request.userId}:board:${WHITEBOARD_WATCH.exec(path)?.[1] ?? path}`;

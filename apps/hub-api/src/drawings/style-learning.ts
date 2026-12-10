@@ -1,16 +1,20 @@
+import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import {
   GLYPH_KEYS_MAX,
+  GLYPH_X_MAX,
+  anchorOf,
   defaultStyleProfile,
-  measureSlant,
   normaliseGlyph,
   ownGlyph,
+  slantOf,
   validateStyleProfile,
   type FreedrawElement,
   type Glyph,
   type StyleProfile,
 } from "@ensemble/drawing";
+import { hasModule } from "@ensemble/shared-types/modules";
 import { handwritingStrokes, isHighlighter, strokeGroups, strokesOf, type StrokeGroup } from "./read.js";
 import { newReadBudget, readHandwriting } from "./transcribe.js";
 import { STYLE_LEARNING_STATE } from "./consent.js";
@@ -20,13 +24,16 @@ import { consentOf, pageElements } from "./view.js";
  * Learning the person's handwriting from their notes (docs/stylus-drawing-build.md D6, "The style profile"): a pass
  * at most weekly, once enough new handwriting has gathered, with a day's notice; or at once with Learn now on
  * Settings › Handwriting. Only with the account's consent ("Let Ensemble's AI read and learn my handwriting"), and
- * only from ink the account wrote in its own spaces (a reading uses the space's models).
+ * only from ink the account wrote in its own spaces (a reading uses the space's models), whose last editor allows
+ * it too.
  *
  * Habits are arithmetic over the new strokes, with no model: the pen and highlighter colours and widths most used,
- * the palette, the pressure range, and from groups read as writing (W7's reading, skill learning's model order),
- * the x-height, line spacing and slant. A group read as one common word becomes that word's glyph when the Teach page
- * holds none for it. Taught glyphs are never replaced. What was read up to (each page's seq), which glyphs were
- * learned, and when, are kept in a `preference` row, not in the profile.
+ * the palette, the pressure range, and from page writing read as lines (W7's reading, skill learning's model order)
+ * the x-height, line spacing and slant. A word read at least twice in the same shape becomes that word's glyph
+ * when the person has none of their own. Taught glyphs are never replaced: learning keeps each key it added with the
+ * glyph's hash, and a key is its own only while the stored glyph still has that hash. What was read up to (each
+ * page's seq), which glyphs were learned, the last pass and the last attempt are kept in a `preference` row, not in
+ * the profile. One pass runs at a time in this process (`queueLearning`).
  */
 
 /** When learning runs and how much it takes. */
@@ -41,25 +48,37 @@ export const STYLE_LEARNING = {
   pagesMax: 40,
   /** Strokes one pass measures. */
   strokesMax: 4_000,
+  /** Pressure values one pass measures (taken evenly across the strokes). */
+  pressuresMax: 20_000,
   /** Word glyphs learning keeps; the newest are kept. */
   wordsMax: 60,
   /** Samples a habit needs before it is learned. */
   minPenStrokes: 20,
   minHighlights: 5,
   minSizes: 3,
+  /** Times a word must be read, in shapes that agree, before it becomes a glyph. */
+  minSightings: 2,
 } as const;
 
 export { STYLE_LEARNING_STATE };
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
-/** How far letters reach in x-heights, as the Teach page's guide lines draw them. */
+/** Page ink is stored in its writing space's units, `customData.ensemble.w` wide; habits are kept as on a 640-wide column. */
+const COLUMN = 640;
+/** How far letters reach in x-heights, as the Teach page's guide lines draw them; an i or j dot about 1.4. */
 const ASCENT_EM = 1.75;
+const DOT_EM = 1.4;
 const DESCENT_EM = 0.7;
 const ASCENDERS = /[bdfhklt0-9A-Z'"!?]/;
+const DOTTED = /[ij]/;
 const DESCENDERS = /[gjpqy]/;
+/** How wide a word glyph may be per letter, in x-heights, to be a plausible reading of that word. */
+const ADVANCE_PER_LETTER = { min: 0.35, max: 1.6 } as const;
+/** Targets whose ink is page writing in writing spaces: the units size, spacing and glyphs are learned from. */
+const PAGE_KINDS = new Set(["page", "task", "project", "meeting"]);
 
-/** Words common enough in notes that a sample is worth keeping (lower case, as written mid-sentence). */
+/** Common enough in notes that a sample is worth keeping (lower case, as written mid-sentence). */
 export const COMMON_WORDS: ReadonlySet<string> = new Set(
   (
     "the and for you with that this is to of in it on be as at by or an are was not but have from they we he she his her " +
@@ -78,14 +97,20 @@ const Summary = z.object({
 });
 export type LearningSummary = z.infer<typeof Summary>;
 
+const Attempt = z.object({ at: z.string().datetime(), status: z.enum(["learned", "nothing", "retry"]), why: z.string().optional() });
+export type LearningAttempt = z.infer<typeof Attempt>;
+
 const State = z.object({
   /** Each page's seq learning has read up to. */
-  pages: z.record(z.string(), z.number().int()).default({}),
+  pages: z.record(z.string(), z.number().int()).catch({}).default({}),
   /** Set by the notice: the pass runs at or after it. */
-  after: z.string().datetime().optional(),
-  /** Glyph keys learning added (newest first); every other key is the person's own and never replaced. */
-  learned: z.array(z.string()).default([]),
-  last: Summary.optional(),
+  after: z.string().datetime().optional().catch(undefined),
+  /** Glyph keys learning added, newest first, with the hash of the glyph it saved. */
+  learned: z.record(z.string(), z.string()).catch({}).default({}),
+  /** The last pass that saved what it learned. */
+  last: Summary.optional().catch(undefined),
+  /** The last pass, whatever it came to. */
+  attempt: Attempt.optional().catch(undefined),
 });
 type State = z.infer<typeof State>;
 
@@ -96,10 +121,56 @@ export type LearningResult =
   | { status: "noticed"; after: string; strokes: number }
   | { status: "waiting"; after: string }
   | { status: "stale" }
+  | { status: "retry"; why: string }
   | { status: "learned"; summary: LearningSummary };
 
 /** What Settings › Handwriting shows about learning. */
-export type LearningView = { last: LearningSummary | null; after: string | null; learned: string[] };
+export type LearningView = { last: LearningSummary | null; after: string | null; learned: string[]; attempt: LearningAttempt | null; running: boolean };
+
+// ---------------------------------------------------------------- one pass at a time
+
+let tail: Promise<unknown> = Promise.resolve();
+const busy = new Set<string>();
+
+/** Whether a pass for `account` is running or waiting its turn in this process. */
+export function isLearning(account: string): boolean {
+  return busy.has(account);
+}
+
+/**
+ * Runs `pass` after every pass already queued in this process, so the daily passes and Learn now never read in
+ * parallel (each sends pictures to the raster worker and the reader). Callers check `isLearning` first.
+ */
+export function queueLearning<T>(account: string, pass: () => Promise<T>): Promise<T> {
+  busy.add(account);
+  const next = tail.then(pass, pass).finally(() => busy.delete(account));
+  tail = next.catch(() => undefined);
+  return next;
+}
+
+// ---------------------------------------------------------------- state
+
+/** A glyph's hash, the same however its JSON was stored (JSONB reorders keys). */
+export function glyphHash(glyph: Glyph): string {
+  const canonical = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(canonical)
+      : value && typeof value === "object"
+        ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical((value as Record<string, unknown>)[key])]))
+        : value;
+  return createHash("sha256").update(JSON.stringify(canonical(glyph))).digest("hex");
+}
+
+/** Keys learning added whose glyph is still the one it saved: the person has not taught them since. */
+function ownKeys(profile: StyleProfile | null, learned: Record<string, string>): string[] {
+  if (!profile) return [];
+  return Object.entries(learned)
+    .filter(([key, hash]) => {
+      const glyph = ownGlyph(profile.glyphs, key);
+      return glyph !== undefined && glyphHash(glyph) === hash;
+    })
+    .map(([key]) => key);
+}
 
 async function loadState(db: PrismaClient, account: string): Promise<State> {
   const row = await db.preference.findUnique({ where: { userId_key: { userId: account, key: STYLE_LEARNING_STATE } }, select: { value: true, deletedAt: true } });
@@ -108,7 +179,7 @@ async function loadState(db: PrismaClient, account: string): Promise<State> {
 }
 
 function saveState(db: PrismaClient | Prisma.TransactionClient, account: string, state: State) {
-  const value = state as unknown as Prisma.InputJsonValue;
+  const value = JSON.parse(JSON.stringify(state)) as Prisma.InputJsonValue;
   return db.preference.upsert({
     where: { userId_key: { userId: account, key: STYLE_LEARNING_STATE } },
     create: { userId: account, key: STYLE_LEARNING_STATE, value, source: "system" },
@@ -116,9 +187,16 @@ function saveState(db: PrismaClient | Prisma.TransactionClient, account: string,
   });
 }
 
+async function storedProfile(db: PrismaClient, account: string): Promise<{ version: number; profile: StyleProfile } | null> {
+  const row = await db.drawingStyleProfile.findUnique({ where: { userId: account }, select: { version: true, profile: true } });
+  if (!row) return null;
+  const checked = validateStyleProfile(row.profile);
+  return checked.ok ? { version: row.version, profile: checked.profile } : null;
+}
+
 export async function learningView(db: PrismaClient, account: string): Promise<LearningView> {
-  const state = await loadState(db, account);
-  return { last: state.last ?? null, after: state.after ?? null, learned: state.learned };
+  const [state, stored] = await Promise.all([loadState(db, account), storedProfile(db, account)]);
+  return { last: state.last ?? null, after: state.after ?? null, learned: ownKeys(stored?.profile ?? null, state.learned), attempt: state.attempt ?? null, running: isLearning(account) };
 }
 
 /** After the profile is deleted: learning starts again from new notes only, with no glyph of its own. */
@@ -126,23 +204,37 @@ export async function resetLearning(db: PrismaClient | Prisma.TransactionClient,
   const row = await db.preference.findUnique({ where: { userId_key: { userId: account, key: STYLE_LEARNING_STATE } }, select: { value: true } });
   const parsed = State.safeParse(row?.value ?? {});
   if (!row || !parsed.success) return;
-  await saveState(db, account, { pages: parsed.data.pages, learned: [] });
+  await saveState(db, account, { pages: parsed.data.pages, learned: {} });
 }
 
-type NewPage = { pageId: string; documentId: string; space: string; seq: number; strokes: number };
+// ---------------------------------------------------------------- what is new
 
-/** Pages in the account's own spaces where it wrote since learning last read them, most recently written first. */
+type NewPage = { pageId: string; documentId: string; space: string; targetKind: string; seq: number; strokes: number };
+
+/**
+ * Pages in the account's own spaces where it wrote since learning last read them, most recently written first. Pages
+ * whose seq has not moved are left out before any element is looked at; the rest are read on `(page_id, seq)`.
+ */
 async function newPages(db: PrismaClient, account: string, seen: Record<string, number>): Promise<NewPage[]> {
   return db.$queryRaw<NewPage[]>`
-    SELECT e.page_id AS "pageId", p.document_id AS "documentId", e.user_id AS space, MAX(e.seq)::int AS seq, COUNT(*)::int AS strokes
-    FROM drawing_elements e
-    JOIN drawing_pages p ON p.id = e.page_id
-    JOIN users s ON s.id = e.user_id AND (s.id = ${account} OR s.owner_id = ${account})
-    LEFT JOIN jsonb_each_text(${JSON.stringify(seen)}::jsonb) r ON r.key = e.page_id
-    WHERE e.created_by = ${account} AND NOT e.is_deleted AND e.data->>'type' = 'freedraw' AND e.seq > COALESCE(r.value::int, -1)
-    GROUP BY e.page_id, p.document_id, e.user_id
+    WITH seen AS (SELECT key AS page_id, value::int AS seq FROM jsonb_each_text(${JSON.stringify(seen)}::jsonb)),
+    moved AS (
+      SELECT p.id, p.document_id, p.user_id, d.target_kind, COALESCE(s.seq, -1) AS seen
+      FROM drawing_pages p
+      JOIN users u ON u.id = p.user_id AND (u.id = ${account} OR u.owner_id = ${account})
+      JOIN drawing_documents d ON d.id = p.document_id
+      LEFT JOIN seen s ON s.page_id = p.id
+      WHERE p.seq > COALESCE(s.seq, -1)
+    )
+    SELECT m.id AS "pageId", m.document_id AS "documentId", m.user_id AS space, m.target_kind AS "targetKind", MAX(e.seq)::int AS seq, COUNT(*)::int AS strokes
+    FROM moved m
+    JOIN drawing_elements e ON e.page_id = m.id AND e.seq > m.seen
+    WHERE e.created_by = ${account} AND NOT e.is_deleted AND e.data->>'type' = 'freedraw'
+    GROUP BY m.id, m.document_id, m.user_id, m.target_kind
     ORDER BY MAX(e.updated_at) DESC`;
 }
+
+// ---------------------------------------------------------------- arithmetic
 
 /** A stroke colour the profile can keep (`#rrggbb`, lower case); named and rgb() colours are left out. */
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -150,19 +242,11 @@ const hexOf = (strokes: readonly FreedrawElement[]) => strokes.map((stroke) => s
 
 const absolute = (stroke: FreedrawElement) => stroke.points.map(([px, py]) => [stroke.x + px, stroke.y + py] as [number, number]);
 
-function mostUsed<T>(values: readonly T[]): T | undefined {
-  const counts = new Map<T, number>();
-  let best: T | undefined;
-  let most = 0;
-  for (const value of values) {
-    const next = (counts.get(value) ?? 0) + 1;
-    counts.set(value, next);
-    if (next > most) {
-      most = next;
-      best = value;
-    }
-  }
-  return best;
+/** How much a writing space's units are scaled to a 640-wide column; null for ink that is not page writing. */
+function columnScale(stroke: FreedrawElement): number | null {
+  if (anchorOf(stroke)?.kind !== "block") return null;
+  const w = stroke.customData?.ensemble?.w;
+  return typeof w === "number" && w > 0 ? COLUMN / w : 1;
 }
 
 function byUse<T>(values: readonly T[]): T[] {
@@ -171,38 +255,46 @@ function byUse<T>(values: readonly T[]): T[] {
   return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([value]) => value);
 }
 
-const median = (values: readonly number[]) => {
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)]!;
-};
+const mostUsed = <T>(values: readonly T[]): T | undefined => byUse(values)[0];
+const median = (values: readonly number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
 
-/**
- * A line of writing's guide from its ink and its reading: letters reach `ASCENT_EM` above the baseline with an
- * ascender (or capital) and `DESCENT_EM` below with a descender, so the ink's height gives the x-height.
- */
-function guideOf(group: StrokeGroup, text: string): { baseline: number; xHeight: number; size: number } | null {
-  let top = Infinity;
-  let bottom = -Infinity;
+/** How far a line of text reaches above its baseline and below it, in x-heights. */
+const reachUp = (text: string) => (ASCENDERS.test(text) ? ASCENT_EM : DOTTED.test(text) ? DOT_EM : 1);
+const reachDown = (text: string) => (DESCENDERS.test(text) ? DESCENT_EM : 0);
+
+type Box = { top: number; bottom: number; left: number; right: number };
+
+function extent(group: StrokeGroup): Box {
+  const box: Box = { top: Infinity, bottom: -Infinity, left: Infinity, right: -Infinity };
   for (const stroke of group.strokes) {
-    for (const [, y] of absolute(stroke)) {
-      if (y < top) top = y;
-      if (y > bottom) bottom = y;
+    for (const [x, y] of absolute(stroke)) {
+      box.top = Math.min(box.top, y);
+      box.bottom = Math.max(box.bottom, y);
+      box.left = Math.min(box.left, x);
+      box.right = Math.max(box.right, x);
     }
   }
-  const up = ASCENDERS.test(text) ? ASCENT_EM : 1;
-  const down = DESCENDERS.test(text) ? DESCENT_EM : 0;
-  const size = (bottom - top) / (up + down);
+  return box;
+}
+
+/** A line of writing's guide from its ink and its reading: the ink's height in x-heights gives the x-height. */
+function guideOf(box: Box, text: string): { baseline: number; xHeight: number; size: number } | null {
+  const down = reachDown(text);
+  const size = (box.bottom - box.top) / (reachUp(text) + down);
   if (!Number.isFinite(size) || size <= 0) return null;
-  const baseline = bottom - down * size;
+  const baseline = box.bottom - down * size;
   return { baseline, xHeight: baseline - size, size };
 }
 
-type Learned = { profile: StyleProfile; learned: string[]; summary: LearningSummary };
+/** One group of page writing as read: its strokes, its reading, and how its units scale to a 640-wide column. */
+type ReadGroup = { group: StrokeGroup; text: string; scale: number };
+
+type Learned = { profile: StyleProfile; learned: Record<string, string>; summary: LearningSummary };
 
 /** The profile with what the new strokes and their readings show; null when they show nothing worth saving. */
-function learnFrom(base: StyleProfile, state: State, own: FreedrawElement[], read: Array<{ group: StrokeGroup; text: string }>, now: Date): Learned | null {
+function learnFrom(base: StyleProfile, state: State, own: FreedrawElement[], read: ReadGroup[], now: Date): Learned | null {
   const habits: string[] = [];
   const pen = { ...base.pen };
   const highlighter = { ...base.highlighter };
@@ -212,10 +304,21 @@ function learnFrom(base: StyleProfile, state: State, own: FreedrawElement[], rea
 
   if (pens.length >= STYLE_LEARNING.minPenStrokes) {
     pen.color = mostUsed(hexOf(pens)) ?? pen.color;
-    pen.width = clamp(mostUsed(pens.map((stroke) => stroke.strokeWidth)) ?? pen.width, 0.05, 8);
     palette = [...new Set([...byUse(hexOf(pens)), ...base.palette])].slice(0, 16);
     habits.push("pen", "colours");
-    const pressures = pens.filter((stroke) => !stroke.simulatePressure).flatMap((stroke) => stroke.pressures);
+    // Widths as on a 640-wide column, from page writing only (other ink has units of its own).
+    const widths = pens.flatMap((stroke) => {
+      const scale = columnScale(stroke);
+      return scale === null ? [] : [round2(stroke.strokeWidth * scale)];
+    });
+    if (widths.length >= STYLE_LEARNING.minPenStrokes) pen.width = clamp(mostUsed(widths)!, 0.05, 8);
+    // Pressures taken evenly across the strokes, at most `pressuresMax` of them.
+    const real = pens.filter((stroke) => !stroke.simulatePressure && stroke.pressures.length);
+    const total = real.reduce((sum, stroke) => sum + stroke.pressures.length, 0);
+    const step = Math.max(1, Math.ceil(total / STYLE_LEARNING.pressuresMax));
+    const pressures: number[] = [];
+    let index = 0;
+    for (const stroke of real) for (const value of stroke.pressures) if (index++ % step === 0) pressures.push(value);
     if (pressures.length >= 50) {
       pressures.sort((a, b) => a - b);
       const at = (q: number) => pressures[Math.min(pressures.length - 1, Math.floor(q * pressures.length))]!;
@@ -225,170 +328,219 @@ function learnFrom(base: StyleProfile, state: State, own: FreedrawElement[], rea
   }
   if (highlights.length >= STYLE_LEARNING.minHighlights) {
     highlighter.color = mostUsed(hexOf(highlights)) ?? highlighter.color;
-    highlighter.width = clamp(mostUsed(highlights.map((stroke) => stroke.strokeWidth)) ?? highlighter.width, 0.05, 12);
+    highlighter.width = clamp(mostUsed(highlights.map((stroke) => round2(stroke.strokeWidth * (columnScale(stroke) ?? 1)))) ?? highlighter.width, 0.05, 12);
     habits.push("highlighter");
   }
 
-  // Lines read as writing give the size, the line spacing and the slant; one common word gives a glyph.
+  // Lines of page writing give the size, the line spacing and the slant; a word read twice in one shape, a glyph.
   const sizes: number[] = [];
   const shapes: Glyph[] = [];
-  const multi: Array<{ height: number; lines: number }> = [];
-  const words = new Map<string, Glyph>();
-  for (const { group, text } of read) {
+  const multi: Array<{ height: number; lines: string[] }> = [];
+  const sightings = new Map<string, Glyph[]>();
+  for (const { group, text, scale } of read) {
     const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
     if (!lines.length || !/[\p{L}\p{N}]/u.test(text)) continue;
+    const box = extent(group);
     if (lines.length > 1) {
-      const ys = group.strokes.flatMap((stroke) => absolute(stroke).map(([, y]) => y));
-      multi.push({ height: Math.max(...ys) - Math.min(...ys), lines: lines.length });
+      multi.push({ height: (box.bottom - box.top) * scale, lines });
       continue;
     }
-    const guide = guideOf(group, lines[0]!);
+    const guide = guideOf(box, lines[0]!);
     if (!guide) continue;
-    sizes.push(guide.size);
+    sizes.push(guide.size * scale);
+    // A glyph holds at most GLYPH_X_MAX x-heights: a longer line would be cut short and read as leaning less.
+    if ((box.right - box.left) / guide.size > GLYPH_X_MAX) continue;
     const glyph = normaliseGlyph(group.strokes.map((stroke) => ({ points: absolute(stroke), pressures: stroke.simulatePressure ? [] : stroke.pressures })), guide);
     if (!glyph) continue;
     shapes.push(glyph);
     const word = lines[0]!;
-    if (COMMON_WORDS.has(word) && !words.has(word) && validateStyleProfile({ ...defaultStyleProfile(), glyphs: { [word]: glyph } }).ok) words.set(word, glyph);
+    const perLetter = glyph.advance / [...word].length;
+    if (!COMMON_WORDS.has(word) || perLetter < ADVANCE_PER_LETTER.min || perLetter > ADVANCE_PER_LETTER.max) continue;
+    if (!validateStyleProfile({ ...defaultStyleProfile(), glyphs: { [word]: glyph } }).ok) continue;
+    sightings.set(word, [...(sightings.get(word) ?? []), glyph]);
   }
   if (sizes.length >= STYLE_LEARNING.minSizes) {
     const size = median(sizes);
     pen.size = round2(clamp(size, 3, 40));
     habits.push("size");
-    const spacing = multi.map(({ height, lines }) => (height / size - ASCENT_EM - DESCENT_EM) / (lines - 1)).filter((value) => Number.isFinite(value) && value > 0);
+    // A reading of several lines: its first line's ascent and its last line's descent, the rest line spacing.
+    const spacing = multi
+      .map(({ height, lines }) => (height / size - reachUp(lines[0]!) - reachDown(lines.at(-1)!)) / (lines.length - 1))
+      .filter((value) => Number.isFinite(value) && value > 0);
     if (spacing.length) {
       pen.lineSpacing = round2(clamp(median(spacing), 1, 8));
       habits.push("line spacing");
     }
-    const slant = measureSlant(shapes);
-    if (slant !== 0) {
+    // Upright counts: only too few stems leaves the slant as it was.
+    const slant = slantOf(shapes);
+    if (slant !== null) {
       pen.slant = clamp(slant, -45, 45);
       habits.push("slant");
     }
   }
 
-  // Word samples: only where the person has none of their own; learning's own are replaced by newer ones.
+  // Word samples: sightings whose widths agree within a quarter, the one of middle width kept. Only where the person
+  // has no glyph of their own: learning replaces only keys it added whose glyph is still the one it saved.
   const glyphs: Record<string, Glyph> = Object.assign(Object.create(null), base.glyphs);
-  const mine = new Set(state.learned);
-  let learned = [...state.learned];
+  const mine = new Set(ownKeys(base, state.learned));
+  let learned: string[] = Object.keys(state.learned).filter((key) => mine.has(key));
   const added: string[] = [];
-  for (const [word, glyph] of words) {
+  for (const [word, seen] of sightings) {
+    const sorted = [...seen].sort((a, b) => a.advance - b.advance);
+    const middle = sorted[Math.floor(sorted.length / 2)]!;
+    if (sorted.filter((glyph) => Math.abs(glyph.advance - middle.advance) <= 0.25 * middle.advance).length < STYLE_LEARNING.minSightings) continue;
     if (ownGlyph(base.glyphs, word) && !mine.has(word)) continue;
     if (!mine.has(word) && Object.keys(glyphs).length >= GLYPH_KEYS_MAX) break;
-    glyphs[word] = glyph;
+    glyphs[word] = middle;
     learned = [word, ...learned.filter((key) => key !== word)];
     added.push(word);
   }
+  // Past the cap, learning's oldest words go; they are all its own (checked above), never a taught one.
   for (const old of learned.slice(STYLE_LEARNING.wordsMax)) delete glyphs[old];
   learned = learned.slice(0, STYLE_LEARNING.wordsMax);
 
   if (!habits.length && !added.length) return null;
   const checked = validateStyleProfile({ ...base, pen, highlighter, palette, glyphs });
   if (!checked.ok) return null;
-  return {
-    profile: checked.profile,
-    learned,
-    summary: { at: now.toISOString(), strokes: own.length, read: read.length, words: added, habits },
-  };
+  // Hashes of the glyphs as stored (the check rebuilds each one).
+  const kept = Object.fromEntries(learned.map((key) => [key, glyphHash(ownGlyph(checked.profile.glyphs, key)!)]));
+  return { profile: checked.profile, learned: kept, summary: { at: now.toISOString(), strokes: own.length, read: read.length, words: added, habits } };
 }
+
+// ---------------------------------------------------------------- the pass
+
+const allowed = (tx: Prisma.TransactionClient, account: string) =>
+  tx.$queryRaw<unknown[]>`SELECT 1 FROM users WHERE id = ${account} AND handwriting_ai_at IS NOT NULL FOR SHARE`.then((rows) => rows.length > 0);
 
 /**
  * One learning pass for `account`. Scheduled (the daily pass): with enough new handwriting and a week since the last
  * pass, it gives a day's notice and learns the next day. `now: true` (Learn now) learns at once from whatever is new.
+ * Run it through `queueLearning`.
  */
 export async function learnHandwritingStyle(db: PrismaClient, account: string, options: { now?: boolean; at?: Date } = {}): Promise<LearningResult> {
   const at = options.at ?? new Date();
-  const user = await db.user.findUnique({ where: { id: account }, select: { handwritingAiAt: true, ownerId: true } });
+  const user = await db.user.findUnique({ where: { id: account }, select: { handwritingAiAt: true, ownerId: true, moduleSet: true } });
   if (!user || user.ownerId) return { status: "off" };
   if (!user.handwritingAiAt) {
     await db.preference.deleteMany({ where: { userId: account, key: STYLE_LEARNING_STATE } });
     return { status: "off" };
   }
+  // The daily pass waits while the account has drawing turned off; Learn now is reached only with it on.
+  if (!options.now && !hasModule(user.moduleSet, "drawings")) return { status: "off" };
   const state = await loadState(db, account);
   const pages = await newPages(db, account, state.pages);
   const strokes = pages.reduce((sum, page) => sum + page.strokes, 0);
   if (!options.now) {
+    // A notice is good for its own pass: one the daily pass missed for days is given again.
+    if (state.after && at.getTime() > Date.parse(state.after) + 2 * STYLE_LEARNING.noticeHours * HOUR) state.after = undefined;
     const lastAt = state.last ? Date.parse(state.last.at) : 0;
-    if (strokes < STYLE_LEARNING.minStrokes || at.getTime() - lastAt < STYLE_LEARNING.intervalDays * DAY) return { status: "nothing", strokes };
+    if (strokes < STYLE_LEARNING.minStrokes || at.getTime() - lastAt < STYLE_LEARNING.intervalDays * DAY) {
+      if (state.after) await saveState(db, account, { ...state, after: undefined });
+      return { status: "nothing", strokes };
+    }
     if (!state.after) {
       const after = new Date(at.getTime() + STYLE_LEARNING.noticeHours * HOUR).toISOString();
-      await db.$transaction(async (tx) => {
+      const noticed = await db.$transaction(async (tx) => {
+        // With the account row held: turning the setting off waits for this, and then deletes the state it wrote.
+        if (!(await allowed(tx, account))) return false;
         await saveState(tx, account, { ...state, after });
         await tx.notification.create({
           data: {
             userId: account,
             kind: "style_learning",
             title: "Learning your handwriting tomorrow",
-            body: `Tomorrow Ensemble learns from ${strokes} new strokes of your handwriting, reading some of it with your skill learning model, so what it writes for you keeps looking like yours. Turn off "Let Ensemble's AI read and learn my handwriting" to stop it.`,
+            body: `Tomorrow Ensemble learns from ${strokes} new strokes of your handwriting in your own spaces. Pictures of some of it go to your skill learning model, so what Ensemble writes for you keeps looking like yours. Turn off "Let Ensemble's AI read and learn my handwriting" to stop it.`,
             url: "/settings?tab=handwriting",
           },
         });
+        return true;
       });
-      return { status: "noticed", after, strokes };
+      return noticed ? { status: "noticed", after, strokes } : { status: "off" };
     }
     if (Date.parse(state.after) > at.getTime()) return { status: "waiting", after: state.after };
   }
-  if (!pages.length) return { status: "nothing", strokes: 0 };
+  if (!pages.length) {
+    await saveState(db, account, { ...state, attempt: { at: at.toISOString(), status: "nothing" } });
+    return { status: "nothing", strokes: 0 };
+  }
 
-  // Read the newest pages first, up to the pass's bounds; pages left over wait for the next pass.
-  const taken = pages.slice(0, STYLE_LEARNING.pagesMax);
+  // The newest pages first, while the reading's budget and the stroke cap last. A page counts as read only when
+  // every new group of the account's came back read (or is not writing); the rest wait for the next pass.
   const budget = newReadBudget();
   const own: FreedrawElement[] = [];
-  const read: Array<{ group: StrokeGroup; text: string }> = [];
-  for (const page of taken) {
+  const read: ReadGroup[] = [];
+  const done: Record<string, number> = {};
+  let why: string | null = null;
+  for (const page of pages.slice(0, STYLE_LEARNING.pagesMax)) {
+    if (budget.left <= 0 || budget.renderMs <= 0 || budget.reader === false || own.length >= STYLE_LEARNING.strokesMax) break;
     const seen = state.pages[page.pageId] ?? -1;
     const fresh = new Set(
       (await db.drawingElement.findMany({ where: { pageId: page.pageId, createdBy: account, seq: { gt: seen }, isDeleted: false }, select: { elementId: true } })).map((row) => row.elementId),
     );
     const rows = await pageElements(db, page.pageId);
+    const consent = await consentOf(db, rows);
+    // Habits count every new stroke, marks on typed text included, whose writer and last editor both allow it.
+    const mineNew = strokesOf(rows.map((row) => row.element)).filter((stroke) => fresh.has(stroke.id) && consent.stroke(stroke.id));
+    const room = STYLE_LEARNING.strokesMax - own.length;
+    // A page that would pass the cap waits for the next pass (unless it is the first, which is measured in part).
+    if (mineNew.length > room && own.length > 0) break;
+    own.push(...mineNew.slice(0, room));
     const handwriting = handwritingStrokes(rows.map((row) => row.element));
-    // Habits count every new stroke, marks on typed text included (a highlighter is mostly used on typed words).
-    for (const stroke of strokesOf(rows.map((row) => row.element))) if (fresh.has(stroke.id) && own.length < STYLE_LEARNING.strokesMax) own.push(stroke);
     const authorOf = new Map(rows.map((row) => [row.element.id, row.author]));
     const groups = strokeGroups(handwriting, (stroke) => authorOf.get(stroke.id) ?? null);
-    const consent = await consentOf(db, rows);
-    const mineNow = (group: StrokeGroup) => group.author === account && group.strokes.some((stroke) => fresh.has(stroke.id));
-    const readings = await readHandwriting(db, {
-      space: page.space,
-      account,
-      documentId: page.documentId,
-      pageId: page.pageId,
-      groups,
-      eligible: consent.group,
-      readNew: true,
-      wanted: mineNow,
-      budget,
-    });
+    const wanted = (group: StrokeGroup) => group.author === account && group.strokes.some((stroke) => fresh.has(stroke.id));
+    const readings = await readHandwriting(db, { space: page.space, account, documentId: page.documentId, pageId: page.pageId, groups, eligible: consent.group, readNew: true, wanted, budget });
+    let complete = true;
     for (const group of groups) {
+      if (!wanted(group)) continue;
       const reading = readings.get(group.key);
-      if (mineNow(group) && reading?.status === "read" && reading.text.trim()) read.push({ group, text: reading.text.trim() });
+      if (reading?.status === "later") {
+        complete = false;
+        why ??= reading.why;
+        continue;
+      }
+      if (reading?.status !== "read" || !reading.text.trim()) continue;
+      // Size, spacing, slant and glyphs come from page writing only: other ink has units of its own.
+      const scale = PAGE_KINDS.has(page.targetKind) ? columnScale(group.strokes[0]!) : null;
+      if (scale !== null) read.push({ group, text: reading.text.trim(), scale });
     }
+    if (complete) done[page.pageId] = page.seq;
   }
 
-  const row = await db.drawingStyleProfile.findUnique({ where: { userId: account }, select: { version: true, profile: true } });
-  const stored = row ? validateStyleProfile(row.profile) : null;
-  const base = stored?.ok ? stored.profile : defaultStyleProfile();
+  // Nothing could be read (no model that reads pictures, a paused agent, the hourly limit, a failed call): nothing
+  // counts as read, and the daily pass tries again tomorrow without a new notice.
+  if (!read.length && why) {
+    await saveState(db, account, { ...state, attempt: { at: at.toISOString(), status: "retry", why } });
+    return { status: "retry", why };
+  }
+
+  const stored = await storedProfile(db, account);
+  const base = stored?.profile ?? defaultStyleProfile();
   const result = learnFrom(base, state, own, read, at);
-  const pagesRead = { ...state.pages, ...Object.fromEntries(taken.map((page) => [page.pageId, page.seq])) };
+  const merged = { ...state.pages, ...done };
+  // Pages that are gone (deleted, or their target is) are dropped from the state.
+  const live = new Set((await db.drawingPage.findMany({ where: { id: { in: Object.keys(merged) } }, select: { id: true } })).map((row) => row.id));
+  const pagesRead = Object.fromEntries(Object.entries(merged).filter(([id]) => live.has(id)));
   const summary: LearningSummary = result?.summary ?? { at: at.toISOString(), strokes: own.length, read: read.length, words: [], habits: [] };
+  const attempt: LearningAttempt = { at: at.toISOString(), status: result ? "learned" : "nothing" };
 
   // Saved with the account row held, as a Teach save is (routes/drawing-style.ts): turning the setting off waits
-  // for this and then deletes what it wrote, and a save from the Teach page since this pass began wins.
+  // for this and then deletes what it wrote. The profile is read again after the reading, and a Teach save since
+  // then wins (the version no longer matches): this pass is dropped and the next one tries again.
   const saved = await db.$transaction(async (tx) => {
-    const allowed = await tx.$queryRaw<unknown[]>`SELECT 1 FROM users WHERE id = ${account} AND handwriting_ai_at IS NOT NULL FOR SHARE`;
-    if (!allowed.length) return "off" as const;
+    if (!(await allowed(tx, account))) return "off" as const;
     if (result) {
       const glyphCount = Object.keys(result.profile.glyphs).length;
       const profile = result.profile as unknown as Prisma.InputJsonValue;
-      if (row) {
-        const { count } = await tx.drawingStyleProfile.updateMany({ where: { userId: account, version: row.version }, data: { profile, glyphCount, version: { increment: 1 } } });
+      if (stored) {
+        const { count } = await tx.drawingStyleProfile.updateMany({ where: { userId: account, version: stored.version }, data: { profile, glyphCount, version: { increment: 1 } } });
         if (!count) return "stale" as const;
       } else {
         const created = await tx.drawingStyleProfile.createMany({ data: [{ userId: account, profile, glyphCount }], skipDuplicates: true });
         if (!created.count) return "stale" as const;
       }
     }
-    await saveState(tx, account, { pages: pagesRead, learned: result?.learned ?? state.learned, last: summary });
+    await saveState(tx, account, { pages: pagesRead, learned: result?.learned ?? state.learned, last: result ? summary : state.last, attempt });
     return "saved" as const;
   });
   if (saved === "off") return { status: "off" };

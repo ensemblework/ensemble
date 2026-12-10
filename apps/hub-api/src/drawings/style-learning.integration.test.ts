@@ -18,7 +18,10 @@ after(() => h.close());
 const MODULES = "diagrams,drawings,skills";
 const URL = "/api/drawings/style";
 let read = 0;
+/** When set, the stand-in reader fails with this, as a model that cannot answer does. */
+let failing: string | null = null;
 setHandwritingReaderForTests(async (pictures) => {
+  if (failing) throw new Error(failing);
   read += pictures.length;
   return pictures.map(() => "the");
 });
@@ -84,7 +87,29 @@ function handwriting(count: number): FreedrawElement[] {
 }
 
 const DAY = 86_400_000;
-const getStyle = async (user: HttpUser) => (await user.inject({ method: "GET", url: URL })).json() as { profile: StyleProfile | null; version: number; learning: { last: { words: string[]; habits: string[]; strokes: number } | null; after: string | null; learned: string[] } };
+type Style = {
+  profile: StyleProfile | null;
+  version: number;
+  learning: { last: { words: string[]; habits: string[]; strokes: number } | null; after: string | null; learned: string[]; attempt: { status: string; why?: string } | null; running: boolean };
+};
+const getStyle = async (user: HttpUser) => (await user.inject({ method: "GET", url: URL })).json() as Style;
+
+/** Learn now, as the page asks for it: 202 at once, the pass in the background; then its outcome. */
+async function learnNow(user: HttpUser): Promise<Style> {
+  const response = await user.inject({ method: "POST", url: `${URL}/learn` });
+  assert.equal(response.statusCode, 202, response.body);
+  for (let i = 0; i < 400; i += 1) {
+    const style = await getStyle(user);
+    if (!style.learning.running) return style;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error("the pass did not finish");
+}
+
+const pagesRead = async (account: string) => {
+  const row = await h.prisma.preference.findUnique({ where: { userId_key: { userId: account, key: STYLE_LEARNING_STATE } } });
+  return Object.keys(((row?.value ?? {}) as { pages?: Record<string, number> }).pages ?? {}).length;
+};
 
 test("a scheduled pass gives a day's notice, then learns the pen, the size and a common word", async () => {
   const mira = await person();
@@ -144,24 +169,35 @@ test("nothing is learned without consent, without enough new ink, or from ink in
   assert.equal(await h.prisma.notification.count({ where: { userId: { in: [off.id, few.id, guest.id] }, kind: "style_learning" } }), 0);
 });
 
-test("Learn now learns at once and never replaces a glyph the person taught", async () => {
+test("Learn now learns in the background, and a word the person taught is never replaced, before or after", async () => {
   const ada = await person();
   // A taught "the": one stroke, unlike the three the notes have.
-  const taught = { ...defaultStyleProfile(), glyphs: { the: { strokes: [{ points: [[0, -1], [1, 0]], pressures: [] }], advance: 1 } } };
-  assert.equal((await ada.inject({ method: "PUT", url: URL, payload: { profile: taught, version: 0 } })).statusCode, 200);
+  const taughtThe = { strokes: [{ points: [[0, -1], [1, 0]] as Array<[number, number]>, pressures: [] }], advance: 1 };
+  assert.equal((await ada.inject({ method: "PUT", url: URL, payload: { profile: { ...defaultStyleProfile(), glyphs: { the: taughtThe } }, version: 0 } })).statusCode, 200);
   await notes(ada.id, ada.id, handwriting(12));
-
-  const response = await ada.inject({ method: "POST", url: `${URL}/learn` });
-  assert.equal(response.statusCode, 200, response.body);
-  const body = response.json() as { profile: StyleProfile; version: number; result: { status: string }; learning: { last: { words: string[] } } };
-  assert.equal(body.result.status, "learned");
-  assert.equal(body.version, 2);
-  assert.equal(body.profile.glyphs.the!.strokes.length, 1, "the taught glyph stays");
-  assert.deepEqual(body.learning.last.words, []);
-  assert.equal(body.profile.pen.color, "#1971c2", "habits are still learned");
+  const first = await learnNow(ada);
+  assert.equal(first.learning.attempt?.status, "learned");
+  assert.equal(first.version, 2);
+  assert.equal(first.profile!.glyphs.the!.strokes.length, 1, "the taught glyph stays");
+  assert.deepEqual(first.learning.learned, []);
+  assert.equal(first.profile!.pen.color, "#1971c2", "habits are still learned");
   assert.equal(await h.prisma.notification.count({ where: { userId: ada.id, kind: "style_learning" } }), 0, "Learn now needs no notice");
-  // Nothing new: the pass says so.
-  assert.equal(((await ada.inject({ method: "POST", url: `${URL}/learn` })).json() as { result: { status: string } }).result.status, "nothing");
+  assert.equal((await learnNow(ada)).learning.attempt?.status, "nothing", "nothing new since");
+
+  // Learned first, then taught: the taught one stays through the next pass.
+  const kai = await person();
+  await notes(kai.id, kai.id, handwriting(12));
+  const learned = await learnNow(kai);
+  assert.deepEqual(learned.learning.learned, ["the"]);
+  assert.equal(learned.profile!.glyphs.the!.strokes.length, 3);
+  const taught = await kai.inject({ method: "PUT", url: URL, payload: { profile: { ...learned.profile!, glyphs: { ...learned.profile!.glyphs, the: taughtThe } }, version: learned.version } });
+  assert.equal(taught.statusCode, 200, taught.body);
+  assert.deepEqual((await getStyle(kai)).learning.learned, [], "taught over: no longer learning's own");
+  await notes(kai.id, kai.id, handwriting(12));
+  const again = await learnNow(kai);
+  assert.equal(again.learning.attempt?.status, "learned");
+  assert.equal(again.profile!.glyphs.the!.strokes.length, 1, "the taught glyph is never replaced");
+  assert.deepEqual(again.learning.learned, []);
 
   // Only from a signed-in page or the phone, and only with consent.
   const key = await h.asToken(ada, "full");
@@ -170,10 +206,53 @@ test("Learn now learns at once and never replaces a glyph the person taught", as
   assert.equal((await off.inject({ method: "POST", url: `${URL}/learn` })).statusCode, 403);
 });
 
+test("handwriting that could not be read is read on a later pass: nothing counts as read until it is", async () => {
+  const mo = await person();
+  await notes(mo.id, mo.id, handwriting(12));
+  failing = "the model is offline";
+  try {
+    const result = await learnHandwritingStyle(h.prisma, mo.id, { now: true });
+    assert.equal(result.status, "retry");
+    assert.match((result as { why: string }).why, /the model is offline/);
+  } finally {
+    failing = null;
+  }
+  const after = await getStyle(mo);
+  assert.equal(after.learning.attempt?.status, "retry");
+  assert.equal(after.learning.last, null, "no pass is recorded, so the daily pass does not wait a week");
+  assert.equal(await pagesRead(mo.id), 0, "the page is not counted as read");
+  assert.equal((await learnHandwritingStyle(h.prisma, mo.id, { now: true })).status, "learned", "read once a model answers");
+  assert.equal(await pagesRead(mo.id), 1);
+
+  // More groups than one reading takes: the page counts as read only once all of them were.
+  const ana = await person();
+  await notes(ana.id, ana.id, handwriting(50));
+  const before = read;
+  assert.equal((await learnHandwritingStyle(h.prisma, ana.id, { now: true })).status, "learned");
+  assert.equal(read - before, 24, "one reading's 24 groups");
+  assert.equal(await pagesRead(ana.id), 0);
+  await learnHandwritingStyle(h.prisma, ana.id, { now: true });
+  assert.equal(await pagesRead(ana.id), 0, "48 of 50 read");
+  await learnHandwritingStyle(h.prisma, ana.id, { now: true });
+  assert.equal(read - before, 50, "every group read once, the rest from the cache");
+  assert.equal(await pagesRead(ana.id), 1);
+  assert.equal((await learnHandwritingStyle(h.prisma, ana.id, { now: true })).status, "nothing");
+});
+
+test("a notice is good for its own pass: one missed for days is given again", async () => {
+  const lu = await person();
+  await notes(lu.id, lu.id, handwriting(50));
+  const start = new Date();
+  assert.equal((await learnHandwritingStyle(h.prisma, lu.id, { at: start })).status, "noticed");
+  const late = new Date(start.getTime() + 3 * 86_400_000);
+  assert.equal((await learnHandwritingStyle(h.prisma, lu.id, { at: late })).status, "noticed", "a fresh notice, not a pass");
+  assert.equal(await h.prisma.notification.count({ where: { userId: lu.id, kind: "style_learning" } }), 2);
+});
+
 test("Delete keeps what was read but not what was learned; turning the setting off forgets it all", async () => {
   const kai = await person();
   await notes(kai.id, kai.id, handwriting(12));
-  assert.equal(((await kai.inject({ method: "POST", url: `${URL}/learn` })).json() as { result: { status: string } }).result.status, "learned");
+  assert.equal((await learnNow(kai)).learning.attempt?.status, "learned");
   assert.deepEqual((await getStyle(kai)).learning.learned, ["the"]);
 
   assert.equal((await kai.inject({ method: "DELETE", url: URL })).statusCode, 204);
@@ -182,10 +261,10 @@ test("Delete keeps what was read but not what was learned; turning the setting o
   assert.deepEqual(cleared.learning.learned, []);
   assert.equal(cleared.learning.last, null);
   // The old notes stay read: deleted handwriting is not learned again from them.
-  assert.equal(((await kai.inject({ method: "POST", url: `${URL}/learn` })).json() as { result: { status: string } }).result.status, "nothing");
+  assert.equal((await learnNow(kai)).learning.attempt?.status, "nothing");
 
   await notes(kai.id, kai.id, handwriting(12));
-  assert.equal(((await kai.inject({ method: "POST", url: `${URL}/learn` })).json() as { result: { status: string } }).result.status, "learned");
+  assert.equal((await learnNow(kai)).learning.attempt?.status, "learned");
   const response = await kai.inject({ method: "PATCH", url: "/api/auth/me", payload: { handwritingAi: false } });
   assert.equal(response.statusCode, 200, response.body);
   assert.equal(await h.prisma.preference.count({ where: { userId: kai.id, key: STYLE_LEARNING_STATE } }), 0);

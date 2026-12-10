@@ -5,7 +5,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { requireBrowserOrPhone } from "../bridge/auth.js";
 import { accountIdOf } from "../lib/auth.js";
 import { declareModule } from "../lib/module-gate.js";
-import { learnHandwritingStyle, learningView, resetLearning, type LearningResult } from "../drawings/style-learning.js";
+import { isLearning, learnHandwritingStyle, learningView, queueLearning, resetLearning } from "../drawings/style-learning.js";
 
 // The drawing style profile (docs/stylus-drawing-build.md D6): one per account, written by Teach my handwriting
 // and by learning from their notes (drawings/style-learning.ts: the weekly pass, or Learn now here), read when an agent draws in the person's
@@ -40,9 +40,6 @@ function view(row: Row | null) {
   return { profile: row.profile as unknown as StyleProfile, version: row.version, glyphCount: row.glyphCount, updatedAt: row.updatedAt.toISOString() };
 }
 
-/** Accounts with a Learn now pass running in this process. */
-const learningNow = new Set<string>();
-
 export async function drawingStyleRoutes(app: FastifyInstance): Promise<void> {
   declareModule(app, "drawings");
   const db = app.prisma;
@@ -55,23 +52,19 @@ export async function drawingStyleRoutes(app: FastifyInstance): Promise<void> {
     return { ...view(row), learning };
   });
 
-  // Learn now (Settings › Handwriting): a learning pass at once, from whatever the person wrote since the last.
+  // Learn now (Settings › Handwriting): a learning pass from whatever the person wrote since the last, in the
+  // background (one pass at a time in this process, shared with the daily passes). The page follows
+  // `learning.running` and shows the pass's outcome (`learning.attempt`).
   app.post("/api/drawings/style/learn", async (request, reply) => {
     requireBrowserOrPhone(request);
     const userId = account(request);
     if (!(await consented(db, userId))) return reply.code(403).send({ error: CONSENT_NEEDED });
-    if (learningNow.has(userId)) return reply.code(409).send({ error: "Ensemble is already learning your handwriting. Try again in a minute." });
-    learningNow.add(userId);
-    let result: LearningResult;
-    try {
-      result = await learnHandwritingStyle(db, userId, { now: true });
-    } finally {
-      learningNow.delete(userId);
+    if (!isLearning(userId)) {
+      void queueLearning(userId, () => learnHandwritingStyle(db, userId, { now: true })).catch((error: unknown) => request.log.warn({ err: error, userId }, "Learn now failed"));
     }
-    if (result.status === "off") return reply.code(403).send({ error: CONSENT_NEEDED });
-    if (result.status === "stale") return reply.code(409).send({ error: STALE });
-    const [row, state] = await Promise.all([db.drawingStyleProfile.findUnique({ where: { userId }, select }), learningView(db, userId)]);
-    return { ...view(row), learning: state, result };
+    const [row, learning] = await Promise.all([db.drawingStyleProfile.findUnique({ where: { userId }, select }), learningView(db, userId)]);
+    // Running as far as the page knows, even if the pass already ended: the page then reads its outcome.
+    return reply.code(202).send({ ...view(row), learning: { ...learning, running: true } });
   });
 
   app.put("/api/drawings/style", { bodyLimit: STYLE_PROFILE_MAX_BYTES + 16 * 1024 }, async (request, reply) => {

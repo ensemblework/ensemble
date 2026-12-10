@@ -10,7 +10,11 @@ import type { PrismaClient } from "@prisma/client";
  * account's style profile goes as well, taught glyphs included: it exists only with the setting on (D6), and so does
  * what learning kept about which notes it read.
  */
-/** The learning pass's state (drawings/style-learning.ts): which notes it read, which glyphs it added, and when. */
+/**
+ * The learning pass's state (drawings/style-learning.ts): which notes it read, which glyphs it added, and when. Kept
+ * here, with what turning the setting off deletes, so this file needs nothing from the learning pass (which reads ink
+ * through view.ts, which needs this file).
+ */
 export const STYLE_LEARNING_STATE = "hub.style-learning";
 
 export async function forgetHandwriting(db: PrismaClient, account: string): Promise<number> {
