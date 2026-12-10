@@ -228,7 +228,8 @@ export async function syncSkills(options: SyncOptions): Promise<SyncResult> {
           try {
             const body = await api(paths.body(entry.id), { accept: "text/markdown" });
             if (!body.ok) throw new SyncError(await errorOf(body), body.status);
-            const text = new TextDecoder().decode(await boundedBytes(body, SKILL_BODY_MAX * 4));
+            // A leading BOM is part of the text Ensemble hashed: a default decoder drops it, and the hash would never match.
+            const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await boundedBytes(body, SKILL_BODY_MAX * 4));
             if (text.length > SKILL_BODY_MAX || sha256Text(text) !== entry.sha256) throw new SyncError("A skill changed while it was copied.", 409);
             await writeInStore(root, [...parts, "SKILL.md"], text);
             result.bodies += 1;
