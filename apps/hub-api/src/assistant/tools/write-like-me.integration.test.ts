@@ -5,6 +5,7 @@
  * without the person's consent or a taught hand.
  */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 import { defaultStyleProfile, normaliseGlyph, type StyleProfile } from "@ensemble/drawing";
 import { nodeSize, parseDiagram } from "@ensemble/block-diagrams";
@@ -18,6 +19,7 @@ const { withUndoGroup, undoLast, redoLast } = await import("../../lib/undo.js");
 const { readPage, findTarget, documentOf, documentPages } = await import("../../drawings/store.js");
 const { toolsForTurn } = await import("../apps.js");
 const { runInScope } = await import("../../sharing/context.js");
+const { nodeWithoutTools } = await import("../../node/brain.js");
 after(() => h.close());
 
 const MODULES = "diagrams,drawings,skills";
@@ -256,4 +258,23 @@ test("drawing like the person is offered with both modules, consent and a profil
   });
   const made = await h.prisma.blockDiagram.findFirstOrThrow({ where: { userId: owner.space, title: "Theirs" } });
   assert.equal(parseDiagram(made.source).model.meta.direction, "right");
+});
+
+test("drawing like the person is pressed by the person only, and left out of Node turns someone else started", async () => {
+  const user = await h.asUser();
+  await h.prisma.user.update({ where: { id: user.id }, data: { onboardingCompletedAt: new Date(), emailVerifiedAt: new Date(), moduleSet: MODULES, handwritingAiAt: new Date() } });
+  await h.prisma.drawingStyleProfile.create({ data: { userId: user.id, profile: { ...hand(), diagram: { ...defaultStyleProfile().diagram, direction: "right", set: ["direction"] } } as object, glyphCount: 4 } });
+  const drawTool = drawingTools.find((entry) => entry.name === "hub_draw_like_me")!;
+  const prepared = await drawTool.prepare!(ctxOf(user.id), drawTool.input.parse({ title: "Flow", text: 'node a "Start" shape rectangle\nnode b "End" shape rectangle\nedge a > b' }));
+  const conversationId = randomUUID();
+  const callId = randomUUID();
+  await h.prisma.assistantConversation.create({ data: { id: conversationId, userId: user.id } });
+  await h.prisma.assistantMessage.create({ data: { userId: user.id, conversationId, role: "assistant", toolCalls: [{ id: callId, name: drawTool.name, input: prepared, state: "awaiting_approval", isWrite: true }] as never } });
+  const press = (who: { inject: typeof user.inject }) => who.inject({ method: "POST", url: "/api/assistant/apply", payload: { name: drawTool.name, conversationId, callId, input: prepared } });
+  assert.equal((await press(await h.asToken(user, "full"))).statusCode, 403);
+  assert.equal(await h.prisma.blockDiagram.count({ where: { userId: user.id } }), 0);
+  const applied = await press(user);
+  assert.equal(applied.statusCode, 200, applied.body);
+  assert.equal(await h.prisma.blockDiagram.count({ where: { userId: user.id } }), 1);
+  assert.ok(nodeWithoutTools({ webTools: true, fromNonOwner: true }).includes(drawTool.name));
 });

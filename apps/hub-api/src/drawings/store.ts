@@ -313,7 +313,7 @@ export async function documentForTargetTx(tx: Prisma.TransactionClient, input: {
   if (target.kind === "whiteboard" || target.kind === "file" || !target.id) throw new DrawingError(409, "Write something on this page before drawing on it.", "no_page");
   const made = await tx.$executeRaw`
     INSERT INTO drawing_documents (id, user_id, target_kind, target_id, created_by, updated_by, created_at, updated_at)
-    VALUES (${randomUUID()}, ${space}, ${target.kind}, ${target.id}, ${account}, ${account}, now(), now())
+    VALUES (${randomUUID()}, ${space}, ${target.kind}, ${target.id}, ${account}, ${account}, (NOW() AT TIME ZONE 'UTC'), (NOW() AT TIME ZONE 'UTC'))
     ON CONFLICT (user_id, target_kind, target_id) DO NOTHING`;
   const document = await tx.drawingDocument.findFirstOrThrow({ where: { userId: space, targetKind: target.kind, targetId: target.id } });
   if (made) await addPages(tx, document, account, [null]);

@@ -88,6 +88,11 @@ export interface EnsembleData {
   by?: "agent";
   /** The agent change that made the element: Undo of the change deletes the elements carrying its id. */
   change?: string;
+  /**
+   * What an agent wrote in the person's hand, on the first stroke of each piece of writing (`AGENT_TEXT_MAX`
+   * characters at most), so a reading shows it without reading the strokes as the person's handwriting.
+   */
+  text?: string;
   /** Whiteboard text-ink attachment: the stroke shares an innermost group with exactly one text element. */
   attached?: true;
 }

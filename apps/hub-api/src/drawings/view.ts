@@ -1,8 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
-import { anchorOf, type DrawingElement, type FreedrawElement, type StoredElement } from "@ensemble/drawing";
+import { anchorOf, ensembleData, type DrawingElement, type FreedrawElement, type StoredElement } from "@ensemble/drawing";
 import { parseDiagram } from "@ensemble/block-diagrams";
 import { documentOf, documentPages, readPage, type Target } from "./store.js";
-import { count, handwritingStrokes, isHighlighter, pageLines, readMark, strokeGroups, strokesOf, type StrokeGroup } from "./read.js";
+import { byAgent, count, handwritingStrokes, isHighlighter, pageLines, readMark, strokeGroups, strokesOf, type StrokeGroup } from "./read.js";
 import { handwritingAllowed } from "./consent.js";
 import { newReadBudget, readHandwriting, type ReadBudget, type Reading } from "./transcribe.js";
 import { inkPicture, type InkPicture } from "./raster.js";
@@ -200,6 +200,11 @@ async function textTargetView(work: PageWork, target: Target): Promise<DrawingVi
     else if (kind === "block") lost.push(handwritingLine(group, readings.get(group.key)));
     else free.push(handwritingLine(group, readings.get(group.key), "drawn on the page"));
   }
+  for (const { anchor, line } of agentWriting(strokes)) {
+    if (anchor?.kind === "block" && known.has(anchor.id)) put(anchor.id, line);
+    else if (anchor?.kind === "block") lost.push(line);
+    else free.push(line);
+  }
 
   // Each id's ink goes after the last line inside that block (a list's after its last item), once.
   const lastLine = new Map<string, number>();
@@ -229,6 +234,17 @@ async function textTargetView(work: PageWork, target: Target): Promise<DrawingVi
   return { text: out.join("\n"), strokes: strokes.length, marks, handwriting: tally(groups, readings), pages: 1, picture: picture.picture, pictureNote: picture.note };
 }
 
+/**
+ * Writing an agent did in the person's hand, as the text it wrote (kept on each piece's first stroke): never read
+ * as the person's handwriting, and never blank, so an agent sees it is there and does not write it again.
+ */
+function agentWriting(strokes: readonly FreedrawElement[]): Array<{ anchor: ReturnType<typeof anchorOf>; line: string }> {
+  return strokes.flatMap((stroke) => {
+    const text = byAgent(stroke) ? ensembleData(stroke)?.text : undefined;
+    return text ? [{ anchor: anchorOf(stroke), line: `[ink] written by Ensemble in your hand: ${quoted(text)}` }] : [];
+  });
+}
+
 /** A diagram: its blocks and lines, and the ink in each block and on the canvas. */
 async function diagramView(work: PageWork, target: Target): Promise<DrawingView> {
   const row = target.id ? await work.db.blockDiagram.findFirst({ where: { id: target.id, userId: work.space }, select: { source: true } }) : null;
@@ -244,6 +260,10 @@ async function diagramView(work: PageWork, target: Target): Promise<DrawingView>
     const [kind, id] = group.anchor.split(/:(.*)/s) as [string, string | undefined];
     if (kind === "node" && id) inkByNode.set(id, [...(inkByNode.get(id) ?? []), handwritingLine(group, readings.get(group.key), "handwritten in this block")]);
     else free.push(handwritingLine(group, readings.get(group.key), "drawn on the canvas"));
+  }
+  for (const { anchor, line } of agentWriting(strokes)) {
+    if (anchor?.kind === "node") inkByNode.set(anchor.id, [...(inkByNode.get(anchor.id) ?? []), line]);
+    else free.push(line);
   }
   const out: string[] = [header(target, strokes, 0, groups.length), ""];
   if (model) {

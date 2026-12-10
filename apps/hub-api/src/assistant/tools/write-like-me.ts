@@ -17,7 +17,7 @@ import { BLOCK_ID_ATTR, SPACE_ATTR, blockIdsOf, isBlockId, spaceHeight } from "@
 import { pageLines } from "../../drawings/read.js";
 import { INK_PAGE_BYTES, INK_SPACE_BYTES, documentForTargetTx, documentOf, documentPages, findTarget, spaceInkBytes, writeElementsTx, type Target } from "../../drawings/store.js";
 import { takeHourly } from "../../drawings/transcribe.js";
-import { recordInkUndo, undoGroupLabel } from "../../lib/undo.js";
+import { recordInkUndo, relabelUndoSince, undoLabelsMark } from "../../lib/undo.js";
 import { sseHub } from "../../lib/sse.js";
 import { writePageContent } from "../../pages/store.js";
 import { defineTool, toolOk, type ToolContext } from "../types.js";
@@ -40,6 +40,9 @@ export const WRITES_PER_HOUR = 60;
 export const TYPED_LINES_MAX = 40;
 export const TYPED_CHARS_MAX = MAX_MARKDOWN;
 const PREPARED = "Set by Ensemble when it prepares the call; leave out.";
+
+/** A refusal the person reads as it is (at Apply too, where an unmarked error would be "Something went wrong"). */
+export const refusal = (message: string, statusCode = 409) => Object.assign(new Error(message), { statusCode });
 
 const input = z.object({
   route: z.enum(["page", "task", "diagram"]).describe("page: a page by its id; task: a task's page by the task's id; diagram: a block diagram by its id"),
@@ -80,12 +83,12 @@ export async function handOf(ctx: ToolContext, db: Db, options: { hold?: boolean
     ? (await db.$queryRaw<unknown[]>`SELECT 1 FROM users WHERE id = ${account} AND handwriting_ai_at IS NOT NULL FOR SHARE`).length > 0
     : Boolean((await db.user.findUnique({ where: { id: account }, select: { handwritingAiAt: true } }))?.handwritingAiAt);
   if (!consented) {
-    throw new Error("The person has not let Ensemble's AI read and learn their handwriting (Settings › Account), so nothing can be written in their hand.");
+    throw refusal("The person has not let Ensemble's AI read and learn their handwriting (Settings › Account), so nothing can be written in their hand.", 403);
   }
   const row = await db.drawingStyleProfile.findUnique({ where: { userId: account }, select: { profile: true, version: true } });
   const checked = row ? validateStyleProfile(row.profile) : null;
   if (!row || !checked?.ok || (options.glyphs !== false && !Object.keys(checked.profile.glyphs).length)) {
-    throw new Error("The person has not taught Ensemble their handwriting yet (Settings › Handwriting), so nothing can be written in their hand.");
+    throw refusal("The person has not taught Ensemble their handwriting yet (Settings › Handwriting), so nothing can be written in their hand.");
   }
   return { profile: checked.profile, version: row.version };
 }
@@ -119,10 +122,10 @@ async function surfaceOf(db: Db, ctx: ToolContext, target: Target, options: { lo
 function specOf(surface: Surface, items: unknown[]): InkSpec {
   const ids = surface.kind === "page" ? blockIdsOf(surface.content as PageDocument) : Object.keys(surface.model.nodes);
   const checked = validateInkSpec({ items }, { kind: surface.kind, ids: new Set(ids) });
-  if (!checked.ok) throw new Error(`The ink spec was refused: ${checked.reason}`);
+  if (!checked.ok) throw refusal(`The ink spec was refused: ${checked.reason}`, 400);
   if (surface.kind === "diagram") {
     const box = nodeBox(surface.model);
-    for (const item of checked.spec.items) if (item.kind === "write" && "node" in item.at && !box(item.at.node)) throw new Error(`That block has no box to write under: “${item.at.node}”.`);
+    for (const item of checked.spec.items) if (item.kind === "write" && "node" in item.at && !box(item.at.node)) throw refusal(`That block has no box to write under: “${item.at.node}”.`, 400);
   }
   return checked.spec;
 }
@@ -290,7 +293,7 @@ function describe(surface: Surface, spec: InkSpec, out: InkSpecRender, title: st
 /** Diagram ink is a write to diagrams: the `context` area must allow it too (the tool's own is `projects`). */
 function checkArea(ctx: ToolContext, value: Input): void {
   const areas = ctx.settings?.assistant?.allowedWriteAreas;
-  if (value.route === "diagram" && areas && !areas.includes("context")) throw new Error("Writes to diagrams are disabled in your assistant settings.");
+  if (value.route === "diagram" && areas && !areas.includes("context")) throw refusal("Writes to diagrams are disabled in your assistant settings.", 403);
 }
 
 export const writeLikeMeTool = defineTool({
@@ -336,7 +339,7 @@ export const writeLikeMeTool = defineTool({
   async run(ctx, value) {
     // Apply only: in Apply's transaction (its undo group holds the space's row first), with what prepare set.
     const tx = ctx.tx;
-    if (!tx || value.seed === undefined || !value.change || !value.digest) throw new Error("Writing in the person's hand runs only from the Apply of a prepared call.");
+    if (!tx || value.seed === undefined || !value.change || !value.digest) throw refusal("Writing in the person's hand runs only from the Apply of a prepared call.");
     checkArea(ctx, value);
     const change = value.change;
     const account = accountOf(ctx);
@@ -350,7 +353,7 @@ export const writeLikeMeTool = defineTool({
     await tx.$queryRaw`SELECT id FROM drawing_pages WHERE id = ${pageId} FOR UPDATE`;
     const spec = specOf(surface, value.items);
     const drawn = await render(tx, ctx.userId, target, surface, spec, hand.profile, { seed: value.seed, change });
-    if (digestOf(hand.version, spec, drawn) !== value.digest) throw new Error("The page or your handwriting changed since the preview. Ask again.");
+    if (digestOf(hand.version, spec, drawn) !== value.digest) throw refusal("The page or your handwriting changed since the preview. Ask again.");
     // Written once: a second Apply of this change finds its strokes, its spaces or its typed paragraphs there.
     const ids = drawn.elements.map((element) => element.id);
     const [already] = await tx.$queryRaw<Array<{ hit: number }>>`
@@ -359,9 +362,9 @@ export const writeLikeMeTool = defineTool({
       LIMIT 1`;
     const onPage = new Set(surface.kind === "page" ? blockIdsOf(surface.content as PageDocument) : []);
     const added = surface.kind === "page" ? [...drawn.spaces.map((space) => space.id), ...drawn.typed.flatMap((item) => typedLines(item.text).map((_, line) => typedId(change, item.item, line)))] : [];
-    if (already || added.some((id) => onPage.has(id))) throw new Error("This was already written. Ask again to write it once more.");
+    if (already || added.some((id) => onPage.has(id))) throw refusal("This was already written. Ask again to write it once more.");
 
-    undoGroupLabel(`Wrote in your hand on “${target.title}”`);
+    const labels = undoLabelsMark();
     const saved = added.length
       ? await writePageContent(
           tx,
@@ -369,7 +372,7 @@ export const writeLikeMeTool = defineTool({
           { pageId: target.id! },
           (current) => {
             const placed = placeWriting(current.content as PageDocument, spec, drawn, change);
-            if (!placed) throw new Error("The page changed while it was written on. Ask again.");
+            if (!placed) throw refusal("The page changed while it was written on. Ask again.");
             return { content: placed };
           },
           "agent",
@@ -377,6 +380,8 @@ export const writeLikeMeTool = defineTool({
       : null;
     const written = await writeElementsTx(tx, { space: ctx.userId, account, pageId, documentId: made.document.id, targetKind: target.kind, elements: drawn.elements });
     await recordInkUndo(tx, { userId: ctx.userId, label: `Wrote in your hand on “${target.title}”`, actor: "agent", subject: surface.kind, pageId, change, written: written.result });
+    // The page edit and its ink are one change, under one label; the batch's other writes keep theirs.
+    relabelUndoSince(labels, `Wrote in your hand on “${target.title}”`);
     // After Apply's transaction commits: the drawing's notice, and the page's when its text changed.
     const after = async (db: ToolContext["prisma"]) => {
       await written.after(db);

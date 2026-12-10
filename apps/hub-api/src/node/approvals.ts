@@ -10,6 +10,7 @@ import { internalHeaders } from "./brain.js";
 import { dispatchMessage, enqueueTurn } from "./queue.js";
 import { mentionsFor, postMessage, updateMessageData } from "./store.js";
 import { refsNote, savedRefs } from "../assistant/refs.js";
+import { getTool } from "../assistant/registry.js";
 import { sessionOfJob } from "../workspace/sessions.js";
 import { DeleteSessionInput, HandOverInput, ownerContext, runSessionCall, SendInput, StartInput, type SessionCall } from "./sessions.js";
 import { declineSecret } from "./node-secrets.js";
@@ -42,7 +43,7 @@ const SessionCard = z.union([
 ]);
 
 export class ApprovalError extends Error {
-  constructor(message: string, readonly statusCode: 404 | 409 | 400) {
+  constructor(message: string, readonly statusCode: 404 | 409 | 400 | 403) {
     super(message);
   }
 }
@@ -116,7 +117,8 @@ async function followRuns(app: FastifyInstance, node: NodeAgent, card: NodeMessa
   }
 }
 
-export type Decision = { decision: "approve" | "discard"; callIds?: string[]; body?: string };
+/** `byPerson`: answered from the person's own page, desktop app or phone, not by a key (absent: by the person). */
+export type Decision = { decision: "approve" | "discard"; callIds?: string[]; body?: string; byPerson?: boolean };
 
 /**
  * A stuck plan step's card (node/outbox.ts posts it, docs/35 §6.4): one press settles the step. When the
@@ -190,6 +192,10 @@ export async function settleApproval(app: FastifyInstance, accountId: string, me
   const parsed = ToolsCard.parse(card.data);
   const chosen = input.callIds?.length ? parsed.calls.filter((call) => input.callIds!.includes(call.callId)) : parsed.calls;
   if (!chosen.length) throw new ApprovalError("Pick at least one change to apply.", 400);
+  // Writing in the person's own hand is approved by them, from Ensemble itself: never by a key.
+  if (input.decision === "approve" && input.byPerson === false && chosen.some((call) => getTool(call.name)?.asProposed)) {
+    throw new ApprovalError("Approve writing in your hand from Ensemble itself.", 403);
+  }
   const data = await claim(app, card);
   const current = { ...card, data: data as Prisma.JsonValue };
   const spaceId = node.userId;
