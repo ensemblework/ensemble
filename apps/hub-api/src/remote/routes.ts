@@ -7,7 +7,10 @@ import { z } from "zod";
 import type { FastifyInstance } from "fastify";
 import { env } from "../config.js";
 import { appendLedger } from "../lib/ledger.js";
-import { resolveWorkFolder } from "../workspace/guard.js";
+import { resolve } from "node:path";
+import { expandHome, resolveWorkFolder } from "../workspace/guard.js";
+import { isFolder } from "../workspace/run-files.js";
+import { pruneKnownLeftovers, pruneSkillLeftovers } from "../workspace/skill-leftovers.js";
 import { checkApiBase, hostedClient, registerDevice, RemoteError } from "./client.js";
 import { parseRegistered } from "./contract.js";
 import { deviceCapabilities, devicePlatform, REMOTE_NOTICE, remotePresence, stopRemoteWork, wakeRemote } from "./loop.js";
@@ -222,6 +225,17 @@ export async function remoteRoutes(app: FastifyInstance): Promise<void> {
     updateSettings({ folders });
     await appendLedger({ userId, actor: "me", action: "remote.folder", payload: { label: folder.label, kind: folder.kind, access: folder.access } });
     return { folders };
+  });
+
+  // `ensemble skills prune` (docs/26): the skill folders an older Ensemble wrote, in one folder or in every folder this computer's runs used.
+  app.post("/api/remote/skills/prune", async (request, reply) => {
+    if (!loopback(request.ip)) return reply.code(403).send({ error: "Skill folders are cleaned up on this computer only." });
+    const body = z.object({ path: z.string().min(1).max(1000).optional() }).parse(request.body ?? {});
+    if (!body.path) return { folders: await pruneKnownLeftovers(app.prisma) };
+    const folder = resolve(expandHome(body.path));
+    if (!(await isFolder(folder))) return reply.code(400).send({ error: `${folder} is not a folder.` });
+    const report = await pruneSkillLeftovers(folder);
+    return { folders: report ? [report] : [] };
   });
 
   app.delete("/api/remote/folders/:label", async (request, reply) => {
