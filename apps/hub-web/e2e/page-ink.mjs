@@ -443,9 +443,15 @@ try {
     await view.context.close();
     return cost;
   }
-  const bare = await typingCost(bareId, 0);
-  const inked = await typingCost(inkedId, MANY);
-  console.log("typing at 4× CPU", { withoutInk: `${Math.round(bare * 1000)} ms`, [`with ${MANY} strokes`]: `${Math.round(inked * 1000)} ms`, ratio: Math.round((inked / bare) * 100) / 100 });
+  // Twice each, alternating, and the better of each: one run of either page can be slowed by the machine.
+  const runs = { bare: [], inked: [] };
+  for (let round = 0; round < 2; round += 1) {
+    runs.bare.push(await typingCost(bareId, 0));
+    runs.inked.push(await typingCost(inkedId, MANY));
+  }
+  const bare = Math.min(...runs.bare);
+  const inked = Math.min(...runs.inked);
+  console.log("typing at 4× CPU", { runs: Object.fromEntries(Object.entries(runs).map(([key, list]) => [key, list.map((cost) => Math.round(cost * 1000))])), withoutInk: `${Math.round(bare * 1000)} ms`, [`with ${MANY} strokes`]: `${Math.round(inked * 1000)} ms`, ratio: Math.round((inked / bare) * 100) / 100 });
   assert.ok(inked <= bare * 2, `typing beside ${MANY} strokes costs ${Math.round((inked / bare) * 100) / 100}× a page without ink`);
 
   // ── Screenshots: light and dark, desktop, iPad and phone ──

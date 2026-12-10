@@ -39,6 +39,12 @@ export type InkStrokeShape = {
  */
 export type InkAnchorFrame = AnchorFrame | "hidden" | null;
 
+function sameFrame(a: InkAnchorFrame | undefined, b: InkAnchorFrame): boolean {
+  if (a === undefined) return false;
+  if (!a || !b || a === "hidden" || b === "hidden") return a === b;
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
+
 /** What a mounted `InkLayer.Frame` tells the store. Built by the frame from its props and DOM. */
 export type InkFrameHost = {
   /** The client box where this frame takes ink: a page's own box, or the area around an unbounded frame. */
@@ -131,7 +137,8 @@ export class InkStore {
   private drag: Point | null = null;
   private busyNow = false;
   private readonly busyListeners = new Set<() => void>();
-  private readonly placements = new WeakMap<InkElement, { layout: number; placement: Placement | null; lost: boolean }>();
+  // Where each stroke sits, for which layout pass, and the host's answer it was placed from (`frame`).
+  private readonly placements = new WeakMap<InkElement, { layout: number; placement: Placement | null; lost: boolean; frame?: InkAnchorFrame }>();
   private readonly boundsCache = new WeakMap<FreedrawElement, { placement: Placement; bounds: Bounds }>();
   /** Called when an ink gesture starts (a stroke, an erase, a lasso, a move): the Root claims ⌘Z for ink. */
   onGesture: (() => void) | null = null;
@@ -369,6 +376,28 @@ export class InkStore {
     record.ordered = ordered(record.elements.values());
   }
 
+  /**
+   * Re-places anchored ink now and tells the frame only when a stroke moved, hid, showed, or was lost: a host
+   * that lays out again on every keystroke (the page editor) re-renders nothing while nothing moved. Unlike
+   * `relayout`, which leaves the questions to the frame's next render, it asks the host's `frameFor` at once,
+   * so call it once the host's layout can be read (in an animation frame, after the change is on screen).
+   */
+  reflow(frameId: string): void {
+    const record = this.frames.get(frameId);
+    if (!record) return;
+    record.layout += 1;
+    let moved = false;
+    for (const element of record.elements.values()) {
+      if (!isFreedraw(element) || element.isDeleted || !ensembleData(element)?.anchor) continue;
+      const before = this.placements.get(element);
+      const placement = before?.placement;
+      const lost = before?.lost;
+      const after = this.resolve(frameId, element);
+      if (!before || placement !== after.placement || lost !== after.lost) moved = true;
+    }
+    if (moved) this.publish(frameId);
+  }
+
   /** Throws away cached anchor positions after the host's layout changed (text added above, a node moved). */
   relayout(frameId?: string): void {
     const ids = frameId ? [frameId] : [...this.frames.keys()];
@@ -394,17 +423,19 @@ export class InkStore {
     if (!isFreedraw(element)) return { placement: null, lost: false };
     const record = this.record(frameId);
     const cached = this.placements.get(element);
-    const anchored = !!ensembleData(element)?.anchor;
-    if (cached && (!anchored || cached.layout === record.layout)) return cached;
-    let hidden = false;
-    const placed = placeStroke(element, (anchor) => {
-      const answer = record.host?.frameFor?.(anchor, element) ?? null;
-      if (answer === "hidden") hidden = true;
-      return answer === "hidden" ? null : answer;
-    });
+    const anchor = ensembleData(element)?.anchor;
+    if (cached && (!anchor || cached.layout === record.layout)) return cached;
+    // One question to the host per stroke and pass; the same answer as last time keeps the stroke where it is.
+    const answer: InkAnchorFrame = anchor ? (record.host?.frameFor?.(anchor, element) ?? null) : null;
+    if (cached && anchor && sameFrame(cached.frame, answer)) {
+      cached.layout = record.layout;
+      return cached;
+    }
+    const hidden = answer === "hidden";
+    const placed = placeStroke(element, () => (answer === "hidden" ? null : answer));
     let placement: Placement | null = placed.state === "lost" ? null : placed;
     if (cached && cached.placement && placement && samePlace(cached.placement, placement)) placement = cached.placement;
-    const next = { layout: record.layout, placement, lost: placed.state === "lost" && !hidden };
+    const next = { layout: record.layout, placement, lost: placed.state === "lost" && !hidden, frame: answer };
     this.placements.set(element, next);
     return next;
   }

@@ -193,7 +193,18 @@ function openLink(link: HTMLAnchorElement, navigate: ((href: string) => void) | 
 }
 
 /** The stroke's box in its own units (its points around `element.x/y`). */
+// A stroke's points never change while it is the same object: their box is worked out once.
+const pointBoxes = new WeakMap<object, { minX: number; minY: number; maxX: number; maxY: number }>();
+
 function pointsBox(element: Pick<FreedrawElement, "points">) {
+  const known = pointBoxes.get(element.points);
+  if (known) return known;
+  const box = measurePoints(element);
+  pointBoxes.set(element.points, box);
+  return box;
+}
+
+function measurePoints(element: Pick<FreedrawElement, "points">) {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -234,7 +245,7 @@ function scrollerOf(element: HTMLElement): HTMLElement {
  */
 function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper: HTMLElement; placeFreed: { current: ((element: FreedrawElement) => FreedrawElement | null) | null } }) {
   const host = useContext(HostContext);
-  const { relayout, replace, penSeen, mode } = useInk();
+  const { reflow, replace, penSeen, mode } = useInk();
   const [body, setBody] = useState<HTMLElement | null>(null);
   const editable = Boolean(host?.editable);
   const update = host?.update;
@@ -274,7 +285,8 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
       if (frame.current) return;
       frame.current = requestAnimationFrame(() => {
         frame.current = 0;
-        relayout(frameId);
+        // Re-placed at once, and drawn again only when a stroke moved.
+        reflow(frameId);
       });
     };
     const onTransaction = ({ transaction }: { transaction: Transaction }) => {
@@ -317,7 +329,7 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
       cancelAnimationFrame(frame.current);
       frame.current = 0;
     };
-  }, [editor, body, host?.loaded, relayout, frameId]);
+  }, [editor, body, host?.loaded, reflow, frameId]);
 
   // Block positions, boxes and text are read once per layout pass: frameFor runs once per stroke.
   type Pass = {

@@ -93,6 +93,7 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
       restyleSelection: (patch, kind) => store.restyleSelection(patch, kind),
       clearSelection: () => store.clearSelection(),
       relayout: (frameId) => store.relayout(frameId),
+      reflow: (frameId) => store.reflow(frameId),
       lostElements: (frameId) => store.lostElements(frameId),
       releaseLost: (frameId, ids, place) => store.releaseLost(frameId, ids, place),
       deleteElements: (frameId, ids) => store.deleteElements(frameId, ids),
