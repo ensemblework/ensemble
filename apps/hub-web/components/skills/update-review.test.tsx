@@ -11,7 +11,7 @@ import { addedFlagCounts, diffHunks, fileChanges, flagsByLine, newLinesNote } fr
 import { LineCounts, UpdateReviewDialog } from "./update-review.js";
 import { LibraryDetail } from "./library-detail.js";
 import { useSkill } from "./skill-data.js";
-import { SAVE_DELAY_MS } from "./skill-library.js";
+import { SAVE_DELAY_MS } from "./learned-skills.js";
 import { fakeGithub, json, repoOf, skillServer, stubFetch } from "./test-github.js";
 
 (globalThis as { React?: typeof React }).React = React;
@@ -157,7 +157,7 @@ test("after Update, the next edit of SKILL.md is compared with the new text: no 
     if (!skill) return null;
     return (
       <>
-        <LibraryDetail key={skill.id} skill={skill} name="Writing plans" onReview={() => {}} onRemoved={() => {}} />
+        <LibraryDetail key={skill.id} skill={skill} name="Writing plans" onReview={() => {}} onRemoved={() => {}} onRestored={() => {}} />
         {reviewing ? <UpdateReviewDialog skill={skill} name="Writing plans" open onClose={() => setReviewing(false)} /> : null}
       </>
     );

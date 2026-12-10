@@ -441,27 +441,32 @@ test("Cancel queued empties only the caller's own queue", async () => {
   assert.equal((await harness.prisma.workspaceJob.findUniqueOrThrow({ where: { id: job.id } })).status, "cancelled");
 });
 
-test("skills have isolated edit/restore/score/delete and malformed input is a client error", async () => {
+test("skills have isolated edit/restore/delete and malformed input is a client error; delete is Trash with Undo", async () => {
   const id = await created("/api/skills", "skill", { name: "Private skill" });
   assert.ok((await check(a, "GET", "/api/skills", 200, "happy-path")).skills.some((row: { id: string }) => row.id === id));
   assert.ok(!(await check(b, "GET", "/api/skills", 200, "isolation")).skills.some((row: { id: string }) => row.id === id));
   for (const [method, suffix, body] of [
     ["PATCH", "", { name: "Updated" }],
     ["POST", "/restore", { version: 1 }],
-    ["POST", "/score", { draft: "Test draft" }],
   ] as const) {
     await hidden(method, `/api/skills/${id}${suffix}`, body);
     await check(a, method, `/api/skills/${id}${suffix}`, 200, "happy-path", body);
-    await check(a, method, `/api/skills/${id}${suffix}`, 400, "invalid-input", suffix === "/restore" ? { version: "bad" } : suffix === "/score" ? { draft: false } : { name: false });
+    await check(a, method, `/api/skills/${id}${suffix}`, 400, "invalid-input", suffix === "/restore" ? { version: "bad" } : { name: false });
   }
   await check(a, "POST", "/api/skills", 400, "invalid-input", { name: 4 });
   await hidden("DELETE", `/api/skills/${id}`);
-  await check(a, "DELETE", `/api/skills/${id}`, 204, "happy-path");
-  assert.equal(await harness.prisma.skill.findUnique({ where: { id } }), null, "deletion is permanent, not Trash");
-  assert.equal(await harness.prisma.skillVersion.count({ where: { skillId: id } }), 0, "retained bodies are removed too");
+  const { undoEntryId } = await check(a, "DELETE", `/api/skills/${id}`, 200, "happy-path");
+  assert.ok(undoEntryId);
+  const trashed = await harness.prisma.skill.findUniqueOrThrow({ where: { id } });
+  assert.ok(trashed.deletedAt, "in Trash, not gone");
+  assert.equal(await harness.prisma.skillVersion.count({ where: { skillId: id } }), 2, "with its kept versions: created, then restored");
   await check(a, "GET", `/api/skills/${id}`, 404, "unknown-id");
+  await check(a, "DELETE", `/api/skills/${id}`, 404, "unknown-id");
+  assert.ok((await check(a, "GET", "/api/deleted", 200, "happy-path")).items.some((row: { kind: string; id: string }) => row.kind === "skill" && row.id === id));
   const replacement = await created("/api/skills", "skill", { name: "Private skill" });
-  assert.notEqual(replacement, id, "the deleted slug can be reused immediately");
+  assert.notEqual(replacement, id);
+  await check(a, "POST", "/api/undo", 200, "happy-path", { entryId: undoEntryId });
+  assert.equal((await check(a, "GET", `/api/skills/${id}`, 200, "happy-path")).skill.deletedAt, null, "Undo brings it back");
 });
 
 test("library skills: add, update from the source and upstream are private; malformed input is a client error", async () => {

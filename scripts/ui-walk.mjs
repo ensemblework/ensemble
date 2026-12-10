@@ -81,7 +81,7 @@ const stops = [
   ["Needs me", "**/needs-me", "needs-me", "Ensemble approvals"],
   ["Runs", "**/runs", "runs", "Recent runs"],
   ["Context", "**/context", "context", null],
-  ["Skills", "**/skills", "skills", "Skill library"],
+  ["Skills", "**/skills", "skills", "New skill"],
   ["Workspace", "**/workspace", "workspace", "Workspace"],
   ["Code", "**/code", "code", "Code"],
   ["Metrics", "**/metrics", "metrics", "Metrics"],

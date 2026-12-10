@@ -32,6 +32,7 @@ import {
 } from "@ensemble/skill-library";
 import { MANUAL_ONLY_HEAD } from "@ensemble/skill-library/skill-md";
 import { skillKind, SkillSource } from "@ensemble/shared-types";
+import { NO_PURPOSE_SQL } from "../lib/skill-purpose.js";
 import { reposOf } from "./manifest.js";
 import { manualOnlyFlag } from "./manual-only.js";
 
@@ -49,7 +50,7 @@ const HEADINGS_CHARS = 20_000;
 /** A reference of one of Ensemble's skills answered as text, at most this many characters (local: `RESOURCE_CHARS`). */
 const RESOURCE_CHARS = 200_000;
 /** Which skills are the space's enabled ones, for the cards and a load alike. */
-const ENABLED = (spaceId: string) => Prisma.sql`user_id = ${spaceId} AND deleted_at IS NULL AND enabled = true AND COALESCE(scope->>'purpose', '') = ''`;
+const ENABLED = (spaceId: string) => Prisma.sql`user_id = ${spaceId} AND deleted_at IS NULL AND enabled = true AND ${NO_PURPOSE_SQL}`;
 // A heading line as `HEADING_LINE` reads one; `n`: ^ at every line, [^\n] within it.
 const HEADING_SQL = "^(#{1,6}[ \t\r\f\v][^\n]*)";
 

@@ -155,7 +155,7 @@ async function main(): Promise<void> {
     name: "ADR writing",
     description: "Context, decision, consequences. One page.",
     body: "Start with the problem in two sentences.\nList the options you actually considered.\nState the decision, then the consequences and what you are not doing.",
-    provenance: "provisional",
+    provenance: "declared",
     proposedBody: "Keep the one-page limit.\nAdd a \"revisit when\" line so a future reader knows the decision is not permanent.",
   });
 

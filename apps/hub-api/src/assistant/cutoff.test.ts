@@ -15,7 +15,10 @@ import {
   splitCutOffReply,
   withoutEcho,
 } from "./cutoff.js";
-import { ASSISTANT_INSTRUCTIONS, assistantInstructions } from "./state.js";
+import { assistantInstructions } from "./state.js";
+
+/** The instructions for a person with no apps or skills. */
+const ASSISTANT_INSTRUCTIONS = assistantInstructions({ skills: [], user: { firstName: "", onboardingRole: null } }, { timezone: "their time zone", writeMode: "<how writes behave under their setting>" });
 
 const PARTIAL =
   "One, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen, fourteen, fifteen, sixteen, seventeen, eighteen, nineteen, twenty, twenty-one, twenty";

@@ -320,7 +320,7 @@ Each request runs in an `AsyncLocalStorage` scope (`sharing/context.ts`, set by 
 | `self`, `live`, `open` | always | auth, spaces, sharing, links, events, presence, catalogues, health |
 | `owner` (default) | 403 "Only ‹owner› can do this in their space." | connectors, imports, Today, reminders, terminal, tokens, layout edits, code changes, approvals, data deletion, `/api/brief/today`, `/api/routines*`, `/api/page-versions*`, `/api/page-templates*`, `POST /api/pages/:id/duplicate` and `/template` |
 
-Notes: `POST /api/pages/delete-many` (shared) checks every id, keeps descendants in the same space and records one Undo entry. `POST /api/skills/:id/test` (shared) runs with the acting person's credentials. Run feedback starts a follow-up only for the run's runner and repeats the assignment checks.
+Notes: `POST /api/pages/delete-many` (shared) checks every id, keeps descendants in the same space and records one Undo entry. Run feedback starts a follow-up only for the run's runner and repeats the assignment checks.
 
 **Single items** use `SHARE_RULES`: each kind lists its routes and which param, query or body field must be the item's id; `personal`, `self`, `live` and `open` routes stay allowed. Ink follows its item (`inkRules`): a page, task or diagram share reads its item's ink through `/api/drawings/<kind>/:id…` and writes it at `edit`; a meeting share reads its meeting's ink only; a board share reaches any task page's ink through `/api/drawings/task/:id…`, as it opens those pages. A page of ink must belong to the document of the target in the path.
 

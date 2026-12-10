@@ -35,10 +35,10 @@ const github = {
   catalogId: "systematic-debugging",
 };
 
-test("library is the only provenance that is not learned", () => {
+test("library is the only provenance that is not learned, asked of a provenance or a row", () => {
   assert.deepEqual(
-    SkillProvenance.options.map((provenance) => [provenance, skillKind(provenance)]),
-    [["bootstrap", "learned"], ["provisional", "learned"], ["mined", "learned"], ["declared", "learned"], ["library", "library"]],
+    SkillProvenance.options.map((provenance) => [provenance, skillKind(provenance), skillKind({ provenance })]),
+    [["bootstrap", "learned", "learned"], ["provisional", "learned", "learned"], ["mined", "learned", "learned"], ["declared", "learned", "learned"], ["library", "library", "library"]],
   );
 });
 

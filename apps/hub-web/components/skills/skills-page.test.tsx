@@ -10,7 +10,7 @@ import { catalogSkill } from "@ensemble/skill-library/catalog";
 import SkillsPage from "@/app/(hub)/skills/page";
 import type { SkillRecord, SkillSummary } from "@/lib/api";
 import { ToastProvider } from "../toast.js";
-import { SAVE_DELAY_MS } from "./skill-library.js";
+import { SAVE_DELAY_MS } from "./learned-skills.js";
 import { summaryOf } from "./skill-data.js";
 import { skillFolderHref, skillsHref } from "./skills-page.js";
 import { json, stubFetch, type ApiCall } from "./test-github.js";

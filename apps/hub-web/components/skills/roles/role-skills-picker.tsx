@@ -1,5 +1,6 @@
 "use client";
 
+import { skillKind } from "@ensemble/shared-types";
 import { CATALOG, type CatalogSkill } from "@ensemble/skill-library";
 import { Check, Search } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -52,8 +53,8 @@ function SkillChoices({ value, onChange, pending, onCatalog }: { value: string[]
   const sections = useMemo(() => {
     const list = all ?? [];
     const matches = (...texts: string[]) => !needle || texts.some((text) => text.toLowerCase().includes(needle));
-    const library = list.filter((skill) => skill.provenance === "library").sort(libraryOrder);
-    const learned = list.filter((skill) => skill.provenance !== "library").sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
+    const library = list.filter((skill) => skillKind(skill) === "library").sort(libraryOrder);
+    const learned = list.filter((skill) => skillKind(skill) === "learned").sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
     const waiting = new Set(pending.filter((row) => row.state === "adding").map((row) => row.catalogId));
     const catalog = CATALOG.skills.filter((skill) => !libraryIdFor(skill, list));
     return {

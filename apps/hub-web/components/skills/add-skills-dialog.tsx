@@ -1,5 +1,6 @@
 "use client";
 
+import { skillKind } from "@ensemble/shared-types";
 import { catalogInput, catalogSkill, parseSkillInput, readSkillSource, type CatalogSkill, type SkillCandidate, type SkillInput, type SourceRead } from "@ensemble/skill-library";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, CircleAlert, CircleCheck, Copy, Link as LinkIcon, Lock, Search, TriangleAlert, X } from "lucide-react";
@@ -507,7 +508,7 @@ function PreviewFooter({ candidate, library, skills, adding, onBack, onAdd, onRe
   const taken = nameTaken(skills, candidate.slug);
   if (taken) {
     const alias = freeSlug(skills, candidate.slug);
-    const from = taken.provenance === "library" && taken.source ? sourceLabel(taken.source) : null;
+    const from = skillKind(taken) === "library" && taken.source ? sourceLabel(taken.source) : null;
     return (
       <>
         <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-muted">
@@ -516,7 +517,7 @@ function PreviewFooter({ candidate, library, skills, adding, onBack, onAdd, onRe
         </span>
         <span className="flex-1" />
         {backButton}
-        {taken.provenance === "library" ? <button type="button" className="btn" disabled={adding} onClick={() => onReplace(taken)}>Replace yours</button> : null}
+        {skillKind(taken) === "library" ? <button type="button" className="btn" disabled={adding} onClick={() => onReplace(taken)}>Replace yours</button> : null}
         <button type="button" className="btn-primary" disabled={adding} onClick={onAdd}>{adding ? addLabel : `Add as ${alias}`}</button>
       </>
     );

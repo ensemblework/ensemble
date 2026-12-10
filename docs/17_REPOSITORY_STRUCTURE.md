@@ -51,8 +51,7 @@ ensemble/
 │   ├── context-bridge/    MCP server for editors and agents (stdio + loopback HTTP); hub-api also serves it at /mcp
 │   ├── cli/               The `ensemble` CLI (npm name ensemblework): runner + MCP
 │   ├── desktop/           Tauri 2 desktop app (static Hub export + local hub-api sidecar)
-│   ├── quick-capture/     Tauri tray app with a global capture shortcut (built with cargo, not a pnpm package)
-│   └── skill-forge/       Python package stub (pyproject.toml + empty ensemble_forge/)
+│   └── quick-capture/     Tauri tray app with a global capture shortcut (built with cargo, not a pnpm package)
 ├── packages/
 │   ├── brand/             Woven Chorus artwork, motion controller, CLI identity (docs/BRAND.md)
 │   ├── shared-types/      Zod domain types, settings, modules, plots, connectors, files, shortcuts
@@ -147,7 +146,7 @@ apps/agent-runtime/ensemble_agent/
 ├── main.py                   FastAPI app: health, chat/tools (+ stream), search, complete, models, credentials, plots
 ├── models.py                 Provider adapters (Gemini, OpenAI, Anthropic, Copilot, Mistral, OpenRouter, Ollama)
 ├── credentials.py, vault.py  Per-user encrypted keys; included.py, hosted_access.py, redact.py beside them
-├── orchestrator/, workers/   Planner, executor and task-type plans; not used by workspace assignment
+├── orchestrator/             Planner, executor and task-type plans; not used by workspace assignment
 ├── tools/, audit/            Tool catalog and guarded writes; ledger writer
 └── plots/                    Matplotlib parse/run worker
 apps/agent-runtime/tests/     pytest suite

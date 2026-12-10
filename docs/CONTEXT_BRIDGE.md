@@ -210,7 +210,7 @@ The allowlist (each name is the assistant's tool, [34](34_ASSISTANT_ACTIONS.md))
 | meetings | `hub_list_meeting_notes`, `hub_read_meeting_note` | `hub_create_meeting_note`, `hub_update_meeting_note`, `hub_delete_meeting_note`, `hub_suggest_meeting_tasks`, *apps* `hub_import_meeting_notes` |
 | comments | `hub_read_record_details` | `hub_manage_record`: comments, restore any record from Trash, a page into a task (`convert_page`), file tags, copying or deleting a plot or diagram, renaming or deleting a dataset, a diagram's earlier version |
 | context | `hub_item_context`, `hub_search_work`, `hub_search_context`, `hub_read_context`, `hub_read_surface` (Today, Board, Context and the other screens), `hub_list_approvals` (Needs me) | `hub_delete_entity` (a project, repository or skill to Trash; refuses `document`), `hub_restore_entity` |
-| skills | `hub_list_skills`, `hub_read_skill` (learned skills only) | `hub_manage_skill` (create, update, restore a version, delete; learned skills only, a library skill's id is refused) |
+| skills | `hub_list_skills`, `hub_read_skill` (learned skills only) | `hub_manage_skill` (create, update, restore a version, move to Trash; learned skills only, a library skill's id is refused) |
 | routines | `hub_list_routines` | `hub_create_routine`, `hub_update_routine` (edit, pause, resume; refuses `delete`) |
 | reminders | `hub_list_reminders`, `hub_list_watchers` | `hub_create_reminder`, `hub_update_reminder`, `hub_dismiss_reminder`, `hub_delete_reminder` |
 | desk | `hub_list_desk_items` | `hub_add_desk_item`, `hub_update_desk_item`, `hub_remove_desk_item` |

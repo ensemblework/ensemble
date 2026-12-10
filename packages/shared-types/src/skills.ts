@@ -31,8 +31,15 @@ export type SkillProvenance = z.infer<typeof SkillProvenance>;
 export const SkillKind = z.enum(["learned", "library"]);
 export type SkillKind = z.infer<typeof SkillKind>;
 
-export function skillKind(provenance: string): SkillKind {
-  return provenance === "library" ? "library" : "learned";
+/** The one provenance of a library skill; a database filter for one kind (hub-api `lib/skill-kinds.ts`) is written with it. */
+export const LIBRARY_PROVENANCE = "library" satisfies SkillProvenance;
+
+/**
+ * A skill's kind, from its provenance or a row that has one. The only place the kind is worked out: code
+ * that holds a skill asks this, never compares `provenance` itself.
+ */
+export function skillKind(skill: string | { provenance: string }): SkillKind {
+  return (typeof skill === "string" ? skill : skill.provenance) === LIBRARY_PROVENANCE ? "library" : "learned";
 }
 
 /** A git object id: SHA-1, or SHA-256 in a repository that uses it. */

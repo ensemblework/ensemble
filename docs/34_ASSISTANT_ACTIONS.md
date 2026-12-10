@@ -76,7 +76,7 @@ Tools live in `apps/hub-api/src/assistant/tools/`, with playbooks in `skills/ens
 | Whole-board import | `hub_preview_board_import`, `hub_start_board_import`, `hub_read_import`, `hub_manage_import` | Connected boards or an export in Files; preview containers, samples and mapping; start, check, cancel or undo |
 | Original files | `hub_file_edit_info`, `hub_edit_file` | Hash-guarded text changes in Word, PowerPoint, text, code and CSV; spreadsheet cell/row changes (1-based) |
 | File ↔ page | `hub_file_to_page`, `hub_export_page_file` | File to page; page to Word, PDF, Markdown or text in Files, optionally replacing a file by its content hash |
-| Personal skills | `hub_list_skills`, `hub_read_skill`, `hub_manage_skill` | Create, read in parts, update with `expectedVersion`, enable/disable, restore a version, delete |
+| Personal skills | `hub_list_skills`, `hub_read_skill`, `hub_manage_skill` | Create, read in parts, update with `expectedVersion`, enable/disable, restore a version, move to Trash (with Undo) |
 | Settings | `hub_find_setting`, `hub_get_settings`, `hub_update_settings` | Keys in `ASSISTANT_SETTING_KEYS` (`packages/shared-types/src/settings-map.ts`) and allowed values; Undo restores them; appearance changes reach the open browser |
 | Model selection | `hub_list_model_choices`, `hub_choose_model` | Exact available provider/model for a tier, on existing keys or included credits; credentials unchanged |
 | Projects, repositories | `hub_update_project`, `hub_update_repo` | Project fields, People and repository links (`personIds`/`repoIds` replace the list); repository tracking and description |

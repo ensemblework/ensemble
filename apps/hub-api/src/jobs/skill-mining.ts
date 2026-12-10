@@ -20,12 +20,13 @@ import {
   isSubscriptionProvider,
   SKILL_LEARNING_MIN_ITEMS,
   SKILL_LEARNING_WAIT_DAYS,
+  skillKind,
   SUBSCRIPTION_INFO,
   type AutomationTier,
   type Settings,
 } from "@ensemble/shared-types";
 import { complete } from "../lib/runtime.js";
-import { isLearned, LEARNED_ONLY } from "../lib/skill-kinds.js";
+import { LEARNED_ONLY } from "../lib/skill-kinds.js";
 import { nextSlug, slugStem } from "../skills/slugs.js";
 import { RuntimeError } from "../lib/runtime-error.js";
 import { loadSettings } from "../lib/settings.js";
@@ -358,7 +359,7 @@ export async function applyMinedSkills(tx: Prisma.TransactionClient, userId: str
     // A skill the person put in Trash stays there: its draft is dropped, never brought back under another slug.
     if (existing?.deletedAt) continue;
     // A library skill's slug is never the miner's: the draft becomes a learned skill of its own.
-    if (existing && !isLearned(existing)) {
+    if (existing && skillKind(existing) !== "learned") {
       const taken = await tx.skill.findMany({ where: { userId, slug: { startsWith: slugStem(draft.slug) } }, select: { slug: true } });
       draft = { ...draft, slug: nextSlug(draft.slug, taken.map((row) => row.slug)) };
       existing = null;
