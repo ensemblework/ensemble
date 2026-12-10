@@ -354,6 +354,27 @@ test("the brief's howIWork: linked skills, then find-skill's best matches for th
   assert.deepEqual(((await buildBrief(h.prisma, user.id, { task: task.id, limit: 8 }, modules)) as { howIWork: unknown[] }).howIWork, [], "the owner keeps their skills from editors: the route passes no Skills");
 });
 
+test("an Agents-tab turn in the agent's cloud is claimed without the packet it would never read; on the computer it gets one", async () => {
+  const user = await h.asUser();
+  const token = await h.asToken(user, "device");
+  const device = await h.prisma.device.create({ data: { userId: user.id, tokenId: token.id, name: "Studio", platform: "linux", appVersion: "0.9.20", lastSeenAt: new Date(), capabilities: { codeAgent: 2, cloudRuns: 2, engines: ["codex"] } } });
+  const learned = (await user.inject({ method: "POST", url: "/api/skills", payload: { name: "House style", body: "Short sentences." } })).json().skill;
+  const task = await h.prisma.task.create({ data: { userId: user.id, title: "Fix the login bug", createdBy: "me", skillIds: [learned.id] } });
+  const turn = { userId: user.id, taskId: task.id, deviceId: device.id, kind: "code" as const, status: "queued" as const, executionMode: "native" as const, model: "default", provider: "codex", instructions: "Fix it" };
+  const cloud = await h.prisma.workspaceJob.create({ data: { ...turn, context: { chat: true, surface: "code", cloudRun: { agent: "codex" } } } });
+  const here = await h.prisma.workspaceJob.create({ data: { ...turn, context: { chat: true, surface: "code" } } });
+  const claimed = new Map<string, { cloud?: unknown; packet?: { skills?: Array<{ name: string }> } }>();
+  for (let tries = 0; tries < 4 && claimed.size < 2; tries += 1) {
+    const response = await token.inject({ method: "POST", url: "/api/devices/self/claim", payload: {} });
+    if (response.statusCode !== 200) break;
+    const spec = response.json<{ id: string; cloud?: unknown; packet?: { skills?: Array<{ name: string }> } }>();
+    claimed.set(spec.id, spec);
+  }
+  assert.ok(claimed.get(cloud.id)?.cloud, "the cloud turn was claimed as one");
+  assert.equal(claimed.get(cloud.id)?.packet, undefined, "and carries no packet");
+  assert.deepEqual(claimed.get(here.id)?.packet?.skills?.map((skill) => skill.name), ["House style"], "the same turn on the computer gets its packet");
+});
+
 test("Code tab: a library skill linked or mentioned is written as library-<slug>, with its own front matter, marked, and recorded as library", async () => {
   const user = await h.asUser();
   const body = skillMd("systematic-debugging", "Use when a bug needs its cause.", "allowed-tools: Bash(git:*) Read\ndisable-model-invocation: true\n");
