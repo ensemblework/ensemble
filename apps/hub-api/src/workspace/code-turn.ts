@@ -20,7 +20,7 @@ import { continuesSessionOf, handoffReasonOf, sessionOperation, type SessionOper
 import { isCodeAgentTurn, steerOf } from "./trust.js";
 import { acceptanceOf, buildPacket, packetRecordOf, packetSkills, packetSource, packetSummary, PacketSummarySchema, parsePacketSource, type Criterion, type Delivered, type PacketRecord, type PacketSource } from "./turn-packet.js";
 import type { JobContext } from "./tools.js";
-import { contextPart, keepRunContext, runContextOf, type RunSkill } from "./run-context.js";
+import { contextPart, keepRunContext, RUN_SKILLS, runContextOf, type RunSkill } from "./run-context.js";
 import { childRoleOf, isTeamLeadTurn, teamPacket, teamSnapshotOf, teamStepOf, teamWaitingOf, teamWakeOf, waitingLines } from "../roles/orchestration.js";
 import { jobOrigin } from "../remote/origin.js";
 import { TEAM_WORKTREES_EVENT } from "../roles/team-worktrees.js";
@@ -233,20 +233,52 @@ export async function keepCodeTurn(db: Db, runId: string, turn: CodeTurn): Promi
   });
 }
 
+const TURN_WORKTREES = 50;
+
 /** What a paired computer sends about a Code tab turn with its end, for the web to keep on its own run. */
 export const CodeTurnResult = z.object({
   completion: CompletionSchema.optional(),
   packet: PacketSummarySchema.optional(),
-  skillIds: z.array(z.string().max(100)).max(12).optional(),
-  skills: z.array(z.object({ name: z.string().max(100), source: z.enum(["ensemble", "owner", "library"]), sha256: z.string().max(80) })).max(40).optional(),
+  skillIds: z.array(z.string().max(100)).max(RUN_SKILLS).optional(),
+  skills: z.array(z.object({ name: z.string().max(100), source: z.enum(["ensemble", "owner", "library"]), sha256: z.string().max(80) })).max(RUN_SKILLS).optional(),
   handoff: z.object({ reason: z.enum(["agent", "subscription", "fork", "session_gone"]), record: HandoffRecord }).optional(),
   /** A team lead's turn: what became of its roles' worktrees as it ended (roles/team-worktrees.ts). */
-  worktrees: z.array(z.object({ name: z.string().max(100), branch: z.string().max(200).nullable(), state: z.enum(["removed", "kept"]), reason: z.string().max(300).nullable() })).max(50).optional(),
+  worktrees: z.array(z.object({ name: z.string().max(100), branch: z.string().max(200).nullable(), state: z.enum(["removed", "kept"]), reason: z.string().max(300).nullable() })).max(TURN_WORKTREES).optional(),
 });
 export type CodeTurnResult = z.infer<typeof CodeTurnResult>;
 
+const LIST_CAPS: Partial<Record<keyof CodeTurnResult, number>> = { skillIds: RUN_SKILLS, skills: RUN_SKILLS, worktrees: TURN_WORKTREES };
+
+/** The fields of a turn's result that were left out because they did not fit, and the lists cut to their cap. */
+export type CodeTurnLoss = { dropped: string[]; cut: string[] };
+
+/**
+ * A Code tab turn's result from anything (what this computer kept, what a computer sent), read one field at
+ * a time: a list is cut to its cap, and a field that still does not fit is left out, never the whole result.
+ * `onLoss` hears which, once, when anything was cut or left out. Null when no field fits.
+ */
+export function codeTurnResultFrom(value: unknown, onLoss?: (loss: CodeTurnLoss) => void): CodeTurnResult | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const kept: Record<string, unknown> = {};
+  const loss: CodeTurnLoss = { dropped: [], cut: [] };
+  for (const [key, field] of Object.entries(CodeTurnResult.shape) as Array<[keyof CodeTurnResult, z.ZodTypeAny]>) {
+    if (raw[key] === undefined) continue;
+    const cap = LIST_CAPS[key];
+    const long = cap !== undefined && Array.isArray(raw[key]) && (raw[key] as unknown[]).length > cap;
+    const parsed = field.safeParse(long ? (raw[key] as unknown[]).slice(0, cap) : raw[key]);
+    if (!parsed.success) loss.dropped.push(key);
+    else {
+      kept[key] = parsed.data;
+      if (long) loss.cut.push(key);
+    }
+  }
+  if (loss.dropped.length || loss.cut.length) onLoss?.(loss);
+  return Object.keys(kept).length ? (kept as CodeTurnResult) : null;
+}
+
 /** The turn's facts this computer kept (its run's packet, skills and completion, and its handoff record), to send with its end. */
-export async function codeTurnResultOf(db: Db, job: { id: string; runId: string | null; context: unknown }, scrub: (text: string) => string): Promise<CodeTurnResult | null> {
+export async function codeTurnResultOf(db: Db, job: { id: string; runId: string | null; context: unknown }, scrub: (text: string) => string, onLoss?: (loss: CodeTurnLoss) => void): Promise<CodeTurnResult | null> {
   if (!isCodeAgentTurn(job.context) || !job.runId) return null;
   const run = await db.run.findUnique({ where: { id: job.runId }, select: { completion: true, packet: true, skillIds: true, skillSignatures: true } });
   const completion = parseCompletion(run?.completion);
@@ -260,15 +292,14 @@ export async function codeTurnResultOf(db: Db, job: { id: string; runId: string 
     if (value && typeof value === "object") return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, deep(item)])) as T;
     return value;
   };
-  const parsed = CodeTurnResult.safeParse({
+  return codeTurnResultFrom({
     ...(completion ? { completion: deep(completion) } : {}),
     ...(record ? { packet: packetSummary(record) } : {}),
     ...(run?.skillIds.length ? { skillIds: run.skillIds } : {}),
     ...(Array.isArray(run?.skillSignatures) && run.skillSignatures.length ? { skills: run.skillSignatures } : {}),
     ...(handoff ? { handoff: { reason: handoff.reason, record: deep(handoff.record) } } : {}),
     ...(Array.isArray(worktrees) && worktrees.length ? { worktrees } : {}),
-  });
-  return parsed.success && Object.keys(parsed.data).length ? parsed.data : null;
+  }, onLoss);
 }
 
 /** Keeps what a computer sent about a Code tab turn on the web's run, and its handoff record with the web's ids. */

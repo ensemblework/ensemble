@@ -4,7 +4,8 @@ import { z } from "zod";
 
 const NAME_CHARS = 200;
 const ID_CHARS = 100;
-const SKILLS = 40;
+/** At most this many skills on a run: its signatures, `Run.skillIds` and what a computer sends about a Code tab turn. */
+export const RUN_SKILLS = 40;
 const PARTS = 60;
 /** A part's size is capped so the pack's token estimate (an `Int` column) cannot overflow: 60 parts of 10M chars. */
 const PART_CHARS = 10_000_000;
@@ -21,7 +22,7 @@ const Signature = z.object({
 export const RunContext = z.object({
   schema: z.literal("ensemble.run-context/1"),
   promptVersion: z.string().regex(/^[a-f0-9]{12,64}$/),
-  skills: z.array(Signature).max(SKILLS),
+  skills: z.array(Signature).max(RUN_SKILLS),
   parts: z.array(z.object({
     name: z.enum(["system", "brief", "prompt"]),
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -46,7 +47,7 @@ export function runContextFrom(value: unknown): RunContext | null {
   const raw = record(value);
   if (!raw) return null;
   const skills = Array.isArray(raw.skills)
-    ? raw.skills.slice(0, SKILLS).map((item) => {
+    ? raw.skills.slice(0, RUN_SKILLS).map((item) => {
         const skill = record(item);
         if (!skill) return item;
         return {

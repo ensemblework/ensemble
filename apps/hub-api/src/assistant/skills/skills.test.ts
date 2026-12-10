@@ -11,10 +11,10 @@ import type { FastifyInstance } from "fastify";
 import { setAskRuntimeStreamForTests, type RuntimeTurn } from "../../lib/model-turn.js";
 import { runAssistantTurn } from "../agent.js";
 import { appNames } from "../connections.js";
-import { APP_TOOL_LIST, TOOL_NAMES, getTool } from "../registry.js";
+import { APP_TOOL_LIST, TOOLS, TOOL_NAMES, getTool, toolsFor } from "../registry.js";
 import { assistantInstructions } from "../state.js";
 import type { AnyHubTool } from "../types.js";
-import { CORE_TOOLS, advertisedTools, allPlaybooks, appMap, findPlaybook, parsePlaybook, playbooksFor, routePlaybooks } from "./index.js";
+import { CORE_TOOLS, advertisedTools, allPlaybooks, appMap, findPlaybook, parsePlaybook, playbooksFor, routePlaybooks, setToolCatalog } from "./index.js";
 
 const KNOWN = new Set([...TOOL_NAMES, ...APP_TOOL_LIST.map((tool) => tool.name), "apps_search", "apps_read", "apps_post_update"]);
 
@@ -50,6 +50,28 @@ test("hub_how_to offers exactly the playbook names", () => {
     assert.ok(tool.description.includes(`${playbook.name}: `), `the description says what ${playbook.name} covers`);
   }
   assert.ok(tool.input.safeParse({ name: "map" }).success, "the map of Ensemble loads on demand");
+});
+
+test("hub_how_to offers only the guides a space can use: its modules, and the tools this build has", () => {
+  // No diagrams, plots or skills module in this space.
+  const modules = "code,metrics,runs,workspace";
+  const offered = (tool: AnyHubTool, name: string) => tool.input.safeParse({ name }).success && tool.description.includes(`\n${name}: `);
+  const turn = toolsFor(DEFAULT_SETTINGS.assistant.allowedWriteAreas, modules).find((tool) => tool.name === "hub_how_to")!;
+  const editor = getTool("hub_how_to", modules)!;
+  for (const tool of [turn, editor]) {
+    for (const name of ["diagrams", "plots", "personal-skills"]) assert.equal(offered(tool, name), false, `${name} is off here`);
+    for (const playbook of playbooksFor(modules)) assert.ok(offered(tool, playbook.name), playbook.name);
+    assert.ok(tool.input.safeParse({ name: "map" }).success);
+  }
+  assert.ok(offered(getTool("hub_how_to", `${modules},diagrams`)!, "diagrams"), "on with its module");
+  // A guide whose tool this build does not have (`requires`) is not offered either.
+  setToolCatalog((name) => name !== "hub_save_file" && TOOLS.has(name));
+  try {
+    assert.equal(offered(getTool("hub_how_to", modules)!, "web-files"), false);
+  } finally {
+    setToolCatalog((name) => TOOLS.has(name) || APP_TOOL_LIST.some((tool) => tool.name === name));
+  }
+  assert.ok(offered(getTool("hub_how_to", modules)!, "web-files"));
 });
 
 const routed = (message: string, extra: { path?: string; mentions?: Array<{ kind: string }> } = {}, modules?: string | null) =>

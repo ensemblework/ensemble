@@ -355,14 +355,18 @@ export async function applyMinedSkills(tx: Prisma.TransactionClient, userId: str
   for (const planned of plan.drafts) {
     let draft = planned;
     let existing = await tx.skill.findUnique({ where: { userId_slug: { userId, slug: draft.slug } } });
+    // A skill the person put in Trash stays there: its draft is dropped, never brought back under another slug.
+    if (existing?.deletedAt) continue;
     // A library skill's slug is never the miner's: the draft becomes a learned skill of its own.
     if (existing && !isLearned(existing)) {
       const taken = await tx.skill.findMany({ where: { userId, slug: { startsWith: slugStem(draft.slug) } }, select: { slug: true } });
       draft = { ...draft, slug: nextSlug(draft.slug, taken.map((row) => row.slug)) };
       existing = null;
     }
-    if (existing && (existing.deletedAt || existing.version !== plan.versions[draft.slug])) throw new Error("A skill changed while mining. Completed items are kept for the next run.");
-    if (!existing && plan.versions[draft.slug] !== undefined) throw new Error("A skill was removed while mining.");
+    // A learned skill past the ones the model read has no version to check against: the draft is appended to it.
+    const shown = plan.versions[draft.slug];
+    if (existing && shown !== undefined && existing.version !== shown) throw new Error("A skill changed while mining. Completed items are kept for the next run.");
+    if (!existing && shown !== undefined) throw new Error("A skill was removed while mining.");
     if (existing) {
       if (existing.body.includes(draft.body)) continue;
       const nextBody = `${existing.body.trimEnd()}\n\n## Learned from completed work\n\n${draft.body}\n`;

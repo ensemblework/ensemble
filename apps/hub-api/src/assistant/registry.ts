@@ -43,7 +43,7 @@ import { importTools } from "./tools/imports.js";
 import { activityTools } from "./tools/activity.js";
 import { settingsTools } from "./tools/settings.js";
 import { workspaceTools } from "./tools/workspace.js";
-import { howToTools } from "./tools/howto.js";
+import { howToFor, howToTools } from "./tools/howto.js";
 import { layoutTools } from "./tools/layouts.js";
 import { pageEditTools } from "./tools/page-edits.js";
 import { relationshipTools } from "./tools/relationships.js";
@@ -135,8 +135,13 @@ export const APP_TOOL_LIST: readonly AnyHubTool[] = [...googleWorkspaceTools, ..
 /** Names, for tests that assert the catalog has not silently shrunk. */
 export const TOOL_NAMES: readonly string[] = ALL.map((tool) => tool.name);
 
-export function getTool(name: string): AnyHubTool | undefined {
-  return TOOLS.get(name);
+/** A tool as a space has it: hub_how_to names only the guides the space can use (tools/howto.ts). */
+const forSpace = (tool: AnyHubTool, modules?: string | null): AnyHubTool => (tool.name === "hub_how_to" ? howToFor(tool, modules) : tool);
+
+/** A Hub tool by name, as the space with these modules has it. Undefined modules means an older caller. */
+export function getTool(name: string, modules?: string | null): AnyHubTool | undefined {
+  const tool = TOOLS.get(name);
+  return tool && forSpace(tool, modules);
 }
 
 // A playbook that requires a tool is offered only when this build has it (skills/index.ts).
@@ -193,7 +198,7 @@ export function toolsFor(allowedWriteAreas: readonly AssistantToolArea[], module
   return ALL.filter((tool) => {
     if (on && !toolAllowedFor(tool, modules)) return false;
     return !tool.isWrite || allowed.has(tool.area);
-  });
+  }).map((tool) => forSpace(tool, modules));
 }
 
 /** A tool's input as JSON Schema: a remote MCP server's own, else converted from its zod input. */

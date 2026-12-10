@@ -13,6 +13,7 @@
  * `keyOnly` are for keys only. A tool absent here cannot be reached, however it is named.
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { hasModule } from "@ensemble/shared-types";
 import { appendLedger } from "../lib/ledger.js";
 import { loadSettings } from "../lib/settings.js";
 import { sseHub } from "../lib/sse.js";
@@ -22,12 +23,13 @@ import { fitList } from "../assistant/agent.js";
 import { appToolsFor, ensureAppAccess, resolveTool, switchedOffForCaller, writeRefusal } from "../assistant/apps.js";
 import { runOutsideWrite } from "../assistant/apply.js";
 import { loadConnections } from "../assistant/connections.js";
-import { getTool, toolAllowedFor, toolJsonSchema } from "../assistant/registry.js";
+import { getTool, toolAllowedFor, toolJsonSchema, toolModule } from "../assistant/registry.js";
 import { RESEARCH_TOOL_NAMES } from "../assistant/tools/research.js";
 import type { AnyHubTool, ToolContext } from "../assistant/types.js";
 import { bridgeAppsRejected, bridgeWriteRejected } from "./auth.js";
 import { hubUrl } from "./text.js";
 import { notifySkillsChangedBy } from "../skills/notify.js";
+import { editorModules, FIND_SKILLS_OFF, withoutSkills } from "../skills/manifest.js";
 
 export const ACTION_GROUPS = [
   "guides",
@@ -296,6 +298,16 @@ export class BridgeActionError extends Error {
  */
 type Caller = Pick<FastifyRequest, "userId" | "modules" | "authVia" | "tokenScope" | "tokenCanWrite" | "tokenCanUseApps" | "tokenId" | "tokenToolsOff"> & { run?: boolean };
 
+/** A caller's fields as a plain object: a request's are not all its own properties. */
+const callerFields = ({ userId, modules, authVia, tokenScope, tokenCanWrite, tokenCanUseApps, tokenId, tokenToolsOff, run }: Caller): Caller => ({ userId, modules, authVia, tokenScope, tokenCanWrite, tokenCanUseApps, tokenId, tokenToolsOff, run });
+
+/** The caller as an editor's key reaches its space: without Skills while "Let editors find my skills" is off there. */
+export async function editorCaller(db: FastifyInstance["prisma"], caller: Caller): Promise<Caller> {
+  if (caller.run) return caller;
+  const modules = await editorModules(db, caller.userId, caller.modules);
+  return modules === caller.modules ? caller : { ...callerFields(caller), modules };
+}
+
 /** The allowlist entry this caller may use: entries for keys only are not an agent run's. */
 function allowedFor(caller: Caller, name: string): Allowed | null {
   const allowed = BRIDGE_ACTIONS[name] ?? null;
@@ -369,7 +381,7 @@ export function listActions(caller: Caller, options: { groups?: readonly string[
     if (!allowed) continue;
     if (names.size && !names.has(name)) continue;
     if (groups.size && !groups.has(allowed.group)) continue;
-    const tool = getTool(name);
+    const tool = getTool(name, caller.modules);
     if (!tool || !toolAllowedFor(tool, caller.modules)) continue;
     rows.push(info(caller, tool, allowed.group, allowed, Boolean(options.schema) || names.size > 0));
   }
@@ -434,7 +446,13 @@ export async function runAction(app: FastifyInstance, caller: Caller, name: stri
   const allowed = allowedFor(caller, name);
   let tool: AnyHubTool | undefined;
   const ctx = await bridgeContext(app, caller);
-  if (allowed) tool = getTool(name);
+  // An editor's key reaches the space without Skills while "Let editors find my skills" is off (skills/manifest.ts `editorModules`).
+  const skillsOff = !caller.run && hasModule(caller.modules, "skills") && !ctx.settings.skills.findInEditors;
+  if (skillsOff) {
+    caller = { ...callerFields(caller), modules: withoutSkills(caller.modules) };
+    ctx.modules = caller.modules;
+  }
+  if (allowed) tool = getTool(name, caller.modules);
   else if (!name.startsWith("hub_")) {
     // A connected app's tool: built-in (gmail_search…), app items (apps_search…) or an app's own MCP server (mcp_…).
     const appsRefused = bridgeAppsRejected(caller);
@@ -451,6 +469,7 @@ export async function runAction(app: FastifyInstance, caller: Caller, name: stri
       404,
     );
   }
+  if (skillsOff && toolModule(tool) === "skills") throw new BridgeActionError(FIND_SKILLS_OFF, 403);
   if (!toolAllowedFor(tool, caller.modules)) throw new BridgeActionError(`${name} belongs to a feature that is off in this space.`, 403);
   const refused = refusalFor(caller, tool, allowed);
   if (refused) throw new BridgeActionError(refused, 403);

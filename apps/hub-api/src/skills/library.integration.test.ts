@@ -24,6 +24,7 @@ const { packetSource } = await import("../workspace/turn-packet.js");
 const { skillsToWrite, writeSkillFolder } = await import("../workspace/engines/skill-folders.js");
 const { keepRunContext } = await import("../workspace/run-context.js");
 const { addLibrarySkills } = await import("./library.js");
+const { catalogSkill } = await import("@ensemble/skill-library/catalog");
 
 const COMMIT = "22f0b463e7a5e579904dd6211a520321035526f7";
 const NEWER = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
@@ -152,6 +153,26 @@ test("update from the source: a new version with its source, a stale screen is r
   const notSkill = await user.inject({ method: "POST", url: `/api/skills/${id}/update`, payload: { body: "plain text", source: github("skills/writing-plans"), expectedVersion: 2 } });
   assert.equal(notSkill.statusCode, 400);
   assert.match(notSkill.json().error, /not a skill/);
+});
+
+test("upstream: a skill added from the catalog keeps only the commit Ensemble reviewed, never where main moved since", async () => {
+  const user = await h.asUser();
+  // COMMIT is the catalog's reviewed commit for writing-plans; NEWER is where main moved since.
+  const [pinned] = (await add(user, [{ body: skillMd("writing-plans"), source: github("skills/writing-plans", { catalogId: "writing-plans" }) }])).added;
+  const head = await user.inject({ method: "PATCH", url: `/api/skills/${pinned!.id}/upstream`, payload: { upstream: { commit: NEWER, treeSha: BLOB, checkedAt: "2026-12-02T10:00:00.000Z" } } });
+  assert.equal(head.statusCode, 200, head.body);
+  assert.equal(head.json().skill.upstream, null, "unreviewed text is never offered as an update");
+  const older = "b".repeat(40);
+  const [behind] = (await add(user, [{ body: skillMd("test-driven-development"), source: github("skills/test-driven-development", { catalogId: "test-driven-development", commit: older }) }])).added;
+  const record = () => user.inject({ method: "PATCH", url: `/api/skills/${behind!.id}/upstream`, payload: { upstream: { commit: COMMIT, treeSha: BLOB, checkedAt: "2026-12-02T10:00:00.000Z" } } });
+  assert.equal((await record()).json().skill.upstream, null, "a commit the entry was never pinned to gets no update, not even the reviewed one");
+  const entry = catalogSkill("test-driven-development")!;
+  entry.source.earlier = [older];
+  try {
+    assert.equal((await record()).json().skill.upstream?.commit, COMMIT, "added at an earlier pin: the catalog's reviewed commit is its update");
+  } finally {
+    delete entry.source.earlier;
+  }
 });
 
 test("upstream: library skills only, a valid commit and time", async () => {

@@ -1,3 +1,4 @@
+import type { SkillSource } from "@ensemble/shared-types";
 import data from "./catalog.json" with { type: "json" };
 import type { AgentRoleInput, Catalog, CatalogCategory, CatalogRole, CatalogSkill } from "./types.js";
 
@@ -10,6 +11,21 @@ const roles = new Map(CATALOG.roles.map((role) => [role.id, role]));
 
 export function catalogSkill(id: string): CatalogSkill | undefined {
   return skills.get(id);
+}
+
+/**
+ * The commit a skill added from the catalog (`source.catalogId`) updates to: the one Ensemble reviewed for its
+ * entry, never wherever `ref` has moved since, and only while the skill still holds text the catalog reviewed
+ * (that commit, or one the entry was pinned to before). A skill holding any other commit, or whose entry is gone
+ * or now names another folder, keeps the commit it holds: no update. Undefined for a skill added by link, which
+ * follows the head of its `ref`.
+ */
+export function reviewedCommit(source: SkillSource | null | undefined): string | undefined {
+  if (source?.kind !== "github" || !source.catalogId) return undefined;
+  const entry = skills.get(source.catalogId)?.source;
+  const same = entry?.commit && entry.repo.toLowerCase() === source.repo.toLowerCase() && entry.path === source.path;
+  const reviewedText = same && (source.commit === entry.commit || entry.earlier?.includes(source.commit) === true);
+  return reviewedText ? entry.commit : source.commit;
 }
 
 export function catalogRole(id: string): CatalogRole | undefined {

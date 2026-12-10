@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { FastifyInstance } from "fastify";
 import { env } from "../config.js";
-import { ACTION_GROUPS, BRIDGE_ACTIONS, BridgeActionError, KEPT_IN_ENSEMBLE, listActions, listApps, runAction } from "./actions.js";
+import { ACTION_GROUPS, BRIDGE_ACTIONS, BridgeActionError, editorCaller, KEPT_IN_ENSEMBLE, listActions, listApps, runAction } from "./actions.js";
 import { bridgeAppsRejected, bridgeAuthRejected, bridgeWriteRejected } from "./auth.js";
 
 const list = (value: string | undefined) => (value ?? "").split(",").map((part) => part.trim()).filter(Boolean);
@@ -19,7 +19,7 @@ export async function bridgeActionRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/api/bridge/actions", async (request) => {
     const query = z.object({ groups: z.string().max(400).optional(), names: z.string().max(2000).optional(), schema: z.string().max(5).optional() }).parse(request.query);
-    const actions = listActions(request, { groups: list(query.groups), names: list(query.names), schema: flag(query.schema) });
+    const actions = listActions(await editorCaller(app.prisma, request), { groups: list(query.groups), names: list(query.names), schema: flag(query.schema) });
     return {
       groups: ACTION_GROUPS,
       canWrite: bridgeWriteRejected(request) === null,
