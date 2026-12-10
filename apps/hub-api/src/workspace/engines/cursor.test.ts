@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 process.env.DATABASE_URL ??= "postgresql://x";
-const { answerCursor, cursorCall } = await import("./cursor.js");
+const { answerCursor, cursorCall, judgedCall } = await import("./cursor.js");
 
 type Ctx = Parameters<typeof answerCursor>[0];
 const ctx = (overrides: Record<string, unknown> = {}) => ({ job: { unattended: false }, decisions: [], event: async () => undefined, ...overrides }) as unknown as Ctx;
@@ -48,4 +48,16 @@ test("Cursor's questions: the recommended option unattended, the person's pick o
   assert.equal(outcome.outcome, "skipped");
   assert.match(outcome.reason, /^Nobody answered in time, so Ensemble picked your own recommended option \("A"\)\. It is not the person's approval/);
   await assert.rejects(answerCursor(ctx(), "cursor/create_plan", {}, judge), (error: Error & { code?: number }) => error.code === -32601);
+});
+
+test("with Ensemble's server under another name, its tools are still judged as Ensemble's and a server of the person's called ensemble is not", async () => {
+  const own = cursorCall({ kind: "other", title: "ensemble_run: ask_person" });
+  assert.deepEqual(judgedCall(own, "ensemble_run"), { tool: "mcp__ensemble__ask_person", input: {} });
+  assert.deepEqual(judgedCall(cursorCall({ kind: "other", title: "ensemble: ensemble_search" }), "ensemble_run"), { tool: "mcp__ensemble (your own)__ensemble_search", input: {} });
+  assert.deepEqual(judgedCall(cursorCall({ kind: "other", title: "github: create_issue" }), "ensemble_run"), { tool: "mcp__github__create_issue", input: {} });
+  assert.deepEqual(judgedCall(cursorCall({ kind: "other", title: "ensemble: ask_person" }), "ensemble"), { tool: "mcp__ensemble__ask_person", input: {} }, "unchanged when it has its usual name");
+  const judged: string[] = [];
+  const judge = (async (_ctx: unknown, call: { tool: string }) => (judged.push(call.tool), { decision: "allow" })) as unknown as Parameters<typeof answerCursor>[3];
+  await answerCursor(ctx(), "session/request_permission", { toolCall: { kind: "other", title: "ensemble_run: report_result" }, options: OPTIONS }, judge, undefined, "ensemble_run");
+  assert.deepEqual(judged, ["mcp__ensemble__report_result"]);
 });

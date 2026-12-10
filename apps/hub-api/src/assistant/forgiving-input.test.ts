@@ -163,6 +163,8 @@ test("the Context Bridge's tool names reach the turn's own tools", () => {
   const docs = resolveToolCall({ id: "8", name: "ensemble_docs", arguments: JSON.stringify({ query: "share a space" }) }, new Map([...offered, ["hub_how_to", {}]]));
   assert.equal(docs.requested.name, "ensemble_docs");
   assert.equal(plainToolName("Hub-List-Tasks"), "hub_list_tasks");
+  assert.equal(plainToolName("mcp__ensemble_run__hub_list_tasks"), "hub_list_tasks", "Ensemble's server by the other name a turn can give it");
+  assert.equal(plainToolName("mcp__ensemble__hub_list_tasks"), "hub_list_tasks");
   assert.match(unknownToolHint("hub_list_task_items", offered.keys())!, /hub_list_tasks/);
 });
 

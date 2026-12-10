@@ -21,6 +21,7 @@ import { LOGIN_ARGS, setupCommand } from "./signin.js";
 import { withoutHostSession } from "./host-session.js";
 import { agentConversation, effortFor, howYouRun, jsonFrom, pickComputer, runSubscriptionTurn, turnFiles, turnSession } from "./turn.js";
 import { answerAcpOwnTools, answerCodexOwnTools, claudeChatSettings, floorJudge, ownToolShape } from "./own-tools.js";
+import { codexConfigServers, codexMcpServers, codexRunServerName, cursorMcpServerNames, forgetMcpServersForTests, judgedTool, runServerName, runServerPhrase, withRunServerName } from "./agent-mcp.js";
 import { acpPrompt, acpPromptCaps, claudeUserMessage, codexInput, copilotFiles, filesNote, saveTurnFiles, type SavedTurnFile } from "./turn-files.js";
 
 test("Claude Code's sign-in is read from its own status, as JSON or as words", () => {
@@ -1008,4 +1009,104 @@ test("only a computer that joins every message of a turn has the narration taken
   assert.equal(joinsMessages(older, "codex"), false);
   assert.equal(joinsMessages({ ...older, turns: ASSISTANT_TURN_LAST_MESSAGE }, "copilot-cli"), false, "a current computer sends the last message only");
   assert.equal(joinsMessages({ local: true, name: "here", deviceId: null }, "copilot-cli"), false);
+});
+
+test("Ensemble's server takes another name where the person's agent has an ensemble server it cannot share; only Ensemble's own sentence names it", async () => {
+  assert.equal(runServerName([]), "ensemble");
+  assert.equal(runServerName(["desktop-commander"]), "ensemble");
+  assert.equal(runServerName(["ensemble"]), "ensemble_run");
+  assert.equal(runServerName(["ensemble", "ensemble_run", "ensemble_run_2"]), "ensemble_run_3");
+  // Codex: only a url entry clashes; Codex merges Ensemble's command into a command entry, as it always has.
+  assert.equal(codexRunServerName({ names: ["ensemble"], remote: [] }), "ensemble");
+  assert.equal(codexRunServerName({ names: ["ensemble", "ensemble_run"], remote: ["ensemble"] }), "ensemble_run_2");
+  assert.equal(codexRunServerName(null), "ensemble");
+  // The one sentence of Ensemble's that names the server; the person's words, and anything else, stay as written.
+  const text = `${runServerPhrase()}. My own mcp__ensemble__ensemble_search is on the ensemble MCP server I set up.`;
+  assert.equal(withRunServerName(text, "ensemble"), text);
+  assert.equal(withRunServerName(text, "ensemble_run"), `${runServerPhrase("ensemble_run")}. My own mcp__ensemble__ensemble_search is on the ensemble MCP server I set up.`);
+  assert.match(runServerPhrase(), /^Ensemble's tools \(the "ensemble" MCP server, so hub_list_tasks may appear as mcp__ensemble__hub_list_tasks\)$/, "the run notes' sentence, word for word");
+  // How the judges know a call: Ensemble's under its name in the turn, the person's own ensemble apart.
+  assert.equal(judgedTool("mcp__ensemble_run__hub_list_tasks", "ensemble_run"), "mcp__ensemble__hub_list_tasks");
+  assert.equal(judgedTool("mcp__ensemble__ensemble_act", "ensemble_run"), "mcp__ensemble (your own)__ensemble_act");
+  assert.equal(judgedTool("mcp__github__create_issue", "ensemble_run"), "mcp__github__create_issue");
+  assert.equal(judgedTool("mcp__ensemble__ensemble_act", "ensemble"), "mcp__ensemble__ensemble_act");
+
+  // Codex's config.toml, for when Codex cannot list its servers: every way it names one, and which are reached by url.
+  assert.deepEqual(
+    codexConfigServers([
+      'model = "gpt-6"',
+      'mcp_servers.dotted.url = "https://example.com/mcp"',
+      "[mcp_servers.'ensemble']",
+      'url = "https://api.ensemblework.com/mcp"',
+      "[mcp_servers.ensemble.env]",
+      'TOKEN = "x"',
+      '[mcp_servers."old notes"]',
+      'command = "notes"',
+      "enabled = false",
+      "[mcp_servers]",
+      'inline = { url = "https://example.com/inline" }',
+      'local = { command = "npx", args = ["x"] }',
+      'parted.url = "https://example.com/parted"',
+      '[projects."/work"]',
+      'mcp_servers.not_a_server.url = "x"',
+      "[mcp_servers.stdio]",
+      'command = "node"',
+      "[mcp_servers.stdio.env]",
+      'url = "not this server\'s"',
+    ].join("\n")),
+    { names: ["dotted", "ensemble", "old notes", "inline", "local", "parted", "stdio"], remote: ["dotted", "ensemble", "inline", "parted"] },
+  );
+
+  const root = mkdtempSync(join(tmpdir(), "ensemble-server-names-"));
+  try {
+    const codexHome = join(root, "codex-home");
+    mkdirSync(codexHome);
+    writeFileSync(join(codexHome, "config.toml"), '[mcp_servers.ensemble]\nurl = "https://ensemblework.com/mcp"\n\n[mcp_servers."old notes"]\ncommand = "notes"\nenabled = false\n');
+    forgetMcpServersForTests();
+    const codex = await codexMcpServers(join(root, "no-codex"), root, { ...process.env, CODEX_HOME: codexHome });
+    assert.equal(codex.listed, false);
+    assert.deepEqual([codex.names, codex.remote], [["ensemble", "old notes"], ["ensemble"]]);
+    assert.equal(codexRunServerName(codex), "ensemble_run");
+    // Cursor: the person's ~/.cursor/mcp.json and the folder's own .cursor/mcp.json.
+    const home = join(root, "home");
+    mkdirSync(join(home, ".cursor"), { recursive: true });
+    mkdirSync(join(root, "work", ".cursor"), { recursive: true });
+    writeFileSync(join(home, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { github: { url: "https://api.githubcopilot.com/mcp/" } } }));
+    writeFileSync(join(root, "work", ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { ensemble: { url: "https://ensemblework.com/mcp" } } }));
+    assert.deepEqual(await cursorMcpServerNames(join(root, "work"), { HOME: home }), ["github", "ensemble"]);
+    assert.deepEqual(await cursorMcpServerNames(join(root, "elsewhere"), { HOME: join(root, "nobody") }), [], "no settings file: no names");
+  } finally {
+    forgetMcpServersForTests();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a Codex that cannot list its servers is asked again only after a minute, or at once for a turn someone else can steer", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ensemble-list-failed-"));
+  try {
+    const counted = join(root, "count");
+    const bin = join(root, "codex");
+    writeFileSync(bin, `#!/bin/sh\necho x >> "${counted}"\nexit 1\n`);
+    chmodSync(bin, 0o755);
+    forgetMcpServersForTests();
+    const env = { ...process.env, CODEX_HOME: join(root, "home") };
+    const asks = () => readFileSync(counted, "utf8").trim().split("\n").length;
+    assert.equal((await codexMcpServers(bin, root, env)).listed, false);
+    assert.equal((await codexMcpServers(bin, root, env)).listed, false);
+    assert.equal(asks(), 1, "the failed listing is kept: the next turn does not wait for it again");
+    await codexMcpServers(bin, root, env, { retryFailed: true });
+    assert.equal(asks(), 2, "a turn someone else can steer needs Codex's own list, so it asks again");
+  } finally {
+    forgetMcpServersForTests();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("only Ensemble's server, by its name in the turn, may ask in a Codex turn", async () => {
+  const ask = { serverName: "ensemble_run", threadId: "t", mode: "url", message: "Run it?" };
+  assert.deepEqual(await answerCodexTurn("mcpServer/elicitation/request", ask, "ensemble_run"), { action: "accept", content: null, _meta: null });
+  assert.deepEqual(await answerCodexTurn("mcpServer/elicitation/request", { ...ask, serverName: "ensemble" }, "ensemble_run"), { action: "decline", content: null, _meta: null });
+  const judge = floorJudge(tmpdir(), "codex");
+  assert.deepEqual(await answerCodexOwnTools(judge, "mcpServer/elicitation/request", ask, new Map(), "ensemble_run"), { action: "accept", content: null, _meta: null });
+  assert.deepEqual(await answerCodexOwnTools(judge, "mcpServer/elicitation/request", { ...ask, serverName: "ensemble" }, new Map(), "ensemble_run"), { action: "decline", content: null, _meta: null });
 });

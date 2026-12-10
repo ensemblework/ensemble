@@ -14,6 +14,7 @@ import { loadSettings as computerSettings } from "../remote/store.js";
 import { currentScope, keysFor } from "../sharing/context.js";
 import { AgentTurnError, OWN_WEB_AGENTS, PARK_STOP, runAgentTurn, type AgentTurnResult, type AgentTurnSpec } from "./agents.js";
 import { OWN_WEB_CALL_AGENTS } from "./own-web.js";
+import { runServerPhrase } from "./agent-mcp.js";
 import type { OwnAnswer, OwnAsk, OwnToolEvent, ToolAnswer, ToolSpec } from "./bridge.js";
 import type { NodeTurnPolicy } from "./node-own-tools.js";
 import { PARK_GRACE_MS, runOnComputer } from "./relay.js";
@@ -429,7 +430,8 @@ export function howYouRun(agent: SubscriptionProvider, how: RunHow = {}): string
   const label = SUBSCRIPTION_INFO[agent].label;
   // Said only where the turn really turns them on.
   how = { ...how, ownWeb: ownWebOn(agent, how), ownTools: how.ownTools === true };
-  const tools = `Ensemble's tools (the "ensemble" MCP server, so hub_list_tasks may appear as mcp__ensemble__hub_list_tasks)`;
+  // The one sentence that names Ensemble's server; a turn whose server has another name says that one (agent-mcp.ts).
+  const tools = runServerPhrase();
   const goesOn = "This conversation goes on from one message to the next: what you did and found earlier is above, so build on it instead of doing it again.";
   if (how.ownTools && how.node) {
     return [

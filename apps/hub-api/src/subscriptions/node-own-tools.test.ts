@@ -88,14 +88,14 @@ const MISSION = "conversation:room-1:shared";
 const DAY = 86_400_000;
 const rule = (toolName: string, pattern: string, sessionId: string | null = null, at: { createdAt?: Date; expiresAt?: Date | null } = {}) => ({ userId: "owner", source: NODE_TOOL_RULE_SOURCE, toolName, pattern, decision: "allow", sessionId, ...at });
 
-function judgeWith(options: { attended?: boolean; sudo?: boolean; answers?: Answer[]; saved?: Parameters<typeof rules>[0]; folders?: string[]; mission?: string; store?: ReturnType<typeof rules>; slowAsk?: boolean; servers?: Input["mcpServers"]; onVerdict?: Input["onVerdict"] } = {}) {
+function judgeWith(options: { attended?: boolean; sudo?: boolean; answers?: Answer[]; saved?: Parameters<typeof rules>[0]; folders?: string[]; mission?: string; store?: ReturnType<typeof rules>; slowAsk?: boolean; servers?: Input["mcpServers"]; onVerdict?: Input["onVerdict"]; app?: Input["app"] } = {}) {
   const asked: Ask[] = [];
   const answers = [...(options.answers ?? [])];
   const store = options.store ?? rules(options.saved);
   const judge = nodeOwnJudge({
     folder: turnFolder,
     node: { id: "node-1", slug: "ada", mission: options.mission ?? MISSION, attended: options.attended ?? true, sudo: options.sudo ?? true, ...(options.folders ? { folders: options.folders } : {}) },
-    app: "claude-code",
+    app: options.app ?? "claude-code",
     ...(options.servers ? { mcpServers: options.servers } : {}),
     ...(options.onVerdict ? { onVerdict: options.onVerdict } : {}),
     async ask(request) {
@@ -499,4 +499,19 @@ test("an answer for this run is kept for its plan or conversation only, until En
   const kept = old.rows.filter((row) => row.pattern === site);
   assert.equal(kept.length, 1);
   assert.ok(Math.abs(kept[0]!.expiresAt!.getTime() - (Date.now() + 30 * DAY)) < 60_000, "30 days from now");
+});
+
+test("a node's own-tools turn on Cursor whose owner has a server called ensemble: Ensemble's tools pass under the run's name, the owner's are asked about", async () => {
+  const { answerAcpOwnTools } = await import("./own-tools.js");
+  const { judge, asked } = judgeWith({ app: "cursor-agent" });
+  const options = [{ optionId: "allow-once", kind: "allow_once" }, { optionId: "reject-once", kind: "reject_once" }];
+  const permission = (title: string, server?: string) => answerAcpOwnTools(judge, "session/request_permission", { toolCall: { title, kind: "other" }, options }, server);
+  assert.deepEqual(await permission("ensemble_run: hub_list_tasks", "ensemble_run"), { outcome: { outcome: "selected", optionId: "allow-once" } });
+  assert.equal(asked.length, 0, "Ensemble's own tool under the run's name: nothing asked");
+  assert.deepEqual(await permission("ensemble: ensemble_act", "ensemble_run"), { outcome: { outcome: "selected", optionId: "reject-once" } });
+  assert.equal(asked.length, 1, "the owner's own ensemble server is asked about like any other server");
+  assert.match(JSON.stringify(asked[0]), /ensemble \(your own\)/);
+  // A turn whose server has its usual name: as before.
+  assert.deepEqual(await permission("ensemble: hub_list_tasks"), { outcome: { outcome: "selected", optionId: "allow-once" } });
+  assert.equal(asked.length, 1);
 });

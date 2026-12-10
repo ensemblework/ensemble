@@ -23,13 +23,74 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, parse, relative } from "node:path";
 import { stateDir } from "../remote/store.js";
 
-/** `readOnly`: the server says it only reads (GitHub's built-in server at its read-only address). */
-export type AgentMcpServer = { name: string; source: string; readOnly: boolean };
-/** The servers, and whether the agent listed them itself (`mcp list --json`), else they were read from its settings file. */
-export type AgentMcpListing = { servers: AgentMcpServer[]; listed: boolean };
+/**
+ * `readOnly`: the server says it only reads (GitHub's built-in server at its read-only address). `transport`: how Codex
+ * starts it, as its own list says: a server switched off for a turn names it again, since one from a plugin has no entry
+ * in the settings file and Codex refuses an entry without one ("invalid transport").
+ */
+export type AgentMcpServer = { name: string; source: string; readOnly: boolean; transport?: { command: string } | { url: string } };
+/**
+ * The servers, and whether the agent listed them itself (`mcp list --json`), else they were read from its settings file.
+ * `names`: every server's name, those switched off too (Codex), which Ensemble's own server must not take. `remote`:
+ * those reached by a URL (Codex), into which Codex cannot merge Ensemble's command.
+ */
+export type AgentMcpListing = { servers: AgentMcpServer[]; listed: boolean; names?: string[]; remote?: string[] };
+
+/**
+ * What Ensemble's server is called in a turn or a run: `ensemble`, unless a server of the person's own for that agent
+ * already is (`ensemble mcp setup` and `ensemble editors` name theirs so) and the two cannot share the name. Cursor's
+ * agent loads both under one name, so Ensemble's takes `ensemble_run` there; on Codex only a `url` entry clashes
+ * (`codexRunServerName`).
+ */
+export const RUN_SERVER = "ensemble";
+export function runServerName(taken: Iterable<string>): string {
+  const names = new Set(taken);
+  if (!names.has(RUN_SERVER)) return RUN_SERVER;
+  for (let count = 1; ; count += 1) {
+    const name = count === 1 ? "ensemble_run" : `ensemble_run_${count}`;
+    if (!names.has(name)) return name;
+  }
+}
+
+/**
+ * Codex: Ensemble's server keeps its name unless the person's `ensemble` is reached by a URL. Codex merges Ensemble's
+ * command into a command entry of that name (what `ensemble mcp setup` writes), so Ensemble's server stands in for theirs
+ * in the turn as it always has; into a `url` entry it cannot ("url is not supported for stdio"), and the turn failed.
+ */
+export function codexRunServerName(listing: Pick<AgentMcpListing, "names" | "remote"> | null): string {
+  return listing?.remote?.includes(RUN_SERVER) ? runServerName(listing.names ?? []) : RUN_SERVER;
+}
+
+/** How the turn's instructions name Ensemble's server and its tools (subscriptions/turn.ts howYouRun). */
+export function runServerPhrase(name = RUN_SERVER): string {
+  return `Ensemble's tools (the "${name}" MCP server, so hub_list_tasks may appear as mcp__${name}__hub_list_tasks)`;
+}
+
+/**
+ * A turn's instructions for a server called `name`: that one sentence of Ensemble's (`runServerPhrase`) names it. Nothing
+ * else is touched, so the person's own words (and a server of theirs they name) stay as they are.
+ */
+export function withRunServerName(text: string, name: string): string {
+  return name === RUN_SERVER ? text : text.split(runServerPhrase()).join(runServerPhrase(name));
+}
+
+/**
+ * An MCP call's tool as the run's judges know it when Ensemble's server is called `server`: its tools by their usual
+ * `mcp__ensemble__` names, and a server of the person's own called `ensemble` apart from them (`mcp__ensemble (your
+ * own)__…`), so its tools are judged like any other server's and never passed as Ensemble's.
+ */
+export function judgedTool(tool: string, server: string): string {
+  if (server === RUN_SERVER) return tool;
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
+  if (mcp?.[1] === server) return `mcp__${RUN_SERVER}__${mcp[2]}`;
+  if (mcp?.[1] === RUN_SERVER) return `mcp__${RUN_SERVER} (your own)__${mcp[2]}`;
+  return tool;
+}
 
 const CACHE_MS = 10 * 60_000;
-const cache = new Map<string, { at: number; listing: Promise<AgentMcpListing> }>();
+/** A listing that failed (the program could not list, or took 15 seconds) is kept this long, so turns do not each wait again. */
+const FAILED_MS = 60_000;
+const cache = new Map<string, { at: number; listing: Promise<AgentMcpListing>; failed?: boolean }>();
 
 /** A listing's key: the program, the folder (one for every temporary folder) and when the person's settings files last changed. */
 async function keyOf(program: string, bin: string, folder: string, settings: string[]): Promise<string> {
@@ -70,20 +131,65 @@ function listed(text: string): unknown {
   }
 }
 
-/** A listing kept for ten minutes; one read from a settings file is dropped once it is known, so the next turn lists again. */
-function remembered(key: string, read: () => Promise<AgentMcpListing>): Promise<AgentMcpListing> {
+/**
+ * A listing kept for ten minutes, and one the program could not give (read from a settings file instead) for a minute,
+ * so turns do not each wait up to 15 seconds again. `retryFailed`: a turn someone else can steer, which needs the
+ * program's own list, lists again rather than take a failed one.
+ */
+function remembered(key: string, read: () => Promise<AgentMcpListing>, options: { retryFailed?: boolean } = {}): Promise<AgentMcpListing> {
   const known = cache.get(key);
-  if (known && Date.now() - known.at < CACHE_MS) return known.listing;
+  if (known && Date.now() - known.at < (known.failed ? FAILED_MS : CACHE_MS) && !(known.failed && options.retryFailed)) return known.listing;
   const listing = read().catch(() => ({ servers: [], listed: false }));
-  cache.set(key, { at: Date.now(), listing });
+  const entry: { at: number; listing: Promise<AgentMcpListing>; failed?: boolean } = { at: Date.now(), listing };
+  cache.set(key, entry);
   void listing.then((found) => {
-    if (!found.listed && cache.get(key)?.listing === listing) cache.delete(key);
+    if (!found.listed) entry.failed = true;
   });
   return listing;
 }
 
+const TOML_KEY = String.raw`(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([A-Za-z0-9_-]+))`;
+
+/**
+ * The MCP servers a Codex `config.toml` names, for when Codex cannot list them: `[mcp_servers.<name>]` tables (a bare,
+ * "quoted" or 'quoted' name), inline tables under `[mcp_servers]`, and dotted keys (`mcp_servers.<name>.url = …`).
+ * `remote`: those with a `url`. Not a TOML parser: a name it misses fails the turn as before, never gives access.
+ */
+export function codexConfigServers(text: string): { names: string[]; remote: string[] } {
+  const names = new Set<string>();
+  const remote = new Set<string>();
+  const nameOf = (match: RegExpExecArray, at: number) => (match[at] !== undefined ? match[at]!.replace(/\\(.)/g, "$1") : (match[at + 1] ?? match[at + 2]!));
+  /** `<name> = { … }` or `<name>.<key> = …`, where `prefix` comes before the name: one server, and whether it has a url. */
+  const entry = (line: string, prefix: string) => {
+    const match = new RegExp(`^${prefix}${TOML_KEY}\\s*(=|\\.)\\s*(.*)$`).exec(line);
+    if (!match) return;
+    const name = nameOf(match, 1);
+    names.add(name);
+    if ((match[4] === "=" && /^\{.*\burl\s*=/.test(match[5]!)) || (match[4] === "." && /^url\s*=/.test(match[5]!))) remote.add(name);
+  };
+  // undefined: the top level; "": the [mcp_servers] table; a name: that server's table; null: any other table.
+  let table: string | null | undefined;
+  let own = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/^\s+/, "");
+    const header = /^\[([^\]]*)\]\s*(?:#.*)?$/.exec(line);
+    if (header) {
+      const server = new RegExp(`^\\s*mcp_servers\\s*\\.\\s*${TOML_KEY}\\s*(\\.)?`).exec(header[1]!);
+      table = server ? nameOf(server, 1) : /^\s*mcp_servers\s*$/.test(header[1]!) ? "" : null;
+      if (table) names.add(table);
+      // Only the server's own table says how it is reached, not one under it (`[mcp_servers.x.env]`).
+      own = Boolean(server && server[4] === undefined);
+      continue;
+    }
+    if (table === undefined) entry(line, String.raw`mcp_servers\s*\.\s*`);
+    else if (table === "") entry(line, "");
+    else if (table && own && /^url\s*=/.test(line)) remote.add(table);
+  }
+  return { names: [...names], remote: [...remote] };
+}
+
 /** Copilot's MCP servers for a turn in `folder`, enabled ones only; from its own config file when it cannot list them. */
-export async function copilotMcpServers(bin: string, folder: string, env: NodeJS.ProcessEnv): Promise<AgentMcpListing> {
+export async function copilotMcpServers(bin: string, folder: string, env: NodeJS.ProcessEnv, options: { retryFailed?: boolean } = {}): Promise<AgentMcpListing> {
   const home = env.COPILOT_HOME || join(env.HOME || homedir(), ".copilot");
   return remembered(await keyOf("copilot", bin, folder, ["mcp-config.json", "config.json", "settings.json"].map((name) => join(home, name))), async () => {
     const found = listed(await printed(bin, ["mcp", "list", "--json"], folder, env)) as { mcpServers?: Record<string, { source?: unknown; enabled?: unknown; url?: unknown }> } | null;
@@ -98,25 +204,41 @@ export async function copilotMcpServers(bin: string, folder: string, env: NodeJS
     }
     const own = JSON.parse(await readFile(join(home, "mcp-config.json"), "utf8").catch(() => "{}")) as { mcpServers?: Record<string, unknown> };
     return { servers: Object.keys(own.mcpServers ?? {}).map((name) => ({ name, source: "user", readOnly: false })), listed: false };
-  });
+  }, options);
 }
 
 /** Codex's MCP servers for a turn in `folder`; from its `config.toml` when it cannot list them. */
-export async function codexMcpServers(bin: string, folder: string, env: NodeJS.ProcessEnv): Promise<AgentMcpListing> {
+export async function codexMcpServers(bin: string, folder: string, env: NodeJS.ProcessEnv, options: { retryFailed?: boolean } = {}): Promise<AgentMcpListing> {
   const home = env.CODEX_HOME || join(env.HOME || homedir(), ".codex");
   return remembered(await keyOf("codex", bin, folder, [join(home, "config.toml")]), async () => {
     const found = listed(await printed(bin, ["mcp", "list", "--json"], folder, env));
     if (Array.isArray(found)) {
-      const servers = found
-        .filter((server): server is { name: string; enabled?: unknown } => typeof (server as { name?: unknown })?.name === "string")
-        .filter((server) => server.enabled !== false)
-        .map((server) => ({ name: server.name, source: "user", readOnly: false }));
-      return { servers, listed: true };
+      const named = found.filter((server): server is { name: string; enabled?: unknown; transport?: { type?: unknown; command?: unknown; url?: unknown } } => typeof (server as { name?: unknown })?.name === "string");
+      const transportOf = ({ transport }: (typeof named)[number]): Pick<AgentMcpServer, "transport"> =>
+        typeof transport?.command === "string" ? { transport: { command: transport.command } } : typeof transport?.url === "string" ? { transport: { url: transport.url } } : {};
+      const servers = named.filter((server) => server.enabled !== false).map((server) => ({ name: server.name, source: "user", readOnly: false, ...transportOf(server) }));
+      const remote = named.filter(({ transport }) => typeof transport?.url === "string" || (typeof transport?.type === "string" && transport.type !== "stdio")).map((server) => server.name);
+      return { servers, listed: true, names: named.map((server) => server.name), remote };
     }
-    const text = await readFile(join(home, "config.toml"), "utf8").catch(() => "");
-    const names = [...text.matchAll(/^\s*\[mcp_servers\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\]\s*$/gm)].map((match) => match[1] ?? match[2]!);
-    return { servers: [...new Set(names)].map((name) => ({ name, source: "user", readOnly: false })), listed: false };
-  });
+    const { names, remote } = codexConfigServers(await readFile(join(home, "config.toml"), "utf8").catch(() => ""));
+    return { servers: names.map((name) => ({ name, source: "user", readOnly: false })), listed: false, names, remote };
+  }, options);
+}
+
+/** The MCP servers Cursor's agent loads by itself for `folder`, by name: the person's `~/.cursor/mcp.json` and the folder's `.cursor/mcp.json`. */
+export async function cursorMcpServerNames(folder: string, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
+  const files = [join(env.HOME || homedir(), ".cursor", "mcp.json"), join(folder, ".cursor", "mcp.json")];
+  const names = await Promise.all(
+    files.map(async (file) => {
+      try {
+        const servers = (JSON.parse(await readFile(file, "utf8")) as { mcpServers?: unknown }).mcpServers;
+        return servers && typeof servers === "object" && !Array.isArray(servers) ? Object.keys(servers) : [];
+      } catch {
+        return [];
+      }
+    }),
+  );
+  return [...new Set(names.flat())];
 }
 
 /** Tests: list again. */
