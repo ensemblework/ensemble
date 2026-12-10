@@ -7,7 +7,7 @@ const byId = (id: string) => promptCatalog().find((entry) => entry.id === id)!.b
 
 test("Settings → Prompts lists only prompts Ensemble sends, each built by the code that sends it", () => {
   const ids = promptCatalog().map((entry) => entry.id);
-  assert.deepEqual(ids, ["assistant.instructions", "assistant.context", "assistant.subscription", "agent.brief", "agent.chat", "agent.code", "agent.ensemble", "agent.research", "classifier", "meeting.tasks", "meeting.prep", "skill.miner"]);
+  assert.deepEqual(ids, ["assistant.instructions", "assistant.context", "assistant.subscription", "assistant.subscription.ensemble-tools", "agent.brief", "agent.chat", "agent.code", "agent.ensemble", "agent.research", "classifier", "meeting.tasks", "meeting.prep", "skill.miner"]);
   for (const entry of promptCatalog()) assert.ok(entry.body.trim() && entry.when && entry.purpose, entry.id);
 });
 
@@ -22,4 +22,14 @@ test("prompts stay small: instructions without records, a message's context with
   assert.ok(brief.length < 1300, `coding-agent notes: ${brief.length} chars`);
   assert.doesNotMatch(brief, /You are working for|Internet: on|Git: No limits|Local/, "nothing the agent can assume, and no placeholder name");
   assert.doesNotMatch(byId("agent.ensemble"), /Network: on|You are Ensemble's/);
+});
+
+test("Settings → Prompts shows the own-plan text a chat gets: the agent keeps its own tools; the Ensemble-only text is labelled as the fallback", () => {
+  const chat = byId("assistant.subscription");
+  assert.match(chat, /with Ensemble's tools .* and all your own tools: your shell, files and web search/);
+  assert.match(chat, /Your working folder is this conversation's own scratch folder/);
+  assert.doesNotMatch(chat, /with only Ensemble's tools|no shell or files of your own/);
+  const fallback = promptCatalog().find((entry) => entry.id === "assistant.subscription.ensemble-tools")!;
+  assert.match(fallback.when, /too old/);
+  assert.match(fallback.body, /You have no shell or files of your own/);
 });
