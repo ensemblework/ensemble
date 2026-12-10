@@ -2,7 +2,7 @@
 
 import { PenLine } from "lucide-react";
 import { currentLink } from "@/lib/api";
-import { useModuleState } from "@/lib/use-module";
+import { useOpenModuleState } from "@/lib/module-flag";
 import { drawKey, setDrawMode, useDrawMode } from "./draw-mode";
 
 /**
@@ -11,7 +11,7 @@ import { drawKey, setDrawMode, useDrawMode } from "./draw-mode";
  * Shown while drawings is on, on a page that can be edited.
  */
 export function DrawButton({ page, editable = true }: { page: { kind: string; id: string }; editable?: boolean }) {
-  const drawings = useModuleState("drawings") === true;
+  const drawings = useOpenModuleState("drawings") === true;
   const key = drawKey(page);
   const on = useDrawMode(key);
   if (!drawings || !editable || currentLink()) return null;

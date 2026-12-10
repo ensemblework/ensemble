@@ -61,8 +61,69 @@ export function PageInkLayer({ page, kind, editable, slots, editor, onMention, n
     <InkLayer.Root mode={mode} onModeChange={(next) => setDrawMode(key, next === "draw")}>
       {/* Floats over the row above the editor (globals.css `.page-ink-dock`): nothing on the page moves when it shows. */}
       {createPortal(<InkLayer.ToolRow className="page-ink-dock" />, slots.dock)}
+      <PageSaveState slots={slots} />
       <PageInkBody kind={kind} frameId={frameIdOf(kind, page.id)} id={page.id} editable={editable} slots={slots} editor={editor} onMention={onMention} navigate={navigate} />
     </InkLayer.Root>
+  );
+}
+
+/** The narrowest the tool row gets (eight 44 px buttons, its padding and border): less room than this and it needs the dock's whole width. */
+const ROW_MIN = 370;
+
+type SaveCopy = { text: string; error: boolean; retry: HTMLButtonElement | null };
+
+/**
+ * The page's save state ("All changes saved", "Could not save", Retry) stays in view while the tool row floats
+ * over the "Page content" row. Where the row fits beside it (a desktop, an iPad), the dock keeps that end clear
+ * (`--page-ink-save-room`, globals.css). Where the row needs the whole width (a phone), a copy of the state, with
+ * a Retry that presses the page's own, shows under the row.
+ */
+function PageSaveState({ slots }: { slots: PageInkSlots }) {
+  const { mode, penSeen } = useInk();
+  const shown = mode !== "off" && (penSeen || mode === "draw");
+  const [copy, setCopy] = useState<SaveCopy | null>(null);
+  useEffect(() => {
+    const area = slots.wrapper.closest<HTMLElement>("[data-ink-area]");
+    const save = area?.querySelector<HTMLElement>("[data-page-save]");
+    if (!shown || !area || !save) {
+      setCopy(null);
+      return;
+    }
+    const measure = () => {
+      const dock = slots.wrapper.getBoundingClientRect();
+      const room = Math.max(0, Math.ceil(dock.right - save.getBoundingClientRect().left) + 8);
+      const fits = dock.width - room >= ROW_MIN;
+      area.style.setProperty("--page-ink-save-room", `${fits ? room : 0}px`);
+      const status = save.querySelector('[role="status"]');
+      const next: SaveCopy | null = fits ? null : { text: status?.textContent ?? "", error: Boolean(status?.classList.contains("text-danger")), retry: save.querySelector("button") };
+      setCopy((before) => (before && next && before.text === next.text && before.error === next.error && before.retry === next.retry ? before : next));
+    };
+    measure();
+    const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    resized?.observe(area);
+    resized?.observe(save);
+    const changed = new MutationObserver(measure);
+    changed.observe(save, { subtree: true, childList: true, characterData: true, attributes: true });
+    return () => {
+      resized?.disconnect();
+      changed.disconnect();
+      area.style.removeProperty("--page-ink-save-room");
+    };
+  }, [slots, shown]);
+  if (!copy || !copy.text) return null;
+  // The page's own status line, under the row, is what assistive technology reads; this copy is for the eye.
+  return createPortal(
+    <div className="page-ink-save-dock" aria-hidden="true">
+      <div className="page-ink-save" data-error={copy.error ? "" : undefined}>
+        <span>{copy.text}</span>
+        {copy.retry ? (
+          <button type="button" tabIndex={-1} onClick={() => copy.retry?.click()}>
+            {copy.retry.textContent || "Retry"}
+          </button>
+        ) : null}
+      </div>
+    </div>,
+    slots.dock,
   );
 }
 

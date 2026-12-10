@@ -148,6 +148,12 @@ async function wordBox(page, word, firstLine = false, nth = 0) {
 const strokes = (page) => page.locator(".ink-frame path[data-ink-id]").count();
 const boxOfStroke = (page, index) => page.locator(".ink-frame path[data-ink-id]").nth(index).boundingBox();
 const toolRow = (page) => page.locator('[role="toolbar"][aria-label="Drawing tools"]');
+/** Whether the floating tool row leaves the "Page content" row's save state in view. */
+async function saveInView(page) {
+  const row = await toolRow(page).boundingBox();
+  const save = await page.locator("[data-page-save]").boundingBox();
+  return Boolean(row && save) && !(row.x < save.x + save.width && save.x < row.x + row.width && row.y < save.y + save.height && save.y < row.y + row.height);
+}
 async function serverInk(kind = "page", id = pageId) {
   const doc = await call(session, `/api/drawings/${kind}/${id}`);
   const pageRow = doc.body.document?.pages?.[0];
@@ -191,6 +197,7 @@ try {
   // The tool row floats: the first stroke moves nothing under the pen.
   const still = await wordBox(page, "the north");
   assert.ok(Math.abs(still.y - north.y) < 1 && Math.abs(still.x - north.x) < 1, `the words stay put (${north.y} → ${still.y})`);
+  assert.ok(await saveInView(page), "at 1440 px the tool row leaves the save state in view");
   // Handwriting after the end of a paragraph's last line: it hangs on that block.
   const march = await wordBox(page, "March.");
   await pen(cdp, scribble(march.x + march.w + 40, march.y + march.h / 2, 90, 18));
@@ -294,6 +301,7 @@ try {
   await page.waitForTimeout(500);
   const margin = await boxOfStroke(page, inMargin);
   assert.ok(margin.x >= 0 && margin.x + margin.width <= 834, `margin ink is on screen at 834 px (${Math.round(margin.x)}..${Math.round(margin.x + margin.width)})`);
+  assert.ok(await saveInView(page), "at 834 px the tool row leaves the save state in view");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForTimeout(500);
 
@@ -480,6 +488,9 @@ try {
           return inside && box.left >= 0 && box.right <= window.innerWidth;
         });
         assert.ok(fits, `${theme} ${name}: every tool fits in the row, on screen`);
+        // Where the row needs the whole width, a copy of the save state shows under it.
+        if (name === "phone") await shot.page.locator(".page-ink-save").getByText("All changes saved").waitFor();
+        else assert.ok(await saveInView(shot.page), `${theme} ${name}: the save state is in view`);
       }
       await shot.page.waitForTimeout(400);
       await shot.page.screenshot({ path: join(SHOTS, `${theme}-${name}.png`), fullPage: true });

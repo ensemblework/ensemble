@@ -690,7 +690,14 @@ select:focus-visible {
    44 px tools fit a phone. */
 .ink-dock.page-ink-dock { --ink-dock-top: 74px; width: calc(100% + 2 * var(--page-ink-gutter, 0px)); margin-inline: calc(-1 * var(--page-ink-gutter, 0px)); }
 .ink-dock.page-ink-dock > .ink-row { translate: 0 calc(-100% - 12px); }
-/* Above the surface, which reaches 24 px over it so a mark can start on the first line, and above its ink. */
+/* The "Page content" row's save state stays in view: where the row fits beside it, the dock keeps that end clear
+   (`--page-ink-save-room`, set by the page's ink layer); where it does not, a copy shows under the row. */
+.ink-dock.page-ink-dock { box-sizing: border-box; padding-right: var(--page-ink-save-room, 0px); }
+.page-ink-save-dock { position: sticky; top: 74px; z-index: 30; display: flex; justify-content: flex-end; height: 0; overflow: visible; pointer-events: none; }
+.page-ink-save { display: flex; align-items: center; gap: 8px; margin-top: -10px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: color-mix(in srgb, var(--panel) 96%, transparent); color: var(--muted); font-size: 11px; line-height: 16px; pointer-events: auto; }
+.page-ink-save[data-error] { color: var(--danger); }
+.page-ink-save > button { font-weight: 600; color: inherit; text-decoration: underline; }
+/* Above the surface, which reaches 16 px over it so a mark can start on the first line, and above its ink. */
 .page-ink-status { position: relative; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 8px; font-size: 12.5px; color: var(--muted); }
 .page-ink-action { border-radius: 6px; padding: 1px 6px; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
 .page-ink-action:hover, .page-ink-action:focus-visible { background: var(--hover); }

@@ -6,7 +6,7 @@ import type { Editor } from "@tiptap/core";
 import type { PageMention } from "@ensemble/shared-types";
 import { currentLink } from "@/lib/api";
 import type { DrawingRouteKind } from "@/lib/api-draw";
-import { useModuleState } from "@/lib/use-module";
+import { useOpenModuleState } from "@/lib/module-flag";
 
 /**
  * Where ink goes on a page, a task's page, a project page or meeting notes (docs/stylus-drawing-build.md, D2).
@@ -33,7 +33,7 @@ const ROUTE_KINDS: Record<string, DrawingRouteKind> = { page: "page", task: "tas
 const PageInkLayer = dynamic(() => import("./page-ink-layer").then((mod) => mod.PageInkLayer), { ssr: false });
 
 export function PageInk({ page, editable, editor, onMention, navigate, children }: { page?: PageRef; editable: boolean; editor: Editor | null; children: ReactNode } & TapRoutes) {
-  const drawings = useModuleState("drawings") === true;
+  const drawings = useOpenModuleState("drawings") === true;
   const kind = page ? (ROUTE_KINDS[page.kind] ?? null) : null;
   // Public links show ink read only once their read path exists; until then they show none.
   const active = Boolean(page) && drawings && kind !== null && !currentLink();
