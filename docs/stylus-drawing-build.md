@@ -168,14 +168,14 @@ As built (W7, `apps/hub-api/src/drawings/read.ts`, `view.ts`, `transcribe.ts`, `
 
 **As built (W8, learning).** `apps/hub-api/src/drawings/style-learning.ts`, constants in `STYLE_LEARNING`.
 
-- **When.** The daily retention pass (`jobs/retention.ts`) calls `learnHandwritingStyle` for every account with the switch on and the `drawings` module on.
+- **When.** The daily retention pass (`jobs/retention.ts`) asks `learningDue`, a cheap check: the switch and the `drawings` module on, and a notice to act on or a week since the last pass. Only then does it queue `learnHandwritingStyle`, and retention never waits for the pass.
   - It needs at least `minStrokes` (150) new strokes of the account's handwriting and `intervalDays` (7) since the last pass. It then gives a day's notice: a `style_learning` notification, "Learning your handwriting tomorrow", linking to Settings › Handwriting, written with the account row held as a save is. The next day's pass learns.
   - A notice is good for its own pass. One the daily pass missed for more than `2 × noticeHours` is given again. A pass that finds too little to learn from clears it.
-  - **Learn now** on Settings › Handwriting (`POST /api/drawings/style/learn`) is offered whenever the switch is on and no boxes are unsaved. It learns from whatever is new, with no notice. It answers 202 at once and runs the pass in the background; the page follows `learning.running` and then shows `learning.attempt`.
+  - **Learn now** on Settings › Handwriting (`POST /api/drawings/style/learn`) is offered whenever the switch is on and no boxes are unsaved. It learns from whatever is new, with no notice. It answers 202 at once with `startedAt` and runs the pass in the background; the page follows `learning.running` and then shows `learning.attempt`. An attempt older than `startedAt` is not its own (a daily pass ran instead, or the pass failed or gave way), and the page says to try again.
   - Learn now has its own limit: `styleLearn`, 6 an hour per account (`ENSEMBLE_RATE_STYLE_LEARN_*`).
   - One pass runs at a time in a process (`queueLearning`), shared by the daily passes and Learn now, so they never flood the raster worker or the reader.
 - **What it reads.** Only ink the account wrote (`created_by`), in its own spaces (the account and spaces it owns), and only strokes whose last editor allows reading too (#523's rule). A reading runs on the space's models and keys, so another owner's shared space is never read for it.
-  - Pages are found from `drawing_pages` whose `seq` moved past the one recorded, then their elements on `(page_id, seq)`.
+  - Pages are found from `drawing_pages` whose `seq` moved past the one recorded, then their elements on `(page_id, seq)`. A page where only others wrote is recorded as read without being read.
   - A pass takes the most recently written pages while the reading's budget (24 groups, its drawing time), the reader and `strokesMax` (4,000 strokes) last. A page that would pass the stroke cap waits, unless it is the first.
   - Readings go through W7's `readHandwriting`, with skill learning's model order and the hourly limits, asking only for the account's groups with new strokes (`wanted`).
   - A page counts as read, and its `seq` is recorded, only when every such group came back read or is not writing. Groups that came back "later" are read on a later pass.
@@ -192,8 +192,8 @@ As built (W7, `apps/hub-api/src/drawings/read.ts`, `view.ts`, `transcribe.ts`, `
   - its width per letter is between 0.35 and 1.6 x-heights;
   - it was read at least twice in one pass with widths within a quarter of each other (the middle one is kept);
   - the person has no glyph of their own for it.
-  Learning keeps each key it added with the sha-256 of the glyph it saved (key order canonical, since JSONB reorders it). A key is learning's own only while the stored glyph still has that hash: a word the person teaches over one is theirs, and is never replaced or trimmed. Learning keeps its newest `wordsMax` (60). Settings › Handwriting does not draw learning's own words in its boxes, and a Teach save keeps them while their box stays empty.
-- **Saving.** With the account row held (`FOR SHARE`), as a Teach save. Turning the switch off waits and then deletes what was learned.
+  Learning keeps each key it added, newest first, with the sha-256 of the glyph it saved. They are kept as a list, since JSONB reorders an object's keys, and hashed over canonical JSON for the same reason. A key is learning's own only while the stored glyph still has that hash: a word the person teaches over one is theirs, and is never replaced or trimmed. Learning keeps its newest `wordsMax` (60). Settings › Handwriting does not draw learning's own words in its boxes, and a Teach save keeps them while their box stays empty.
+- **Saving.** Every write of the profile, the notice or the state runs with the account row held (`FOR SHARE`), as a Teach save does. Turning the switch off waits and then deletes what was written, or the write sees the switch off and writes nothing.
   - The profile is read again after the reading, and saved only over that version. A Teach save made meanwhile wins: the pass is dropped and the next one tries again.
   - The state (`preference` `hub.style-learning`) is not in the profile. It holds the pages read (gone pages dropped), the keys added with their hashes, the last pass that learned, and the last attempt.
   - Turning the switch off deletes the state. Delete my handwriting keeps the pages read, so old notes are not learned again, and drops the rest. Settings › Data's "everything" keeps it, with the profile it belongs to.

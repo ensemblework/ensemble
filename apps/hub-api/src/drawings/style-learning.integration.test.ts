@@ -12,7 +12,7 @@ import { createHttpHarness, type HttpUser } from "../test/http.js";
 const h = await createHttpHarness();
 const { setHandwritingReaderForTests } = await import("./transcribe.js");
 const { documentForTarget, findTarget, writeElements } = await import("./store.js");
-const { learnHandwritingStyle, STYLE_LEARNING, STYLE_LEARNING_STATE } = await import("./style-learning.js");
+const { learnHandwritingStyle, learningDue, STYLE_LEARNING, STYLE_LEARNING_STATE } = await import("./style-learning.js");
 after(() => h.close());
 
 const MODULES = "diagrams,drawings,skills";
@@ -20,7 +20,10 @@ const URL = "/api/drawings/style";
 let read = 0;
 /** When set, the stand-in reader fails with this, as a model that cannot answer does. */
 let failing: string | null = null;
+/** Runs while the stand-in reads. */
+let during: (() => Promise<void>) | null = null;
 setHandwritingReaderForTests(async (pictures) => {
+  if (during) await during();
   if (failing) throw new Error(failing);
   read += pictures.length;
   return pictures.map(() => "the");
@@ -269,4 +272,47 @@ test("Delete keeps what was read but not what was learned; turning the setting o
   assert.equal(response.statusCode, 200, response.body);
   assert.equal(await h.prisma.preference.count({ where: { userId: kai.id, key: STYLE_LEARNING_STATE } }), 0);
   assert.equal(await h.prisma.drawingStyleProfile.count({ where: { userId: kai.id } }), 0);
+});
+
+test("turning the setting off while a pass reads leaves nothing behind, whatever the pass came to", async () => {
+  const ivy = await person();
+  await notes(ivy.id, ivy.id, handwriting(12));
+  failing = "the model is offline";
+  during = async () => {
+    await h.prisma.user.update({ where: { id: ivy.id }, data: { handwritingAiAt: null } });
+  };
+  try {
+    assert.equal((await learnHandwritingStyle(h.prisma, ivy.id, { now: true })).status, "off");
+  } finally {
+    failing = null;
+    during = null;
+  }
+  assert.equal(await h.prisma.preference.count({ where: { userId: ivy.id, key: STYLE_LEARNING_STATE } }), 0, "no state written once the switch is off");
+  assert.equal(await h.prisma.drawingStyleProfile.count({ where: { userId: ivy.id } }), 0);
+});
+
+test("only accounts with a pass to give notice of or to run join the daily queue", async () => {
+  const on = await person();
+  assert.equal(await learningDue(h.prisma, on.id), true, "never learned: due");
+  const off = await person({ consent: false });
+  assert.equal(await learningDue(h.prisma, off.id), false);
+  const noDrawing = await person();
+  await h.prisma.user.update({ where: { id: noDrawing.id }, data: { moduleSet: "skills" } });
+  assert.equal(await learningDue(h.prisma, noDrawing.id), false);
+  await notes(on.id, on.id, handwriting(12));
+  assert.equal((await learnHandwritingStyle(h.prisma, on.id, { now: true })).status, "learned");
+  assert.equal(await learningDue(h.prisma, on.id), false, "learned this week");
+  assert.equal(await learningDue(h.prisma, on.id, new Date(Date.now() + 8 * 86_400_000)), true, "a week later");
+});
+
+test("pages where only others wrote are recorded as read, and learned words keep their order", async () => {
+  const owner = await person();
+  const member = await person();
+  await notes(owner.id, member.id, handwriting(12));
+  assert.equal((await learnHandwritingStyle(h.prisma, owner.id, { now: true })).status, "nothing");
+  assert.equal(await pagesRead(owner.id), 1, "not looked at again");
+
+  // Learned words are kept newest first, in a list (JSONB would reorder an object's keys).
+  const row = await h.prisma.preference.findUnique({ where: { userId_key: { userId: owner.id, key: STYLE_LEARNING_STATE } } });
+  assert.ok(Array.isArray((row!.value as { learned?: unknown }).learned));
 });

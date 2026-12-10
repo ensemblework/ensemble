@@ -59,12 +59,14 @@ export async function drawingStyleRoutes(app: FastifyInstance): Promise<void> {
     requireBrowserOrPhone(request);
     const userId = account(request);
     if (!(await consented(db, userId))) return reply.code(403).send({ error: CONSENT_NEEDED });
+    const startedAt = new Date();
     if (!isLearning(userId)) {
       void queueLearning(userId, () => learnHandwritingStyle(db, userId, { now: true })).catch((error: unknown) => request.log.warn({ err: error, userId }, "Learn now failed"));
     }
     const [row, learning] = await Promise.all([db.drawingStyleProfile.findUnique({ where: { userId }, select }), learningView(db, userId)]);
-    // Running as far as the page knows, even if the pass already ended: the page then reads its outcome.
-    return reply.code(202).send({ ...view(row), learning: { ...learning, running: true } });
+    // Running as far as the page knows, even if the pass already ended: the page then reads its outcome. `startedAt`:
+    // an outcome older than this is not this request's (a daily pass took its place, or the pass failed or gave way).
+    return reply.code(202).send({ ...view(row), learning: { ...learning, running: true }, startedAt: startedAt.toISOString() });
   });
 
   app.put("/api/drawings/style", { bodyLimit: STYLE_PROFILE_MAX_BYTES + 16 * 1024 }, async (request, reply) => {

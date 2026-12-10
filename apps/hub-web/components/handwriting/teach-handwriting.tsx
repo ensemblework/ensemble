@@ -189,9 +189,14 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
   // Learn now: what the person wrote in their notes since the last pass, in the background. It saves the profile,
   // so it waits for unsaved boxes to be saved or discarded; when it is done the page shows what it came to.
   const running = view.learning?.running === true;
+  // When this page asked: an outcome from before then is not its own (a daily pass ran instead, or the pass failed).
+  const asked = useRef<string | null>(null);
   const learn = useMutation({
     mutationFn: drawingStyleApi.learn,
-    onSuccess: (next) => client.setQueryData(DRAWING_STYLE_QUERY, next),
+    onSuccess: ({ startedAt, ...next }) => {
+      asked.current = startedAt;
+      client.setQueryData(DRAWING_STYLE_QUERY, next);
+    },
     onError: (error) => toast(`Not learned. ${error.message}`, { tone: "error" }),
   });
   const wasRunning = useRef(running);
@@ -200,7 +205,10 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
   useEffect(() => {
     if (wasRunning.current && !running) {
       const attempt = view.learning?.attempt;
-      if (attempt?.status === "learned") {
+      const since = asked.current;
+      asked.current = null;
+      if (since && (!attempt || attempt.at < since)) toast("Ensemble could not learn from your notes just now. Try again in a minute.", { tone: "error" });
+      else if (attempt?.status === "learned") {
         toast("Learned from your notes", { tone: "ok" });
         // Boxes being written in keep their ink; the next save is told the handwriting changed.
         if (!dirtyNow.current) void onReload();

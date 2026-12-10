@@ -105,8 +105,8 @@ const State = z.object({
   pages: z.record(z.string(), z.number().int()).catch({}).default({}),
   /** Set by the notice: the pass runs at or after it. */
   after: z.string().datetime().optional().catch(undefined),
-  /** Glyph keys learning added, newest first, with the hash of the glyph it saved. */
-  learned: z.record(z.string(), z.string()).catch({}).default({}),
+  /** Glyph keys learning added, newest first, with the hash of the glyph it saved. A list: JSONB reorders an object's keys. */
+  learned: z.array(z.object({ key: z.string(), hash: z.string() })).catch([]).default([]),
   /** The last pass that saved what it learned. */
   last: Summary.optional().catch(undefined),
   /** The last pass, whatever it came to. */
@@ -162,14 +162,14 @@ export function glyphHash(glyph: Glyph): string {
 }
 
 /** Keys learning added whose glyph is still the one it saved: the person has not taught them since. */
-function ownKeys(profile: StyleProfile | null, learned: Record<string, string>): string[] {
-  if (!profile) return [];
-  return Object.entries(learned)
-    .filter(([key, hash]) => {
-      const glyph = ownGlyph(profile.glyphs, key);
+function ownKeys(glyphs: Readonly<Record<string, Glyph>> | null, learned: State["learned"]): string[] {
+  if (!glyphs) return [];
+  return learned
+    .filter(({ key, hash }) => {
+      const glyph = ownGlyph(glyphs, key);
       return glyph !== undefined && glyphHash(glyph) === hash;
     })
-    .map(([key]) => key);
+    .map(({ key }) => key);
 }
 
 async function loadState(db: PrismaClient, account: string): Promise<State> {
@@ -194,9 +194,24 @@ async function storedProfile(db: PrismaClient, account: string): Promise<{ versi
   return checked.ok ? { version: row.version, profile: checked.profile } : null;
 }
 
+/** Asked every few seconds while a pass runs: the stored glyphs are hashed as they are, not checked again. */
 export async function learningView(db: PrismaClient, account: string): Promise<LearningView> {
-  const [state, stored] = await Promise.all([loadState(db, account), storedProfile(db, account)]);
-  return { last: state.last ?? null, after: state.after ?? null, learned: ownKeys(stored?.profile ?? null, state.learned), attempt: state.attempt ?? null, running: isLearning(account) };
+  const [state, row] = await Promise.all([loadState(db, account), db.drawingStyleProfile.findUnique({ where: { userId: account }, select: { profile: true } })]);
+  const raw = (row?.profile as { glyphs?: unknown } | null)?.glyphs;
+  const glyphs = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, Glyph>) : null;
+  return { last: state.last ?? null, after: state.after ?? null, learned: ownKeys(glyphs, state.learned), attempt: state.attempt ?? null, running: isLearning(account) };
+}
+
+/**
+ * Whether the daily pass should queue a pass for `account`: the switch and drawing on, and a notice due or one to
+ * act on. Cheap, so accounts with nothing to do never wait in the queue; the pass decides the rest.
+ */
+export async function learningDue(db: PrismaClient, account: string, at = new Date()): Promise<boolean> {
+  const user = await db.user.findUnique({ where: { id: account }, select: { handwritingAiAt: true, ownerId: true, moduleSet: true } });
+  if (!user || user.ownerId || !user.handwritingAiAt || !hasModule(user.moduleSet, "drawings")) return false;
+  const state = await loadState(db, account);
+  if (state.after) return true;
+  return !state.last || at.getTime() - Date.parse(state.last.at) >= STYLE_LEARNING.intervalDays * DAY;
 }
 
 /** After the profile is deleted: learning starts again from new notes only, with no glyph of its own. */
@@ -204,7 +219,7 @@ export async function resetLearning(db: PrismaClient | Prisma.TransactionClient,
   const row = await db.preference.findUnique({ where: { userId_key: { userId: account, key: STYLE_LEARNING_STATE } }, select: { value: true } });
   const parsed = State.safeParse(row?.value ?? {});
   if (!row || !parsed.success) return;
-  await saveState(db, account, { pages: parsed.data.pages, learned: {} });
+  await saveState(db, account, { pages: parsed.data.pages, learned: [] });
 }
 
 // ---------------------------------------------------------------- what is new
@@ -212,26 +227,28 @@ export async function resetLearning(db: PrismaClient | Prisma.TransactionClient,
 type NewPage = { pageId: string; documentId: string; space: string; targetKind: string; seq: number; strokes: number };
 
 /**
- * Pages in the account's own spaces where it wrote since learning last read them, most recently written first. Pages
- * whose seq has not moved are left out before any element is looked at; the rest are read on `(page_id, seq)`.
+ * Pages in the account's own spaces whose seq moved since learning last read them: those where it wrote first (most
+ * recently written first), then those where only others wrote (`strokes` 0), whose seq is recorded unread so they are
+ * not looked at again. Pages whose seq has not moved are left out before any element is looked at; the rest are read
+ * on `(page_id, seq)`. `seq` is the page's own, what learning has then read up to.
  */
 async function newPages(db: PrismaClient, account: string, seen: Record<string, number>): Promise<NewPage[]> {
   return db.$queryRaw<NewPage[]>`
     WITH seen AS (SELECT key AS page_id, value::int AS seq FROM jsonb_each_text(${JSON.stringify(seen)}::jsonb)),
     moved AS (
-      SELECT p.id, p.document_id, p.user_id, d.target_kind, COALESCE(s.seq, -1) AS seen
+      SELECT p.id, p.document_id, p.user_id, p.seq AS page_seq, d.target_kind, COALESCE(s.seq, -1) AS seen
       FROM drawing_pages p
       JOIN users u ON u.id = p.user_id AND (u.id = ${account} OR u.owner_id = ${account})
       JOIN drawing_documents d ON d.id = p.document_id
       LEFT JOIN seen s ON s.page_id = p.id
       WHERE p.seq > COALESCE(s.seq, -1)
     )
-    SELECT m.id AS "pageId", m.document_id AS "documentId", m.user_id AS space, m.target_kind AS "targetKind", MAX(e.seq)::int AS seq, COUNT(*)::int AS strokes
+    SELECT m.id AS "pageId", m.document_id AS "documentId", m.user_id AS space, m.target_kind AS "targetKind", m.page_seq::int AS seq, COUNT(e.element_id)::int AS strokes
     FROM moved m
-    JOIN drawing_elements e ON e.page_id = m.id AND e.seq > m.seen
-    WHERE e.created_by = ${account} AND NOT e.is_deleted AND e.data->>'type' = 'freedraw'
-    GROUP BY m.id, m.document_id, m.user_id, m.target_kind
-    ORDER BY MAX(e.updated_at) DESC`;
+    LEFT JOIN drawing_elements e
+      ON e.page_id = m.id AND e.seq > m.seen AND e.created_by = ${account} AND NOT e.is_deleted AND e.data->>'type' = 'freedraw'
+    GROUP BY m.id, m.document_id, m.user_id, m.target_kind, m.page_seq
+    ORDER BY COUNT(e.element_id) = 0, MAX(e.updated_at) DESC NULLS LAST`;
 }
 
 // ---------------------------------------------------------------- arithmetic
@@ -291,7 +308,7 @@ function guideOf(box: Box, text: string): { baseline: number; xHeight: number; s
 /** One group of page writing as read: its strokes, its reading, and how its units scale to a 640-wide column. */
 type ReadGroup = { group: StrokeGroup; text: string; scale: number };
 
-type Learned = { profile: StyleProfile; learned: Record<string, string>; summary: LearningSummary };
+type Learned = { profile: StyleProfile; learned: State["learned"]; summary: LearningSummary };
 
 /** The profile with what the new strokes and their readings show; null when they show nothing worth saving. */
 function learnFrom(base: StyleProfile, state: State, own: FreedrawElement[], read: ReadGroup[], now: Date): Learned | null {
@@ -382,8 +399,8 @@ function learnFrom(base: StyleProfile, state: State, own: FreedrawElement[], rea
   // Word samples: sightings whose widths agree within a quarter, the one of middle width kept. Only where the person
   // has no glyph of their own: learning replaces only keys it added whose glyph is still the one it saved.
   const glyphs: Record<string, Glyph> = Object.assign(Object.create(null), base.glyphs);
-  const mine = new Set(ownKeys(base, state.learned));
-  let learned: string[] = Object.keys(state.learned).filter((key) => mine.has(key));
+  const mine = new Set(ownKeys(base.glyphs, state.learned));
+  let learned: string[] = state.learned.map(({ key }) => key).filter((key) => mine.has(key));
   const added: string[] = [];
   for (const [word, seen] of sightings) {
     const sorted = [...seen].sort((a, b) => a.advance - b.advance);
@@ -403,7 +420,7 @@ function learnFrom(base: StyleProfile, state: State, own: FreedrawElement[], rea
   const checked = validateStyleProfile({ ...base, pen, highlighter, palette, glyphs });
   if (!checked.ok) return null;
   // Hashes of the glyphs as stored (the check rebuilds each one).
-  const kept = Object.fromEntries(learned.map((key) => [key, glyphHash(ownGlyph(checked.profile.glyphs, key)!)]));
+  const kept = learned.map((key) => ({ key, hash: glyphHash(ownGlyph(checked.profile.glyphs, key)!) }));
   return { profile: checked.profile, learned: kept, summary: { at: now.toISOString(), strokes: own.length, read: read.length, words: added, habits } };
 }
 
@@ -411,6 +428,17 @@ function learnFrom(base: StyleProfile, state: State, own: FreedrawElement[], rea
 
 const allowed = (tx: Prisma.TransactionClient, account: string) =>
   tx.$queryRaw<unknown[]>`SELECT 1 FROM users WHERE id = ${account} AND handwriting_ai_at IS NOT NULL FOR SHARE`.then((rows) => rows.length > 0);
+
+/**
+ * The state written only while the account still allows it, with its row held: turning the setting off waits for
+ * this and then deletes it, or this sees the setting off and writes nothing. False when it is off.
+ */
+const writeState = (db: PrismaClient, account: string, state: State) =>
+  db.$transaction(async (tx) => {
+    if (!(await allowed(tx, account))) return false;
+    await saveState(tx, account, state);
+    return true;
+  });
 
 /**
  * One learning pass for `account`. Scheduled (the daily pass): with enough new handwriting and a week since the last
@@ -428,14 +456,17 @@ export async function learnHandwritingStyle(db: PrismaClient, account: string, o
   // The daily pass waits while the account has drawing turned off; Learn now is reached only with it on.
   if (!options.now && !hasModule(user.moduleSet, "drawings")) return { status: "off" };
   const state = await loadState(db, account);
-  const pages = await newPages(db, account, state.pages);
+  const moved = await newPages(db, account, state.pages);
+  const pages = moved.filter((page) => page.strokes > 0);
+  // Pages where only others wrote: read up to their seq, with nothing to read.
+  const quiet = Object.fromEntries(moved.filter((page) => !page.strokes).map((page) => [page.pageId, page.seq]));
   const strokes = pages.reduce((sum, page) => sum + page.strokes, 0);
   if (!options.now) {
     // A notice is good for its own pass: one the daily pass missed for days is given again.
     if (state.after && at.getTime() > Date.parse(state.after) + 2 * STYLE_LEARNING.noticeHours * HOUR) state.after = undefined;
     const lastAt = state.last ? Date.parse(state.last.at) : 0;
     if (strokes < STYLE_LEARNING.minStrokes || at.getTime() - lastAt < STYLE_LEARNING.intervalDays * DAY) {
-      if (state.after) await saveState(db, account, { ...state, after: undefined });
+      if ((state.after || Object.keys(quiet).length) && !(await writeState(db, account, { ...state, pages: { ...state.pages, ...quiet }, after: undefined }))) return { status: "off" };
       return { status: "nothing", strokes };
     }
     if (!state.after) {
@@ -460,7 +491,7 @@ export async function learnHandwritingStyle(db: PrismaClient, account: string, o
     if (Date.parse(state.after) > at.getTime()) return { status: "waiting", after: state.after };
   }
   if (!pages.length) {
-    await saveState(db, account, { ...state, attempt: { at: at.toISOString(), status: "nothing" } });
+    if (!(await writeState(db, account, { ...state, pages: { ...state.pages, ...quiet }, attempt: { at: at.toISOString(), status: "nothing" } }))) return { status: "off" };
     return { status: "nothing", strokes: 0 };
   }
 
@@ -510,14 +541,14 @@ export async function learnHandwritingStyle(db: PrismaClient, account: string, o
   // Nothing could be read (no model that reads pictures, a paused agent, the hourly limit, a failed call): nothing
   // counts as read, and the daily pass tries again tomorrow without a new notice.
   if (!read.length && why) {
-    await saveState(db, account, { ...state, attempt: { at: at.toISOString(), status: "retry", why } });
+    if (!(await writeState(db, account, { ...state, pages: { ...state.pages, ...quiet }, attempt: { at: at.toISOString(), status: "retry", why } }))) return { status: "off" };
     return { status: "retry", why };
   }
 
   const stored = await storedProfile(db, account);
   const base = stored?.profile ?? defaultStyleProfile();
   const result = learnFrom(base, state, own, read, at);
-  const merged = { ...state.pages, ...done };
+  const merged = { ...state.pages, ...quiet, ...done };
   // Pages that are gone (deleted, or their target is) are dropped from the state.
   const live = new Set((await db.drawingPage.findMany({ where: { id: { in: Object.keys(merged) } }, select: { id: true } })).map((row) => row.id));
   const pagesRead = Object.fromEntries(Object.entries(merged).filter(([id]) => live.has(id)));

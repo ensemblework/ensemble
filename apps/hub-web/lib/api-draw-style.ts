@@ -21,5 +21,5 @@ export const drawingStyleApi = {
   save: (profile: StyleProfile, version: number) => request<DrawingStyleView>("/api/drawings/style", { method: "PUT", json: { profile, version } }),
   remove: () => request<void>("/api/drawings/style", { method: "DELETE" }),
   /** Learn now: a learning pass from whatever the person wrote since the last, in the background (`learning.running`). */
-  learn: () => request<DrawingStyleView>("/api/drawings/style/learn", { method: "POST" }),
+  learn: () => request<DrawingStyleView & { startedAt: string }>("/api/drawings/style/learn", { method: "POST" }),
 };
