@@ -24,7 +24,8 @@ Read it again before editing." The Markdown body is what agents follow.
 
 | Consumer | What it gets |
 |---|---|
-| Workspace agent brief (`workspace/agent.ts`, `taskSkills`) | Only the enabled skills linked to the task (`skillIds`), never one with a dedicated `scope.purpose`; up to 6, each body cut to 900 characters (a library skill's without its front matter) |
+| Task run's brief (`workspace/agent.ts`, `taskSkillBlock`) | The Skills block (§2.3): the enabled skills linked to the task (`skillIds`, never one with a dedicated `scope.purpose`, up to 6; on a paired computer from the claim's `skills`, [25 §4.5](25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#45-attachments-and-task-context)), Ensemble's `ensemble` skill for a coding agent, then the finder's best few for the task. None for a node's run |
+| Cloud run (`cloud/request.ts`, `cloudSkills`) | The texts of at most 2 skills linked to the task or @mentioned in its message, each cut to 3,000 characters, in its prompt: the vendor's cloud has no files of the computer to be pointed to ([43](43_CLOUD_RUNS.md)) |
 | Code tab turn (`workspace/turn-packet.ts`, `workspace/run-skills.ts`) | The Skills block (§2.3): the enabled skills linked to the thread's tasks or @mentioned in it and its role's, Ensemble's `ensemble` skill, then the finder's best few for the message, each with the path of its `SKILL.md` on the computer. Nothing is written into the run's folder |
 | Context Bridge brief (`bridge/service.ts`, `briefSkills`) | Enabled learned skills (not one with `scope.purpose`): those linked on the task first, then find-skill's ranker (`rankSkills` in `packages/skill-library/src/rank.ts`) over the names and descriptions of the 200 changed last, for the task's words and repository. At most 3, each with its description and `load` for `ensemble_load_skill`; no body is read. None while *Let editors find my skills* is off. Library skills reach editors through find-skill instead |
 | Hub assistant (`assistant/state.ts`) | The names and descriptions of enabled learned skills (up to 12, not one with `scope.purpose`) in its instructions; it reads a body with `hub_read_skill` when one applies. Never a library skill |
@@ -71,7 +72,7 @@ Agents Ensemble starts on that computer open the skills in the copy where they a
 
 ### 2.3 The Skills block: pointers, not copies
 
-Every agent Ensemble starts gets one short Skills block in its packet (`code/11-skills` in `packages/prompts`, built by `skillBlock` and `skillLines` in `workspace/run-skills.ts`):
+Every agent Ensemble starts on a computer gets one short Skills block (`code/11-skills` in `packages/prompts`, built by `skillBlock` and `skillLines` in `workspace/run-skills.ts`): a Code tab turn and its team's roles in their packet, a task run in its brief, on this computer or a paired one. Node's own turns and the sessions Node starts are not given one; their skills work as [35 §5.6](35_ENSEMBLE_NODE.md#56-context-db-memory-and-skills-implementation-reference) says. A cloud run gets texts instead (§2).
 
 ```
 Skills for this work (read the file before you start that kind of work):
@@ -230,7 +231,7 @@ On the person's side, `checkUpstream` looks up each repository's ref once (one A
 | Where | A library skill |
 | --- | --- |
 | Hub assistant, completed-work learning, Ensemble Node | Never (`LEARNED_ONLY`, §2): not in their skill lists, mentions or search (`hub_search_work` asks `rankedSearch` for learned skills only; the assistant's @ menu offers learned skills only, `learnedSkillsOnly` in `components/mentions/mention-menu.tsx`), and the tools that take any record's id (`hub_read_skill`, `hub_manage_skill`, `hub_delete_entity`, `hub_restore_entity`, `hub_manage_record`) refuse one |
-| Task runs | When linked to the task: its instructions without its front matter in the brief, recorded with `source: "library"` |
+| Task runs | When linked to the task: a line of the Skills block (§2.3), as for Code tab turns, recorded with `source: "library"`; in a cloud run, its text without its front matter, cut (§2) |
 | Code tab turns | When linked to the thread's tasks or @mentioned, or one of its role's: a line of the Skills block (§2.3) with the path of its `SKILL.md` as fetched, in the computer's copy with its files beside it, or kept in `<data>/run-skills` (its text alone) when the copy cannot hold it. Never written into the run's folder, so its front matter (`allowed-tools`, `hooks`) never applies to a project there. A manual-only one (in any key form, or by its source's `agents/openai.yaml`, `manualOnly` in the packet) is listed when named, never suggested. The packet's skill entry carries `kind`, `license` and `source` (repository, commit, folder). Recorded on the run with `source: "library"` ([16 §9](16_CODE_TAB.md#9-the-agent), [30 §10.1](30_ENGINES.md#101-coding-agents-1)) |
 | Context Bridge | Listed, readable and found by `ensemble_search` with `skillKind: "library"`, `source` (repository, commit, folder and link, or the address) and `license`, with `trust: "untrusted"` like other third-party text, and `ensemble_skills`' note tells learned skills (the person's own conventions) from library ones (reference someone else wrote); never in `ensemble_brief`'s `howIWork` ([CONTEXT_BRIDGE](CONTEXT_BRIDGE.md)) |
 
