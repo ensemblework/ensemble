@@ -105,7 +105,7 @@ test("learning never reads or changes a library skill: a draft with its slug bec
   assert.deepEqual([learned.slug, learned.body], ["pr-summaries-2", "Bullets with links."]);
 });
 
-test("a draft whose slug a skill in Trash holds becomes a skill of its own: learning does not stall on it", async () => {
+test("a draft whose slug a skill in Trash holds is dropped: the skill stays in Trash and learning does not stall", async () => {
   const user = await h.asUser();
   const trashed = await db.skill.create({ data: { userId: user.id, slug: "pr-summaries", name: "PR summaries", body: "Old way.", provenance: "declared", deletedAt: new Date() } });
   const ids = await completed(user.id, 10, 70);
@@ -121,12 +121,12 @@ test("a draft whose slug a skill in Trash holds becomes a skill of its own: lear
   assert.equal(await db.task.count({ where: { id: { in: ids }, deletedAt: null } }), 0, "the batch moves to Trash");
   assert.equal(await batch(user.id), null);
   const kept = await db.skill.findUniqueOrThrow({ where: { id: trashed.id } });
-  assert.deepEqual([kept.body, kept.version], ["Old way.", 1], "the skill in Trash stays as it was");
-  const learned = await db.skill.findFirstOrThrow({ where: { userId: user.id, provenance: "mined" } });
-  assert.deepEqual([learned.slug, learned.body, learned.deletedAt], ["pr-summaries-2", "Bullets with links.", null]);
+  assert.deepEqual([kept.body, kept.version, Boolean(kept.deletedAt)], ["Old way.", 1, true], "the skill in Trash stays as it was");
+  assert.equal(await db.skill.count({ where: { userId: user.id } }), 1, "nor is it brought back under another slug");
+  assert.match((await db.notification.findFirstOrThrow({ where: { userId: user.id, title: "Completed work reviewed" } })).body, /^0 personal skills created or updated/);
 });
 
-test("a draft whose slug a learned skill the model was not shown holds becomes a skill of its own", async () => {
+test("a draft whose slug a learned skill the model was not shown holds is added to that skill as a new version", async () => {
   const user = await h.asUser();
   // The model reads the 40 newest learned skills: the oldest of 41 is not among them.
   const old = await db.skill.create({ data: { userId: user.id, slug: "pr-summaries", name: "PR summaries", body: "Old way.", provenance: "declared", updatedAt: new Date(Date.now() - 30 * DAY) } });
@@ -142,7 +142,9 @@ test("a draft whose slug a learned skill the model was not shown holds becomes a
   await runRetention(app, user.id, { deletedDays: 30, completedDays: 60, miningRun: run });
   const shown = (JSON.parse(prompts[0]!) as { existingSkills: Array<{ slug: string }> }).existingSkills.map((row) => row.slug);
   assert.equal(shown.includes("pr-summaries"), false);
-  assert.equal(await db.task.count({ where: { id: { in: ids }, deletedAt: null } }), 0);
-  assert.deepEqual([(await db.skill.findUniqueOrThrow({ where: { id: old.id } })).body], ["Old way."], "a skill the model did not read is not appended to");
-  assert.equal((await db.skill.findFirstOrThrow({ where: { userId: user.id, provenance: "mined" } })).slug, "pr-summaries-2");
+  assert.equal(await db.task.count({ where: { id: { in: ids }, deletedAt: null } }), 0, "learning does not stall on it");
+  const grown = await db.skill.findUniqueOrThrow({ where: { id: old.id }, include: { versions: { orderBy: { version: "desc" } } } });
+  assert.deepEqual([grown.version, grown.body], [2, "Old way.\n\n## Learned from completed work\n\nBullets with links.\n"]);
+  assert.equal(grown.versions[0]?.note, "Learned from completed work");
+  assert.equal(await db.skill.count({ where: { userId: user.id, provenance: "mined" } }), 0, "no second skill with a numbered slug");
 });
