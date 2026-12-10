@@ -5,7 +5,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { HUB_API, api } from "@/lib/api";
 import { loadFailureKind } from "@/lib/load-failure";
 import { isSilentCancellation } from "@/lib/fetch-cancel";
-import { DRAWING_CHANGED_EVENT, LIVE_OPENED_EVENT, LIVE_REOPENED_EVENT, PAGE_STEPS_EVENT, eventSourceInit, eventsStreamUrl } from "@/lib/events";
+import { DRAWING_CHANGED_EVENT, LIVE_OPENED_EVENT, LIVE_REOPENED_EVENT, PAGE_STEPS_EVENT, WHITEBOARD_FRAME_EVENT, eventSourceInit, eventsStreamUrl } from "@/lib/events";
 import { invalidateSoon, invalidateThrottled, invalidateWhereSoon } from "@/lib/invalidate";
 import { fileListOrRecord } from "@/lib/api-files";
 import { notify, notifyDecision } from "@/lib/notify";
@@ -70,6 +70,8 @@ export const INVALIDATES: Record<string, string[][]> = {
   diagram: [["diagrams"]],
   // A whiteboard was made, renamed, archived, recoloured or given a new thumbnail (hub-api routes/whiteboards.ts).
   whiteboard: [["whiteboards"], ["whiteboard"]],
+  // Who is on a whiteboard changed (hub-api drawings/whiteboard-live.ts): only the lists' cards show it.
+  "whiteboard.live": [["whiteboards"]],
   // An agent role made, changed, reordered or deleted (hub-api routes/roles.ts).
   roles: [["roles"]],
   context: [["people"], ["projects"], ["project"], ["repos"], ["graph"], ["entities"], ["artifacts"], ["desk-live"], ["widget-feed"], ["context-item"]],
@@ -226,6 +228,16 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           // ignore malformed frames
         }
       });
+      // Frames only an open whiteboard's screens hear (their ticket names this tab): cursors, strokes in progress, who is on it.
+      for (const name of ["drawing.pointer", "drawing.live", "drawing.watchers"]) {
+        source.addEventListener(name, (event) => {
+          try {
+            window.dispatchEvent(new CustomEvent(WHITEBOARD_FRAME_EVENT, { detail: { event: name, data: JSON.parse((event as MessageEvent<string>).data) } }));
+          } catch {
+            // ignore malformed frames
+          }
+        });
+      }
       source.addEventListener("presence", (event) => {
         try {
           presenceStore.apply(JSON.parse((event as MessageEvent<string>).data));

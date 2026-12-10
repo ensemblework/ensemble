@@ -12,15 +12,8 @@ export type CanvasViewport = { scrollX: number; scrollY: number; zoom: number };
 
 export type CanvasPointer = { x: number; y: number; down: boolean; tool: "pointer" | "laser" };
 
-/** Another person on the board, as the canvas draws them (their cursor, in scene coordinates). */
-export type CanvasCollaborator = {
-  id: string;
-  username: string;
-  color: { background: string; stroke: string };
-  pointer?: { x: number; y: number; tool: "pointer" | "laser" };
-  button?: "up" | "down";
-  isCurrentUser?: boolean;
-};
+/** Another person's cursor, in scene coordinates, with the name and colour the board gave them. */
+export type CanvasCursor = { key: string; name: string; color: string; x: number; y: number; down: boolean };
 
 export type CanvasMenuEntry = { id: string; label: string; icon?: ReactElement; onSelect: () => void };
 
@@ -42,7 +35,6 @@ export type CanvasHandle = {
   /** Points image elements at another stored picture (an SVG turned into a PNG) or marks them saved. */
   setImageFile(from: string, to: { fileId: string; status: "pending" | "saved" | "error" }): void;
   setBackground(color: string | null): void;
-  setCollaborators(people: Map<string, CanvasCollaborator>): void;
   viewport(): CanvasViewport;
   /** Hands the settled scene to `onSettle` now, if it changed. */
   settle(): void;

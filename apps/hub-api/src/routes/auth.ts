@@ -20,6 +20,7 @@ import { loadSettings, saveSettings } from "../lib/settings.js";
 import { avatarId, defaultAvatarId, isAvatarId, mergeToolsOff, parseAvatar, passwordProblem, ToolsOff } from "@ensemble/shared-types";
 import { randomUUID } from "node:crypto";
 import { forgetPerson } from "../sharing/presence.js";
+import { forgetBoardName } from "../drawings/whiteboard-live.js";
 import { createMorningRoutine } from "../routines/service.js";
 import { revokeMcpOAuthGrant } from "../mcp-oauth/service.js";
 import { browserZone } from "../lib/clock.js";
@@ -239,6 +240,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       data: { name: body.name, ...(body.avatar !== undefined ? { avatar: body.avatar === null ? null : avatarId(parseAvatar(body.avatar)!) } : {}), ...(body.password ? { passwordHash: await hashPassword(body.password) } : {}) },
     });
     if (body.avatar !== undefined || body.name !== undefined) forgetPerson(user.id);
+    if (body.name !== undefined) forgetBoardName(user.id);
     if (body.password) {
       await prisma.session.deleteMany({ where: { userId: user.id } });
       await startSession(reply, user.id, request);
@@ -263,6 +265,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         profileCompletedAt: user.profileCompletedAt ?? new Date(),
       },
     });
+    forgetBoardName(updated.id);
     await mirrorAccount(prisma, updated.id);
     await appendLedger({ userId: updated.id, actor: "me", action: "auth.profile" });
     return { user: userView(updated), profile: profileView(updated) };

@@ -22,6 +22,7 @@ import {
   type RouteKind,
 } from "../drawings/store.js";
 import { accountIdOf } from "../lib/auth.js";
+import { WHITEBOARD_LIVE_EDITORS, holdsPlace } from "../drawings/whiteboard-live.js";
 import { declareModule } from "../lib/module-gate.js";
 
 // Ink on a target (docs/stylus-drawing-build.md, "Data model and routes"). Every route names its target by kind
@@ -96,6 +97,10 @@ export async function drawingRoutes(app: FastifyInstance): Promise<void> {
       const body = writeBody.parse(request.body ?? {});
       const { target, document, page } = await openPage(request, kind);
       if (document.archivedAt || page.archivedAt) throw new DrawingError(404, "This drawing was archived.", "archived");
+      // A whiteboard takes marks only from the people holding one of its places (drawings/whiteboard-live.ts).
+      if (target.kind === "whiteboard" && !holdsPlace(request.userId, document.id, accountIdOf(request))) {
+        throw new DrawingError(409, `${WHITEBOARD_LIVE_EDITORS} people are drawing on this whiteboard. Your changes stay on this device until one of them leaves.`, "editor_place");
+      }
       let batch;
       try {
         batch = validateBatch(body.elements, { bytes: Number(request.headers["content-length"] ?? 0) || undefined });

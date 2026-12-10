@@ -10,11 +10,14 @@ import { CaptureUpdateAction, Excalidraw, MainMenu, exportToBlob, newElementWith
 import type { ExcalidrawElement, ExcalidrawImageElement, ExcalidrawTextElement, FileId, OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFileData, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { orderElements, type StoredElement } from "@ensemble/drawing";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { LAUNCHER_FLOOR_EVENT } from "@/components/assistant/ask-launcher";
+import type { FreedrawElement } from "@/components/ink/element";
+import { InkOverlay } from "@/components/ink/overlay";
 import { plainPicture } from "./images";
-import { CANVAS_ACTIONS, SETTLE_MS, changedHere, isBusy, mergeRemote, settleHeld, sha256Hex, type CanvasFile, type CanvasHandle, type CanvasMenuEntry, type CanvasPointer, type CanvasViewport } from "./canvas-types";
+import { CANVAS_ACTIONS, SETTLE_MS, changedHere, isBusy, mergeRemote, settleHeld, sha256Hex, type CanvasCursor, type CanvasFile, type CanvasHandle, type CanvasMenuEntry, type CanvasPointer, type CanvasViewport } from "./canvas-types";
+import type { LiveStroke } from "./live";
 
 export type ExcalidrawCanvasProps = {
   /** The scene on mount. Later changes come through the handle; remount (`key`) to load another board. */
@@ -46,6 +49,10 @@ export type ExcalidrawCanvasProps = {
   isCollaborating?: boolean;
   /** A file dropped on the canvas that is not a picture (an `.excalidraw` scene file): not taken. */
   onDropRefused?: (name: string) => void;
+  /** Other people's strokes in progress: drawn over the canvas in its scroll and zoom, never added to the scene. */
+  liveStrokes?: readonly LiveStroke[];
+  /** Other people's cursors, drawn over the canvas with their name and board colour. */
+  liveCursors?: readonly CanvasCursor[];
   /** Ensemble actions in the canvas menu. */
   menu?: readonly CanvasMenuEntry[];
   /** Drawn inside the canvas frame, above Excalidraw (overlays). */
@@ -125,7 +132,82 @@ function inHand(state: AppState): Set<string> {
 const FOOTER_PARTS = ".App-bottom-bar .App-toolbar, .layer-ui__wrapper__footer-left, .layer-ui__wrapper__footer-right";
 const FLOOR_GAP = 8;
 
+const NO_STROKES: readonly LiveStroke[] = [];
+const NO_CURSORS: readonly CanvasCursor[] = [];
+
 const generateIdForFile = async (file: File): Promise<string> => sha256Hex(new Uint8Array(await file.arrayBuffer()));
+
+/** The canvas's scroll and zoom, for overlays: updated on every scroll without re-rendering the canvas. */
+function viewportStore() {
+  let view: CanvasViewport = { scrollX: 0, scrollY: 0, zoom: 1 };
+  const listeners = new Set<() => void>();
+  return {
+    get: () => view,
+    set(next: CanvasViewport) {
+      if (next.scrollX === view.scrollX && next.scrollY === view.scrollY && next.zoom === view.zoom) return;
+      view = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+type ViewportStore = ReturnType<typeof viewportStore>;
+
+/** One stroke's renderer input, made once per stroke state (a frame replaces only its own stroke's element). */
+const inkElements = new WeakMap<LiveStroke["element"], FreedrawElement>();
+function inkOf(stroke: LiveStroke): FreedrawElement {
+  let element = inkElements.get(stroke.element);
+  if (!element) {
+    element = { ...stroke.element, id: stroke.key, angle: 0, isDeleted: false, lastCommittedPoint: null } as unknown as FreedrawElement;
+    inkElements.set(stroke.element, element);
+  }
+  return element;
+}
+
+/** One stroke in progress: its outline is worked out again only when a frame brings it new points. */
+const LiveStrokeInk = memo(function LiveStrokeInk({ element }: { element: FreedrawElement }) {
+  return <InkOverlay elements={[element]} inProgress className="wb-live-stroke" />;
+});
+
+/**
+ * Other people's strokes in progress and cursors, over the canvas. Strokes are drawn by the ink renderer
+ * (`InkOverlay`, #516), which draws Excalidraw's own freehand outline, so a stroke looks the same before and after
+ * it lands (copies that arrive are restored without a finished end, as a stroke in progress is drawn); they sit
+ * in the scene's scroll and zoom (a CSS transform, so panning redraws no outline), in raw colours under the filter
+ * Excalidraw puts on its canvas in the dark theme. Cursors keep their size on screen and carry the name and the
+ * colour the board gave each person (Excalidraw colours its own cursors by a hash of the id, so it draws none).
+ */
+const LiveLayer = memo(function LiveLayer({ strokes, cursors, view, theme }: { strokes: readonly LiveStroke[]; cursors: readonly CanvasCursor[]; view: ViewportStore; theme: "light" | "dark" }) {
+  const { scrollX, scrollY, zoom } = useSyncExternalStore(view.subscribe, view.get, view.get);
+  if (!strokes.length && !cursors.length) return null;
+  return (
+    <div className="wb-live" aria-hidden="true">
+      {strokes.length ? (
+        <div className={theme === "dark" ? "wb-live-ink is-dark" : "wb-live-ink"} style={{ transform: `scale(${zoom}) translate(${scrollX}px, ${scrollY}px)` }}>
+          {strokes.map((stroke) => (
+            <LiveStrokeInk key={stroke.key} element={inkOf(stroke)} />
+          ))}
+        </div>
+      ) : null}
+      {cursors.map((cursor) => (
+        <div
+          key={cursor.key}
+          className="wb-cursor"
+          data-down={cursor.down || undefined}
+          style={{ transform: `translate(${(cursor.x + scrollX) * zoom}px, ${(cursor.y + scrollY) * zoom}px)`, ["--wb-cursor" as string]: cursor.color } as CSSProperties}
+        >
+          <svg viewBox="0 0 16 16" width="16" height="16" focusable="false">
+            <path d="M1.5 1.5v11.2l3.1-2.9 2.3 5.2 2.3-1-2.3-5.1 4.4-.3z" />
+          </svg>
+          <span className="wb-cursor-name">{cursor.name}</span>
+        </div>
+      ))}
+    </div>
+  );
+});
 
 export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
   const { initialElements, background, theme, readOnly, penFirst } = props;
@@ -141,6 +223,7 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
   const seenFiles = useRef(new Set<string>());
   const penReported = useRef(false);
   const lastBackground = useRef(background);
+  const view = useMemo(viewportStore, []);
   /** Open on the whole board once its elements are in: zoomed out to fit, never zoomed in past 100%. */
   const fitPending = useRef(liveOnly(initialElements).length > 0);
 
@@ -248,13 +331,7 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
         lastBackground.current = color;
         api.updateScene({ appState: { viewBackgroundColor: color ?? "#ffffff" }, captureUpdate: CaptureUpdateAction.NEVER });
       },
-      setCollaborators(people) {
-        api.updateScene({ collaborators: people as never, captureUpdate: CaptureUpdateAction.NEVER });
-      },
-      viewport() {
-        const state = api.getAppState();
-        return { scrollX: state.scrollX, scrollY: state.scrollY, zoom: state.zoom.value };
-      },
+      viewport: () => view.get(),
       settle: () => settle(api),
       async thumbnail(maxSize = 480) {
         const elements = api.getSceneElements();
@@ -272,8 +349,11 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
   }, [api]);
 
   useEffect(() => {
-    if (handle) callbacks.current.onReady(handle);
-  }, [handle]);
+    if (!handle || !api) return;
+    const state = api.getAppState();
+    view.set({ scrollX: state.scrollX, scrollY: state.scrollY, zoom: state.zoom.value });
+    callbacks.current.onReady(handle);
+  }, [handle, api, view]);
 
   // Fonts load after the board opens: once one is in, its texts are sized again (after Excalidraw has dropped what
   // it measured with the font that stood in). The same versions, so nothing to save.
@@ -478,7 +558,10 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
         handleKeyboardGlobally={false}
         autoFocus
         UIOptions={{ canvasActions: CANVAS_ACTIONS, tools: { image: !readOnly } }}
-        onScrollChange={(scrollX, scrollY, zoom) => callbacks.current.onViewport?.({ scrollX, scrollY, zoom: zoom.value })}
+        onScrollChange={(scrollX, scrollY, zoom) => {
+          view.set({ scrollX, scrollY, zoom: zoom.value });
+          callbacks.current.onViewport?.({ scrollX, scrollY, zoom: zoom.value });
+        }}
         onPointerUpdate={(payload) =>
           callbacks.current.onPointer?.({ x: payload.pointer.x, y: payload.pointer.y, tool: payload.pointer.tool, down: payload.button === "down" })
         }
@@ -503,6 +586,7 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
         </MainMenu>
       </Excalidraw>
       {floor > 0 ? <div className="wb-floor" data-launcher-floor style={{ height: floor }} aria-hidden /> : null}
+      <LiveLayer strokes={props.liveStrokes ?? NO_STROKES} cursors={props.liveCursors ?? NO_CURSORS} view={view} theme={theme} />
       {props.children}
     </div>
   );

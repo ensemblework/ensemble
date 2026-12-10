@@ -89,7 +89,7 @@ All three get ink. Deliverables have no page editor (only a `notes` string) and 
 
 - New sidebar destination **Whiteboard**: `/whiteboard` (list) and `/whiteboard/[boardId]` (editor), one-segment routes with the desktop export placeholder layout the plan describes.
 - Excalidraw 0.18.1 (Engine B), one page per whiteboard in the first version (`target_kind = whiteboard`; the name `board` is already the task board's, in `SHARE_KINDS` and `/api/boards`). Whiteboards are class `shared` in `policy.ts`, like diagrams, and follow the space's sharing rules ([29](29_SHARING.md)).
-- **Up to 5 live editors** (`WHITEBOARD_LIVE_EDITORS = 5`, one constant). An editor is a person, not a tab: one account's tabs share its slot. The server enforces it: `POST …/watch { open, client, edit: true }` takes a slot, is renewed every 15 seconds while the board is open, and the slot is freed by `open: false` or after 45 seconds without a renewal. A sixth person opens read-only and sees who is on the whiteboard, and the element write refuses an account that does not hold a slot.
+- **Up to 5 live editors** (`WHITEBOARD_LIVE_EDITORS = 5`, one constant). An editor is a person, not a tab: one account's tabs share its slot. The server enforces it: `POST /api/whiteboards/:id/watch { open, client, edit: true }` takes a slot, is renewed every 15 seconds while the board is open, and the slot is freed by `open: false` or after 45 seconds without a renewal. A sixth person opens read-only and sees who is on the whiteboard, and the element write refuses an account that does not hold a slot.
 - **Live strokes.** An in-progress stroke goes out as ephemeral `drawing.live` frames (points appended since the last frame), sent directly to the API origin the way the event stream is reached, batched to about 10 frames a second per person, with their own rate limit. Receivers draw them on an overlay (the Engine A renderer in Excalidraw's scroll and zoom), never in the scene, so a receiving client never saves another person's unfinished stroke. When the finished element arrives through the ordinary element write, `drawing.changed` notice, and `?since=` fetch, the overlay stroke is dropped. Cursors go as `drawing.pointer` frames the same way.
 - Pointer and live frames reach only clients watching that whiteboard (`POST …/watch` with a client id on the stream ticket, a listener filter in `sseHub`), never the whole space.
 
@@ -224,7 +224,7 @@ The contract a host keeps (W3 first):
 | 4,000 | 142 ms / 381 ms | 43 ms / 93 ms | 50 ms, 3 up to 74 ms / 33 ms, 2 up to 64 ms | 161 MB | 11.8 MB |
 | 8,000 | 278 ms / 726 ms | 73 ms / 197 ms | 50 ms, 4 up to 91 ms / 67 ms, 10 up to 87 ms | 150 MB | 23.5 MB |
 
-While a stroke is drawn, frames stay at 16.7 ms at every size and speed; the one long frame a drawing window shows is the first pen touch of a session mounting the tool row. Memory levels off because at most 3,000 stroke paths are kept. What grows without bound is the stored JSON (about 3 KB a stroke): 2,000 strokes are 6 MB to load and 4,000 are 12 MB. `INK_PAGE_BUDGET` in `packages/drawing/src/limits.ts` is 2,000 (two to four handwritten pages), so new strokes are refused past 4,000 (`INK_PAGE_LIMIT`); the owner's iPad run confirms or moves it. A whiteboard page, drawn by Excalidraw, keeps its own limit (`WHITEBOARD_PAGE_LIMIT`, 10,000) until W6 measures one. Headless Chromium is not WebKit: the iPad run is the proof.
+While a stroke is drawn, frames stay at 16.7 ms at every size and speed; the one long frame a drawing window shows is the first pen touch of a session mounting the tool row. Memory levels off because at most 3,000 stroke paths are kept. What grows without bound is the stored JSON (about 3 KB a stroke): 2,000 strokes are 6 MB to load and 4,000 are 12 MB. `INK_PAGE_BUDGET` in `packages/drawing/src/limits.ts` is 2,000 (two to four handwritten pages), so new strokes are refused past 4,000 (`INK_PAGE_LIMIT`); the owner's iPad run confirms or moves it. A whiteboard page, drawn by Excalidraw, keeps its own limit, `WHITEBOARD_PAGE_LIMIT`, set to 4,000 by W6's whiteboard stroke budget ([plan](stylus-drawing-feature-plan.md), "Whiteboard stroke budget"). Headless Chromium is not WebKit: the iPad run is the proof.
 
 ## Data model and routes
 
@@ -246,6 +246,7 @@ Routes carry the target's kind and id in the path, because a single-item share c
 | `POST /api/drawings/:kind/:id/pages/:pageId/elements` | The element write |
 | `GET` / `POST /api/whiteboards`, `GET` / `PATCH /api/whiteboards/:id` | List, create, rename, archive and restore whiteboards, set the shared background (W6) |
 | `PUT` / `GET /api/whiteboards/:id/files/:fileId`, `PUT` / `GET /api/whiteboards/:id/thumbnail` | A whiteboard's inserted pictures and its list thumbnail, as drawing blobs (W6) |
+| `POST /api/whiteboards/:id/watch`, `…/pointer`, `…/live` | A screen on the board and its place, cursors, strokes in progress (W6, D4) |
 
 ## Access and lifecycle
 

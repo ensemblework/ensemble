@@ -8,6 +8,7 @@ import { emptyWorkspace, type AgentApp, type AssistantRef, type CodeEngine, type
 import type { LayoutDocument } from "@ensemble/shared-types/widgets";
 
 import { bindClient, currentExternalSignal, isRequestCancelled, RequestCancelledError, trackRequest, isPageUnloading } from "./fetch-cancel";
+import { liveClientId } from "./events";
 import { resolveHubApi } from "./hub-origin";
 import type { ApplyFailure } from "./assistant-apply";
 import type { CollabBatch, CollabJoin, CollabSend } from "@/components/editor/collab";
@@ -281,8 +282,18 @@ function zoneHeader(): Record<string, string> {
   return zone ? { "X-Time-Zone": zone } : {};
 }
 
-export async function request<T>(path: string, init?: RequestInit & { json?: unknown; surviveNavigation?: boolean; direct?: boolean; base?: SaveObject }): Promise<T> {
-  const { json, base, signal: explicit, surviveNavigation, direct, ...rest } = init ?? {};
+export async function request<T>(
+  path: string,
+  init?: RequestInit & {
+    json?: unknown;
+    surviveNavigation?: boolean;
+    direct?: boolean;
+    base?: SaveObject;
+    /** A fire-and-forget request (a whiteboard's pointer and stroke frames): a 401 is only an error, never a trip to sign in. */
+    noSignInRedirect?: boolean;
+  },
+): Promise<T> {
+  const { json, base, signal: explicit, surviveNavigation, direct, noSignInRedirect, ...rest } = init ?? {};
   const startedAt = ++requestClock;
   const external = explicit ?? currentExternalSignal();
   const tracked = trackRequest(external, path, surviveNavigation);
@@ -316,7 +327,7 @@ export async function request<T>(path: string, init?: RequestInit & { json?: unk
     tracked.close();
   }
   // On a public link there is no account to sign in to: a 401 means the link stopped working.
-  if (response.status === 401 && typeof window !== "undefined" && !path.startsWith("/api/auth/") && !openLink) {
+  if (response.status === 401 && typeof window !== "undefined" && !path.startsWith("/api/auth/") && !openLink && !noSignInRedirect) {
     const here = window.location.pathname;
     if (!["/login", "/signup"].includes(here)) {
       window.dispatchEvent(new CustomEvent(SIGNED_OUT_EVENT));
@@ -2002,7 +2013,7 @@ export const api = bindClient({
   unlinkIdentity: (provider: string, current?: string) => request<void>(`/api/auth/identities/${encodeURIComponent(provider)}`, { method: "DELETE", json: { current } }),
   exportAccount: () => get<Record<string, unknown>>("/api/auth/export"),
   deleteAccount: (current?: string) => request<void>("/api/auth/account", { method: "DELETE", json: { confirmation: "DELETE", current } }),
-  eventsTicket: () => post<{ ticket: string }>("/api/events/ticket"),
+  eventsTicket: () => post<{ ticket: string }>("/api/events/ticket", { client: liveClientId() }),
   tokens: () => get<{ tokens: ApiTokenRecord[] }>("/api/tokens"),
   createToken: (name: string) => post<{ id: string; token: string }>("/api/tokens", { name }),
   revokeToken: (id: string) => del<void>(`/api/tokens/${id}`),
