@@ -416,9 +416,17 @@ function useLauncherAside(tray: RefObject<HTMLDivElement | null>) {
   useEffect(() => {
     const root = document.documentElement;
     let frame = 0;
+    let watched: HTMLElement | null = null;
+    const moves = new MutationObserver(() => soon());
     const check = () => {
       frame = 0;
       const button = document.querySelector<HTMLElement>("body > .ask-launcher");
+      if (button && button !== watched) {
+        // It moves by its own style (a new measure, a drag) without the page scrolling.
+        watched = button;
+        moves.disconnect();
+        moves.observe(button, { attributes: true, attributeFilter: ["style", "hidden", "data-dragging"] });
+      }
       const bar = tray.current?.getBoundingClientRect();
       const spot = button && !button.hidden && button.dataset.dragging !== "1" ? button.getBoundingClientRect() : null;
       const meet = Boolean(bar && spot && spot.width > 0 && bar.top > window.innerHeight / 2 && bar.bottom > spot.top && bar.top < spot.bottom && bar.right > spot.left && bar.left < spot.right);
@@ -430,7 +438,7 @@ function useLauncherAside(tray: RefObject<HTMLDivElement | null>) {
     soon();
     window.addEventListener("scroll", soon, { capture: true, passive: true });
     window.addEventListener("resize", soon);
-    // The button is added to the page after its first measure, and moves when the work area changes.
+    // The button is added to the page after its first measure.
     const watch = new MutationObserver(soon);
     watch.observe(document.body, { childList: true });
     return () => {
@@ -438,6 +446,7 @@ function useLauncherAside(tray: RefObject<HTMLDivElement | null>) {
       window.removeEventListener("scroll", soon, { capture: true });
       window.removeEventListener("resize", soon);
       watch.disconnect();
+      moves.disconnect();
       root.removeAttribute("data-launcher-aside");
     };
   }, [tray]);
