@@ -5,17 +5,21 @@ import { Archive, ArchiveRestore, Check, CloudOff, Download } from "lucide-react
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Refusal, StoredElement } from "@ensemble/drawing";
 import { Spinner, cx } from "@/components/ui";
 import { useToast } from "@/components/toast";
+import { useLive } from "@/components/live";
 import { useSpaceAccess } from "@/lib/access";
-import { ApiError } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { ensembleLink, hubHref, pairedNodeOrigin } from "@/lib/ensemble-links";
+import { LIVE_REOPENED_EVENT, WHITEBOARD_FRAME_EVENT, liveClientId } from "@/lib/events";
 import { WHITEBOARD_QUERY, whiteboardsApi, type Whiteboard } from "@/lib/api-whiteboards";
 import { SAVE_LABELS, type DrawingSync, type SaveStatus } from "@/lib/draw/sync";
 import { useDrawingSync } from "@/lib/draw/use-drawing";
-import { PEN_KEY, readyToSave, thumbnailWait, type CanvasFile, type CanvasHandle, type CanvasMenuEntry } from "./canvas-types";
+import { PEN_KEY, readyToSave, thumbnailWait, type CanvasCursor, type CanvasFile, type CanvasHandle, type CanvasMenuEntry } from "./canvas-types";
+import { BoardLive, fullBoardLine, type LiveState } from "./live";
+import { BoardPeople } from "./people";
 import { blobToDataUrl, missingPictures, preparePicture } from "./images";
 import { loadAdapter } from "./load";
 import { WhiteboardTitle } from "./title";
@@ -93,6 +97,10 @@ function download(name: string, data: unknown) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+const NO_LIVE: LiveState = { joined: false, editing: false, limit: 5, screens: 0, people: [], pointers: new Map(), strokes: [], signedOut: false };
+const noLive = () => NO_LIVE;
+const noSubscribe = () => () => {};
+
 export function WhiteboardEditor({ id }: { id: string }) {
   const router = useRouter();
   const client = useQueryClient();
@@ -101,8 +109,12 @@ export function WhiteboardEditor({ id }: { id: string }) {
   const theme = useHubTheme();
   const meta = useQuery({ queryKey: WHITEBOARD_QUERY.one(id), queryFn: () => whiteboardsApi.one(id), retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2 });
   const board = meta.data?.whiteboard ?? null;
+  const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000 });
+  const me = shell.data?.user.id ?? null;
+  const stream = useLive();
 
   const handle = useRef<CanvasHandle | null>(null);
+  const [handleReady, setHandleReady] = useState(false);
   /** Pictures the server holds for this board. */
   const stored = useRef(new Set<string>());
   const uploading = useRef(new Map<string, Promise<void>>());
@@ -143,9 +155,11 @@ export function WhiteboardEditor({ id }: { id: string }) {
     if (reason) toast(refusals.length === 1 ? `A change could not be saved. ${reason}` : `${refusals.length} changes could not be saved. ${reason}`, { tone: "error" });
   };
 
+  const liveRef = useRef<BoardLive | null>(null);
   const { sync, snapshot } = useDrawingSync("whiteboard", id, {
     onRemote: (elements) => {
       handle.current?.applyRemote(elements);
+      liveRef.current?.arrived(elements);
       fetchPictures(elements);
     },
     onReset: (elements) => {
@@ -165,7 +179,89 @@ export function WhiteboardEditor({ id }: { id: string }) {
   }, []);
 
   const archived = Boolean(board?.archivedAt);
-  const readOnly = !access.canEdit || archived || snapshot.stopped || snapshot.status === "off";
+  const wantsEdit = Boolean(board) && access.canEdit && !archived;
+  const wantsEditRef = useRef(wantsEdit);
+  wantsEditRef.current = wantsEdit;
+
+  // Live collaboration: this screen watches the board while it is open; up to five people hold a place to draw.
+  const [live, setLive] = useState<BoardLive | null>(null);
+  useEffect(() => {
+    if (!me || !board) return;
+    const next = new BoardLive({ boardId: id, me, client: liveClientId(), api: whiteboardsApi.live(id), wantsEdit: () => wantsEditRef.current });
+    setLive(next);
+    void next.start();
+    const onFrame = (event: Event) => {
+      const detail = (event as CustomEvent<{ event: string; data: unknown }>).detail;
+      if (detail) next.frame(detail.event, detail.data);
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void next.renew();
+    };
+    // The stream came back (the API restarted, the network returned): the server may have lost who is here, so
+    // this screen says so at once instead of at its next renewal.
+    const onReopened = () => void next.renew();
+    const onLeave = () => next.stop({ keepalive: true });
+    // Back from the back/forward cache (Safari, iPad): the board opens again.
+    const onShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void next.start();
+    };
+    window.addEventListener(WHITEBOARD_FRAME_EVENT, onFrame);
+    window.addEventListener(LIVE_REOPENED_EVENT, onReopened);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pagehide", onLeave);
+    window.addEventListener("pageshow", onShow);
+    return () => {
+      window.removeEventListener(WHITEBOARD_FRAME_EVENT, onFrame);
+      window.removeEventListener(LIVE_REOPENED_EVENT, onReopened);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pagehide", onLeave);
+      window.removeEventListener("pageshow", onShow);
+      // Leaving the board inside the Hub: this screen's last marks go first (DrawingSync flushes as it unmounts),
+      // then the place is given back.
+      window.setTimeout(() => next.stop(), 1_500);
+      next.dispose();
+      setLive(null);
+    };
+    // A board that was found once stays this screen's until it closes; archiving changes `wantsEdit` on the next renewal.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, me, Boolean(board)]);
+  liveRef.current = live;
+  const liveState = useSyncExternalStore(live?.subscribe ?? noSubscribe, live?.getState ?? noLive, noLive);
+  // Asking again at once when archiving or restoring changes whether this screen may draw.
+  useEffect(() => {
+    if (live && liveState.joined) void live.renew();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantsEdit]);
+
+  const readOnly = !access.canEdit || archived || snapshot.stopped || snapshot.status === "off" || (liveState.joined && !liveState.editing);
+  const full = liveState.joined && !liveState.editing && wantsEdit;
+
+  // A place was given (a person left): saving goes on at once.
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    if (liveState.editing && !wasEditing.current) sync?.resume();
+    wasEditing.current = liveState.editing;
+  }, [liveState.editing, sync]);
+  // The server refused a save for want of a place (it restarted, the watch lapsed while hidden): ask for one again.
+  const lastAsk = useRef(0);
+  useEffect(() => {
+    if (snapshot.status !== "device" || !live || !wantsEdit || Date.now() - lastAsk.current < 5_000) return;
+    lastAsk.current = Date.now();
+    void live.renew();
+  }, [snapshot.status, snapshot.reason, live, wantsEdit]);
+
+  // Other people's cursors, with their name and the colour the board gave them (drawn over the canvas: Excalidraw
+  // would colour them its own way).
+  const cursors = useMemo<CanvasCursor[]>(() => {
+    const byAccount = new Map(liveState.people.map((person) => [person.accountId, person]));
+    const out: CanvasCursor[] = [];
+    for (const [key, pointer] of liveState.pointers) {
+      const person = byAccount.get(pointer.accountId);
+      if (!person?.editing || pointer.accountId === me) continue;
+      out.push({ key, name: person.name, color: person.color, x: pointer.x, y: pointer.y, down: pointer.down });
+    }
+    return out;
+  }, [liveState.people, liveState.pointers, me]);
 
   /** Stores pictures the person inserted, then lets their image elements be saved. */
   const storePictures = (files: CanvasFile[]) => {
@@ -217,6 +313,7 @@ export function WhiteboardEditor({ id }: { id: string }) {
 
   const onReady = (canvas: CanvasHandle) => {
     handle.current = canvas;
+    setHandleReady(true);
     // Whatever arrived while the editor loaded, deletions of what the canvas holds included.
     const elements = sync?.getSnapshot().elements ?? [];
     const onCanvas = new Set(canvas.scene().map((element) => element.id));
@@ -349,10 +446,12 @@ export function WhiteboardEditor({ id }: { id: string }) {
     }
   };
 
+  const mayArchive = !liveState.joined || liveState.editing;
   const menu = useMemo<CanvasMenuEntry[]>(
-    () => (access.canEdit && !archived ? [{ id: "archive", label: "Archive whiteboard", icon: <Archive size={14} aria-hidden />, onSelect: () => void setArchived(true) }] : []),
+    // While people are drawing, archiving is theirs (it ends everyone's drawing): a screen without a place has no Archive.
+    () => (access.canEdit && !archived && mayArchive ? [{ id: "archive", label: "Archive whiteboard", icon: <Archive size={14} aria-hidden />, onSelect: () => void setArchived(true) }] : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [access.canEdit, archived, id],
+    [access.canEdit, archived, id, mayArchive],
   );
 
   // A record, a Hub page or an `ensemble://` handle opens in the Hub, as links in pages do; anything else keeps
@@ -387,12 +486,14 @@ export function WhiteboardEditor({ id }: { id: string }) {
     );
   }
 
-  const ready = Boolean(board && snapshot.loaded && penFirst !== null);
+  // The canvas waits for the first watch answer, so a person without a place never starts drawing.
+  const ready = Boolean(board && snapshot.loaded && penFirst !== null && (liveState.joined || !me));
   return (
     <div className="wb-editor">
       <header className="wb-bar">
         {board ? <WhiteboardTitle board={board} canEdit={access.canEdit && !archived} /> : <span className="wb-title-skeleton" aria-hidden />}
         <div className="wb-bar-end">
+          {me ? <BoardPeople people={liveState.people} me={me} limit={liveState.limit} /> : null}
           {snapshot.loaded ? <SaveState status={snapshot.status} reason={snapshot.reason} /> : null}
           {snapshot.status === "failed" ? (
             <button type="button" className="btn wb-bar-btn" onClick={() => download(board?.title || "Whiteboard", sync ? { ...sync.exportFile(), files: handle.current?.files() ?? {} } : null)}>
@@ -402,6 +503,11 @@ export function WhiteboardEditor({ id }: { id: string }) {
           ) : null}
         </div>
       </header>
+      {full ? (
+        <div className="wb-notice" role="status">
+          <span>{fullBoardLine(liveState.people, liveState.limit)}</span>
+        </div>
+      ) : null}
       {archived ? (
         <div className="wb-notice" role="note">
           <span>This whiteboard is archived. It can be read but not changed.</span>
@@ -430,6 +536,11 @@ export function WhiteboardEditor({ id }: { id: string }) {
             onLink={onLink}
             onDropRefused={() => toast("Only pictures can be dropped on a whiteboard.", { tone: "error" })}
             menu={menu}
+            isCollaborating={stream.connected && liveState.joined}
+            liveStrokes={liveState.strokes}
+            liveCursors={cursors}
+            onPointer={(pointer) => live?.pointer(pointer)}
+            onDrawing={(element) => live?.drawing(element)}
           />
         ) : (
           <CanvasLoading />

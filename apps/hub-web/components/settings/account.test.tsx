@@ -21,12 +21,13 @@ async function settle() {
   for (let i = 0; i < 6; i += 1) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
 }
 
-async function mount(initialPassword = true, danger = false) {
+async function mount(initialPassword = true, danger = false, modules: string | null = null) {
   const writes: Array<{ method: string; path: string; body: unknown }> = [];
   let name = "Mira Chen";
   const realFetch = globalThis.fetch;
   let hasPassword = initialPassword;
-  const me = () => ({ user: { id: "u1", email: "mira@fieldnote.example", name, emailVerified: true, hasPassword, profile: PROFILE }, via: "session", spaceId: "u1" });
+  let handwritingAi = false;
+  const me = () => ({ user: { id: "u1", email: "mira@fieldnote.example", name, emailVerified: true, hasPassword, profile: PROFILE, handwritingAi }, via: "session", spaceId: "u1", modules });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^https?:\/\/[^/]+/, "");
     const method = init?.method ?? "GET";
@@ -39,6 +40,7 @@ async function mount(initialPassword = true, danger = false) {
         return reply({ user: me().user, profile: PROFILE });
       }
       if (path === "/api/auth/me" && (body as { password?: string }).password) hasPassword = true;
+      if (path === "/api/auth/me" && typeof (body as { handwritingAi?: boolean }).handwritingAi === "boolean") handwritingAi = (body as { handwritingAi: boolean }).handwritingAi;
       return reply({ user: me().user });
     }
     if (path === "/api/auth/me") return reply(me());
@@ -176,4 +178,30 @@ test("Settings sign out confirms first and Cancel keeps the session", async () =
     assert.equal(document.querySelector('[role="dialog"]'), null);
     assert.equal(view.writes.length, 0);
   } finally { await view.done(); }
+});
+
+test("the handwriting consent shows only with drawings on, starts off, and saves to the account", async () => {
+  const label = "Let Ensemble's AI read and learn my handwriting";
+  const off = await mount();
+  try {
+    assert.equal(off.host.querySelector(`[aria-label="${label}"]`), null, "hidden while drawings is off");
+  } finally {
+    await off.done();
+  }
+  const view = await mount(true, false, "diagrams,drawings");
+  try {
+    const toggle = () => view.host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!;
+    assert.ok(toggle(), "shown with drawings on");
+    assert.equal(toggle().getAttribute("aria-checked"), "false", "off by default");
+    await act(async () => toggle().click());
+    await settle();
+    assert.deepEqual(view.writes.at(-1), { method: "PATCH", path: "/api/auth/me", body: { handwritingAi: true } });
+    assert.equal(toggle().getAttribute("aria-checked"), "true");
+    await act(async () => toggle().click());
+    await settle();
+    assert.deepEqual(view.writes.at(-1), { method: "PATCH", path: "/api/auth/me", body: { handwritingAi: false } });
+    assert.equal(toggle().getAttribute("aria-checked"), "false");
+  } finally {
+    await view.done();
+  }
 });

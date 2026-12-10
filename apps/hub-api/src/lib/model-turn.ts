@@ -315,6 +315,8 @@ type AskArgs = {
   timeoutMs?: number;
   /** Recorded with an included call's credits: "Hub chat", "Agent research"… */
   purpose?: string;
+  /** False: the AI activity log keeps the answer's length only, not its text (handwriting readings, drawings/transcribe.ts). */
+  logOutput?: boolean;
 };
 
 /** One model call, kept in the person's AI activity (lib/ai-activity.ts) with what it was sent and answered. */
@@ -333,7 +335,7 @@ async function loggedCall(args: AskArgs, call: () => Promise<RuntimeTurn>): Prom
       model: turn.model || args.model,
       ok: true,
       durationMs: Date.now() - started,
-      output: { text: turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}), ...(turn.reasoning ? { reasoning: turn.reasoning } : {}) },
+      output: args.logOutput === false ? { text: `(answer not kept: ${turn.text.length} characters)` } : { text: turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}), ...(turn.reasoning ? { reasoning: turn.reasoning } : {}) },
       meta: { ...base.meta, tokensIn: turn.tokensIn, tokensOut: turn.tokensOut, credits: turn.credits, finishReason: turn.finishReason ?? null, ...(turn.cutOff ? { cutOff: true } : {}) },
     });
     return turn;

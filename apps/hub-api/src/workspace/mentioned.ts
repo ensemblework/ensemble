@@ -105,6 +105,16 @@ export async function recordContent(db: Db, userId: string, ref: { kind: string;
     const head = `### Meeting notes: ${note.title} (${note.askedAt.toISOString().slice(0, 10)}, ensemble://meeting/${ref.id})`;
     return [head, clip(note.answer.trim() || "(No notes.)", Math.max(300, budget - head.length - 2))].join("\n");
   }
+  if (ref.kind === "whiteboard") {
+    // Its text, shapes, arrows and the handwriting already read; reading more is hub_get_drawing's (a model call).
+    const { findTarget } = await import("../drawings/store.js");
+    const { drawingView } = await import("../drawings/view.js");
+    const target = await findTarget(db as PrismaClient, userId, "whiteboard", ref.id, null);
+    if (!target) return null;
+    const view = await drawingView(db as PrismaClient, userId, target, { account: userId, handwriting: "cached", picture: false });
+    const head = `### Whiteboard: ${target.title || "Untitled"} (ensemble://whiteboard/${ref.id})`;
+    return [head, view ? clip(view.text, Math.max(300, budget - head.length - 2)) : "(Nothing is drawn on it yet.)"].join("\n");
+  }
   if (ref.kind === "diagram") {
     const diagram = await db.blockDiagram.findFirst({ where: { id: ref.id, userId, deletedAt: null }, select: { title: true, source: true } });
     if (!diagram) return null;

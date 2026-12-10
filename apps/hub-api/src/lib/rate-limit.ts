@@ -1,6 +1,6 @@
 import type { FastifyRequest } from "fastify";
 
-export type RateBucket = "login" | "signup" | "email" | "model" | "token" | "device" | "deviceFiles" | "deviceTerminal" | "deviceAssistant" | "browse" | "code" | "cliStart" | "cliToken" | "cliApprove" | "mcp" | "skills" | "drawings";
+export type RateBucket = "login" | "signup" | "email" | "model" | "token" | "device" | "deviceFiles" | "deviceTerminal" | "deviceAssistant" | "browse" | "code" | "cliStart" | "cliToken" | "cliApprove" | "mcp" | "skills" | "drawings" | "whiteboardLive" | "whiteboardWatch";
 
 export type RateLimitConfig = Record<RateBucket, { limit: number; windowMs: number; error: string }>;
 
@@ -124,6 +124,16 @@ export function rateLimitConfig(env: NodeJS.ProcessEnv = process.env): RateLimit
       windowMs: intEnv(env, "ENSEMBLE_RATE_DRAWINGS_WINDOW_SEC", 60) * 1000,
       error: "Too many saves of this drawing. Wait a moment and try again.",
     },
+    whiteboardLive: {
+      limit: intEnv(env, "ENSEMBLE_RATE_WHITEBOARD_LIVE_LIMIT", 1200),
+      windowMs: intEnv(env, "ENSEMBLE_RATE_WHITEBOARD_LIVE_WINDOW_SEC", 60) * 1000,
+      error: "Too many live updates on this whiteboard. Wait a moment.",
+    },
+    whiteboardWatch: {
+      limit: intEnv(env, "ENSEMBLE_RATE_WHITEBOARD_WATCH_LIMIT", 60),
+      windowMs: intEnv(env, "ENSEMBLE_RATE_WHITEBOARD_WATCH_WINDOW_SEC", 60) * 1000,
+      error: "This whiteboard was opened too many times. Wait a moment.",
+    },
     skills: {
       limit: intEnv(env, "ENSEMBLE_RATE_SKILLS_LIMIT", 120),
       windowMs: intEnv(env, "ENSEMBLE_RATE_SKILLS_WINDOW_SEC", 60) * 1000,
@@ -177,6 +187,20 @@ export function isDrawingWrite(path: string): boolean {
   return DRAWING_WRITE.test(path);
 }
 
+const WHITEBOARD_LIVE = /^\/api\/whiteboards\/([^/]+)\/(pointer|live)$/;
+
+/** A whiteboard's pointer and live-stroke frames: about ten a second each while a person draws. */
+export function isWhiteboardLive(path: string): boolean {
+  return WHITEBOARD_LIVE.test(path);
+}
+
+const WHITEBOARD_WATCH = /^\/api\/whiteboards\/([^/]+)\/watch$/;
+
+/** A screen opening or renewing a whiteboard: every 15 seconds per open tab, and when one comes back. */
+export function isWhiteboardWatch(path: string): boolean {
+  return WHITEBOARD_WATCH.test(path);
+}
+
 /** Library skills added, updated or replaced: each request reads every SKILL.md it carries. */
 export function isSkillLibraryWrite(path: string): boolean {
   return path === "/api/skills/library" || /^\/api\/skills\/[^/]+\/(update|replace)$/.test(path);
@@ -205,6 +229,8 @@ export function classifyRateLimit(method: string, path: string): RateBucket | nu
   if (method === "POST" && (path.startsWith("/api/bridge/act/") || path.startsWith("/api/bridge/write/"))) return "mcp";
   if (method === "POST" && isSkillLibraryWrite(path)) return "skills";
   if (method === "POST" && isDrawingWrite(path)) return "drawings";
+  if (method === "POST" && isWhiteboardLive(path)) return "whiteboardLive";
+  if (method === "POST" && isWhiteboardWatch(path)) return "whiteboardWatch";
   if (method === "POST" && (path === "/api/assistant/turn" || path === "/api/models/test")) return "model";
   if (method === "GET" && path === "/api/models") return "model";
   if (method === "PUT" && /^\/api\/model-keys\/[^/]+$/.test(path)) return "model";
@@ -229,6 +255,9 @@ export function clientAddress(request: FastifyRequest): string {
 export function rateLimitKey(bucket: RateBucket, request: FastifyRequest, path = ""): string {
   if ((bucket === "device" || bucket === "deviceFiles" || bucket === "deviceTerminal") && request.tokenId) return `${bucket}:${request.tokenId}`;
   if ((bucket === "mcp" || bucket === "cliApprove" || bucket === "skills") && request.userId) return `${bucket}:user:${request.userId}`;
+  // Per person and board: pointer and live frames together; watches on their own.
+  if (bucket === "whiteboardLive" && request.userId) return `${bucket}:account:${request.accountId ?? request.userId}:board:${WHITEBOARD_LIVE.exec(path)?.[1] ?? path}`;
+  if (bucket === "whiteboardWatch" && request.userId) return `${bucket}:account:${request.accountId ?? request.userId}:board:${WHITEBOARD_WATCH.exec(path)?.[1] ?? path}`;
   // Per person and page: each person drawing on one page gets the full allowance, and a page reached through
   // its task or its own id is one bucket.
   if (bucket === "drawings" && request.userId) return `${bucket}:account:${request.accountId ?? request.userId}:page:${DRAWING_WRITE.exec(path)?.[1] ?? path}`;

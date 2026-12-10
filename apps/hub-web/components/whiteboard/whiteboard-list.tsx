@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LoadError } from "@/components/load-error";
 import { useToast } from "@/components/toast";
+import { Avatar } from "@/components/sharing/people";
 import { PageToolbar, Popover, Segmented, Skeleton } from "@/components/ui";
 import { useSpaceAccess } from "@/lib/access";
 import { api } from "@/lib/api";
@@ -73,6 +74,23 @@ function BoardThumb({ board }: { board: Whiteboard }) {
       {state === "empty" ? <span className="wb-thumb-note">Empty</span> : null}
       {state === "pending" ? <PenLine size={20} aria-hidden className="wb-thumb-icon" /> : null}
     </div>
+  );
+}
+
+/** Who is on a board now, on its card: drawing first. */
+function LiveBadge({ people }: { people: NonNullable<Whiteboard["live"]> }) {
+  const drawing = people.filter((person) => person.editing).length;
+  const label = drawing ? `${drawing} drawing now` : `${people.length} here`;
+  return (
+    <span className="wb-card-live" title={people.map((person) => person.name).join(", ")}>
+      <span className="wb-card-live-dot" aria-hidden />
+      <span className="wb-people-stack" aria-hidden>
+        {people.slice(0, 3).map((person) => (
+          <Avatar key={person.accountId} person={{ name: person.name, initials: person.initials }} color={person.color} size={18} dim={!person.editing} title="" />
+        ))}
+      </span>
+      <span>{label}</span>
+    </span>
   );
 }
 
@@ -158,6 +176,7 @@ function BoardCard({ board, me, canEdit, onArchive }: { board: Whiteboard; me: s
       <Link href={href} prefetch={false} className="wb-card-link" onMouseEnter={warm} onFocus={warm} onTouchStart={warm} aria-label={title}>
         <BoardThumb board={board} />
       </Link>
+      {board.live?.length ? <LiveBadge people={board.live} /> : null}
       <div className="wb-card-body">
         {renaming ? (
           <input
@@ -338,7 +357,7 @@ export function WhiteboardList() {
             </button>
             <div className="wb-empty-copy">
               <h2 className="wb-empty-title">No whiteboards yet</h2>
-              <p className="wb-empty-text">An open canvas for sketching, writing and arranging ideas. Draw with a pen, a finger or a mouse, and add shapes, text and pictures.</p>
+              <p className="wb-empty-text">An open canvas for sketching, writing and arranging ideas, with up to five people drawing at once. Draw with a pen, a finger or a mouse, and add shapes, text and pictures.</p>
             </div>
           </div>
         )

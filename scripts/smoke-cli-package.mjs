@@ -207,6 +207,8 @@ async function smokeSidecar(packageDir, tempDir) {
       if (refused.status !== 400 || !(await refused.text()).includes("only")) throw new Error("The packaged testing runtime did not reject production pairing.");
     }
     const rustFree = existsSync(join(appDir, "node_modules", ".prisma", "client", "query_compiler_bg.wasm"));
+    // Pictures of ink made on the server (drawings/raster.ts) need resvg's WebAssembly in the package.
+    if (!existsSync(join(appDir, "node_modules", "@resvg", "resvg-wasm", "index_bg.wasm"))) throw new Error("The packaged runtime has no @resvg/resvg-wasm/index_bg.wasm.");
     return `sidecar /health on Prisma's ${rustFree ? "Rust-free client" : "query engine"}`;
   } catch (error) {
     throw new Error(`${error instanceof Error ? error.message : String(error)}\n--- sidecar logs ---\n${logs.slice(-4000)}`);

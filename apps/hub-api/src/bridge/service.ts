@@ -584,6 +584,7 @@ const READ_KINDS = [
   "diagram",
   "plot",
   "page",
+  "whiteboard",
 ] as const;
 
 export type ReadKind = (typeof READ_KINDS)[number];
@@ -614,6 +615,7 @@ export async function readItem(
   if (kind === "skill" && !hasModule(modules, "skills")) return { found: false };
   if (kind === "diagram" && !hasModule(modules, "diagrams")) return { found: false };
   if (kind === "plot" && !hasModule(modules, "plots")) return { found: false };
+  if (kind === "whiteboard" && !hasModule(modules, "drawings")) return { found: false };
   const body = (text: string) => pageText(text, offset, limit);
   switch (kind) {
     case "task": {
@@ -920,6 +922,27 @@ export async function readItem(
           body: body(JSON.stringify({ config: row.config, code: row.code ? "(script saved)" : "" })),
           trust: "hub",
           trustLabel: "A plot stored in your Ensemble Hub. This bridge cannot edit it.",
+        },
+      };
+    }
+    case "whiteboard": {
+      // Its text, shapes, arrows and the handwriting already read; hub_get_drawing reads more (a model call).
+      const { findTarget } = await import("../drawings/store.js");
+      const { drawingView } = await import("../drawings/view.js");
+      const target = await findTarget(db, userId, "whiteboard", id, modules ?? null);
+      if (!target) return { found: false };
+      const view = await drawingView(db as PrismaClient, userId, target, { account: userId, handwriting: "cached", picture: false });
+      return {
+        found: true,
+        item: {
+          id,
+          ref: refOf("whiteboard", id),
+          kind,
+          title: target.title || "Untitled whiteboard",
+          url: hubUrl(`/whiteboard/${id}`),
+          body: body(view?.text ?? "Nothing is drawn on it yet."),
+          trust: "hub",
+          trustLabel: "A whiteboard in your Ensemble Hub, read as text. This bridge cannot edit it.",
         },
       };
     }

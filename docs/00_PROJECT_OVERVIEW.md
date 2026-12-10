@@ -130,11 +130,11 @@ What each part of Ensemble does today, and its limits.
 
 | Surface | What works | Limits | Guide |
 | --- | --- | --- | --- |
-| Files | Private originals, previews, text extraction, hash-checked text/Office/sheet edits, conversion to pages, page export into Files, and save a copy to Google Drive | Edits are format-specific | [32](32_FILES.md) |
+| Files | Private originals, previews, text extraction, hash-checked text/Office/sheet edits, conversion to pages, page export into Files, save a copy to Google Drive, and pen annotation of PDFs, pictures and slide decks (with the `drawings` module) | Edits are format-specific; annotation on PDF, raster pictures and .pptx only | [32](32_FILES.md) |
 | Node original files | Chat-side editor, independent list, direct-change cards, owned agent-session changes, hash-checked autosave, account-persistent editor themes, Markdown/document previews and floating selected-line questions routed to the last node or directly into its editing session | Online Code API 3 runtime; text up to 1 MB; safe downloads up to 100 MB; original access stays owner-only; precise last-editor metadata needs runtime 0.6.5 | [35 §8.18](35_ENSEMBLE_NODE.md#818-original-files-in-the-node-workspace) |
 | Diagrams | Source language, layout, visual editing that changes only the statements it touched (comments and order stay), one undo history for text and canvas, several lines between two blocks, loops, labels that wrap and slide along their line, Mermaid import, SVG export | Editing needs a 1024 × 640 CSS-pixel window; smaller windows get a read-only preview | [21](21_BLOCK_DIAGRAMS_DSL.md) |
 | Plots | Datasets, figure specs, code, exports; browser runtime on the web, server/native worker elsewhere | Uploads up to 20 MB | [20](20_PLOTS_DESIGN.md) |
-| Whiteboard | Excalidraw boards in a space: list with thumbnails, rename, archive, shared background, pictures, pen first on a stylus, fonts served by Ensemble | A preview: only spaces with the `drawings` module; one page per board | [stylus plan](stylus-drawing-feature-plan.md#whiteboard) |
+| Whiteboard | Excalidraw boards in a space: list with thumbnails, rename, archive, shared background, pictures, pen first on a stylus, fonts served by Ensemble; up to five people draw at once and see each other's cursors and strokes in progress | A preview: only spaces with the `drawings` module; one page per board; a sixth person watches read-only | [stylus plan](stylus-drawing-feature-plan.md#whiteboard) |
 
 ### Agents, skills and settings
 

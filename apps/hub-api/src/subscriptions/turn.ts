@@ -171,6 +171,8 @@ export type SubscriptionTurnInput = {
   node?: NodeTurnPolicy;
   /** A turn someone other than the person can steer (agents.ts `others`): none of their own MCP servers on the computer, or no turn. */
   others?: boolean;
+  /** False: the AI activity log keeps the answer's length only, not its text (handwriting readings). */
+  logOutput?: boolean;
   /** The instructions for a computer too old to keep the agent's own tools (they say it has only Ensemble's). */
   systemWithoutOwnTools?: string;
   tools: ToolSpec[];
@@ -362,7 +364,7 @@ export async function runSubscriptionTurn(input: SubscriptionTurnInput): Promise
       model: result.model ?? spec.model,
       ok: true,
       durationMs: Date.now() - started,
-      output: result.text,
+      output: input.logOutput === false ? `(answer not kept: ${result.text.length} characters)` : result.text,
       meta: { computer: computer.name, tokensIn: result.tokensIn, tokensOut: result.tokensOut, ...(typeof result.resumed === "boolean" ? { resumed: result.resumed } : {}), ...(result.restart ? { restart: result.restart } : {}) },
     });
     const computerId = computer.local ? computer.deviceId : computer.id;

@@ -130,6 +130,13 @@ test("diagram tools follow the diagrams module and repo reads follow code", () =
   assert.ok(FULL_MODULE_SET.split(",").includes("diagrams"));
 });
 
+test("drawing reads follow the drawings module", () => {
+  for (const name of ["hub_list_drawings", "hub_get_drawing"]) {
+    assert.ok(toolNames("drawings").has(name), name);
+    assert.equal(toolNames("diagrams,skills,runs").has(name), false, name);
+  }
+});
+
 test("diagrams off: no diagram paths, tools, reads, or prompt, while code and repo reads stay", () => {
   const modules = "code,metrics,runs,skills,workspace";
   for (const path of ["/diagrams", "/diagrams/abc", "/api/diagrams", "/api/diagrams/abc", "/api/diagrams/links", "/api/bridge/diagrams/abc", "/api/%64iagrams"]) {

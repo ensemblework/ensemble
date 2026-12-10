@@ -54,7 +54,7 @@ A refusal repeats only printable ASCII of the input (an odd key or type shows as
 
 `sanitizeForSave(element)` is what a client runs before an element enters the outbox: it keeps only the stored fields and the known `customData.ensemble` fields, gives an arrow from an older scene without `elbowed` the value `false`, takes direction marks (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) out of a link and sets a link that is still unsafe (Excalidraw's `about:blank` among them) to `null`, then validates. A refusal there means the element can never be saved. The server does none of this cleaning: it refuses.
 
-Checks that need the store are the server's: the page budget (`INK_PAGE_LIMIT`, twice `INK_PAGE_BUDGET`, live elements, or `WHITEBOARD_PAGE_LIMIT` (10,000) on a whiteboard until W6 measures its own: `pageLimit(kind)`; new elements are refused past it, edits and erasing still go through), image `fileId`s, and how far one write may move an element's version past the stored one, deletes included, counting from 0 for an id the page does not have (`VERSION_JUMP_MAX`).
+Checks that need the store are the server's: the page budget (`INK_PAGE_LIMIT`, twice `INK_PAGE_BUDGET`, live elements, or `WHITEBOARD_PAGE_LIMIT` (4,000, from the whiteboard's own stroke budget) on a whiteboard: `pageLimit(kind)`; new elements are refused past it, edits and erasing still go through), image `fileId`s, and how far one write may move an element's version past the stored one, deletes included, counting from 0 for an id the page does not have (`VERSION_JUMP_MAX`).
 
 ## Merge and order
 

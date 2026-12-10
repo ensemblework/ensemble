@@ -53,9 +53,14 @@ export async function launch() {
 }
 
 /** A browser context signed in as `who`, in `theme`, that may reach only this computer. */
-export async function contextFor(browser, who, { theme = "light", viewport = { width: 1440, height: 900 }, touch = false, scale = 1 } = {}) {
+export async function contextFor(browser, who, { theme = "light", viewport = { width: 1440, height: 900 }, touch = false, scale = 1, space = null, apiCookies = true } = {}) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: scale, hasTouch: touch, isMobile: touch && viewport.width < 600, colorScheme: theme });
-  await context.addCookies([{ name: "ensemble_session", value: who.session, url: WEB }, { name: "ensemble_session", value: who.session, url: API }]);
+  // `apiCookies: false` signs in on the Hub's origin only, as a browser does when the API runs on another host
+  // (the default development set-up: the Hub on localhost, the API on 127.0.0.1).
+  const origins = apiCookies ? [WEB, API] : [WEB];
+  await context.addCookies(origins.map((url) => ({ name: "ensemble_session", value: who.session, url })));
+  // Working in someone else's space: the space cookie, as the space switcher sets it.
+  if (space) await context.addCookies(origins.map((url) => ({ name: "ensemble_space", value: space, url })));
   await context.addInitScript((value) => {
     localStorage.setItem("ensemble.appearance", JSON.stringify({ theme: value }));
     localStorage.setItem("ensemble.tour.dismissed", "1");
@@ -117,6 +122,13 @@ export function scribble(cx, cy, w, h, turns = 3) {
     points.push([cx - w / 2 + t * w, cy + Math.sin(t * Math.PI * 2 * turns) * h * 0.5 + Math.sin(t * 17) * h * 0.08]);
   }
   return points;
+}
+
+/** Picks a tool from Excalidraw's tool bar (as a person taps it), and checks it is picked. */
+export async function pickTool(page, tool) {
+  // The tool's radio input carries the test id; its label is what a person taps.
+  await page.locator(`.excalidraw label:has(input[data-testid="toolbar-${tool}"])`).first().click();
+  await page.waitForFunction((name) => document.querySelector(`.excalidraw input[data-testid="toolbar-${name}"]`)?.checked === true, tool, { timeout: 5_000 });
 }
 
 /** Waits until the editor says everything is saved. */
@@ -284,6 +296,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const sizedBoard = (await mira.call("/api/whiteboards", { method: "POST", body: JSON.stringify({ title: "Sized here" }) })).whiteboard;
     const sizedUrl = `/api/drawings/whiteboard/${sizedBoard.id}/pages/${sizedBoard.pageId}`;
     const narrow = (text, version) => ({ ...label("note", "a0", null, text, 120, 140, version), width: 12, textAlign: "left", verticalAlign: "top" });
+    // The other screen holds an editor place while it writes (renewed before each write, as an open screen would).
+    const otherScreen = () => mira.call(`/api/whiteboards/${sizedBoard.id}/watch`, { method: "POST", body: JSON.stringify({ client: "other-screen", edit: true }) });
+    await otherScreen();
     await mira.call(`${sizedUrl}/elements`, { method: "POST", body: JSON.stringify({ clientId: "other-screen", elements: [narrow("Launch plan for the quarter", 1)] }) });
     const { context: sizedContext } = await contextFor(browser, mira);
     const sizedPage = await sizedContext.newPage();
@@ -300,6 +315,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       return texts.map((text) => measure.measureText(text).width);
     }, ["Launch plan for the quarter", "Launch plan for the whole quarter"]);
     const whole = await (await sizedPage.waitForFunction(inkWider, quarter - 8, { timeout: 15_000, polling: 250 })).jsonValue();
+    await otherScreen();
     await mira.call(`${sizedUrl}/elements`, { method: "POST", body: JSON.stringify({ clientId: "other-screen", elements: [narrow("Launch plan for the whole quarter", 2)] }) });
     const longer = await (await sizedPage.waitForFunction(inkWider, wholeQuarter - 8, { timeout: 15_000, polling: 250 })).jsonValue();
     await sizedPage.waitForTimeout(2_000);
@@ -314,7 +330,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // (without moving again), and the change from elsewhere stands too.
     const heldBoard = (await mira.call("/api/whiteboards", { method: "POST", body: JSON.stringify({ title: "Held still" }) })).whiteboard;
     const heldUrl = `/api/drawings/whiteboard/${heldBoard.id}/pages/${heldBoard.pageId}`;
-    const writeHeld = (elements) => mira.call(`${heldUrl}/elements`, { method: "POST", body: JSON.stringify({ clientId: "other-screen", elements }) });
+    // The other screen holds an editor place while it writes, renewed before each write.
+    const writeHeld = async (elements) => {
+      await mira.call(`/api/whiteboards/${heldBoard.id}/watch`, { method: "POST", body: JSON.stringify({ client: "other-screen", edit: true }) });
+      return mira.call(`${heldUrl}/elements`, { method: "POST", body: JSON.stringify({ clientId: "other-screen", elements }) });
+    };
     const far = (x, version) => rectangle("far", "a1", x, 600, version, { width: 100, height: 50 });
     await writeHeld([rectangle("big", "a0", 0, 0, 1, { width: 600, height: 400, backgroundColor: "#a5d8ff" }), far(0, 1)]);
     const { context: heldContext } = await contextFor(browser, mira);
@@ -359,7 +379,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // refused and the scene stays; a PNG that carries a scene goes in as a plain picture, never as a scene.
     const dropBoard = (await mira.call("/api/whiteboards", { method: "POST", body: JSON.stringify({ title: "Pasted and dropped" }) })).whiteboard;
     const dropUrl = `/api/drawings/whiteboard/${dropBoard.id}/pages/${dropBoard.pageId}`;
-    const writeDrop = async (elements) => mira.call(`${dropUrl}/elements`, { method: "POST", body: JSON.stringify({ clientId: "other-screen", elements }) });
+    const writeDrop = async (elements) => {
+      await mira.call(`/api/whiteboards/${dropBoard.id}/watch`, { method: "POST", body: JSON.stringify({ client: "other-screen", edit: true }) });
+      return mira.call(`${dropUrl}/elements`, { method: "POST", body: JSON.stringify({ clientId: "other-screen", elements }) });
+    };
     await writeDrop([rectangle("keep", "a0", 0, 0, 1, { width: 400, height: 300 })]);
     const { context: dropContext, blocked: dropBlocked } = await contextFor(browser, mira);
     const dropPage = await dropContext.newPage();
@@ -413,6 +436,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // elsewhere are not written back by this tab.
     const two = (await mira.call("/api/whiteboards", { method: "POST", body: JSON.stringify({ title: "Two tabs" }) })).whiteboard;
     const elementsUrl = `/api/drawings/whiteboard/${two.id}/pages/${two.pageId}/elements`;
+    // The other tab holds a place on the board, as an open screen does.
+    await mira.call(`/api/whiteboards/${two.id}/watch`, { method: "POST", body: JSON.stringify({ client: "other-tab", edit: true }) });
     const write = (elements) => mira.call(elementsUrl, { method: "POST", body: JSON.stringify({ clientId: "other-tab", elements }) });
     await write([rectangle("box", "a0", 100, 100, 1, { boundElements: [{ id: "lab", type: "text" }] }), label("lab", "a1", "box", "Before", 160, 137), rectangle("b1", "a2", 400, 100), rectangle("b2", "a3", 400, 300)]);
     const { context: tabContext } = await contextFor(browser, mira);

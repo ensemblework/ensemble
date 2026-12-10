@@ -405,3 +405,6 @@ export async function applyMinedSkills(tx: Prisma.TransactionClient, userId: str
     },
   });
 }
+
+/** The model order every handwriting reading uses too (drawings/transcribe.ts, build doc D6). */
+export { candidates as learningCandidates, unavailable as candidateUnavailable, type Candidate as LearningCandidate };

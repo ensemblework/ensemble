@@ -20,9 +20,11 @@ import { loadSettings, saveSettings } from "../lib/settings.js";
 import { avatarId, defaultAvatarId, isAvatarId, mergeToolsOff, parseAvatar, passwordProblem, ToolsOff } from "@ensemble/shared-types";
 import { randomUUID } from "node:crypto";
 import { forgetPerson } from "../sharing/presence.js";
+import { forgetBoardName } from "../drawings/whiteboard-live.js";
 import { createMorningRoutine } from "../routines/service.js";
 import { revokeMcpOAuthGrant } from "../mcp-oauth/service.js";
 import { browserZone } from "../lib/clock.js";
+import { forgetHandwriting } from "../drawings/consent.js";
 
 const Credentials = z.object({
   email: z.string().trim().toLowerCase().email("Enter a valid email address."),
@@ -72,6 +74,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     organization: string | null;
     heardFrom: string | null;
     avatar?: string | null;
+    handwritingAiAt?: Date | null;
   }) => ({
     id: user.id,
     email: user.email,
@@ -80,6 +83,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     emailVerified: Boolean(user.emailVerifiedAt),
     hasPassword: Boolean(user.passwordHash),
     profile: profileView(user),
+    handwritingAi: Boolean(user.handwritingAiAt),
   });
   const Token = z.object({ token: z.string().min(20).max(200) });
   const sensitiveSession = async (request: import("fastify").FastifyRequest, current?: string) => {
@@ -197,7 +201,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     return {
       user: user && request.authVia !== "bypass" && request.authVia !== "desktop"
         ? userView(user)
-        : { id: accountIdOf(request), email: "", name: "Local (no account)", emailVerified: true, hasPassword: false, profile: { gender: null, profession: null, organization: null, heardFrom: null } },
+        : { id: accountIdOf(request), email: "", name: "Local (no account)", emailVerified: true, hasPassword: false, profile: { gender: null, profession: null, organization: null, heardFrom: null }, handwritingAi: Boolean(user?.handwritingAiAt) },
       spaceId: request.userId,
       via: request.authVia,
       verificationRequired: process.env.NODE_ENV === "production" && process.env.ENSEMBLE_DESKTOP !== "1" && !user?.emailVerifiedAt,
@@ -225,8 +229,16 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         current: z.string().max(256).optional(),
         /** A picture avatar id, or null for initials. */
         avatar: z.string().max(40).refine(isAvatarId, "Pick one of the avatars.").nullable().optional(),
+        /** "Let Ensemble's AI read and learn my handwriting" (docs/stylus-drawing-build.md, D6). */
+        handwritingAi: z.boolean().optional(),
       })
       .parse(request.body);
+    // Consent is the person's own: a key or a node cannot switch it on for them. On the desktop the local token
+    // (`desktop`) is also the context bridge's and the CLI runner's: there the computer's own user is the line,
+    // as for every other desktop setting (docs/stylus-drawing-build.md, D6).
+    if (body.handwritingAi !== undefined && request.authVia !== "session" && request.authVia !== "bypass" && request.authVia !== "desktop") {
+      throw Object.assign(new Error("Change this setting on the Ensemble page you are signed in to."), { statusCode: 403 });
+    }
     const user = await prisma.user.findUniqueOrThrow({ where: { id: accountIdOf(request) } });
     if (body.password) {
       await sensitiveSession(request, user.passwordHash ? body.current ?? "" : undefined);
@@ -236,9 +248,17 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     }
     const updated = await prisma.user.update({
       where: { id: user.id },
-      data: { name: body.name, ...(body.avatar !== undefined ? { avatar: body.avatar === null ? null : avatarId(parseAvatar(body.avatar)!) } : {}), ...(body.password ? { passwordHash: await hashPassword(body.password) } : {}) },
+      data: {
+        name: body.name,
+        ...(body.avatar !== undefined ? { avatar: body.avatar === null ? null : avatarId(parseAvatar(body.avatar)!) } : {}),
+        ...(body.password ? { passwordHash: await hashPassword(body.password) } : {}),
+        ...(body.handwritingAi !== undefined ? { handwritingAiAt: body.handwritingAi ? (user.handwritingAiAt ?? new Date()) : null } : {}),
+      },
     });
+    // Off: what was read of their handwriting goes too, in every space.
+    if (body.handwritingAi === false) await forgetHandwriting(prisma, user.id);
     if (body.avatar !== undefined || body.name !== undefined) forgetPerson(user.id);
+    if (body.name !== undefined) forgetBoardName(user.id);
     if (body.password) {
       await prisma.session.deleteMany({ where: { userId: user.id } });
       await startSession(reply, user.id, request);
@@ -263,6 +283,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         profileCompletedAt: user.profileCompletedAt ?? new Date(),
       },
     });
+    forgetBoardName(updated.id);
     await mirrorAccount(prisma, updated.id);
     await appendLedger({ userId: updated.id, actor: "me", action: "auth.profile" });
     return { user: userView(updated), profile: profileView(updated) };
