@@ -14,6 +14,7 @@ Written 10 December 2026 (open-source and category sweep added the same day). Co
 | 6 | `06-open-source-alternatives.md` | **Open-source apps to learn from or copy**, by category, with licence rules (what FSL-licensed Ensemble may copy) and a shortlist of 12 | 20 min |
 | 7 | `07-all-apps-by-category.md` | Catalogue of about 120 apps, open and closed: Node-like agents, Notion-like, Linear-like, ADEs, context and memory, handwriting and stylus, planners | 10 min |
 | 8 | `05-sources.md` | Every link used | — |
+| 9 | `selling-to-companies/selling-to-startups-and-companies.md` | **Selling to startups and companies:** audit of business readiness, what buyers care about and pay for, trust without certifications, pricing, a phased feature plan | 20 min |
 
 ## A note on method
 
