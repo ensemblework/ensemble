@@ -1,7 +1,10 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
+  BatchError,
   INK_PAGE_BUDGET,
   VERSION_JUMP_MAX,
+  dedupeById,
+  validateBatch,
   pageLimit,
   anchorOf,
   jsonBytes,
@@ -77,14 +80,19 @@ const SPACE_BYTES_TTL_MS = 30_000;
 const spaceBytes = new Map<string, { bytes: number; at: number }>();
 
 /** A space's ink bytes (live and tombstoned rows), read at most every 30 seconds and kept current by this process's writes. */
-export async function spaceInkBytes(db: Db, space: string): Promise<number> {
+/**
+ * The space's ink so far, cached for a while (a soft cap: concurrent writes can pass it by a batch each). Read inside
+ * a caller's transaction (`keep: false`), the total can hold that transaction's own uncommitted writes, so it is not
+ * kept: the write adds its bytes to the cache only after it commits.
+ */
+export async function spaceInkBytes(db: Db, space: string, options: { keep?: boolean } = {}): Promise<number> {
   const hit = spaceBytes.get(space);
   if (hit && Date.now() - hit.at < SPACE_BYTES_TTL_MS) return hit.bytes;
   const [row] = await db.$queryRaw<Array<{ bytes: number }>>`
     SELECT COALESCE(SUM(approx_bytes), 0)::bigint::float8 AS bytes FROM drawing_pages WHERE user_id = ${space}`;
   if (spaceBytes.size > 10_000) spaceBytes.clear();
   const bytes = row?.bytes ?? 0;
-  spaceBytes.set(space, { bytes, at: Date.now() });
+  if (options.keep !== false) spaceBytes.set(space, { bytes, at: Date.now() });
   return bytes;
 }
 
@@ -483,7 +491,7 @@ type Prepared = { candidates: StoredElement[]; refused: Refusal[]; spaceBefore: 
 type Written = { result: WriteResult; written: number };
 
 /** Before the page lock: elements the target refuses, pictures not stored yet, and the space's ink so far. */
-async function prepareWrite(db: Db, input: WriteInput): Promise<Prepared> {
+async function prepareWrite(db: Db, input: WriteInput, options: { keep?: boolean } = {}): Promise<Prepared> {
   const refused = [...input.refused];
   const fitting = input.elements.filter((element) => {
     const refusal = refusalForTarget(input.targetKind, element);
@@ -508,7 +516,7 @@ async function prepareWrite(db: Db, input: WriteInput): Promise<Prepared> {
   });
 
   // The space's total is cached: concurrent writes on other pages can pass the cap by a batch each (a soft cap).
-  const spaceBefore = await spaceInkBytes(db, input.space);
+  const spaceBefore = await spaceInkBytes(db, input.space, options);
   return { candidates, refused, spaceBefore };
 }
 
@@ -701,28 +709,56 @@ export async function writeElements(db: PrismaClient, input: WriteInput): Promis
 
 /**
  * The same write inside a caller's transaction (an Apply that edits a page and writes its ink as one change). The
- * caller runs `after` once its transaction commits, and publishes the change.
+ * elements come from code, not a request, so they are checked as a request's are (`validateBatch`) and kept one per
+ * id (`dedupeById`: a second row for an id would abort the caller's transaction). The caller runs `after` once its
+ * transaction commits: the space's cached total, the document's last writer, and the page's notice when it wrote.
  */
-export async function writeElementsTx(tx: Prisma.TransactionClient, input: WriteInput): Promise<{ result: WriteResult; after: (db: PrismaClient) => Promise<void> }> {
-  const prepared = await prepareWrite(tx, input);
-  const done = await writeLocked(tx, input, prepared);
-  return { result: done.result, after: (db) => afterWrite(db, input, done) };
+export function writeElementsTx(
+  tx: Prisma.TransactionClient,
+  input: Omit<WriteInput, "refused"> & { refused?: Refusal[] },
+): Promise<{ result: WriteResult; after: (db: PrismaClient) => Promise<void> }> {
+  let batch: ReturnType<typeof validateBatch>;
+  try {
+    batch = validateBatch(input.elements);
+  } catch (error) {
+    if (error instanceof BatchError) throw new DrawingError(error.code === "too_large" ? 413 : 400, error.message, error.code);
+    throw error;
+  }
+  return writeChecked(tx, { ...input, elements: batch.elements, refused: [...(input.refused ?? []), ...batch.refused] });
+}
+
+/** `writeElementsTx` for elements already checked (the store's own rows): one per id, under the page's lock. */
+async function writeChecked(tx: Prisma.TransactionClient, input: WriteInput): Promise<{ result: WriteResult; after: (db: PrismaClient) => Promise<void> }> {
+  const checked: WriteInput = { ...input, elements: dedupeById(input.elements) };
+  const prepared = await prepareWrite(tx, checked, { keep: false });
+  const done = await writeLocked(tx, checked, prepared);
+  return {
+    result: done.result,
+    after: async (db) => {
+      await afterWrite(db, checked, done);
+      if (done.result.wrote) await publishPageChange(db, checked.pageId, done.result.seq);
+    },
+  };
 }
 
 /**
  * An agent change's ink erased (`erase`, for Undo) or put back (Redo), as an ordinary write in the caller's
  * transaction: each element's version rises, so open drawings and later merges see the change. A write that is
- * refused (a page that filled up since) throws, so the undo rolls back. Answers the work for after the commit.
+ * refused (a page that filled up since, or was archived) throws, so the undo rolls back. Erased, the ink is kept whole
+ * (the rows were checked when first written; a person's erase stores a bare tombstone), so Redo can put it back until
+ * the tombstone sweep removes it. Put back, the ink is judged
+ * against its page again (the write clears `anchor_lost_at`), so ink whose block is gone stays lost. Answers the work
+ * for after the commit, the page's one notice included.
  */
 export async function flipChangeInk(
   tx: Prisma.TransactionClient,
-  input: { account: string; pageId: string; ids: readonly string[]; erase: boolean },
+  input: { space: string; account: string; pageId: string; ids: readonly string[]; erase: boolean },
 ): Promise<(db: PrismaClient) => Promise<void>> {
-  const page = await tx.drawingPage.findUnique({ where: { id: input.pageId }, select: { userId: true, documentId: true, document: { select: { targetKind: true } } } });
-  if (!page) throw new DrawingError(404, NOT_FOUND);
+  const page = await tx.drawingPage.findUnique({ where: { id: input.pageId }, select: { userId: true, documentId: true, document: { select: { targetKind: true, targetId: true } } } });
+  if (!page || page.userId !== input.space) throw new DrawingError(404, NOT_FOUND);
   const rows = await tx.$queryRaw<StoredRow[]>`SELECT data FROM drawing_elements WHERE page_id = ${input.pageId} AND element_id = ANY(${[...input.ids]}::text[])`;
   const elements = rows.map((row) => touch(row.data as unknown as StoredElement, { isDeleted: input.erase }) as StoredElement);
-  const { result, after } = await writeElementsTx(tx, {
+  const { result, after } = await writeChecked(tx, {
     space: page.userId,
     account: input.account,
     pageId: input.pageId,
@@ -732,10 +768,11 @@ export async function flipChangeInk(
     refused: [],
   });
   if (result.accepted.length !== input.ids.length) throw new DrawingError(409, result.refused[0]?.reason ?? "The ink changed while it was undone.", "conflict");
-  return async (db) => {
-    await after(db);
-    await publishPageChange(db, input.pageId, result.seq);
-  };
+  const kind = page.document.targetKind;
+  if (!input.erase && page.document.targetId && (kind === "page" || kind === "project" || kind === "meeting")) {
+    await judgePageInk(tx, { space: input.space, target: { kind, id: page.document.targetId } });
+  }
+  return after;
 }
 
 const ANCHOR_KIND = Prisma.sql`e.data #>> '{customData,ensemble,anchor,kind}'`;

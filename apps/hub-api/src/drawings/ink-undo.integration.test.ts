@@ -1,23 +1,40 @@
 /**
  * An agent's ink as one undoable change (docs/stylus-drawing-build.md D6, "Writing like the person"), on in-memory
  * PGlite: a page edit that adds a writing space and the ink written into it, in one transaction and one undo group.
- * Undo erases the ink and removes the space, Redo brings both back, and a stroke someone changed since holds the
- * change where it is, as any other undo conflict does.
+ * Undo erases the ink and removes the space, Redo brings both back, and a stroke someone changed since (moved, erased,
+ * or swapped at the same version), a page that is archived or full, or ink swept for good holds the change where it
+ * is, as any other undo conflict does. Each undo or redo tells open drawings once, after its commit; a conflict never.
  */
 import assert from "node:assert/strict";
-import test, { after } from "node:test";
-import { newFreedraw, touch, type FreedrawElement, type StoredElement } from "@ensemble/drawing";
+import test, { after, beforeEach } from "node:test";
+import { newFreedraw, pageLimit, touch, type FreedrawElement } from "@ensemble/drawing";
 import type { PageDocument } from "@ensemble/shared-types";
 import { insertWritingSpaces } from "@ensemble/shared-types/page-blocks";
 import { createHttpHarness } from "../test/http.js";
 
 const h = await createHttpHarness();
-const { documentForTarget, findTarget, readPage, writeElements, writeElementsTx } = await import("./store.js");
-const { recordInkUndo, recordUndoInTransaction, redoLast, undoLast, UndoConflict, withUndoGroup } = await import("../lib/undo.js");
+const { documentForTarget, findTarget, readPage, sweepTombstones, writeElements, writeElementsTx } = await import("./store.js");
+const { lockOrder, recordInkUndo, recordUndoInTransaction, redoLast, undoLast, UndoConflict, withUndoGroup } = await import("../lib/undo.js");
+const { sseHub } = await import("../lib/sse.js");
 after(() => h.close());
+
+/** Every `drawing.changed` notice sent. */
+const notices: string[] = [];
+const publish = sseHub.publish.bind(sseHub);
+sseHub.publish = ((space: string, frame: { event: string }) => {
+  if (frame.event === "drawing.changed") notices.push(space);
+  return publish(space, frame as never);
+}) as typeof sseHub.publish;
+after(() => {
+  sseHub.publish = publish;
+});
+beforeEach(() => {
+  notices.length = 0;
+});
 
 const MODULES = "diagrams,drawings,skills";
 const CHANGE = "chg_write.1";
+const LABEL = "Wrote in your hand";
 const p = (text: string, blockId: string) => ({ type: "paragraph", attrs: { blockId }, content: [{ type: "text", text }] });
 
 async function setup() {
@@ -28,34 +45,36 @@ async function setup() {
   const made = await documentForTarget(h.prisma, { space: user.id, account: user.id, target });
   return { space: user.id, taskPage: page.id, target, pageId: made.pages[0]!.id, documentId: made.document.id };
 }
+type Ctx = Awaited<ReturnType<typeof setup>>;
 
-const stroke = (id: string, x: number) =>
-  newFreedraw({ id, x, y: 10, points: [[0, 0], [8, 12], [16, 0]], pressures: [0.4, 0.6, 0.4], customData: { ensemble: { anchor: { kind: "block", id: "s1" }, w: 640, by: "agent", change: CHANGE } } }) as FreedrawElement;
+const stroke = (id: string, x: number, block = "s1") =>
+  newFreedraw({ id, x, y: 10, points: [[0, 0], [8, 12], [16, 0]], pressures: [0.4, 0.6, 0.4], customData: { ensemble: { anchor: { kind: "block", id: block }, w: 640, by: "agent", change: CHANGE } } }) as FreedrawElement;
 
-/** The agent's write as Apply makes it: the space and the ink in one transaction, one undo entry. */
-async function write(ctx: Awaited<ReturnType<typeof setup>>) {
-  const ink = [stroke("a1", 10), stroke("a2", 40), stroke("a3", 70)];
+/** The agent's write as Apply makes it: the space (unless `ink` only) and the ink in one transaction, one undo entry. */
+async function write(ctx: Ctx, ink = [stroke("a1", 10), stroke("a2", 40), stroke("a3", 70)], options: { space?: boolean } = {}) {
   const done = await h.prisma.$transaction(async (tx) =>
     withUndoGroup(tx, { userId: ctx.space, subject: `taskPage:${ctx.taskPage}` }, async () => {
-      const before = (await tx.taskPage.findUniqueOrThrow({ where: { id: ctx.taskPage } })).content as unknown as PageDocument;
-      const content = insertWritingSpaces(before, [{ after: "b1", id: "s1", space: 0.2 }])!;
-      await tx.taskPage.update({ where: { id: ctx.taskPage }, data: { content: content as object } });
-      await recordUndoInTransaction(tx, {
-        userId: ctx.space,
-        label: "Wrote in your hand",
-        kind: "update",
-        subject: `taskPage:${ctx.taskPage}`,
-        forward: { op: "update", model: "taskPage", id: ctx.taskPage, before: { content: before }, after: { content } },
-        inverse: { op: "update", model: "taskPage", id: ctx.taskPage, before: { content }, after: { content: before } },
-      });
-      const written = await writeElementsTx(tx, { space: ctx.space, account: ctx.space, pageId: ctx.pageId, documentId: ctx.documentId, targetKind: ctx.target.kind, elements: ink, refused: [] });
-      assert.deepEqual(written.result.accepted.sort(), ["a1", "a2", "a3"]);
-      await recordInkUndo(tx, { userId: ctx.space, label: "Wrote in your hand", subject: `taskPage:${ctx.taskPage}`, pageId: ctx.pageId, change: CHANGE, versions: ink.map((element) => [element.id, element.version] as const) });
+      if (options.space !== false) {
+        const before = (await tx.taskPage.findUniqueOrThrow({ where: { id: ctx.taskPage } })).content as unknown as PageDocument;
+        const content = insertWritingSpaces(before, [{ after: "b1", id: "s1", space: 0.2 }])!;
+        await tx.taskPage.update({ where: { id: ctx.taskPage }, data: { content: content as object } });
+        await recordUndoInTransaction(tx, {
+          userId: ctx.space,
+          label: LABEL,
+          kind: "update",
+          subject: `taskPage:${ctx.taskPage}`,
+          forward: { op: "update", model: "taskPage", id: ctx.taskPage, before: { content: before }, after: { content } },
+          inverse: { op: "update", model: "taskPage", id: ctx.taskPage, before: { content }, after: { content: before } },
+        });
+      }
+      const written = await writeElementsTx(tx, { space: ctx.space, account: ctx.space, pageId: ctx.pageId, documentId: ctx.documentId, targetKind: ctx.target.kind, elements: ink });
+      await recordInkUndo(tx, { userId: ctx.space, label: LABEL, subject: `taskPage:${ctx.taskPage}`, pageId: ctx.pageId, change: CHANGE, written: written.result });
       return written.after;
     }),
   );
   await done.result(h.prisma);
   assert.ok(done.undoEntryId, "one undo entry for the space and the ink");
+  notices.length = 0;
   return done.undoEntryId!;
 }
 
@@ -64,41 +83,153 @@ const spaces = async (taskPage: string) => {
   return ((row.content as unknown as PageDocument).content ?? []).map((node) => node.attrs?.blockId);
 };
 const live = async (pageId: string) => (await readPage(h.prisma, pageId)).elements.filter((element) => !element.isDeleted).map((element) => element.id).sort();
+const seqOf = async (pageId: string) => (await h.prisma.drawingPage.findUniqueOrThrow({ where: { id: pageId } })).seq;
+const stored = async (pageId: string, id: string) => (await readPage(h.prisma, pageId)).elements.find((element) => element.id === id) as FreedrawElement;
+const nudge = (ctx: Ctx, element: FreedrawElement) => writeElements(h.prisma, { space: ctx.space, account: ctx.space, pageId: ctx.pageId, documentId: ctx.documentId, targetKind: ctx.target.kind, elements: [element], refused: [] });
+
+/** Undo (or Redo) is refused and nothing changes: the page body, the ink, the page's seq, and no notice. */
+async function refused(ctx: Ctx, run: () => Promise<unknown>) {
+  const [content, ink, seq] = [await spaces(ctx.taskPage), await live(ctx.pageId), await seqOf(ctx.pageId)];
+  await assert.rejects(run, UndoConflict);
+  assert.deepEqual(await spaces(ctx.taskPage), content);
+  assert.deepEqual(await live(ctx.pageId), ink);
+  assert.equal(await seqOf(ctx.pageId), seq);
+  assert.deepEqual(notices, [], "no notice for a change that did not happen");
+}
 
 test("Undo erases an agent's ink and removes its writing space in one step; Redo brings both back", async () => {
   const ctx = await setup();
-  await write(ctx);
+  const entry = await write(ctx);
   assert.deepEqual(await spaces(ctx.taskPage), ["b1", "s1", "b2"]);
   assert.deepEqual(await live(ctx.pageId), ["a1", "a2", "a3"]);
-  assert.equal(await h.prisma.undoEntry.count({ where: { userId: ctx.space } }), 1);
+  assert.equal((await h.prisma.undoEntry.findUniqueOrThrow({ where: { id: entry } })).label, LABEL, "one label, not one per write");
 
   await undoLast(h.prisma, ctx.space);
   assert.deepEqual(await spaces(ctx.taskPage), ["b1", "b2"]);
   assert.deepEqual(await live(ctx.pageId), []);
-  const erased = await h.prisma.drawingElement.findMany({ where: { pageId: ctx.pageId }, orderBy: { elementId: "asc" } });
+  const erased = await h.prisma.drawingElement.findMany({ where: { pageId: ctx.pageId } });
   assert.ok(erased.every((row) => row.isDeleted && row.version === 2), "erased as a write: each version rose");
-  assert.ok(erased.every((row) => (row.data as unknown as StoredElement & { points?: unknown }).points), "kept whole, so Redo can bring it back");
+  assert.ok(erased.every((row) => (row.data as { points?: unknown }).points), "kept whole, so Redo can bring it back");
+  assert.deepEqual(notices, [ctx.space], "open drawings are told once");
 
+  notices.length = 0;
   await redoLast(h.prisma, ctx.space);
   assert.deepEqual(await spaces(ctx.taskPage), ["b1", "s1", "b2"]);
   assert.deepEqual(await live(ctx.pageId), ["a1", "a2", "a3"]);
   const back = await h.prisma.drawingElement.findMany({ where: { pageId: ctx.pageId } });
   assert.ok(back.every((row) => !row.isDeleted && row.version === 3 && row.anchorLostAt === null));
+  assert.deepEqual(notices, [ctx.space]);
 
-  // And once more, from the entry Redo left.
+  notices.length = 0;
   await undoLast(h.prisma, ctx.space);
   assert.deepEqual(await live(ctx.pageId), []);
 });
 
-test("a stroke someone changed since holds the change where it is, as any undo conflict", async () => {
-  const ctx = await setup();
-  await write(ctx);
-  // A person nudges one of the agent's strokes.
-  const stored = (await readPage(h.prisma, ctx.pageId)).elements.find((element) => element.id === "a2") as FreedrawElement;
-  const moved = await writeElements(h.prisma, { space: ctx.space, account: ctx.space, pageId: ctx.pageId, documentId: ctx.documentId, targetKind: ctx.target.kind, elements: [touch(stored, { x: stored.x + 20 })], refused: [] });
-  assert.deepEqual(moved.accepted, ["a2"]);
+test("a stroke someone moved, erased, or swapped at the same version holds the change where it is", async () => {
+  const moved = await setup();
+  await write(moved);
+  const a2 = await stored(moved.pageId, "a2");
+  assert.deepEqual((await nudge(moved, touch(a2, { x: a2.x + 20 }))).accepted, ["a2"]);
+  await refused(moved, () => undoLast(h.prisma, moved.space));
 
-  await assert.rejects(() => undoLast(h.prisma, ctx.space), UndoConflict);
-  assert.deepEqual(await spaces(ctx.taskPage), ["b1", "s1", "b2"], "the space stays");
-  assert.deepEqual(await live(ctx.pageId), ["a1", "a2", "a3"], "and so does the ink");
+  // The same version with a lower nonce wins the merge and changes the stroke: the fingerprint holds the nonce.
+  const swapped = await setup();
+  await write(swapped);
+  const a1 = await stored(swapped.pageId, "a1");
+  assert.deepEqual((await nudge(swapped, { ...a1, x: a1.x + 5, versionNonce: a1.versionNonce - 1 })).accepted, ["a1"]);
+  await refused(swapped, () => undoLast(h.prisma, swapped.space));
+
+  const one = await setup();
+  await write(one);
+  await nudge(one, touch(await stored(one.pageId, "a3"), { isDeleted: true }));
+  await refused(one, () => undoLast(h.prisma, one.space));
+
+  const all = await setup();
+  await write(all);
+  for (const id of ["a1", "a2", "a3"]) await nudge(all, touch(await stored(all.pageId, id), { isDeleted: true }));
+  await refused(all, () => undoLast(h.prisma, all.space));
+});
+
+test("an archived page, a full page or ink swept for good is a conflict, with nothing changed", async () => {
+  const archived = await setup();
+  await write(archived);
+  await h.prisma.drawingPage.update({ where: { id: archived.pageId }, data: { archivedAt: new Date() } });
+  await refused(archived, () => undoLast(h.prisma, archived.space));
+
+  const full = await setup();
+  await write(full);
+  await undoLast(h.prisma, full.space);
+  notices.length = 0;
+  await h.prisma.drawingPage.update({ where: { id: full.pageId }, data: { elementCount: pageLimit("page") } });
+  await refused(full, () => redoLast(h.prisma, full.space));
+
+  const swept = await setup();
+  await write(swept);
+  await undoLast(h.prisma, swept.space);
+  notices.length = 0;
+  await sweepTombstones(h.prisma, swept.space, new Date(Date.now() + 60_000));
+  await refused(swept, () => redoLast(h.prisma, swept.space));
+});
+
+test("ink put back on a block that is gone stays lost", async () => {
+  const ctx = await setup();
+  // Ink on a block the page does not have, recorded alone.
+  await write(ctx, [stroke("g1", 10, "gone"), stroke("g2", 40, "gone")], { space: false });
+  await undoLast(h.prisma, ctx.space);
+  await redoLast(h.prisma, ctx.space);
+  const rows = await h.prisma.drawingElement.findMany({ where: { pageId: ctx.pageId } });
+  assert.ok(rows.every((row) => !row.isDeleted && row.anchorLostAt !== null), "judged again after the write cleared it");
+});
+
+test("an agent change is all or nothing, and records what was written", async () => {
+  // The caller's transaction fails after the write: no rows, the page's seq as it was, and no notice (the write's
+  // own work waits in `after`, which only a committed caller runs).
+  const ctx = await setup();
+  const seq = await seqOf(ctx.pageId);
+  await assert.rejects(
+    h.prisma.$transaction(async (tx) => {
+      const written = await writeElementsTx(tx, { space: ctx.space, account: ctx.space, pageId: ctx.pageId, documentId: ctx.documentId, targetKind: ctx.target.kind, elements: [stroke("x1", 10)] });
+      assert.deepEqual(written.result.accepted, ["x1"]);
+      throw new Error("the page edit failed");
+    }),
+    /the page edit failed/,
+  );
+  assert.equal(await h.prisma.drawingElement.count({ where: { pageId: ctx.pageId } }), 0);
+  assert.equal(await seqOf(ctx.pageId), seq);
+  assert.deepEqual(notices, []);
+
+  // Two copies of one id are written once; a refused element throws, so the change rolls back.
+  const dup = await setup();
+  await write(dup, [stroke("d1", 10), { ...stroke("d1", 12), version: 2 }, stroke("d2", 40)], { space: false });
+  assert.deepEqual(await live(dup.pageId), ["d1", "d2"]);
+  assert.equal((await stored(dup.pageId, "d1")).x, 12, "the copy that wins the merge");
+  const bad = await setup();
+  await assert.rejects(
+    h.prisma.$transaction(async (tx) =>
+      withUndoGroup(tx, { userId: bad.space, subject: "x" }, async () => {
+        const written = await writeElementsTx(tx, { space: bad.space, account: bad.space, pageId: bad.pageId, documentId: bad.documentId, targetKind: bad.target.kind, elements: [stroke("b1", 10)], refused: [{ id: "b2", code: "budget", reason: "This page is full." }] });
+        await recordInkUndo(tx, { userId: bad.space, label: LABEL, subject: "x", pageId: bad.pageId, change: CHANGE, written: written.result });
+      }),
+    ),
+    /This page is full/,
+  );
+  assert.equal(await h.prisma.drawingElement.count({ where: { pageId: bad.pageId } }), 0);
+  assert.equal(await h.prisma.undoEntry.count({ where: { userId: bad.space } }), 0);
+  // Nothing written: nothing to undo.
+  const none = await setup();
+  const empty = await h.prisma.$transaction(async (tx) => {
+    const written = await writeElementsTx(tx, { space: none.space, account: none.space, pageId: none.pageId, documentId: none.documentId, targetKind: none.target.kind, elements: [] });
+    return recordInkUndo(tx, { userId: none.space, label: LABEL, subject: "x", pageId: none.pageId, change: CHANGE, written: written.result });
+  });
+  assert.equal(empty, "");
+  assert.equal(await h.prisma.undoEntry.count({ where: { userId: none.space } }), 0);
+});
+
+test("an entry's rows are locked in one order: a page's record before its drawing page, either way", () => {
+  const page = { model: "taskPage" as const, id: "page-1", kind: "update" as const, fields: {}, version: null };
+  const inkB = { model: "drawingInk" as const, id: "dp-b|chg", kind: "create" as const, fields: { elements: { before: null, after: ["x"] } }, version: null };
+  const inkA = { ...inkB, id: "dp-a|chg" };
+  const forward = [page, inkB, inkA];
+  assert.deepEqual(lockOrder(forward).map((patch) => patch.id), ["page-1", "dp-a|chg", "dp-b|chg"]);
+  assert.deepEqual(lockOrder([...forward].reverse()).map((patch) => patch.id), ["page-1", "dp-a|chg", "dp-b|chg"], "undo's reversed order locks the same way");
 });

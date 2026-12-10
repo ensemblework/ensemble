@@ -324,12 +324,22 @@ describe("insertWritingSpaces", () => {
     assert.equal(doc.content!.length, 3, "the page given is unchanged");
   });
 
+  it("never changes the page it is given, and adds nothing for no spaces", () => {
+    const before = structuredClone(doc);
+    insertWritingSpaces(doc, [{ after: "b1", id: "s1", space: 2 }, { after: "inner", id: "s2", space: 1 }]);
+    assert.deepEqual(doc, before);
+    assert.deepEqual(insertWritingSpaces(doc, []), before);
+  });
+
   it("adds nothing when a block is missing, an id is taken or bad, or a height is not a space's", () => {
     assert.equal(insertWritingSpaces(doc, [{ after: "nope", id: "s1", space: 1 }]), null);
     assert.equal(insertWritingSpaces(doc, [{ after: "b1", id: "b2", space: 1 }]), null);
     assert.equal(insertWritingSpaces(doc, [{ after: "b1", id: "s1", space: 1 }, { after: "b2", id: "s1", space: 1 }]), null);
     assert.equal(insertWritingSpaces(doc, [{ after: "b1", id: "not ok", space: 1 }]), null);
     assert.equal(insertWritingSpaces(doc, [{ after: "b1", id: "s1", space: 0 }]), null);
+    // An id only a block inside a list has is taken; a chain may not name a space added after it.
+    assert.equal(insertWritingSpaces(doc, [{ after: "b1", id: "inner", space: 1 }]), null);
+    assert.equal(insertWritingSpaces(doc, [{ after: "s2", id: "s1", space: 1 }, { after: "b1", id: "s2", space: 1 }]), null);
     // A height past the page schema's bounds is kept within them, as every stored space is.
     assert.deepEqual(ids(insertWritingSpaces(doc, [{ after: "b2", id: "s1", space: 30 }])), ["b1", "l1", "b2", "s1:10"]);
   });

@@ -18,7 +18,7 @@ import { lockUserTransaction } from "./user-lock.js";
 import { actorFor, currentScope, isVisitor, nodeActingIn, type RequestScope } from "../sharing/context.js";
 import { syncFileText } from "../files/visibility.js";
 import { tidyUndoLabel } from "./undo-label.js";
-import { flipChangeInk, judgePageInk } from "../drawings/store.js";
+import { flipChangeInk, judgePageInk, type WriteResult } from "../drawings/store.js";
 import { actingAccount, assigneeOf, taskAssignmentChanged } from "../services/task-assignee.js";
 import { notifySkillsChanged } from "../skills/notify.js";
 import { returningRole, RoleRoomError } from "../roles/store.js";
@@ -425,22 +425,31 @@ export async function recordUndoBatch(
 }
 
 /**
- * An agent change's ink on one drawing page, written in this transaction (`writeElementsTx`): undo erases those
+ * An agent change's ink on one drawing page, as `writeElementsTx` wrote it in this transaction: undo erases those
  * elements and redo puts them back, unless someone changed one since. Grouped with the change's other writes (the
- * page edit that made its writing spaces) when inside `withUndoGroup`.
+ * page edit that made its writing spaces) when inside `withUndoGroup`. An agent change is all or nothing: a refused
+ * or superseded element throws, so the caller's transaction rolls back; with nothing written there is nothing to
+ * undo. The fingerprint is read from the rows as written.
  */
 export async function recordInkUndo(
   db: Prisma.TransactionClient,
-  input: { userId: string; label: string; actor?: Actor; subject: string; href?: string; pageId: string; change: string; versions: ReadonlyArray<readonly [string, number]> },
+  input: { userId: string; label: string; actor?: Actor; subject: string; href?: string; pageId: string; change: string; written: WriteResult },
 ): Promise<string> {
-  const ids = input.versions.map(([id]) => id);
-  const byId = new Map(input.versions);
+  const { written } = input;
+  if (written.refused.length || written.superseded.length) {
+    throw new Error(written.refused[0]?.reason ?? "Some of the ink changed while it was written. Try again.");
+  }
+  const ids = [...new Set(written.accepted)];
+  if (!ids.length) return "";
+  const rows = await db.drawingElement.findMany({ where: { pageId: input.pageId, elementId: { in: ids } }, select: { elementId: true, version: true, versionNonce: true } });
+  if (rows.length !== ids.length) throw new Error("The ink was not written.");
+  const byId = new Map(rows.map((row) => [row.elementId, row]));
   const patch: UndoPatch = {
     model: "drawingInk",
     id: `${input.pageId}|${input.change}`,
     kind: "create",
     fields: { elements: { before: null, after: ids } },
-    version: inkVersionsOf(ids, (id) => byId.get(id)!),
+    version: inkFingerprint(ids, (id) => byId.get(id)!),
   };
   const group = groups.getStore();
   if (group) {
@@ -458,7 +467,9 @@ export async function withUndoGroup<T>(db: Prisma.TransactionClient, meta: { use
   const group: Group = { patches: [], labels: [] };
   const result = await groups.run(group, fn);
   if (!group.patches.length) return { result, undoEntryId: null };
-  const label = group.labels.length === 1 ? group.labels[0]! : group.labels.join("; ");
+  // One label per thing done: a page edit and its ink recorded under one label read once.
+  const labels = [...new Set(group.labels)];
+  const label = labels.length === 1 ? labels[0]! : labels.join("; ");
   const undoEntryId = await writeEntry(db, {
     userId: meta.userId,
     label,
@@ -487,20 +498,33 @@ function inkOf(patch: UndoPatch): { pageId: string; ids: string[] } {
   return { pageId: patch.id.split("|")[0]!, ids: Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [] };
 }
 
-const inkVersionsOf = (ids: readonly string[], version: (id: string) => number) => JSON.stringify(ids.map((id) => [id, version(id)]));
+/** An ink patch's fingerprint: each element's version and nonce, so any change to a stroke (even a same-version one that wins on its nonce) shows. */
+const inkFingerprint = (ids: readonly string[], of: (id: string) => { version: number; versionNonce: number }) => JSON.stringify(ids.map((id) => [id, of(id).version, of(id).versionNonce]));
 
 /**
- * The state of an agent change's ink, as a row: each element's version (a person who moved, recoloured or erased one
- * changed it), and whether all of them are erased. Null when one is gone for good (swept).
+ * The state of an agent change's ink, as a row: each element's version and nonce (a person who moved, recoloured or
+ * erased one changed them), and whether all of them are erased. Null when one is gone for good (swept).
+ *
+ * Lock order: the drawing page is locked here, and `runEntry` checks every other patch first (so a page's
+ * `task_pages` row is locked before its drawing page), then ink patches by page id, in either direction. Page
+ * writes (pages/store.ts, then `judgePageInk`) take them in that order too.
  */
 async function inkRow(db: Db, patch: UndoPatch): Promise<Record<string, unknown> | null> {
   const { pageId, ids } = inkOf(patch);
-  // Under the page's lock, as every element write is (drawings/store.ts).
   await db.$queryRaw`SELECT id FROM drawing_pages WHERE id = ${pageId} FOR UPDATE`;
-  const rows = await db.drawingElement.findMany({ where: { pageId, elementId: { in: ids } }, select: { elementId: true, version: true, isDeleted: true } });
+  const rows = await db.drawingElement.findMany({ where: { pageId, elementId: { in: ids } }, select: { elementId: true, version: true, versionNonce: true, isDeleted: true } });
   if (!ids.length || rows.length !== ids.length) return null;
   const byId = new Map(rows.map((row) => [row.elementId, row]));
-  return { inkVersions: inkVersionsOf(ids, (id) => byId.get(id)!.version), deletedAt: rows.every((row) => row.isDeleted) ? "erased" : null };
+  return { inkVersions: inkFingerprint(ids, (id) => byId.get(id)!), deletedAt: rows.every((row) => row.isDeleted) ? "erased" : null };
+}
+
+/**
+ * The order an entry's patches are checked (and their rows locked) in: every other patch first, in the entry's
+ * order, then ink patches by page id, whatever the direction (see `inkRow`).
+ */
+export function lockOrder(patches: readonly UndoPatch[]): UndoPatch[] {
+  const ink = patches.filter((patch) => patch.model === "drawingInk").sort((a, b) => (inkOf(a).pageId < inkOf(b).pageId ? -1 : inkOf(a).pageId > inkOf(b).pageId ? 1 : 0));
+  return [...patches.filter((patch) => patch.model !== "drawingInk"), ...ink];
 }
 
 async function loadRow(db: Db, patch: UndoPatch): Promise<Record<string, unknown> | null> {
@@ -549,7 +573,7 @@ async function applyPatch(db: Db, userId: string, patch: UndoPatch, direction: "
   const now = new Date();
   if (patch.model === "drawingInk") {
     const { ids, pageId } = inkOf(patch);
-    later.push(await flipChangeInk(db as Prisma.TransactionClient, { account: await actingAccount(db, userId), pageId, ids, erase: direction === "undo" }));
+    later.push(await flipChangeInk(db as Prisma.TransactionClient, { space: userId, account: await actingAccount(db, userId), pageId, ids, erase: direction === "undo" }));
     return;
   }
   const rowDelegate = delegate(db, patch.model);
@@ -669,7 +693,7 @@ async function runEntry(db: PrismaClient, userId: string, entryId: string | unde
   const later: Array<(db: PrismaClient) => Promise<void>> = [];
   try {
     await db.$transaction(async (tx) => {
-      for (const patch of ordered) {
+      for (const patch of lockOrder(ordered)) {
         const row = await loadRow(tx, patch);
         const why = mismatch(patch, row, direction);
         if (why) throw new UndoConflict(entry.label);
@@ -689,7 +713,8 @@ async function runEntry(db: PrismaClient, userId: string, entryId: string | unde
           ops: encodeSnapshot(stamped) as Prisma.InputJsonValue,
         },
       });
-    });
+      // Ink is written under its pages' locks, as a page of strokes: the element write's own time, not the default 5 s.
+    }, patches.some((patch) => patch.model === "drawingInk") ? { timeout: 30_000 } : undefined);
   } catch (error) {
     // No room for a role yet: the entry stays, to run once there is.
     if (error instanceof RoleRoomError) throw error;
