@@ -449,3 +449,45 @@ test("over the hourly limit, nothing is drawn: the reading says when to try agai
   assert.match(over.value.text, /hourly limit for reading handwriting is reached/);
   assert.ok(over.ms < 1_000);
 });
+
+test("a swept stroke keeps its writer: restored by someone who allows reading, an older row's handwriting is still not read", async () => {
+  const mira = await person();
+  const lee = await person();
+  assert.equal((await mira.inject({ method: "PATCH", url: "/api/auth/me", payload: { handwritingAi: true } })).statusCode, 200);
+  const pageId = await notes(mira, "Swept");
+  // Lee wrote it, on an older row that has only `updated_by`, and Lee has not allowed reading.
+  await ink(mira.id, lee.id, "page", pageId, [hand("sw1", 0, 0)]);
+  await h.prisma.drawingElement.updateMany({ where: { elementId: "sw1" }, data: { createdBy: null, anchorLostAt: new Date(Date.now() - 40 * 86_400_000) } });
+  assert.equal(await sweepLostInk(h.prisma, mira.id, new Date(Date.now() - 30 * 86_400_000)), 1);
+  const swept = await h.prisma.drawingElement.findFirst({ where: { elementId: "sw1" }, select: { createdBy: true, updatedBy: true, version: true, isDeleted: true } });
+  assert.deepEqual([swept?.createdBy, swept?.updatedBy, swept?.isDeleted], [lee.id, null, true], "the sweep keeps the writer");
+  // Mira brings it back (undo of the sweep): it is still Lee's handwriting.
+  await ink(mira.id, mira.id, "page", pageId, [{ ...hand("sw1", 0, 0), version: swept!.version + 1 } as FreedrawElement]);
+  const restored = await h.prisma.drawingElement.findFirst({ where: { elementId: "sw1" }, select: { createdBy: true, updatedBy: true, isDeleted: true } });
+  assert.deepEqual([restored?.createdBy, restored?.updatedBy, restored?.isDeleted], [lee.id, mira.id, false]);
+  const before = seen.length;
+  const view = await get(mira.id, { kind: "page", id: pageId });
+  assert.equal(seen.length, before, "no picture of Lee's handwriting is sent");
+  assert.equal(view.handwriting.read, 0);
+  assert.ok(view.handwriting.notAllowed >= 1);
+});
+
+test("a reading no model answers gives its hourly allowance back", async () => {
+  const mira = await person();
+  assert.equal((await mira.inject({ method: "PATCH", url: "/api/auth/me", payload: { handwritingAi: true } })).statusCode, 200);
+  const board = (await createWhiteboard(h.prisma, { space: mira.id, account: mira.id, title: "Failing" })).document;
+  const strokes: FreedrawElement[] = [];
+  for (let g = 0; g < 24; g += 1) strokes.push(zigzag(`f${g}`, (g % 6) * 400, Math.floor(g / 6) * 400, 12));
+  await ink(mira.id, mira.id, "whiteboard", board.id, strokes);
+  // Eleven readings of 24 groups that no model answers: 264 groups, past the 240 an hour, if they were charged.
+  for (let i = 0; i < 11; i += 1) {
+    during = async () => {
+      throw new Error("the model is away");
+    };
+    const failed = await get(mira.id, { kind: "whiteboard", id: board.id });
+    assert.equal(failed.handwriting.read, 0);
+  }
+  during = null;
+  const read = await get(mira.id, { kind: "whiteboard", id: board.id });
+  assert.equal(read.handwriting.read, 24, "the next reading still reads: nothing was charged for the failed ones");
+});

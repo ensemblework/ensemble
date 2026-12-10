@@ -70,6 +70,11 @@ class HourlyLimit {
   spend(key: string): void {
     this.slot(key).count += 1;
   }
+  /** Gives back what a reading spent when no model read it. */
+  refund(key: string): void {
+    const slot = this.slots.get(key);
+    if (slot && slot.count > 0) slot.count -= 1;
+  }
 }
 const limits = new HourlyLimit();
 
@@ -162,14 +167,19 @@ async function onRuntime(db: PrismaClient, space: string, candidate: LearningCan
   }
 }
 
-/** Whether any model in skill learning's order could read pictures now: checked before anything is drawn. */
+/**
+ * Whether any model in skill learning's order could read pictures now: one that reads pictures and can run
+ * (a plan's model needs a computer that is on). Checked before anything is drawn or counted.
+ */
 export async function readerReady(db: PrismaClient, space: string): Promise<boolean> {
   if (readerForTests) return true;
   if (await isPaused(redis, keysFor(space))) return false;
   const settings = await loadSettings(db, space);
   for (const candidate of await learningCandidates(settings, settings.automations.skillLearning.tier, true)) {
     const row = candidate.settings.models[candidate.tier];
-    if (row.model && (isSubscriptionProvider(row.provider) || modelReadsImages(row.provider, row.model))) return true;
+    if (!row.model || !(isSubscriptionProvider(row.provider) || modelReadsImages(row.provider, row.model))) continue;
+    if (await candidateUnavailable(db, keysFor(space), candidate)) continue;
+    return true;
   }
   return false;
 }
@@ -257,6 +267,9 @@ export async function readHandwriting(
   if (forbidden.length) await db.drawingTranscription.deleteMany({ where: { pageId: input.pageId, groupKey: { in: forbidden } } });
 
   const now: Array<{ group: StrokeGroup; png: Uint8Array }> = [];
+  // The account asks and the space's models and keys pay: both have an hourly limit.
+  const accountKey = `ink-read:account:${input.account}`;
+  const spaceKey = `ink-read:space:${input.space}`;
   for (const group of wanted) {
     if (!input.readNew) {
       readings.set(group.key, { status: "later", why: "read it with hub_get_drawing" });
@@ -277,9 +290,6 @@ export async function readHandwriting(
       readings.set(group.key, { status: "later", why: "no model that reads pictures is set, or the agent is paused" });
       continue;
     }
-    // The account asks and the space's models and keys pay: both have an hourly limit.
-    const accountKey = `ink-read:account:${input.account}`;
-    const spaceKey = `ink-read:space:${input.space}`;
     const wait = limits.wait(accountKey, READS_PER_HOUR) ?? limits.wait(spaceKey, READS_PER_HOUR);
     if (wait !== null) {
       readings.set(group.key, { status: "later", why: `the hourly limit for reading handwriting is reached; try again in ${Math.ceil(wait / 60_000)} min` });
@@ -311,7 +321,12 @@ export async function readHandwriting(
       result = { problem: error instanceof Error ? error.message.slice(0, 200) : "the reading failed" };
     }
     if ("problem" in result) {
-      for (const { group } of batch) readings.set(group.key, { status: "later", why: `no model could read it (${result.problem})` });
+      // Nothing was read: what these groups spent of the hourly limits is given back.
+      for (const { group } of batch) {
+        readings.set(group.key, { status: "later", why: `no model could read it (${result.problem})` });
+        limits.refund(accountKey);
+        limits.refund(spaceKey);
+      }
       continue;
     }
     const rows = batch.map(({ group }, index) => ({

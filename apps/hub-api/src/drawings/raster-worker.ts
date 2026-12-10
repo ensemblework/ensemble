@@ -21,7 +21,8 @@ export type RenderJob = {
   zoomMin: number;
   drawScale: number;
 };
-export type RenderReply = { id: number; png?: Uint8Array; width?: number; height?: number; skipped?: string; empty?: true; error?: string };
+/** A picture's answer; `ready` (id 0) says the worker has loaded resvg and its clock may start. */
+export type RenderReply = { id: number; png?: Uint8Array; width?: number; height?: number; skipped?: string; empty?: true; error?: string; ready?: boolean };
 
 const SAFE_COLOR = /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i;
 const round = (n: number) => String(Math.round(n * 100) / 100);
@@ -96,6 +97,14 @@ async function render(job: RenderJob): Promise<RenderReply> {
   } finally {
     renderer.free();
   }
+}
+
+// Loading resvg's WebAssembly is the worker's start-up, not a picture's time: the parent starts a picture's clock on this.
+if (parentPort) {
+  void resvg().then(
+    () => parentPort!.postMessage({ id: 0, ready: true } satisfies RenderReply),
+    (error: unknown) => parentPort!.postMessage({ id: 0, ready: false, error: error instanceof Error ? error.message.slice(0, 200) : "resvg did not load" } satisfies RenderReply),
+  );
 }
 
 parentPort?.on("message", (job: RenderJob) => {

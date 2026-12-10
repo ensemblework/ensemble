@@ -739,10 +739,12 @@ export async function sweepLostInk(db: PrismaClient, userId: string, before: Dat
         const stone = toTombstone({ id: row.element_id, type: row.type as StoredElement["type"], version: row.version + 1, versionNonce: row.version_nonce, index: row.z_index });
         return { element_id: row.element_id, version: stone.version, data: stone, size: sizeOf(stone) };
       });
+      // The writer stays known (a legacy row has only `updated_by`): a stroke restored after the sweep is still
+      // its writer's, never the restorer's, for reading it (drawings/consent.ts).
       await tx.$executeRaw`
         UPDATE drawing_elements e
         SET is_deleted = true, version = x.version, data = x.data, size = x.size, seq = ${next},
-            anchor_lost_at = NULL, updated_by = NULL, updated_at = (NOW() AT TIME ZONE 'UTC')
+            anchor_lost_at = NULL, created_by = COALESCE(e.created_by, e.updated_by), updated_by = NULL, updated_at = (NOW() AT TIME ZONE 'UTC')
         FROM jsonb_to_recordset(${JSON.stringify(stones)}::jsonb) AS x(element_id text, version int, data jsonb, size int)
         WHERE e.page_id = ${pageId} AND e.element_id = x.element_id`;
       const bytes = stones.reduce((sum, row) => sum + row.size, 0) - lost.reduce((sum, row) => sum + row.size, 0);

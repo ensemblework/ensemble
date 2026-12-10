@@ -20,8 +20,14 @@ export const PICTURE_STROKES_MAX = 1_000;
 export const PICTURE_POINTS_MAX = 50_000;
 /** SVG characters one picture may grow to: the worker stops building it past this. */
 export const PICTURE_SVG_MAX = 4 * 1024 * 1024;
-/** How long one picture may take before the worker is ended. */
+/** How long one picture may take, from when the worker is ready, before the worker is ended. */
 export const RENDER_TIMEOUT_MS = 4_000;
+/** How long a new worker may take to load resvg before it is given up. */
+export const WORKER_START_MS = 15_000;
+/** Pictures that may wait for the worker, and for how long; past either the reading says the server is busy. */
+export const QUEUE_MAX = 16;
+export const QUEUE_WAIT_MS = 15_000;
+export const BUSY = "the server is busy drawing other pictures; ask again in a moment";
 /** How many units a stroke is drawn at, before the caps: page units are roughly CSS pixels. */
 const DRAW_SCALE = 2;
 const WORKER_HEAP_MB = 512;
@@ -48,7 +54,7 @@ export function pictureProblem(strokes: readonly FreedrawElement[]): string | nu
 
 const workerUrl = new URL(import.meta.url.endsWith(".ts") ? "./raster-worker.ts" : "./raster-worker.js", import.meta.url);
 
-type Pending = { job: RenderJob; resolve: (rendered: Rendered) => void; on?: Worker };
+type Pending = { job: RenderJob; resolve: (rendered: Rendered) => void; on?: Worker; waiting?: NodeJS.Timeout };
 let worker: Worker | null = null;
 let renders = 0;
 let idle: NodeJS.Timeout | null = null;
@@ -56,6 +62,18 @@ let current: Pending | null = null;
 let timer: NodeJS.Timeout | null = null;
 const queue: Pending[] = [];
 let nextId = 1;
+/** Workers that have loaded resvg. */
+const ready = new WeakSet<Worker>();
+
+/** The current picture's clock: `ms` from now, it is given up and the worker ended (which frees its memory). */
+function startClock(ms: number, why: string): void {
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(() => {
+    endWorker();
+    settle({ skipped: why });
+  }, ms);
+  timer.unref();
+}
 
 function endWorker(): void {
   if (idle) clearTimeout(idle);
@@ -83,6 +101,16 @@ function startWorker(): Worker {
   made.stderr.resume();
   made.unref();
   made.on("message", (reply: RenderReply) => {
+    if (reply.ready !== undefined) {
+      if (!reply.ready) {
+        void made.terminate();
+        return lost("could not be drawn");
+      }
+      ready.add(made);
+      // A picture waiting for this worker's start-up gets its full drawing time from now.
+      if (current?.on === made) startClock(RENDER_TIMEOUT_MS, "took too long to draw");
+      return;
+    }
     if (!current || reply.id !== current.job.id) return;
     if (reply.png) settle({ png: reply.png, width: reply.width!, height: reply.height! });
     else if (reply.skipped) settle({ skipped: reply.skipped });
@@ -113,14 +141,13 @@ function pump(): void {
   worker ??= startWorker();
   renders += 1;
   current = queue.shift()!;
+  if (current.waiting) clearTimeout(current.waiting);
   current.on = worker;
   worker.ref();
-  timer = setTimeout(() => {
-    // Ending the worker frees what it held; the next picture gets a new one.
-    endWorker();
-    settle({ skipped: "took too long to draw" });
-  }, RENDER_TIMEOUT_MS);
-  timer.unref();
+  // Ending the worker frees what it held; the next picture gets a new one. A worker still loading resvg gets its
+  // own start-up time first: the picture's clock starts when it says it is ready.
+  if (ready.has(worker)) startClock(RENDER_TIMEOUT_MS, "took too long to draw");
+  else startClock(WORKER_START_MS, "could not be drawn");
   worker.postMessage(current.job);
 }
 
@@ -152,8 +179,18 @@ export async function inkPicture(elements: readonly StoredElement[], options: Pi
     zoomMin: PICTURE_ZOOM_MIN,
     drawScale: DRAW_SCALE,
   };
+  // A long queue answers at once rather than holding the reading; a picture that waits too long gives up.
+  if (queue.length >= QUEUE_MAX) return { skipped: BUSY };
   return new Promise<Rendered>((resolve) => {
-    queue.push({ job, resolve });
+    const pending: Pending = { job, resolve };
+    pending.waiting = setTimeout(() => {
+      const at = queue.indexOf(pending);
+      if (at < 0) return;
+      queue.splice(at, 1);
+      resolve({ skipped: BUSY });
+    }, QUEUE_WAIT_MS);
+    pending.waiting.unref();
+    queue.push(pending);
     pump();
   });
 }
