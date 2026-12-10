@@ -51,7 +51,7 @@ import { gitWrites } from "../workspace/git-read.js";
 import { globRoot, HARMLESS, judgeFloor, pathsOf, type EngineAnswer, type EngineCall } from "../workspace/engines/judge.js";
 import { atEachPlace, parseShell } from "../workspace/shell-parse.js";
 import { gitReadSafeAt, outsideArgs, realOutside, segmentReadsOnly } from "../workspace/tools.js";
-import type { AgentMcpServer } from "./agent-mcp.js";
+import { isEnsembleTool, type AgentMcpServer } from "./agent-mcp.js";
 import { OWN_ANSWER_DAYS, type OwnAnswer, type OwnAsk, type OwnAskKind, type OwnJudge, type OwnVerdict } from "./bridge.js";
 import { logRefused } from "./own-tools.js";
 
@@ -136,8 +136,8 @@ const SHELLS = new Set(["Bash", "PowerShell"]);
 const FILE_READS = new Set(["Read", "NotebookRead"]);
 const SEARCHES = new Set(["Grep", "Glob", "LS"]);
 
-/** Ensemble's MCP tools as each agent names them: judged where they run, on the web. */
-const ensembleTool = (name: string) => /^(?:mcp__ensemble__|ensemble[-_./:])/.test(name);
+/** Ensemble's MCP tools as each agent names them (agent-mcp.ts isEnsembleTool): judged where they run, on the web. */
+const ensembleTool = (name: string) => isEnsembleTool(name);
 
 /** The agents' own bookkeeping, Claude Code's (judge.ts) and GitHub Copilot CLI's: nothing outside the agent itself. */
 const BOOKKEEPING: ReadonlySet<string> = new Set([
@@ -152,7 +152,8 @@ const BOOKKEEPING: ReadonlySet<string> = new Set([
  * digits, _ and - as -). Never Ensemble's.
  */
 function mcpOf(name: string, servers: AgentMcpServer[]): { server: string; tool: string; readOnly: boolean } | null {
-  const pair = /^mcp__(.+?)__(.+)$/.exec(name);
+  // The server is what comes before the last `__`: a server called `ensemble__x` or `ensemble_run__x` is named as itself.
+  const pair = /^mcp__(.+)__(.+)$/.exec(name);
   if (pair) return pair[1] === "ensemble" ? null : { server: pair[1]!, tool: pair[2]!, readOnly: servers.some((server) => server.name === pair[1] && server.readOnly) };
   let found: { server: AgentMcpServer; prefix: number } | null = null;
   for (const server of servers) {

@@ -73,7 +73,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   if (message.method === "initialize") send({ id: message.id, result: { userAgent: "fake/0.162.0", codexHome: "/x", platformFamily: "unix", platformOs: "macos" } });
   else if (message.method === "account/read") send({ id: message.id, result: { account: { type: "chatgpt" }, requiresOpenaiAuth: true } });
   else if (message.method === "thread/start") { thread = message.params; send({ id: message.id, result: { thread: { id: "t1" }, model: "gpt-test" } }); }
-  else if (message.method === "turn/start") { seen.push("effort:" + (message.params.effort || "none"), "rule:" + (/Ensemble's MCP server is called ensemble_run in this run/.test(message.params.input[0].text) ? "named" : "missing")); send({ id: message.id, result: { turn: { id: "u1" } } }); work(thread.cwd).catch((error) => { console.error(error); process.exit(1); }); }
+  else if (message.method === "turn/start") { seen.push("effort:" + (message.params.effort || "none"), "rule:" + (/Ensemble's MCP server is called ensemble_run here/.test(message.params.input[0].text) ? "named" : "missing")); send({ id: message.id, result: { turn: { id: "u1" } } }); work(thread.cwd).catch((error) => { console.error(error); process.exit(1); }); }
   else if (message.id !== undefined) send({ id: message.id, result: {} });
 });
 `;

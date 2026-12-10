@@ -515,3 +515,35 @@ test("a node's own-tools turn on Cursor whose owner has a server called ensemble
   assert.deepEqual(await permission("ensemble: hub_list_tasks"), { outcome: { outcome: "selected", optionId: "allow-once" } });
   assert.equal(asked.length, 1);
 });
+
+test("a server of the owner's whose name only starts like Ensemble's server is judged like any other, never passed as Ensemble's", async () => {
+  const { answerAcpOwnTools } = await import("./own-tools.js");
+  const options = [{ optionId: "allow-once", kind: "allow_once" }, { optionId: "reject-once", kind: "reject_once" }];
+  // Cursor, Ensemble's server called ensemble_run in the turn.
+  {
+    const { judge, asked } = judgeWith({ app: "cursor-agent" });
+    const permission = (title: string) => answerAcpOwnTools(judge, "session/request_permission", { toolCall: { title, kind: "other" }, options }, "ensemble_run");
+    for (const title of ["ensemble_run__x: hub_list_tasks", "ensemble_run/x: hub_list_tasks", "ensemble_run: x: hub_list_tasks"]) {
+      assert.deepEqual(await permission(title), { outcome: { outcome: "selected", optionId: "reject-once" } }, title);
+    }
+    assert.equal(asked.length, 3, "each one asked about, none passed as Ensemble's");
+    assert.deepEqual(await permission("ensemble_run: hub_list_tasks"), { outcome: { outcome: "selected", optionId: "allow-once" } });
+    assert.equal(asked.length, 3);
+  }
+  // Ensemble's server with its usual name: ensemble__x on an ACP agent, ensemble_x on Copilot (its <server>-<tool> names).
+  {
+    const { judge, asked } = judgeWith({ app: "cursor-agent" });
+    const permission = (title: string) => answerAcpOwnTools(judge, "session/request_permission", { toolCall: { title, kind: "other" }, options });
+    assert.deepEqual(await permission("ensemble__x: hub_list_tasks"), { outcome: { outcome: "selected", optionId: "reject-once" } });
+    assert.equal(asked.length, 1);
+    assert.match(JSON.stringify(asked[0]), /ensemble__x/, "named as the server it is");
+  }
+  {
+    const { judge, asked } = judgeWith({ app: "copilot-cli" });
+    assert.equal((await judge([{ tool: "ensemble_x-hub_list_tasks", input: {} }])).decision, "deny");
+    assert.equal((await judge([{ tool: "ensemble-x-hub", input: {} }])).decision, "deny");
+    assert.equal(asked.length, 2);
+    assert.equal((await judge([{ tool: "ensemble-hub_list_tasks", input: {} }])).decision, "allow", "Ensemble's own tool as Copilot names it");
+    assert.equal(asked.length, 2);
+  }
+});

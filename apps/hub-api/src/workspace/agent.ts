@@ -51,7 +51,7 @@ import { capabilities, prepareNetwork } from "./sandbox/spawn.js";
 import { runClaudeCode } from "./engines/claude-code.js";
 import { EngineTrace, outputPreview, preview, TRACE_PREVIEW } from "./engines/trace.js";
 import { codexBinary, runCodex } from "./engines/codex.js";
-import { codexMcpServers, codexRunServerName, cursorMcpServerNames, RUN_SERVER, runServerName } from "../subscriptions/agent-mcp.js";
+import { codexMcpServers, codexRunServerName, cursorMcpServerNames, RUN_SERVER, runServerName, runServerNote } from "../subscriptions/agent-mcp.js";
 import { withoutHostSession } from "../subscriptions/host-session.js";
 import { ACP_AGENTS, runAcp } from "./engines/acp.js";
 import { runCursor } from "./engines/cursor.js";
@@ -335,7 +335,7 @@ function baseEngineRules(ctx: JobContext): string[] {
   return [
     `- You're in ${ctx.root}. ${outsideRule(ctx)} Keys, sign-ins, system folders and Ensemble's own code are off limits.`,
     // A server of the person's has Ensemble's usual name: Ensemble's tools are on this one (and in rulesHash, so a change is said).
-    ...(ctx.runServer && ctx.runServer !== RUN_SERVER ? [`- Ensemble's MCP server is called ${ctx.runServer} in this run (a server of the person's own is called ensemble): its tools may show as mcp__${ctx.runServer}__<tool>.`] : []),
+    ...(ctx.runServer && ctx.runServer !== RUN_SERVER ? [`- ${runServerNote(ctx.runServer)}`] : []),
     ...(ctx.project
       ? [
           `- This is the folder of the Ensemble project “${ctx.project.name}”: its other tasks are worked on here too. AGENTS.md has the project's brief${ctx.project.changed ? " (it changed since the last task here: read it again)" : ""}. Keep files only this task needs in a folder named for the task, and leave other tasks' files as they are unless this task is about them.`,

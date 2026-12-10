@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
+import { isEnsembleTool } from "../../subscriptions/agent-mcp.js";
 import { copilotBinary, copilotEnv, copilotSandboxMissing, copilotSavedSignIn } from "../../subscriptions/copilot.js";
 import { GuardError } from "../guard.js";
 import { appendLive, touchLive } from "../live-log.js";
@@ -80,7 +81,8 @@ export function copilotCalls(toolCall: ToolCall, announced?: string | null): Eng
       return [{ tool: "WebFetch", input: { url: str(raw.url) ?? toolCall.title ?? "" } }];
     default: {
       const name = str(announced) ?? str(toolCall.title) ?? "tool";
-      if (name.startsWith("ensemble-")) return [{ tool: `mcp__ensemble__${name.slice("ensemble-".length)}`, input: raw }];
+      // Ensemble's only with a plain tool name: a server of the person's called ensemble-x is its own (subscriptions/agent-mcp.ts).
+      if (isEnsembleTool(name) && name.startsWith("ensemble-")) return [{ tool: `mcp__ensemble__${name.slice("ensemble-".length)}`, input: raw }];
       const dash = name.indexOf("-");
       return [{ tool: dash > 0 ? `mcp__${name.slice(0, dash)}__${name.slice(dash + 1)}` : name, input: raw }];
     }
