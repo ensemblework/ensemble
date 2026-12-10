@@ -4,6 +4,7 @@ description: Use when you work on a website in the browser: opening pages, searc
 license: FSL-1.1-MIT
 metadata:
   priority: p1
+  audience: node
   keywords: browser, website, site, web page, webpage, open the page, click, button, form, fill, search box, filter, sort, navigate, go to, book, booking, tickets, checkout, add to cart, dropdown, url, link
   tools: browser_open
   source: Ensemble. The operating rules are the Node lab's browser skill, in Ensemble's own words.

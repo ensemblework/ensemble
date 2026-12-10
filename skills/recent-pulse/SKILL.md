@@ -4,6 +4,7 @@ description: Use when your owner asks what happened or what people say about a t
 license: FSL-1.1-MIT
 metadata:
   priority: p1
+  audience: node
   keywords: last 30 days, past month, this month, past week, recently, recent news, latest developments, what's new, what is new, trending, pulse, buzz, reaction to, reception, what people say, community reaction, how did it land, roundup
   tools: hub_web_search, web_search, own:web_search
   source: Ensemble. The method of last30days-skill (mvanhorn, MIT, see THIRD_PARTY_NOTICES): several sources at once, duplicates merged, ranked by how many carry a story, a cited brief; here with keyless search only.

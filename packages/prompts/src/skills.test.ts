@@ -1,12 +1,20 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { after } from "node:test";
 import { SKILLS } from "./skills.generated.js";
 
 const SKILLS_DIR = fileURLToPath(new URL("../../../skills/", import.meta.url));
 const SCRIPT = fileURLToPath(new URL("../scripts/generate.mjs", import.meta.url));
+const scratch = mkdtempSync(join(tmpdir(), "ensemble-prompts-skills-"));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+const all = Object.values(SKILLS);
+const forNodes = all.filter((skill) => (skill.audience as readonly string[]).includes("node"));
 
 test("every skill folder at the repository root is embedded, its instructions word for word", () => {
   const folders = readdirSync(SKILLS_DIR, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
@@ -21,27 +29,48 @@ test("every skill folder at the repository root is embedded, its instructions wo
   }
 });
 
-test("bundled skills: the process skills are p0, and each description says when to use it in under 500 characters", () => {
-  const p0 = Object.values(SKILLS).filter((skill) => skill.priority === "p0").map((skill) => skill.name).sort();
+test("every skill says who reads it: Ensemble Node's 22, the agents' and the assistant's", () => {
+  for (const skill of all) assert.ok(skill.audience.length && skill.audience.every((reader) => ["node", "assistant", "agent"].includes(reader)), skill.name);
+  assert.equal(forNodes.length, 22);
+  assert.deepEqual(
+    all.filter((skill) => !forNodes.includes(skill)).map((skill) => [skill.name, skill.audience]),
+    [
+      ["block-diagrams", ["assistant", "agent"]],
+      ["ensemble", ["agent"]],
+      ["web-research", ["agent"]],
+    ],
+  );
+});
+
+test("a node's skills: the process skills are p0, and each description says when to use it in under 500 characters", () => {
+  const p0 = forNodes.filter((skill) => skill.priority === "p0").map((skill) => skill.name).sort();
   assert.deepEqual(p0, ["clarify-intent", "debugging", "delegation", "independent-review", "planning", "stuck-recovery", "verify-before-done"]);
-  for (const skill of Object.values(SKILLS)) {
+  for (const skill of forNodes) {
     assert.match(skill.description, /^Use when /, skill.name);
     assert.ok(skill.description.length <= 500, `${skill.name}: ${skill.description.length} characters`);
     assert.ok(skill.keywords.length >= 5, `${skill.name} has keywords`);
     assert.doesNotMatch(`${skill.description}\n${skill.body}`, /\u2014|\u2013|--|^#/m, skill.name);
+    assert.deepEqual(skill.references, [], `${skill.name} keeps everything in SKILL.md`);
   }
   for (const name of ["shopping", "screenshots", "web-files", "sign-in", "web-task", "research"] as const) assert.ok(SKILLS[name].tools.length, `${name} names the tools it needs`);
+  for (const skill of all) assert.doesNotMatch(`${skill.description}\n${skill.body}`, /\u2014|\u2013/, `${skill.name} has no em or en dash`);
 });
 
+/** A function of the generator, run on JSON arguments: its result, or its error's message. */
+function generator(name: string, ...args: unknown[]): unknown {
+  const program = `import * as gen from ${JSON.stringify(SCRIPT)}; try { console.log(JSON.stringify(gen.${name}(...${JSON.stringify(args)}) ?? null)); } catch (error) { console.log(JSON.stringify({ error: error.message })); }`;
+  return JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", program], { encoding: "utf8" }).trim());
+}
+
 /** parseSkill from the generator, run on one SKILL.md text: its error, or "ok". */
-function parsed(source: string, folder = "demo"): string {
-  const program = `import { parseSkill } from ${JSON.stringify(SCRIPT)}; try { parseSkill(${JSON.stringify(source)}, ${JSON.stringify(folder)}); console.log("ok"); } catch (error) { console.log(error.message); }`;
-  return execFileSync(process.execPath, ["--input-type=module", "-e", program], { encoding: "utf8" }).trim();
+function parsed(source: string, folder = "demo", references: Array<{ file: string; source: string }> = []): string {
+  const result = generator("parseSkill", source, folder, references) as { error?: string };
+  return result.error ?? "ok";
 }
 
 test("the generator refuses a skill that breaks the frontmatter or copy rules", () => {
   const skill = (head: string, body = "Do the thing.") => `---\n${head}\n---\n${body}\n`;
-  const good = "name: demo\ndescription: Use when a demo is asked for.\nlicense: MIT\nmetadata:\n  keywords: demo, example";
+  const good = "name: demo\ndescription: Use when a demo is asked for.\nlicense: MIT\nmetadata:\n  audience: node\n  keywords: demo, example";
   assert.equal(parsed(skill(good)), "ok");
   assert.match(parsed(skill(good), "other"), /must be the folder's name/);
   assert.match(parsed(skill(good.replace("Use when a demo", "Makes a demo"))), /starts “Use when”/);
@@ -50,5 +79,76 @@ test("the generator refuses a skill that breaks the frontmatter or copy rules", 
   assert.match(parsed(skill(good.replace("  keywords: demo, example", "  tools: browser_open"))), /needs keywords/);
   assert.match(parsed(skill(good, "# Steps\nDo it.")), /Markdown heading/);
   assert.match(parsed(skill(good, "Do it \u2014 now.")), /em dash/);
+  assert.match(parsed(skill(good, "Run `a -- b`.")), /double hyphen/);
   assert.match(parsed("name: demo\n"), /frontmatter between two --- lines/);
+  // Who reads it is said, from the three readers, once each.
+  assert.match(parsed(skill(good.replace("  audience: node\n", ""))), /audience lists who reads the skill/);
+  assert.match(parsed(skill(good.replace("audience: node", "audience: coding-agents"))), /audience lists who reads the skill/);
+  assert.match(parsed(skill(good.replace("audience: node", "audience: agent, agent"))), /once each/);
+  // A node's skill keeps everything in SKILL.md.
+  assert.match(parsed(skill(good), "demo", [{ file: "more.md", source: "More." }]), /keeps everything in SKILL.md/);
+});
+
+test("a skill no node reads is a document: headings, tables and code with -- allowed, a longer description, references", () => {
+  const skill = (head: string, body = "# Steps\n\n| a | b |\n|---|---|\n\n`edge a -- b` has no arrowhead.") => `---\n${head}\n---\n${body}\n`;
+  const doc = "name: demo\ndescription: Draw a demo. Use when a demo is asked for.\nlicense: MIT\nmetadata:\n  audience: assistant, agent";
+  assert.equal(parsed(skill(doc)), "ok");
+  assert.equal(parsed(skill(doc.replace("Draw a demo.", "x".repeat(900)))), "ok");
+  assert.match(parsed(skill(doc.replace("Draw a demo.", "x".repeat(1100)))), /keep it to 1024/);
+  assert.match(parsed(skill(doc, "Do it \u2013 now.")), /en dash/);
+  assert.match(parsed(skill(doc.replace("Draw a demo.", "Draw -- a demo."))), /double hyphen/, "the description and metadata keep the copy rules");
+  assert.match(parsed(skill(doc.replace("license: MIT\n", ""))), /needs a license/);
+  const withRef = generator("parseSkill", skill(doc), "demo", [{ file: "dsl.md", source: "# The language\r\n\r\n`a -- b`\r\n" }]) as { references: unknown; sha256: string };
+  assert.deepEqual(withRef.references, [{ path: "references/dsl.md", text: "# The language\n\n`a -- b`" }]);
+  const alone = generator("parseSkill", skill(doc), "demo") as { sha256: string };
+  assert.notEqual(withRef.sha256, alone.sha256, "its references are part of its identity");
+  assert.match(parsed(skill(doc), "demo", [{ file: "The DSL.md", source: "x" }]), /lower-case words joined by hyphens/);
+  assert.match(parsed(skill(doc), "demo", [{ file: "dsl.md", source: "a \u2014 b" }]), /references\/dsl\.md has an em dash/);
+});
+
+test("the skills ship as files with a manifest: who reads each, its identity and every file's hash, for one release", () => {
+  const dir = join(scratch, "skills");
+  mkdirSync(join(dir, "demo", "references"), { recursive: true });
+  mkdirSync(join(dir, "plain"), { recursive: true });
+  writeFileSync(join(dir, "demo", "SKILL.md"), "---\nname: demo\ndescription: Use when a demo is asked for.\nlicense: MIT\nmetadata:\n  audience: agent\n  keywords: demo\n---\n\n# Demo\n\n<!-- a note for people -->\nRead references/dsl.md.\n");
+  writeFileSync(join(dir, "demo", "references", "dsl.md"), "The language.\n");
+  writeFileSync(join(dir, "plain", "SKILL.md"), "---\nname: plain\ndescription: Use when plain.\nlicense: MIT\nmetadata:\n  audience: node\n  keywords: plain\n---\nBe plain.\n");
+  const out = join(scratch, "share", "skills");
+  const program = `import { readSkills, writeSharedSkills } from ${JSON.stringify(SCRIPT)}; writeSharedSkills(${JSON.stringify(out)}, { release: "1.2.3", skills: readSkills(${JSON.stringify(dir)}) });`;
+  execFileSync(process.execPath, ["--input-type=module", "-e", program]);
+  const manifest = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"));
+  assert.equal(manifest.schema, "ensemble.skills.share.v1");
+  assert.equal(manifest.release, "1.2.3");
+  assert.deepEqual(manifest.skills.map((skill: { name: string; audience: string[] }) => [skill.name, skill.audience]), [["demo", ["agent"]], ["plain", ["node"]]]);
+  const demo = readFileSync(join(out, "demo", "SKILL.md"), "utf8");
+  assert.equal(demo, "---\nname: demo\ndescription: Use when a demo is asked for.\nlicense: MIT\nmetadata:\n  audience: agent\n  keywords: demo\n---\n\n# Demo\n\nRead references/dsl.md.\n", "the instructions as compiled, notes for people removed");
+  assert.equal(readFileSync(join(out, "demo", "references", "dsl.md"), "utf8"), "The language.\n");
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+  assert.deepEqual(manifest.skills[0].files, [
+    { path: "SKILL.md", size: Buffer.byteLength(demo), sha256: sha(demo) },
+    { path: "references/dsl.md", size: 14, sha256: sha("The language.\n") },
+  ]);
+  assert.deepEqual(readdirSync(join(out, "plain")), ["SKILL.md"]);
+  // Written again over an earlier copy; never over a folder that holds anything else.
+  execFileSync(process.execPath, ["--input-type=module", "-e", program]);
+  writeFileSync(join(scratch, "share", "notes.txt"), "mine");
+  const other = `import { readSkills, writeSharedSkills } from ${JSON.stringify(SCRIPT)}; try { writeSharedSkills(${JSON.stringify(join(scratch, "share"))}, { release: "1.2.3", skills: readSkills(${JSON.stringify(dir)}) }); } catch (error) { console.log(error.message); }`;
+  assert.match(execFileSync(process.execPath, ["--input-type=module", "-e", other], { encoding: "utf8" }), /holds other files/);
+  assert.equal(readFileSync(join(scratch, "share", "notes.txt"), "utf8"), "mine");
+});
+
+test("the repository's skills ship with this release: every skill, its files hashed as written", () => {
+  const out = join(scratch, "release", "skills");
+  execFileSync(process.execPath, [SCRIPT, "--share", out], { encoding: "utf8" });
+  const manifest = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"));
+  const release = JSON.parse(readFileSync(fileURLToPath(new URL("../../../release.json", import.meta.url)), "utf8")).version;
+  assert.equal(manifest.release, release);
+  assert.deepEqual(manifest.skills.map((skill: { name: string }) => skill.name), Object.keys(SKILLS).sort());
+  for (const entry of manifest.skills as Array<{ name: keyof typeof SKILLS; sha256: string; audience: string[]; files: Array<{ path: string; sha256: string }> }>) {
+    const skill = SKILLS[entry.name];
+    assert.equal(entry.sha256, skill.sha256, entry.name);
+    assert.deepEqual(entry.audience, skill.audience, entry.name);
+    for (const file of entry.files) assert.equal(createHash("sha256").update(readFileSync(join(out, entry.name, file.path))).digest("hex"), file.sha256, `${entry.name}/${file.path}`);
+    assert.ok(readFileSync(join(out, entry.name, "SKILL.md"), "utf8").endsWith(`\n---\n\n${skill.body}\n`), `${entry.name}'s SKILL.md`);
+  }
 });

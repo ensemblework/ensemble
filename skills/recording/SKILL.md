@@ -4,6 +4,7 @@ description: Use when your owner asks for a video, a screen recording, a walkthr
 license: FSL-1.1-MIT
 metadata:
   priority: p1
+  audience: node
   keywords: video, videos, record, recording, screen recording, screencast, walkthrough, demo, gif, show me how, capture a video
   tools: browser_record, capture_video
   source: Ensemble. Rehearse first, then record, follows ECC ui-demo (MIT, see THIRD_PARTY_NOTICES).

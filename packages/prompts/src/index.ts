@@ -4,4 +4,4 @@ export { SECTIONS } from "./sections.generated.js";
 export type { SectionName } from "./sections.generated.js";
 export { SKILLS } from "./skills.generated.js";
 export type { SkillName } from "./skills.generated.js";
-export type { BundledSkill, GeneratedSection } from "./types.js";
+export type { BundledSkill, GeneratedSection, SkillAudience } from "./types.js";

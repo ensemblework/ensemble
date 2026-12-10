@@ -4,6 +4,7 @@ description: Use when a request needs three or more steps, more than one deliver
 license: FSL-1.1-MIT
 metadata:
   priority: p0
+  audience: node
   keywords: plan, plans, planning, plan my day, my day, schedule, organise, organize, break down, steps, step by step, roadmap, milestones, phases, prepare, set up, coordinate, project plan, to do list, agenda, timeline
   source: Ensemble. The step fields and the rule that a plan holds the decisions follow superpowers writing-plans (MIT, see THIRD_PARTY_NOTICES).
 ---

@@ -4,6 +4,7 @@ description: Use when you write something longer than a paragraph that a person 
 license: FSL-1.1-MIT
 metadata:
   priority: p1
+  audience: node
   keywords: write, draft, email, post, article, blog, report, summary, summarise, summarize, memo, announcement, letter, proposal, copy, rewrite, edit, polish, tone, newsletter, documentation, readme, write up
   source: Ensemble. "Lead with the concrete thing" and the filler list follow ECC article-writing (MIT, see THIRD_PARTY_NOTICES).
 ---

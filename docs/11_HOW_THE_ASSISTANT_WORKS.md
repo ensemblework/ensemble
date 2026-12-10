@@ -325,7 +325,7 @@ Paths are under `apps/hub-api/src/` unless qualified.
 | `assistant/state.ts` | Instructions (`assistantInstructions`), a message's context (`turnContext`), open item |
 | `prompts/registry.ts` | Every prompt Ensemble sends, built by its real builder with sample values, for Settings → Prompts |
 | `packages/prompts` | The instructions' words as Markdown sections (the shared constitution, the assistant's and nodes' own), their generated module and `assemble` |
-| `assistant/skills/index.ts`, `skills/*.md` | Playbook parsing and routing, `map.md`, recipes; `diagram-skill.ts` adds `.github/skills/block-diagrams/SKILL.md` |
+| `assistant/skills/index.ts`, `skills/*.md` | Playbook parsing and routing, `map.md`, recipes; `diagram-skill.ts` adds the `block-diagrams` skill (`skills/block-diagrams/SKILL.md`, from the compiled `SKILLS`) |
 | `assistant/registry.ts`, `types.ts`, `tools/` | Hub and built-in app tools, `defineTool`, previews, operations |
 | `assistant/apps.ts`, `mcp-tools.ts`, `connections.ts` | Grants and products, item and MCP tools, the Connected apps block, `hub_list_connections` |
 | `assistant/mentions.ts` | Typed mentions (`@people:Mira Chen`) resolved by exact name in the space |

@@ -4,6 +4,7 @@ description: Use when a request leaves open something that would change what you
 license: FSL-1.1-MIT
 metadata:
   priority: p0
+  audience: node
   keywords: not sure, unclear, ambiguous, which one, options, choose, decide, idea, ideas, brainstorm, design, should i, what do you think, best way, figure out, requirements, spec, scope, what should
   source: Ensemble. Draws on superpowers brainstorming and ECC intent-driven-development (both MIT, see THIRD_PARTY_NOTICES).
 ---

@@ -4,6 +4,7 @@ description: Use when your owner states a lasting preference or a fact you will 
 license: FSL-1.1-MIT
 metadata:
   priority: p1
+  audience: node
   keywords: remember, from now on, always, never, prefer, preference, i like, i don't like, don't do that, next time, keep in mind, note that, forget, stop doing, call me, correction, that's wrong
   tools: node_remember
   source: Ensemble. One fact per note, merged and never duplicated, follows ECC growth-log (MIT, see THIRD_PARTY_NOTICES).

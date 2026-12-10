@@ -51,19 +51,25 @@ export const SKILL_FOLDERS: Record<CodeEngine, readonly string[]> = {
 export const skillFolderOf = (engine: string): readonly string[] => SKILL_FOLDERS[engine as CodeEngine] ?? [".agents", "skills"];
 
 /**
- * At most this many bundled skills go to a coding agent. Every one it can follow fits today (8 of 12): a test fails
+ * At most this many bundled skills go to a coding agent. Every one it is given fits today (8 of 12): a test fails
  * before one would be pushed out, so adding a skill is a decision about the limit, not a silent drop.
  */
 export const MAX_BUNDLED = 12;
 
 /**
- * The bundled skills a coding agent can follow: those that need none of Ensemble Node's own tools,
- * process skills (p0) first. The same for every turn, so a session's skill folder stays as it is.
+ * The bundled skills a Code tab agent gets in its folder, by name: the ones it has had since they were the
+ * tool-free skills, so a new skill of Ensemble's (`block-diagrams`, `ensemble`) does not join by itself.
+ */
+export const CODE_TAB_SKILLS: ReadonlySet<string> = new Set(["clarify-intent", "connected-apps", "debugging", "planning", "stuck-recovery", "verify-before-done", "web-research", "writing"]);
+
+/**
+ * The bundled skills a coding agent can follow: the Code tab's (`CODE_TAB_SKILLS`) that need none of Ensemble
+ * Node's own tools, process skills (p0) first. The same for every turn, so a session's skill folder stays as it is.
  */
 export function codingSkills(all: readonly BundledSkill[] = Object.values(SKILLS)): BundledSkill[] {
   const rank = (skill: BundledSkill) => (skill.priority === "p0" ? 0 : skill.priority === "p1" ? 1 : 2);
   return all
-    .filter((skill) => skill.tools.length === 0)
+    .filter((skill) => CODE_TAB_SKILLS.has(skill.name) && skill.tools.length === 0)
     .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
     .slice(0, MAX_BUNDLED);
 }
