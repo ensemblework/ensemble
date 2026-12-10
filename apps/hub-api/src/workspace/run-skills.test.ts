@@ -107,6 +107,9 @@ test("a skill the run names is pointed to in the copy by id and text, synced onc
   assert.equal(shared!.run.source, "library");
   const [again] = await ownerSkillsHere([{ id: "s-shared", slug: "shared", name: "Shared", description: "", body: "## Shared\n\nFrom a space shared with the person.\n" }], options);
   assert.equal(again!.path, shared!.path);
+  // A long name is kept on the run at the length a paired computer sends of it.
+  const [named] = await ownerSkillsHere([{ id: "s-long", name: "n".repeat(180), description: "", body: "Long." }], options);
+  assert.equal(named!.run.name.length, 100);
   // Nothing to be had: left out, the rest kept in order.
   const order = await ownerSkillsHere([{ id: "s-gone", name: "Gone", description: "" }, { id: "s-release", name: "release-notes", description: "" }], options);
   assert.deepEqual(order.map((skill) => skill.name), ["release-notes"]);

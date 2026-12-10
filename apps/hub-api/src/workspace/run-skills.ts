@@ -164,6 +164,8 @@ function indexOf(copy: LocalCopy): { byId: Map<string, Found>; bySha: Map<string
 }
 
 const sourceOf = (kind: string | undefined): RunSkill["source"] => (kind === "library" ? "library" : "owner");
+/** A skill's name as a run keeps it: what a paired computer sends of a turn's skills takes 100 characters (code-turn.ts `CodeTurnResult`). */
+const runName = (name: string) => clip(name, 100);
 
 /**
  * The skills a run names, each with the path of its SKILL.md on this computer, in their order: the copy's when it holds
@@ -200,7 +202,7 @@ export async function ownerSkillsHere(named: readonly NamedSkill[], options: Her
         slug: skill.slug || here.skill.slug,
         description: oneLine(skill.description || here.skill.description),
         path: here.path,
-        run: { id: skill.id, name: skill.name || here.skill.name, source: sourceOf(skill.kind ?? here.skill.kind), sha256: here.skill.sha256 },
+        run: { id: skill.id, name: runName(skill.name || here.skill.name), source: sourceOf(skill.kind ?? here.skill.kind), sha256: here.skill.sha256 },
         ...(skill.manualOnly || here.skill.manualOnly ? { manualOnly: true } : {}),
       });
       continue;
@@ -209,7 +211,7 @@ export async function ownerSkillsHere(named: readonly NamedSkill[], options: Her
     if (text === null || !text.trim()) continue;
     const path = await keptSkill(kept, skill.slug || skill.name, text).catch(() => null);
     if (!path) continue;
-    out.push({ name: skill.name, slug: skill.slug || skill.name, description: oneLine(skill.description), path, run: { id: skill.id, name: skill.name, source: sourceOf(skill.kind), sha256: sha256(text) }, ...(skill.manualOnly ? { manualOnly: true } : {}) });
+    out.push({ name: skill.name, slug: skill.slug || skill.name, description: oneLine(skill.description), path, run: { id: skill.id, name: runName(skill.name), source: sourceOf(skill.kind), sha256: sha256(text) }, ...(skill.manualOnly ? { manualOnly: true } : {}) });
   }
   return out;
 }
@@ -250,7 +252,7 @@ function pointedCard(card: SkillCard, ensemble: EnsembleHere, space?: LocalSpace
   if (card.kind === "ensemble") return ensemble.skills.get(card.name) ?? null;
   const row = space?.skills.find((skill) => skill.id === card.id);
   if (!row) return null;
-  return { name: card.name, slug: card.slug || card.name, description: oneLine(card.description), path: join(card.folder, "SKILL.md"), run: { id: card.id, name: card.name, source: sourceOf(card.kind), sha256: row.sha256 }, ...(card.manualOnly ? { manualOnly: true } : {}) };
+  return { name: card.name, slug: card.slug || card.name, description: oneLine(card.description), path: join(card.folder, "SKILL.md"), run: { id: card.id, name: runName(card.name), source: sourceOf(card.kind), sha256: row.sha256 }, ...(card.manualOnly ? { manualOnly: true } : {}) };
 }
 
 export type SkillBlockInput = {
