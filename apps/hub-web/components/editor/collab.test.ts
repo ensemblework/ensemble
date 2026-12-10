@@ -301,18 +301,31 @@ function deleteSome(tab: Tab, rand: () => number): void {
   if (to > from) tab.editor.commands.deleteRange({ from, to });
 }
 
-async function settle(server: Server, tabs: Tab[]): Promise<void> {
-  for (let round = 0; round < 400; round += 1) {
+/**
+ * Until every tab has caught up: saved, at the server's version, with the server's document. An explicit
+ * condition with a generous deadline (a loaded machine is slow, never wrong), and on failure what each tab
+ * still lacks.
+ */
+async function settle(server: Server, tabs: Tab[], timeout = 60_000): Promise<void> {
+  const deadline = Date.now() + timeout;
+  for (;;) {
     await server.quiet();
     await Promise.all(tabs.map((tab) => tab.session.flush()));
     await server.quiet();
-    await sleep(5);
     const version = server.authority.version;
     const live = server.authority.doc.toJSON() as PageDocument;
-    const done = tabs.every((tab) => tab.status() === "saved" && sameDoc(tab.editor.getJSON() as PageDocument, live) && tab.session.caretVersion() === version);
-    if (done) return;
+    const lacking = tabs.flatMap((tab) => {
+      const why = [
+        tab.status() === "saved" ? null : `status ${tab.status()}`,
+        tab.session.caretVersion() === version ? null : `at version ${tab.session.caretVersion()} of ${version}`,
+        sameDoc(tab.editor.getJSON() as PageDocument, live) ? null : "not the server's document",
+      ].filter(Boolean);
+      return why.length ? [`${tab.name}: ${why.join(", ")}`] : [];
+    });
+    if (!lacking.length) return;
+    if (Date.now() > deadline) throw new Error(`did not converge in ${Math.round(timeout / 1000)} s: ${lacking.join("; ")}`);
+    await sleep(10);
   }
-  throw new Error(`did not converge: ${tabs.map((tab) => `${tab.name}=${tab.status()}`).join(", ")}`);
 }
 
 const words = (doc: PageDocument | Editor) => {
