@@ -249,7 +249,7 @@ const REPORT_TOOL = {
       checks: {
         type: "array",
         maxItems: 50,
-        description: "Each check you ran, with its verdict: one you did not run is skipped, or left out. A verification passes only when every check passed.",
+        description: "Each check you ran, with its verdict: one you did not run is skipped, or left out. Give each one its rerun, so Ensemble can run it again: a check without one stays unverified. A verification passes only when every check passed.",
         items: {
           type: "object",
           properties: {

@@ -159,7 +159,6 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
   const waiting = !leads ? [] : jobOrigin(job.context) === "web" ? teamWaitingOf(job.context) : await import("../roles/team-run.js").then(({ waitingRoles }) => waitingRoles(prisma, ctx.userId, job.taskId)).catch(skipped("could not read the team's waiting roles"));
   const built = buildPacket({
     owner: input.owner,
-    root: ctx.root,
     rules: input.rules,
     source,
     profile: profileInstructionsOf(job.context),

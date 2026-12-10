@@ -13,7 +13,9 @@ const { mcpEnv, runMcpInstructions, setLocalPort } = await import("./registry.js
 test("a run's MCP instructions are one line of its own and the shared sentences, with no persona or rule the packet or a tool already says", () => {
   for (const kind of ["task", "chat", "code"] as const) {
     const text = runMcpInstructions(kind);
-    for (const line of [MCP_TEXT.apps, MCP_TEXT.data, MCP_TEXT.noWebApp, MCP_TEXT.skill]) assert.ok(text.includes(line), `${kind}: ${line}`);
+    for (const line of [MCP_TEXT.apps, MCP_TEXT.noWebApp, MCP_TEXT.skill]) assert.ok(text.includes(line), `${kind}: ${line}`);
+    // A Code tab turn's packet says it already (constitution/01-authority).
+    assert.equal(text.includes(MCP_TEXT.data), kind !== "code", kind);
     assert.doesNotMatch(text, /You are|You're|Code tab|report_result|ask_person|end your turn|ensemble_create_task/, kind);
     assert.ok(text.length < 800, `${kind}: ${text.length} characters`);
   }

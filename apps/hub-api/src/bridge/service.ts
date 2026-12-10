@@ -1087,7 +1087,7 @@ const HIT_LABEL: Partial<Record<SearchKind, string>> = {
 
 function hitTrust(hit: SearchHit): { trust: "untrusted" | "hub" | "trusted"; trustLabel: string } {
   if (hit.kind === "skill" && hit.librarySkill) return { trust: "untrusted", trustLabel: LIBRARY_TRUST };
-  if (hit.kind === "skill") return { trust: "trusted", trustLabel: "One of your current skills." };
+  if (hit.kind === "skill") return { trust: "trusted", trustLabel: SKILL_TRUST.learned };
   if (hit.kind === "artifact") return trustForIngested(hit.artifactKind ?? "app item", hit.authoredByMe ?? false);
   if (hit.untrusted) return trustForIngested(hit.kind === "meeting" ? "meeting note" : hit.kind);
   return { trust: "hub", trustLabel: HIT_LABEL[hit.kind] ?? "Stored in your Ensemble Hub." };

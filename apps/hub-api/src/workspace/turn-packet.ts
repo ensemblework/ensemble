@@ -447,8 +447,7 @@ export { FIND_MORE, SKILLS_COME_AFTER } from "./skill-text.js";
 
 export type PacketInput = {
   owner: string;
-  root: string;
-  /** The run's rules, one "- …" line each (`engineRules`). */
+  /** The run's rules, one "- …" line each (`engineRules`); the first says the folder. */
   rules: string[];
   source: PacketSource;
   /** The owner's run profile instructions for these runs, if any. */
@@ -517,7 +516,7 @@ export function buildPacket(input: PacketInput): BuiltPacket {
   const skills = listed.map((skill) => skill.line);
   const skillsHash = skills.length ? hash(skills.join("\n")) : null;
   const criteria = input.acceptance.map((row) => `- ${row.id}: ${row.text}`);
-  const vars = { owner: input.owner, root: input.root };
+  const vars = { owner: input.owner };
   const previous = input.previous;
   const team = input.team?.roles.length ? input.team : null;
   const teamHash = team ? hash(JSON.stringify(team)) : null;

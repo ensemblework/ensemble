@@ -527,9 +527,11 @@ describe("find-skill through the bridge", () => {
       const names = (await plain.listTools()).tools.map((tool) => tool.name);
       for (const name of SKILL_TOOL_NAMES) assert.ok(!names.includes(name), name);
       assert.doesNotMatch(plain.getInstructions() ?? "", /ensemble_find_skill/);
-      // The lines every Ensemble MCP server shares; the ensemble skill only where it can be loaded.
-      for (const line of [MCP_TEXT.data, MCP_TEXT.noWebApp]) assert.ok((plain.getInstructions() ?? "").includes(line), line);
+      // The lines every Ensemble MCP server shares; the ensemble skill only where it can be loaded. An editor is never
+      // told to keep off Ensemble's web app: one working on Ensemble checks it there.
+      assert.ok((plain.getInstructions() ?? "").includes(MCP_TEXT.data));
       assert.ok(!(plain.getInstructions() ?? "").includes(MCP_TEXT.skill));
+      assert.doesNotMatch(plain.getInstructions() ?? "", /web app/);
 
       const client = await connect(await buildServerForKey({ hub: hubFor(on.url) }));
       const tools = (await client.listTools()).tools;

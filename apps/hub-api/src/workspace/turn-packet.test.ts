@@ -19,7 +19,6 @@ const source = (items: ContextItem[], over: Partial<PacketSource> = {}): PacketS
 
 const input = (over: Partial<PacketInput> = {}): PacketInput => ({
   owner: "Mira",
-  root: "/work/fieldnote",
   rules: ["- You're in /work/fieldnote.", "- Commands ask first."],
   source: source(contextItems(packetText("Fix the CSV export"), TASK)),
   profile: null,

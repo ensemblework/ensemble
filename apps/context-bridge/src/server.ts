@@ -218,12 +218,14 @@ export function buildServer(deps: BridgeDeps = {}): McpServer {
       instructions: [
         "Ensemble is the person's work hub: tasks, pages, boards, projects, people, meetings, files, diagrams and plots, linked to each other. Start with ensemble_brief for the task you work on, step through linked records with ensemble_context, and find things with ensemble_search.",
         deps.catalog
-          ? "Action-specific tools work with the person's granted permissions and their connected apps; Ensemble's Undo does not have the changes made in apps."
+          ? "Action-specific tools work with the person's granted permissions and their connected apps."
           : deps.canWrite
             ? "To change something in Ensemble, list what you can do with ensemble_actions and run it with ensemble_act."
             : "This key only reads Ensemble; ensemble_act runs the read actions.",
         deps.findSkills ? FIND_SKILL_INSTRUCTION : deps.skills ? FIND_SKILL_LATER : "",
-        ...mcpSharedLines({ changes: Boolean(deps.catalog || deps.canWrite), apps: Boolean(deps.canUseApps && !deps.catalog), skill: Boolean(deps.findSkills), webApp: true }),
+        // Changes and Undo only for a key that may change things; an editor is never told to keep off the web app (it may be testing it).
+        ...mcpSharedLines({ changes: Boolean(deps.canWrite), apps: Boolean(deps.canUseApps && !deps.catalog), data: true, skill: Boolean(deps.findSkills), webApp: false }),
+        deps.catalog && deps.canWrite ? "Changes made in connected apps are not in Ensemble's Undo." : "",
       ]
         .filter(Boolean)
         .join(" "),
