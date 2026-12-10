@@ -209,6 +209,11 @@ try {
   });
   assert.deepEqual(last, { text: "After the room", space: false });
   assert.equal(await rooms(), 4);
+  // Backspace at the start of that line, right after the empty space, selects the space.
+  await caretAt(page.locator(".ProseMirror > p", { hasText: "After the room" }), "Home");
+  await page.keyboard.press("Backspace");
+  assert.equal(await rooms(), 4, "Backspace after an empty space keeps it");
+  assert.equal(await selectedSpace(), 1, "and selects it");
   // The first space under a heading moves nothing above it.
   const plain = await call(session, "/api/pages", "POST", { title: "No room yet" });
   const plainId = plain.body.page.id;

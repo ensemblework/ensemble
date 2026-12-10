@@ -75,19 +75,35 @@ function blankLine(node: PMNode | null | undefined): boolean {
   return Boolean(node) && node!.type.name === "paragraph" && !node!.content.size && !isSpace(node);
 }
 
-/** Says what a selected space is to screen readers (a polite live region of its own). */
+/**
+ * Says what a selected space is to screen readers: one polite live region, there from the first editor's mount
+ * (a region added as it speaks is often not read), with the words set on the next frame.
+ */
 let liveRegion: HTMLElement | null = null;
-function announce(message: string): void {
-  if (typeof document === "undefined") return;
+let regionUsers = 0;
+function mountRegion(doc: Document): () => void {
+  regionUsers += 1;
   if (!liveRegion || !liveRegion.isConnected) {
-    liveRegion = document.createElement("div");
+    liveRegion = doc.createElement("div");
     liveRegion.setAttribute("aria-live", "polite");
     liveRegion.setAttribute("role", "status");
     liveRegion.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap";
-    document.body.append(liveRegion);
+    doc.body.append(liveRegion);
   }
-  liveRegion.textContent = "";
-  liveRegion.textContent = message;
+  return () => {
+    regionUsers -= 1;
+    if (regionUsers > 0) return;
+    liveRegion?.remove();
+    liveRegion = null;
+  };
+}
+function announce(message: string): void {
+  const region = liveRegion;
+  if (!region) return;
+  region.textContent = "";
+  const say = () => (region.textContent = message);
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(say);
+  else say();
 }
 
 /** The top-level writing space at `pos`, selected whole, for a second press to remove. */
@@ -153,6 +169,22 @@ function guard(state: EditorState, stake: { space: number; blank: number | null 
   return selectSpace(state, stake.space, dispatch);
 }
 
+/**
+ * A selection that runs from before a space into its text, taken out with a key: the part before the space and
+ * the part in it go apart, so the space is not joined into the block above and keeps its room.
+ */
+function rangeIntoSpace(state: EditorState, dispatch: ((tr: Transaction) => void) | undefined): boolean {
+  const { selection } = state;
+  if (!(selection instanceof TextSelection) || selection.empty) return false;
+  const { $from, $to } = selection;
+  if ($to.depth < 1 || !isSpace($to.node(1))) return false;
+  const start = $to.before(1);
+  if ($from.pos >= start) return false;
+  const tr = state.tr.delete(start + 1, $to.pos).delete($from.pos, start);
+  dispatch?.(tr.setSelection(TextSelection.create(tr.doc, $from.pos)).scrollIntoView());
+  return true;
+}
+
 /** Backspace and its kin at the caret. */
 function deleteBackward(state: EditorState, dispatch: ((tr: Transaction) => void) | undefined): boolean {
   const space = selectedSpace(state);
@@ -161,11 +193,24 @@ function deleteBackward(state: EditorState, dispatch: ((tr: Transaction) => void
     if (tr) dispatch?.(tr);
     return Boolean(tr);
   }
+  if (rangeIntoSpace(state, dispatch)) return true;
   const { $from, empty } = state.selection;
-  if (!empty || $from.depth !== 1 || $from.parentOffset > 0 || !isSpace($from.parent)) return false;
-  const pos = $from.before(1);
-  const before = $from.index(0) > 0 ? state.doc.child($from.index(0) - 1) : null;
-  return guard(state, { space: pos, blank: blankLine(before) ? pos - before!.nodeSize : null }, dispatch);
+  if (!empty || $from.depth < 1 || $from.parentOffset > 0) return false;
+  // Only at the very start of a top-level block (a line, or the first line of a list, quote or toggle).
+  for (let depth = $from.depth - 1; depth >= 1; depth -= 1) if ($from.index(depth) !== 0) return false;
+  const index = $from.index(0);
+  const before = index > 0 ? state.doc.child(index - 1) : null;
+  const top = $from.before(1);
+  // At a space's start: the block above would take it in.
+  if ($from.depth === 1 && isSpace($from.parent)) return guard(state, { space: top, blank: blankLine(before) ? top - before!.nodeSize : null }, dispatch);
+  // Right after an empty space: ProseMirror would clear the empty block above. A blank caret line goes instead.
+  if (!isSpace(before) || before!.content.size) return false;
+  if ($from.depth === 1 && blankLine($from.parent)) {
+    const tr = state.tr.delete(top, top + $from.parent.nodeSize);
+    dispatch?.(tr.setSelection(TextSelection.create(tr.doc, top - 1)).scrollIntoView());
+    return true;
+  }
+  return selectSpace(state, top - before!.nodeSize, dispatch);
 }
 
 /** Delete and its kin at the caret. */
@@ -176,6 +221,7 @@ function deleteForward(state: EditorState, dispatch: ((tr: Transaction) => void)
     if (tr) dispatch?.(tr);
     return Boolean(tr);
   }
+  if (rangeIntoSpace(state, dispatch)) return true;
   const { $from, empty } = state.selection;
   if (!empty || $from.depth < 1 || $from.parentOffset < $from.parent.content.size) return false;
   // An empty space the caret is in would go whole.
@@ -252,7 +298,18 @@ export const WritingSpace = Extension.create<WritingSpaceOptions>({
     return [
       new Plugin({
         key: WRITING_SPACE_KEY,
+        view: (view) => ({ destroy: mountRegion(view.dom.ownerDocument) }),
         props: {
+          // Any Backspace or Delete while a space is selected alone, whatever the modifiers: as Remove space,
+          // before block selection takes the selected block whole.
+          handleKeyDown(view, event) {
+            if (event.key !== "Backspace" && event.key !== "Delete") return false;
+            const space = selectedSpace(view.state);
+            const tr = space === null ? null : removeSpace(view.state, space);
+            if (!tr) return false;
+            view.dispatch(tr);
+            return true;
+          },
           handleDOMEvents: {
             // The browser's own deletions (a key the keymap left alone, or one pressed before the editor saw
             // the caret move, as Home then Backspace): a caret's deletion that would take a space's room.
