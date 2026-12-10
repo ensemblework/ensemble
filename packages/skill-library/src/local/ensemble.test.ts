@@ -20,11 +20,11 @@ test("an install finds its own share/skills from where its code runs: an archive
   const archive = join(scratch, "ensemble");
   file(join(archive, "lib", "ensemble.mjs"));
   file(join(archive, "share", "skills", "manifest.json"), manifest());
-  file(join(archive, "sidecar", "app", "src", "workspace", "engines", "skill-folders.ts"));
+  file(join(archive, "sidecar", "app", "src", "workspace", "run-skills.ts"));
   file(join(archive, "sidecar", "share", "skills", "manifest.json"), manifest());
   assert.equal(sharedSkillsDir(pathToFileURL(join(archive, "lib", "ensemble.mjs"))), join(archive, "share", "skills"));
   assert.equal(sharedSkillsDir(join(archive, "lib", "ensemble.mjs")), join(archive, "share", "skills"), "a path works as well as a file URL");
-  assert.equal(sharedSkillsDir(pathToFileURL(join(archive, "sidecar", "app", "src", "workspace", "engines", "skill-folders.ts")).href), join(archive, "sidecar", "share", "skills"), "the sidecar's own copy first");
+  assert.equal(sharedSkillsDir(pathToFileURL(join(archive, "sidecar", "app", "src", "workspace", "run-skills.ts")).href), join(archive, "sidecar", "share", "skills"), "the sidecar's own copy first");
 
   const npm = join(scratch, "node_modules", "ensemblework");
   file(join(npm, "dist", "ensemble.mjs"));
