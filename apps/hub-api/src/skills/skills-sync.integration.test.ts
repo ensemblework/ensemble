@@ -327,10 +327,11 @@ test("find-skill never loads a manual-only skill by itself, whatever its source,
   const entries = async () => new Map(SkillManifest.parse((await key.get("/api/bridge/skills/manifest")).json()).spaces[0]!.skills.map((skill) => [skill.id, skill.manualOnly === true]));
   assert.deepEqual([...(await entries())].filter(([id]) => ids.includes(id)).map(([, on]) => on), [true, true, true, true, true]);
   assert.deepEqual(await stored(ids), [null, null, true, true, true], "a read writes nothing");
+  // Hosted find reads the start of each text it indexes (when the space's revision moved); a card's flag is the stored one,
+  // decided from that start only for the two it is unsure of.
   const { hostedCards } = await import("./find.js");
-  const heads = new Map<string, unknown>();
-  await hostedCards({ $queryRaw: (...args: unknown[]) => (db.$queryRaw as (...a: unknown[]) => Promise<Array<{ id: string; head: unknown }>>)(...args).then((rows) => (rows.forEach((row) => heads.set(row.id, row.head)), rows)) } as never, mira.id);
-  assert.deepEqual([...heads].filter(([, head]) => head !== null).map(([id]) => id).sort(), [text.id, own.id].sort(), "hosted find reads text only for the two it is unsure of");
+  const cards = new Map((await hostedCards(db, mira.id)).map((card) => [card.id, card.manualOnly === true]));
+  assert.deepEqual(ids.map((id) => cards.get(id)), [true, true, true, true, true]);
   const found = (await key.get(`/api/bridge/skills/find?task=${encodeURIComponent("cut a release of the app")}&limit=5`)).json<{ matches: Array<{ id: string; manualOnly: boolean }>; loadedAutomatically: string[] }>();
   assert.ok(found.matches.some((match) => match.id === text.id && match.manualOnly), JSON.stringify(found.matches));
   assert.deepEqual(found.loadedAutomatically, [], "listed, never loaded by itself");
@@ -495,6 +496,7 @@ test("with “Let editors find my skills” off, no editor surface gives a skill
     await client.close();
   }
   // Ensemble's own copy on the person's computers is not an editor's: it keeps the skills (see the find-skill test).
+});
 
 test("hosted find-skill ranks Ensemble's own skills for agents beside the space's, over the same fields as the computer's copy, and keeps its index until the space's skills change", async () => {
   const { mira } = await world();

@@ -1,7 +1,7 @@
 /**
  * Hosted find-skill's index (skills/find.ts) without a database: what SQL gives of a text reduces to what the
  * ranker reads of the whole text, each space's index holds its own skills only, the kept indexes stay within their
- * count, size and idle limits and are built again when a space's skills change, and a load reads one skill.
+ * count, size and idle limits and are built again when a space's skills revision moves, and a load reads one skill.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -43,9 +43,9 @@ function fakeDb(spaces: Record<string, Array<Pick<Row, "id" | "name" | "body">>>
     async $queryRaw(query: Prisma.Sql) {
       const space = query.values.find((value) => typeof value === "string" && value in spaces) as string | undefined;
       const rows = space ? rowsOf(space) : [];
-      if (query.sql.includes("md5(")) {
-        asked.push(`fingerprint ${space}`);
-        return [{ count: rows.length, sum: `${versions[space ?? ""] ?? 0}:${rows.map((row) => `${row.id}${row.body.length}`).join(",")}` }];
+      if (query.sql.includes("skill_revisions")) {
+        asked.push(`revision ${space}`);
+        return [{ revision: versions[space ?? ""] ?? 0 }];
       }
       if (query.sql.includes("regexp_matches")) {
         asked.push(`cards ${space}`);
@@ -71,7 +71,7 @@ test("each space's index holds its own skills, is kept while they stay the same,
   assert.ok(![...a.cards.values()].some((card) => card.body !== undefined), "no text kept but what the index reads");
   asked.length = 0;
   assert.equal(await finders.get(db, "a", 1), a, "unchanged: the same index");
-  assert.deepEqual(asked, ["fingerprint a"], "one small read");
+  assert.deepEqual(asked, ["revision a"], "one indexed read: the space's skills revision");
   spaces.a.push({ id: "a2", name: "Diagram style", body: "Left to right." });
   touch("a");
   const again = await finders.get(db, "a", 2);

@@ -111,9 +111,9 @@ test("Ensemble's own skills for agents are found and loaded beside the owner's, 
   assert.deepEqual(loaded.paths, [join(shared, "block-diagrams", "references", "dsl.md")], "its references as paths on this computer");
   assert.equal(((await skills.load({ id: "ensemble:block-diagrams", resource: "references/dsl.md" }, undefined)) as { resource: { text: string } }).resource.text, DSL);
   // A skill only Ensemble Node reads is not an agent's.
-  await assert.rejects(skills.load({ id: "planning" }, undefined), /Call ensemble_find_skill/);
   assert.ok(!((await skills.find({ task: "plan the steps" }, undefined)) as Answer).matches.some((match) => match.kind === "ensemble"));
   assert.deepEqual(asked.api, [], "finds and loads never ask Ensemble");
+  assert.equal(await skills.load({ id: "planning" }, undefined), null, "not here: the copy looks again once, then Ensemble answers");
 });
 
 test("the first find waits for the copy, then answers from it with no server call per find", async () => {
