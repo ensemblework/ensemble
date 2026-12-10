@@ -7,6 +7,7 @@ import { SPACE_DEFAULT } from "@ensemble/shared-types/page-blocks";
 import { BlockIds } from "./block-ids";
 import { BlockSelection } from "./block-selection";
 import { applyBlock } from "./editor-commands";
+import { editorExtensions } from "./extensions";
 import { WritingSpace, insertSpaceAfter, isSpace, removeSpace, spacesAllowed } from "./writing-space";
 
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
@@ -74,6 +75,147 @@ test("Backspace or Delete next to a space selects it first; a second press remov
     press(editor, "Delete");
     assert.ok(editor.state.selection instanceof BlockSelection);
     assert.deepEqual(texts(editor), ["Above", "Notes"], "the space's text is not pulled up");
+  } finally {
+    editor.destroy();
+  }
+});
+
+const keyDown = (editor: Editor, key: string, init: KeyboardEventInit = {}) =>
+  editor.view.someProp("handleKeyDown", (handle) => handle(editor.view, new KeyboardEvent("keydown", { key, cancelable: true, ...init })));
+const selectedSpacePos = (editor: Editor) => (editor.state.selection instanceof BlockSelection ? editor.state.selection.anchorBlock : null);
+
+test("a second press on a selected space keeps its text, as Remove space does", () => {
+  const editor = make([p("Above", { blockId: "a" }), space("Hand notes"), p("Below", { blockId: "c" })]);
+  try {
+    const at = editor.state.doc.child(0).nodeSize;
+    editor.commands.setTextSelection(at + 1);
+    press(editor, "Backspace");
+    assert.equal(selectedSpacePos(editor), at);
+    press(editor, "Backspace");
+    assert.deepEqual(texts(editor), ["Above", "Hand notes", "Below"], "the text stays");
+    assert.deepEqual(spaces(editor), [null, null, null], "as an ordinary line");
+    assert.equal(editor.getJSON().content![1]!.attrs!.blockId, "sp");
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("in the page editor (block selection and all), a selected space keeps its text on the second press", () => {
+  const editor = new Editor({ extensions: editorExtensions(() => [], "", undefined, undefined, undefined, undefined, { allowed: () => true }), content: { type: "doc", content: [p("Above", { blockId: "a" }), space("Room text"), p("Below", { blockId: "c" })] } });
+  try {
+    const at = editor.state.doc.child(0).nodeSize;
+    editor.commands.setTextSelection(at + 1);
+    press(editor, "Backspace");
+    assert.equal(selectedSpacePos(editor), at);
+    press(editor, "Backspace");
+    assert.deepEqual(texts(editor), ["Above", "Room text", "Below"]);
+    assert.deepEqual(spaces(editor), [null, null, null]);
+    // Block selection's own keys still work on other blocks: two blocks selected go whole.
+    editor.view.dispatch(editor.state.tr.setSelection(BlockSelection.create(editor.state.doc, 0, at)!));
+    press(editor, "Delete");
+    assert.deepEqual(texts(editor), ["Below"]);
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("every key that deletes, and each way a deletion reaches a space, selects the space first", () => {
+  const editor = make([p("Above", { blockId: "a" }), space(), p("Below", { blockId: "c" })]);
+  const reset = (content: Json[]) => editor.commands.setContent({ type: "doc", content });
+  try {
+    const at = editor.state.doc.child(0).nodeSize;
+    for (const init of [{}, { ctrlKey: true }, { shiftKey: true }] as KeyboardEventInit[]) {
+      reset([p("Above", { blockId: "a" }), space(), p("Below", { blockId: "c" })]);
+      editor.commands.setTextSelection(at + 1);
+      keyDown(editor, "Backspace", init);
+      assert.equal(selectedSpacePos(editor), at, `Backspace ${JSON.stringify(init)}`);
+      if (init.shiftKey) continue;
+      reset([p("Above", { blockId: "a" }), space(), p("Below", { blockId: "c" })]);
+      editor.commands.setTextSelection(at - 1);
+      keyDown(editor, "Delete", init);
+      assert.equal(selectedSpacePos(editor), at, `Delete ${JSON.stringify(init)}`);
+    }
+    // Delete inside an empty space would take it whole.
+    reset([p("Above", { blockId: "a" }), space(), p("Below", { blockId: "c" })]);
+    editor.commands.setTextSelection(at + 1);
+    press(editor, "Delete");
+    assert.equal(selectedSpacePos(editor), at, "Delete inside an empty space");
+    assert.deepEqual(spaces(editor), [null, 0.5, null]);
+    // Delete at the end of a list, a quote or a toggle above a space would pull the space into it.
+    for (const wrapper of [
+      { type: "bulletList", attrs: { blockId: "l" }, content: [{ type: "listItem", content: [p("one")] }, { type: "listItem", content: [p("two")] }] },
+      { type: "blockquote", attrs: { blockId: "q" }, content: [p("quoted")] },
+    ]) {
+      reset([wrapper, space("Room", "sp")]);
+      const end = editor.state.doc.child(0).nodeSize;
+      editor.commands.setTextSelection(end - (wrapper.type === "bulletList" ? 3 : 2));
+      press(editor, "Delete");
+      assert.equal(selectedSpacePos(editor), end, `Delete at the end of a ${wrapper.type}`);
+      assert.deepEqual(spaces(editor), [null, 0.5]);
+    }
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("a blank line beside a space goes before the space does", () => {
+  const editor = make([p("Above", { blockId: "a" }), p("", { blockId: "blank" }), space("Notes"), p("", { blockId: "after" })]);
+  try {
+    const at = editor.state.doc.child(0).nodeSize + editor.state.doc.child(1).nodeSize;
+    editor.commands.setTextSelection(at + 1);
+    press(editor, "Backspace");
+    assert.deepEqual(texts(editor), ["Above", "Notes", ""], "Backspace at the space's start takes the blank line above");
+    assert.deepEqual(spaces(editor), [null, 0.5, null]);
+    assert.equal(editor.state.selection.from, editor.state.doc.child(0).nodeSize + 1, "the caret stays at the space's start");
+    // Delete on a blank line before a space takes the blank line.
+    editor.commands.setContent({ type: "doc", content: [p("Above", { blockId: "a" }), p("", { blockId: "blank" }), space()] });
+    const blank = editor.state.doc.child(0).nodeSize;
+    editor.commands.setTextSelection(blank + 1);
+    press(editor, "Delete");
+    assert.deepEqual(spaces(editor), [null, 0.5]);
+    assert.equal(editor.state.doc.childCount, 2);
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("the browser's own deletion into a space (a key the editor did not see the caret for) selects it instead", () => {
+  const editor = make([p("Above", { blockId: "a" }), space("Notes"), p("Below", { blockId: "c" })]);
+  try {
+    const at = editor.state.doc.child(0).nodeSize;
+    // Home then Backspace before the editor saw the caret move: the browser would delete from the end of
+    // "Above" to the start of the space's text.
+    const from = editor.view.domAtPos(at - 1);
+    const to = editor.view.domAtPos(at + 1);
+    let prevented = false;
+    const event = { inputType: "deleteContentBackward", getTargetRanges: () => [{ startContainer: from.node, startOffset: from.offset, endContainer: to.node, endOffset: to.offset }], preventDefault: () => (prevented = true) };
+    const handled = editor.view.someProp("handleDOMEvents", (handlers) => handlers.beforeinput?.(editor.view, event as unknown as InputEvent));
+    assert.ok(handled && prevented, "the browser's deletion is stopped");
+    assert.equal(selectedSpacePos(editor), at);
+    assert.deepEqual(texts(editor), ["Above", "Notes", "Below"]);
+    // A deletion inside the space's text is left to the browser.
+    const inside = editor.view.domAtPos(at + 3);
+    const plain = { ...event, getTargetRanges: () => [{ startContainer: inside.node, startOffset: inside.offset - 1, endContainer: inside.node, endOffset: inside.offset }] };
+    assert.ok(!editor.view.someProp("handleDOMEvents", (handlers) => handlers.beforeinput?.(editor.view, plain as unknown as InputEvent)));
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("/space on a space keeps its height; a space turned into a list is a space no more, and Undo brings it back", () => {
+  // Turn into (the block menu) or the "- " shortcut wraps the line in a list.
+  const editor = make([p("Intro", { blockId: "a" }), p("", { blockId: "room", space: 1.5 })]);
+  try {
+    const at = editor.state.doc.child(0).nodeSize;
+    editor.commands.setTextSelection(at + 1);
+    assert.ok(editor.commands.insertWritingSpace());
+    assert.deepEqual(spaces(editor), [null, 1.5]);
+    assert.ok(editor.commands.toggleBulletList());
+    const list = editor.getJSON().content![1]!;
+    assert.equal(list.type, "bulletList");
+    assert.equal(JSON.stringify(list).includes('"space":1.5'), false, "no space inside the list");
+    assert.ok(editor.commands.undo());
+    assert.deepEqual(spaces(editor), [null, 1.5]);
   } finally {
     editor.destroy();
   }

@@ -2,13 +2,14 @@ import { Extension } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
+import { SPACE_ATTR, spaceHeight } from "@ensemble/shared-types/page-blocks";
 
 export const TRAILING_BLOCK_KEY = new PluginKey("trailingBlock");
 
-/** The page already ends on an empty line. */
+/** The page already ends on an empty line (a writing space is room for the pen, not a line to type on). */
 export function endsOnEmptyLine(doc: PMNode): boolean {
   const last = doc.lastChild;
-  return Boolean(last && last.type.name === "paragraph" && last.childCount === 0);
+  return Boolean(last && last.type.name === "paragraph" && last.childCount === 0 && spaceHeight(last.attrs[SPACE_ATTR]) === null);
 }
 
 /** Puts the caret on the page's last empty line, adding that line first when the page ends on something else. */

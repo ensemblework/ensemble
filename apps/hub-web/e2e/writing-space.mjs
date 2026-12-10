@@ -1,8 +1,9 @@
 /**
  * Writing spaces in the page editor (components/editor/writing-space.ts): room that scales with the column at
  * every width, its outline while the caret is in it, /space, Insert space below and Remove space in the
- * block menu, and Backspace selecting a space before removing it. Screenshots in light and dark at desktop,
- * iPad and phone widths go to SHOTS.
+ * block menu, every way a deletion reaches a space selecting it first (the browser's own included), a space
+ * growing with its text, a line to click below a final space, and the page around a first space keeping its
+ * layout. Screenshots in light and dark at desktop, iPad and phone widths go to SHOTS.
  *
  * Run against a local API and web server whose account has the drawings module on:
  *   HUB_API=http://127.0.0.1:4000 HUB_WEB=http://127.0.0.1:3000 SHOTS=/tmp/shots node apps/hub-web/e2e/writing-space.mjs
@@ -63,12 +64,22 @@ const WIDTHS = [
   ["ipad", { width: 834, height: 1194 }],
   ["phone", { width: 390, height: 844 }],
 ];
+// The shell warms every route in development (lib/dev-warm.ts, the sidebar's prefetches). Each compile grows the
+// dev server past the memory gate's limit, so prefetches get an empty answer and only visited routes compile.
+async function noPrefetch(page) {
+  await page.route("**/*", (route) => {
+    const headers = route.request().headers();
+    if (headers["next-router-prefetch"] || headers.purpose === "prefetch") return route.fulfill({ status: 204 });
+    return route.continue();
+  });
+}
 const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 try {
   for (const theme of ["light", "dark"]) {
     assert.equal((await call(session, "/api/settings", "PATCH", { appearance: { theme } })).status, 200);
     for (const [name, viewport] of WIDTHS) {
       const page = await browser.newPage({ viewport, deviceScaleFactor: name === "desktop" ? 1 : 2, hasTouch: name !== "desktop" });
+      await noPrefetch(page);
       // A dev server compiles a page on its first visit (about 30 s for a page).
       page.setDefaultNavigationTimeout(240_000);
       page.setDefaultTimeout(120_000);
@@ -121,9 +132,102 @@ try {
           assert.equal(await page.locator(".ProseMirror > p[data-space]").count(), 3);
         }
       }
+      // Closing while "Saving…" would drop steps not yet sent.
+      await page.getByText("All changes saved").first().waitFor();
       await page.close();
     }
   }
+
+  // ── Each way a deletion reaches a space selects it first; the page around a space keeps its layout ──
+  const made = await call(session, "/api/pages", "POST", { title: "Guarded rooms" });
+  assert.equal(made.status, 201, made.text);
+  const guardedId = made.body.page.id;
+  const guarded = {
+    type: "doc",
+    content: [
+      { type: "heading", attrs: { level: 2 }, content: text("Plan") },
+      { type: "paragraph", content: text("Above the room.") },
+      { type: "paragraph", attrs: { space: 0.3 }, content: text("Room text") },
+      { type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph", content: text("one") }] }] },
+      { type: "paragraph", attrs: { space: 0.2 } },
+      { type: "paragraph", attrs: { space: 0.05 }, content: text("A long note written into a short space, long enough to wrap over several lines at this width so the space has to grow to hold it, as an aspect ratio lets it. ".repeat(3)) },
+      { type: "paragraph", attrs: { space: 0.2 } },
+    ],
+  };
+  assert.equal((await call(session, `/api/pages/${guardedId}`, "PUT", { revision: 1, content: guarded })).status, 200);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await noPrefetch(page);
+  page.setDefaultNavigationTimeout(240_000);
+  page.setDefaultTimeout(120_000);
+  await page.addInitScript(() => localStorage.setItem("ensemble.appearance", JSON.stringify({ theme: "light" })));
+  await page.context().addCookies([{ name: "ensemble_session", value: session, url: WEB }]);
+  await page.goto(`${WEB}/pages/${guardedId}`, { waitUntil: "domcontentloaded" });
+  await page.locator('.ProseMirror[contenteditable="true"] p[data-space]').first().waitFor();
+  await page.waitForTimeout(600);
+  const rooms = () => page.locator(".ProseMirror > p[data-space]").count();
+  const blocks = () => page.evaluate(() => [...document.querySelectorAll(".ProseMirror > *")].map((node) => node.textContent));
+  const selectedSpace = () => page.locator(".ProseMirror > p[data-space].block-selected").count();
+  const caretAt = async (locator, where) => {
+    await locator.click();
+    await page.keyboard.press(where);
+  };
+  const roomText = page.locator(".ProseMirror > p[data-space]").filter({ hasText: "Room text" });
+  // A space grows to hold its text.
+  const grown = await page.locator(".ProseMirror > p[data-space]").nth(2).evaluate((node) => node.scrollHeight <= node.clientHeight + 1);
+  assert.ok(grown, "a space's text never overflows it");
+  // Home then Backspace with no pause: the browser's own deletion is stopped and the space selected.
+  await caretAt(roomText, "End");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Backspace");
+  assert.equal(await rooms(), 4, "Home then Backspace keeps the space");
+  assert.equal(await selectedSpace(), 1, "and selects it");
+  // A second press keeps the text, as Remove space does.
+  await page.keyboard.press("Backspace");
+  assert.equal(await rooms(), 3);
+  assert.ok((await blocks()).includes("Room text"), "the text stays as an ordinary line");
+  await page.keyboard.press("Control+z");
+  await roomText.waitFor();
+  // Ctrl+Backspace at a space's start.
+  await caretAt(roomText, "Home");
+  await page.waitForTimeout(100);
+  await page.keyboard.press("Control+Backspace");
+  assert.equal(await rooms(), 4, "Ctrl+Backspace keeps the space");
+  // Delete at the end of the list above an empty space.
+  await caretAt(page.locator(".ProseMirror li p").first(), "End");
+  await page.keyboard.press("Delete");
+  assert.equal(await rooms(), 4, "Delete at the end of a list keeps the space after it");
+  // Delete inside an empty space.
+  await page.locator(".ProseMirror > p[data-space]").nth(1).click();
+  await page.keyboard.press("Delete");
+  assert.equal(await rooms(), 4, "Delete inside an empty space keeps it");
+  // A page that ends on a space still has a line to click below it.
+  await page.locator(".trailing-line").click();
+  await page.keyboard.type("After the room");
+  const last = await page.evaluate(() => {
+    const node = document.querySelector(".ProseMirror > p:last-of-type");
+    return { text: node.textContent, space: node.hasAttribute("data-space") };
+  });
+  assert.deepEqual(last, { text: "After the room", space: false });
+  assert.equal(await rooms(), 4);
+  // The first space under a heading moves nothing above it.
+  const plain = await call(session, "/api/pages", "POST", { title: "No room yet" });
+  const plainId = plain.body.page.id;
+  assert.equal((await call(session, `/api/pages/${plainId}`, "PUT", { revision: 1, content: { type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: text("Title") }, { type: "paragraph", content: text("Line one") }, { type: "paragraph", content: text("Line two") }] } })).status, 200);
+  await page.getByText("All changes saved").first().waitFor();
+  await page.goto(`${WEB}/pages/${plainId}`, { waitUntil: "domcontentloaded" });
+  await page.locator('.ProseMirror[contenteditable="true"]').waitFor();
+  await page.waitForTimeout(600);
+  const tops = () => page.evaluate(() => [...document.querySelectorAll(".ProseMirror > *")].slice(0, 3).map((node) => Math.round(node.getBoundingClientRect().top)));
+  const before = await tops();
+  await caretAt(page.locator(".ProseMirror > p").last(), "End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/space");
+  await page.getByRole("option", { name: /Writing space/ }).waitFor();
+  await page.keyboard.press("Enter");
+  await page.locator(".ProseMirror > p[data-space]").waitFor();
+  assert.deepEqual(await tops(), before, "the heading and lines above the first space stay put");
+  await page.getByText("All changes saved").first().waitFor();
+  await page.close();
   console.log("writing spaces ok", { pageId, shots: SHOTS });
 } finally {
   await browser.close();

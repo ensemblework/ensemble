@@ -359,8 +359,8 @@ function yieldingBlocks(tops: ReadonlyArray<Top>): Set<number> {
   return yielding;
 }
 
-type Summary = { ids: readonly string[]; clean: boolean };
-const NOTHING: Summary = { ids: [], clean: true };
+type Summary = { ids: readonly string[]; clean: boolean; spaceInside: boolean };
+const NOTHING: Summary = { ids: [], clean: true, spaceInside: false };
 /** ProseMirror nodes never change, so a block's summary is kept for as long as the block is. */
 const summaries = new WeakMap<object, Summary>();
 
@@ -376,14 +376,18 @@ function summarize(node: BlockNode): Summary {
   if (isBlockId(id)) ids.push(id);
   else if (id !== undefined && id !== null) clean = false;
   if (space !== undefined && space !== null && spaceHeight(space) !== space) clean = false;
+  // A space below the top level (a space turned into a list, pasted into a quote) is not one: it is cleared.
+  let spaceInside = false;
   if (!node.isLeaf) {
     node.forEach((child) => {
       const inner = summarize(child);
       if (inner.ids.length) ids.push(...inner.ids);
       if (!inner.clean) clean = false;
+      const childSpace = child.attrs[SPACE_ATTR];
+      if (inner.spaceInside || (childSpace !== undefined && childSpace !== null)) spaceInside = true;
     });
   }
-  const summary = { ids, clean };
+  const summary = { ids, clean, spaceInside };
   summaries.set(node, summary);
   return summary;
 }
@@ -403,7 +407,7 @@ function followsRules(doc: BlockNode): boolean {
       return;
     }
     const summary = summarize(top);
-    if (!summary.clean) ok = false;
+    if (!summary.clean || summary.spaceInside) ok = false;
     for (const id of summary.ids) {
       if (seen.has(id)) ok = false;
       seen.add(id);
@@ -469,7 +473,7 @@ export function blockAttrChanges(doc: BlockNode, options: { newId?: () => string
     if (!spaceGone && Object.prototype.hasOwnProperty.call(node.attrs, SPACE_ATTR)) {
       const space = node.attrs[SPACE_ATTR];
       if (space !== null && space !== undefined) {
-        const height = spaceHeight(space);
+        const height = top ? spaceHeight(space) : null;
         if (height !== space) changes.push({ pos, attr: SPACE_ATTR, value: height });
       }
     }
@@ -556,7 +560,7 @@ export function normalizeBlocks(
       if (splitSpace(tops, index, yielding)) drop(SPACE_ATTR);
     } else drop(BLOCK_ID_ATTR);
     if (has(attrs, SPACE_ATTR)) {
-      const height = node.type === "paragraph" ? spaceHeight(attrs![SPACE_ATTR]) : null;
+      const height = top && node.type === "paragraph" ? spaceHeight(attrs![SPACE_ATTR]) : null;
       if (height === null) drop(SPACE_ATTR);
       else if (height !== attrs![SPACE_ATTR]) set(SPACE_ATTR, height);
     }
