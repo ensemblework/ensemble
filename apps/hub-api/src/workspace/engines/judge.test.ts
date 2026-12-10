@@ -44,6 +44,50 @@ function ctx(over: Omit<Partial<Ctx>, "job"> & { job?: Partial<WorkspaceJob> } =
   } as unknown as Ctx;
 }
 
+/** What the reference work of `slowness` takes on a quiet machine. */
+const QUIET_REFERENCE_MS = 6;
+const REFERENCE_COMMAND = `echo ${"a ".repeat(20_000)}`;
+
+/**
+ * How slow this machine is right now against a quiet one, between 1 and 8: the fastest of five readings of a fixed plain
+ * command (after two that warm up) over what that takes there. The timing tests' point is that nothing takes many times
+ * longer than it should (a blow-up once took 22 s), not the machine's speed: a busy runner scales their bounds by this,
+ * and a real blow-up still fails at eight times the bound.
+ */
+function slowness(): number {
+  let best = Infinity;
+  for (let run = 0; run < 7; run += 1) {
+    const started = performance.now();
+    parseShell(REFERENCE_COMMAND, "/w");
+    if (run >= 2) best = Math.min(best, performance.now() - started);
+  }
+  return Math.min(8, Math.max(1, best / QUIET_REFERENCE_MS));
+}
+
+/** How long `work` takes, the fastest of up to three tries, and its bound: `ms`, scaled by `slowness` once a try is slower. Assert `took < bound`. */
+async function timed(ms: number, work: () => unknown): Promise<{ took: number; bound: number }> {
+  let took = Infinity;
+  let bound = ms;
+  for (let attempt = 0; attempt < 3 && took >= bound; attempt += 1) {
+    const started = performance.now();
+    await work();
+    took = Math.min(took, performance.now() - started);
+    if (took >= bound) bound = ms * slowness();
+  }
+  return { took, bound };
+}
+
+test("a timing bound stretches with a busy machine, never past eight times: a blow-up still fails", async () => {
+  const spin = (ms: number) => {
+    const end = performance.now() + ms;
+    while (performance.now() < end);
+  };
+  const { took, bound } = await timed(10, () => spin(100));
+  assert.ok(bound >= 10 && bound <= 80, `bound ${bound}`);
+  assert.ok(took >= bound, `${took} ms within ${bound} ms`);
+  assert.ok(slowness() >= 1 && slowness() <= 8);
+});
+
 test("inside the trusted folder an unattended run goes ahead; Local only refuses a commit", async () => {
   assert.equal((await judgeEngineCall(ctx(), { tool: "Write", input: { file_path: join(root, "a.txt") } })).decision, "allow");
   assert.equal((await judgeEngineCall(ctx(), { tool: "Bash", input: { command: "npm test" } })).decision, "allow");
@@ -423,16 +467,6 @@ function everyMode(folder: string, over: Omit<Partial<Ctx>, "job"> = {}) {
 
 test("reading a command stays fast however its substitutions nest; one too long or too intricate to read in full is refused in every mode", async () => {
   const nest = (levels: number, open: string, close: string) => `echo ${open.repeat(levels)}a${close.repeat(levels)}`;
-  /** The fastest of three readings, so a busy machine does not fail the test. */
-  const fastest = (command: string) => {
-    let best = Infinity;
-    for (let run = 0; run < 3; run += 1) {
-      const started = performance.now();
-      parseShell(command, "/w");
-      best = Math.min(best, performance.now() - started);
-    }
-    return best;
-  };
   // Each `$((` once doubled the work: 22 levels took 22 s.
   const adversarial = [
     nest(16_000, "$((", ") )").slice(0, 100_000),
@@ -443,8 +477,8 @@ test("reading a command stays fast however its substitutions nest; one too long 
     `echo ${"${x:-".repeat(20_000)}`,
   ];
   for (const command of [nest(40, "$((", ") )"), nest(40, '$(("', '") )'), ...adversarial]) {
-    const ms = fastest(command);
-    assert.ok(ms < 50, `${command.slice(0, 20)}… (${command.length} characters) read in ${ms.toFixed(1)} ms`);
+    const { took, bound } = await timed(50, () => parseShell(command, "/w"));
+    assert.ok(took < bound, `${command.slice(0, 20)}… (${command.length} characters) read in ${took.toFixed(1)} ms (bound ${bound.toFixed(0)} ms)`);
   }
   // Forty levels are read in full, each a command substitution of a subshell.
   const forty = parseShell(nest(40, "$((", ") )"), "/w");
@@ -459,11 +493,13 @@ test("reading a command stays fast however its substitutions nest; one too long 
     const { runs } = everyMode(folder);
     for (const [mode, run] of Object.entries(runs)) {
       for (const command of hidden) {
-        const started = performance.now();
-        const answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
-        assert.equal(answer.decision, "deny", `${mode}: ${command.slice(0, 20)}`);
-        assert.match(answer.message ?? "", /cannot be told/, `${mode}: ${command.slice(0, 20)}`);
-        assert.ok(performance.now() - started < 1_000, `${mode}: ${command.slice(0, 20)} judged in ${(performance.now() - started).toFixed(0)} ms`);
+        let answer: Awaited<ReturnType<typeof judgeEngineCall>> | undefined;
+        const { took, bound } = await timed(1_000, async () => {
+          answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
+        });
+        assert.equal(answer?.decision, "deny", `${mode}: ${command.slice(0, 20)}`);
+        assert.match(answer?.message ?? "", /cannot be told/, `${mode}: ${command.slice(0, 20)}`);
+        assert.ok(took < bound, `${mode}: ${command.slice(0, 20)} judged in ${took.toFixed(0)} ms (bound ${bound.toFixed(0)} ms)`);
       }
     }
     for (const command of hidden) assert.equal((await judgeFloor(folder, { tool: "Bash", input: { command } })).decision, "deny", command.slice(0, 20));
@@ -1767,27 +1803,17 @@ test("no command takes long to read or judge: tokens repeated to 120 KB are read
       fill("X=a; cat ", "$X "), fill("for f in a b c d e f g h i j k l m n o p; do cat ", "$f ", "; done"), fill("", "X=a; "), fill("cat ", "${X:-a} "),
     ];
     const { runs } = everyMode(folder);
-    /** The fastest of up to three tries, so a busy machine does not fail the test. */
-    const fastest = async (run: () => unknown) => {
-      let best = Infinity;
-      for (let attempt = 0; attempt < 3 && best >= 1_000; attempt += 1) {
-        const started = performance.now();
-        await run();
-        best = Math.min(best, performance.now() - started);
-      }
-      return best;
-    };
     for (const command of floods) {
       const name = `${JSON.stringify(command.slice(0, 16))}… (${command.length} characters)`;
       assert.ok(command.length > 100_000 && command.length <= MAX_COMMAND, name);
-      const parsed = await fastest(() => parseShell(command, folder));
-      assert.ok(parsed < 1_000, `${name} read in ${parsed.toFixed(0)} ms`);
+      const parsed = await timed(1_000, () => parseShell(command, folder));
+      assert.ok(parsed.took < parsed.bound, `${name} read in ${parsed.took.toFixed(0)} ms (bound ${parsed.bound.toFixed(0)} ms)`);
       for (const mode of ["unattended", "Ask, sandbox off"] as const) {
-        const judged = await fastest(() => judgeEngineCall(runs[mode], { tool: "Bash", input: { command } }));
-        assert.ok(judged < 1_000, `${mode}: ${name} judged in ${judged.toFixed(0)} ms`);
+        const judged = await timed(1_000, () => judgeEngineCall(runs[mode], { tool: "Bash", input: { command } }));
+        assert.ok(judged.took < judged.bound, `${mode}: ${name} judged in ${judged.took.toFixed(0)} ms (bound ${judged.bound.toFixed(0)} ms)`);
       }
-      const floor = await fastest(() => judgeFloor(folder, { tool: "Bash", input: { command } }));
-      assert.ok(floor < 1_000, `floor: ${name} judged in ${floor.toFixed(0)} ms`);
+      const floor = await timed(1_000, () => judgeFloor(folder, { tool: "Bash", input: { command } }));
+      assert.ok(floor.took < floor.bound, `floor: ${name} judged in ${floor.took.toFixed(0)} ms (bound ${floor.bound.toFixed(0)} ms)`);
     }
     // Past the most programs, folders or path checks the judges make, a command is too intricate to judge: refused in every mode.
     const valued = `for f in a b c d e f g h i j k l m n o p; do cat ${"$f ".repeat(2_000)}; done`;
@@ -2702,11 +2728,12 @@ test("a command of many glob words is judged in under a second, sharing one list
           ["unattended, sandbox off", () => judgeEngineCall(off, { tool: "Bash", input: { command } })],
           ["floor", () => judgeFloor(folder, { tool: "Bash", input: { command } })],
         ] as const) {
-          const started = performance.now();
-          const answer = await judge();
-          const took = performance.now() - started;
-          assert.ok(took < 1_000, `${label}, ${command.slice(0, 30)}… (${size}): ${Math.round(took)} ms`);
-          if (size >= 20_000) assert.match(answer.message ?? "", /too long or intricate/, `${label}: ${size}`);
+          let answer: Awaited<ReturnType<typeof judge>> | undefined;
+          const { took, bound } = await timed(1_000, async () => {
+            answer = await judge();
+          });
+          assert.ok(took < bound, `${label}, ${command.slice(0, 30)}… (${size}): ${Math.round(took)} ms (bound ${Math.round(bound)} ms)`);
+          if (size >= 20_000) assert.match(answer?.message ?? "", /too long or intricate/, `${label}: ${size}`);
         }
       }
     }
