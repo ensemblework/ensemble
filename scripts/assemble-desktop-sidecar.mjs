@@ -16,8 +16,9 @@ import { buildDisclaim } from "./build-disclaim.mjs";
 import { buildLandrun } from "./build-landrun.mjs";
 import { fetchCuaDriver, fetchWindowsCuaDriver } from "./fetch-cua-driver.mjs";
 import { run } from "./desktop-spawn.mjs";
+import { writeSharedSkills } from "../packages/prompts/scripts/generate.mjs";
 
-import { checkReleaseVersion } from "./release-version.mjs";
+import { checkReleaseVersion, releaseVersion } from "./release-version.mjs";
 checkReleaseVersion();
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -93,9 +94,8 @@ bundleNodeLibraries(nodeSrc, nodeDest);
 mkdirSync(join(appDir, "scripts", "hooks"), { recursive: true });
 for (const file of ["ensemble-hook.mjs", "ensemble-ask-mcp.mjs", "desktop-discovery.mjs"]) cpSync(join(root, "scripts", file), join(appDir, "scripts", "hooks", file));
 
-// The block-diagram skill the assistant's diagrams playbook includes (assistant/diagram-skill.ts looks in <app>/skills).
-mkdirSync(join(appDir, "skills", "block-diagrams"), { recursive: true });
-cpSync(join(root, ".github", "skills", "block-diagrams", "SKILL.md"), join(appDir, "skills", "block-diagrams", "SKILL.md"));
+// Ensemble's own skills as files (<sidecar>/share/skills, docs/04 §2.1); the API itself reads the compiled module.
+writeSharedSkills(join(dest, "share", "skills"), { release: releaseVersion });
 
 // Linux: the Landlock helper the sandbox falls back to where bubblewrap is missing or blocked
 // (workspace/sandbox/linux.ts looks for <sidecar>/bin/landrun).

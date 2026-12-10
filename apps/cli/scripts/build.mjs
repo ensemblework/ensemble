@@ -11,6 +11,7 @@ const testing = process.argv.includes("--testing");
 const version = testing ? process.env.ENSEMBLE_TEST_CLI_VERSION || `${releaseVersion}-testing.0` : releaseVersion;
 if (testing && !new RegExp(`^${releaseVersion.replaceAll(".", "\\.")}-testing\\.\\d+$`).test(version)) throw new Error("Testing CLI version must match release.json with a -testing.<build> suffix.");
 const outfile = join(root, "dist", testing ? "ensemble-test.mjs" : "ensemble.mjs");
+const { writeSharedSkills } = await import("../../../packages/prompts/scripts/generate.mjs");
 const { testingInstallers } = await import("../../../scripts/testing-cli.mjs");
 const installers = testing ? testingInstallers() : {
   sh: await readFile(join(root, "../landing/public/install.sh"), "utf8"),
@@ -56,3 +57,7 @@ await esbuild.build({
 });
 
 await chmod(outfile, 0o755);
+
+// Ensemble's own skills as files beside the bundle (share/skills): the npm package and the archives carry them,
+// and `ensemble mcp` finds them from the bundle's place (@ensemble/skill-library/local sharedSkillsDir).
+writeSharedSkills(join(root, "share", "skills"), { release: releaseVersion });

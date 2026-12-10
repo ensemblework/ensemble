@@ -5,6 +5,7 @@ import { chmodSync, copyFileSync, cpSync, createReadStream, existsSync, mkdirSyn
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { run as spawnCommand } from "./desktop-spawn.mjs";
+import { writeSharedSkills } from "../packages/prompts/scripts/generate.mjs";
 
 import { releaseVersion, checkReleaseVersion } from "./release-version.mjs";
 checkReleaseVersion();
@@ -59,6 +60,8 @@ if (options.skipSidecar) {
 }
 
 copyFileSync(bundle, join(libDir, "ensemble.mjs"));
+// Ensemble's own skills as files (share/skills, docs/04 §2.1), found from lib/ensemble.mjs at run time.
+writeSharedSkills(join(ensembleDir, "share", "skills"), { release: releaseVersion });
 writeFileSync(join(ensembleDir, "VERSION"), `${version}\n`);
 copyFileSync(join(root, "LICENSE.md"), join(ensembleDir, "LICENSE.md"));
 

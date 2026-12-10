@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
@@ -25,6 +26,8 @@ const temp = mkdtempSync(join(tmpdir(), "ensemble-cli-smoke-"));
 try {
   if (process.platform === "win32") checkWindowsMachine([launcher, join(packageDir, "sidecar", "node.exe")]);
   smokeVersion(launcher, version, temp);
+  smokeSkills(join(packageDir, "share", "skills"), version);
+  if (existsSync(join(packageDir, "sidecar", "app"))) smokeSkills(join(packageDir, "sidecar", "share", "skills"), version);
   if (testing) {
     const wrong = spawnSync(launcher, ["login", "--api", "https://api.ensemblework.com", "--no-browser"], { encoding: "utf8", env: smokeEnv(temp) });
     if (wrong.status === 0 || !wrong.stderr.includes("only")) throw new Error("Testing CLI accepted the production API.");
@@ -81,6 +84,21 @@ function peMachine(file) {
     return header.readUInt16LE(4);
   } finally {
     closeSync(fd);
+  }
+}
+
+/** Ensemble's own skills as files (share/skills): this release's manifest, and every file it lists as hashed. */
+function smokeSkills(dir, version) {
+  const manifestPath = join(dir, "manifest.json");
+  if (!existsSync(manifestPath)) throw new Error(`${manifestPath} is missing: the package has no Ensemble skills.`);
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  if (manifest.schema !== "ensemble.skills.share.v1" || !version.startsWith(manifest.release)) throw new Error(`${manifestPath} is not the skills of ${version} (${manifest.schema} ${manifest.release}).`);
+  if (!manifest.skills?.some((skill) => skill.name === "ensemble")) throw new Error(`${manifestPath} lists no ensemble skill.`);
+  for (const skill of manifest.skills) {
+    for (const file of skill.files) {
+      const path = join(dir, skill.name, ...file.path.split("/"));
+      if (!existsSync(path) || createHash("sha256").update(readFileSync(path)).digest("hex") !== file.sha256) throw new Error(`${path} is missing or differs from the manifest.`);
+    }
   }
 }
 
