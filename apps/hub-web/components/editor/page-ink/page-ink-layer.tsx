@@ -13,7 +13,7 @@ import type { InkAnchorFrame } from "../../ink/store";
 import type { DrawingRouteKind } from "@/lib/api-draw";
 import { SAVE_LABELS, canvasKey } from "@/lib/draw/sync";
 import { useDrawingSync } from "@/lib/draw/use-drawing";
-import { boxOf, keyOf, pageBlocks, textAnchorFor, textPlace, wordsNear, type Box, type PageBlock } from "./anchors";
+import { blockText, boxOf, keyOf, pageBlocks, textAnchorFor, textPlace, wordsNear, type Box, type PageBlock } from "./anchors";
 import { drawKey, setDrawMode, useDrawMode } from "./draw-mode";
 import { releaseInkUndo, setInkUndo } from "./ink-undo";
 import type { PageInkSlots, PageRef, TapRoutes } from "./page-ink";
@@ -318,8 +318,17 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
     };
   }, [editor, body, host?.loaded, relayout, frameId]);
 
-  // Block positions and boxes are read once per layout pass: frameFor runs once per stroke.
-  type Pass = { blocks: PageBlock[]; byId: Map<string, PageBlock>; origin: DOMRect; column: number; area: Box | null; boxes: Map<Element, Box | null>; dirty: Dirty };
+  // Block positions, boxes and text are read once per layout pass: frameFor runs once per stroke.
+  type Pass = {
+    blocks: PageBlock[];
+    byId: Map<string, PageBlock>;
+    origin: DOMRect;
+    column: number;
+    area: Box | null;
+    boxes: Map<Element, Box | null>;
+    texts: Map<Element, ReturnType<typeof blockText>>;
+    dirty: Dirty;
+  };
   const pass = useRef<Pass | null>(null);
   const measure = useCallback((): Pass | null => {
     if (!body) return null;
@@ -341,6 +350,7 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
         column: editor.view.dom.clientWidth || body.clientWidth,
         area: right > left ? { x: left - origin.left, y: outer.top - origin.top, w: right - left, h: outer.height } : null,
         boxes: new Map(),
+        texts: new Map(),
         dirty: taken,
       };
       queueMicrotask(() => {
@@ -458,7 +468,11 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
           placed.current.set(element.id, { block: anchor.block, box, frame: shifted });
           return shifted;
         }
-        const place = textPlace(now.blocks, anchor, element.customData?.ensemble?.at ?? null, now.origin);
+        const place = textPlace(now.blocks, anchor, element.customData?.ensemble?.at ?? null, now.origin, (dom) => {
+          let read = now.texts.get(dom);
+          if (!read) now.texts.set(dom, (read = blockText(dom)));
+          return read;
+        });
         // Only this person's own changes move a mark and save it: others' steps come with their own moves.
         if (place.moved && editable && (now.dirty.local || !now.dirty.remote) && !moves.current.has(element.id)) {
           if (!moves.current.size) queueMicrotask(flushMoves);

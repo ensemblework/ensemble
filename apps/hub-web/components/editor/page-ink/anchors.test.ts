@@ -60,11 +60,12 @@ function page(...rows: Array<{ id: string; text: string; html?: string; shut?: b
 const anchor = (fields: Partial<TextAnchor>): TextAnchor => ({ kind: "text", block: "a", quote: "world", prefix: "Hello ", suffix: " again", start: 6, end: 11, lines: 1, w: 50, h: LINE, ...fields });
 
 describe("finding a mark's words again", () => {
-  it("prefers the words at their offsets, then after their prefix, before their suffix, then the nearest", () => {
+  it("prefers the words with both sides of their context, then one side, then the nearest bare words", () => {
     assert.equal(findQuote("Hello world again", anchor({})), 6);
     assert.equal(findQuote("Oh. Hello world again", anchor({})), 10, "after the prefix");
     assert.equal(findQuote("world, world again", anchor({ prefix: "" })), 7, "before the suffix");
     assert.equal(findQuote("a world b world", anchor({ prefix: "", suffix: "", start: 12 })), 10, "the nearest to where it was");
+    assert.equal(findQuote("a world b", anchor({}), false), -1, "bare words only when asked for");
     assert.equal(findQuote("nothing here", anchor({})), -1);
     assert.equal(findQuote("x", anchor({ quote: "" })), -1);
   });
@@ -98,6 +99,39 @@ describe("where a mark is now", () => {
   it("is hidden while its words are shut in a closed toggle, and lost when they are gone", () => {
     assert.equal(textPlace(page({ id: "a", text: "Hello world again", shut: true }), anchor({}), null, origin).frame, "hidden");
     assert.equal(textPlace(page({ id: "a", text: "Hello there" }), anchor({}), null, origin).frame, null);
+  });
+
+  it("waits hidden in a closed toggle rather than taking the same word in the paragraph below", () => {
+    const [toggle, below] = page({ id: "t", text: "Notes" }, { id: "b", text: "Say world now" });
+    const body = document.createElement("p");
+    body.setAttribute("data-y", "0");
+    body.setAttribute("data-shut", "");
+    body.textContent = "Hello world again";
+    toggle!.dom.append(body);
+    const inside: PageBlock = { id: "a", pos: 1, node: { nodeSize: 19, isTextblock: true, textContent: body.textContent } as unknown as PageBlock["node"], dom: body, index: -1 };
+    assert.deepEqual(textPlace([toggle!, inside, below!], anchor({}), null, origin), { frame: "hidden" });
+  });
+
+  it("is lost when its words were edited away, not moved to the same word in the block beside it", () => {
+    const blocks = page({ id: "a", text: "Hello again" }, { id: "b", text: "The world is round" });
+    assert.deepEqual(textPlace(blocks, anchor({}), null, origin), { frame: null });
+  });
+
+  it("follows a split to the right one of a word repeated in the new block", () => {
+    // "Look, the cat sat on the cat" with its second "the" marked, then Enter after "Look, ".
+    const blocks = page({ id: "a", text: "Look, " }, { id: "c", text: "the cat sat on the cat" });
+    const place = textPlace(blocks, anchor({ quote: "the", prefix: "Look, the cat sat on ", suffix: " cat", start: 21, end: 24, w: 30 }), null, origin);
+    assert.deepEqual(place.moved, { block: "c", start: 15, end: 18 });
+    assert.deepEqual(place.frame, { x: 150, y: 30, w: 30, h: LINE });
+  });
+
+  it("is not taken in by its word inside a word typed before it", () => {
+    // "Read the book" with "the" marked, then "then " typed before "the": a "the" is still at the old offset.
+    const midway = textPlace(page({ id: "a", text: "Read then the book" }), anchor({ quote: "the", prefix: "Read ", suffix: " book", start: 5, end: 8, w: 30 }), null, origin);
+    assert.deepEqual(midway, { frame: { x: 100, y: 0, w: 30, h: LINE }, moved: undefined });
+    // The same at the start of a block, where the empty prefix agrees with the "the" in "then".
+    const first = textPlace(page({ id: "a", text: "then the book" }), anchor({ quote: "the", prefix: "", suffix: " book", start: 0, end: 3, w: 30 }), null, origin);
+    assert.deepEqual(first, { frame: { x: 50, y: 0, w: 30, h: LINE }, moved: undefined });
   });
 });
 

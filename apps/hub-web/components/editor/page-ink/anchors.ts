@@ -56,7 +56,7 @@ export function boxOf(element: Element, origin: DOMRect): Box | null {
   return { x: left - origin.left, y: top - origin.top, w: right - left, h: bottom - top };
 }
 
-type TextRun = { node: Text; start: number };
+export type TextRun = { node: Text; start: number };
 
 /**
  * A block's text as it reads, and its text nodes with where each starts: the words of mentions count;
@@ -167,28 +167,45 @@ export function textAnchorFor(words: readonly PageWord[], verdict: Extract<Strok
   };
 }
 
+/** Letters and digits: two of them side by side are one word. */
+const LETTER = /[\p{L}\p{N}]/u;
+const runTogether = (a: string, b: string) => LETTER.test(a) && LETTER.test(b);
+
 /**
- * Where a mark's words start in a block's text: at their offsets when they are still there, else after their
- * prefix, else before their suffix, else the occurrence nearest their old offset (the W3C text-quote method).
- * -1 when the words are not in the text.
+ * Where a mark's words start in a block's text (the W3C text-quote method), -1 when they are not there. Each
+ * place the words appear is judged by their context there: both sides agree, then one side, then none (a bare
+ * match, taken only when `bare` allows it, since the same word in another block is other words). An empty
+ * prefix or suffix means the words began or ended their block, so it agrees only there. Among equals, whole
+ * words go before words run into a longer one ("the" in "then"), then the place nearest the old offset: the
+ * offset is a hint and never enough alone, as typing "then " before "the" leaves a "the" at it.
  */
-export function findQuote(text: string, anchor: Pick<TextAnchor, "quote" | "prefix" | "suffix" | "start">): number {
-  const { quote } = anchor;
+export function findQuote(text: string, anchor: Pick<TextAnchor, "quote" | "prefix" | "suffix" | "start">, bare = true): number {
+  const { quote, prefix, suffix } = anchor;
   if (!quote) return -1;
-  if (text.slice(anchor.start, anchor.start + quote.length) === quote) return anchor.start;
-  if (anchor.prefix) {
-    const at = text.indexOf(anchor.prefix + quote);
-    if (at >= 0) return at + anchor.prefix.length;
-  }
-  if (anchor.suffix) {
-    const at = text.indexOf(quote + anchor.suffix);
-    if (at >= 0) return at;
-  }
   let best = -1;
+  let bestRank = -1;
   for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) {
-    if (best < 0 || Math.abs(at - anchor.start) < Math.abs(best - anchor.start)) best = at;
+    const end = at + quote.length;
+    // An anchor made without a prefix or suffix knows nothing of that side, so it never agrees.
+    const before = prefix !== undefined && (prefix ? at >= prefix.length && text.startsWith(prefix, at - prefix.length) : at === 0);
+    const after = suffix !== undefined && (suffix ? text.startsWith(suffix, end) : end === text.length);
+    if (!before && !after && !bare) continue;
+    // A letter now touching words that did not touch one when drawn makes them part of another word.
+    const inWord =
+      (runTogether(text.charAt(at - 1), quote.charAt(0)) && !runTogether(prefix?.slice(-1) ?? "", quote.charAt(0))) ||
+      (runTogether(quote.slice(-1), text.charAt(end)) && !runTogether(quote.slice(-1), suffix?.charAt(0) ?? ""));
+    const rank = (Number(before) + Number(after)) * 2 + (inWord ? 0 : 1);
+    if (rank > bestRank || (rank === bestRank && Math.abs(at - anchor.start) < Math.abs(best - anchor.start))) {
+      best = at;
+      bestRank = rank;
+    }
   }
   return best;
+}
+
+/** The top-level block a block is in: itself when it is at the top. */
+function topOf(blocks: readonly PageBlock[], block: PageBlock): PageBlock | undefined {
+  return block.index >= 0 ? block : blocks.find((top) => top.index >= 0 && top.pos < block.pos && block.pos < top.pos + top.node.nodeSize);
 }
 
 /** The top-level blocks to look in for a mark's words: its own block's top-level block, then the ones beside it. */
@@ -198,7 +215,7 @@ export function searchOrder(blocks: readonly PageBlock[], anchor: TextAnchor, at
   let index = -1;
   if (own) {
     // A block below the top searches within itself first, then its top-level block's neighbours.
-    const top = own.index >= 0 ? own : tops.find((block) => block.pos < own.pos && own.pos < block.pos + block.node.nodeSize);
+    const top = topOf(blocks, own);
     index = top ? tops.indexOf(top) : -1;
     const order = [own, ...(top && top !== own ? [top] : []), tops[index - 1], tops[index + 1]];
     return order.filter((block): block is PageBlock => Boolean(block));
@@ -229,16 +246,28 @@ export type TextPlace = {
 /**
  * The box a mark's words are in now: their union box when they span as many lines as when drawn, otherwise
  * the first line's box (build doc D1). Words whose block is shut (a closed toggle) are hidden, not lost.
+ * Outside its own block only words with some of their context count: the bare words there are other words.
  */
-export function textPlace(blocks: readonly PageBlock[], anchor: TextAnchor, at: { y: number } | null, origin: DOMRect): TextPlace {
+export function textPlace(
+  blocks: readonly PageBlock[],
+  anchor: TextAnchor,
+  at: { y: number } | null,
+  origin: DOMRect,
+  read: (block: Element) => { text: string; runs: TextRun[] } = blockText,
+): TextPlace {
+  const own = blocks.find((block) => block.id === anchor.block);
+  const top = own && topOf(blocks, own);
   let shut = false;
   for (const block of searchOrder(blocks, anchor, at, origin)) {
-    const { text, runs } = blockText(block.dom);
-    const start = findQuote(text, anchor);
+    const { text, runs } = read(block.dom);
+    const start = findQuote(text, anchor, block === own);
     if (start < 0) continue;
     const range = rangeFor(block.dom, runs, start, start + anchor.quote.length);
     const lines = range ? lineBoxes(range, origin) : [];
     if (!lines.length) {
+      // Its words are still where it was drawn, shut in a closed toggle: it waits there rather than taking the
+      // same words in a block nearby.
+      if (block === own || block === top) return { frame: "hidden" };
       shut = true;
       continue;
     }
