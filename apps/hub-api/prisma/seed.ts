@@ -494,7 +494,7 @@ async function upsertSkill(data: {
   name: string;
   description: string;
   body: string;
-  provenance: "bootstrap" | "mined" | "declared";
+  provenance: "bootstrap" | "provisional" | "mined" | "declared";
   minedFrom?: number;
 }) {
   return prisma.skill.upsert({

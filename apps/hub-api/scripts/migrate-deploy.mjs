@@ -92,6 +92,10 @@ function baseline() {
   console.error(
     "This database already has tables and no migration history (Prisma P3005). That is what an earlier pnpm db:push leaves behind. Rows stay. The schema is aligned in place, then the existing migrations are recorded as applied. Do not run prisma migrate reset.",
   );
+  // What a retired migration dropped goes first, as recording that migration as applied says it did.
+  const retired = runPrisma(["db", "execute", "--file", "prisma/before-db-push.sql", "--schema", "prisma/schema.prisma"]);
+  show(retired);
+  if (retired.status !== 0) process.exit(retired.status ?? 1);
   const pushed = runPrisma(["db", "push", "--skip-generate"]);
   show(pushed);
   if (pushed.status !== 0) {

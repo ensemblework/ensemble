@@ -12,7 +12,7 @@
     "module:preview": "tsx scripts/preview-module.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "node scripts/migrate-deploy.mjs",
-    "prisma:push": "node scripts/prisma-with-env.mjs db push && node scripts/prisma-with-env.mjs db execute --file prisma/after-db-push.sql --schema prisma/schema.prisma",
+    "prisma:push": "node scripts/prisma-with-env.mjs db execute --file prisma/before-db-push.sql --schema prisma/schema.prisma && node scripts/prisma-with-env.mjs db push && node scripts/prisma-with-env.mjs db execute --file prisma/after-db-push.sql --schema prisma/schema.prisma",
     "db:seed": "tsx prisma/seed.ts",
     "test:bridge": "node --import tsx --test src/bridge/**/*.test.ts",
     "test:mcp-oauth": "node --import tsx --test --test-concurrency=1 src/routes/mcp-oauth.integration.test.ts",

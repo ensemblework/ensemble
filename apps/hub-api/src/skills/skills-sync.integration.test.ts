@@ -230,6 +230,15 @@ test("the skills triggers: the migration makes them, and after-db-push.sql makes
   assert.equal(await revision(), moved + 1, "run twice, the triggers work once");
 });
 
+test("before-db-push.sql drops exactly what the unused-columns migration drops, and runs on a database that no longer has them", async () => {
+  const { readFileSync } = await import("node:fs");
+  const before = readFileSync(new URL("../../prisma/before-db-push.sql", import.meta.url), "utf8");
+  const migration = readFileSync(new URL("../../prisma/migrations/20261224100000_skills_unused_columns/migration.sql", import.meta.url), "utf8");
+  const dropped = (sql: string) => [...sql.matchAll(/DROP (?:TABLE|COLUMN) IF EXISTS "(\w+)"/g)].map((match) => match[1]).sort();
+  assert.deepEqual(dropped(before), dropped(migration));
+  for (const sql of before.split(/;\n/).map((part) => part.replace(/^(?:--[^\n]*\n|\n)+/, "").trim()).filter(Boolean)) await db.$executeRawUnsafe(sql);
+});
+
 test("the database's manual-only rule never says false where manualOnlyIn says true, and is unsure only when a front matter names a key", async () => {
   const { manualOnlyIn } = await import("@ensemble/skill-library/skill-md");
   const rule = async (body: string, source: object | null = null) => (await db.$queryRaw<Array<{ flag: boolean | null }>>`SELECT skills_manual_only_of(${body}, ${source === null ? null : JSON.stringify(source)}::jsonb) AS flag`)[0]!.flag;
