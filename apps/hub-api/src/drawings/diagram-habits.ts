@@ -1,11 +1,12 @@
-import type { DiagramModel } from "@ensemble/block-diagrams";
+import type { PrismaClient } from "@prisma/client";
+import { parseDiagram, type DiagramModel } from "@ensemble/block-diagrams";
 import type { DiagramHabit, DiagramHabits } from "@ensemble/drawing";
 
 /**
  * How the person draws diagrams, learned from diagrams they made themselves (`block_diagrams.made_by = "person"`) and
  * the notes they wrote on blocks in their own hand (docs/stylus-drawing-build.md D6). Arithmetic only, no model. A
  * habit the person set on Settings › Handwriting (`diagram.set`) is never replaced, and colours are not learned
- * (docs/22 keeps a diagram's colours off unless asked).
+ * (docs/22 keeps a diagram's colours off unless asked). Nothing here leaves Ensemble: no picture, no model.
  */
 export const DIAGRAM_LEARNING = {
   /** Diagrams the person made before their layout and edges are learned. */
@@ -17,6 +18,8 @@ export const DIAGRAM_LEARNING = {
   shapesMax: 6,
   /** Blocks with notes in the person's hand, across at least two diagrams, before labels count as handwritten. */
   minNotes: 3,
+  /** Diagrams one pass reads, the most recently changed first. */
+  diagramsMax: 50,
 } as const;
 
 export type DiagramEvidence = {
@@ -34,15 +37,20 @@ function common<T>(values: readonly T[]): { value: T; share: number } | null {
   return { value, share: count / values.length };
 }
 
-/** The habits with what the evidence shows, and which habits it changed. */
-export function learnDiagramHabits(habits: DiagramHabits, evidence: DiagramEvidence): { habits: DiagramHabits; learned: DiagramHabit[] } {
+/**
+ * The habits with what the evidence shows (`learned` lists every habit learning holds), and which habits it changed.
+ * A habit in `set` is the person's and stays as they set it.
+ */
+export function learnDiagramHabits(habits: DiagramHabits, evidence: DiagramEvidence): { habits: DiagramHabits; changed: DiagramHabit[] } {
   const set = new Set(habits.set ?? []);
   const next: DiagramHabits = { ...habits };
-  const learned: DiagramHabit[] = [];
+  const learned = new Set((habits.learned ?? []).filter((habit) => !set.has(habit)));
+  const changed: DiagramHabit[] = [];
   const take = <K extends "direction" | "edge" | "labels" | "shapes">(habit: K, value: DiagramHabits[K]) => {
-    if (set.has(habit) || JSON.stringify(next[habit]) === JSON.stringify(value)) return;
+    if (set.has(habit)) return;
+    if (JSON.stringify(next[habit]) !== JSON.stringify(value) || !learned.has(habit)) changed.push(habit);
     next[habit] = value;
-    learned.push(habit);
+    learned.add(habit);
   };
 
   const { diagrams } = evidence;
@@ -71,5 +79,33 @@ export function learnDiagramHabits(habits: DiagramHabits, evidence: DiagramEvide
     }
     take("shapes", kept);
   }
-  return { habits: next, learned };
+  delete next.learned;
+  return { habits: learned.size ? { ...next, learned: [...learned] } : next, changed };
+}
+
+/**
+ * What a pass learns from: the diagrams the person made themselves in their own spaces (`made_by` "person"; one an
+ * agent also wrote, or made before authorship was recorded, is left out), the most recently changed first, and the
+ * blocks of any diagram there with notes in the person's own hand (ink they wrote anchored to a block, not ink an
+ * agent wrote in their hand).
+ */
+export async function diagramEvidence(db: PrismaClient, account: string): Promise<DiagramEvidence & { ids: string[] }> {
+  const rows = await db.blockDiagram.findMany({
+    where: { madeBy: "person", deletedAt: null, user: { OR: [{ id: account }, { ownerId: account }] } },
+    orderBy: { updatedAt: "desc" },
+    take: DIAGRAM_LEARNING.diagramsMax,
+    select: { id: true, source: true },
+  });
+  const notes = await db.$queryRaw<Array<{ diagram: string; node: string }>>`
+    SELECT DISTINCT d.target_id AS diagram, e.data->'customData'->'ensemble'->'anchor'->>'id' AS node
+    FROM drawing_documents d
+    JOIN users u ON u.id = d.user_id AND (u.id = ${account} OR u.owner_id = ${account})
+    JOIN block_diagrams b ON b.id = d.target_id AND b.deleted_at IS NULL
+    JOIN drawing_pages p ON p.document_id = d.id
+    JOIN drawing_elements e ON e.page_id = p.id
+    WHERE d.target_kind = 'diagram' AND e.created_by = ${account} AND NOT e.is_deleted AND e.data->>'type' = 'freedraw'
+      AND e.data->'customData'->'ensemble'->'anchor'->>'kind' = 'node'
+      AND e.data->'customData'->'ensemble'->>'by' IS DISTINCT FROM 'agent'
+    LIMIT 1000`;
+  return { ids: rows.map((row) => row.id), diagrams: rows.map((row) => parseDiagram(row.source).model), notes };
 }

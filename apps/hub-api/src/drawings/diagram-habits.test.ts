@@ -16,7 +16,8 @@ test("layout, edges and shapes are learned from the person's diagrams when they 
   assert.equal(out.habits.edge, "elbow");
   assert.deepEqual(out.habits.shapes, ["rounded", "cylinder"], "the shapes covering most blocks");
   assert.equal(out.habits.labels, "typed");
-  assert.deepEqual(out.learned.sort(), ["direction", "edge", "shapes"].sort());
+  assert.deepEqual(out.changed.sort(), ["direction", "edge", "labels", "shapes"].sort(), "labels typed, now learned");
+  assert.deepEqual(out.habits.learned?.sort(), ["direction", "edge", "labels", "shapes"].sort());
   assert.deepEqual(out.habits.colors, habits().colors, "colours are never learned");
 });
 
@@ -25,9 +26,17 @@ test("a habit the person set is never replaced, and too little evidence changes 
   const set = { ...habits(), direction: "down" as const, set: ["direction" as const] };
   const out = learnDiagramHabits(set, { diagrams, notes: [] });
   assert.equal(out.habits.direction, "down", "set by the person");
-  assert.ok(!out.learned.includes("direction"));
+  assert.ok(!out.changed.includes("direction") && !out.habits.learned?.includes("direction"));
   const one = learnDiagramHabits(habits(), { diagrams: [diagrams[0]!], notes: [] });
-  assert.deepEqual(one.learned, [], `fewer than ${DIAGRAM_LEARNING.minDiagrams} diagrams`);
+  assert.deepEqual(one.changed, [], `fewer than ${DIAGRAM_LEARNING.minDiagrams} diagrams`);
+  assert.equal(one.habits.learned, undefined);
+  // A habit learned before and set by the person since is theirs: learning drops it from what it holds.
+  const since = learnDiagramHabits({ ...habits(), direction: "left", set: ["direction"], learned: ["direction", "edge"] }, { diagrams, notes: [] });
+  assert.equal(since.habits.direction, "left");
+  assert.ok(!since.habits.learned?.includes("direction") && since.habits.learned?.includes("edge"));
+  // The same evidence again changes nothing.
+  const again = learnDiagramHabits(out.habits, { diagrams, notes: [] });
+  assert.deepEqual(again.changed, []);
   const split = learnDiagramHabits(habits(), { diagrams: [diagram("direction right", []), diagram("direction left", [])], notes: [] });
   assert.equal(split.habits.direction, "down", "no direction most of them share");
 });

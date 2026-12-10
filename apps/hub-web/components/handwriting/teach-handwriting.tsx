@@ -274,6 +274,7 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
           profile={view.profile}
           version={version}
           allowed={allowed}
+          learning={view.learning?.diagrams}
           onSaved={(next) => {
             client.setQueryData(DRAWING_STYLE_QUERY, next);
             setVersion(next.version);

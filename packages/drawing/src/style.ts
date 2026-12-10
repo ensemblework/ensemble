@@ -78,6 +78,8 @@ export interface DiagramHabits {
   labels: "typed" | "handwritten";
   /** The habits the person set on Settings › Handwriting (the rest are defaults, or learned from their diagrams). */
   set?: DiagramHabit[];
+  /** The habits learned from diagrams the person made themselves; one also in `set` is the person's. */
+  learned?: DiagramHabit[];
 }
 
 export interface StyleProfile {
@@ -419,6 +421,7 @@ export function validateStyleProfile(input: unknown): StyleProfileResult {
         direction: oneOf(diagram.direction, "diagram.direction", ["down", "right", "up", "left"] as const),
         labels: oneOf(diagram.labels, "diagram.labels", ["typed", "handwritten"] as const),
         ...(diagram.set === undefined ? {} : { set: [...new Set(list(diagram.set, "diagram.set", DIAGRAM_HABITS.length, (item, path) => oneOf(item, path, DIAGRAM_HABITS)))] }),
+        ...(diagram.learned === undefined ? {} : { learned: [...new Set(list(diagram.learned, "diagram.learned", DIAGRAM_HABITS.length, (item, path) => oneOf(item, path, DIAGRAM_HABITS)))] }),
       },
       glyphs,
     };

@@ -10,6 +10,7 @@ import {
   ownGlyph,
   slantOf,
   validateStyleProfile,
+  type DiagramHabit,
   type FreedrawElement,
   type Glyph,
   type StyleProfile,
@@ -18,6 +19,7 @@ import { hasModule } from "@ensemble/shared-types/modules";
 import { handwritingStrokes, isHighlighter, strokeGroups, strokesOf, type StrokeGroup } from "./read.js";
 import { newReadBudget, readHandwriting } from "./transcribe.js";
 import { STYLE_LEARNING_STATE } from "./consent.js";
+import { diagramEvidence, learnDiagramHabits } from "./diagram-habits.js";
 import { consentOf, pageElements } from "./view.js";
 
 /**
@@ -33,7 +35,8 @@ import { consentOf, pageElements } from "./view.js";
  * when the person has none of their own. Taught glyphs are never replaced: learning keeps each key it added with the
  * glyph's hash, and a key is its own only while the stored glyph still has that hash. What was read up to (each
  * page's seq), which glyphs were learned, the last pass and the last attempt are kept in a `preference` row, not in
- * the profile. One pass runs at a time in this process (`queueLearning`).
+ * the profile. One pass runs at a time in this process (`queueLearning`). The same pass then learns how the person
+ * draws diagrams from diagrams they made themselves (`learnDrawingStyle`, `learnDiagramStyle`, diagram-habits.ts).
  */
 
 /** When learning runs and how much it takes. */
@@ -100,6 +103,9 @@ export type LearningSummary = z.infer<typeof Summary>;
 const Attempt = z.object({ at: z.string().datetime(), status: z.enum(["learned", "nothing", "retry"]), why: z.string().optional() });
 export type LearningAttempt = z.infer<typeof Attempt>;
 
+const Diagrams = z.object({ at: z.string().datetime(), read: z.number().int().min(0), changed: z.array(z.string()) });
+export type DiagramLearning = z.infer<typeof Diagrams>;
+
 const State = z.object({
   /** Each page's seq learning has read up to. */
   pages: z.record(z.string(), z.number().int()).catch({}).default({}),
@@ -111,6 +117,8 @@ const State = z.object({
   last: Summary.optional().catch(undefined),
   /** The last pass, whatever it came to. */
   attempt: Attempt.optional().catch(undefined),
+  /** The last pass over the person's diagrams: when, how many it read, and the habits it changed. */
+  diagrams: Diagrams.optional().catch(undefined),
 });
 type State = z.infer<typeof State>;
 
@@ -124,8 +132,18 @@ export type LearningResult =
   | { status: "retry"; why: string }
   | { status: "learned"; summary: LearningSummary };
 
+/** What a pass over the person's diagrams came to. */
+export type DiagramLearningResult = { status: "off" } | { status: "nothing" } | { status: "stale" } | { status: "learned"; changed: DiagramHabit[] };
+
 /** What Settings › Handwriting shows about learning. */
-export type LearningView = { last: LearningSummary | null; after: string | null; learned: string[]; attempt: LearningAttempt | null; running: boolean };
+export type LearningView = {
+  last: LearningSummary | null;
+  after: string | null;
+  learned: string[];
+  attempt: LearningAttempt | null;
+  running: boolean;
+  diagrams: DiagramLearning | null;
+};
 
 // ---------------------------------------------------------------- one pass at a time
 
@@ -172,7 +190,7 @@ function ownKeys(glyphs: Readonly<Record<string, Glyph>> | null, learned: State[
     .map(({ key }) => key);
 }
 
-async function loadState(db: PrismaClient, account: string): Promise<State> {
+async function loadState(db: PrismaClient | Prisma.TransactionClient, account: string): Promise<State> {
   const row = await db.preference.findUnique({ where: { userId_key: { userId: account, key: STYLE_LEARNING_STATE } }, select: { value: true, deletedAt: true } });
   const parsed = State.safeParse(row && !row.deletedAt ? row.value : {});
   return parsed.success ? parsed.data : State.parse({});
@@ -199,7 +217,14 @@ export async function learningView(db: PrismaClient, account: string): Promise<L
   const [state, row] = await Promise.all([loadState(db, account), db.drawingStyleProfile.findUnique({ where: { userId: account }, select: { profile: true } })]);
   const raw = (row?.profile as { glyphs?: unknown } | null)?.glyphs;
   const glyphs = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, Glyph>) : null;
-  return { last: state.last ?? null, after: state.after ?? null, learned: ownKeys(glyphs, state.learned), attempt: state.attempt ?? null, running: isLearning(account) };
+  return {
+    last: state.last ?? null,
+    after: state.after ?? null,
+    learned: ownKeys(glyphs, state.learned),
+    attempt: state.attempt ?? null,
+    running: isLearning(account),
+    diagrams: state.diagrams ?? null,
+  };
 }
 
 /**
@@ -212,7 +237,19 @@ export async function learningDue(db: PrismaClient, account: string, at = new Da
   const state = await loadState(db, account);
   if (state.after) return true;
   // An account that has never learned is queued every day; its pass is a cheap scan of pages whose seq moved.
-  return !state.last || at.getTime() - Date.parse(state.last.at) >= STYLE_LEARNING.intervalDays * DAY;
+  if (!state.last || at.getTime() - Date.parse(state.last.at) >= STYLE_LEARNING.intervalDays * DAY) return true;
+  return diagramsDue(db, account, state, at);
+}
+
+/** A week since the last pass over the person's diagrams (or none yet), and a diagram they made changed since. */
+async function diagramsDue(db: PrismaClient, account: string, state: State, at: Date): Promise<boolean> {
+  const since = state.diagrams ? new Date(state.diagrams.at) : null;
+  if (since && at.getTime() - since.getTime() < STYLE_LEARNING.intervalDays * DAY) return false;
+  const changed = await db.blockDiagram.findFirst({
+    where: { madeBy: "person", deletedAt: null, user: { OR: [{ id: account }, { ownerId: account }] }, ...(since ? { updatedAt: { gt: since } } : {}) },
+    select: { id: true },
+  });
+  return changed !== null;
 }
 
 /**
@@ -577,11 +614,54 @@ export async function learnHandwritingStyle(db: PrismaClient, account: string, o
         if (!created.count) return "stale" as const;
       }
     }
-    await saveState(tx, account, { pages: pagesRead, learned: result?.learned ?? state.learned, last: result ? summary : state.last, attempt });
+    await saveState(tx, account, { pages: pagesRead, learned: result?.learned ?? state.learned, last: result ? summary : state.last, attempt, diagrams: state.diagrams });
     return "saved" as const;
   });
   if (saved === "off") return { status: "off" };
   if (saved === "stale") return { status: "stale" };
   // Read but too little to learn from: the notes count as read, and the pass says nothing was learned.
   return result ? { status: "learned", summary } : { status: "nothing", strokes: own.length };
+}
+
+/**
+ * One pass over the diagrams the person made themselves (diagram-habits.ts): their layout, edges, labels and shapes,
+ * by arithmetic, with nothing sent anywhere. Scheduled, at most weekly and only once a diagram of theirs changed;
+ * Learn now runs it at once. The habits are kept on the handwriting profile, so with none saved there is nothing to
+ * keep them on yet. A habit the person set stays theirs; colours are not learned.
+ */
+export async function learnDiagramStyle(db: PrismaClient, account: string, options: { now?: boolean; at?: Date } = {}): Promise<DiagramLearningResult> {
+  const at = options.at ?? new Date();
+  const user = await db.user.findUnique({ where: { id: account }, select: { handwritingAiAt: true, ownerId: true, moduleSet: true } });
+  if (!user || user.ownerId || !user.handwritingAiAt) return { status: "off" };
+  if (!options.now && !hasModule(user.moduleSet, "drawings")) return { status: "off" };
+  if (!options.now && !(await diagramsDue(db, account, await loadState(db, account), at))) return { status: "nothing" };
+  const stored = await storedProfile(db, account);
+  if (!stored) return { status: "nothing" };
+  const evidence = await diagramEvidence(db, account);
+  const { habits, changed } = learnDiagramHabits(stored.profile.diagram, evidence);
+  const checked = validateStyleProfile({ ...stored.profile, diagram: habits });
+  if (!checked.ok) return { status: "nothing" };
+  const moved = JSON.stringify(checked.profile.diagram) !== JSON.stringify(stored.profile.diagram);
+  // With the account row held, as every state write is; a Teach save since the profile was read wins (the version
+  // no longer matches), and the next pass tries again.
+  const saved = await db.$transaction(async (tx) => {
+    if (!(await allowed(tx, account))) return "off" as const;
+    if (moved) {
+      const profile = checked.profile as unknown as Prisma.InputJsonValue;
+      const { count } = await tx.drawingStyleProfile.updateMany({ where: { userId: account, version: stored.version }, data: { profile, version: { increment: 1 } } });
+      if (!count) return "stale" as const;
+    }
+    const state = await loadState(tx, account);
+    await saveState(tx, account, { ...state, diagrams: { at: at.toISOString(), read: evidence.diagrams.length, changed } });
+    return "saved" as const;
+  });
+  if (saved !== "saved") return { status: saved };
+  return changed.length ? { status: "learned", changed } : { status: "nothing" };
+}
+
+/** The daily pass and Learn now: the person's handwriting from their notes, then their habits from their diagrams. */
+export async function learnDrawingStyle(db: PrismaClient, account: string, options: { now?: boolean; at?: Date } = {}): Promise<{ handwriting: LearningResult; diagrams: DiagramLearningResult }> {
+  const handwriting = await learnHandwritingStyle(db, account, options);
+  const diagrams = handwriting.status === "off" ? ({ status: "off" } as const) : await learnDiagramStyle(db, account, options);
+  return { handwriting, diagrams };
 }

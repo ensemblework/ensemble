@@ -474,3 +474,9 @@ html[data-launcher-aside] body > .ask-launcher {
 .hw-diagram-habits > * + * {
   border-top: 1px solid var(--line);
 }
+
+.hw-diagram-learned {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}

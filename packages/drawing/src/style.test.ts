@@ -168,4 +168,7 @@ test("diagram habits the person set are kept, once each, and only habits there a
   assert.equal(validateStyleProfile({ ...base, diagram: { ...base.diagram, set: ["colour"] } }).ok, false);
   const plain = validateStyleProfile(base);
   assert.ok(plain.ok && plain.profile.diagram.set === undefined, "nothing set: no list");
+  const learned = validateStyleProfile({ ...base, diagram: { ...base.diagram, learned: ["shapes", "edge", "shapes"] } });
+  assert.deepEqual(learned.ok && learned.profile.diagram.learned, ["shapes", "edge"], "habits learned from diagrams, once each");
+  assert.equal(validateStyleProfile({ ...base, diagram: { ...base.diagram, learned: ["slant"] } }).ok, false);
 });

@@ -5,7 +5,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { requireBrowserOrPhone } from "../bridge/auth.js";
 import { accountIdOf } from "../lib/auth.js";
 import { declareModule } from "../lib/module-gate.js";
-import { isLearning, learnHandwritingStyle, learningView, queueLearning, resetLearning } from "../drawings/style-learning.js";
+import { isLearning, learnDrawingStyle, learningView, queueLearning, resetLearning } from "../drawings/style-learning.js";
 
 // The drawing style profile (docs/stylus-drawing-build.md D6): one per account, written by Teach my handwriting
 // and by learning from their notes (drawings/style-learning.ts: the weekly pass, or Learn now here), read when an agent draws in the person's
@@ -61,7 +61,7 @@ export async function drawingStyleRoutes(app: FastifyInstance): Promise<void> {
     if (!(await consented(db, userId))) return reply.code(403).send({ error: CONSENT_NEEDED });
     const startedAt = new Date();
     if (!isLearning(userId)) {
-      void queueLearning(userId, () => learnHandwritingStyle(db, userId, { now: true })).catch((error: unknown) => request.log.warn({ err: error, userId }, "Learn now failed"));
+      void queueLearning(userId, () => learnDrawingStyle(db, userId, { now: true })).catch((error: unknown) => request.log.warn({ err: error, userId }, "Learn now failed"));
     }
     const [row, learning] = await Promise.all([db.drawingStyleProfile.findUnique({ where: { userId }, select }), learningView(db, userId)]);
     // Running as far as the page knows, even if the pass already ended: the page then reads its outcome. `startedAt`:

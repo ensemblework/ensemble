@@ -158,7 +158,7 @@ test("a diagram drawn the way the person draws: the habits they set, only then, 
   const ctx = ctxOf(space);
   const drawTool = drawingTools.find((entry) => entry.name === "hub_draw_like_me")!;
   const text = 'node a "Start" shape rectangle\nnode b "End" shape rectangle\nedge a > b';
-  await assert.rejects(() => drawTool.prepare!(ctx, drawTool.input.parse({ title: "Flow", text })), /has not set how they draw diagrams/);
+  await assert.rejects(() => drawTool.prepare!(ctx, drawTool.input.parse({ title: "Flow", text })), /does not know how the person draws diagrams/);
 
   const profile = { ...hand(), diagram: { ...defaultStyleProfile().diagram, direction: "right" as const, edge: "elbow" as const, set: ["direction" as const, "edge" as const] } };
   await h.prisma.drawingStyleProfile.update({ where: { userId: space }, data: { profile: profile as object } });
@@ -171,4 +171,15 @@ test("a diagram drawn the way the person draws: the habits they set, only then, 
   assert.equal(parsed.meta.curve, "elbow");
   assert.deepEqual(Object.keys(parsed.nodes).sort(), ["a", "b"], "the person's blocks, untouched");
   assert.equal(drawTool.alwaysHold, true);
+
+  // Learned from their diagrams: used as a set habit is, and a set one still wins.
+  const learned = { ...hand(), diagram: { ...defaultStyleProfile().diagram, direction: "left" as const, edge: "curved" as const, shapes: ["rounded", "cylinder"], set: ["direction" as const], learned: ["edge" as const, "shapes" as const] } };
+  await h.prisma.drawingStyleProfile.update({ where: { userId: space }, data: { profile: learned as object } });
+  const again = await drawTool.prepare!(ctx, drawTool.input.parse({ title: "Learned", text: `${text}\nnode c "Store" shape cylinder` }));
+  assert.match(await drawTool.preview!(ctx, again as never), /laid out right to left, curved edges, plain blocks drawn rounded/);
+  const second = await h.prisma.$transaction((tx) => withUndoGroup(tx, { userId: space, actor: "agent", subject: drawTool.name }, () => drawTool.run({ ...ctx, tx }, again as never)));
+  const shaped = parseDiagram((await h.prisma.blockDiagram.findUniqueOrThrow({ where: { id: (second.result.data as { id: string }).id } })).source).model;
+  assert.equal(shaped.meta.curve, "curved");
+  assert.equal(shaped.nodes.a?.shape, "rounded", "a plain block takes the shape the person uses most");
+  assert.equal(shaped.nodes.c?.shape, "cylinder", "a shape the text chose stays");
 });

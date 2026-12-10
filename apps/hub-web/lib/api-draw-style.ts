@@ -6,7 +6,16 @@ export type LearningSummary = { at: string; strokes: number; read: number; words
 /** The last pass, whatever it came to: `retry` when no model could read the handwriting (`why`). */
 export type LearningAttempt = { at: string; status: "learned" | "nothing" | "retry"; why?: string };
 /** Learning's state: its last pass that learned, one announced for `after`, the glyph keys it added and the person has not taught since, the last attempt, and whether a pass is running. */
-export type LearningView = { last: LearningSummary | null; after: string | null; learned: string[]; attempt: LearningAttempt | null; running: boolean };
+/** The last pass over the diagrams the person made: when, how many it read, and the habits it changed. */
+export type DiagramLearning = { at: string; read: number; changed: string[] };
+export type LearningView = {
+  last: LearningSummary | null;
+  after: string | null;
+  learned: string[];
+  attempt: LearningAttempt | null;
+  running: boolean;
+  diagrams?: DiagramLearning | null;
+};
 
 /** The account's drawing style profile (hub-api routes/drawing-style.ts): theirs in every space. */
 export type DrawingStyleView = { profile: StyleProfile | null; version: number; glyphCount: number; updatedAt: string | null; learning?: LearningView };

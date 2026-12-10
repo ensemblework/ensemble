@@ -490,9 +490,32 @@ if (SESSION_NO_INK) {
   await layout.selectOption("");
   await page.waitForTimeout(400);
   assert.deepEqual((await call("GET", "/api/drawings/style")).json.profile.diagram.set, ["edge"]);
+
+  // Learned from diagrams the person made: two run left to right, with rounded blocks. Learn now learns the layout
+  // (no longer set) and the shapes; the edges stay as the person set them.
+  const blocks = (n) => Array.from({ length: n }, (_, i) => `node b${i} "Step ${i}" shape rounded`).join("\n");
+  for (const title of ["Plan", "Flow"]) {
+    const made = await call("POST", "/api/diagrams", { title, source: `direction right\ncurve curved\n${blocks(4)}` });
+    assert.equal(made.status, 201, JSON.stringify(made.json));
+  }
+  await page.getByRole("button", { name: "Learn now" }).click();
+  const learned = page.locator(".hw-diagram-learned");
+  await learned.waitFor({ timeout: 60_000 });
+  await page.waitForFunction(() => /from 2 diagrams you made/.test(document.querySelector(".hw-diagram-learned")?.textContent ?? ""), null, { timeout: 60_000 });
+  const text = await learned.textContent();
+  assert.match(text, /layout/);
+  assert.match(text, /Blocks you draw most: rounded/);
+  assert.equal(await layout.locator("option").first().textContent(), "Learned: Left to right");
+  assert.equal(await layout.inputValue(), "", "learned, not set");
+  assert.equal(await page.getByLabel("Edges of your diagrams").inputValue(), "elbow", "the person's own edges stay");
+  const after = (await call("GET", "/api/drawings/style")).json.profile.diagram;
+  assert.equal(after.edge, "elbow");
+  assert.ok(after.learned.includes("direction") && !after.learned.includes("edge"));
+  await layout.scrollIntoViewIfNeeded();
+  await shot(page, "12-diagram-habits-learned-desktop-light");
   assert.deepEqual(errors, []);
   await context.close();
-  console.log("ok: how you draw diagrams is set, saved and unset");
+  console.log("ok: how you draw diagrams is set, saved, unset, and learned from the person's diagrams");
 }
 
 await browser.close();
