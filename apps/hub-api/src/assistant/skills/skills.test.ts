@@ -15,6 +15,7 @@ import { appNames } from "../connections.js";
 import { APP_TOOL_LIST, TOOLS, TOOL_NAMES, getTool, toolsFor } from "../registry.js";
 import { assistantInstructions } from "../state.js";
 import type { AnyHubTool } from "../types.js";
+import { CONTEXT_TOOLS, RUN_ACTION_TOOLS } from "../../workspace/context-tools.js";
 import { CORE_TOOLS, advertisedTools, allPlaybooks, appMap, findPlaybook, playbooksFor, routePlaybooks, setToolCatalog, shownPlaybooks } from "./index.js";
 
 const KNOWN = new Set([...TOOL_NAMES, ...APP_TOOL_LIST.map((tool) => tool.name), "apps_search", "apps_read", "apps_post_update"]);
@@ -228,6 +229,16 @@ test("the map points an agent at a guide with text of its own, or at the skill i
       assert.ok(own.length > 80 && !/^This assistant/.test(own), `${name}: an agent reading references/${name}.md gets text of its own`);
     }
   }
+});
+
+test("the map names an agent's Ensemble tools as every agent has them, and an editor's own only as the editor's", () => {
+  const everyAgent = new Set<string>([...CONTEXT_TOOLS, ...RUN_ACTION_TOOLS]);
+  const map = appMap();
+  for (const sentence of map.split(/(?<=[.;:])\s+|\n/)) {
+    for (const tool of sentence.match(/\bensemble_[a-z_]+\b/g) ?? [])
+      assert.ok(everyAgent.has(tool) || /\beditor\b/.test(sentence), `the map names ${tool} for every agent, but the run server lacks it: ${sentence}`);
+  }
+  for (const tool of ["ensemble_context", "ensemble_search", "ensemble_actions", "ensemble_act"]) assert.ok(everyAgent.has(tool), `${tool} is the run server's`);
 });
 
 test("module playbooks follow the person's modules", () => {

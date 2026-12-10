@@ -18,13 +18,15 @@ Ensemble is the person's workspace. Each thing in it is a record with an id and 
 
 ## Find
 
-- Start from the work. One record with everything linked to it (where a task came from and the words asked, people and their roles, dependencies, related and earlier work): `hub_item_context`, or `ensemble_brief` and `ensemble_context` through MCP. Follow a handle from a result to step further.
+The assistant has Ensemble's actions as `hub_…` tools. An agent has its own Ensemble tools: every agent has `ensemble_context`, `ensemble_search`, and `ensemble_actions` to list the same actions with `ensemble_act` to run one; an editor connected through the Context Bridge also has `ensemble_brief`, `ensemble_files` and `ensemble_get_file`.
+
+- Start from the work. One record with everything linked to it (where a task came from and the words asked, people and their roles, dependencies, related and earlier work): `hub_item_context` in the assistant, `ensemble_context` for an agent (an editor's `ensemble_brief` starts from the task it works on). Follow a handle from a result to step further.
 - Words: ranked search across everything, `hub_search_work` (`ensemble_search`); each area has its list tools. Use the ids they return, never a guessed one.
-- Files: `hub_list_files` and `hub_view_file` (`ensemble_files`, `ensemble_get_file`).
+- Files: `hub_list_files`, and `hub_view_file` to read one, in the assistant; an agent runs `hub_list_files` with `ensemble_act` (an editor reads a file with `ensemble_get_file`).
 
 ## Change
 
-- The Hub assistant has Ensemble's actions (`hub_…`) as tools; an agent connected through MCP lists them with `ensemble_actions` and runs one with `ensemble_act`. Read a record before changing it, and change only what the person asked for: most writes take its current title (`matchTitle`), so the wrong one is never changed.
+- The assistant calls an action itself; an agent runs it with `ensemble_act`. Read a record before changing it, and change only what the person asked for: most writes take its current title (`matchTitle`), so the wrong one is never changed.
 - In the assistant a write runs now or waits for the person's Apply, as its write mode says; `ensemble_act` runs at once. The result says which: report that, never more. Ensemble's Undo has the change.
 - Writes where one needs another's new id: `hub_run_workflow`, one plan with `$ref`s. Restore from Trash, a page to a task and back, file tags and internal comments: `hub_manage_record`.
 
