@@ -109,7 +109,8 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
   // A development-only page in a build that leaves it out: a real 404 from here. A rewrite to the not-found page
-  // lost its status under `next start` for these prerendered routes.
+  // loses its status under `next start` (for every unknown URL, not only these: they answer 200 with the
+  // not-found page's HTML), so the status is set here.
   if (isDevOnlyRoute(pathname) && !isDevRoute(pathname)) {
     return new NextResponse("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" } });
   }
