@@ -103,7 +103,7 @@ export function promptCatalog(): PromptEntry[] {
       id: "agent.code",
       title: "Coding agent: Code tab",
       when: "A message in the Code tab. A new agent session gets all of it; a later message in the same session gets only what changed since its last one (records, the run's rules, the run profile, skills, the date), then the message.",
-      purpose: "Where it works and how the run works, your run profile's instructions, the skills in its own skill folder, the Ensemble project, the records the thread names, what done means, and a handoff record when it takes over from another session.",
+      purpose: "Where it works and how the run works, your run profile's instructions, the skills it may need (where each one's SKILL.md is on the computer), the Ensemble project, the records the thread names, what done means, and a handoff record when it takes over from another session.",
       body: buildPacket({
         owner: "Mira",
         root: run.root,
@@ -119,7 +119,7 @@ export function promptCatalog(): PromptEntry[] {
           timezone: "Europe/London",
         },
         profile: "Run the tests before you say you are done.",
-        skills: { folder: ".claude/skills", list: [{ name: "ensemble-verify-before-done", description: "Use when you are about to say work is done: check it first." }] },
+        skills: [{ name: "release-notes", line: "- release-notes: Use when writing the notes for a release. → ~/.local/share/com.ensemblework.desktop/skills/<space>/learned/release-notes/SKILL.md" }],
         acceptance: [{ id: "AC-1", text: "The export keeps the column order." }],
         timezone: "Europe/London",
         now: new Date("2026-10-29T09:00:00Z"),

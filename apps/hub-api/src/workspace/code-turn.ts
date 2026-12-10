@@ -1,8 +1,8 @@
 /**
  * The harness around a Code tab turn (docs/16 §9): how the turn's agent session starts (fresh, resume,
- * handoff or fork, workspace/sessions.ts), the handoff record a new session gets, the skills written
- * into the agent's own skill folder, and the turn packet (turn-packet.ts) that goes with the owner's
- * message. A session's later turns get only what changed since the packet it last got; the run keeps
+ * handoff or fork, workspace/sessions.ts), the handoff record a new session gets, the skills the agent is
+ * pointed to on this computer (workspace/run-skills.ts; nothing is written into its folder), and the turn
+ * packet (turn-packet.ts) that goes with the owner's message. A session's later turns get only what changed since the packet it last got; the run keeps
  * what it delivered (`Run.packet`), its version (`Run.promptVersion`) and the skills (`Run.skillIds`,
  * `Run.skillSignatures`).
  */
@@ -11,16 +11,15 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { CompletionSchema, parseCompletion, saveCompletion, type Completion } from "./completion.js";
 import { steerPrompt } from "./engine-watch.js";
-import { bundledSkillName, codingSkills, skillsToWrite, withStoredFiles, writeSkillFolder, type SkillFolder, type WrittenSkill } from "./engines/skill-folders.js";
-import { skillInstructions } from "../lib/skill-body.js";
-import { deviceSkillsRoot } from "../remote/skills.js";
+import { ownerSkillsHere, skillBlock, skillLines, type NamedSkill, type PointedSkill } from "./run-skills.js";
+import { pruneSkillLeftovers } from "./skill-leftovers.js";
 import { buildHandoff, HandoffRecord, renderHandoff, saveHandoff, writeHandoffFile, type HandoffReason } from "./handoff-record.js";
 import { ownWords } from "./mentioned.js";
 import { continuesSessionOf, handoffReasonOf, sessionOperation, type SessionOperation } from "./sessions.js";
 import { isCodeAgentTurn, steerOf } from "./trust.js";
-import { acceptanceOf, buildPacket, packetRecordOf, packetSkills, packetSource, packetSummary, PacketSummarySchema, parsePacketSource, type Criterion, type Delivered, type PacketRecord, type PacketSource } from "./turn-packet.js";
+import { acceptanceOf, buildPacket, packetRecordOf, packetSource, packetSummary, PacketSummarySchema, parsePacketSource, type Criterion, type Delivered, type OwnerSkill, type PacketRecord, type PacketSource } from "./turn-packet.js";
 import type { JobContext } from "./tools.js";
-import { contextPart, keepRunContext, RUN_SKILLS, runContextOf, type RunSkill } from "./run-context.js";
+import { contextPart, keepRunContext, RUN_SKILLS, type RunSkill } from "./run-context.js";
 import { childRoleOf, isTeamLeadTurn, teamPacket, teamSnapshotOf, teamStepOf, teamWaitingOf, teamWakeOf, waitingLines } from "../roles/orchestration.js";
 import { jobOrigin } from "../remote/origin.js";
 import { TEAM_WORKTREES_EVENT } from "../roles/team-worktrees.js";
@@ -76,12 +75,20 @@ export type CodeTurn = {
   record: PacketRecord;
   operation: SessionOperation;
   handoff: { record: HandoffRecord; reason: HandoffReason; file: string | null } | null;
-  skills: SkillFolder | null;
-  /** A read-only turn's skills, which came in its whole packet (`code/16-role-skills`), for the run's record. */
-  inline?: RunSkill[];
-  /** What the skill folder keeps once the turn ends: its skills without the role's own, so no later run loads them (`settleCodeTurnSkills`). */
-  afterTurn?: WrittenSkill[] | null;
+  /** The skills the turn's Skills block points to, in its order (workspace/run-skills.ts). */
+  skills: PointedSkill[];
 };
+
+/** A skill the thread or its role names, as the computer finds it: by its id and text (workspace/run-skills.ts). */
+const namedSkill = (skill: OwnerSkill): NamedSkill => ({
+  id: skill.id,
+  slug: skill.slug,
+  name: skill.name,
+  description: skill.description,
+  ...(skill.kind ? { kind: skill.kind } : {}),
+  ...(skill.body !== undefined ? { body: skill.body } : {}),
+  ...(skill.manualOnly ? { manualOnly: true } : {}),
+});
 
 export type CodeTurnInput = {
   /** How the packet names the owner. */
@@ -103,7 +110,7 @@ export type CodeTurnInput = {
   warn?: (error: unknown, message: string) => void;
 };
 
-/** Everything the turn sends with the owner's message, and how its session starts. Writes the skills and the handoff record. */
+/** Everything the turn sends with the owner's message, and how its session starts. Writes the handoff record. */
 export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "userId" | "root" | "secretEnv" | "accessMode">, input: CodeTurnInput): Promise<CodeTurn> {
   const { prisma, job } = ctx;
   const skipped = (message: string) => (error: unknown) => {
@@ -121,23 +128,17 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
   const resumed = operation === "resume" && Boolean(input.resume);
   const source = input.source ?? parsePacketSource((job.context as { codePacket?: unknown } | null)?.codePacket) ?? (await packetSource(prisma, ctx.userId, job));
 
-  // A lead's own role and a child thread's role bring their skills, after the ones the thread links.
   const role = childRoleOf(job.context);
-  const roleOnly = (source.roleSkills ?? []).filter((skill) => !source.skills.some((linked) => linked.id === skill.id));
-  const ownSkills = [...source.skills, ...roleOnly];
-  // A read-only turn writes nothing in its folder, not even the skill folder: read-only runs read one folder side by side
-  // (workspace/assign.ts `readOnlyKeys`), so its skills come in the packet instead (`inline`).
+  // A read-only turn writes nothing in its folder: read-only runs read one folder side by side (workspace/assign.ts `readOnlyKeys`).
   const folderReadOnly = ctx.accessMode === "review";
-  const bundled = codingSkills();
-  // A library skill's files beside its SKILL.md come from this computer's copy of the owner's skills.
-  const toWrite = await withStoredFiles(skillsToWrite(bundled, ownSkills), deviceSkillsRoot()).catch(() => skillsToWrite(bundled, ownSkills));
-  const written = await writeSkillFolder(ctx.root, job.provider ?? "", toWrite, { readOnly: folderReadOnly }).catch(skipped("could not write the skills for the agent"));
-  const skills = written?.skills.length ? written : null;
-  const inline = folderReadOnly ? inlineSkills(toWrite, bundled, roleOnly, source.skills) : [];
-  // A role's own skills stay in the folder for its turn only, so a run after it (a read-only role's agent loading the
-  // folder's skills by itself) never gets them: what stays is the thread's and Ensemble's, the same for every role.
-  const roleNames = new Set(toWrite.filter((skill) => skill.id && roleOnly.some((own) => own.id === skill.id)).map((skill) => skill.name));
-  const afterTurn = written && skills?.skills.some((skill) => roleNames.has(skill.name)) ? toWrite.filter((skill) => !roleNames.has(skill.name)) : null;
+  // Skill folders an older Ensemble wrote here go, while they are as it left them (workspace/skill-leftovers.ts).
+  if (!folderReadOnly) await pruneSkillLeftovers(ctx.root).catch(skipped("could not take out the skill folders an older Ensemble wrote in this folder"));
+  // The skills the thread names (linked on its tasks, @mentioned), then its role's: a lead's own role or a child thread's.
+  const roleOnly = (source.roleSkills ?? []).filter((skill) => !source.skills.some((linked) => linked.id === skill.id));
+  const fromWeb = jobOrigin(job.context) === "web";
+  const named = (await ownerSkillsHere([...source.skills, ...roleOnly].map(namedSkill)).catch(skipped("could not find the thread's skills on this computer"))) ?? [];
+  const skills =
+    (await skillBlock({ named, work: ownWords(job.instructions), space: fromWeb ? (source.space ?? null) : null, fromWeb, ensembleTools: true }).catch(skipped("could not list the skills for the turn"))) ?? named;
 
   let handoff: CodeTurn["handoff"] = null;
   if (reason && parent) {
@@ -169,8 +170,7 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
     rules: input.rules,
     source,
     profile: profileInstructionsOf(job.context),
-    // No folder written to (a read-only turn, nothing to do there, or it failed): the skills are as the session last had them.
-    skills: !written ? "unchanged" : skills ? { folder: skills.rel, list: skills.skills.map((skill) => ({ name: skill.name, description: skill.description })) } : null,
+    skills: skillLines(skills).map((line, at) => ({ name: skills[at]!.name, line })),
     acceptance: turnCriteria(job.instructions, source.acceptance),
     timezone: source.timezone ?? input.timezone,
     now: input.now,
@@ -182,28 +182,10 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
     team: leads ? teamPacket(leads, input.owner) : null,
     waiting: waitingLines(waiting ?? []),
     role: role ? { name: role.name, instructions: role.instructions, branch: role.worktree?.branch ?? null } : null,
-    inlineSkills: inline,
     from: role && teamStepOf(job.context) ? "lead" : teamWakeOf(job.context) ? "team" : "owner",
   });
   // A steer leads with the note that the turn at work was cut off for it, before what changed and the message.
-  return { prompt: steer && resumed ? steerPrompt(built.prompt) : built.prompt, record: { ...built.record, operation }, operation, handoff, skills, inline: built.record.mode === "full" ? inline.map((skill) => skill.run) : [], afterTurn };
-}
-
-/**
- * A read-only turn's skills for its packet, bounded (`packetSkills`): its role's own first, then the ones the thread
- * links, then Ensemble's bundled ones; each with what the run's record keeps of it.
- */
-function inlineSkills(written: readonly WrittenSkill[], bundled: ReturnType<typeof codingSkills>, roleOnly: PacketSource["skills"], linked: PacketSource["skills"]): Array<{ name: string; body: string; run: RunSkill }> {
-  const runOf = (skill: WrittenSkill | undefined): RunSkill | null => (skill ? { id: skill.id, name: skill.name, source: skill.source, sha256: skill.sha256 } : null);
-  const owner = [...roleOnly, ...linked].map((skill) => ({ name: skill.name, body: skillInstructions(skill.body), run: runOf(written.find((row) => row.id === skill.id)) }));
-  const ours = bundled.map((skill) => ({ name: skill.name, body: skill.body, run: runOf(written.find((row) => row.source === "ensemble" && row.name === bundledSkillName(skill))) }));
-  return packetSkills([...owner, ...ours].filter((skill): skill is { name: string; body: string; run: RunSkill } => skill.run !== null));
-}
-
-/** As a turn ends: the skill folder without the role's own skills it held for the turn (`CodeTurn.afterTurn`). */
-export async function settleCodeTurnSkills(ctx: Pick<JobContext, "root" | "job">, turn: CodeTurn | null): Promise<void> {
-  if (!turn?.afterTurn) return;
-  await writeSkillFolder(ctx.root, ctx.job.provider ?? "", turn.afterTurn);
+  return { prompt: steer && resumed ? steerPrompt(built.prompt) : built.prompt, record: { ...built.record, operation }, operation, handoff, skills };
 }
 
 /**
@@ -212,13 +194,7 @@ export async function settleCodeTurnSkills(ctx: Pick<JobContext, "root" | "job">
  * packet for one the session has, so a turn that fails before the agent gets it must not leave one.
  */
 export async function keepCodeTurnContext(db: Db, runId: string, turn: CodeTurn): Promise<void> {
-  let skills: RunSkill[] = turn.skills?.skills.map(({ id, name, source, sha256 }) => ({ id, name, source, sha256 })) ?? (turn.inline?.length ? turn.inline : []);
-  if (!turn.skills && !turn.inline?.length && turn.operation === "resume" && turn.record.skills.length) {
-    const job = await db.workspaceJob.findUnique({ where: { runId }, select: { continueFromJobId: true } });
-    const parent = job?.continueFromJobId ? await db.workspaceJob.findUnique({ where: { id: job.continueFromJobId }, select: { runId: true } }) : null;
-    const previous = await runContextOf(db, parent?.runId ?? null);
-    if (previous) skills = previous.skills;
-  }
+  const skills: RunSkill[] = turn.skills.slice(0, RUN_SKILLS).map((skill) => skill.run);
   await keepRunContext(db, runId, { schema: "ensemble.run-context/1", promptVersion: turn.record.version, skills, parts: [contextPart("prompt", turn.prompt)] });
 }
 
