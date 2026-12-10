@@ -205,7 +205,7 @@ test("words copied from inside a quote to past it, pasted into an empty quote li
     const slice = doc.slice(from, to);
     assert.equal(slice.openStart, 2, "a quote and its line, open");
     editor.commands.setTextSelection(doc.child(0).nodeSize + doc.child(1).nodeSize + 2);
-    const pasted = editor.view.someProp("transformPasted", (transform) => transform(slice, editor.view)) ?? slice;
+    const pasted = editor.view.someProp("transformPasted", (transform) => transform(slice, editor.view, false)) ?? slice;
     editor.view.dispatch(editor.state.tr.replaceSelection(pasted));
     const content = editor.getJSON().content!;
     assert.deepEqual(content.map((node) => node.type), ["blockquote", "paragraph", "blockquote", "paragraph"], "no quote inside the quote");
