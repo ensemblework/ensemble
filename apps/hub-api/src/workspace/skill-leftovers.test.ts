@@ -115,6 +115,24 @@ test("a run folder whose leftovers are all as left loses them, the record, the f
   assert.equal(await pruneSkillLeftovers(runs, { home }), null, "no record, nothing to do");
 });
 
+test("a record git tracks is the repository's: it, its folders and the exclude file stay as they are", async () => {
+  const root = join(scratch, "committed");
+  mkdirSync(root, { recursive: true });
+  git(root, "init", "-q");
+  const set = { ".claude/skills": ["ensemble-planning", "ensemble-debugging"] };
+  leftovers(root, set);
+  excludeLines(root, "", set);
+  // One folder the record lists is gone; the record itself is committed.
+  rmSync(join(root, ".claude/skills/ensemble-debugging"), { recursive: true });
+  git(root, "add", "-f", ".ensemble/skills.json");
+  git(root, "commit", "-q", "-m", "a record");
+  const exclude = readFileSync(join(root, ".git/info/exclude"), "utf8");
+  assert.equal(await pruneSkillLeftovers(root, { home }), null);
+  assert.ok(existsSync(join(root, ".claude/skills/ensemble-planning/SKILL.md")));
+  assert.equal(git(root, "status", "--porcelain", "--", ".ensemble"), "", "the committed record is untouched");
+  assert.equal(readFileSync(join(root, ".git/info/exclude"), "utf8"), exclude);
+});
+
 test("never through a link, never the home folder, never a folder the record should not name, never a record Ensemble did not write", async () => {
   const outside = join(scratch, "agent-home");
   const linked = join(scratch, "linked");
@@ -131,6 +149,10 @@ test("never through a link, never the home folder, never a folder the record sho
   leftovers(home, set);
   assert.equal(await pruneSkillLeftovers(home, { home }), null, "the home folder's skills are the agents' own");
   assert.ok(existsSync(join(home, ".claude/skills/ensemble-planning")));
+  // A home folder reached through a link is still the home folder.
+  symlinkSync(home, join(scratch, "home-link"));
+  assert.equal(await pruneSkillLeftovers(home, { home: join(scratch, "home-link") }), null);
+  assert.equal(await pruneSkillLeftovers(join(scratch, "home-link"), { home }), null);
 
   const odd = join(scratch, "odd");
   leftovers(odd, { src: ["ensemble-planning"] });

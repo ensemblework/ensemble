@@ -9,7 +9,8 @@
  * Only a folder the record lists goes, and only while it is as Ensemble left it: its SKILL.md with the text the record
  * hashed and no file beside it but those it recorded, each with its git blob id. A folder someone changed since, one git
  * tracks, a link, a skill folder of the agents' own (the home folder's) and anything the record does not list stay as they
- * are. Then the record and the exclude lines Ensemble added for what went.
+ * are. Then the record and the exclude lines Ensemble added for what went. A record git tracks is the repository's, not
+ * Ensemble's: it and everything it lists stay as they are.
  */
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -130,6 +131,13 @@ async function trackedIn(root: string, rel: string): Promise<Set<string> | null>
   return names;
 }
 
+/** Whether git tracks the record in `root` (someone committed it), or cannot tell: then it is not Ensemble's to change. */
+async function recordTracked(root: string): Promise<boolean> {
+  if (!(await repositoryOf(root))) return false;
+  const listed = await git(root, ["-c", "core.fsmonitor=false", "ls-files", "-z", "--", `${RECORD_DIR}/${RECORD_FILE}`]).catch(() => null);
+  return listed === null || listed.length > 0;
+}
+
 /** `root/<rel>` when every part of it is a real folder (never a link); "missing" when it is not there; null for anything else. */
 async function realFolder(root: string, rel: string): Promise<string | "missing" | null> {
   let at = root;
@@ -167,11 +175,12 @@ async function unexclude(root: string, patterns: readonly string[]): Promise<voi
  * record and the exclude file; the record goes when nothing it lists is left. Null when `root` has no record Ensemble wrote.
  */
 export async function pruneSkillLeftovers(root: string, options: { home?: string } = {}): Promise<LeftoverReport | null> {
-  const home = resolve(options.home ?? homedir());
+  const given = resolve(options.home ?? homedir());
+  const home = await realpath(given).catch(() => given);
   const real = await realpath(root).catch(() => null);
-  if (!real || real === home) return null;
+  if (!real || real === home || real === given) return null;
   const record = await readRecord(real);
-  if (!record) return null;
+  if (!record || (await recordTracked(real))) return null;
   const own = skillRootsHere(home);
   const removed: string[] = [];
   const kept: string[] = [];
