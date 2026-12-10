@@ -37,6 +37,21 @@ const browser = await chromium.launch({ executablePath: CHROME, headless: true, 
 
 async function open({ width = 1440, height = 1000, scheme = "light", touch = false, session = SESSION, wait = true } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, hasTouch: touch, isMobile: false });
+  // An account keeps three open places (active-places.ts), and closing a context frees none: each window releases its
+  // place as it closes, as closing the tab does.
+  const close = context.close.bind(context);
+  context.close = async (...args) => {
+    for (const each of context.pages()) {
+      await each
+        .evaluate(async (api) => {
+          const saved = JSON.parse(sessionStorage.getItem("ensemble.active-place") ?? "null");
+          if (!saved?.id) return;
+          await fetch(`${api}/api/auth/places/release`, { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: saved.id, seq: saved.seq + 1000, surface: "hub" }) });
+        }, API)
+        .catch(() => {});
+    }
+    return close(...args);
+  };
   await context.addCookies([{ name: "ensemble_session", value: session, url: WEB }]);
   await context.addInitScript((theme) => localStorage.setItem("ensemble.appearance", JSON.stringify({ theme })), scheme);
   const page = await context.newPage();
