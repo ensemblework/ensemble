@@ -6,7 +6,6 @@ import { fileFormat, hasModule, PageDocument, SKILL_TRUST, SkillSource, skillKin
 import { buildSkillIndex, rankSkills } from "@ensemble/skill-library/rank";
 import { LEARNED_ONLY } from "../lib/skill-kinds.js";
 import { purposeOf } from "../lib/skill-purpose.js";
-import { findSkillsOn, reposOf } from "../skills/manifest.js";
 import { describeFile, filesOnPage, filesOnTask, type AttachedFile } from "../files/attached.js";
 import { pageAgentText } from "../pages/agent-context.js";
 import { pageText as pageDocumentText } from "../pages/markdown.js";
@@ -1153,6 +1152,8 @@ const BRIEF_SKILL_SELECT = { id: true, slug: true, name: true, description: true
  * (“Let editors find my skills”).
  */
 async function briefSkills(db: Db, userId: string, work: { task: { title: string; description: string | null; skillIds: string[] } | null; query?: string; repo: string | null }) {
+  // Loaded on use: skills/manifest.ts reaches the assistant's tools (through bridge/spaces.ts), which load this file.
+  const { findSkillsOn, reposOf } = await import("../skills/manifest.js");
   if (!(await findSkillsOn(db, userId))) return [];
   // Learned skills only: library ones reach editors through find-skill (§5.6), never in place of these.
   const rows = await db.skill.findMany({ where: { userId, deletedAt: null, enabled: true, ...LEARNED_ONLY }, select: BRIEF_SKILL_SELECT, orderBy: [{ updatedAt: "desc" }, { id: "asc" }], take: BRIEF_CANDIDATES });
