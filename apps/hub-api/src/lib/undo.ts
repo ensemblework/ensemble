@@ -185,7 +185,7 @@ export class UndoConflict extends Error {
 
 type Db = Prisma.TransactionClient | PrismaClient;
 
-type Group = { patches: UndoPatch[]; labels: string[] };
+type Group = { patches: UndoPatch[]; labels: string[]; label?: string };
 
 const groups = new AsyncLocalStorage<Group>();
 const lastIds = new WeakMap<object, string>();
@@ -460,6 +460,15 @@ export async function recordInkUndo(
   return writeEntry(db, { userId: input.userId, label: input.label, kind: "create", actor: input.actor, subject: input.subject, href: input.href, patches: [patch] });
 }
 
+/**
+ * Names the open group's entry: one label for a change made of several writes (a page edit and its ink) instead of
+ * each write's own. No-op outside a group.
+ */
+export function undoGroupLabel(label: string): void {
+  const group = groups.getStore();
+  if (group) group.label = label;
+}
+
 /** Several writes inside one transaction become one stack entry. */
 export async function withUndoGroup<T>(db: Prisma.TransactionClient, meta: { userId: string; actor?: Actor; subject: string; href?: string }, fn: () => Promise<T>): Promise<{ result: T; undoEntryId: string | null }> {
   if (groups.getStore()) return { result: await fn(), undoEntryId: null };
@@ -469,7 +478,7 @@ export async function withUndoGroup<T>(db: Prisma.TransactionClient, meta: { use
   if (!group.patches.length) return { result, undoEntryId: null };
   // One label per thing done: a page edit and its ink recorded under one label read once.
   const labels = [...new Set(group.labels)];
-  const label = labels.length === 1 ? labels[0]! : labels.join("; ");
+  const label = group.label ?? (labels.length === 1 ? labels[0]! : labels.join("; "));
   const undoEntryId = await writeEntry(db, {
     userId: meta.userId,
     label,

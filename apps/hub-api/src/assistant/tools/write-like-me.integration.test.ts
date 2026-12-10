@@ -103,7 +103,7 @@ test("words the person has not taught are typed instead", async () => {
   const { space, pageId } = await person();
   const ctx = ctxOf(space);
   const prepared = await tool.prepare!(ctx, tool.input.parse({ route: "page", id: pageId, items: [{ kind: "write", text: "call Sam", at: { after: "b1" } }] }));
-  assert.match(await tool.preview!(ctx, prepared as never), /Type “call Sam” \(No handwriting for "c" yet\.\)/);
+  assert.match(await tool.preview!(ctx, prepared as never), /Type “call Sam” as 1 paragraph after “Grow revenue” \(No handwriting for "c" yet\.\)/);
   await apply(space, prepared);
   assert.deepEqual((await blocks(pageId)).map((block) => block.text), ["Grow revenue", "call Sam", "Next steps"]);
   assert.equal((await ink(space, pageId)).length, 0);

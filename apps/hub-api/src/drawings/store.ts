@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   BatchError,
@@ -300,6 +301,23 @@ async function addPages(tx: Prisma.TransactionClient, document: DocumentRow, acc
       updatedBy: account,
     })),
   });
+}
+
+/**
+ * `documentForTarget` inside a caller's transaction (an Apply that writes ink): the document of a page, task,
+ * project, meeting or diagram, made with its one page if missing. A race with another maker waits for it and takes
+ * its document (`ON CONFLICT DO NOTHING`), never aborting the caller's transaction. Not for files or whiteboards.
+ */
+export async function documentForTargetTx(tx: Prisma.TransactionClient, input: { space: string; account: string; target: Target }) {
+  const { space, account, target } = input;
+  if (target.kind === "whiteboard" || target.kind === "file" || !target.id) throw new DrawingError(409, "Write something on this page before drawing on it.", "no_page");
+  const made = await tx.$executeRaw`
+    INSERT INTO drawing_documents (id, user_id, target_kind, target_id, created_by, updated_by, created_at, updated_at)
+    VALUES (${randomUUID()}, ${space}, ${target.kind}, ${target.id}, ${account}, ${account}, now(), now())
+    ON CONFLICT (user_id, target_kind, target_id) DO NOTHING`;
+  const document = await tx.drawingDocument.findFirstOrThrow({ where: { userId: space, targetKind: target.kind, targetId: target.id } });
+  if (made) await addPages(tx, document, account, [null]);
+  return { document, pages: await documentPages(tx, document.id), created: made > 0 };
 }
 
 /**
