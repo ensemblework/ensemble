@@ -138,7 +138,7 @@ runs:
       run: |
         pnpm --filter @ensemble/skill-library test
         pnpm --filter @ensemble/shared-types exec tsx --test src/skills.test.ts
-        DATABASE_URL=postgresql://localhost/unused pnpm --filter @ensemble/hub-api exec tsx --test src/lib/skill-kinds.test.ts src/workspace/engines/skill-folders.test.ts src/node/skills-snapshot.test.ts src/skills/find.test.ts src/assistant/skills/guides-snapshot.test.ts src/assistant/skills/skills.test.ts
+        DATABASE_URL=postgresql://localhost/unused pnpm --filter @ensemble/hub-api exec tsx --test src/lib/skill-kinds.test.ts src/workspace/run-skills.test.ts src/workspace/skill-leftovers.test.ts src/remote/skills-prune.test.ts src/node/skills-snapshot.test.ts src/skills/find.test.ts src/assistant/skills/guides-snapshot.test.ts src/assistant/skills/skills.test.ts
         pnpm --filter @ensemble/hub-api exec tsx --test --test-concurrency=1 src/skills/library.integration.test.ts src/routes/skills-library.integration.test.ts
         pnpm --filter @ensemble/hub-web exec node --import tsx --test lib/skill-preview.test.ts components/skills/skill-library.test.tsx
     - name: Deployment guards, release scripts, route and test inventories and prompt sections

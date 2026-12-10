@@ -159,6 +159,9 @@ test("the Context Bridge's tool names reach the turn's own tools", () => {
   const create = resolveToolCall({ id: "6", name: "mcp__ensemble__ensemble_create_task", arguments: JSON.stringify({ title: "Write the brief" }) }, offered);
   assert.deepEqual([create.requested.name, JSON.parse(create.requested.arguments)], ["hub_create_tasks", { tasks: [{ title: "Write the brief" }] }]);
   assert.equal(resolveToolCall({ id: "7", name: "functions.hub_list_tasks", arguments: "{}" }, offered).requested.name, "hub_list_tasks");
+  // A search of the public documentation is no guide of hub_how_to's: it reaches nothing here.
+  const docs = resolveToolCall({ id: "8", name: "ensemble_docs", arguments: JSON.stringify({ query: "share a space" }) }, new Map([...offered, ["hub_how_to", {}]]));
+  assert.equal(docs.requested.name, "ensemble_docs");
   assert.equal(plainToolName("Hub-List-Tasks"), "hub_list_tasks");
   assert.match(unknownToolHint("hub_list_task_items", offered.keys())!, /hub_list_tasks/);
 });

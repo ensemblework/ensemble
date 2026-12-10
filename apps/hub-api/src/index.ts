@@ -1,7 +1,7 @@
 import { startMetricsServer } from "./analytics/prometheus.js";
 import { flushAiActivity } from "./lib/ai-activity.js";
 import { env } from "./config.js";
-import type { FastifyBaseLogger } from "fastify";
+import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { hubCorsPolicy } from "./lib/hub-cors.js";
 import { startScheduler } from "./jobs/scheduler.js";
@@ -34,6 +34,14 @@ export type HubServer = {
   close: () => Promise<void>;
   log: FastifyBaseLogger;
 };
+
+async function pruneSkillsAtStart(app: FastifyInstance): Promise<void> {
+  const { pruneKnownLeftovers } = await import("./workspace/skill-leftovers.js");
+  const { pruneRunSkills } = await import("./workspace/run-skills.js");
+  const removed = (await pruneKnownLeftovers(app.prisma)).flatMap((report) => report.removed.map((name) => `${report.folder}/${name}`));
+  if (removed.length) app.log.info({ removed }, "took out the skill folders an older Ensemble wrote in its runs' folders");
+  await pruneRunSkills();
+}
 
 export async function startHub(): Promise<HubServer> {
   assertProductionSafe(process.env);
@@ -73,6 +81,9 @@ export async function startHub(): Promise<HubServer> {
   // records of sessions Ensemble deleted are removed again where the app wrote them back (workspace/engines/app-sessions.ts).
   if (desktop) void syncCodexAppProjects().catch(() => undefined);
   if (desktop) void syncClaudeAppDeletions().catch(() => undefined);
+  // The runner (not an admin-only start) takes out the skill folders older releases wrote in its runs' folders, and the
+  // skill texts kept for runs that no run pointed to for a month (workspace/skill-leftovers.ts, workspace/run-skills.ts).
+  if (desktop && process.env.ENSEMBLE_RUNTIME_MODE !== "admin") void pruneSkillsAtStart(app).catch((error: unknown) => app.log.warn({ err: error }, "could not clean up the skill folders an older Ensemble wrote"));
   const deviceRevokeBus = await startDeviceRevokeBus();
   if (!deviceRevokeBus) {
     app.log.warn("Redis pub/sub is down, so a revoked computer is disconnected only on this API process");

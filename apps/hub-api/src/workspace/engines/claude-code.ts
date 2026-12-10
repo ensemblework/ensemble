@@ -94,16 +94,23 @@ export function claudeFilesystem(input: {
   toolchain?: string[];
   /** The agents' skill folders (`engines/skills.ts`): readable in every mode, as the agent reads them itself. */
   skills?: string[];
+  /**
+   * The skill folders this run was given (`JobContext.skillReads`), which lie in folders `closed` shuts (Ensemble's data
+   * folder, its install): opened for reading in every mode, as the narrower path decides in Claude Code's sandbox.
+   */
+  ensembleSkills?: string[];
 }): ClaudeFilesystem {
   const denyWrite = [...input.closed, ...(input.readOnly ?? [])];
+  const ensemble = input.ensembleSkills ?? [];
   if (input.access === "none") {
     // Claude Code sources its shell snapshot from its own folder before each command.
-    const allowRead = [...input.writable, ...(input.readOnly ?? []), ...(input.toolchain ?? []), ...(input.skills ?? []), join(input.home, ".claude", "shell-snapshots")];
+    const allowRead = [...new Set([...input.writable, ...(input.readOnly ?? []), ...(input.toolchain ?? []), ...(input.skills ?? []), ...ensemble, join(input.home, ".claude", "shell-snapshots")])];
     return { allowWrite: input.writable, denyWrite, denyRead: [input.home, ...input.closed], allowRead };
   }
-  if (input.access === "read") return { allowWrite: input.writable, denyWrite, denyRead: input.closed };
+  const reads = ensemble.length ? { allowRead: ensemble } : {};
+  if (input.access === "read") return { allowWrite: input.writable, denyWrite, denyRead: input.closed, ...reads };
   const own = (input.homeEntries ?? []).filter((name) => !name.startsWith(".") && !HOME_APP_FOLDERS.has(name)).map((name) => join(input.home, name));
-  return { allowWrite: [...new Set([...input.writable, ...own])], denyWrite, denyRead: input.closed };
+  return { allowWrite: [...new Set([...input.writable, ...own])], denyWrite, denyRead: input.closed, ...reads };
 }
 
 /**
@@ -232,6 +239,7 @@ export async function runClaudeCode(
     homeEntries: access === "read-write" ? await readdir(home).catch(() => []) : [],
     toolchain: (process.platform === "darwin" ? TOOLCHAIN_HOME_READS : process.platform === "linux" ? LINUX_TOOLCHAIN_HOME : []).map((name) => join(home, name)),
     skills: skillRootsHere(home),
+    ensembleSkills: ctx.skillReads ?? [],
   });
   // The model, its context window, thinking level and fast mode as Claude Code takes them (shared-types/claude-models.ts).
   const launch = claudeLaunch({ model: options.model, effort: options.effort, context: options.context ?? null, fast: options.fast === true });

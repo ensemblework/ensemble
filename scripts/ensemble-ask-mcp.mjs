@@ -42,6 +42,10 @@
  * that hand work to its roles: ensemble_delegate, ensemble_message_role and ensemble_team. A role's own
  * thread never gets them.
  *
+ * In every one of them it offers ensemble_find_skill and ensemble_load_skill: the skills on this computer that fit
+ * the work (Ensemble's own for agents, and the person's of the run's space), each with the path of its SKILL.md here,
+ * answered by /api/engine/tool from files on this computer (hub-api src/workspace/run-skills.ts), never by Ensemble's server.
+ *
  * In both it offers secret_http: a web request made by this computer's Ensemble with one of the
  * person's saved secrets put in where {{NAME}} appears, only to the destinations they allowed for it,
  * the answer coming back with the value hidden (hub-api src/credentials/secret-http.ts, docs/35 §8.7).
@@ -197,6 +201,37 @@ const APP_CALL_TOOL = {
     required: ["tool"],
   },
 };
+
+/** Skills on this computer (hub-api src/workspace/run-skills.ts): the finder `ensemble mcp` uses, over files here. */
+const SKILL_TOOLS = [
+  {
+    name: "ensemble_find_skill",
+    description:
+      "Find the skills that fit what you are about to do, best first: Ensemble's own skills for agents and the person's (how they like work done, and skills they added from a library). Each match has an id and the path of its SKILL.md on this computer, to read with your own tools; the clearly best one or two come with their text. A skill marked manualOnly runs only when the person asks for it. An empty answer means no skill fits: carry on.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string", description: "What you are about to do, in the task's own words." },
+        repo: { type: "string", description: "The repository as owner/name: skills about it rank higher." },
+        files: { type: "array", items: { type: "string" }, description: "Paths you will touch." },
+        limit: { type: "integer", description: "Matches to return, 1–5, default 3." },
+      },
+      required: ["task"],
+    },
+  },
+  {
+    name: "ensemble_load_skill",
+    description: "One skill's text by the id ensemble_find_skill gave (its exact name also works), with the files beside it and where they are on this computer. With resource (one of those files), that file instead.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "The skill's id from ensemble_find_skill, or its name." },
+        resource: { type: "string", description: "One of the skill's files, by its path in the skill." },
+      },
+      required: ["id"],
+    },
+  },
+];
 
 const EVIDENCE_KINDS = ["screenshot", "image", "video", "trace", "report", "log", "file"];
 
@@ -383,11 +418,11 @@ export function instructionsFor(env = process.env) {
 export function toolsFor(env = process.env) {
   if (env.ENSEMBLE_CHAT === "1" && env.ENSEMBLE_CODE_AGENT === "1") {
     const board = CHAT_TOOLS.filter((tool) => tool.name !== "ensemble_search");
-    return [TOOL, ...board, REPORT_TOOL, EVIDENCE_TOOL, CONTEXT_TOOL, CONTEXT_SEARCH_TOOL, ACTIONS_TOOL, ACT_TOOL, APPS_TOOL, APP_CALL_TOOL, SECRET_HTTP_TOOL, ...(env.ENSEMBLE_TEAM === "1" ? TEAM_TOOLS : [])];
+    return [TOOL, ...board, REPORT_TOOL, EVIDENCE_TOOL, CONTEXT_TOOL, CONTEXT_SEARCH_TOOL, ACTIONS_TOOL, ACT_TOOL, APPS_TOOL, APP_CALL_TOOL, ...SKILL_TOOLS, SECRET_HTTP_TOOL, ...(env.ENSEMBLE_TEAM === "1" ? TEAM_TOOLS : [])];
   }
   return env.ENSEMBLE_CHAT === "1"
-    ? [TOOL, ...CHAT_TOOLS, CONTEXT_TOOL, APPS_TOOL, APP_CALL_TOOL, SECRET_HTTP_TOOL]
-    : [TOOL, REPORT_TOOL, EVIDENCE_TOOL, CONTEXT_TOOL, CONTEXT_SEARCH_TOOL, ACTIONS_TOOL, ACT_TOOL, APPS_TOOL, APP_CALL_TOOL, SECRET_HTTP_TOOL];
+    ? [TOOL, ...CHAT_TOOLS, CONTEXT_TOOL, APPS_TOOL, APP_CALL_TOOL, ...SKILL_TOOLS, SECRET_HTTP_TOOL]
+    : [TOOL, REPORT_TOOL, EVIDENCE_TOOL, CONTEXT_TOOL, CONTEXT_SEARCH_TOOL, ACTIONS_TOOL, ACT_TOOL, APPS_TOOL, APP_CALL_TOOL, ...SKILL_TOOLS, SECRET_HTTP_TOOL];
 }
 
 /** The browser and capture tools this computer offers a task run, as Ensemble listed them (none in Chat). */

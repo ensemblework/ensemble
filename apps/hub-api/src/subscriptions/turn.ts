@@ -428,7 +428,7 @@ export type RunHow = { ownWeb?: boolean; allWeb?: boolean; ownTools?: boolean; n
 export function howYouRun(agent: SubscriptionProvider, how: RunHow = {}): string {
   const label = SUBSCRIPTION_INFO[agent].label;
   // Said only where the turn really turns them on.
-  how = { ...how, ownWeb: how.ownWeb === true && (OWN_WEB_AGENTS.has(agent) || (how.allWeb === true && OWN_WEB_CALL_AGENTS.has(agent))), ownTools: how.ownTools === true };
+  how = { ...how, ownWeb: ownWebOn(agent, how), ownTools: how.ownTools === true };
   const tools = `Ensemble's tools (the "ensemble" MCP server, so hub_list_tasks may appear as mcp__ensemble__hub_list_tasks)`;
   const goesOn = "This conversation goes on from one message to the next: what you did and found earlier is above, so build on it instead of doing it again.";
   if (how.ownTools && how.node) {
@@ -468,6 +468,16 @@ export function howYouRun(agent: SubscriptionProvider, how: RunHow = {}): string
     );
   }
   return lines.join(" ");
+}
+
+/** Whether the agent's own web search and page reading are on in this turn (`howYouRun` says so only then). */
+function ownWebOn(agent: SubscriptionProvider, how: RunHow): boolean {
+  return how.ownWeb === true && (OWN_WEB_AGENTS.has(agent) || (how.allWeb === true && OWN_WEB_CALL_AGENTS.has(agent)));
+}
+
+/** Whether the agent searches the web itself in this turn: with all its own tools, or its own web tools (as `howYouRun` tells it). */
+export function searchesOwnWeb(agent: SubscriptionProvider, how: RunHow): boolean {
+  return how.ownTools === true || ownWebOn(agent, how);
 }
 
 /** The dispatcher every turn has: any tool of the turn by name, for agents that do not re-list tools. */

@@ -269,6 +269,7 @@ export function outsideRefusal(real: string, write: boolean, home = HOME): strin
   // `/proc/self/../1/environ`, `/proc/net/../root/…`: a `..` the links before it left unresolved (tools.ts `realOutside`).
   if (/^\/(proc|dev)(\/|$)/.test(real) && real.split("/").includes("..")) return "It climbs out of a process's own files with `..`, so which file cannot be told. Name the file itself.";
   // The desktop app's data folder and this runtime's own (the testing CLI's, ENSEMBLE_DATA_HOME's): keys, database, browser profiles.
+  // A run reads only the skills it was given there, before this floor (tools.ts `runSkillRead`).
   if (isEnsembleData(real, { home })) return "Ensemble's own data is off limits.";
   // Ensemble's git helper runs with the person's GitHub token: nothing a run starts may touch it.
   if ([knownWorkspace(), configuredWorkspace()].some((workspace) => within(join(workspace, ".askpass"), real))) return "Ensemble's git sign-in helper is off limits.";

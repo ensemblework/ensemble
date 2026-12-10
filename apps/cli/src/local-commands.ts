@@ -66,6 +66,28 @@ export async function addFolder(discovery: Discovery, request: FolderRequest): P
   return result.folders;
 }
 
+/** What `ensemble skills prune` did in one folder (the runtime's workspace/skill-leftovers.ts). */
+export type PruneReport = { folder: string; removed: string[]; kept: string[]; record: "removed" | "kept" };
+
+/** Takes out the skill folders an older Ensemble wrote into run folders: in `path`, or in every folder this computer's runs used. */
+export async function pruneSkills(discovery: Discovery, path?: string): Promise<PruneReport[]> {
+  const result = await localJson<{ folders: PruneReport[] }>(discovery, "/api/remote/skills/prune", {
+    method: "POST",
+    body: JSON.stringify(path ? { path } : {}),
+  });
+  return result.folders;
+}
+
+/** `ensemble skills prune`'s lines: per folder what went and what was left as it is. */
+export function pruneLines(reports: readonly PruneReport[], path?: string): string[] {
+  const touched = reports.filter((report) => report.removed.length || report.kept.length);
+  if (!touched.length) return [`No skill folders an older Ensemble wrote ${path ? `in ${path}` : "in the folders this computer's runs used"}.`];
+  return touched.flatMap((report) => [
+    `${report.folder}: took out ${report.removed.length} skill folder${report.removed.length === 1 ? "" : "s"}${report.removed.length ? ` (${report.removed.join(", ")})` : ""}.`,
+    ...(report.kept.length ? [`  Left as they are (changed, committed, or not as Ensemble wrote them): ${report.kept.join(", ")}.`] : []),
+  ]);
+}
+
 /** One `ensemble folders list` row: label, path and access, tab-separated, and "(repository)" for a repository. */
 export function folderLine(folder: SharedFolder): string {
   return `${folder.label}\t${folder.path}\t${folder.access ?? ""}${folder.kind === "repo" ? "\t(repository)" : ""}`;

@@ -68,6 +68,8 @@ Cards show last contact, queue/run/wait/interruption state, model and result. A 
 
 Claims carry bounded task, page, source and skill context; embedded owned diagrams come as source.
 
+**Skills.** A computer reporting `capabilities.skillRefs` 1 gets the skills a run names as references: each one's id, name, description and `sha256` (the hash of its text the skill keeps, `body_sha256`, as the skills manifest gives it; no text is read or sent), in a Code tab turn's `packet.skills` and `packet.roleSkills` and, for a task run, in `skills` (`{space, skills}`: the task's linked skills, at most 6, never for a node's run, a chat turn or a cloud run). It finds each in its copy of the owner's skills by id and hash, syncs once when one is missing or older there (waiting at most 4 seconds), and fetches a text it still lacks from the device's body route (`ownerSkillsHere` in `workspace/run-skills.ts`); the accepted task run keeps them as `context.linkedSkills` and `skillSpace` (`remote/accept.ts`). A space the account does not own (shared with the person) is not in that copy, so its skills come with their text. An older computer gets the texts in the packet, as before, no `skills`, and no `cloud.skills` (its `CloudSpec` would refuse the claim's `cloud` and run the task on the computer). A space with Skills off gives none. How the agent is pointed to them: [04 §2.3](04_MODULE_SKILL_FORGE.md#23-the-skills-block-pointers-not-copies).
+
 The description also has a **Context from Ensemble** section (`workContext` in `context/graph/packet.ts`, at most 5,000 characters, inside the description's 20,000): the meeting the task came from with the words asked, the project, people and their roles, dependencies, related open work and how similar work went.
 
 While the job holds its lease, the run's `ensemble_context` and `ensemble_search` ([30 §9](30_ENGINES.md#9-the-workers-report-and-evidence)) ask the web for more with `POST /api/devices/self/jobs/:id/context` (`{name, args}` → `{text}`; the device token and `x-ensemble-job-lease`), answered for the job's space only; a wrong or expired lease is a 409.
@@ -1170,7 +1172,7 @@ How each part of desktop control works on Windows through Cua Driver (§11.11), 
 
 ### 4.3 Local routes
 
-`GET /api/remote`, `POST /api/remote/pair`, `/unpair`, `/folders`, and `DELETE /api/remote/folders/:label` manage the runtime locally. A hosted job cannot set Code folders, trust or web-control settings. [26](26_CLI.md) lists the CLI commands.
+`GET /api/remote`, `POST /api/remote/pair`, `/unpair`, `/folders`, `/skills/prune` (`ensemble skills prune`, [04 §2.3](04_MODULE_SKILL_FORGE.md#23-the-skills-block-pointers-not-copies)) and `DELETE /api/remote/folders/:label` manage the runtime locally. A hosted job cannot set Code folders, trust or web-control settings. [26](26_CLI.md) lists the CLI commands.
 
 
 

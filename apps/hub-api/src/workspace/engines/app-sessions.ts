@@ -73,27 +73,36 @@ export async function nameCopilotSession(rpc: Rpc, input: { sessionId: string; n
   return input.confirmed();
 }
 
-const helpCache = new Map<string, Promise<boolean>>();
+const helpCache = new Map<string, Promise<string>>();
 
-/** Whether a program's help lists a flag (an option an older version lacks), asked once per program. */
-export function helpHas(bin: string, args: string[], flag: string, env?: NodeJS.ProcessEnv): Promise<boolean> {
-  const key = `${bin}\u0000${args.join(" ")}\u0000${flag}`;
+/** A program's help text, asked once per program and arguments ("" when it cannot be read within 15 seconds). */
+function helpText(bin: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
+  const key = `${bin}\u0000${args.join(" ")}`;
   let known = helpCache.get(key);
   if (!known) {
-    known = new Promise<boolean>((done) => {
+    known = new Promise<string>((done) => {
       const probe = spawn(bin, args, { stdio: ["ignore", "pipe", "ignore"], windowsHide: true, ...(env ? { env } : {}) });
       let out = "";
       const timer = setTimeout(() => probe.kill(), 15_000);
       probe.stdout.on("data", (chunk: Buffer) => void (out += chunk.toString("utf8")));
-      probe.once("error", () => done(false));
+      probe.once("error", () => done(""));
       probe.once("close", () => {
         clearTimeout(timer);
-        done(new RegExp(`(^|[\\s,])${flag.replace(/[-]/g, "\\-")}\\b`, "m").test(out));
+        done(out);
       });
     });
     helpCache.set(key, known);
   }
   return known;
+}
+
+/**
+ * Whether a program's help lists a flag (an option an older version lacks); the help is asked once per program. A flag
+ * may be written as its help shows it with an optional part (`--append-system-prompt[-file]`).
+ */
+export async function helpHas(bin: string, args: string[], flag: string, env?: NodeJS.ProcessEnv): Promise<boolean> {
+  const out = await helpText(bin, args, env);
+  return new RegExp(`(^|[\\s,])${flag.replace(/[-.*+?^${}()|[\]\\]/g, "\\$&")}${/\w$/.test(flag) ? "\\b" : ""}`, "m").test(out);
 }
 
 /** Tests: probes run again. */
