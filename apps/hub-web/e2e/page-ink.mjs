@@ -48,6 +48,9 @@ const signup = await fetch(`${API}/api/auth/signup`, { method: "POST", headers: 
 if (!signup.ok) throw new Error(await signup.text());
 const session = sessionOf(signup);
 assert.equal((await call(session, "/api/onboarding", "POST", { role: "engineer", templateId: "branch-desk" })).status, 200);
+// The guided tour opens over every window once it has started (on Today, which a pen tap below opens): this
+// person has seen it, as color-themes.mjs does.
+assert.equal((await call(session, "/api/preferences/ui.onboarding-tour", "PUT", { value: { v: 1, status: "completed", step: "finish", updatedAt: Date.now() } })).status, 200);
 
 const text = (value) => [{ type: "text", text: value }];
 const created = await call(session, "/api/pages", "POST", { title: "Launch notes" });
@@ -378,7 +381,11 @@ try {
     const had = (await marksOn(kind, id)).length;
     const box = await wordBox(view.page, word);
     await pen(view.cdp, ellipse(box.x + box.w / 2, box.y + box.h / 2, box.w / 2 + 10, box.h / 2 + 6));
-    await until(async () => (await marksOn(kind, id)).length > had, `${name}: the mark is saved`);
+    await until(async () => (await marksOn(kind, id)).length > had, `${name}: the mark is saved`).catch(async (error) => {
+      await view.page.screenshot({ path: join(SHOTS, `failed-${name}.png`) });
+      const seen = await view.page.evaluate(() => ({ surface: Boolean(document.querySelector(".page-ink-surface")), gate: document.body.innerText.includes("Choose where to continue"), row: Boolean(document.querySelector(".ink-row")) }));
+      throw new Error(`${error.message}: ${JSON.stringify(seen)}; page errors: ${view.errors.join(" | ")}`);
+    });
     if (name === "peek") assert.equal(await view.page.locator("[data-page-draw]").count(), 1, "the task peek has the Draw control");
     if (name === "project") {
       // The project page's own save label ("Saving…", "Saved", "Not saved" with Retry) stays clear of the row.
@@ -584,6 +591,7 @@ try {
   assert.ok(friendSignup.ok, await friendSignup.clone().text());
   const friend = sessionOf(friendSignup);
   assert.equal((await call(friend, "/api/onboarding", "POST", { role: "engineer", templateId: "branch-desk" })).status, 200);
+  assert.equal((await call(friend, "/api/preferences/ui.onboarding-tour", "PUT", { value: { v: 1, status: "completed", step: "finish", updatedAt: Date.now() } })).status, 200);
   const friendId = (await call(friend, "/api/auth/me")).body.user.id;
   const shared = await call(session, "/api/sharing/items", "POST", { kind: "page", resourceId: pageId, personId: friendId, role: "edit" });
   assert.equal(shared.status, 201, shared.text);
