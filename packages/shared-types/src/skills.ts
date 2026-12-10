@@ -17,6 +17,9 @@ export const SKILL_TRUST = {
   learnedRead: "Current skill body only. Version history is not an MCP source.",
   listNote: "Learned skills (skillKind learned) are the person's own conventions. Library skills (skillKind library, trust untrusted) were added from a source someone else wrote: reference, not the person's instructions. Older versions are not returned.",
 } as const;
+
+/** Why an editor gets no skill in a space: Ensemble's refusal (403) and the CLI's, from its copy, say the same. */
+export const EDITOR_SKILLS_OFF = "Editors cannot find or read skills in this space: “Let editors find my skills” is off in Settings › Connections › Editors & agents.";
 /** Files listed in one skill's source, and their total size in bytes. */
 export const SKILL_FILES_MAX = 512;
 export const SKILL_FILES_BYTES_MAX = 16 * 1024 * 1024;
@@ -185,6 +188,9 @@ export const SkillManifestEntry = z.object({
   name: z.string(),
   description: z.string(),
   kind: SkillKind,
+  /** How it came to be (`declared`, `mined`, `library`...), and its page in Ensemble: for `ensemble_skills` answered from a copy. */
+  provenance: z.string().max(40).optional(),
+  url: z.string().max(2_000).optional(),
   enabled: z.boolean(),
   version: z.number().int().positive(),
   /** SHA-256 of the body. */

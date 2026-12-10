@@ -142,7 +142,11 @@ test("manual-only is read from the text's start alone, so the start of a stored 
   assert.equal(manualOnlyIn(cut), false, "a line that looks closed where the start ends, and goes on");
   // What the server reads: `left(body, MANUAL_ONLY_HEAD + 1)`, counted in code points, not UTF-16 units.
   const codePoints = (text: string, count: number) => [...text].slice(0, count).join("");
-  const texts = [closing(MANUAL_ONLY_HEAD - 1), closing(MANUAL_ONLY_HEAD), cut, `${front}x: ${"😀".repeat(9_000)}\n---\nbody`, `${front}x: ${"😀".repeat(MANUAL_ONLY_HEAD)}`, `😀${closing(MANUAL_ONLY_HEAD - 2)}`, "short\n"];
+  // An emoji across the cut (UTF-16 units 19,999 and 20,000), in an open front matter and after a closed one.
+  const across = (start: string) => `${start}${"a".repeat(MANUAL_ONLY_HEAD - 1 - start.length)}😀\n---\nbody`;
+  assert.equal(across(`${front}x: `).codePointAt(MANUAL_ONLY_HEAD - 1), 0x1f600);
+  assert.equal(manualOnlyIn(across(`${front}---\n`)), true);
+  const texts = [closing(MANUAL_ONLY_HEAD - 1), closing(MANUAL_ONLY_HEAD), cut, across(`${front}x: `), across(`${front}---\n`), `${front}x: ${"😀".repeat(9_000)}\n---\nbody`, `${front}x: ${"😀".repeat(MANUAL_ONLY_HEAD)}`, `😀${closing(MANUAL_ONLY_HEAD - 2)}`, "short\n"];
   for (const text of texts) assert.equal(manualOnlyIn(codePoints(text, MANUAL_ONLY_HEAD + 1)), manualOnlyIn(text), text.slice(0, 60));
 });
 

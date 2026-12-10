@@ -19,7 +19,7 @@ import { addLibrarySkills, guestName, isFetchedNote, LIBRARY_ITEMS_MAX, LIBRARY_
 import { nextSlug, slugify, slugStem } from "../skills/slugs.js";
 import { KEEP_VERSIONS, trimVersions } from "../skills/versions.js";
 import { notifySkillsChanged } from "../skills/notify.js";
-import { sourceAfterEdit } from "../skills/manifest.js";
+import { sourceAfterEdit } from "../skills/manual-only.js";
 
 export { nextSlug } from "../skills/slugs.js";
 

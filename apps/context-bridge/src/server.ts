@@ -707,7 +707,11 @@ export function buildServer(deps: BridgeDeps = {}): McpServer {
   );
 
   if (deps.findSkills || deps.skills) {
-    const skillTools = registerSkillTools(tool, deps.skills ?? hubSkillTools(hub), () => inSpace.getStore());
+    const ensemble = hubSkillTools(hub);
+    const local = deps.skills;
+    // A copy on this computer that lacks a skill (one made since it synced): Ensemble loads it.
+    const answers: SkillTools = local ? { ...local, load: async (args, space) => (await local.load(args, space)) ?? ensemble.load(args, space) } : ensemble;
+    const skillTools = registerSkillTools(tool, answers, () => inSpace.getStore());
     if (!deps.findSkills) {
       skillTools.find.disable();
       skillTools.load.disable();

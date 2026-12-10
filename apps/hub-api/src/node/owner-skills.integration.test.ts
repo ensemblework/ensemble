@@ -96,7 +96,8 @@ const SHAPES: Array<{ name: string; description?: string; body: string; slug?: s
   { name: "Emoji at twelve thousand", description: "Long, with an emoji where node_skill cuts it.", body: `${"c".repeat(11_999)}😀${"d".repeat(50)}` },
   { name: "Exactly twelve thousand", description: "As long as node_skill reads.", body: "e".repeat(12_000) },
   { name: "Twelve thousand and one", description: "One past what node_skill reads.", body: "e".repeat(12_001) },
-  { name: "Emoji at twenty thousand", description: "Long enough to be cut where it is inlined.", body: `${lines(199, 99, "f")}\n${"f".repeat(80)}😀${"g".repeat(200)}\n${lines(30, 99, "h")}` },
+  // 19,999 UTF-16 units, then an emoji across the 20,000 cut: `left(body, 20000)` gives one unit more, which the read cuts off.
+  { name: "Emoji at twenty thousand", description: "Long enough to be cut where it is inlined.", body: `${`${"f".repeat(99)}\n`.repeat(199)}${"f".repeat(99)}😀${"g".repeat(50)}\n${lines(30, 99, "h")}` },
   { name: "  ", body: "\n\n   Indented first line.\nSecond.\n" },
   { name: "Empty", body: "" },
   { name: "Exactly a thousand", body: "g".repeat(1_000) },

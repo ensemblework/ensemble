@@ -30,7 +30,10 @@ export type LoadSkillArgs = { id: string; resource?: string };
 
 export type ListSkillsArgs = { query?: string; includeDisabled?: boolean; limit?: number };
 
-/** What answers the two tools. `space`: the id a call's `space` named, else the connection's own. */
+/**
+ * What answers the two tools. `space`: the id a call's `space` named, else the connection's own. A copy on this
+ * computer answers `load` with null for a skill it does not hold: Ensemble answers then.
+ */
 export interface SkillTools {
   find(args: FindSkillArgs, space: string | undefined): Promise<unknown>;
   load(args: LoadSkillArgs, space: string | undefined): Promise<unknown>;

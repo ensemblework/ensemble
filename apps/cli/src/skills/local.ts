@@ -8,7 +8,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FindSkillArgs, ListSkillsArgs, LoadSkillArgs, SkillTools } from "@ensemble/context-bridge/skills";
-import { SKILL_TRUST, type SkillSource } from "@ensemble/shared-types";
+import { EDITOR_SKILLS_OFF, SKILL_TRUST, type SkillSource } from "@ensemble/shared-types";
 import { cardFor, findSkill, type SkillFinder } from "@ensemble/skill-library";
 import {
   copyStamp,
@@ -35,7 +35,8 @@ export const STALE_MS = 30 * 60_000;
 /** How long a find waits for the first copy on a computer that has none. */
 const FIRST_WAIT_MS = 4_000;
 
-export const FIND_OFF = "The owner turned off “Let editors find my skills” for this space (Settings › Connections › Editors & agents in Ensemble).";
+/** The switch is off in that space: refused as Ensemble refuses it. */
+export const FIND_OFF = EDITOR_SKILLS_OFF;
 const NO_COPY = "Ensemble has not copied the owner's skills to this computer yet. Try again in a moment, or run `ensemble skills sync`.";
 
 export type LocalSkillsOptions = {
@@ -85,7 +86,7 @@ function originOf(source: SkillSource | undefined) {
   return source.kind === "url" ? { kind: "url" as const, url: source.url } : { kind: "text" as const };
 }
 
-/** A skill as `ensemble_skills` lists it, from the copy: Ensemble's fields, with its folder here in place of its page. */
+/** A skill as `ensemble_skills` lists it, from the copy: Ensemble's fields (its page and how it came to be when the manifest has them), and its folder here. */
 function listed(copy: LocalCopy, space: LocalSpace, skill: LocalSkill) {
   return {
     id: skill.id,
@@ -94,10 +95,12 @@ function listed(copy: LocalCopy, space: LocalSpace, skill: LocalSkill) {
     description: skill.description,
     version: skill.version,
     enabled: true,
+    ...(skill.provenance ? { provenance: skill.provenance } : {}),
     kind: "skill" as const,
     skillKind: skill.kind,
     source: originOf(skill.source),
     license: skill.license ?? null,
+    ...(skill.url ? { url: skill.url } : {}),
     folder: skillFolderPath(copy, space, skill),
     ...(skill.kind === "library" ? { trust: "untrusted" as const, trustLabel: SKILL_TRUST.library } : { trust: "trusted" as const, trustLabel: SKILL_TRUST.learnedListed }),
   };
@@ -246,9 +249,15 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
       return answer;
     },
     async load(args: LoadSkillArgs, space) {
-      const finder = await finderFor(space);
-      const card = cardFor(finder, args.id);
-      if (!card) throw new Error("No enabled skill has that id or name here. Call ensemble_find_skill and use an id it returns.");
+      let finder = await finderFor(space);
+      let card = cardFor(finder, args.id);
+      // One made since the copy was synced (a brief can name it): sync once and look again; Ensemble answers one still missing.
+      if (!card && !unavailable) {
+        await sync();
+        finder = await finderFor(space);
+        card = cardFor(finder, args.id);
+      }
+      if (!card) return null;
       if (args.resource) {
         const file = await localResource(card, args.resource);
         if ("error" in file) throw new Error(file.error);

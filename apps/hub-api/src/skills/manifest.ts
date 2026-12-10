@@ -1,20 +1,22 @@
 /**
  * The skills manifest a computer keeps its local copy by (docs/26 §3.1, docs/CONTEXT_BRIDGE.md §5.6): the
- * enabled skills of every space a key or computer reaches, each with the SHA-256 and length of its body (kept
- * with the skill by a trigger, so no body is hashed or read for them). `etag` comes from the spaces alone: each one's
- * name, Skills module, find-skill switch and skills revision, which a trigger moves whenever a skill changes
- * what is listed here. A `304` is one indexed read of the spaces, with no skill row read.
+ * enabled skills of every space a key or computer reaches, each with the SHA-256 and length of its body and
+ * whether it is manual-only, kept with the skill (skills/triggers.ts), so no body is hashed or read for them.
+ * `etag` comes from the spaces alone: each one's name, Skills module, find-skill switch and skills revision
+ * (`skill_revisions`, moved by a trigger whenever a skill changes what is listed here). A `304` is one indexed
+ * read of the spaces, with no skill row read.
  */
 import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyRequest } from "fastify";
-import { MANUAL_ONLY_HEAD, manualOnlyIn } from "@ensemble/skill-library/skill-md";
-import { hasModule, parseModules, serializeModules, skillKind, SkillSource, type SkillManifest, type SkillManifestEntry, type SkillManifestSpace } from "@ensemble/shared-types";
+import { EDITOR_SKILLS_OFF, hasModule, parseModules, serializeModules, skillKind, SkillSource, type SkillManifest, type SkillManifestEntry, type SkillManifestSpace } from "@ensemble/shared-types";
 import { SETTINGS_KEY } from "../lib/settings.js";
 import { spaceLabel } from "../spaces/store.js";
 import { crossSpaceAccount, defaultSpaceOf } from "../bridge/spaces.js";
+import { hubUrl } from "../bridge/text.js";
+import { resolveManualOnly, UNKNOWN_MANUAL_HEAD } from "./manual-only.js";
 
-type Db = Pick<PrismaClient, "preference" | "$queryRaw">;
+type Db = Pick<PrismaClient, "preference" | "$queryRaw" | "$executeRaw">;
 
 /**
  * A space a manifest covers, with what decides its part: its Skills module, "Let editors find my skills"
@@ -35,7 +37,8 @@ type Row = {
   license: string | null;
   sha256: string;
   size: number;
-  /** The start of a body with front matter, for `manualOnlyIn`; null for one without. */
+  /** Stored, or null until worked out from `head` (skills/manual-only.ts). */
+  manualOnly: boolean | null;
   head: string | null;
 };
 
@@ -43,9 +46,10 @@ type ScopeRow = { id: string; name: string; spaceName: string | null; ownerId: s
 
 /** Spaces with what decides their part of a manifest, their switch read from the stored settings without the rest: one read. */
 const SCOPES = Prisma.sql`
-  SELECT u.id, u.name, u.space_name AS "spaceName", u.owner_id AS "ownerId", u.module_set AS "moduleSet", u.skills_revision AS revision,
+  SELECT u.id, u.name, u.space_name AS "spaceName", u.owner_id AS "ownerId", u.module_set AS "moduleSet", COALESCE(r.revision, 0) AS revision,
          COALESCE((p.value #> '{skills,findInEditors}') = 'false'::jsonb, false) AS "findOff"
   FROM users u
+  LEFT JOIN skill_revisions r ON r.space_id = u.id
   LEFT JOIN preferences p ON p.user_id = u.id AND p.key = ${SETTINGS_KEY} AND p.deleted_at IS NULL`;
 
 function scopeOf(row: ScopeRow, defaultId: string): ManifestScope {
@@ -82,7 +86,7 @@ export async function findSkillsOn(db: Pick<PrismaClient, "preference">, spaceId
 }
 
 /** What an editor is told when it asks for a skill in a space where the switch is off. */
-export const FIND_SKILLS_OFF = "Editors cannot find or read skills in this space: “Let editors find my skills” is off in Settings › Connections › Editors & agents.";
+export const FIND_SKILLS_OFF = EDITOR_SKILLS_OFF;
 
 /**
  * The modules an editor's key reaches in a space: without Skills while "Let editors find my skills" is off
@@ -94,31 +98,6 @@ export async function editorModules(db: Pick<PrismaClient, "preference">, spaceI
 }
 
 export const withoutSkills = (modules: string | null): string => serializeModules([...parseModules(modules)].filter((id) => id !== "skills"));
-
-/**
- * The start of a body that has front matter (`---` on line 1), enough for `manualOnlyIn`; null for one
- * without. Read with `left`, so a long body is not read whole for it.
- */
-export const FRONT_MATTER_HEAD = Prisma.sql`CASE WHEN left(body, 4) LIKE '---%' OR left(body, 4) LIKE ${"\uFEFF---%"} THEN left(body, ${MANUAL_ONLY_HEAD + 1}::int) END`;
-
-/** Never loaded by find-skill by itself: its GitHub source says so (Codex's agents/openai.yaml too), or its own front matter does. */
-export function manualOnlyOf(source: SkillSource | undefined, head: string | null): boolean {
-  return (source?.kind === "github" && source.manualOnly === true) || (head !== null && manualOnlyIn(head));
-}
-
-/**
- * A GitHub source after a person edited the skill's body: `manualOnly` follows the new text when the old
- * text was what said it, and stays when it came from the source alone (agents/openai.yaml). Null when the
- * source stays as it is.
- */
-export function sourceAfterEdit(source: unknown, before: string, after: string): Prisma.InputJsonObject | null {
-  if (!source || typeof source !== "object" || (source as { kind?: unknown }).kind !== "github") return null;
-  const { manualOnly, ...rest } = source as Record<string, Prisma.InputJsonValue> & { manualOnly?: unknown };
-  const was = manualOnly === true;
-  const now = (was && !manualOnlyIn(before)) || manualOnlyIn(after);
-  if (now === was) return null;
-  return now ? { ...rest, manualOnly: true } : rest;
-}
 
 const REPO_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 /** Keys whose values name repositories: `repo`, `repos`, `repository`, `repositories`. */
@@ -151,7 +130,7 @@ export function reposOf(scope: unknown, source: SkillSource | undefined): string
   return [...found].slice(0, 20);
 }
 
-function entryOf(row: Row): SkillManifestEntry {
+function entryOf(row: Row, manualOnly: boolean): SkillManifestEntry {
   const source = row.source ? SkillSource.safeParse(row.source) : null;
   const parsed = source?.success ? source.data : undefined;
   const repos = reposOf(row.scope, parsed);
@@ -161,11 +140,13 @@ function entryOf(row: Row): SkillManifestEntry {
     name: row.name,
     description: row.description,
     kind: skillKind(row.provenance),
+    provenance: row.provenance,
+    url: hubUrl(`/skills?skill=${row.id}`),
     enabled: true,
     version: row.version,
     sha256: row.sha256,
     size: Number(row.size),
-    ...(manualOnlyOf(parsed, row.head) ? { manualOnly: true } : {}),
+    ...(manualOnly ? { manualOnly: true } : {}),
     ...(parsed ? { source: parsed } : {}),
     ...(row.license ? { license: row.license } : {}),
     ...(repos.length ? { repos } : {}),
@@ -181,7 +162,7 @@ export async function manifestRows(db: Db, spaceIds: readonly string[]): Promise
   return db.$queryRaw<Row[]>(Prisma.sql`
     SELECT id, user_id AS "spaceId", scope, slug, name, description, provenance::text AS provenance, version, source, license,
            COALESCE(body_sha256, encode(sha256(convert_to(body, 'UTF8')), 'hex')) AS sha256, COALESCE(body_chars, char_length(body)) AS size,
-           ${FRONT_MATTER_HEAD} AS head
+           manual_only AS "manualOnly", ${UNKNOWN_MANUAL_HEAD} AS head
     FROM skills
     WHERE user_id IN (${Prisma.join([...spaceIds])}) AND deleted_at IS NULL AND enabled = true
       AND COALESCE(scope->>'purpose', '') = ''
@@ -189,7 +170,7 @@ export async function manifestRows(db: Db, spaceIds: readonly string[]): Promise
 }
 
 /** What the manifest says for the same rows: change it when an entry would say something new about an unchanged skill. */
-const MANIFEST_FORM = 2;
+export const MANIFEST_FORM = 2;
 
 /**
  * The manifest's ETag, from its spaces alone: a skill that changes what its space lists moves the space's
@@ -203,12 +184,13 @@ export function manifestTag(scopes: readonly ManifestScope[]): string {
 /** The manifest of these spaces. A space with Skills off is listed with none. */
 export async function skillManifest(db: Db, scopes: readonly ManifestScope[]): Promise<SkillManifest> {
   const rows = await manifestRows(db, scopes.filter((scope) => scope.skills).map((scope) => scope.id));
+  const manual = await resolveManualOnly(db, rows);
   const spaces = scopes.map((scope): SkillManifestSpace => ({
     spaceId: scope.id,
     name: scope.name,
     findSkills: scope.skills && scope.findSkills,
     ...(scope.default ? { default: true } : {}),
-    skills: rows.filter((row) => row.spaceId === scope.id).map(entryOf),
+    skills: rows.filter((row) => row.spaceId === scope.id).map((row) => entryOf(row, manual.get(row.id) ?? false)),
   }));
   return { etag: manifestTag(scopes), spaces };
 }
