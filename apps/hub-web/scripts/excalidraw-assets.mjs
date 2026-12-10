@@ -14,7 +14,7 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliDecompressSync } from "node:zlib";
 
@@ -190,6 +190,8 @@ const manifest = {
   families: Object.fromEntries(Object.entries(licenses).map(([family, entry]) => [family, entry.license])),
   leftOut: [...LEFT_OUT].sort(),
   files: Object.keys(fonts).length,
+  // Every file under fonts/: the Hub's middleware answers 404 for any other path here (lib/excalidraw-assets.ts).
+  paths: [...Object.keys(fonts), ...Object.keys(licenses).map((family) => join(family, "LICENSE.txt"))].map((path) => path.split(sep).join("/")).sort(),
 };
 
 if (process.argv.includes("--check")) {

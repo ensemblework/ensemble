@@ -3,6 +3,7 @@ import { BadPathError, normalizePath } from "@ensemble/shared-types/modules";
 import { NextResponse, type NextRequest } from "next/server";
 import { isAnonymousAsset } from "@/lib/anonymous-asset";
 import { isAppRoute } from "@/lib/app-routes";
+import { isExcalidrawAsset } from "@/lib/excalidraw-assets";
 import { cleanContextHref } from "@/lib/context-href";
 import { resolveHubApi } from "./lib/hub-origin";
 import { sessionCookieDelete } from "./lib/session-cookie";
@@ -87,6 +88,11 @@ function loginRedirect(request: NextRequest, dropCookie: boolean) {
  */
 export async function middleware(request: NextRequest) {
   let pathname = request.nextUrl.pathname;
+  // The whiteboard's fonts (file names are case-sensitive, so before normalizing): the copied files, and a plain
+  // 404 for anything else in their folder.
+  if (pathname.startsWith("/excalidraw-assets/")) {
+    return isExcalidrawAsset(pathname) ? NextResponse.next() : new NextResponse("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+  }
   try {
     pathname = normalizePath(pathname);
   } catch (error) {
@@ -181,6 +187,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!api/|health$|pyodide/|_next/static|_next/image|templates/|fonts/|excalidraw-assets/|providers/[a-z0-9-]+\\.svg$|doodles/[a-z0-9-]+\\.svg$|spelling/en-(?:us|gb)\\.(?:aff|dic)$|brand/(?:favicon|mark|apple)-[a-f0-9]{12}\\.(?:ico|png|svg)$|icon\\.svg|favicon\\.ico|robots\\.txt|apple-icon(?:\\.png)?|apple-touch-icon\\.png|manifest\\.webmanifest|site\\.webmanifest|icon(?:-maskable)?-\\d+\\.png|brand-icon-\\d+\\.png|og-image\\.png|opengraph-image|twitter-image|offline\\.html|404\\.html|500\\.html).*)",
+    "/((?!api/|health$|pyodide/|_next/static|_next/image|templates/|fonts/|providers/[a-z0-9-]+\\.svg$|doodles/[a-z0-9-]+\\.svg$|spelling/en-(?:us|gb)\\.(?:aff|dic)$|brand/(?:favicon|mark|apple)-[a-f0-9]{12}\\.(?:ico|png|svg)$|icon\\.svg|favicon\\.ico|robots\\.txt|apple-icon(?:\\.png)?|apple-touch-icon\\.png|manifest\\.webmanifest|site\\.webmanifest|icon(?:-maskable)?-\\d+\\.png|brand-icon-\\d+\\.png|og-image\\.png|opengraph-image|twitter-image|offline\\.html|404\\.html|500\\.html).*)",
   ],
 };

@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import test from "node:test";
 import { newFreedraw, type StoredElement } from "@ensemble/drawing";
 import { CANVAS_ACTIONS, FIRST_THUMBNAIL_MS, THUMBNAIL_EVERY_MS, THUMBNAIL_SETTLE_MS, changedHere, isBusy, mergeRemote, readyToSave, settleHeld, sha256Hex, thumbnailWait } from "./canvas-types.js";
-import { dataUrlBytes, missingPictures, preparePicture } from "./images.js";
+import { dataUrlBytes, holdsScene, missingPictures, preparePicture } from "./images.js";
 import { QueryClient } from "@tanstack/react-query";
 import { WHITEBOARD_QUERY } from "../../lib/api-whiteboards.js";
 import { prefetchQueryKeys } from "../../lib/prefetch.js";
@@ -149,6 +149,15 @@ test("pictures are stored under the SHA-256 of their bytes, and a picture pasted
   const pasted = await preparePicture({ id: "library-id", mimeType: "image/png", dataURL, created: 1 });
   assert.deepEqual([pasted.fileId, pasted.from, pasted.file.id], [hash, "library-id", hash]);
   await assert.rejects(preparePicture({ id: "x", mimeType: "image/bmp", dataURL, created: 1 }), /PNG, JPEG, GIF, WebP/);
+});
+
+test("a PNG or SVG that carries an Excalidraw scene is told apart from a plain picture", () => {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, ...bytes("\0\0\0\x2atEXtapplication/vnd.excalidraw+json\0{\"type\":\"excalidraw\"}")]);
+  assert.equal(holdsScene(png), true);
+  assert.equal(holdsScene(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13])), false);
+  assert.equal(holdsScene(bytes('<svg><metadata><!-- payload-type:application/vnd.excalidraw+json --><!-- payload-start -->x<!-- payload-end --></metadata></svg>')), true);
+  assert.equal(holdsScene(bytes("<svg><rect/></svg>")), false);
 });
 
 test("the editor fetches only the pictures it does not hold", () => {

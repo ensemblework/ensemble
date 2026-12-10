@@ -13,7 +13,7 @@ import { useSpaceAccess } from "@/lib/access";
 import { ApiError } from "@/lib/api";
 import { ensembleLink, hubHref, pairedNodeOrigin } from "@/lib/ensemble-links";
 import { WHITEBOARD_QUERY, whiteboardsApi, type Whiteboard } from "@/lib/api-whiteboards";
-import { SAVE_LABELS, type SaveStatus } from "@/lib/draw/sync";
+import { SAVE_LABELS, type DrawingSync, type SaveStatus } from "@/lib/draw/sync";
 import { useDrawingSync } from "@/lib/draw/use-drawing";
 import { PEN_KEY, readyToSave, thumbnailWait, type CanvasFile, type CanvasHandle, type CanvasMenuEntry } from "./canvas-types";
 import { blobToDataUrl, missingPictures, preparePicture } from "./images";
@@ -57,6 +57,30 @@ function SaveState({ status, reason }: { status: SaveStatus; reason: string | nu
       <span className="wb-save-text">{SAVE_LABELS[status]}</span>
     </span>
   );
+}
+
+/** Resolves true once DrawingSync has nothing unsent and nothing in flight; false if saving stops or `ms` pass first. */
+function whenSaved(sync: DrawingSync, ms = 15_000): Promise<boolean> {
+  return new Promise((resolve) => {
+    let unsubscribe = () => {};
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    const finish = (saved: boolean) => {
+      if (done) return;
+      done = true;
+      unsubscribe();
+      clearTimeout(timer);
+      resolve(saved);
+    };
+    const check = () => {
+      const { status } = sync.getSnapshot();
+      if (status === "saved") finish(true);
+      else if (status === "failed" || status === "off") finish(false);
+    };
+    unsubscribe = sync.subscribe(check);
+    timer = setTimeout(() => finish(false), ms);
+    check();
+  });
 }
 
 function download(name: string, data: unknown) {
@@ -301,9 +325,17 @@ export function WhiteboardEditor({ id }: { id: string }) {
   const setArchived = async (value: boolean) => {
     try {
       if (value) {
-        // The last marks are saved before the board stops taking them.
+        // The last marks are saved before the board stops taking them: pictures still uploading, the scene's last
+        // change, and every send, the one in flight included (a send after the archive would be refused).
+        await Promise.allSettled([...uploading.current.values()]);
         handle.current?.settle();
-        await sync?.flush();
+        if (sync) {
+          await sync.flush();
+          if (!(await whenSaved(sync))) {
+            toast("Some changes are not saved yet, so the whiteboard was not archived. Try again in a moment.", { tone: "error" });
+            return;
+          }
+        }
       }
       const result = await whiteboardsApi.update(id, { archived: value });
       client.setQueryData(WHITEBOARD_QUERY.one(id), result);
@@ -396,6 +428,7 @@ export function WhiteboardEditor({ id }: { id: string }) {
             onBackground={onBackground}
             onPen={onPen}
             onLink={onLink}
+            onDropRefused={() => toast("Only pictures can be dropped on a whiteboard.", { tone: "error" })}
             menu={menu}
           />
         ) : (

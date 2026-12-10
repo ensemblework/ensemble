@@ -72,3 +72,33 @@ export function missingPictures(elements: readonly { type: string; isDeleted?: b
   for (const element of elements) if (element.type === "image" && !element.isDeleted && element.fileId && !(element.fileId in have)) ids.add(element.fileId);
   return [...ids];
 }
+
+/** The MIME type Excalidraw writes into the PNGs and SVGs it exports, with the whole scene after it. */
+const SCENE_MIME = "application/vnd.excalidraw+json";
+
+/** Whether a PNG's or an SVG's bytes carry an Excalidraw scene (a PNG tEXt keyword, an SVG comment: ASCII in both). */
+export function holdsScene(bytes: Uint8Array): boolean {
+  return new TextDecoder("latin1").decode(bytes).includes(SCENE_MIME);
+}
+
+/**
+ * A dropped file as the canvas may take it: a picture, as a plain picture. Excalidraw loads a picture that carries
+ * a scene in place of the whole scene, out of DrawingSync's sight, so such a PNG is drawn again without it and such
+ * an SVG loses its scene marker (Excalidraw then inserts it, and the Hub rasterises it like any SVG). Anything that
+ * is not a picture (an `.excalidraw` file) gives null.
+ */
+export async function plainPicture(file: File): Promise<File | null> {
+  if (!file.type.startsWith("image/")) return null;
+  if (file.type !== "image/png" && file.type !== "image/svg+xml") return file;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (!holdsScene(bytes)) return file;
+  if (file.type === "image/svg+xml") return new File([new TextDecoder().decode(bytes).replaceAll(SCENE_MIME, "image/svg+xml")], file.name, { type: file.type });
+  const bitmap = await createImageBitmap(file);
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  return blob ? new File([blob], file.name, { type: "image/png" }) : null;
+}

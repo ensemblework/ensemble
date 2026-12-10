@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { crc32, deflateSync } from "node:zlib";
 import { chromium } from "playwright-core";
 
 const API = process.env.HUB_API ?? "http://127.0.0.1:4000";
@@ -167,6 +168,42 @@ function inkWider(least) {
   return ink > least ? ink : 0;
 }
 
+/** A small red PNG that carries an Excalidraw scene in a tEXt chunk, as Excalidraw's own export writes one. */
+function pngWithScene(scene) {
+  const chunk = (type, data) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const [width, height] = [40, 30];
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 2;
+  const row = width * 3 + 1;
+  const pixels = Buffer.alloc(row * height);
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) pixels.set([220, 60, 60], y * row + 1 + x * 3);
+  const text = Buffer.concat([Buffer.from("application/vnd.excalidraw+json", "latin1"), Buffer.from([0]), Buffer.from(JSON.stringify(scene), "latin1")]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("tEXt", text), chunk("IDAT", deflateSync(pixels)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/** Drops a file (bytes in base64) on the canvas at stage point (x, y), as a file dragged from the desktop. */
+async function dropOn(page, file, [x, y]) {
+  const box = await stage(page);
+  await page.evaluate(
+    ({ name, type, base64, at }) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))], name, { type }));
+      document.elementFromPoint(...at)?.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, clientX: at[0], clientY: at[1], dataTransfer: transfer }));
+    },
+    { ...file, at: [box.x + box.width * x, box.y + box.height * y] },
+  );
+}
+
 async function drawBoard(page, variant) {
   const box = await stage(page);
   await page.keyboard.press("r");
@@ -316,6 +353,61 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     assert.deepEqual([heldNow.far.version, heldNow.far.x], [3, 80], "the change from elsewhere stands");
     console.log("changes held through an arrival: saved");
     await heldContext.close();
+
+    // Pasting and dropping. Text pasted with the server-side font (Liberation Sans, which Ensemble does not ship)
+    // shows and saves in Helvetica, and the browser never asks for the font. A scene file dropped on the canvas is
+    // refused and the scene stays; a PNG that carries a scene goes in as a plain picture, never as a scene.
+    const dropBoard = (await mira.call("/api/whiteboards", { method: "POST", body: JSON.stringify({ title: "Pasted and dropped" }) })).whiteboard;
+    const dropUrl = `/api/drawings/whiteboard/${dropBoard.id}/pages/${dropBoard.pageId}`;
+    const writeDrop = async (elements) => mira.call(`${dropUrl}/elements`, { method: "POST", body: JSON.stringify({ clientId: "other-screen", elements }) });
+    await writeDrop([rectangle("keep", "a0", 0, 0, 1, { width: 400, height: 300 })]);
+    const { context: dropContext, blocked: dropBlocked } = await contextFor(browser, mira);
+    const dropPage = await dropContext.newPage();
+    const askedFonts = [];
+    dropPage.on("request", (request) => {
+      if (/Liberation|esm\.sh/.test(request.url())) askedFonts.push(request.url());
+    });
+    await openBoard(dropPage, dropBoard.id);
+    const dropArea = await stage(dropPage);
+    await dropPage.mouse.click(dropArea.x + dropArea.width * 0.8, dropArea.y + dropArea.height * 0.75);
+    const pastedText = { ...label("pasted", "a1", null, "Pasted in Liberation", 0, 0), fontFamily: 9 };
+    await dropPage.evaluate((element) => {
+      const transfer = new DataTransfer();
+      transfer.setData("text/plain", JSON.stringify({ type: "excalidraw/clipboard", elements: [element], files: {} }));
+      document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+    }, pastedText);
+    await dropPage.waitForResponse((response) => response.url().endsWith("/elements") && response.request().method() === "POST", { timeout: 15_000 });
+    await saved(dropPage);
+    const storedDrop = async () => (await mira.call(dropUrl)).elements.filter((element) => !element.isDeleted);
+    const pasted = (await storedDrop()).find((element) => element.type === "text" && element.text === "Pasted in Liberation");
+    assert.equal(pasted?.fontFamily, 2, "the pasted text is saved in Helvetica");
+    await dropPage.waitForTimeout(1_000);
+    assert.deepEqual(askedFonts, [], "the browser never asked for Liberation Sans, here or from a CDN");
+    assert.deepEqual(dropBlocked.filter((url) => /esm\.sh|unpkg|jsdelivr/.test(url)), []);
+    const missingFont = await fetch(`${WEB}/excalidraw-assets/fonts/Liberation/LiberationSans-Regular.woff2`);
+    assert.equal(missingFont.status, 404, "a font Ensemble does not ship is a real 404");
+    assert.match(missingFont.headers.get("content-type") ?? "", /^text\/plain/);
+
+    const intruder = rectangle("intruder", "a0", 900, 900, 1, { width: 50, height: 50 });
+    const scene = { type: "excalidraw", version: 2, source: "e2e", elements: [intruder], appState: {}, files: {} };
+    const dropPosts = [];
+    dropPage.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith("/elements")) dropPosts.push(request.url());
+    });
+    await dropOn(dropPage, { name: "board.excalidraw", type: "application/vnd.excalidraw+json", base64: Buffer.from(JSON.stringify(scene)).toString("base64") }, [0.8, 0.5]);
+    await dropPage.locator("text=Only pictures can be dropped on a whiteboard.").waitFor({ timeout: 10_000 });
+    await dropPage.waitForTimeout(2_000);
+    assert.deepEqual(dropPosts, [], "a refused scene file changes nothing");
+    await dropOn(dropPage, { name: "export.png", type: "image/png", base64: pngWithScene(scene).toString("base64") }, [0.8, 0.5]);
+    await dropPage.waitForFunction(() => document.querySelector(".wb-save")?.getAttribute("data-state") === "saving", null, { timeout: 15_000 }).catch(() => undefined);
+    await saved(dropPage);
+    await dropPage.waitForTimeout(1_500);
+    const afterDrop = await storedDrop();
+    assert.ok(afterDrop.some((element) => element.type === "image"), "the PNG went in as a picture");
+    assert.ok(!afterDrop.some((element) => element.id === "intruder"), "and never as the scene inside it");
+    assert.ok(afterDrop.some((element) => element.id === "keep"), "the board's own elements stay");
+    console.log("paste and drop: fonts local, scene files refused, scene PNGs as pictures");
+    await dropContext.close();
 
     // Another tab's changes arrive as given: a label changed alone stays bound to its box, and shapes moved
     // elsewhere are not written back by this tab.

@@ -13,6 +13,7 @@ import { orderElements, type StoredElement } from "@ensemble/drawing";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { LAUNCHER_FLOOR_EVENT } from "@/components/assistant/ask-launcher";
+import { plainPicture } from "./images";
 import { CANVAS_ACTIONS, SETTLE_MS, changedHere, isBusy, mergeRemote, settleHeld, sha256Hex, type CanvasFile, type CanvasHandle, type CanvasMenuEntry, type CanvasPointer, type CanvasViewport } from "./canvas-types";
 
 export type ExcalidrawCanvasProps = {
@@ -43,6 +44,8 @@ export type ExcalidrawCanvasProps = {
   /** An element is being drawn (a stroke in progress), or null when none is. */
   onDrawing?: (element: StoredElement | null) => void;
   isCollaborating?: boolean;
+  /** A file dropped on the canvas that is not a picture (an `.excalidraw` scene file): not taken. */
+  onDropRefused?: (name: string) => void;
   /** Ensemble actions in the canvas menu. */
   menu?: readonly CanvasMenuEntry[];
   /** Drawn inside the canvas frame, above Excalidraw (overlays). */
@@ -379,6 +382,41 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
     };
   }, [api]);
 
+  // Files dropped on the canvas: a picture goes in as a plain picture, and nothing else is taken. Excalidraw would
+  // load an `.excalidraw` file, or a PNG or SVG it exported with the scene inside, in place of this tab's scene, out
+  // of DrawingSync's sight. Text, links and library items dropped keep Excalidraw's own handling.
+  useEffect(() => {
+    const node = frame.current;
+    if (!node) return;
+    const forwarded = new WeakSet<Event>();
+    const onDrop = (event: DragEvent) => {
+      if (forwarded.has(event)) return;
+      const file = event.dataTransfer?.files?.[0];
+      if (!file) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (readOnly) return;
+      const target = event.target instanceof Node ? event.target : node;
+      const { clientX, clientY } = event;
+      void plainPicture(file).then(
+        (picture) => {
+          if (!picture) {
+            callbacks.current.onDropRefused?.(file.name);
+            return;
+          }
+          const transfer = new DataTransfer();
+          transfer.items.add(picture);
+          const again = new DragEvent("drop", { bubbles: true, cancelable: true, clientX, clientY, dataTransfer: transfer });
+          forwarded.add(again);
+          target.dispatchEvent(again);
+        },
+        () => callbacks.current.onDropRefused?.(file.name),
+      );
+    };
+    node.addEventListener("drop", onDrop, true);
+    return () => node.removeEventListener("drop", onDrop, true);
+  }, [readOnly]);
+
   // Pen first: the first time a pen touches a canvas still on the selection tool, it draws instead of selecting.
   useEffect(() => {
     const node = frame.current;
@@ -444,6 +482,11 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
         onPointerUpdate={(payload) =>
           callbacks.current.onPointer?.({ x: payload.pointer.x, y: payload.pointer.y, tool: payload.pointer.tool, down: payload.button === "down" })
         }
+        onPaste={(data) => {
+          // Text pasted with the server-side font shows in Helvetica from the start, so the browser never asks for it.
+          if (data.elements) (data as { elements: unknown }).elements = withLocalFonts(data.elements as unknown as StoredElement[]);
+          return true;
+        }}
         onLinkOpen={(element, event) => {
           const link = element.link;
           if (link && callbacks.current.onLink?.(link)) event.preventDefault();
