@@ -329,9 +329,29 @@ if (SESSION_NO_INK) {
   const { context, page } = await open({ width: 1180, height: 820, touch: true, scheme: "dark" });
   await shot(page, "08-ipad-landscape-dark");
   await context.close();
+  // On a phone the floating assistant button must not cover the tray's Finger switch: it steps aside while the
+  // tray passes under it, and is back once the tray sticks to the top.
   const phone = await open({ width: 390, height: 844, touch: true });
-  await shot(phone.page, "09-phone-light");
+  const p = phone.page;
+  await p.locator("body > .ask-launcher").waitFor({ state: "attached", timeout: 20_000 });
+  await p.waitForTimeout(400);
+  const finger = () =>
+    p.evaluate(() => {
+      const box = document.querySelector(".hw-mouse").getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      const launcher = document.querySelector("body > .ask-launcher");
+      return { onFinger: Boolean(hit?.closest(".hw-mouse")), launcherShown: getComputedStyle(launcher).visibility !== "hidden", aside: document.documentElement.hasAttribute("data-launcher-aside") };
+    });
+  const first = await finger();
+  assert.ok(first.onFinger, `the Finger switch is not covered on a phone: ${JSON.stringify(first)}`);
+  await shot(p, "09-phone-light");
+  await scrollTo(p, '[data-section="lower"]');
+  await p.waitForTimeout(400);
+  const stuck = await finger();
+  assert.ok(stuck.onFinger && stuck.launcherShown && !stuck.aside, `with the tray at the top the button is back: ${JSON.stringify(stuck)}`);
+  await shot(p, "09b-phone-scrolled-light");
   await phone.context.close();
+  console.log(`ok: on a phone the assistant button never covers the Finger switch (stepped aside at first: ${first.aside})`);
 }
 
 // ---------------------------------------------------------------- delete
@@ -357,21 +377,53 @@ if (SESSION_NO_INK) {
 
 {
   const { context, page, cdp, errors } = await open();
+  const consent = page.getByRole("switch", { name: "Let Ensemble's AI read and learn my handwriting" });
   await write(page, cdp, "o");
+  // While a save is on its way the switch waits, so it cannot go off between the save's check and its write.
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await page.route("**/api/drawings/style", async (route) => {
+    if (route.request().method() === "PUT") await held;
+    await route.continue();
+  });
   await page.getByRole("button", { name: "Save handwriting" }).click();
+  await page.getByRole("button", { name: "Saving…" }).waitFor();
+  assert.equal(await consent.isDisabled(), true, "the switch waits for the save");
+  release();
   await page.locator(".hw-savebar").waitFor({ state: "detached", timeout: 20_000 });
+  await page.unroute("**/api/drawings/style");
+  assert.equal(await consent.isDisabled(), false);
   assert.equal((await call("GET", "/api/drawings/style")).json.glyphCount, 1);
   await scrollTo(page, null);
-  await page.getByRole("switch", { name: "Let Ensemble's AI read and learn my handwriting" }).click();
+  await consent.click();
   const dialog = page.getByRole("dialog");
   await dialog.getByText("Turn off and delete your handwriting?").waitFor();
   await dialog.getByRole("button", { name: "Turn off and delete" }).click();
   await page.waitForFunction(() => document.querySelectorAll(".hw-cell[data-written]").length === 0, null, { timeout: 20_000 });
   assert.equal((await call("GET", "/api/drawings/style")).json.profile, null, "the taught letters went with the switch");
   assert.equal((await call("GET", "/api/auth/me")).json.user.handwritingAi, false);
+  console.log("ok: turning the switch off deletes the handwriting, and never during a save");
+
+  // Nothing saved but letters written: turning the switch off clears them, so it asks first.
+  await consent.click();
+  await page.waitForFunction(() => document.querySelector('[role="switch"][aria-checked="true"]'));
+  await write(page, cdp, "o");
+  assert.equal(await written(page), 1);
+  await scrollTo(page, null);
+  await consent.click();
+  await dialog.getByText("Turn off and clear your letters?").waitFor();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await consent.getAttribute("aria-checked"), "true", "cancelled: the switch stays on");
+  assert.equal(await written(page), 1, "cancelled: the letter stays");
+  await consent.click();
+  await dialog.getByRole("button", { name: "Turn off and clear" }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".hw-cell[data-written]").length === 0, null, { timeout: 20_000 });
+  assert.equal((await call("GET", "/api/auth/me")).json.user.handwritingAi, false);
+  assert.equal((await call("GET", "/api/drawings/style")).json.profile, null);
   assert.deepEqual(errors, []);
   await context.close();
-  console.log("ok: turning the switch off deletes the handwriting");
+  console.log("ok: turning the switch off asks before it clears letters that are not saved");
 }
 
 await browser.close();

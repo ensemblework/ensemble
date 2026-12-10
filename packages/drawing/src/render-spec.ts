@@ -392,7 +392,9 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
   const rand = seeded(options.seed);
   const column = Math.min(4_000, Math.max(80, Number.isFinite(options.column) ? options.column! : INK_SPEC_COLUMN));
   const updated = options.now ?? Date.now();
-  const most = Math.max(0, Math.min(INK_SPEC_ELEMENTS_MAX, Math.floor(options.room ?? INK_SPEC_ELEMENTS_MAX)));
+  // Room that is not a number (NaN) leaves none: the cap must never be lost.
+  const room = options.room === undefined ? INK_SPEC_ELEMENTS_MAX : Number.isNaN(options.room) ? 0 : Math.floor(options.room);
+  const most = Math.max(0, Math.min(INK_SPEC_ELEMENTS_MAX, room));
   const out: InkSpecRender = { elements: [], spaces: [], typed: [], edges: [], skipped: [] };
   let bytes = 0;
   const lastSpace = new Map<string, string>();

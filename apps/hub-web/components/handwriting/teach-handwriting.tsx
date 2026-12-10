@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eraser, Hand, MousePointer2, PenLine, Redo2, Undo2, X } from "lucide-react";
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type RefObject, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type Glyph, type StyleProfile, ownGlyph, renderInkSpec, strokeSvgPath } from "@ensemble/drawing";
 import { confirmAction } from "@/components/ask-dialog";
 import { InkLayer, InkOverlay, useInk } from "@/components/ink";
@@ -11,6 +11,7 @@ import type { InkElement } from "@/components/ink/element";
 import type { InkMode } from "@/components/ink/input";
 import { PEN_COLORS, PEN_WIDTHS, displayColor } from "@/components/ink/theme";
 import { markUnsaved } from "@/components/settings/unsaved";
+import { confirmHandwritingOff, handwritingOffNote } from "./consent";
 import { useToast } from "@/components/toast";
 import { SectionCard, SettingRow, SkeletonRows, Toggle, cx } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
@@ -91,28 +92,16 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
   const me = useQuery({ queryKey: ["me"], queryFn: api.me, staleTime: 30_000 });
   const allowed = me.data?.user.handwritingAi === true;
   const consent = useMutation({
-    mutationFn: (on: boolean) => api.updateMe({ handwritingAi: on }),
-    onSuccess: async (result, on) => {
+    mutationFn: ({ on }: { on: boolean; lost: { saved: boolean; unsaved: boolean } }) => api.updateMe({ handwritingAi: on }),
+    onSuccess: async (result, { on, lost }) => {
       client.setQueryData<Awaited<ReturnType<typeof api.me>>>(["me"], (old) => (old ? { ...old, user: { ...old.user, ...result.user } } : old));
       if (!on) {
-        toast("Turned off. Your handwriting is deleted.", { tone: "ok" });
+        toast(handwritingOffNote(lost), { tone: "ok" });
         await onReload();
       }
     },
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
-  const switchConsent = async (on: boolean) => {
-    if (!on && view.profile) {
-      const yes = await confirmAction({
-        title: "Turn off and delete your handwriting?",
-        body: "Ensemble stops reading and learning your handwriting, and deletes the letters you taught and what was learned. Your drawings and notes stay as they are.",
-        confirm: "Turn off and delete",
-        danger: true,
-      });
-      if (!yes) return;
-    }
-    consent.mutate(on);
-  };
   const [mode, setMode] = useState<InkMode>(startingMode);
   const [boxes, setBoxes] = useState<Boxes>(() => boxesFrom(view.profile));
   const [dirty, setDirty] = useState(false);
@@ -122,6 +111,13 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
   const glyphs = useMemo(() => glyphsFromBoxes(boxes, cache.current), [boxes]);
   const written = Object.keys(glyphs).length;
   const saved = view.profile !== null;
+
+  // Off clears the boxes (the page reloads from what is left, which is nothing), so it asks when that loses letters.
+  const switchConsent = async (on: boolean) => {
+    const lost = { saved, unsaved: dirty && written > 0 };
+    if (!on && !(await confirmHandwritingOff(lost))) return;
+    consent.mutate({ on, lost });
+  };
 
   useEffect(() => {
     markUnsaved("handwriting", dirty);
@@ -189,7 +185,7 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
           <Preview base={view.profile} boxes={boxes} glyphs={glyphs} />
           <div className="hw-consent">
             <SettingRow title={CONSENT_TITLE} description={CONSENT_NOTE}>
-              <Toggle label={CONSENT_TITLE} checked={allowed} disabled={!me.data || consent.isPending} onChange={(on) => void switchConsent(on)} />
+              <Toggle label={CONSENT_TITLE} checked={allowed} disabled={!me.data || consent.isPending || save.isPending} onChange={(on) => void switchConsent(on)} />
             </SettingRow>
           </div>
         </SectionCard>
@@ -230,7 +226,7 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
                   <button type="button" className="btn" disabled={save.isPending} onClick={() => void onReload()}>
                     Discard
                   </button>
-                  <button type="button" className="btn-primary" disabled={!allowed || save.isPending || (!written && !saved)} onClick={() => save.mutate()}>
+                  <button type="button" className="btn-primary" disabled={!allowed || consent.isPending || save.isPending || (!written && !saved)} onClick={() => save.mutate()}>
                     {save.isPending ? "Saving…" : "Save handwriting"}
                   </button>
                 </>
@@ -410,8 +406,47 @@ function StyleMenu() {
 }
 
 /** Pen and eraser, the pen's width and colour (they become the profile's pen), undo and redo. */
+/**
+ * The floating assistant button stays put while the page scrolls under it. Before the tray sticks to the top (on a
+ * phone, the first screen), the tray can pass under the button and the button would cover its right end, the
+ * Finger switch. The button steps aside while they meet in the lower half of the screen; a button the person
+ * parked near the top, where the stuck tray is, stays where they put it.
+ */
+function useLauncherAside(tray: RefObject<HTMLDivElement | null>) {
+  useEffect(() => {
+    const root = document.documentElement;
+    let frame = 0;
+    const check = () => {
+      frame = 0;
+      const button = document.querySelector<HTMLElement>("body > .ask-launcher");
+      const bar = tray.current?.getBoundingClientRect();
+      const spot = button && !button.hidden && button.dataset.dragging !== "1" ? button.getBoundingClientRect() : null;
+      const meet = Boolean(bar && spot && spot.width > 0 && bar.top > window.innerHeight / 2 && bar.bottom > spot.top && bar.top < spot.bottom && bar.right > spot.left && bar.left < spot.right);
+      root.toggleAttribute("data-launcher-aside", meet);
+    };
+    const soon = () => {
+      if (!frame) frame = requestAnimationFrame(check);
+    };
+    soon();
+    window.addEventListener("scroll", soon, { capture: true, passive: true });
+    window.addEventListener("resize", soon);
+    // The button is added to the page after its first measure, and moves when the work area changes.
+    const watch = new MutationObserver(soon);
+    watch.observe(document.body, { childList: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", soon, { capture: true });
+      window.removeEventListener("resize", soon);
+      watch.disconnect();
+      root.removeAttribute("data-launcher-aside");
+    };
+  }, [tray]);
+}
+
 function PenTray() {
   const ink = useInk();
+  const tray = useRef<HTMLDivElement>(null);
+  useLauncherAside(tray);
   // Before a pen is seen, Draw mode lets a mouse (a finger on a touch screen) write; after one, the finger switch.
   const coarse = useMemo(() => typeof window !== "undefined" && window.matchMedia?.("(any-pointer: coarse)").matches === true, []);
   const finger = ink.penSeen || coarse;
@@ -419,7 +454,7 @@ function PenTray() {
   const toggle = () => (ink.penSeen ? ink.setFingerDraws(!ink.fingerDraws) : ink.setMode(ink.mode === "draw" ? "pen" : "draw"));
   const what = ink.penSeen ? "Write with finger" : "Write with mouse or finger";
   return (
-    <div className="hw-tray" role="toolbar" aria-label="Pen" data-ink-chrome>
+    <div ref={tray} className="hw-tray" role="toolbar" aria-label="Pen" data-ink-chrome>
       <div className="hw-tray-group" role="radiogroup" aria-label="Tool">
         <button type="button" role="radio" aria-checked={ink.tool !== "eraser"} className="ink-btn ink-tool" aria-label="Pen" title="Pen" onClick={() => ink.setTool("pen")}>
           <PenLine size={20} aria-hidden="true" />

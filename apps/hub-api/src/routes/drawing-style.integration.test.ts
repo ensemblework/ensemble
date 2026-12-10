@@ -164,6 +164,25 @@ test("saving needs the handwriting setting, and turning it off deletes the handw
   assert.equal(await h.prisma.drawingStyleProfile.count({ where: { userId: mira.id } }), 0);
 });
 
+test("turning the setting off while a save is in flight never leaves handwriting behind", async () => {
+  const mira = await person();
+  // A full-size profile, so the save's steps take long enough for the switch to go off between them.
+  const base = taught();
+  const glyphs = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`w${i}`, base.glyphs.o]));
+  const profile = { ...base, glyphs };
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  for (let round = 0; round < 12; round++) {
+    await allowHandwriting(mira, true);
+    const save = mira.inject({ method: "PUT", url: URL, payload: { profile, version: 0 } });
+    for (let i = 0; i < round; i++) await tick();
+    const off = await mira.inject({ method: "PATCH", url: "/api/auth/me", payload: { handwritingAi: false } });
+    const saved = await save;
+    assert.equal(off.statusCode, 200, off.body);
+    assert.ok(saved.statusCode === 200 || saved.statusCode === 403, `round ${round}: ${saved.statusCode} ${saved.body}`);
+    assert.equal(await h.prisma.drawingStyleProfile.count({ where: { userId: mira.id } }), 0, `round ${round}: the switch is off, so nothing is kept`);
+  }
+});
+
 test("only a signed-in page or the person's phone changes the handwriting", async () => {
   const mira = await person();
   await mira.inject({ method: "PUT", url: URL, payload: { profile: taught(), version: 0 } });

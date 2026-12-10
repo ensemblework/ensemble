@@ -85,8 +85,8 @@ function only(value: Record<string, unknown>, path: string, keys: readonly strin
 
 /** Controls (C0 but tab and line breaks, DEL, C1) and direction marks, which reach typed text as they are. */
 const HIDDEN_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
-/** Space and zero-width characters: text of nothing else says nothing. */
-const BLANK_RE = /^[\s\u200b-\u200d\u2060\ufeff]*$/;
+/** Space, zero-width and filler characters (Hangul and Mongolian fillers among them): text of nothing else says nothing. */
+const BLANK_RE = /^[\s\u034f\u115f\u1160\u180e\u200b-\u200d\u2060\u3164\ufeff\uffa0]*$/;
 
 function text(value: unknown, path: string, max: number): string {
   if (typeof value !== "string" || BLANK_RE.test(value)) fail(path, `${path} must be text.`);

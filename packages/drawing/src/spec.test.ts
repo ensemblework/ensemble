@@ -50,6 +50,10 @@ test("text is capped, non-empty and storable", () => {
     assert.match(refused(write(hidden), page).reason, /can't be saved/, JSON.stringify(hidden));
   }
   assert.match(refused(write("\u200b\u200b\ufeff "), page).reason, /must be text/, "zero-width characters alone say nothing");
+  for (const filler of ["\u034f", "\u3164", "\u180e", "\u115f", "\u1160", "\uffa0", "\u3164 \u034f\u200b"]) {
+    assert.match(refused(write(filler), page).reason, /must be text/, `U+${filler.codePointAt(0)!.toString(16)} alone says nothing`);
+  }
+  assert.equal(validateInkSpec({ items: [{ kind: "write", text: "\u1100\u1161", at: { after: "b1" } }] }, page).ok, true, "Hangul jamo with a vowel is text");
   assert.ok(validateInkSpec(write("Grüße, naïve café: ok 👋"), page).ok);
   assert.ok(validateInkSpec(write("two\nlines\tand tabs"), page).ok);
   assert.match(refused({ items: [{ kind: "mark", type: "circle", target: { block: "b1", quote: "q".repeat(501) } }] }, page).reason, /over 500 characters/);

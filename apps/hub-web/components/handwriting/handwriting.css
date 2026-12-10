@@ -146,6 +146,10 @@
     top: 0;
   }
 }
+/* The floating assistant button steps aside while the tray passes under it (useLauncherAside). */
+html[data-launcher-aside] body > .ask-launcher {
+  visibility: hidden;
+}
 .hw-tray-group {
   display: flex;
   align-items: center;

@@ -333,6 +333,12 @@ test("a render never makes more than the target has room for, and checks its cha
   const roomy = renderInkSpec({ items: [{ kind: "write", text: "hello", at: { after: "b1" } }, { kind: "mark", type: "circle", target: { block: "b2", quote: "x" } }] }, handProfile(), { ...options, room: 3 });
   assert.equal(roomy.typed[0]?.reason, "There is no room for that much ink here.");
   assert.equal(roomy.elements.length, 1, "the mark still fits");
+  for (const room of [Number.NaN, -5]) {
+    const none = renderInkSpec({ items: [{ kind: "write", text: "hello", at: { after: "b1" } }] }, handProfile(), { ...options, room });
+    assert.equal(none.elements.length, 0, `room ${room} leaves no room, never an unlimited one`);
+    assert.equal(none.typed.length, 1);
+  }
+  assert.ok(renderInkSpec({ items: [{ kind: "write", text: "hello", at: { after: "b1" } }] }, handProfile(), { ...options, room: Number.POSITIVE_INFINITY }).elements.length > 0, "infinite room is the usual cap");
   const full = renderInkSpec({ items: [{ kind: "mark", type: "underline", target: { block: "b2", quote: "x" } }] }, handProfile(), { ...options, room: 0 });
   assert.deepEqual(full.elements, []);
   assert.equal(full.skipped[0]?.reason, "There is no room for more ink here.");
