@@ -178,7 +178,8 @@ export const BlockIds = Extension.create({
             parseHTML: (element) => spaceHeight(Number(element.getAttribute("data-space"))),
             renderHTML: (attributes) => {
               const space = spaceHeight(attributes[SPACE_ATTR]);
-              return space === null ? {} : { "data-space": String(space) };
+              // `--space` sets the room's height (globals.css): CSS cannot read a number from an attribute.
+              return space === null ? {} : { "data-space": String(space), style: `--space: ${space}` };
             },
           },
         },

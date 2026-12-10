@@ -291,3 +291,15 @@ describe("an empty writing space and text", () => {
     assert.equal((line.doc.content![0] as PageNode).attrs?.blockId, "linexxxxxxxx");
   });
 });
+
+describe("a space is only a top-level paragraph", () => {
+  it("clears a space below the top level, on the server and in the editor's rules", () => {
+    const nested = doc({ type: "bulletList", attrs: { blockId: "listxxxxxxxx" }, content: [{ type: "listItem", content: [p("", { space: 0.5 })] }] } as PageNode, p("", { blockId: "roomxxxxxxxx", space: 0.5 }));
+    const result = normalizeBlocks(nested, { newId: counter() });
+    assert.equal(JSON.stringify(result.doc.content![0]).includes("space"), false, "the list's line is no space");
+    assert.equal((result.doc.content![1] as PageNode).attrs?.space, 0.5, "the top-level space stays");
+    const changes = blockAttrChanges(pm(nested), { newId: counter() });
+    assert.deepEqual(changes.filter((change) => change.attr === "space"), [{ pos: 2, attr: "space", value: null }]);
+    assert.deepEqual(blockAttrChanges(pm(result.doc)), [], "and then the rules hold");
+  });
+});

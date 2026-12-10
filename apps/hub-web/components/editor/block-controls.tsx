@@ -3,13 +3,14 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/core";
-import { Check, Copy, GripVertical, MessageSquare, Plus, Trash2 } from "lucide-react";
+import { BetweenHorizontalEnd, Check, Copy, FoldVertical, GripVertical, MessageSquare, Plus, Trash2 } from "lucide-react";
 import { placeAnchoredPanel } from "@/lib/place-layer";
 import { deleteBlock, duplicateBlock, moveBlock } from "./block-move";
 import { BlockDrag } from "./block-drag";
 import { BlockSelection, duplicateBlocks, selectedBlocks } from "./block-selection";
 import { blockTargets, measureTargets, targetAt, targetIndent, type BlockTarget } from "./block-targets";
 import { BLOCK_COMMANDS, blockKind, turnBlockInto, turnIntoChoices, type BlockCommandId } from "./editor-commands";
+import { insertSpaceAfter, isSpace, removeSpace, spacesAllowed } from "./writing-space";
 
 type Block = { pos: number; element: HTMLElement; top: number; indent: number };
 /** `count` above 1: the menu acts on every selected block (Delete, Duplicate); Turn into is for one. */
@@ -321,6 +322,16 @@ export function BlockControls({ editor, comment = false }: { editor: Editor; com
       onTurn={(kind) => run(() => {
         if (!turnBlockInto(editor, menu.pos, kind)) editor.view.focus();
       })}
+      onInsertSpace={menu.count === 1 && spacesAllowed(editor) ? () => run(() => {
+        const tr = insertSpaceAfter(editor.state, menu.pos);
+        if (tr) editor.view.dispatch(tr);
+        editor.view.focus();
+      }) : undefined}
+      onRemoveSpace={menu.count === 1 && editor.isEditable && isSpace(editor.state.doc.nodeAt(menu.pos)) ? () => run(() => {
+        const tr = removeSpace(editor.state, menu.pos);
+        if (tr) editor.view.dispatch(tr);
+        editor.view.focus();
+      }) : undefined}
     /> : null}
   </div>
   </>;
@@ -329,8 +340,12 @@ export function BlockControls({ editor, comment = false }: { editor: Editor; com
 const MENU_WIDTH = 232;
 const ITEM = "row-tile flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] outline-none focus:bg-hover";
 
-/** The drag handle's menu: Delete, Duplicate and Turn into. Arrow keys move between items; Esc returns to the handle. */
-function BlockMenu({ anchor, kind, count = 1, onClose, onDelete, onDuplicate, onTurn }: {
+/**
+ * The drag handle's menu: Delete, Duplicate, the writing-space actions (Insert space below while
+ * drawings is on, Remove space on a space) and Turn into. Arrow keys move between items; Esc
+ * returns to the handle.
+ */
+function BlockMenu({ anchor, kind, count = 1, onClose, onDelete, onDuplicate, onTurn, onInsertSpace, onRemoveSpace }: {
   anchor: HTMLElement;
   kind: BlockCommandId | null;
   count?: number;
@@ -338,6 +353,8 @@ function BlockMenu({ anchor, kind, count = 1, onClose, onDelete, onDuplicate, on
   onDelete: () => void;
   onDuplicate: () => void;
   onTurn: (kind: BlockCommandId) => void;
+  onInsertSpace?: () => void;
+  onRemoveSpace?: () => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const headingId = useId();
@@ -417,6 +434,18 @@ function BlockMenu({ anchor, kind, count = 1, onClose, onDelete, onDuplicate, on
         <Copy size={14} className="text-muted" />
         <span className="flex-1">{count > 1 ? `Duplicate ${count} blocks` : "Duplicate"}</span>
       </button>
+      {onInsertSpace ? (
+        <button type="button" role="menuitem" className={ITEM} onClick={onInsertSpace}>
+          <BetweenHorizontalEnd size={14} className="text-muted" />
+          <span className="flex-1">Insert space below</span>
+        </button>
+      ) : null}
+      {onRemoveSpace ? (
+        <button type="button" role="menuitem" className={ITEM} onClick={onRemoveSpace}>
+          <FoldVertical size={14} className="text-muted" />
+          <span className="flex-1">Remove space</span>
+        </button>
+      ) : null}
       {choices.length ? (
         <div role="group" aria-labelledby={headingId}>
           <div role="separator" className="mx-1 my-1 h-px bg-line" />
