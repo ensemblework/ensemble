@@ -10,7 +10,7 @@ import { AddSkillsDialog } from "./add-skills-dialog.js";
 import { addBatches, filterCatalog, freeSlug, readFailure } from "./add-skills.js";
 import { LibraryDetail } from "./library-detail.js";
 import { useSkill } from "./skill-data.js";
-import { SAVE_DELAY_MS } from "./skill-library.js";
+import { SAVE_DELAY_MS } from "./learned-skills.js";
 import { fakeGithub, json, repoOf, skillServer, stubFetch, type ApiCall, type FakeGithub } from "./test-github.js";
 import { CATALOG, SkillImportError } from "@ensemble/skill-library";
 
@@ -321,7 +321,7 @@ test("after Replace yours, the next edit of the open skill is compared with the 
   const server = skillServer({ ...LIBRARY[1]!, body: md("code-review", "Mine."), acceptanceRate: null, evidence: [], versions: [{ id: "v4", version: 4, note: "added", createdAt: "2026-12-01T09:00:00Z", body: md("code-review", "Mine.") }] } as SkillRecord);
   function Open() {
     const skill = useSkill("c1").data?.skill;
-    return skill ? <LibraryDetail key={skill.id} skill={skill} name="Code review" onReview={() => {}} onRemoved={() => {}} /> : null;
+    return skill ? <LibraryDetail key={skill.id} skill={skill} name="Code review" onReview={() => {}} onRemoved={() => {}} onRestored={() => {}} /> : null;
   }
   const view = await mount(fakeGithub([review]), { input: "other/skills" }, {
     beside: <Open />,

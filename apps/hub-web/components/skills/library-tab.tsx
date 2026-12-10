@@ -11,7 +11,7 @@ import { groupLibrary, libraryName, matchLibrary } from "./library";
 import { LibraryDetail } from "./library-detail";
 import { LibraryList } from "./library-list";
 import { skillGone, useSkill, useTextMatches } from "./skill-data";
-import { DetailLoading, useSkillOrder } from "./skill-library";
+import { DetailLoading, useSkillOrder } from "./learned-skills";
 import { ListSearch, SplitView, useOpenFirst, useSkillsPage, type ListStatus } from "./skills-page";
 import { useUpdateCheck, type UpdateCheck } from "./update-check";
 
@@ -54,7 +54,7 @@ export const LibraryTab = memo(function LibraryTab({ status, skills }: { status:
         }
         detail={
           row ? (
-            open ? <LibraryDetail key={open.id} skill={open} name={libraryName(row)} unreachable={updates.unreachable(open.id)} onReview={setReviewing} onRemoved={removed} />
+            open ? <LibraryDetail key={open.id} skill={open} name={libraryName(row)} unreachable={updates.unreachable(open.id)} onReview={setReviewing} onRemoved={removed} onRestored={select} />
               : skillGone(detail.error) ? <Gone />
                 : detail.error ? <QueryError error={detail.error} retry={() => void detail.refetch()} />
                   : <DetailLoading />

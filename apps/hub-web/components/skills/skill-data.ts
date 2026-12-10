@@ -1,7 +1,8 @@
 "use client";
 
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
+import { useToast } from "@/components/toast";
 import { ApiError, api, type SkillRecord, type SkillSummary } from "@/lib/api";
 
 /**
@@ -87,6 +88,29 @@ export function removeSkill(client: QueryClient, id: string): void {
   client.setQueryData<ListData>(SKILL_LIST_KEY, (list) => list && { skills: list.skills.filter((row) => row.id !== id) });
   client.removeQueries({ queryKey: skillKey(id), exact: true });
   for (const key of [["entities"], ["graph"], ["roles"]]) void client.invalidateQueries({ queryKey: key });
+}
+
+/**
+ * Deleting a skill puts it in Trash, as roles go (`DELETE /api/skills/:id`): it leaves the list at once and the
+ * notice (`text`) offers Undo, which brings it back and opens it (`onRestored`).
+ */
+export function useTrashSkill(onDeleted: (id: string) => void, onRestored: (id: string) => void) {
+  const client = useQueryClient();
+  const toast = useToast();
+  return useMutation({
+    mutationFn: (input: { id: string; text: string }) => api.deleteSkill(input.id),
+    onSuccess: ({ undoEntryId }, { id, text }) => {
+      removeSkill(client, id);
+      onDeleted(id);
+      const undo = () =>
+        api.undo(undoEntryId ?? undefined).then(
+          () => Promise.all([SKILL_LIST_KEY, ["entities"], ["graph"], ["roles"]].map((queryKey) => client.invalidateQueries({ queryKey }))).then(() => onRestored(id)),
+          (error: Error) => toast(error.message, { tone: "error" }),
+        );
+      toast(text, { action: { label: "Undo", run: () => void undo() } });
+    },
+    onError: (error) => toast((error as Error).message, { tone: "error" }),
+  });
 }
 
 const TEXT_SEARCH_MIN = 3;

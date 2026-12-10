@@ -119,13 +119,15 @@ async function mount(node: React.ReactNode) {
 
 const button = (root: ParentNode, text: string | RegExp) => [...root.querySelectorAll("button")].find((node) => (typeof text === "string" ? node.textContent?.trim() === text : text.test(node.textContent ?? "")));
 
-test("the detail reads from SKILL.md: source line, files by kind, history, and Remove names the roles it leaves", async () => {
-  const fetch = stubFetch((call) => (call.method === "DELETE" ? new Response(null, { status: 204 })
+test("the detail reads from SKILL.md: source line, files by kind, history, and Remove goes to Trash naming the roles it leaves, with Undo", async () => {
+  const fetch = stubFetch((call) => (call.method === "DELETE" ? json({ undoEntryId: "u1" })
+    : call.path === "/api/undo" ? json({ label: "Moved", entryId: "u1" })
     : call.path === "/api/roles" ? json({ roles: [{ id: "r1", name: "Builder", skillIds: ["b1", "x"] }, { id: "r2", name: "Reviewer", skillIds: ["b1"] }, { id: "r3", name: "Tester", skillIds: ["x"] }] })
       : json({ shares: [] })));
   const removed: string[] = [];
+  const restored: string[] = [];
   let reviewed = 0;
-  const view = await mount(<LibraryDetail skill={skill()} name="Systematic debugging" onReview={() => { reviewed += 1; }} onRemoved={(id) => removed.push(id)} />);
+  const view = await mount(<LibraryDetail skill={skill()} name="Systematic debugging" onReview={() => { reviewed += 1; }} onRemoved={(id) => removed.push(id)} onRestored={(id) => restored.push(id)} />);
   try {
     assert.equal(view.host.querySelector("h2")?.textContent, "Systematic debugging");
     assert.equal(view.host.querySelector('input[aria-label="Skill name"]'), null, "the name is text, not a field");
@@ -144,24 +146,27 @@ test("the detail reads from SKILL.md: source line, files by kind, history, and R
     assert.match(view.host.textContent ?? "", /v1 · Added from obra\/superpowers · 4f2b8c1/);
 
     await act(async () => button(view.host, /Remove from library/)!.click());
-    assert.match(document.body.textContent ?? "", /Remove Systematic debugging\?/);
-    assert.match(document.body.textContent ?? "", /Builder and Reviewer use it\. It leaves them too\./);
-    await act(async () => button(document.body, "Remove")!.click());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    assert.equal(document.body.querySelector('[role="dialog"]'), null, "no question first: Undo is in the notice");
     assert.deepEqual(fetch.calls.filter((call) => call.method === "DELETE").map((call) => call.path), ["/api/skills/b1"]);
     assert.deepEqual(removed, ["b1"]);
+    assert.match(document.body.textContent ?? "", /Removed Systematic debugging\. Builder and Reviewer no longer use it\./);
+    await act(async () => button(document.body, "Undo")!.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    assert.ok(fetch.calls.some((call) => call.path === "/api/undo"));
+    assert.deepEqual(restored, ["b1"]);
 
     // Added from the catalog: where main moved since is no update; the commit Ensemble reviewed is.
-    await view.render(<LibraryDetail key="h" skill={skill({ upstream: { commit: NEW, checkedAt: "2026-12-02T10:00:00Z" } })} name="Systematic debugging" onReview={() => {}} onRemoved={() => {}} />);
+    await view.render(<LibraryDetail key="h" skill={skill({ upstream: { commit: NEW, checkedAt: "2026-12-02T10:00:00Z" } })} name="Systematic debugging" onReview={() => {}} onRemoved={() => {}} onRestored={() => {}} />);
     assert.equal([...view.host.querySelectorAll('[role="status"]')].some((node) => node.textContent?.includes("Update available")), false);
     // ...and only while the skill holds text the catalog reviewed: here a commit its entry was pinned to before.
     const atReviewed = skill({ edited: true, upstream: { commit: REVIEWED, checkedAt: "2026-12-02T10:00:00Z" } });
-    await view.render(<LibraryDetail key="o" skill={atReviewed} name="Systematic debugging" onReview={() => {}} onRemoved={() => {}} />);
+    await view.render(<LibraryDetail key="o" skill={atReviewed} name="Systematic debugging" onReview={() => {}} onRemoved={() => {}} onRestored={() => {}} />);
     assert.equal([...view.host.querySelectorAll('[role="status"]')].some((node) => node.textContent?.includes("Update available")), false, "not from a commit the catalog never pinned");
     const entry = catalogSkill("systematic-debugging")!;
     entry.source.earlier = [OLD];
     try {
-      await view.render(<LibraryDetail key="u" skill={atReviewed} name="Systematic debugging" onReview={(id) => { reviewed += id === "b1" ? 1 : 0; }} onRemoved={() => {}} />);
+      await view.render(<LibraryDetail key="u" skill={atReviewed} name="Systematic debugging" onReview={(id) => { reviewed += id === "b1" ? 1 : 0; }} onRemoved={() => {}} onRestored={() => {}} />);
       const banner = [...view.host.querySelectorAll('[role="status"]')].find((node) => node.textContent?.includes("Update available"));
       assert.match(banner?.textContent ?? "", new RegExp(`Update available·${REVIEWED.slice(0, 7)}`));
       assert.match(view.host.querySelector('[data-testid="skill-source"]')?.textContent ?? "", /Edited by you/);
@@ -171,7 +176,7 @@ test("the detail reads from SKILL.md: source line, files by kind, history, and R
       delete entry.source.earlier;
     }
 
-    await view.render(<LibraryDetail key="g" skill={skill({ license: null })} name="Systematic debugging" unreachable onReview={() => {}} onRemoved={() => {}} />);
+    await view.render(<LibraryDetail key="g" skill={skill({ license: null })} name="Systematic debugging" unreachable onReview={() => {}} onRemoved={() => {}} onRestored={() => {}} />);
     assert.match(view.host.textContent ?? "", /Its source can't be reached\. It keeps working as it is\./);
     assert.match(view.host.querySelector('[data-testid="skill-source"]')?.textContent ?? "", /No licence/);
   } finally {
@@ -180,17 +185,18 @@ test("the detail reads from SKILL.md: source line, files by kind, history, and R
   }
 });
 
-test("a skill added from a file says so, with no source link, and Remove says it can be added again from the file", async () => {
-  const fetch = stubFetch((call) => (call.path === "/api/roles" ? json({ roles: [] }) : json({ shares: [] })));
-  const view = await mount(<LibraryDetail skill={skill({ name: "release-checklist", source: { kind: "text" }, license: null, fetchedAt: "2026-11-20T09:00:00Z" })} name="Release checklist" onReview={() => {}} onRemoved={() => {}} />);
+test("a skill added from a file says so, with no source link; Remove names no roles when none use it", async () => {
+  const fetch = stubFetch((call) => (call.method === "DELETE" ? json({ undoEntryId: "u2" }) : call.path === "/api/roles" ? json({ roles: [] }) : json({ shares: [] })));
+  const view = await mount(<LibraryDetail skill={skill({ name: "release-checklist", source: { kind: "text" }, license: null, fetchedAt: "2026-11-20T09:00:00Z" })} name="Release checklist" onReview={() => {}} onRemoved={() => {}} onRestored={() => {}} />);
   try {
     assert.match(view.host.querySelector('[data-testid="skill-source"]')?.textContent ?? "", /Added from a file·Added 20 Nov/);
     assert.equal(view.host.querySelector('a[aria-label^="View source"]'), null);
     assert.equal(button(view.host, /^Files/), undefined);
     await act(async () => button(view.host, /Remove from library/)!.click());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
-    assert.match(document.body.textContent ?? "", /You can add it again from the file\./);
-    await act(async () => button(document.body, "Cancel")!.click());
+    assert.match(document.body.textContent ?? "", /Removed Release checklist\./);
+    assert.doesNotMatch(document.body.textContent ?? "", /no longer uses?/);
+    assert.ok(button(document.body, "Undo"));
   } finally {
     fetch.restore();
     await view.done();
@@ -198,7 +204,7 @@ test("a skill added from a file says so, with no source link, and Remove says it
 });
 
 test("the source line: each dot travels with the part after it, so no line ends with one; no wider gap after the licence ⓘ", async () => {
-  const view = await mount(<LibraryDetail skill={skill({ edited: true })} name="Systematic debugging" onReview={() => {}} onRemoved={() => {}} />);
+  const view = await mount(<LibraryDetail skill={skill({ edited: true })} name="Systematic debugging" onReview={() => {}} onRemoved={() => {}} onRestored={() => {}} />);
   try {
     const line = view.host.querySelector('[data-testid="skill-source"]')!;
     const parts = [...line.querySelectorAll("[data-source-part]")];

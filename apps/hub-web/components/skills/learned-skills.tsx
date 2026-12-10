@@ -1,5 +1,6 @@
 "use client";
 
+import { skillKind } from "@ensemble/shared-types";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Eye, PenLine, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
@@ -16,7 +17,7 @@ import { skillDoc } from "@/lib/export/items";
 import { MarkdownText } from "@/components/markdown-text";
 import { skillPreview } from "@/lib/skill-preview";
 import { VersionHistory } from "./version-history";
-import { applySkill, olderThan, removeSkill, searchTexts, searchWords, skillGone, useSkill } from "./skill-data";
+import { applySkill, olderThan, searchTexts, searchWords, skillGone, useSkill, useTrashSkill } from "./skill-data";
 import { CountLine, NoMatch, useSkillsPage, type ListStatus } from "./skills-page";
 
 const VIEW_KEY = "ensemble.skills.view";
@@ -25,12 +26,12 @@ export const SAVE_DELAY_MS = 900;
 
 /** Where a skill came from, in words (`provenance`). */
 export function skillOrigin(skill: Pick<SkillRecord, "provenance" | "minedFrom">): string {
+  // Library skills are listed on their own tab with their own chips; never as a learned one.
+  if (skillKind(skill) === "library") return "Library";
   if (skill.provenance === "declared") return "Written by you";
   if (skill.provenance === "mined") return skill.minedFrom ? `Learned from ${plural(skill.minedFrom, "completed item")}` : "Learned from your work";
-  if (skill.provenance === "bootstrap") return "Starter skill";
-  // Library skills are listed on their own tab with their own chips; never as a learned draft.
-  if (skill.provenance === "library") return "Library";
-  return "Draft";
+  // `bootstrap`: a skill Ensemble wrote for the person.
+  return "Starter skill";
 }
 
 type LearnedRow = Pick<SkillSummary, "id" | "name" | "description">;
@@ -98,7 +99,7 @@ export function NewSkillButton() {
 }
 
 /** Learned skills: the count line and the cards. The search box above it is the page's (`ListSearch`). */
-export function SkillList({ query, skills, selectedId, search, textMatches, onDeleted }: { query: Pick<ListStatus, "error" | "isLoading" | "refetch">; skills: SkillSummary[]; selectedId: string | null; search: string; textMatches?: ReadonlySet<string> | null; onDeleted: (id: string) => void }) {
+export function SkillList({ query, skills, selectedId, search, textMatches, onDeleted, onRestored }: { query: Pick<ListStatus, "error" | "isLoading" | "refetch">; skills: SkillSummary[]; selectedId: string | null; search: string; textMatches?: ReadonlySet<string> | null; onDeleted: (id: string) => void; onRestored: (id: string) => void }) {
   const client = useQueryClient();
   const toast = useToast();
   const list = useMemo(() => matchSkills(skills, search, textMatches), [skills, search, textMatches]);
@@ -107,14 +108,7 @@ export function SkillList({ query, skills, selectedId, search, textMatches, onDe
     onSuccess: (result) => applySkill(client, result.skill),
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
-  const remove = useMutation({
-    mutationFn: (id: string) => api.deleteSkill(id),
-    onSuccess: (_result, id) => {
-      removeSkill(client, id);
-      onDeleted(id);
-    },
-    onError: (error) => toast((error as Error).message, { tone: "error" }),
-  });
+  const remove = useTrashSkill(onDeleted, onRestored);
   return (
     <div>
       <CountLine>{search.trim() ? `${list.length} of ${plural(skills.length, "skill")}` : plural(list.length, "skill")}</CountLine>
@@ -140,7 +134,7 @@ export function SkillList({ query, skills, selectedId, search, textMatches, onDe
                   <Toggle label={`Enable ${skill.name}`} checked={toggle.isPending && toggle.variables?.id === skill.id ? toggle.variables.enabled : skill.enabled} disabled={toggle.isPending && toggle.variables?.id === skill.id} onChange={(enabled) => toggle.mutate({ id: skill.id, enabled })} />
                 </span>
               </div>
-              <button type="button" className="icon-btn absolute right-2 top-2 z-10 h-7 w-7 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(pointer:coarse)]:opacity-100" aria-label={`Delete ${skill.name} permanently`} title="Delete permanently" disabled={remove.isPending && remove.variables === skill.id} onClick={() => remove.mutate(skill.id)}><Trash2 size={13} aria-hidden /></button>
+              <button type="button" className="icon-btn absolute right-2 top-2 z-10 h-7 w-7 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(pointer:coarse)]:opacity-100" aria-label={`Delete ${skill.name}`} title="Delete" disabled={remove.isPending && remove.variables?.id === skill.id} onClick={() => remove.mutate({ id: skill.id, text: `Deleted ${skill.name}.` })}><Trash2 size={13} aria-hidden /></button>
               <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
                 <Tag tone={skill.provenance === "mined" ? "purple" : "blue"}>{skillOrigin(skill)}</Tag>
                 <span>v{skill.version}</span>

@@ -1,14 +1,12 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import type { SkillSource } from "@ensemble/shared-types";
 import { ArrowUpRight, ChevronRight, FileText, Hand, Link as LinkIcon, RefreshCw, Terminal, Trash2 } from "lucide-react";
 import { memo, useState } from "react";
-import { confirmAction } from "@/components/ask-dialog";
 import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { ExportMenu } from "@/components/export-menu";
 import { ShareButton } from "@/components/sharing/share-dialog";
-import { useToast } from "@/components/toast";
 import { InfoTip, cx } from "@/components/ui";
 import { api, type SkillRecord } from "@/lib/api";
 import { plural, shortDate } from "@/lib/format";
@@ -16,8 +14,8 @@ import { skillDoc } from "@/lib/export/items";
 import { skillPreview } from "@/lib/skill-preview";
 import { updateAvailable } from "@ensemble/skill-library/upstream";
 import { cardDescription, hostOf, isManualOnly, shortCommit, skillFiles } from "./library";
-import { removeSkill } from "./skill-data";
-import { SaveLine, SkillBody, ViewSwitch, useSkillBody, useSkillView } from "./skill-library";
+import { useTrashSkill } from "./skill-data";
+import { SaveLine, SkillBody, ViewSwitch, useSkillBody, useSkillView } from "./learned-skills";
 import { VersionHistory } from "./version-history";
 
 type GithubSource = Extract<SkillSource, { kind: "github" }>;
@@ -53,30 +51,16 @@ const Sep = ({ className }: { className?: string }) => <span className={cx("mx-1
  * A Library skill: its text from SKILL.md, where it came from, its files and history. `name` is the name
  * its list row shows (the catalog's). Typing in the list's search never re-renders it.
  */
-export const LibraryDetail = memo(function LibraryDetail({ skill, name, unreachable = false, onReview, onRemoved }: { skill: SkillRecord; name: string; unreachable?: boolean; onReview: (id: string) => void; onRemoved: (id: string) => void }) {
+export const LibraryDetail = memo(function LibraryDetail({ skill, name, unreachable = false, onReview, onRemoved, onRestored }: { skill: SkillRecord; name: string; unreachable?: boolean; onReview: (id: string) => void; onRemoved: (id: string) => void; onRestored: (id: string) => void }) {
   const client = useQueryClient();
-  const toast = useToast();
   const { body, state, type, restore } = useSkillBody(skill);
   const [view, setView] = useSkillView();
-  const remove = useMutation({
-    mutationFn: () => api.deleteSkill(skill.id),
-    onSuccess: () => {
-      removeSkill(client, skill.id);
-      onRemoved(skill.id);
-    },
-    onError: (error) => toast((error as Error).message, { tone: "error" }),
-  });
-  const confirmRemove = async () => {
-    // The roles that use it: it leaves them too. Without the list (roles off, offline), the plain note.
+  const remove = useTrashSkill(onRemoved, onRestored);
+  const removeFromLibrary = async () => {
+    // The roles that use it: it leaves them too, and the notice says so. Without the list (roles off, offline), no note.
     const roles = await client.fetchQuery({ queryKey: ["roles"], queryFn: api.roles, staleTime: 30_000 }).then((data) => data.roles.filter((role) => role.skillIds.includes(skill.id)).map((role) => role.name), () => []);
-    const ok = await confirmAction({
-      title: `Remove ${name}?`,
-      body: roles.length ? `${joinNames(roles)} ${roles.length === 1 ? "uses" : "use"} it. It leaves ${roles.length === 1 ? "it" : "them"} too.`
-        : skill.source?.kind === "text" ? "You can add it again from the file." : "You can add it again from its source.",
-      confirm: "Remove",
-      danger: true,
-    });
-    if (ok) remove.mutate();
+    const left = roles.length ? ` ${joinNames(roles)} no longer ${roles.length === 1 ? "uses" : "use"} it.` : "";
+    remove.mutate({ id: skill.id, text: `Removed ${name}.${left}` });
   };
   return (
     <div className="tile min-w-0 rounded-lg bg-panel p-5" data-skill-detail={skill.id}>
@@ -105,7 +89,7 @@ export const LibraryDetail = memo(function LibraryDetail({ skill, name, unreacha
       {skill.source?.kind === "github" ? <SkillFiles source={skill.source} /> : null}
       <VersionHistory skill={skill} restoring={restore.isPending} onRestore={(version) => restore.mutateAsync(version)} />
       <div className="mt-4 border-t border-line pt-3">
-        <button type="button" className="btn-ghost -ml-2 hover:text-danger" disabled={remove.isPending} onClick={() => void confirmRemove()}>
+        <button type="button" className="btn-ghost -ml-2 hover:text-danger" disabled={remove.isPending} onClick={() => void removeFromLibrary()}>
           <Trash2 size={13} aria-hidden /> Remove from library
         </button>
       </div>

@@ -8,7 +8,7 @@ import type { SkillRecord, SkillSummary } from "@/lib/api";
 import { abortAll, beginNavigation, resetFetchCancelState } from "@/lib/fetch-cancel";
 import { ToastProvider } from "../toast.js";
 import { answerSaveChoice, pendingSaveChoice } from "@/lib/save-conflict";
-import { SAVE_DELAY_MS, SkillDetail, SkillList, SkillPane, matchSkills, skillOrigin, stableOrder } from "./skill-library.js";
+import { SAVE_DELAY_MS, SkillDetail, SkillList, SkillPane, matchSkills, skillOrigin, stableOrder } from "./learned-skills.js";
 import { SKILL_LIST_KEY, applySkill, skillKey, summaryOf, useSkillList } from "./skill-data.js";
 import { skillServer } from "./test-github.js";
 
@@ -77,21 +77,46 @@ test("search reads names and descriptions, and instructions that matched elsewhe
   assert.deepEqual(stableOrder([skill({ id: "new" }), ...skills], ["s1", "s2"]).map((row) => row.id), ["new", "s1", "s2"], "a new skill goes first");
   assert.equal(skillOrigin({ provenance: "declared", minedFrom: 0 }), "Written by you");
   assert.equal(skillOrigin({ provenance: "mined", minedFrom: 12 }), "Learned from 12 completed items");
-  assert.equal(skillOrigin({ provenance: "library", minedFrom: 0 }), "Library", "a library skill never reads as a learned draft");
+  assert.equal(skillOrigin({ provenance: "library", minedFrom: 0 }), "Library", "a library skill never reads as a learned one");
+  assert.equal(skillOrigin({ provenance: "bootstrap", minedFrom: 0 }), "Starter skill");
+});
+
+test("delete moves a skill to Trash at once; the notice offers Undo, which brings it back and opens it", async () => {
+  const fetch = stubFetch((call) => (call.method === "DELETE" ? json({ undoEntryId: "u1" }) : call.path === "/api/undo" ? json({ label: "Moved", entryId: "u1" }) : call.path.startsWith("/api/skills") ? json({ skills: [] }) : undefined));
+  const query = { isLoading: false, error: null, refetch: async () => undefined } as never;
+  const deleted: string[] = [];
+  const restored: string[] = [];
+  const view = await mount(<SkillList query={query} skills={[row()]} selectedId="s1" search="" onDeleted={(id) => deleted.push(id)} onRestored={(id) => restored.push(id)} />);
+  try {
+    const remove = view.host.querySelector('button[aria-label="Delete Partner status update"]') as HTMLButtonElement;
+    assert.equal(remove.title, "Delete");
+    await act(async () => remove.click());
+    await wait(20);
+    assert.deepEqual(fetch.calls.filter((call) => call.method === "DELETE").map((call) => call.path), ["/api/skills/s1"]);
+    assert.deepEqual(deleted, ["s1"]);
+    assert.match(document.body.textContent ?? "", /Deleted Partner status update\./);
+    await act(async () => ([...document.body.querySelectorAll("button")].find((button) => button.textContent === "Undo")!).click());
+    await wait(20);
+    assert.ok(fetch.calls.some((call) => call.path === "/api/undo" && (call.body as { entryId?: string } | undefined)?.entryId === "u1"));
+    assert.deepEqual(restored, ["s1"]);
+  } finally {
+    fetch.restore();
+    await view.done();
+  }
 });
 
 test("the list says when a search has no match, never that there are no skills; chips are words, not internal values", async () => {
   const fetch = stubFetch(() => undefined);
   const skills = [row(), row({ id: "s2", name: "Learned digest", provenance: "mined", minedFrom: 3, evidence: ["task-1", "task-2"] })];
   const query = { isLoading: false, error: null, refetch: async () => undefined } as never;
-  const view = await mount(<SkillList query={query} skills={skills} selectedId="s1" search="" onDeleted={() => {}} />);
+  const view = await mount(<SkillList query={query} skills={skills} selectedId="s1" search="" onDeleted={() => {}} onRestored={() => {}} />);
   try {
     const text = view.host.textContent ?? "";
     assert.match(text, /Written by you/);
     assert.match(text, /Learned from 3 completed items/);
     assert.doesNotMatch(text, /your rule|declared|mined|\d+%/, "no raw provenance or unexplained percentage");
     assert.doesNotMatch(text, /New skill/, "creating a skill is the page header's action");
-    await view.render(<SkillList query={query} skills={skills} selectedId="s1" search="zzz" onDeleted={() => {}} />);
+    await view.render(<SkillList query={query} skills={skills} selectedId="s1" search="zzz" onDeleted={() => {}} onRestored={() => {}} />);
     assert.match(view.host.textContent ?? "", /No skills match “zzz”\./);
     assert.match(view.host.textContent ?? "", /0 of 2 skills/);
     assert.doesNotMatch(view.host.textContent ?? "", /No skills yet/);
@@ -104,7 +129,7 @@ test("the list says when a search has no match, never that there are no skills; 
 test("a failed load offers Try again, and a failed switch says why", async () => {
   let refetched = 0;
   const failed = { isLoading: false, error: new Error("Could not load skills."), refetch: async () => { refetched += 1; } } as never;
-  const view = await mount(<SkillList query={failed} skills={[]} selectedId={null} search="" onDeleted={() => {}} />);
+  const view = await mount(<SkillList query={failed} skills={[]} selectedId={null} search="" onDeleted={() => {}} onRestored={() => {}} />);
   try {
     assert.match(view.host.textContent ?? "", /Could not load skills\./);
     assert.doesNotMatch(view.host.textContent ?? "", /No skills yet/);
@@ -116,7 +141,7 @@ test("a failed load offers Try again, and a failed switch says why", async () =>
 
   const fetch = stubFetch((call) => (call.method === "PATCH" ? json({ error: "The skill changed. Read it again before editing." }, 409) : undefined));
   const loaded = { isLoading: false, error: null, refetch: async () => undefined } as never;
-  const list = await mount(<SkillList query={loaded} skills={[row()]} selectedId="s1" search="" onDeleted={() => {}} />);
+  const list = await mount(<SkillList query={loaded} skills={[row()]} selectedId="s1" search="" onDeleted={() => {}} onRestored={() => {}} />);
   try {
     await act(async () => (list.host.querySelector('[role="switch"]') as HTMLButtonElement).click());
     await wait(50);
@@ -473,7 +498,7 @@ test("a toggle made while an autosave is on its way stays as toggled when the au
     const list = useSkillList();
     return (
       <>
-        <SkillList query={query} skills={list.data?.skills ?? []} selectedId="s1" search="" onDeleted={() => {}} />
+        <SkillList query={query} skills={list.data?.skills ?? []} selectedId="s1" search="" onDeleted={() => {}} onRestored={() => {}} />
         <SkillPane loaded id="s1" requested="s1" />
       </>
     );

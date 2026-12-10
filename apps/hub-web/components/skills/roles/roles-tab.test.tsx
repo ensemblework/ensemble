@@ -9,7 +9,7 @@ import { fakeGithub, repoOf } from "../../../../../packages/skill-library/src/fi
 import { clearPending, pendingSkills } from "@/lib/role-skill-adds";
 import type { RoleRecord } from "@/lib/roles";
 import { ToastProvider } from "../../toast.js";
-import { SAVE_DELAY_MS } from "../skill-library.js";
+import { SAVE_DELAY_MS } from "../learned-skills.js";
 import { SkillsPageProvider, type SkillsPageState } from "../skills-page.js";
 import { RolesAction, RolesTab } from "./roles-tab.js";
 

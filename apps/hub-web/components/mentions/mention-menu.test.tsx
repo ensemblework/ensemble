@@ -57,7 +57,7 @@ async function mount(learnedSkillsOnly = false) {
     const url = String(input);
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
     if (url.includes("/api/entities")) return json({ entities: ENTITIES });
-    if (url.includes("/api/skills?view=list")) return json({ skills: [{ id: "skill-learned", kind: "learned" }, { id: "skill-library", kind: "library" }] });
+    if (url.includes("/api/skills?view=list")) return json({ skills: [{ id: "skill-learned", kind: "learned", provenance: "declared" }, { id: "skill-library", kind: "library", provenance: "library" }] });
     if (url.includes("/api/shell")) return json({ modules: "diagrams,plots" });
     return json({});
   }) as typeof fetch;
@@ -215,7 +215,7 @@ test("the box tints mentions as they are typed: the token being picked, a picked
     const url = String(input);
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
     if (url.includes("/api/entities")) return json({ entities: ENTITIES });
-    if (url.includes("/api/skills?view=list")) return json({ skills: [{ id: "skill-learned", kind: "learned" }, { id: "skill-library", kind: "library" }] });
+    if (url.includes("/api/skills?view=list")) return json({ skills: [{ id: "skill-learned", kind: "learned", provenance: "declared" }, { id: "skill-library", kind: "library", provenance: "library" }] });
     if (url.includes("/api/shell")) return json({ modules: "diagrams,plots" });
     return json({});
   }) as typeof fetch;

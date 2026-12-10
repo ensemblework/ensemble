@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { catalogRole, catalogSkill, type CatalogSkill } from "@ensemble/skill-library";
-import { ROLE_INSTRUCTIONS_MAX, type AgentRolePatch, type AgentRoleSkill, type ReasoningEffort } from "@ensemble/shared-types";
+import { ROLE_INSTRUCTIONS_MAX, skillKind, type AgentRolePatch, type AgentRoleSkill, type ReasoningEffort } from "@ensemble/shared-types";
 import { ChevronRight, CornerDownRight, Ellipsis, Plus, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AgentPicker, TuningPicker, modelOf, type AgentChoice, type PickerAgent } from "@/components/agent/agent-picker";
@@ -15,7 +15,7 @@ import { dropPending, usePendingSkills, type PendingSkill } from "@/lib/role-ski
 import type { RoleRecord } from "@/lib/roles";
 import { libraryName } from "../library";
 import { useSkillList } from "../skill-data";
-import { SAVE_DELAY_MS } from "../skill-library";
+import { SAVE_DELAY_MS } from "../learned-skills";
 import { moveInMenu } from "./menu-keys";
 import { RoleSkillsPicker } from "./role-skills-picker";
 import { takeNameFocus } from "./role-focus";
@@ -153,7 +153,7 @@ function choicePatch(choice: AgentChoice | null): AgentRolePatch {
 /** The name a skill shows on its chip: a Library skill's catalog name when it came from the catalog. */
 function chipName(skill: AgentRoleSkill, records: Map<string, SkillSummary>): string {
   const record = records.get(skill.id);
-  return record && record.provenance === "library" ? libraryName(record) : skill.name;
+  return record && skillKind(record) === "library" ? libraryName(record) : skill.name;
 }
 
 /**
@@ -259,7 +259,7 @@ export function RoleEditor({
       const known = byId.get(skillId);
       if (known) return [known];
       const record = records.get(skillId);
-      return record ? [{ id: record.id, name: record.name, kind: record.provenance === "library" ? ("library" as const) : ("learned" as const), enabled: record.enabled }] : [];
+      return record ? [{ id: record.id, name: record.name, kind: skillKind(record), enabled: record.enabled }] : [];
     });
     void save({ skillIds: next.map((skill) => skill.id) }, next).catch(() => undefined);
   };
