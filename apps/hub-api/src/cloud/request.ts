@@ -13,12 +13,14 @@ import {
   computerStartsCloudRuns,
   computerStartsCloudTurns,
   githubRepoOf,
+  hasModule,
   isCloudAgent,
   isCodeEngine,
   noCloudReason,
   parseCloudAgents,
   type CloudAgent,
 } from "@ensemble/shared-types";
+import { withoutFrontMatter } from "@ensemble/skill-library";
 import { GuardError } from "../workspace/guard.js";
 
 /** Who holds a cloud run made on the person's own computer for its own Hub (cloud/computer/local.ts). */
@@ -37,9 +39,16 @@ export function cloudRequestOf(context: unknown): CloudRequest | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** The claim's `cloud` (remote/contract.ts): the request, and a GitHub repository the task names when the assignment named none. */
-export const CloudSpec = CloudRequest.extend({ repo: z.string().max(200).nullish() });
+/** A skill linked to the work, with its text: a cloud run has no files of the person's computer to be pointed to. */
+export const CloudSkill = z.object({ name: z.string().max(200), text: z.string().max(4000) });
+
+/**
+ * The claim's `cloud` (remote/contract.ts): the request, a GitHub repository the task names when the assignment named none,
+ * and the texts of the skills linked to the work (`cloudSkills`). An older computer leaves `skills` out.
+ */
+export const CloudSpec = CloudRequest.extend({ repo: z.string().max(200).nullish(), skills: z.array(CloudSkill).max(2).optional() });
 export type CloudSpec = z.infer<typeof CloudSpec>;
+export type CloudSkill = z.infer<typeof CloudSkill>;
 
 type CloudAssign = {
   engine: string;
@@ -106,17 +115,45 @@ export function cloudRequestFor(agent: CloudAgent, place: CloudPlace | undefined
   };
 }
 
-/** The claim's `cloud`, with the GitHub repository of the task's linked repository when the job names no repository or folder. */
+/** Skills a cloud run gets in its prompt, at most, each cut to `CLOUD_SKILL_CHARS`. */
+export const CLOUD_SKILLS = 2;
+export const CLOUD_SKILL_CHARS = 3000;
+
+/**
+ * The skills linked to a cloud run's work, with their text (docs/04 §2.3): linked on its task, then @mentioned in its
+ * message, while the space has Skills on; at most `CLOUD_SKILLS`, each cut to `CLOUD_SKILL_CHARS`. Nothing else: the
+ * vendor's cloud has neither Ensemble's skills nor its tools to find more.
+ */
+export async function cloudSkills(prisma: PrismaClient, job: { userId: string; taskId: string; instructions: string }): Promise<CloudSkill[]> {
+  const space = await prisma.user.findUnique({ where: { id: job.userId }, select: { moduleSet: true } });
+  if (!hasModule(space?.moduleSet, "skills")) return [];
+  // Read here, not at import: the checks above stay free of the API's database code.
+  const [{ mentionsIn }, { ownerSkills }] = await Promise.all([import("../workspace/mentioned.js"), import("../workspace/turn-packet.js")]);
+  const task = await prisma.task.findFirst({ where: { id: job.taskId, userId: job.userId }, select: { skillIds: true } });
+  const ids = [...new Set([...(task?.skillIds ?? []), ...mentionsIn(job.instructions).filter((row) => row.kind === "skill").map((row) => row.id)])].slice(0, 12);
+  const skills = await ownerSkills(prisma, job.userId, ids, { refs: false, take: CLOUD_SKILLS });
+  return skills.map((skill) => {
+    const text = withoutFrontMatter(skill.body ?? "").trim();
+    return { name: skill.name, text: text.length > CLOUD_SKILL_CHARS ? `${text.slice(0, CLOUD_SKILL_CHARS - 1).trimEnd()}…` : text };
+  }).filter((skill) => skill.text);
+}
+
+/**
+ * The claim's `cloud`, with the GitHub repository of the task's linked repository when the job names no repository or
+ * folder, and the texts of the skills linked to the work.
+ */
 export async function cloudClaim(
   prisma: PrismaClient,
-  job: { userId: string; context: unknown; repoUrl: string | null; folderLabel: string | null; task: { repoId?: string | null } },
+  job: { userId: string; taskId: string; instructions: string; context: unknown; repoUrl: string | null; folderLabel: string | null; task: { repoId?: string | null } },
 ): Promise<CloudSpec | null> {
   const request = cloudRequestOf(job.context);
   if (!request) return null;
-  if (job.repoUrl || job.folderLabel || !job.task.repoId) return request;
+  const skills = await cloudSkills(prisma, job).catch(() => []);
+  const withSkills: CloudSpec = skills.length ? { ...request, skills } : request;
+  if (job.repoUrl || job.folderLabel || !job.task.repoId) return withSkills;
   const repo = await prisma.repo.findFirst({ where: { id: job.task.repoId, userId: job.userId }, select: { fullName: true, url: true } }).catch(() => null);
   const named = githubRepoOf(repo?.url) ?? githubRepoOf(repo?.fullName);
-  return named ? { ...request, repo: named } : request;
+  return named ? { ...withSkills, repo: named } : withSkills;
 }
 
 /** At most this much of a thread goes with a cloud turn: the cloud agent starts a session of its own. */
