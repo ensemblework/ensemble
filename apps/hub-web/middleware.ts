@@ -2,7 +2,7 @@ import { AppColorTheme } from "@ensemble/shared-types";
 import { BadPathError, normalizePath } from "@ensemble/shared-types/modules";
 import { NextResponse, type NextRequest } from "next/server";
 import { isAnonymousAsset } from "@/lib/anonymous-asset";
-import { isAppRoute } from "@/lib/app-routes";
+import { isAppRoute, isDevRoute } from "@/lib/app-routes";
 import { isExcalidrawAsset } from "@/lib/excalidraw-assets";
 import { cleanContextHref } from "@/lib/context-href";
 import { resolveHubApi } from "./lib/hub-origin";
@@ -108,7 +108,7 @@ export async function middleware(request: NextRequest) {
   ) {
     return NextResponse.next();
   }
-  if (PUBLIC.has(pathname)) return NextResponse.next();
+  if (PUBLIC.has(pathname) || isDevRoute(pathname)) return NextResponse.next();
   // Context's old widgets view and its removed tabs, and Files' old Connected items view, answer with a
   // redirect to the current page; the pages do the same in the packaged UI, which has no middleware.
   const moved = pathname === "/context" ? cleanContextHref(request.nextUrl.searchParams) : pathname === "/files" && request.nextUrl.searchParams.get("view") === "apps" ? "/files" : null;

@@ -1,0 +1,100 @@
+/**
+ * Who draws: pen detection, palm rejection, and the host's Draw mode. Pure, so it is tested without a browser.
+ *
+ * - The first `pointerType === "pen"` pointer marks a pen as seen for the browser session.
+ * - Once a pen is seen, touch never draws (a resting palm arrives as touch), unless the person turns on
+ *   "Draw with finger". Touches during a pen stroke, and for a short cooldown after the pen lifts, are
+ *   swallowed so a palm cannot scroll or tap the page under the pen.
+ * - Pen hover (no contact) never starts a stroke.
+ * - A mouse draws only while the host's Draw mode is on.
+ */
+
+/** `pen`: a pen draws, other pointers belong to the host. `draw`: the host's Draw is on. `off`: read only. */
+export type InkMode = "pen" | "draw" | "off";
+
+export type PointerFacts = {
+  pointerType: string;
+  button: number;
+  buttons: number;
+  timeStamp: number;
+};
+
+export type Decision =
+  | { action: "draw"; erase: boolean }
+  /** Not ours: the host handles it (scroll, select text, drag a block). */
+  | { action: "pass" }
+  /** Nobody gets it: a palm. */
+  | { action: "swallow" };
+
+export const PALM_COOLDOWN_MS = 300;
+const PEN_SEEN_KEY = "ensemble.ink.penSeen";
+
+const BUTTON_CONTACT = 1;
+const BUTTON_ERASER = 32;
+const ERASER_BUTTON = 5;
+
+export function penRemembered(): boolean {
+  try {
+    return typeof sessionStorage !== "undefined" && sessionStorage.getItem(PEN_SEEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function rememberPen(): void {
+  try {
+    sessionStorage.setItem(PEN_SEEN_KEY, "1");
+  } catch {
+    // Private mode or storage off: the pen is remembered for this page only.
+  }
+}
+
+export class PenSense {
+  penSeen: boolean;
+  fingerDraws = false;
+  private lastPenUp = -Infinity;
+  private active: string | null = null;
+
+  constructor(penSeen = false, private readonly cooldownMs = PALM_COOLDOWN_MS) {
+    this.penSeen = penSeen;
+  }
+
+  /** True while a stroke (or erase, lasso, move) is in progress. */
+  get busy(): boolean {
+    return this.active !== null;
+  }
+
+  /** Decides what a pointer-down is for. Call `begin` when the caller takes it. */
+  down(event: PointerFacts, mode: InkMode): Decision {
+    const type = event.pointerType;
+    if (type === "pen") this.penSeen = true;
+    if (this.active !== null) return type === "touch" ? { action: "swallow" } : { action: "pass" };
+    if (mode === "off") return { action: "pass" };
+    if (type === "pen") {
+      const erase = (event.buttons & BUTTON_ERASER) !== 0 || event.button === ERASER_BUTTON;
+      if (!erase && (event.buttons & BUTTON_CONTACT) === 0) return { action: "pass" };
+      return { action: "draw", erase };
+    }
+    if (type === "touch") {
+      if (event.timeStamp - this.lastPenUp < this.cooldownMs) return { action: "swallow" };
+      if (this.fingerDraws || (mode === "draw" && !this.penSeen)) return { action: "draw", erase: false };
+      return { action: "pass" };
+    }
+    if (mode === "draw" && event.button === 0) return { action: "draw", erase: false };
+    return { action: "pass" };
+  }
+
+  /** Touches are refused for drawing while this returns true: a pen stroke or its cooldown. */
+  palmGuard(timeStamp: number): boolean {
+    return this.active === "pen" || timeStamp - this.lastPenUp < this.cooldownMs;
+  }
+
+  begin(pointerType: string): void {
+    this.active = pointerType;
+  }
+
+  end(pointerType: string, timeStamp: number): void {
+    if (pointerType === "pen") this.lastPenUp = timeStamp;
+    this.active = null;
+  }
+}

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 import type { InjectOptions } from "fastify";
-import { INK_PAGE_LIMIT, VERSION_JUMP_MAX, keysBetween, newFreedraw, reconcile, toTombstone, touch, type StoredElement } from "@ensemble/drawing";
+import { INK_PAGE_LIMIT, VERSION_JUMP_MAX, WHITEBOARD_PAGE_LIMIT, keysBetween, newFreedraw, reconcile, toTombstone, touch, type StoredElement } from "@ensemble/drawing";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
 
 const h = await createHttpHarness();
@@ -244,6 +244,19 @@ test("each target takes only its own anchor kinds, and a full page refuses only 
   const full = await write(mira, page.url, [stroke("new1", 1, 1, "a9"), touch(onBlock), touch(onWords, { isDeleted: true })]);
   assert.deepEqual(full.accepted, ["blk", "mark"]);
   assert.deepEqual(full.refused.map((row) => [row.id, row.code]), [["new1", "budget"]]);
+
+  // A whiteboard has its own limit until W6 measures one: past the ink limit it still takes new elements.
+  const board = await createWhiteboard(h.prisma, { space: mira.id, account: mira.id, title: "Wall" });
+  const boardDoc = await ink(mira, "whiteboard", board.document.id);
+  const boardUrl = `/api/drawings/whiteboard/${board.document.id}/pages/${boardDoc.pages[0]!.id}`;
+  await h.prisma.drawingPage.update({ where: { id: boardDoc.pages[0]!.id }, data: { elementCount: INK_PAGE_LIMIT } });
+  assert.deepEqual((await write(mira, boardUrl, [stroke("wb1", 1, 1, "a0")])).accepted, ["wb1"]);
+  const boardRead = (await mira.inject({ method: "GET", url: boardUrl })).json() as { page: { budget: { limit: number } } };
+  assert.equal(boardRead.page.budget.limit, WHITEBOARD_PAGE_LIMIT, "a whiteboard page reports its own limit");
+  const pageRead = (await mira.inject({ method: "GET", url: page.url })).json() as { page: { budget: { limit: number } } };
+  assert.equal(pageRead.page.budget.limit, INK_PAGE_LIMIT);
+  await h.prisma.drawingPage.update({ where: { id: boardDoc.pages[0]!.id }, data: { elementCount: WHITEBOARD_PAGE_LIMIT } });
+  assert.deepEqual((await write(mira, boardUrl, [stroke("wb2", 1, 1, "a1")])).refused.map((row) => row.code), ["budget"]);
 });
 
 test("no change may leap far past the stored version, a delete or a new id included", async () => {

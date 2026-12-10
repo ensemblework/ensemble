@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { sidebarRailForced } from "@/lib/sidebar-rail";
 import { useModKey } from "@/lib/platform";
-import { editingText, undoButtonLabel } from "@/lib/undo-ui";
+import { undoBelongsElsewhere, undoButtonLabel } from "@/lib/undo-ui";
 import { useLive } from "../live";
 import { useToast } from "../toast";
 import { HomeLogoLink } from "../motion/brand-morph";
@@ -172,8 +172,9 @@ export function TopBar({ onToggleSidebar, drawerOpen = false }: { onToggleSideba
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      // In a text field or editor, Ctrl/Cmd+Z is that editor's own undo of your typing.
-      if (editingText(event.target)) return;
+      // In a text field or editor, Ctrl/Cmd+Z is that editor's own undo of your typing; right after drawing it
+      // is the ink's (lib/undo-ui.ts). A handler that ran first and took the key keeps it.
+      if (event.defaultPrevented || undoBelongsElsewhere(event.target, event.shiftKey)) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
         event.preventDefault();
         // Not gated on the shell's cached canUndo: it can lag behind; the API says when there is nothing.

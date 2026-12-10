@@ -1,8 +1,8 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   INK_PAGE_BUDGET,
-  INK_PAGE_LIMIT,
   VERSION_JUMP_MAX,
+  pageLimit,
   anchorOf,
   jsonBytes,
   keysBetween,
@@ -200,13 +200,14 @@ export function pageSummary(page: PageRow) {
   };
 }
 
-export function pageView(page: PageRow) {
+/** A page as the client reads it; `kind` is its target's, for the page limit (a whiteboard's is its own). */
+export function pageView(page: PageRow, kind: TargetKind) {
   return {
     ...pageSummary(page),
     settings: (page.settings ?? {}) as PageSettings,
     approxBytes: page.approxBytes,
     sweptThroughSeq: page.sweptThroughSeq,
-    budget: { elements: INK_PAGE_BUDGET, limit: INK_PAGE_LIMIT },
+    budget: { elements: INK_PAGE_BUDGET, limit: pageLimit(kind) },
   };
 }
 
@@ -468,7 +469,7 @@ function sizeOf(element: StoredElement): number {
 
 /**
  * The element write: under the page's row lock, each element is upserted only when it wins the merge (`wins`
- * from @ensemble/drawing, and the same condition in the statement). New elements past `INK_PAGE_LIMIT` are
+ * from @ensemble/drawing, and the same condition in the statement). New elements past the page limit (`pageLimit`) are
  * refused; edits and deletes of elements on the page always go through. `seq` rises by one when anything was
  * written, and the rows written carry it.
  */
@@ -554,8 +555,8 @@ export async function writeElements(
           continue;
         }
         const becomesLive = !element.isDeleted && (!row || row.is_deleted);
-        if (becomesLive && live >= INK_PAGE_LIMIT) {
-          refused.push({ id: element.id, code: "budget", reason: `This page is full: it holds ${INK_PAGE_LIMIT.toLocaleString("en-US")} marks. Erase some to add more.` });
+        if (becomesLive && live >= pageLimit(input.targetKind)) {
+          refused.push({ id: element.id, code: "budget", reason: `This page is full: it holds ${pageLimit(input.targetKind).toLocaleString("en-US")} marks. Erase some to add more.` });
           continue;
         }
         // Bytes: a live change that grows the page past its size or the space past its total is refused; shrinking,
