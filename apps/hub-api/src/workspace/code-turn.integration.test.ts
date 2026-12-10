@@ -1,22 +1,25 @@
 /**
  * A Code tab turn's harness against an in-memory database (docs/16 §9, docs/41 §2): the whole packet
  * for a new session and only what changed for a later turn in it (a renamed task, nothing else), the
- * packet's version on the run, the owner's linked skills in the agent's own skill folder, a handoff
+ * packet's version on the run, the owner's linked skills pointed to where they are on the computer, a handoff
  * record and a new session when the owner switches agent, a fork, the steer prompt, the checks Ensemble
  * ran again kept apart from the agent's claim, and what a paired computer sends the web about a turn.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { createHttpHarness } from "../test/http.js";
 
+// Where this computer keeps its state: the skill texts a turn is pointed to (workspace/run-skills.ts) go there, never into the repository.
+const state = mkdtempSync(join(tmpdir(), "ensemble-code-turn-state-"));
+process.env.ENSEMBLE_REMOTE_STATE_DIR = state;
 const h = await createHttpHarness();
 const db = h.prisma;
-const { keepCodeTurn, keepCodeTurnContext, prepareCodeTurn, codeTurnResultFrom, codeTurnResultOf, keepCodeTurnResult, settleCodeTurnSkills } = await import("./code-turn.js");
+const { keepCodeTurn, keepCodeTurnContext, prepareCodeTurn, codeTurnResultFrom, codeTurnResultOf, keepCodeTurnResult } = await import("./code-turn.js");
 const { completionOf, markAccepted, parseCompletion, saveCompletion, verifyRun } = await import("./completion.js");
 const { steerPrompt } = await import("./engine-watch.js");
 const { HANDOFF_CHARS, renderHandoff, parseHandoff } = await import("./handoff-record.js");
@@ -34,6 +37,7 @@ after(async () => {
   // Some runs are made at work and left so: they end before the accounts go (a dedicated Postgres test database).
   await h.close({ endRuns: true });
   rmSync(scratch, { recursive: true, force: true });
+  rmSync(state, { recursive: true, force: true });
 });
 
 const RULES = ["- You're in the folder Code has open.", "- Commands ask first."];
@@ -119,41 +123,54 @@ test("the first turn gets the whole packet; the next turn in the session only th
   assert.ok(later.prompt.endsWith(`The message from Mira:\n\n${expanded}`));
 });
 
-test("the owner's linked skills go into the agent's own skill folder, out of git, and on the run", async () => {
+test("the owner's linked skills are pointed to where they are on the computer, with Ensemble's; nothing goes into the folder, and the run keeps them", async () => {
   const { user, root, board, turn, ctx, ran, base } = await setup("skills");
   const skill = await db.skill.create({ data: { userId: user.id, slug: "release-notes", name: "Release notes", description: "Use when writing release notes.", body: "Group by area." } });
   await db.task.update({ where: { id: board.id }, data: { skillIds: [skill.id] } });
   const job = await turn({ instructions: `Write the release notes.${mention(board.title, board.id)}` });
   const built = await prepareCodeTurn(ctx(job), { ...base, resume: null });
-  assert.match(readFileSync(join(root, ".claude", "skills", "owner-release-notes", "SKILL.md"), "utf8"), /name: owner-release-notes[\s\S]*Group by area\./);
-  assert.match(built.prompt, /Skills for this run are in \.claude\/skills[\s\S]*- owner-release-notes: Use when writing release notes\./);
-  assert.equal(execFileSync("git", ["-C", root, "status", "--porcelain", "--untracked-files=all"], { encoding: "utf8" }), "");
+  const block = /Skills for this work \(read the file before you start that kind of work\):\n((?:- .+\n)+)Find more with ensemble_find_skill\./.exec(built.prompt);
+  assert.ok(block, built.prompt);
+  const lines = block[1]!.trim().split("\n");
+  assert.match(lines[0]!, /^- Release notes: Use when writing release notes\. → (\/.+\/SKILL\.md)$/, "the skill the thread names comes first");
+  assert.equal(readFileSync(/→ (.+)$/.exec(lines[0]!)![1]!, "utf8"), "Group by area.", "its text, where the computer keeps it");
+  assert.ok(lines.some((line) => /^- ensemble: .+ → \/.+\/ensemble[^/]*\/SKILL\.md$/.test(line)), "Ensemble's own skill for an agent with its tools");
+  assert.ok(!lines.some((line) => /^- (planning|debugging|clarify-intent|verify-before-done|writing):/.test(line)), "never a skill only Ensemble Node reads");
+  for (const line of lines) assert.ok(existsSync(/→ (.+)$/.exec(line)![1]!), line);
+  assert.equal(execFileSync("git", ["-C", root, "status", "--porcelain", "--untracked-files=all"], { encoding: "utf8" }), "", "nothing written into the folder");
+  assert.ok(!existsSync(join(root, ".claude")) && !existsSync(join(root, ".ensemble")));
+  assert.deepEqual(built.record.skills.slice(0, 2), ["owner-release-notes", "ensemble-ensemble"], "the record names them as the session panel links them");
   await ran(job, built, "session-s");
   const run = await db.run.findUniqueOrThrow({ where: { id: job.runId! } });
   assert.deepEqual(run.skillIds, [skill.id]);
   const names = (run.skillSignatures as Array<{ name: string; source: string }>).map((row) => `${row.source}:${row.name}`);
-  assert.equal(names.at(-1), "owner:owner-release-notes");
-  assert.ok(names.slice(0, -1).length > 0 && names.slice(0, -1).every((name) => /^ensemble:ensemble-[a-z0-9-]+$/.test(name)), "Ensemble's bundled skills come first");
+  assert.equal(names[0], "owner:Release notes");
+  assert.ok(names.includes("ensemble:ensemble"));
 
-  // A read-only turn in the same session leaves the folder as it is, and says nothing new about the skills.
-  const reading = await turn({ continueFrom: job.id, instructions: "Only read the release notes now." });
+  // A later turn with the same skills says nothing new about them; a read-only turn gets the same block.
+  const reading = await turn({ continueFrom: job.id, instructions: `Only read the release notes now.${mention(board.title, board.id)}` });
   const read = await prepareCodeTurn({ ...ctx(reading), accessMode: "review" } as Ctx, { ...base, resume: "session-s" });
   assert.equal(read.operation, "resume");
-  assert.doesNotMatch(read.prompt, /no longer in your skill folder|Skills for this run/);
-  assert.deepEqual(read.record.skills, built.record.skills);
-  assert.ok(existsSync(join(root, ".claude", "skills", "owner-release-notes", "SKILL.md")));
-  await ran(reading, read, "session-s");
-  const readRun = await db.run.findUniqueOrThrow({ where: { id: reading.runId! } });
-  assert.deepEqual(readRun.skillIds, run.skillIds);
-  assert.deepEqual(readRun.skillSignatures, run.skillSignatures, "read-only resumed turns retain the skills already in their session");
-
-  // A read-only turn writes nothing into the folder.
+  assert.doesNotMatch(read.prompt, /Skills for this work|skills for this work changed|no longer apply/);
+  assert.equal(read.skills[0]!.run.id, skill.id);
   const other = await setup("skills-read-only");
   const looking = await other.turn({ instructions: `Look at the release notes.${mention(other.board.title, other.board.id)}` });
   const looked = await prepareCodeTurn({ ...other.ctx(looking), accessMode: "review" } as Ctx, { ...other.base, resume: null });
-  assert.equal(looked.skills, null);
-  assert.ok(!existsSync(join(other.root, ".claude")));
-  assert.doesNotMatch(looked.prompt, /Skills for this run are in/);
+  assert.match(looked.prompt, /Skills for this work[\s\S]*- ensemble: /);
+  assert.equal(execFileSync("git", ["-C", other.root, "status", "--porcelain", "--untracked-files=all"], { encoding: "utf8" }), "");
+});
+
+test("a turn that may change its folder takes out the skill folders an older Ensemble wrote there; a read-only one leaves them", async () => {
+  const { root, turn, ctx, base } = await setup("leftovers");
+  const text = "---\nname: ensemble-planning\ndescription: \"Use when planning.\"\nmetadata:\n  ensemble.source: \"bundled\"\n---\n\nPlan.\n";
+  mkdirSync(join(root, ".claude", "skills", "ensemble-planning"), { recursive: true });
+  writeFileSync(join(root, ".claude", "skills", "ensemble-planning", "SKILL.md"), text);
+  mkdirSync(join(root, ".ensemble"));
+  writeFileSync(join(root, ".ensemble", "skills.json"), JSON.stringify({ schema: "ensemble.skills.v1", folders: { ".claude/skills": { "ensemble-planning": createHash("sha256").update(text).digest("hex") } } }));
+  await prepareCodeTurn({ ...ctx(await turn()), accessMode: "review" } as Ctx, { ...base, resume: null });
+  assert.ok(existsSync(join(root, ".claude", "skills", "ensemble-planning", "SKILL.md")), "a read-only turn writes nothing, so it takes nothing out either");
+  await prepareCodeTurn(ctx(await turn()), { ...base, resume: null });
+  assert.ok(!existsSync(join(root, ".claude")) && !existsSync(join(root, ".ensemble")));
 });
 
 test("switching agent starts a new session with a handoff record of the earlier one, kept in the database and the folder", async () => {
@@ -406,35 +423,25 @@ test("a run's minutes and turns have no limit of Ensemble's own: the old saved d
   assert.deepEqual([orchestration.maxMinutes, orchestration.maxTurns], [60, 40]);
 });
 
-test("read-only roles get their skills in the message and write nothing, side by side; a writer's role skills leave the folder with its turn", async () => {
+test("roles get the same Skills block, read-only ones too: their role's skills first, nothing written in the folder", async () => {
   const { user, root, turn, base } = await setup("team-roles");
   const skill = await db.skill.create({ data: { userId: user.id, slug: "review-checklist", name: "Review checklist", description: "Use when reviewing a change.", body: "Run the tests, then read the diff line by line.", provenance: "library" } });
   const reviewer = { id: "r1", slug: "reviewer", name: "Reviewer", instructions: "Rank findings.", canEdit: false, skills: [{ id: skill.id, slug: skill.slug, name: skill.name, kind: "library" }], leadTaskId: randomUUID() };
   const readOnly = (job: Awaited<ReturnType<typeof turn>>): Ctx => ({ prisma: db, job, userId: user.id, root, secretEnv: {}, accessMode: "review" }) as unknown as Ctx;
-  // Two readers on one engine at once: each gets its role's skills, then Ensemble's, in its message; the folder is untouched.
+  // Two readers on one engine at once: each is pointed to its role's skill, then Ensemble's; the folder is untouched.
   const one = await prepareCodeTurn(readOnly(await turn({ context: { role: reviewer, teamStep: true } })), { ...base, resume: null });
   const two = await prepareCodeTurn(readOnly(await turn({ context: { role: { ...reviewer, id: "r2", name: "Bug triage", slug: "bug-triager" }, teamStep: true } })), { ...base, resume: null });
   for (const built of [one, two]) {
-    assert.match(built.prompt, /This run is read only, so Ensemble writes nothing in its folder: your skills follow here[\s\S]*Review checklist:\nRun the tests, then read the diff line by line\./);
-    assert.ok((built.inline ?? []).length > 1, "the role's skill and Ensemble's own, for the run's record");
-    assert.equal(built.inline![0]!.name, "library-review-checklist");
-    assert.ok(built.inline!.slice(1).every((row) => row.source === "ensemble"));
-    assert.equal(built.skills, null);
-    assert.equal(built.afterTurn, null);
+    assert.match(built.prompt, /Skills for this work[^\n]*\n- Review checklist: Use when reviewing a change\. → \/.+\/SKILL\.md\n/);
+    assert.doesNotMatch(built.prompt, /Run the tests, then read the diff line by line/, "pointed to, never pasted");
+    assert.deepEqual([built.skills[0]!.run.id, built.skills[0]!.run.source], [skill.id, "library"]);
+    assert.ok(built.skills.slice(1).some((row) => row.run.source === "ensemble"));
   }
+  assert.equal(one.skills[0]!.path, two.skills[0]!.path, "the same text, the same file");
   assert.match(one.prompt, /You work as Reviewer on a team/);
   assert.match(one.prompt, /```findings\n\{"severity": "<severity>", "file": "<path>", "line": <line number>, "text": "<the finding>"\}\n```/);
   assert.ok(!existsSync(join(root, ".claude")), "nothing is written in the folder");
-  assert.ok(!existsSync(join(root, ".ensemble")), "not even the skills record");
-
-  // A writer's role skills are in the folder for its turn, and leave with it; the thread's and Ensemble's stay.
-  const builder = { id: "b1", slug: "builder", name: "Builder", leadTaskId: randomUUID(), skills: [{ id: skill.id, slug: skill.slug, name: skill.name, kind: "library" }] };
-  const writing = await prepareCodeTurn(({ prisma: db, job: await turn({ context: { role: builder, teamStep: true } }), userId: user.id, root, secretEnv: {}, accessMode: "read-write" }) as unknown as Ctx, { ...base, resume: null });
-  assert.ok(existsSync(join(root, ".claude", "skills", "library-review-checklist", "SKILL.md")), "the builder's own skill, for its turn");
-  assert.ok(writing.afterTurn?.length && writing.afterTurn.every((row) => row.name !== "library-review-checklist"));
-  await settleCodeTurnSkills({ root, job: { provider: "claude-code" } } as never, writing);
-  assert.ok(!existsSync(join(root, ".claude", "skills", "library-review-checklist")), "gone once its turn ends");
-  assert.ok(existsSync(join(root, ".claude", "skills", writing.afterTurn![0]!.name, "SKILL.md")), "Ensemble's own stay");
+  assert.ok(!existsSync(join(root, ".ensemble")), "not even a skills record");
 
   const tree = await setup("team-roles-worktree");
   const worker = { id: "b1", slug: "builder", name: "Builder", leadTaskId: randomUUID(), isolation: "worktree", worktree: { name: "team-aaaa-bbbb", branch: "team/builder-bbbb" } };

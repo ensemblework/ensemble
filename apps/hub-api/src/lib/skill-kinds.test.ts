@@ -42,8 +42,8 @@ test("the rule: every provenance but library is learned", () => {
  * these files has to do the same, or be named here with why it may see every kind.
  */
 const SITES: Record<string, { learnedOnly: number; checked?: number; everyKind?: number; raw?: number }> = {
-  // The instructions' skill list and the open task's skills.
-  "assistant/state.ts": { learnedOnly: 2 },
+  // The open task's skills, and the skills ranked for a message (one raw read).
+  "assistant/state.ts": { learnedOnly: 1, raw: 1 },
   // hub_list_skills filters; hub_read_skill reads by id and refuses a library one; hub_manage_skill refuses one at preview and at Apply.
   "assistant/tools/skills.ts": { learnedOnly: 1, checked: 3, everyKind: 3 },
   // @skill:Name typed in a message.
@@ -79,3 +79,4 @@ test("the assistant's and Node's search asks for learned skills only; tools that
   assert.equal((source("assistant/tools/graph.ts").match(/refuseLibrarySkill\(/g) ?? []).length, 2, "hub_delete_entity and hub_restore_entity");
   assert.equal((source("assistant/tools/record-actions.ts").match(/refuseLibrarySkill\(/g) ?? []).length, 2, "hub_manage_record, at the preview and at Apply");
 });
+

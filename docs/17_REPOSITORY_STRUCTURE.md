@@ -175,7 +175,7 @@ apps/quick-capture/           src-tauri/ + ui/
 | `agent-dev.sh` | `pnpm dev:agent`: creates `apps/agent-runtime/.venv`, starts the agent on 5055 |
 | `doctor.sh` | `pnpm run doctor`: checks Node, pnpm, Python, Docker and `.env` |
 | `ensemble-hook.mjs` | Sends Claude Code, Codex, Copilot and Cursor permission prompts and questions to Needs me |
-| `ensemble-ask-mcp.mjs` | Stdio MCP server for agents Ensemble starts: `ask_person` and assistant-turn tools |
+| `ensemble-ask-mcp.mjs` | Stdio MCP server for agents Ensemble starts: `ask_person`, the run's Ensemble and skill tools, and assistant-turn tools |
 | `build-ensemble-brand.mjs`, `check-icons.mjs` | `pnpm brand:build` / `brand:check` (icons, motion bundles, fallback pages, `design/`); ICO/ICNS validation |
 | `build-brand-logos.mjs` | Connector logo modules from `components/connectors/brands` (`--check` in `full-checks.yml`) |
 | `build-landrun.mjs` | Builds the pinned Landlock helper for the Linux sandbox |

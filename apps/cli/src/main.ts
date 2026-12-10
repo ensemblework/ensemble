@@ -5,6 +5,7 @@ import type { ChildProcess } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { hostname, homedir } from "node:os";
+import { resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { normalizeApiBase, loadConfig, saveConfig, loadToken, saveToken, clearToken } from "./config.js";
@@ -34,7 +35,7 @@ import {
   withLocalApi,
   localJson,
 } from "./sidecar.js";
-import { addFolder, folderLine, folderRequest, listFolders, listKeys, removeFolder, removeKey, remoteStatus, setKey, withAdminApi } from "./local-commands.js";
+import { addFolder, folderLine, folderRequest, listFolders, listKeys, pruneLines, pruneSkills, removeFolder, removeKey, remoteStatus, setKey, withAdminApi } from "./local-commands.js";
 import { allowSecret, formatKey, formatSecrets, listSecrets, modeLine, removeSecret, secretKey, secretsMode, setSecret } from "./secrets.js";
 import { readSecret } from "./secret.js";
 import { chooseEditors, configuredEditors, detectEditors, parseEditorNames, removeEditor, setupEditor } from "./editors.js";
@@ -86,7 +87,7 @@ Usage:
   ensemble secrets [list] | set <NAME> [--allow ORIGIN] | remove <NAME> | allow <NAME> <ORIGIN...>|--none | mode [named|all] | fingerprint
   ensemble needs [list] | answer <n> <allow|deny|option number|"answer">
   ensemble sessions [list] [--json]
-  ensemble skills [list] [--space S] [--json] | sync [--json] | where [name] | get <name> | add <source>
+  ensemble skills [list] [--space S] [--json] | sync [--json] | where [name] | get <name> | add <source> | prune [path]
   ensemble trust [list] | add [path] | remove <path> | share [on|off]
   ensemble approvals [status] | on | off | websites [ask|allow]
   ensemble browse [status] | on | off
@@ -113,7 +114,7 @@ const HELP_BY_COMMAND: Record<string, string> = Object.fromEntries(Object.entrie
     "Usage: ensemble secrets [list] | set <NAME> [--allow ORIGIN] | remove <NAME> | allow <NAME> <ORIGIN...>|--none | mode [named|all] | fingerprint\nSecrets for the agents that run tasks on this computer (API keys, tokens), kept here, encrypted; no model sees a value. `set` reads the value without showing it, or from stdin.\n  allow        where a secret may be sent by reference (https://api.stripe.com). A secret with a destination is never put in a run's environment: runs call that service with the secret_http tool, and git over https to it signs in with it. --none makes it an environment secret again.\n  mode         all (compatibility mode, the default): a run that names no secrets gets every environment secret, and a program it runs can read them. named: a run gets only the secrets its run profile, task or node step names.\n  fingerprint  the key Ensemble on the web encrypts secrets for; compare it with the secret card and this computer's details on the web.",
   needs: "Usage: ensemble needs [list] | answer <n> <allow|deny|option number|\"answer\">\nQuestions and approvals waiting on this computer, including pushes and folder trust, then what your Ensemble Node nodes wait on (answered on Node or in Ensemble).",
   skills:
-    "Usage: ensemble skills [list] [--space S] [--json] | sync [--json] | where [name] [--space S] | get <name> [--space S] | add <source> [--skill NAME]… [--all] [--yes] [--space S] [--json]\nYour skills (learned from your work, and added from a library) as this computer keeps them for editors connected through `ensemble mcp`, which find and load them from here. `sync` brings the copy up to date now (Ensemble and `ensemble mcp` also do it themselves); `where` prints the folder; `get` prints one skill's text. `add` reads a GitHub repository, folder or SKILL.md link, a skills.sh link or an `npx skills add` command on this computer (private repositories with your GitHub token or the GitHub CLI's login, which stay here), shows what it holds and adds the skills you pick to your library, turned on, after you say yes; without a terminal, or with --json, it adds only with --yes. --space takes a space's name or id.",
+    "Usage: ensemble skills [list] [--space S] [--json] | sync [--json] | where [name] [--space S] | get <name> [--space S] | add <source> [--skill NAME]… [--all] [--yes] [--space S] [--json] | prune [path] [--json]\nYour skills (learned from your work, and added from a library) as this computer keeps them for editors connected through `ensemble mcp`, which find and load them from here. `sync` brings the copy up to date now (Ensemble and `ensemble mcp` also do it themselves); `where` prints the folder; `get` prints one skill's text. `add` reads a GitHub repository, folder or SKILL.md link, a skills.sh link or an `npx skills add` command on this computer (private repositories with your GitHub token or the GitHub CLI's login, which stay here), shows what it holds and adds the skills you pick to your library, turned on, after you say yes; without a terminal, or with --json, it adds only with --yes. --space takes a space's name or id. `prune` takes out the skill folders an older Ensemble wrote into run folders (`ensemble-*`, `owner-*` and `library-*` in `.claude/skills`, `.github/skills` and the like, with their `.ensemble/skills.json` record and `.git/info/exclude` lines), only while they are as it wrote them: in the folder given, or in every folder this computer's runs used. The runner does it by itself when it starts.",
   sessions: "Usage: ensemble sessions [list] [--json]\nThe coding-agent sessions on this computer, newest first: one conversation with Claude Code, Codex, Copilot or another agent, carried across the tasks continued in it (Continue an earlier task resumes it).",
   trust: "Usage: ensemble trust [list] | add [path] | remove <path> | share [on|off]\nTrusted folders on this computer: in Ask, agents run commands there without asking, and coding agents load the folder's own settings. No mode needs one; Ensemble's own workspace is always trusted.\n`share` shows or sets whether they are trusted in Claude Code, Codex, GitHub Copilot CLI, Cursor and Gemini CLI too (on by default).",
   hooks:
@@ -583,6 +584,7 @@ async function commandSessions(args: string[]): Promise<void> {
 
 async function commandSkills(args: string[]): Promise<void> {
   if (args.includes("--help") || args.includes("-h")) return void console.log(HELP_BY_COMMAND.skills);
+  if (args[0] === "prune") return commandSkillsPrune(args.slice(1));
   const result = parsed(args, { json: { type: "boolean" }, space: { type: "string" }, api: { type: "string" }, skill: { type: "string", short: "s", multiple: true }, all: { type: "boolean" }, yes: { type: "boolean", short: "y" } });
   const paths = resolveCliPaths();
   const config = await loadConfig(paths);
@@ -597,6 +599,16 @@ async function commandSkills(args: string[]): Promise<void> {
     json: result.values.json === true,
     space: stringOption(result.values, "space"),
   });
+}
+
+/** `ensemble skills prune [path]`: the skill folders an older Ensemble wrote into run folders, taken out by the runtime. */
+async function commandSkillsPrune(args: string[]): Promise<void> {
+  const result = parsed(args, { json: { type: "boolean" } });
+  const sidecarDir = resolveSidecarDir(import.meta.url);
+  if (!(await sidecarAvailable(sidecarDir))) throw new Error(`This install has no runner. Run \`ensemble skills prune\` from the full CLI: ${DOWNLOAD_URL}`);
+  const path = result.positionals[0] ? resolvePath(result.positionals[0]) : undefined;
+  const reports = await withAdminApi({ sidecarDir, run: (discovery) => pruneSkills(discovery, path) });
+  console.log(result.values.json === true ? JSON.stringify(reports, null, 2) : pruneLines(reports, path).join("\n"));
 }
 
 async function commandNeeds(args: string[]): Promise<void> {

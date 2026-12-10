@@ -20,11 +20,11 @@ test("an install finds its own share/skills from where its code runs: an archive
   const archive = join(scratch, "ensemble");
   file(join(archive, "lib", "ensemble.mjs"));
   file(join(archive, "share", "skills", "manifest.json"), manifest());
-  file(join(archive, "sidecar", "app", "src", "workspace", "engines", "skill-folders.ts"));
+  file(join(archive, "sidecar", "app", "src", "workspace", "run-skills.ts"));
   file(join(archive, "sidecar", "share", "skills", "manifest.json"), manifest());
   assert.equal(sharedSkillsDir(pathToFileURL(join(archive, "lib", "ensemble.mjs"))), join(archive, "share", "skills"));
   assert.equal(sharedSkillsDir(join(archive, "lib", "ensemble.mjs")), join(archive, "share", "skills"), "a path works as well as a file URL");
-  assert.equal(sharedSkillsDir(pathToFileURL(join(archive, "sidecar", "app", "src", "workspace", "engines", "skill-folders.ts")).href), join(archive, "sidecar", "share", "skills"), "the sidecar's own copy first");
+  assert.equal(sharedSkillsDir(pathToFileURL(join(archive, "sidecar", "app", "src", "workspace", "run-skills.ts")).href), join(archive, "sidecar", "share", "skills"), "the sidecar's own copy first");
 
   const npm = join(scratch, "node_modules", "ensemblework");
   file(join(npm, "dist", "ensemble.mjs"));
@@ -36,6 +36,11 @@ test("an install finds its own share/skills from where its code runs: an archive
   assert.equal(sharedSkillsDir(pathToFileURL(join(checkout, "src", "skills", "local.ts"))), null, "a checkout before the CLI is built has none");
   file(join(checkout, "share", "skills", "manifest.json"), manifest());
   assert.equal(sharedSkillsDir(pathToFileURL(join(checkout, "src", "skills", "local.ts"))), join(checkout, "share", "skills"), "and its build's once built");
+  // The API run from the same checkout reads the CLI build's folder; another app's code reads none.
+  file(join(scratch, "repo", "apps", "hub-api", "src", "workspace", "run-skills.ts"));
+  assert.equal(sharedSkillsDir(pathToFileURL(join(scratch, "repo", "apps", "hub-api", "src", "workspace", "run-skills.ts"))), join(checkout, "share", "skills"));
+  file(join(scratch, "repo", "apps", "hub-web", "src", "page.ts"));
+  assert.equal(sharedSkillsDir(pathToFileURL(join(scratch, "repo", "apps", "hub-web", "src", "page.ts"))), null);
 });
 
 test("only the install's own folder: never another install's above it, and a broken one is still the answer", async () => {

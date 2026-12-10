@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ComponentType } from "react";
+import { ActAs, personaBlock } from "@ensemble/shared-types";
 import { deskIdFromTemplate } from "@/components/desk/desks";
 import { DeskMini } from "@/components/desk/mini";
 import { api } from "@/lib/api";
@@ -31,6 +32,13 @@ type Payload = {
     lines?: string[];
   };
 };
+
+/** What a template's Act as tells the assistant: the one line its instructions then get (personaBlock), or nothing of your work. */
+function actAsLine(actAs: string): string {
+  const parsed = ActAs.safeParse(actAs);
+  const line = parsed.success ? personaBlock(parsed.data) : "";
+  return line ? `Tells the assistant: “${line}”` : "Tells the assistant nothing about your work.";
+}
 
 export function MarketplaceDetail({ id: baked }: { id: string }) {
   const id = useDesktopParam(baked);
@@ -143,7 +151,7 @@ function TemplateDetail({ id }: { id: string }) {
           {(diff.lines ?? []).map((line) => (
             <li key={line}>{line}</li>
           ))}
-          {diff.actAs ? <li>Ensemble speaks as {diff.actAs.to}.</li> : null}
+          {diff.actAs ? <li>{actAsLine(diff.actAs.to)}</li> : null}
         </ul>
       </section>
 

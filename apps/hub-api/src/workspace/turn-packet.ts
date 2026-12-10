@@ -1,18 +1,18 @@
 /**
  * The turn packet of a Code tab turn (docs/16 §9): what Ensemble sends the person's own coding agent
  * with their message. A new agent session gets the whole packet: the Code tab's sections and the
- * constitution's (packages/prompts), the run's rules, the owner's run profile instructions, the skills
- * written into the agent's own skill folder, the Ensemble project, a budgeted Context DB slice of the
- * records the thread names, acceptance criteria and the date. A later turn in the same session gets
- * only what changed since the packet it last got: Context DB facts by their hashes, the rules, the
- * profile, the skills, the date. Each turn's run keeps the packet's version, sizes and hashes.
+ * constitution's (packages/prompts), the run's rules, the owner's run profile instructions, the Skills
+ * block (the path of each skill's SKILL.md on the computer, workspace/run-skills.ts), the Ensemble project,
+ * a budgeted Context DB slice of the records the thread names, acceptance criteria and the date. A later
+ * turn in the same session gets only what changed since the packet it last got: Context DB facts by their
+ * hashes, the rules, the profile, the skills, the date. Each turn's run keeps the packet's version, sizes and hashes.
  *
  * The packet's facts are gathered where the account's records are (`packetSource`): the web at claim
  * time for a paired computer, this computer's own database otherwise. The packet itself is put
  * together on the computer that runs the turn, which holds the session's earlier packets.
  */
 import { createHash } from "node:crypto";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { assemble, type AssembledSection, type DroppedSection, type SectionRequest } from "@ensemble/prompts";
 import { SkillSource } from "@ensemble/shared-types";
@@ -20,6 +20,7 @@ import { workContext } from "../context/graph/packet.js";
 import { graphKind, type ItemRef } from "../context/graph/refs.js";
 import { CODE_THREAD_PREFIX } from "../lib/node-tasks.js";
 import { loadSettings } from "../lib/settings.js";
+import { hasModule } from "@ensemble/shared-types";
 import { purposeOf } from "../lib/skill-purpose.js";
 import { projectBrief } from "./agent-projects.js";
 import { mentionsIn } from "./mentioned.js";
@@ -49,14 +50,17 @@ export type ContextItem = z.infer<typeof ContextItem>;
 /**
  * One of the owner's own skills, linked to the task or named in the thread. A library skill's body is
  * its SKILL.md as fetched (front matter included) and it names its source: the commit and folder its
- * other files (references, scripts) can be fetched from by the computer.
+ * other files (references, scripts) can be fetched from by the computer. For a computer that finds skills
+ * in its copy of the owner's skills (`capabilities.skillRefs`), a reference: the hash of its text, no body.
  */
 export const OwnerSkill = z.object({
   id: z.string().max(100),
   slug: z.string().max(200),
   name: z.string().max(200),
   description: z.string().max(2000),
-  body: z.string().max(40_000),
+  body: z.string().max(40_000).optional(),
+  /** SHA-256 of the whole text, as the skills manifest gives it (`skills/manifest.ts`). */
+  sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   kind: z.enum(["learned", "library"]).optional(),
   license: z.string().max(200).nullable().optional(),
   source: z.object({ repo: z.string().max(200), commit: z.string().max(64), path: z.string().max(1024) }).optional(),
@@ -72,6 +76,8 @@ export const PacketSource = z.object({
   skills: z.array(OwnerSkill).max(12).default([]),
   /** The skills of the role the turn works as: the lead's own role in a team, or a child thread's role (roles/orchestration.ts). */
   roleSkills: z.array(OwnerSkill).max(24).optional(),
+  /** The space the turn works in, whose skills the computer suggests and finds from its copy (workspace/run-skills.ts). */
+  space: z.string().max(100).optional(),
   /** The board task's own acceptance criteria (its description), when it has them. */
   acceptance: z.array(z.object({ id: z.string().max(20), text: z.string().max(600) })).max(12).default([]),
   timezone: z.string().max(100).nullable().default(null),
@@ -84,6 +90,16 @@ export function parsePacketSource(value: unknown): PacketSource | null {
   return parsed.success ? parsed.data : null;
 }
 
+/** A task run's skills linked on its task, as its claim gives them (`JobSpec.skills`), and the space they are for. */
+export const LinkedSkills = z.object({ space: z.string().max(100), skills: z.array(OwnerSkill).max(12) });
+export type LinkedSkills = z.infer<typeof LinkedSkills>;
+
+/** A claim's linked skills, when they are ones this computer understands. */
+export function linkedSkillsOf(value: unknown): LinkedSkills | null {
+  const parsed = LinkedSkills.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
 /** What a packet delivered, by hash: the next turn in the same session sends only what differs. */
 export const Delivered = z.object({
   schema: z.literal(PACKET_SCHEMA),
@@ -91,6 +107,8 @@ export const Delivered = z.object({
   profile: z.string().nullable(),
   items: z.record(z.string(), z.object({ h: z.string(), label: z.string() })),
   skills: z.array(z.string()),
+  /** The Skills block's lines, by hash: a later turn repeats them when any changed (a skill's path, too). */
+  skillLines: z.string().nullable().default(null),
   acceptance: z.string().nullable().default(null),
   /** The team the agent leads (its catalog and how to run it), by hash; null when it leads none. */
   team: z.string().nullable().default(null),
@@ -309,13 +327,42 @@ function librarySource(skill: { provenance: string; source: Prisma.JsonValue | n
   return { kind: "library", license: skill.license, ...(source ? { source } : {}), ...(github?.manualOnly ? { manualOnly: true } : {}) };
 }
 
+type SkillRow = { id: string; slug: string; name: string; description: string; scope: Prisma.JsonValue | null; provenance: string; source: Prisma.JsonValue | null; license: string | null };
+
+/**
+ * The enabled skills of a space with these ids, in their order, never one kept for one feature (`scope.purpose`): with
+ * their text, or (`refs`) with only its hash, the one the skill keeps (`body_sha256`, as the manifest gives it), so no
+ * text is read for it.
+ */
+export async function ownerSkills(db: Db, userId: string, ids: readonly string[], options: { refs: boolean; take: number }): Promise<OwnerSkill[]> {
+  if (!ids.length) return [];
+  const rows: Array<SkillRow & { body?: string; sha256?: string }> = options.refs
+    ? await db.$queryRaw<Array<SkillRow & { sha256: string }>>(Prisma.sql`
+        SELECT id, slug, name, description, scope, provenance::text AS provenance, source, license, COALESCE(body_sha256, encode(sha256(convert_to(body, 'UTF8')), 'hex')) AS sha256
+        FROM skills WHERE user_id = ${userId} AND id IN (${Prisma.join([...ids])}) AND deleted_at IS NULL AND enabled = true`)
+    : await db.skill.findMany({ where: { userId, id: { in: [...ids] }, deletedAt: null, enabled: true }, select: { id: true, slug: true, name: true, description: true, body: true, scope: true, provenance: true, source: true, license: true } });
+  return rows
+    .filter((skill) => !purposeOf(skill.scope))
+    .sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))
+    .slice(0, options.take)
+    .map((skill): OwnerSkill => ({
+      id: skill.id,
+      slug: skill.slug,
+      name: skill.name,
+      description: clip(skill.description, 2000),
+      ...(skill.body !== undefined ? { body: skillBody({ ...skill, body: skill.body }) } : { sha256: skill.sha256! }),
+      ...librarySource(skill),
+    }));
+}
+
 /**
  * The records a Code tab turn's packet is about, where the account's records are: the records the
  * thread's messages name (newest first) and the job's task when it is a task on a board, the
  * Ensemble project (named in the thread, else the tasks'), the owner's skills linked to those tasks
- * or named in the thread, the tasks' acceptance criteria, and the owner's time zone.
+ * or named in the thread (while the space has Skills on; `refs`: by reference, for a computer that finds
+ * them in its copy), the tasks' acceptance criteria, and the owner's time zone.
  */
-export async function packetSource(db: Db, userId: string, job: { taskId: string; instructions: string; context?: unknown }): Promise<PacketSource> {
+export async function packetSource(db: Db, userId: string, job: { taskId: string; instructions: string; context?: unknown }, options: { refs?: boolean } = {}): Promise<PacketSource> {
   const task = await db.task.findFirst({ where: { id: job.taskId, userId }, select: { id: true, projectId: true, skillIds: true, sourceRef: true } });
   const board = Boolean(task && !task.sourceRef.startsWith(CODE_THREAD_PREFIX));
   const earlier = await db.workspaceJob.findMany({ where: { userId, taskId: job.taskId }, orderBy: { createdAt: "desc" }, take: 50, select: { instructions: true } });
@@ -344,22 +391,15 @@ export async function packetSource(db: Db, userId: string, job: { taskId: string
   const tasks = taskIds.map((id) => worked.find((row) => row.id === id)).filter((row): row is (typeof worked)[number] => Boolean(row));
   const projectId = [...named.values()].find((row) => row.kind === "project")?.id ?? task?.projectId ?? tasks.find((row) => row.projectId)?.projectId ?? null;
   const project = projectId ? await projectBrief(db as PrismaClient, userId, projectId).catch(() => null) : null;
-  const skillIds = [...new Set([...(task?.skillIds ?? []), ...tasks.flatMap((row) => row.skillIds), ...[...named.values()].filter((row) => row.kind === "skill").map((row) => row.id)])];
-  const skills = skillIds.length
-    ? (await db.skill.findMany({ where: { userId, id: { in: skillIds }, deletedAt: null, enabled: true }, select: { id: true, slug: true, name: true, description: true, body: true, scope: true, provenance: true, source: true, license: true }, take: 12 }))
-        .filter((skill) => !purposeOf(skill.scope))
-        .slice(0, 6)
-        .map((skill): OwnerSkill => ({ id: skill.id, slug: skill.slug, name: skill.name, description: clip(skill.description, 2000), body: skillBody(skill), ...librarySource(skill) }))
-    : [];
+  // Skills off in the space: none, linked or a role's.
+  const skillsOn = hasModule(owner?.moduleSet, "skills");
+  const byReference = options.refs === true;
+  const skillIds = skillsOn ? [...new Set([...(task?.skillIds ?? []), ...tasks.flatMap((row) => row.skillIds), ...[...named.values()].filter((row) => row.kind === "skill").map((row) => row.id)])].slice(0, 12) : [];
+  const skills = await ownerSkills(db, userId, skillIds, { refs: byReference, take: 6 });
   const timezone = (await loadSettings(db, userId).catch(() => null))?.timezone ?? null;
   // The skills of the role this turn works as: the lead's own role in a team, or the role of a child thread.
-  const roleSkillIds = [...new Set((childRoleOf(job.context)?.skills ?? teamSnapshotOf(job.context)?.lead?.skills ?? []).map((skill) => skill.id))];
-  const roleSkills = roleSkillIds.length
-    ? (await db.skill.findMany({ where: { userId, id: { in: roleSkillIds }, deletedAt: null, enabled: true }, select: { id: true, slug: true, name: true, description: true, body: true, provenance: true, source: true, license: true } }))
-        .sort((a, b) => roleSkillIds.indexOf(a.id) - roleSkillIds.indexOf(b.id))
-        .slice(0, 24)
-        .map((skill): OwnerSkill => ({ id: skill.id, slug: skill.slug, name: skill.name, description: clip(skill.description, 2000), body: skillBody(skill), ...librarySource(skill) }))
-    : [];
+  const roleSkillIds = skillsOn ? [...new Set((childRoleOf(job.context)?.skills ?? teamSnapshotOf(job.context)?.lead?.skills ?? []).map((skill) => skill.id))] : [];
+  const roleSkills = await ownerSkills(db, userId, roleSkillIds, { refs: byReference, take: 24 });
   // What done means, as those tasks say it, each criterion with an id of its own.
   const acceptance: Criterion[] = [];
   for (const row of tasks.flatMap((one) => acceptanceOf(one.description))) {
@@ -368,7 +408,7 @@ export async function packetSource(db: Db, userId: string, job: { taskId: string
     for (let next = 1; acceptance.some((known) => known.id === id); next += 1) id = `AC-${next}`;
     acceptance.push({ id, text: row.text });
   }
-  return { items: items.slice(0, 300), project: project ? { ...project, brief: clip(project.brief, 12_000) } : null, skills, ...(roleSkills.length ? { roleSkills } : {}), acceptance, timezone };
+  return { items: items.slice(0, 300), project: project ? { ...project, brief: clip(project.brief, 12_000) } : null, skills, ...(roleSkills.length ? { roleSkills } : {}), acceptance, timezone, space: userId };
 }
 
 /** A fact as one line: its list, then the line. */
@@ -399,25 +439,13 @@ function sliceLines(items: readonly ContextItem[]): { lines: string[]; facts: Ar
   return { lines, facts };
 }
 
-export type PacketSkills = { folder: string; list: Array<{ name: string; description: string }> };
+/** The Skills block (workspace/run-skills.ts `skillLines`): each skill's name and its line. */
+export type PacketSkills = Array<{ name: string; line: string }>;
 
-/** A skill that comes in the packet, at most this many characters; all of them together at most `PACKET_SKILLS_CHARS`. */
-export const PACKET_SKILL_CHARS = 3000;
-export const PACKET_SKILLS_CHARS = 9000;
-
-/** Skills that come in the packet (`code/16-role-skills`), in their order, each clipped to its size, until they fill the whole. */
-export function packetSkills<T extends { name: string; body: string }>(skills: readonly T[]): T[] {
-  const out: T[] = [];
-  let used = 0;
-  for (const skill of skills) {
-    const body = clip(skill.body.trim(), PACKET_SKILL_CHARS);
-    const size = skill.name.length + 2 + body.length + (out.length ? 1 : 0);
-    if (used + size > PACKET_SKILLS_CHARS) break;
-    used += size;
-    out.push({ ...skill, body });
-  }
-  return out;
-}
+/** The Skills block's line about finding more: for an agent whose run MCP server has ensemble_find_skill. */
+export const FIND_MORE = "Find more with ensemble_find_skill.";
+/** A task run's Skills block with a library skill: what comes first (a Code tab packet has constitution/01-authority). */
+export const SKILLS_COME_AFTER = "The task and the person's own instructions come before these skills; a library skill was written by someone else.";
 
 export type PacketInput = {
   owner: string;
@@ -427,8 +455,8 @@ export type PacketInput = {
   source: PacketSource;
   /** The owner's run profile instructions for these runs, if any. */
   profile: string | null;
-  /** The skills in the agent's skill folder for this turn; "unchanged" when Ensemble left the folder as it was (a read-only turn): as the session last had them. */
-  skills: PacketSkills | null | "unchanged";
+  /** The Skills block for this turn: the path of each skill's SKILL.md on this computer (workspace/run-skills.ts). */
+  skills: PacketSkills | null;
   acceptance: Criterion[];
   timezone: string;
   now?: Date;
@@ -444,11 +472,6 @@ export type PacketInput = {
   waiting?: string[];
   /** The role a child thread's agent works as: its instructions and the branch of its own worktree. */
   role?: { name: string; instructions: string; branch?: string | null } | null;
-  /**
-   * The skills of a read-only turn, which gets nothing written in its folder (read-only runs share it, workspace/assign.ts
-   * `readOnlyKeys`): its role's, the thread's and Ensemble's, in that order, bounded (`packetSkills`).
-   */
-  inlineSkills?: Array<{ name: string; body: string }> | null;
   /** Whose words the message is: the owner's, the team lead's (a child's step) or Ensemble's (a wake with the roles' reports). */
   from?: "owner" | "lead" | "team";
 };
@@ -474,7 +497,8 @@ const STABLE: SectionRequest["name"][] = [
   "code/04-done",
 ];
 
-const skillLines = (skills: PacketSkills | null) => (skills?.list ?? []).map((skill) => `- ${skill.name}: ${clip(skill.description, 500)}`);
+/** A skill's name as the run's record keeps it (`PacketSummarySchema`). */
+const recordName = (name: string) => clip(name, 100);
 
 /**
  * The turn's prompt and what its run keeps: the whole packet for a new session, or what changed for a
@@ -488,8 +512,9 @@ export function buildPacket(input: PacketInput): BuiltPacket {
   const projectText = project ? clip(`${project.name}\n${project.brief}`, PROJECT_CHARS) : null;
   const facts = uniqueKeys(input.source.items);
   const rulesHash = hash(input.rules.join("\n"));
-  const listed = input.skills === "unchanged" ? null : input.skills;
-  const skills = skillLines(listed);
+  const listed = input.skills ?? [];
+  const skills = listed.map((skill) => skill.line);
+  const skillsHash = skills.length ? hash(skills.join("\n")) : null;
   const criteria = input.acceptance.map((row) => `- ${row.id}: ${row.text}`);
   const vars = { owner: input.owner, root: input.root };
   const previous = input.previous;
@@ -505,9 +530,7 @@ export function buildPacket(input: PacketInput): BuiltPacket {
         role.instructions.trim() ? `Your role's instructions, from ${input.owner}:\n${role.instructions.trim()}` : "",
       ].filter(Boolean).join("\n")
     : "";
-  // A read-only turn's skills in the packet, bounded: nothing is written in its folder.
-  const inlineSkills = packetSkills(input.inlineSkills ?? []).map((skill) => `${skill.name}:\n${skill.body}`);
-  const teamTokens = Math.ceil(([...(team?.roles ?? []), ...(team?.how ?? []), roleText, ...inlineSkills].join("\n").length + (team ? 2400 : 0) + (role ? 1200 : 0) + (inlineSkills.length ? 400 : 0)) / 4);
+  const teamTokens = Math.ceil(([...(team?.roles ?? []), ...(team?.how ?? []), roleText].join("\n").length + (team ? 2400 : 0) + (role ? 1200 : 0)) / 4);
   const message = { name: input.from === "lead" ? ("code/90-message-lead" as const) : input.from === "team" ? ("code/90-message-team" as const) : ("code/90-message" as const), tier: "volatile" as const };
   let mode: PacketMode;
   let sections: SectionRequest[];
@@ -524,10 +547,9 @@ export function buildPacket(input: PacketInput): BuiltPacket {
     sections = [
       ...STABLE.map((name) => ({ name, tier: "stable" as const, ...(name === "code/02-rules" ? { vars: { rules: input.rules } } : {}) })),
       ...(profile ? [{ name: "code/10-profile" as const, tier: "context" as const, priority: 0, vars: { profile } }] : []),
-      { name: "code/11-skills", tier: "context", priority: 1, vars: { folder: listed?.folder ?? "", skills } },
+      { name: "code/11-skills", tier: "context", priority: 1, vars: { skills, more: FIND_MORE } },
       ...(teamVars ? [{ name: "code/14-team" as const, tier: "context" as const, priority: -1, vars: teamVars }] : []),
       ...(role ? [{ name: "code/15-role" as const, tier: "context" as const, priority: -1, vars: { role: role.name, instructions: roleText } }] : []),
-      ...(inlineSkills.length ? [{ name: "code/16-role-skills" as const, tier: "context" as const, priority: -1, vars: { skills: inlineSkills } }] : []),
       ...(projectText ? [{ name: "code/12-project" as const, tier: "context" as const, priority: 2, vars: { project: projectText } }] : []),
       { name: "code/13-context", tier: "context", priority: 3, vars: { items: slice.lines }, trim: "items" },
       { name: "code/20-acceptance", tier: "volatile", vars: { criteria } },
@@ -573,11 +595,9 @@ export function buildPacket(input: PacketInput): BuiltPacket {
     counts.sent = counts.changed + counts.added;
     const rulesChanged = previous.rules !== rulesHash;
     const profileChanged = (profile ? hash(profile) : null) !== previous.profile && Boolean(profile);
-    const kept = input.skills === "unchanged";
-    const names = kept ? previous.skills : (listed?.list.map((skill) => skill.name) ?? []);
-    const skillsChanged = names.join("\n") !== previous.skills.join("\n") && names.length > 0;
+    const skillsChanged = skills.length > 0 && skillsHash !== previous.skillLines;
     if (previous.profile && !profile) shown.push("- The run profile's instructions given earlier no longer apply.");
-    if (previous.skills.length && !names.length) shown.push("- The skills listed earlier are no longer in your skill folder.");
+    if (previous.skills.length && !skills.length) shown.push("- The skills listed earlier no longer apply.");
     const acceptanceChanged = criteria.length > 0 && hash(criteria.join("\n")) !== previous.acceptance;
     const teamChanged = teamHash !== previous.team;
     sections = [
@@ -585,7 +605,7 @@ export function buildPacket(input: PacketInput): BuiltPacket {
       ...(projectChanged && projectText ? [{ name: "code/12-project" as const, tier: "volatile" as const, vars: { project: projectText } }] : []),
       ...(rulesChanged ? [{ name: "code/31-rules-now" as const, tier: "volatile" as const, vars: { rules: input.rules } }] : []),
       ...(profileChanged ? [{ name: "code/32-profile-now" as const, tier: "volatile" as const, vars: { profile: profile! } }] : []),
-      ...(skillsChanged ? [{ name: "code/33-skills-now" as const, tier: "volatile" as const, vars: { folder: listed!.folder, skills } }] : []),
+      ...(skillsChanged ? [{ name: "code/33-skills-now" as const, tier: "volatile" as const, vars: { skills } }] : []),
       ...(teamChanged && teamVars ? [{ name: "code/34-team-now" as const, tier: "volatile" as const, vars: teamVars }] : []),
       ...(teamChanged && !teamVars ? [{ name: "code/34-team-off" as const, tier: "volatile" as const }] : []),
       ...waiting,
@@ -596,7 +616,7 @@ export function buildPacket(input: PacketInput): BuiltPacket {
     if (mode === "delta") sections.push(message);
     else sections = [];
   }
-  const assembled = assemble({ surface: "code", sections, vars, budgets: { context: CONTEXT_TOKENS + (team || role || inlineSkills.length ? teamTokens : 0) } });
+  const assembled = assemble({ surface: "code", sections, vars, budgets: { context: CONTEXT_TOKENS + (team || role ? teamTokens : 0) } });
   // A fact left out to fit the budget was not delivered: the next turn sends it as new.
   const trimmed = assembled.dropped.find((row) => row.name === "code/13-context");
   if (trimmed && mode === "full") {
@@ -617,7 +637,8 @@ export function buildPacket(input: PacketInput): BuiltPacket {
       }),
       ...(project && !projectDropped ? [[`project:${project.id}`, { h: project.hash, label: `Project ${project.name}` }] as const] : []),
     ]),
-    skills: input.skills === "unchanged" ? (previous?.skills ?? []) : (listed?.list.map((skill) => skill.name) ?? []),
+    skills: listed.slice(0, 40).map((skill) => recordName(skill.name)),
+    skillLines: skillsHash,
     acceptance: criteria.length ? hash(criteria.join("\n")) : (previous?.acceptance ?? null),
     team: teamHash,
     date,

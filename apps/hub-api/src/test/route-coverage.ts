@@ -324,6 +324,11 @@ export const subscriptionRouteCoverage: Readonly<Record<string, readonly RouteCh
 };
 
 /** Relayed requests a computer's runtime answers, and claims before it changes something there. Owned by src/devices/code-routes.ts; checked in src/devices/runtime-instances.integration.test.ts. */
+/** `ensemble skills prune` on the computer. Owned by src/remote/routes.ts; checked in src/remote/skills-prune.test.ts. */
+export const skillPruneRouteCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
+  "POST /api/remote/skills/prune": ["happy-path", "invalid-input"],
+};
+
 export const runtimeClaimRouteCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
   "POST /api/devices/self/code-requests/:id": ["happy-path", "isolation", "unknown-id"],
   "POST /api/devices/self/code-requests/:id/claim": ["happy-path", "isolation", "unknown-id", "invalid-input"],
@@ -529,6 +534,7 @@ export const routeCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
   ...spacesRouteCoverage,
   ...subscriptionRouteCoverage,
   ...runtimeClaimRouteCoverage,
+  ...skillPruneRouteCoverage,
   ...includedRouteCoverage,
   ...roleRouteCoverage,
   ...sharingRouteCoverage,

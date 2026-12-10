@@ -29,7 +29,7 @@ process.env.ENSEMBLE_WORKSPACE_ROOT = workspace;
 process.env.DATABASE_URL ??= "postgresql://localhost/unused";
 
 const { ensembleDataDenies, isEnsembleData } = await import("./data-denies.js");
-const { holdsProtected, outsideRefusal } = await import("./guard.js");
+const { globRefusal, holdsProtected, outsideRefusal } = await import("./guard.js");
 const { capabilities, prepareSandbox, prepareSpawn, startSandboxed } = await import("./sandbox/spawn.js");
 const { browserDeniedPaths } = await import("../browser/paths.js");
 after(() => removeScratch(scratch));
@@ -51,6 +51,17 @@ test("the guard refuses the key, the database and the cookies, and still lets ru
   assert.equal(outsideRefusal(join(workspace, "runs", "job", "app.js"), true), null);
   assert.equal(holdsProtected(data), true, "the data folder is never handed to a run");
   assert.equal(holdsProtected(scratch), true, "nor a folder that holds it");
+});
+
+test("the floor shuts Ensemble's skill folders like the rest of its data, even before they exist: a run reads only what it was given (tools.ts runSkillRead)", () => {
+  const skill = join(data, "skills", "space-1", "library", "review", "SKILL.md");
+  assert.ok(ensembleDataDenies().includes(join(data, "skills")) && ensembleDataDenies().includes(join(data, "run-skills")), "named before they exist");
+  for (const write of [false, true]) {
+    assert.match(outsideRefusal(skill, write) ?? "", /Ensemble's own data/);
+    assert.match(outsideRefusal(join(data, "run-skills", "notes-0123456789ab", "SKILL.md"), write) ?? "", /Ensemble's own data/);
+  }
+  assert.match(globRefusal(join(data, "skills", "*", "library", "*", "SKILL.md"), false) ?? "", /Ensemble's own data/);
+  assert.match(globRefusal(`${data}/skills/*/../../secret.key`, false) ?? "", /Ensemble's own data/);
 });
 
 test("a data folder ENSEMBLE_DATA_HOME puts outside the home folder is refused too", () => {

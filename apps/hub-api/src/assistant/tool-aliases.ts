@@ -39,7 +39,7 @@ const BRIDGE: Record<string, Alias | ((given: Record<string, unknown>) => Alias)
   ensemble_diagrams: { to: "hub_list_diagrams" },
   ensemble_plots: { to: "hub_list_plots" },
   ensemble_decisions: { to: "hub_list_approvals" },
-  ensemble_docs: { to: "hub_how_to" },
+  // ensemble_docs searches the public documentation by words; no tool of a turn does that (hub_how_to loads a guide by name), so it has no alias.
   ensemble_update_task: { to: "hub_update_task" },
   ensemble_create_task: { to: "hub_create_tasks", input: (given) => (Array.isArray(given.tasks) ? given : { tasks: [given] }) },
   // The bridge's general door: its `action` is a tool of this turn, its `input` that tool's input.

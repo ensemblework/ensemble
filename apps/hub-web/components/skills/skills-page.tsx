@@ -23,9 +23,9 @@ export function skillsHref(tab: SkillsTab, id?: string | null, extra?: Record<st
 }
 
 /**
- * The Skills page address of a skill an agent got, by its folder name in the agent's skill folder
- * (hub-api `skill-folders.ts`): `owner-<slug>` a Learned skill, `library-<slug>` a Library one. Ensemble's
- * bundled skills (`ensemble-<name>`) have no page.
+ * The Skills page address of a skill an agent got, by the name a turn's packet record gives it (hub-api
+ * `recordLabel` in workspace/run-skills.ts): `owner-<slug>` a Learned skill, `library-<slug>` a Library one.
+ * Ensemble's own (`ensemble-<name>`) have no page.
  */
 export function skillFolderHref(folder: string, skills: ReadonlyArray<{ id: string; slug: string; provenance: string }>): string | null {
   const match = /^(owner|library)-(.+)$/.exec(folder);
@@ -35,7 +35,7 @@ export function skillFolderHref(folder: string, skills: ReadonlyArray<{ id: stri
   return skill ? skillsHref(library ? "library" : "learned", skill.id) : null;
 }
 
-/** A slug as skill folders write it. */
+/** A slug as `recordLabel` writes it. */
 const folderSlug = (text: string) => text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 56).replace(/-+$/, "") || "skill";
 
 export type SkillsPageState = {

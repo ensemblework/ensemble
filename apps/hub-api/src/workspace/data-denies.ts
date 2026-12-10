@@ -12,6 +12,8 @@
  * A data folder that holds the workspace (the testing CLI keeps `<data>/workspace`) is denied entry by
  * entry, all but the workspace, so runs still work there. This module imports nothing from the guard
  * or the sandbox, which both import it.
+ *
+ * A run reads in it only the skill files it was given (`runSkillRead` in tools.ts, before this floor).
  */
 import { readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -24,7 +26,7 @@ import { browserDeniedPaths, ensembleDataHome } from "../browser/paths.js";
 const SOURCE = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 
 /** What a data folder holds, named even before it exists: a sandbox that denies by name keeps it shut once it does. */
-const DATA_ENTRIES = ["pglite", "secret.key", "remote.json", "remote-jobs.json", "api.json", "evidence", "backups", "seal-key.json", "seal-seen.json", "logins.json", "credentials.json"];
+const DATA_ENTRIES = ["pglite", "secret.key", "remote.json", "remote-jobs.json", "api.json", "evidence", "backups", "seal-key.json", "seal-seen.json", "logins.json", "credentials.json", "skills", "run-skills"];
 
 /**
  * The Ensemble CLI's own folders on this computer, for both of its channels: its sign-in (`credentials.json`) and
@@ -123,3 +125,4 @@ export function ensembleDataDenies(options: Options = {}): string[] {
 export function isEnsembleData(real: string, options: Options = {}): boolean {
   return ensembleDataDenies(options).some((path) => inside(path, real));
 }
+

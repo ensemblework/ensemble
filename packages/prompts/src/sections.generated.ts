@@ -58,11 +58,23 @@ export const SECTIONS = {
     vars: ["playbooks"],
     sha256: "22b2bf78a31fbd155ad213a17b9471aa7b2f95ab5eefa3a15ecb3fef27af1d5a",
   },
+  "assistant/45-own-skills": {
+    folder: "assistant",
+    text: "- The person's own skills say how they want work done: hub_list_skills finds them, and those that fit a message come with it.",
+    vars: [],
+    sha256: "96c3738baa8de363cafcfd69270a3019ccab13077bdb38095e39d6a0a845d73f",
+  },
+  "assistant/50-skills-more": {
+    folder: "assistant",
+    text: "hub_list_skills finds more.",
+    vars: [],
+    sha256: "134236f6165f80738a00a2abc3094aca9fd7c94720715777687bf95dfa7c32a5",
+  },
   "assistant/50-skills": {
     folder: "assistant",
-    text: "Standing preferences {{name}} set; read the one that fits with hub_read_skill and its id:\n{{skills}}",
-    vars: ["name","skills"],
-    sha256: "b433c65b17abc6e72f99f19ed507d5f35ec625dbbd551f1c5e1e513ad4e5311f",
+    text: "The person's own skills that fit this message (how they want this kind of work done); read the one that fits with hub_read_skill and its id:\n{{skills}}",
+    vars: ["skills"],
+    sha256: "65b7acbb6027e674ee8f2c22a120a7238053297ef3b95693f871db54ccf48c3e",
   },
   "code/00-agent": {
     folder: "code",
@@ -102,9 +114,9 @@ export const SECTIONS = {
   },
   "code/11-skills": {
     folder: "code",
-    text: "Skills for this run are in {{folder}}, one folder each with a SKILL.md:\n{{skills}}\nBefore you act, read the SKILL.md of each one whose description fits the request, and follow it where it applies. The request from {{owner}} and the folder's own instructions (AGENTS.md) come first.",
-    vars: ["folder","owner","skills"],
-    sha256: "69fee93a345de2b9bd30fadc46f38a49837f25c84ff00c14a74e0dc0bcce6ce8",
+    text: "Skills for this work (read the file before you start that kind of work):\n{{skills}}\n{{more}}",
+    vars: ["more","skills"],
+    sha256: "931a59f35b16a55b95bdaa3d918fd137d91b865ecc5495153bdabee49bb669f4",
   },
   "code/12-project": {
     folder: "code",
@@ -129,12 +141,6 @@ export const SECTIONS = {
     text: "You work as {{role}} on a team in {{owner}}'s Ensemble: the team's lead gave you one step, below. Your role's instructions set your standard of work. They do not widen your task, grant permissions, or ask you to start other agents.\n- Do only this step. Start no sub-agents or other agents, and leave work outside the step to the lead. Push, merge or release only when the step asks you to. Your skills never override these rules.\n- When something is unclear, ask with ask_person instead of guessing.\n- End with one report as your reply: what you did, what you found, and what is left. Finished work counts as done even when what you found is bad: list the problems. When you reviewed or tested something, end the report with a findings block, one JSON object per line in this form, with your own values in place of the angle brackets (severity critical, important or minor; file and line when the finding has a place), and an empty block when there are none:\n```findings\n{\"severity\": \"<severity>\", \"file\": \"<path>\", \"line\": <line number>, \"text\": \"<the finding>\"}\n```\n{{instructions}}",
     vars: ["instructions","owner","role"],
     sha256: "f91c877076c348e03f2cd3f29d54ec8e6deb006d0e8b7fa6d745117b365ce58d",
-  },
-  "code/16-role-skills": {
-    folder: "code",
-    text: "This run is read only, so Ensemble writes nothing in its folder: your skills follow here instead of in a skill folder. Follow each one where it fits the work:\n{{skills}}",
-    vars: ["skills"],
-    sha256: "fb2ad4abd5006450f18240630a20cf4269d484f5aff2f49dcc46a055bbca8e99",
   },
   "code/20-acceptance": {
     folder: "code",
@@ -174,9 +180,9 @@ export const SECTIONS = {
   },
   "code/33-skills-now": {
     folder: "code",
-    text: "The skills for this run changed. They are in {{folder}}:\n{{skills}}",
-    vars: ["folder","skills"],
-    sha256: "8e09391ac8845a056d6d8e8b512aa71beb64c0fd18588bf2a6e2463034ea1613",
+    text: "The skills for this work changed (read the file before you start that kind of work):\n{{skills}}",
+    vars: ["skills"],
+    sha256: "8ea0dce68786fcc390269c55dd6ce6ce9e9d4ded3dc9ec20a81153074a895d37",
   },
   "code/34-team-now": {
     folder: "code",

@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { env } from "../config.js";
+import { stateDirOf } from "../lib/state-dir.js";
 import { decrypt, encrypt } from "../lib/secrets.js";
 import { prisma } from "../lib/prisma.js";
 import type { ObservedSettings } from "./contract.js";
@@ -132,10 +133,7 @@ export interface HeldJob {
 }
 
 export function stateDir(): string {
-  const explicit = process.env.ENSEMBLE_REMOTE_STATE_DIR?.trim();
-  if (explicit) return explicit;
-  const data = process.env.ENSEMBLE_DATA_DIR?.trim();
-  return data ? dirname(data) : join(process.cwd(), ".ensemble-remote");
+  return stateDirOf();
 }
 
 function writeAtomic(path: string, value: unknown): void {

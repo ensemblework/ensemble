@@ -19,8 +19,17 @@ import { isChatTurn, isCodeAgentTurn } from "../workspace/trust.js";
 import { CONTEXT_TOOLS, isContextTool, isRunActionTool, isRunAppTool, RUN_ACTION_TOOLS, runContextTool, runRunAction, runTeamTool } from "../workspace/context-tools.js";
 import { isTeamLeadTurn } from "../roles/orchestration.js";
 import { isTeamTool, TEAM_TOOLS } from "../roles/team-run.js";
+import { answerSkillTool, isSkillTool, SKILL_TOOLS, SkillToolError } from "../workspace/run-skills.js";
+import { jobOrigin } from "../remote/origin.js";
 import { TEAM_STEP_EVENT } from "../roles/team-worktrees.js";
 import { GraphError } from "../context/graph/neighbors.js";
+
+/** The space a run from the web is for, as its claim said (remote/accept.ts `skillSpace`): whose skills it finds here. */
+function skillSpaceOf(context: unknown): string | null {
+  const value = context && typeof context === "object" ? (context as { skillSpace?: unknown; codePacket?: { space?: unknown } }) : {};
+  const space = typeof value.skillSpace === "string" ? value.skillSpace : value.codePacket?.space;
+  return typeof space === "string" ? space : null;
+}
 
 export async function engineRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/engine/ask", async (request, reply) => {
@@ -109,7 +118,7 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
     if (!run) return reply.code(401).send({ error: "This run has ended." });
     // Loaded on the computer only: the hosted server never runs a browser.
     const { CAPTURE_RUN_TOOLS, isRunCaptureTool, runRunCaptureTool } = await import("../evidence/capture-tools.js");
-    const known = new Set<string>([...CHAT_TOOLS, ...RUN_TOOLS, ...CREDENTIAL_TOOLS, ...CAPTURE_RUN_TOOLS, ...CONTEXT_TOOLS, ...RUN_ACTION_TOOLS, ...TEAM_TOOLS]);
+    const known = new Set<string>([...CHAT_TOOLS, ...RUN_TOOLS, ...CREDENTIAL_TOOLS, ...CAPTURE_RUN_TOOLS, ...CONTEXT_TOOLS, ...RUN_ACTION_TOOLS, ...TEAM_TOOLS, ...SKILL_TOOLS]);
     const body = z.object({ name: z.string().refine((name) => known.has(name), "Unknown tool."), input: z.record(z.string(), z.unknown()).default({}) }).parse(request.body);
     if (RUN_WEB_TOOLS.has(body.name) && webOffOf(run.ctx.job.context)) return reply.code(403).send({ error: "Ensemble's web search and reading is off for this account (a beta in Node's settings): search and read with your own web tools." });
     const chat = isChatTurn(run.ctx.job.context);
@@ -126,6 +135,16 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
       } catch (error) {
         request.log.error({ err: error }, "team tool failed");
         return reply.code(500).send({ error: error instanceof Error ? error.message : "The tool failed." });
+      }
+    }
+    // Skills on this computer (workspace/run-skills.ts): Ensemble's for agents, and the owner's of the run's space, from files here.
+    if (isSkillTool(body.name)) {
+      try {
+        return { text: await answerSkillTool(body.name, body.input, { space: skillSpaceOf(run.ctx.job.context), fromWeb: jobOrigin(run.ctx.job.context) === "web" }) };
+      } catch (error) {
+        if (error instanceof SkillToolError) return reply.code(400).send({ error: error.message });
+        request.log.error({ err: error }, "skill tool failed");
+        return reply.code(500).send({ error: "The skill tool failed." });
       }
     }
     // A turn of the Code tab's agent: Ensemble's actions and the ranked search, as a task run has them.

@@ -333,6 +333,12 @@ export const JobSpec = z
      * Older servers omit them.
      */
     packet: z.unknown().optional(),
+    /**
+     * A task run's skills linked on its task, and the space they are for (`capabilities.skillRefs`): references (id and
+     * text hash) the computer finds in its copy of the owner's skills, or their text for a space shared with the person.
+     * Read with `linkedSkillsOf` (workspace/turn-packet.ts); older servers omit it, and a node's run never has it.
+     */
+    skills: z.unknown().optional(),
     profileInstructions: text(4000).nullish(),
     fork: z.boolean().optional(),
     /**

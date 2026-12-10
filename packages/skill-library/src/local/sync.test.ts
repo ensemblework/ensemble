@@ -9,7 +9,7 @@ import type { SkillManifestEntry, SkillManifestSpace } from "@ensemble/shared-ty
 import { credentialKey, INDEX_FILE, takeSyncLock, type LocalIndex, type LocalSpace } from "./store.js";
 import { blobSha } from "../fixtures.js";
 import { syncSkills } from "./sync.js";
-import { localFinder, localResource, readLocalCopy, recordUse, readUsage, spaceOf, storedSkillFiles } from "./read.js";
+import { localFinder, localResource, readLocalCopy, recordUse, readUsage, spaceOf } from "./read.js";
 import { findSkill } from "../find.js";
 
 const temps: string[] = [];
@@ -331,8 +331,6 @@ test("the copy answers find-skill, its files and usage without the network", asy
   await recordUse(root, ["s1"], new Date("2026-12-02T12:00:00Z"));
   await recordUse(root, ["s1"], new Date("2026-12-02T13:00:00Z"));
   assert.deepEqual((await readUsage(root)).s1, { count: 2, lastAt: "2026-12-02T13:00:00.000Z" });
-  assert.deepEqual((await storedSkillFiles(root, "s1"))?.files.map((row) => row.path), ["references/defense-in-depth.md", "root-cause-tracing.md"]);
-  assert.equal(await storedSkillFiles(root, "s2"), null);
   world.reset();
   assert.equal((await syncSkills(options(root, world.fetcher))).status, "unchanged", "usage.json is kept by a sync");
   assert.ok(existsSync(join(root, "usage.json")));

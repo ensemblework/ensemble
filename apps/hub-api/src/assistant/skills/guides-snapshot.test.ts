@@ -70,6 +70,8 @@ function fakeApp(apps = false): FastifyInstance {
       get(_target, prop) {
         if (prop === "authToken") return { findMany: async () => (apps ? [GOOGLE] : []), findUnique: async () => null };
         if (prop === "user") return { findUnique: async () => ({ name: "Mira Chen", onboardingRole: null, spaceName: "Lab notebook", ownerId: "account-mira" }) };
+        // The person's learned skills, read with SQL for each message's ranking (assistant/state.ts): none here.
+        if (prop === "$queryRaw") return async () => [];
         return empty();
       },
     },

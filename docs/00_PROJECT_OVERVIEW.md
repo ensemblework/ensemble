@@ -264,7 +264,7 @@ The repository’s current license is [FSL-1.1-MIT](../LICENSE.md).
 
 | Records | Role |
 | --- | --- |
-| `User`, `Session`, `ActivePlace`, `AuthIdentity`, `EmailToken`, `AuthFlow` | Account and profile, hashed sessions, account window leases (three Ensemble places and one Node place independently, 60-second expiry), login identities, recovery and verification |
+| `User`, `Session`, `ActivePlace`, `AuthIdentity`, `EmailToken`, `AuthFlow` | Account and profile, hashed sessions, account window leases (three Ensemble places and one Node place independently, three-minute expiry, same window renews while its pool has room), login identities, recovery and verification |
 | `InboundEmailReceipt` | Resend IDs for deduplicating successful support forwards, no addresses or mail content |
 | Extra `User` rows with `ownerId` | Spaces. Request `userId` is the open space; `accountId` is the signed-in person |
 | `SpaceMember`, `Share`, `Contact`, `SpaceTransfer`, `PublicLink` | Membership, item shares, contacts, ownership transfer, public links |
