@@ -58,6 +58,12 @@ export const SECTIONS = {
     vars: ["playbooks"],
     sha256: "22b2bf78a31fbd155ad213a17b9471aa7b2f95ab5eefa3a15ecb3fef27af1d5a",
   },
+  "assistant/45-own-skills": {
+    folder: "assistant",
+    text: "- The person's own skills say how they want work done: hub_list_skills finds them, and those that fit a message come with it.",
+    vars: [],
+    sha256: "96c3738baa8de363cafcfd69270a3019ccab13077bdb38095e39d6a0a845d73f",
+  },
   "assistant/50-skills-more": {
     folder: "assistant",
     text: "hub_list_skills finds more.",

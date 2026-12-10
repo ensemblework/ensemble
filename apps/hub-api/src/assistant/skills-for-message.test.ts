@@ -13,7 +13,7 @@ import type { FastifyInstance } from "fastify";
 import { setAskRuntimeStreamForTests, type RuntimeTurn } from "../lib/model-turn.js";
 import { NODE_CORE_TOOLS, NODE_REPLACED_TOOLS } from "../node/brain.js";
 import { runAssistantTurn } from "./agent.js";
-import { skillsBlock, skillsForMessage, SKILLS_LISTED } from "./state.js";
+import { skillsBlock, skillsChanged, skillsForMessage, SKILLS_LISTED } from "./state.js";
 
 type Row = { id: string; name: string; slug: string; description: string; scope: unknown; head: string | null };
 const skill = (id: string, name: string, description: string, head: string | null = null): Row => ({ id, name, slug: name.toLowerCase().replace(/\s+/g, "-"), description, scope: {}, head });
@@ -28,13 +28,16 @@ const SKILLS: Row[] = [
   skill("s-brief", "Morning brief", "x", null),
 ];
 
+/** How often the skills were read for ranking (the fake's `$queryRaw`). */
+const reads = { count: 0 };
+
 function fakeApp(rows: Row[]): FastifyInstance {
   const empty = () => ({ findMany: async () => [], findFirst: async () => null, findUnique: async () => null, count: async () => 0, create: async () => ({}) });
   const prisma = new Proxy(
     {},
     {
       get(_target, prop) {
-        if (prop === "$queryRaw") return async () => rows;
+        if (prop === "$queryRaw") return async () => (reads.count++, rows);
         if (prop === "user") return { findUnique: async () => ({ name: "Mira Chen", onboardingRole: null, spaceName: "Lab notebook", ownerId: "account-mira" }) };
         return empty();
       },
@@ -61,7 +64,7 @@ type Message = { role: string; content?: unknown };
 const textOf = (message: Message | undefined) => (typeof message?.content === "string" ? message.content : JSON.stringify(message?.content ?? null));
 
 /** One turn the model answers at once: its system text, its message and the tools it was shown. */
-async function turn(message: string, options: { rows?: Row[]; node?: boolean } = {}) {
+async function turn(message: string, options: { rows?: Row[]; node?: boolean; room?: boolean; modules?: string } = {}) {
   type Seen = { system: string; message: string; tools: string[] };
   const first: { seen?: Seen } = {};
   const refs: Array<{ id: string }> = [];
@@ -79,11 +82,13 @@ async function turn(message: string, options: { rows?: Row[]; node?: boolean } =
     message,
     settings,
     model: "test-model",
-    modules: serializeModules(OPTIONAL_MODULES),
+    modules: options.modules ?? serializeModules(OPTIONAL_MODULES),
     emit: (frame) => {
       if (frame.type === "refs") refs.push(...frame.refs);
     },
     ...(options.node ? { routeBy: message, coreTools: NODE_CORE_TOOLS, withoutTools: [...NODE_REPLACED_TOOLS], nodeInstructions: { stable: "The node's stable instructions.", context: "The node's context." } } : {}),
+    // A node's turn the room reads: a room persona in place of the node's instructions (node/audience.ts).
+    ...(options.room ? { routeBy: message, where: "You work in the room “Launch” for Mira.", agentPersona: "You are Ada (@ada), Mira's lead in the room “Launch”." } : {}),
   });
   assert.ok(first.seen, message);
   return { ...first.seen, refs: refs.map((ref) => ref.id) };
@@ -126,4 +131,36 @@ test("a node's turn gets none of this: its owner's skills are in its own catalog
   assert.doesNotMatch(node.message, /own skills that fit/);
   assert.doesNotMatch(node.system, /Release notes/);
   assert.ok(!node.tools.includes("hub_list_skills"));
+});
+
+test("a node's turn the room reads (a room persona) gets none of it either: no skills read, no skills line or block, its tools as before", async () => {
+  reads.count = 0;
+  const room = await turn("Write the release notes for 0.9", { room: true });
+  assert.equal(reads.count, 0, "no skills read for a node's turn");
+  assert.doesNotMatch(room.message, /own skills that fit/);
+  assert.doesNotMatch(room.system, /hub_list_skills|Release notes/);
+  assert.ok(!room.tools.includes("hub_list_skills"));
+  reads.count = 0;
+  await turn("Write the release notes for 0.9", { node: true });
+  assert.equal(reads.count, 0);
+});
+
+test("with the Skills module one stable line says where the person's skills are, the same for every message; without it, none", async () => {
+  const fits = await turn("Write the release notes for 0.9");
+  const none = await turn("Hello there");
+  assert.match(fits.system, /\n- The person's own skills say how they want work done: hub_list_skills finds them, and those that fit a message come with it\.\n/);
+  assert.equal(none.system, fits.system);
+  assert.ok(none.tools.includes("hub_list_skills"), "the tool the line names is listed");
+  const off = await turn("Write the release notes for 0.9", { modules: serializeModules(OPTIONAL_MODULES.filter((id) => id !== "skills")) });
+  assert.doesNotMatch(off.system, /hub_list_skills/);
+  assert.doesNotMatch(off.message, /own skills that fit/);
+});
+
+test("on the person's own plan the skills block goes again only when it changed since the message before", () => {
+  const candidates = SKILLS.map((row) => ({ id: row.id, name: row.name, slug: row.slug, description: row.description }));
+  const block = skillsBlock(skillsForMessage(candidates, "write the release notes for 0.9"));
+  assert.equal(skillsChanged(candidates, block, undefined), true, "the first message of a chat");
+  assert.equal(skillsChanged(candidates, block, "draft the release notes for 1.0"), false, "the same skills as the message before");
+  assert.equal(skillsChanged(candidates, block, "book my travel"), true);
+  assert.equal(skillsChanged(candidates, "", "write the release notes for 0.9"), true, "nothing to send is never held back");
 });

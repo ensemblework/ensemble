@@ -528,9 +528,11 @@ test("a chat that keeps the agent's own tools adds Ensemble's instructions to it
   assert.equal(appendsInstructions({ ownTools: true }), true);
   assert.equal(appendsInstructions({ ownTools: true, node: { id: "n", slug: "ada", mission: "conversation:r:shared", attended: true, sudo: false } }), false);
   assert.equal(appendsInstructions({}), false);
-  const appended = claudeArgs({ systemFile: "/t/system.md", mcpFile: "/t/mcp.json", model: null, effort: null, ownTools: true, hookCommand: "node hook.mjs", append: true });
+  const appended = claudeArgs({ systemFile: "/t/system.md", mcpFile: "/t/mcp.json", model: null, effort: null, ownTools: true, hookCommand: "node hook.mjs", append: { excludeDynamic: true } });
   assert.equal(appended[appended.indexOf("--append-system-prompt-file") + 1], "/t/system.md");
+  assert.ok(appended.includes("--exclude-dynamic-system-prompt-sections"), "its per-machine sections move to the first message, for its prompt cache");
   assert.ok(!appended.includes("--system-prompt-file"));
+  assert.ok(!claudeArgs({ systemFile: "s", mcpFile: "m", model: null, effort: null, append: { excludeDynamic: false } }).includes("--exclude-dynamic-system-prompt-sections"));
 });
 
 test("Claude Code runs with Ensemble's prompt and tools only, and none of the person's settings", () => {

@@ -21,7 +21,7 @@
  * read-only sandbox, no environment, every approval declined; `thread/resume` for the next turn.
  * A chat that keeps the agent's own tools (not a node's turn) keeps its own system prompt too: Ensemble's
  * instructions are added to it (`appendsInstructions`): Claude Code's `--append-system-prompt-file` where its
- * help lists it, Codex's developer instructions; an older agent gets them in place of its own, as above.
+ * help lists it (an older Claude Code gets them in place of its own, as above), Codex's developer instructions.
  * Cursor's agent and the ACP agents: every permission refused except Ensemble's own tools;
  * `session/load` (Antigravity: `session/resume`) when the agent offers it. In a turn someone else
  * can steer (`spec.others`) none of the person's own MCP servers load on any agent, through a switch
@@ -274,14 +274,23 @@ export const PARK_STOP = "park";
  */
 export const appendsInstructions = (spec: Pick<AgentTurnSpec, "ownTools" | "node">): boolean => spec.ownTools === true && !spec.node;
 
-/** Whether this Claude Code adds a file to its own system prompt (`--append-system-prompt-file`; its help may write it `--append-system-prompt[-file]`). */
-async function claudeAppendsFile(bin: string): Promise<boolean> {
+/**
+ * How this Claude Code adds Ensemble's instructions to its own system prompt: from a file (`--append-system-prompt-file`;
+ * its help may write it `--append-system-prompt[-file]`), and whether it moves the per-machine sections of its own prompt
+ * to the first message (`--exclude-dynamic-system-prompt-sections`, which helps its prompt cache). Null when it cannot add
+ * them. Its help is read once.
+ */
+async function claudeAppends(bin: string): Promise<{ excludeDynamic: boolean } | null> {
   const env = agentEnv({});
-  return (await helpHas(bin, ["--help"], "--append-system-prompt-file", env)) || (await helpHas(bin, ["--help"], "--append-system-prompt[-file]", env));
+  const file = (await helpHas(bin, ["--help"], "--append-system-prompt-file", env)) || (await helpHas(bin, ["--help"], "--append-system-prompt[-file]", env));
+  return file ? { excludeDynamic: await helpHas(bin, ["--help"], "--exclude-dynamic-system-prompt-sections", env) } : null;
 }
 
-/** The arguments for Claude Code (exported for tests). `append`: Ensemble's instructions are added to Claude Code's own system prompt. */
-export function claudeArgs(input: { systemFile: string; mcpFile: string; maxTurns?: number | null; model: string | null; effort: string | null; context?: "default" | "long_context" | null; files?: boolean; session?: TurnSession; web?: boolean; ownTools?: boolean; hookCommand?: string; name?: string | null; append?: boolean }): string[] {
+/**
+ * The arguments for Claude Code (exported for tests). `append`: Ensemble's instructions are added to Claude Code's own
+ * system prompt, with its per-machine sections moved to the first message where it can (`excludeDynamic`).
+ */
+export function claudeArgs(input: { systemFile: string; mcpFile: string; maxTurns?: number | null; model: string | null; effort: string | null; context?: "default" | "long_context" | null; files?: boolean; session?: TurnSession; web?: boolean; ownTools?: boolean; hookCommand?: string; name?: string | null; append?: { excludeDynamic: boolean } | null }): string[] {
   // The model's own thinking levels and its 1M window (`[1m]`), as the Claude tile listed them.
   const launch = claudeLaunch({ model: chosen(input.model) ? input.model : null, effort: chosen(input.effort) ? input.effort : null, context: input.context ?? null });
   return [
@@ -294,6 +303,7 @@ export function claudeArgs(input: { systemFile: string; mcpFile: string; maxTurn
     "--include-partial-messages",
     input.append ? "--append-system-prompt-file" : "--system-prompt-file",
     input.systemFile,
+    ...(input.append?.excludeDynamic ? ["--exclude-dynamic-system-prompt-sections"] : []),
     // All of Claude Code's own tools, each judged by Ensemble's hard floor through a hook (own-tools.ts);
     // otherwise none of them but its web search and page reading when asked. Ensemble's tools come from its MCP server.
     ...(input.ownTools && input.hookCommand ? ["--settings", JSON.stringify(claudeChatSettings(input.hookCommand))] : ["--tools", input.web ? "WebSearch,WebFetch" : ""]),
@@ -324,7 +334,7 @@ const runClaude: Driver = async ({ spec, io, bin, folder, own, mcp, files, sessi
   await writeFile(mcpFile, JSON.stringify({ mcpServers: { ensemble: { type: "stdio", ...mcp } } }), "utf8");
   const title = sessionTitle(spec.session?.title);
   const name = session && !session.resume && title && (await helpHas(bin, ["--help"], "--name", agentEnv({}))) ? title : null;
-  const append = appendsInstructions(spec) && (await claudeAppendsFile(bin));
+  const append = appendsInstructions(spec) ? await claudeAppends(bin) : null;
   const child = spawn(bin, claudeArgs({ systemFile, mcpFile, maxTurns: spec.maxTurns ?? null, model: spec.model, effort: spec.effort, context: spec.context ?? null, files: files.length > 0, session, web: spec.ownWeb === true, ownTools: spec.ownTools === true, hookCommand: chatHookCommand("claude"), name, append }), {
     cwd: folder,
     // A tool call may wait on a slow connected app; Claude Code must not give up first.
@@ -538,16 +548,8 @@ const runCodex: Driver = async ({ spec, io, bin, folder, mcp, files, session, ju
     const group = !session?.resume && session && spec.session?.group ? spec.session.group : null;
     const projectId = group ? await codexProject(server, { id: group.id, name: group.name, folder }) : null;
     let inProject = projectId !== null;
-    // A Codex older than developer instructions takes Ensemble's as its base instructions, as before.
-    const older = <T extends object>(params: T, error: Error): T | null => {
-      if (!appends || !/developerInstructions|unknown field/i.test(error.message)) return null;
-      const { developerInstructions: _developer, ...rest } = params as T & { developerInstructions?: string };
-      return { ...rest, baseInstructions: spec.system } as T;
-    };
     const start = (params: typeof settings & { projectId?: string }) =>
       server.request("thread/start", spec.ownTools ? params : { ...params, environments: [] }).catch((error: Error) => {
-        const before = older(params, error);
-        if (before) return server.request("thread/start", before);
         if (/environments|unknown field/i.test(error.message)) return server.request("thread/start", params);
         throw error;
       });
@@ -568,12 +570,7 @@ const runCodex: Driver = async ({ spec, io, bin, folder, mcp, files, session, ju
         io.onStatus?.(BUSY_STATUS);
       },
     };
-    const resume = (params: typeof resumeSettings & { threadId: string }) =>
-      resumeCodexThread((method, body) => server.request(method, body), params, resumeWait).catch((error: Error) => {
-        const before = older(params, error);
-        if (before && !io.signal.aborted) return resumeCodexThread((method, body) => server.request(method, body), before, resumeWait);
-        throw error;
-      });
+    const resume = (params: typeof resumeSettings & { threadId: string }) => resumeCodexThread((method, body) => server.request(method, body), params, resumeWait);
     const thread = (
       session?.resume
         ? await resume({ threadId: session.id, ...resumeSettings }).catch((error: Error) => {
@@ -1217,8 +1214,10 @@ async function runTurn(spec: AgentTurnSpec, io: AgentTurnIO, key: string | null,
     }
     const history = spec.session?.history.trim() ?? "";
     // A new session gets the chat so far before the message; a resumed one already has it.
-    // Claude Code and Codex take the instructions with every turn; the others only in a session's first message.
-    const perTurn = spec.agent === "claude-code" || spec.agent === "codex";
+    // Claude Code and Codex take the instructions with every turn; the others only in a session's first message. Codex
+    // keeps a thread's developer instructions from its start (a resume does not replace them): in a chat where they are
+    // added to its own (`appendsInstructions`) it hears what changed, as the others do.
+    const perTurn = spec.agent === "claude-code" || (spec.agent === "codex" && !appendsInstructions(spec));
     const position = spec.session?.position;
     // Another message of a turn goes on in the session that took that turn, or is not sent: never in a new one.
     const only = spec.session?.resume === "only";

@@ -928,7 +928,7 @@ process.stdin.on('end', () => {
   }
 });
 
-test("a Codex chat that keeps its own tools keeps Codex's own instructions, with Ensemble's as developer instructions; an older Codex that refuses them gets them as its base instructions", async () => {
+test("a Codex chat that keeps its own tools keeps Codex's own instructions, with Ensemble's as developer instructions, and hears what changed in them on a resumed thread", async () => {
   const root = mkdtempSync(join(tmpdir(), "ensemble-codex-developer-"));
   const bin = join(root, "bin");
   mkdirSync(bin);
@@ -946,10 +946,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   if (message.method === 'thread/start' || message.method === 'thread/resume') {
     const { baseInstructions, developerInstructions } = message.params;
     appendFileSync(process.env.STANDIN_CODEX, JSON.stringify({ method: message.method, baseInstructions, developerInstructions }) + "\\n");
-    if (process.env.STANDIN_CODEX_OLD && developerInstructions !== undefined) return send({ id: message.id, error: { code: -32602, message: 'Invalid request: unknown field developerInstructions' } });
     return send({ id: message.id, result: { thread: { id: message.params.threadId ?? 'thread-1' }, model: 'gpt-test' } });
   }
   if (message.method === 'turn/start') {
+    appendFileSync(process.env.STANDIN_CODEX, JSON.stringify({ method: message.method, text: message.params.input[0].text }) + "\\n");
     send({ id: message.id, result: { turn: { id: 'turn-1' } } });
     send({ method: 'item/completed', params: { item: { type: 'agentMessage', text: 'Done.', phase: 'final_answer' } } });
     return send({ method: 'turn/completed', params: { turn: { status: 'completed' } } });
@@ -958,45 +958,42 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 });
 `);
   chmodSync(join(bin, "codex"), 0o755);
-  const saved = { PATH: process.env.PATH, ENSEMBLE_DESKTOP: process.env.ENSEMBLE_DESKTOP, STANDIN_CODEX: process.env.STANDIN_CODEX, STANDIN_CODEX_OLD: process.env.STANDIN_CODEX_OLD, ENSEMBLE_REMOTE_STATE_DIR: process.env.ENSEMBLE_REMOTE_STATE_DIR };
+  const saved = { PATH: process.env.PATH, ENSEMBLE_DESKTOP: process.env.ENSEMBLE_DESKTOP, STANDIN_CODEX: process.env.STANDIN_CODEX, ENSEMBLE_REMOTE_STATE_DIR: process.env.ENSEMBLE_REMOTE_STATE_DIR };
   process.env.PATH = `${bin}:${process.env.PATH ?? ""}`;
   process.env.ENSEMBLE_DESKTOP = "1";
   process.env.STANDIN_CODEX = log;
   process.env.ENSEMBLE_REMOTE_STATE_DIR = join(root, "state");
   const io = { call: async () => ({ text: "{}" }), onDelta: () => undefined, signal: new AbortController().signal };
   const turn = { agent: "codex" as const, model: "default", effort: null, system: "Instructions.", prompt: "What's due?", tools: [] };
-  const calls = () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method: string; baseInstructions?: string; developerInstructions?: string });
-  const chat = (key: string, position: number) => runAgentTurn({ ...turn, ownTools: true, session: { key, history: "", position } }, io);
+  type Call = { method: string; baseInstructions?: string; developerInstructions?: string; text?: string };
+  const calls = () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Call);
+  const key = "7c6b5a49-3827-4615-9a0b-1c2d3e4f5a6b";
+  // A chat's instructions, then the same after the person changed a setting they carry.
+  const rules = Array.from({ length: 12 }, (_, index) => `- Rule ${index + 1} of how the assistant works in Ensemble, as it is written.`).join("\n");
+  const before = `Instructions.\n${rules}\n- Changes in Ensemble happen when you call the tool.`;
+  const after = `Instructions.\n${rules}\n- Every change waits for Apply.`;
   try {
     await runAgentTurn(turn, io);
     await runAgentTurn({ ...turn, ownTools: true, node: { id: "node-1", slug: "ada", mission: "conversation:room-1:shared", attended: true, sudo: true } }, io);
-    await chat("7c6b5a49-3827-4615-9a0b-1c2d3e4f5a6b", 0);
-    assert.equal((await chat("7c6b5a49-3827-4615-9a0b-1c2d3e4f5a6b", 2)).resumed, true);
+    await runAgentTurn({ ...turn, system: before, ownTools: true, session: { key, history: "", position: 0 } }, io);
+    const next = await runAgentTurn({ ...turn, system: after, prompt: "And tomorrow?", ownTools: true, session: { key, history: "", position: 2 } }, io);
+    assert.equal(next.resumed, true);
+    const seen = calls().filter((call) => call.method !== "turn/start");
     assert.deepEqual(
-      calls().map((call) => [call.method, call.baseInstructions ?? null, call.developerInstructions ?? null]),
+      seen.map((call) => [call.method, call.baseInstructions ?? null, call.developerInstructions ?? null]),
       [
         ["thread/start", "Instructions.", null],
         ["thread/start", "Instructions.", null],
-        ["thread/start", null, "Instructions."],
-        ["thread/resume", null, "Instructions."],
+        ["thread/start", null, before],
+        ["thread/resume", null, after],
       ],
       "Ensemble's tools alone and a node's turn: Ensemble's instructions in place of Codex's; a chat with its own tools: beside them",
     );
-    writeFileSync(log, "");
-    process.env.STANDIN_CODEX_OLD = "1";
-    await chat("0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e", 0);
-    assert.equal((await chat("0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e", 2)).resumed, true, "the older Codex's thread goes on");
-    assert.deepEqual(
-      calls().map((call) => [call.method, call.baseInstructions ?? null, call.developerInstructions ?? null]),
-      [
-        ["thread/start", null, "Instructions."],
-        ["thread/start", "Instructions.", null],
-        ["thread/resume", null, "Instructions."],
-        ["thread/resume", "Instructions.", null],
-      ],
-    );
+    // Codex keeps a thread's developer instructions from its start: the change comes with the message.
+    const last = calls().filter((call) => call.method === "turn/start").at(-1)!.text!;
+    assert.match(last, /Now part of them:\n- Every change waits for Apply\.\n\nNo longer part of them:\n- Changes in Ensemble happen when you call the tool\.[\s\S]*\n---\n\nAnd tomorrow\?$/);
   } finally {
-    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
     rmSync(root, { recursive: true, force: true });
   }
 });

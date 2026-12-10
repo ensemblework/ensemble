@@ -1,2 +1,2 @@
-<!-- A turn without Ensemble's web search (a node's room-bound turn while that beta is off, node/web-beta.ts). -->
+<!-- A turn without Ensemble's web search (a node's room-bound turn while that beta is off, node/web-beta.ts), and a chat on the person's own plan whose agent searches the web itself (assistant/agent.ts, as its run notes say). -->
 - Facts that change (versions, dates, prices, news) come from your own web search and the page itself, never from memory; with no web search here, say you cannot look them up.

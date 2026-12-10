@@ -1,4 +1,4 @@
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
 import { renderSection } from "@ensemble/prompts";
 import { buildSkillIndex, FRONT_MATTER_MAX, frontMatterValue, rankSkills } from "@ensemble/skill-library";
 import { dueDay, hasModule } from "@ensemble/shared-types";
@@ -6,7 +6,6 @@ import { workWeekLine } from "../lib/clock.js";
 import { truncateText } from "../lib/text.js";
 import { LOCAL_ACCOUNT_NAME } from "../lib/desktop-user.js";
 import { LEARNED_ONLY, LEARNED_ONLY_SQL } from "../lib/skill-kinds.js";
-import { purposeOf } from "../lib/skill-purpose.js";
 import { keysFor } from "../sharing/context.js";
 import { defaultSpaceName } from "../spaces/store.js";
 import { diagramSources } from "../pages/agent-context.js";
@@ -20,36 +19,35 @@ const SKILLS_RANKED = 200;
 /** One of the person's learned skills as the ranking reads it: no body, only `when_to_use` from its front matter. */
 export type SkillCandidate = { id: string; name: string; slug?: string; description: string; whenToUse?: string };
 
-type SkillRow = { id: string; name: string; slug: string; description: string; scope: unknown; head: string | null };
+type SkillRow = { id: string; name: string; slug: string; description: string; head: string | null };
 
 /**
  * The person's enabled learned skills to rank for a message, newest first: a library skill never (LEARNED_ONLY_SQL,
  * lib/skill-kinds.ts), one made for a feature (`scope.purpose`) never, and of the text only the front matter of one
- * that has it (its `when_to_use`).
+ * that has it (its `when_to_use`). Only rows the ranking reads.
  */
 async function skillCandidates(prisma: PrismaClient, userId: string): Promise<SkillCandidate[]> {
   const rows = await prisma.$queryRaw<SkillRow[]>`
-    SELECT id, name, slug, description, scope,
+    SELECT id, name, slug, description,
       CASE WHEN left(body, 4) LIKE '---%' OR left(body, 4) LIKE ${"\uFEFF---%"} THEN left(body, ${FRONT_MATTER_MAX + 16}::int) END AS head
     FROM skills
-    WHERE user_id = ${userId} AND deleted_at IS NULL AND enabled = true AND ${LEARNED_ONLY_SQL}
+    WHERE user_id = ${userId} AND deleted_at IS NULL AND enabled = true AND ${LEARNED_ONLY_SQL} AND COALESCE(scope->>'purpose', '') = ''
     ORDER BY updated_at DESC
     LIMIT ${SKILLS_RANKED}::int`;
-  return rows
-    .filter((row) => !purposeOf(row.scope))
-    .map((row) => {
-      const whenToUse = row.head ? frontMatterValue(row.head, "when_to_use") : undefined;
-      return { id: row.id, name: row.name, slug: row.slug, description: row.description, ...(whenToUse ? { whenToUse } : {}) };
-    });
+  return rows.map((row) => {
+    const whenToUse = row.head ? frontMatterValue(row.head, "when_to_use") : undefined;
+    return { id: row.id, name: row.name, slug: row.slug, description: row.description, ...(whenToUse ? { whenToUse } : {}) };
+  });
 }
 
 /**
  * What the assistant's instructions need about the person: their first name and space, and their enabled
- * learned skills, which each message ranks (`skillsForMessage`). Records themselves are looked up with tools.
+ * learned skills, which each message ranks (`skillsForMessage`; not read when `skills` is false: a node's turn,
+ * which lists its owner's in its own catalogue). Records themselves are looked up with tools.
  */
-export async function buildHubState(prisma: PrismaClient, userId: string, modules?: string | null) {
+export async function buildHubState(prisma: PrismaClient, userId: string, modules?: string | null, options: { skills?: boolean } = {}) {
   const [skills, account, space] = await Promise.all([
-    hasModule(modules, "skills") ? skillCandidates(prisma, userId) : Promise.resolve([] as SkillCandidate[]),
+    hasModule(modules, "skills") && options.skills !== false ? skillCandidates(prisma, userId) : Promise.resolve([] as SkillCandidate[]),
     // The person asking: in a space shared with them, their own name, not the owner's.
     prisma.user.findUnique({ where: { id: keysFor(userId) }, select: { name: true, onboardingRole: true } }),
     prisma.user.findUnique({ where: { id: userId }, select: { name: true, spaceName: true, ownerId: true } }),
@@ -76,6 +74,14 @@ export function skillsForMessage(skills: readonly SkillCandidate[], message: str
   const byId = new Map(skills.map((skill) => [skill.id, skill]));
   const listed = rankSkills(index, { task: message }).slice(0, SKILLS_LISTED).map((row) => byId.get(row.id)!);
   return { listed, more: skills.length > listed.length };
+}
+
+/**
+ * Whether a message on the person's own plan (one session of their agent) needs its skills block: not when the message
+ * before it got the same one (`previous`: that message's words), which the session already holds.
+ */
+export function skillsChanged(skills: readonly SkillCandidate[], block: string, previous: string | undefined): boolean {
+  return !block || previous === undefined || skillsBlock(skillsForMessage(skills, previous)) !== block;
 }
 
 /** The skills a message gets, after its context: those that fit it, one line each, and that hub_list_skills finds the rest. Empty when none fits. */
@@ -139,6 +145,8 @@ export type InstructionsInput = {
   apps?: string;
   /** The playbooks hub_how_to can load for this person. */
   playbooks?: ReadonlyArray<{ name: string }>;
+  /** The person has the Skills module (not in a node's turn, whose catalogue lists them): one line says where their skills are. */
+  ownSkills?: boolean;
   /** Ensemble Node: the spaces the turn can act in (node/spaces.ts), in place of "only this space". */
   spaces?: string;
   /**
@@ -189,6 +197,7 @@ export function assistantInstructions(state: HubState, input: InstructionsInput)
     rules ? renderSection("constitution/10-sources") : "",
     space && !input.spaces && !input.where ? renderSection("assistant/30-one-space") : "",
     input.playbooks?.length ? renderSection("assistant/40-playbooks", { playbooks: input.playbooks.map((playbook) => playbook.name).join(", ") }) : "",
+    input.ownSkills ? renderSection("assistant/45-own-skills") : "",
     rules ? renderSection("constitution/13-every-part") : "",
     input.spaces ? `\n${input.spaces}` : "",
     input.persona ? `\n${input.persona}` : "",

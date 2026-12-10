@@ -804,7 +804,7 @@ Each condition of the routing table is a section of its own, chosen by that cond
 
 **The record.** Each node turn records one `node.instructions` metric (`turnId`, `nodeId`, `version`: a hash of the section files used, at their revision, `hash` and `hashes` of the whole and of each tier, every section with its tier, characters and tokens, what was dropped, and `selected`: the skills, memories and workspace items chosen, with their scores, §5.6). Each of its `model.call` metrics carries only `instructions: {version, hash, hashes}`. A room-bound turn's instructions are still written in code (`roomPersona` in `node/audience.ts`, §12.3); its record names that block with its size and hash. The turn's trace keeps the same (§5.7).
 
-A node turn calls `assistantInstructions` with `rules: false` and `skills: false`: the assistant's rules come from the same constitution, so they are not given twice, the owner's skills are in the node's catalogue (§5.6), and its base (where it works, write mode, dates, playbooks, spaces, apps) stays.
+A node turn calls `assistantInstructions` with `rules: false`: the assistant's rules come from the same constitution, so they are not given twice; it gets none of the assistant's skill lines and reads no learned skills there, as the owner's skills are in the node's catalogue (§5.6); and its base (where it works, write mode, dates, playbooks, spaces, apps) stays.
 
 ### 5.6 Context DB, memory and skills: implementation reference
 

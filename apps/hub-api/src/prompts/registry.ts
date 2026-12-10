@@ -54,6 +54,7 @@ export function promptCatalog(): PromptEntry[] {
       persona: personaBlock("engineer"),
       apps: appsPrompt({ connected: [SAMPLE_APP], broken: [], switchedOff: [] }, DEFAULT_SETTINGS),
       playbooks: playbooksFor(),
+      ownSkills: true,
       ...(ownWeb ? { ensembleWeb: "own" as const } : {}),
     });
   /** What the person's own agent is given on its plan: the instructions (facts from its own web search), then how it runs there. */

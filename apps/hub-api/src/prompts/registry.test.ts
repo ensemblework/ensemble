@@ -38,6 +38,7 @@ test("Settings → Prompts shows the person's work as one plain line, their fitt
   const instructions = byId("assistant.instructions");
   assert.match(instructions, /\nThe person works as an engineer\.\n/);
   assert.doesNotMatch(instructions, /Mira works|Standing preferences|hub_read_skill/, "no name, no tone, no skill list in the instructions");
+  assert.match(instructions, /\n- The person's own skills say how they want work done: hub_list_skills finds them, and those that fit a message come with it\.\n/, "one stable line says where their skills are");
   const context = byId("assistant.context");
   assert.match(context, /<\/context>\n\nThe person's own skills that fit this message[^\n]*hub_read_skill and its id:\n- Release notes \(skill\): How I like release notes written\nhub_list_skills finds more\./);
   for (const id of ["assistant.subscription", "assistant.subscription.ensemble-tools"]) {
