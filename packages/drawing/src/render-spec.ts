@@ -2,6 +2,7 @@ import { newFreedraw } from "./factory.js";
 import { BATCH_MAX_BYTES, POINTS_MAX } from "./limits.js";
 import { keysBetween } from "./order.js";
 import type { InkSpec, InkSpecEdgeStyle, InkSpecMark, InkSpecMarkType, InkSpecSize, InkSpecWrite } from "./spec.js";
+import { strokeRadius } from "./stroke.js";
 import { type Glyph, type StyleProfile, measureSlant, ownGlyph } from "./style.js";
 import type { EnsembleData, FreedrawElement, Point, TextAnchor } from "./types.js";
 import { jsonBytes, validateElement } from "./validate.js";
@@ -16,7 +17,7 @@ import { jsonBytes, validateElement } from "./validate.js";
  * Its output is bounded whatever the profile: every element is checked with `validateElement`, a stroke has at
  * most `STROKE_POINTS_MAX` points, a render at most `INK_SPEC_ELEMENTS_MAX` elements (fewer with `room`) and
  * `INK_SPEC_BYTES_MAX` bytes, and a writing space at most `WRITING_SPACE_MAX` column widths (longer writing takes
- * several). An item that would pass any of them is typed text instead. Its time is bounded too: an item's points are
+ * several, at most `INK_SPEC_SPACES_MAX` a render). An item that would pass any of them is typed text instead. Its time is bounded too: an item's points are
  * estimated before it is laid out, and one that would not fit, or would take the render past `INK_SPEC_WORK_MAX`
  * points in all, is typed without being laid out. Each line of writing reaches as high and as low as its ink, so
  * ink never runs outside its writing space.
@@ -33,6 +34,8 @@ export const STROKE_POINTS_MAX = 2_000;
  * whatever the profile and spec (about half a second on a laptop). Writing that fits one change takes well under it.
  */
 export const INK_SPEC_WORK_MAX = 250_000;
+/** Writing spaces one render may ask for (each a paragraph the page gains); writing that needs more is typed. */
+export const INK_SPEC_SPACES_MAX = 50;
 /** A writing space's height in column widths, as the page schema keeps it (`SPACE_MIN`, `SPACE_MAX` in page-blocks). */
 export const WRITING_SPACE_MIN = 0.05;
 export const WRITING_SPACE_MAX = 10;
@@ -49,6 +52,7 @@ const SIZE_SCALE: Record<InkSpecSize, number> = { body: 1, heading: 1.5, small: 
 /** Room above the first baseline and below the last, in em: ascenders reach about 1.8 em, descenders 0.8. */
 const ASCENT = 2;
 const DESCENT = 1.1;
+/** Room around writing, at least: a wide pen gets its stroke's radius, so its ink stays inside the space. */
 const PAD = 6;
 /** The largest gap between drawn points, in the target's units: a pen at 240 Hz leaves about this much. */
 const WRITE_STEP = 1.5;
@@ -367,11 +371,11 @@ type Line = { top: number; bottom: number; strokes: Stroke[] };
  * their neighbours. Each word sits on a baseline that wanders by the person's wobble; each letter varies a little
  * in size and lean, so a repeated letter is never a copy.
  */
-function layoutWriting(lines: Word[][], size: InkSpecSize, profile: StyleProfile, column: number, shear: number, rand: Rand): Line[] {
+function layoutWriting(lines: Word[][], size: InkSpecSize, profile: StyleProfile, column: number, shear: number, pad: number, rand: Rand): Line[] {
   const pen = profile.pen;
   const em = pen.size * SIZE_SCALE[size];
   const out: Line[] = [];
-  let baseline = PAD + ASCENT * em;
+  let baseline = pad + ASCENT * em;
   let line: Line | null = null;
   const newLine = () => {
     if (line) baseline += pen.lineSpacing * em;
@@ -381,12 +385,12 @@ function layoutWriting(lines: Word[][], size: InkSpecSize, profile: StyleProfile
   };
   for (const words of lines) {
     let current = newLine();
-    let x = PAD;
+    let x = pad;
     for (const word of words) {
       const wordWidth = word.width * em;
-      if (x > PAD && x + wordWidth > column - PAD) {
+      if (x > pad && x + wordWidth > column - pad) {
         current = newLine();
-        x = PAD;
+        x = pad;
       }
       const wordDrop = gauss(rand) * pen.wobble * em;
       const wordLean = gauss(rand) * 0.02;
@@ -415,9 +419,9 @@ function layoutWriting(lines: Word[][], size: InkSpecSize, profile: StyleProfile
 /**
  * Lines packed into writing spaces of at most `WRITING_SPACE_MAX` column widths, each space's strokes from its top.
  * A space reaches from the highest ink of its lines to the lowest (a tall letter on a later line can reach above the
- * first), with `PAD` around.
+ * first), with `pad` around (at least the pen's stroke radius).
  */
-function spacesOf(lines: Line[], column: number): Array<{ strokes: Stroke[]; height: number }> | null {
+function spacesOf(lines: Line[], column: number, pad: number): Array<{ strokes: Stroke[]; height: number }> | null {
   const most = WRITING_SPACE_MAX * column;
   const out: Array<{ strokes: Stroke[]; height: number }> = [];
   let start = 0;
@@ -429,14 +433,14 @@ function spacesOf(lines: Line[], column: number): Array<{ strokes: Stroke[]; hei
       const next = lines[end + 1]!;
       const higher = Math.min(top, next.top);
       const lower = Math.max(bottom, next.bottom);
-      if (lower - higher + 2 * PAD > most) break;
+      if (lower - higher + 2 * pad > most) break;
       top = higher;
       bottom = lower;
       end += 1;
     }
-    const height = bottom - top + 2 * PAD;
+    const height = bottom - top + 2 * pad;
     if (height > most) return null;
-    const origin = top - PAD;
+    const origin = top - pad;
     const strokes = lines.slice(start, end + 1).flatMap((line) => line.strokes.map((stroke) => ({ points: stroke.points.map(([px, py]) => [px, py - origin] as Point), pressures: stroke.pressures })));
     out.push({ strokes, height });
     start = end + 1;
@@ -472,6 +476,8 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
   // The glyphs already lean the way the person wrote them in the boxes; only the difference to their usual
   // slant (learned from their notes) is added.
   const shear = glyphs.length ? Math.tan(((profile.pen.slant - measureSlant(glyphs)) * Math.PI) / 180) : 0;
+  // Room around writing: a wide pen's stroke reaches past its points by its radius.
+  const pad = Math.max(PAD, strokeRadius(profile.pen.width));
 
   const element = (points: readonly Point[], pressures: readonly number[], x: number, y: number, ensemble: EnsembleData, highlighter: boolean, id: string, seed: number, nonce: number) =>
     newFreedraw({
@@ -584,8 +590,12 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
     const estimated: EnsembleData = free?.ensemble ?? { anchor: { kind: "block", id: "x".repeat(21) }, w: column, by: "agent", change: options.change };
     if (!afford(pointsOf(words.lines, profile.pen.size * SIZE_SCALE[size], shear), words.strokes, estimated, false)) return typed("Too long to handwrite in one change.");
     if ("after" in at) {
-      const spaces = spacesOf(layoutWriting(words.lines, size, profile, column, shear, rand), column);
+      // At least this many spaces, from the lines alone: more than are left is typed before any layout.
+      const tall = (words.lines.length - 1) * profile.pen.lineSpacing * profile.pen.size * SIZE_SCALE[size];
+      if (out.spaces.length + Math.ceil(tall / (WRITING_SPACE_MAX * column)) > INK_SPEC_SPACES_MAX) return typed("Too long to handwrite in one change.");
+      const spaces = spacesOf(layoutWriting(words.lines, size, profile, column, shear, pad, rand), column, pad);
       if (!spaces) return typed("Too large to handwrite here.");
+      if (out.spaces.length + spaces.length > INK_SPEC_SPACES_MAX) return typed("Too long to handwrite in one change.");
       const requests: WritingSpaceRequest[] = [];
       const made: FreedrawElement[] = [];
       let after = lastSpace.get(at.after) ?? at.after;
@@ -610,10 +620,10 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
       out.elements.push(...made);
       return;
     }
-    const lines = layoutWriting(words.lines, size, profile, FREE_COLUMN, shear, rand);
+    const lines = layoutWriting(words.lines, size, profile, FREE_COLUMN, shear, pad, rand);
     const { ensemble, dx } = free!;
     // The writing hangs below its point (or its block): ink reaching above the first line moves it all down.
-    const dy = free!.dy + Math.max(0, PAD - Math.min(...lines.map((line) => line.top)));
+    const dy = free!.dy + Math.max(0, pad - Math.min(...lines.map((line) => line.top)));
     const made = build(
       lines.flatMap((line) => line.strokes.map((stroke) => ({ stroke, x: stroke.points[0]![0] + dx, y: stroke.points[0]![1] + dy }))),
       ensemble,

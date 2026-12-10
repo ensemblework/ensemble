@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { handProfile } from "./glyph-fixtures.js";
 import { compareIndex } from "./order.js";
-import { INK_SPEC_BYTES_MAX, INK_SPEC_ELEMENTS_MAX, INK_SPEC_WORK_MAX, STROKE_POINTS_MAX, WRITING_SPACE_MAX, renderInkSpec } from "./render-spec.js";
+import { INK_SPEC_BYTES_MAX, INK_SPEC_ELEMENTS_MAX, INK_SPEC_SPACES_MAX, INK_SPEC_WORK_MAX, STROKE_POINTS_MAX, WRITING_SPACE_MAX, renderInkSpec } from "./render-spec.js";
 import { type InkSpec, validateInkSpec } from "./spec.js";
-import { inkToSvg, markFit, placeStroke } from "./stroke.js";
+import { inkToSvg, markFit, placeStroke, strokeRadius } from "./stroke.js";
 import { GLYPH_INK_MAX, GLYPH_POINTS_MAX, type Glyph, type StyleProfile, defaultStyleProfile, glyphBody, glyphMap, validateStyleProfile } from "./style.js";
 import type { Anchor, FreedrawElement } from "./types.js";
 import { jsonBytes, validateElement } from "./validate.js";
@@ -376,8 +376,11 @@ function heavyHand(): StyleProfile {
   return checked.profile;
 }
 
-/** Every stroke anchored to a writing space lies inside it: from its top to its height in column widths. */
-function insideSpaces(out: ReturnType<typeof renderInkSpec>, column: number, label = "") {
+/**
+ * Every stroke anchored to a writing space lies inside it, from its top to its height in column widths, with `radius`
+ * (the pen's stroke radius) to spare on either side.
+ */
+function insideSpaces(out: ReturnType<typeof renderInkSpec>, column: number, label = "", radius = 0) {
   for (const element of out.elements) {
     const anchor = element.customData?.ensemble?.anchor as { kind: string; id: string } | undefined;
     if (anchor?.kind !== "block") continue;
@@ -385,7 +388,8 @@ function insideSpaces(out: ReturnType<typeof renderInkSpec>, column: number, lab
     assert.ok(space, `${label} a stroke's space is requested`);
     for (const [, py] of element.points) {
       const y = element.y + py;
-      assert.ok(y >= -0.01 && y <= space!.space * column + 0.01, `${label} ink at ${y.toFixed(2)} is outside its space of ${(space!.space * column).toFixed(2)}`);
+      // Heights are kept to four decimals of a column width.
+      assert.ok(y - radius >= -0.05 && y + radius <= space!.space * column + 0.05, `${label} ink at ${y.toFixed(2)} (radius ${radius.toFixed(1)}) is outside its space of ${(space!.space * column).toFixed(2)}`);
     }
   }
 }
@@ -441,6 +445,30 @@ test("ink never runs outside its writing space: each line reaches as high and as
   for (const element of node.elements) for (const [, py] of element.points) assert.ok(element.y + py >= 64 - 0.01, "below the block");
   const board = renderInkSpec({ items: [{ kind: "write", text: "l a", at: { x: 500, y: 300 } }] }, profile.profile, options);
   for (const element of board.elements) for (const [, py] of element.points) assert.ok(element.y + py >= 300 - 0.01, "below the point");
+});
+
+test("a render asks for at most INK_SPEC_SPACES_MAX writing spaces, however many lines its items hold", () => {
+  const items: InkSpec["items"] = Array.from({ length: 200 }, () => ({ kind: "write" as const, text: `a${"\n".repeat(1_998)}`, at: { after: "b1" } }));
+  const started = performance.now();
+  const out = renderInkSpec({ items }, handProfile(), { ...options, column: 80 });
+  const took = performance.now() - started;
+  assert.ok(out.spaces.length <= INK_SPEC_SPACES_MAX, `${out.spaces.length} spaces`);
+  assert.equal(out.typed.length, 200, "each item needs more spaces than one change may ask for");
+  assert.ok(out.typed.every((item) => item.reason === "Too long to handwrite in one change."));
+  assert.ok(took < 1_000, `took ${Math.round(took)} ms`);
+  // Ordinary writing still gets its spaces, and the cap holds across items.
+  const many = renderInkSpec({ items: Array.from({ length: 80 }, () => ({ kind: "write" as const, text: "hello", at: { after: "b1" } })) }, handProfile(), options);
+  assert.equal(many.spaces.length, INK_SPEC_SPACES_MAX);
+  assert.equal(many.typed.length, 80 - INK_SPEC_SPACES_MAX);
+});
+
+test("a wide pen's ink stays inside its writing space, its stroke's width included", () => {
+  for (const width of [0.5, 4, 8]) {
+    const profile = handProfile({ pen: { ...defaultStyleProfile().pen, width, size: 18 } });
+    const out = renderInkSpec({ items: [{ kind: "write", text: "hello\nworld\nhold", size: "heading", at: { after: "b1" } }] }, profile, { ...options, column: 300 });
+    assert.deepEqual(out.typed, []);
+    insideSpaces(out, 300, `width ${width}:`, strokeRadius(width));
+  }
 });
 
 /** A random profile within the stored bounds: big pens, long glyphs, many strokes. */
@@ -503,7 +531,7 @@ test("property: any stored profile and any valid spec make valid elements within
     }
     assert.ok(bytes <= INK_SPEC_BYTES_MAX, `run ${run}: ${bytes} bytes`);
     for (const space of out.spaces) assert.ok(space.space <= WRITING_SPACE_MAX, `run ${run}: a space of ${space.space} column widths`);
-    insideSpaces(out, Math.min(4_000, Math.max(80, column)), `run ${run}:`);
+    insideSpaces(out, Math.min(4_000, Math.max(80, column)), `run ${run}:`, strokeRadius(profile.pen.width));
     drawn += out.elements.length;
     fellBack += out.typed.filter((item) => /Too long|Too large|no room/.test(item.reason)).length;
   }
