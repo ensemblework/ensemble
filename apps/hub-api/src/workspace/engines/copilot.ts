@@ -32,6 +32,7 @@ import { windowTier } from "./observed.js";
 import { RpcConnection } from "./rpc.js";
 import { copilotUpdateAgent, SUB_AGENT, SubAgentLog } from "./sub-agents.js";
 import { namesPlace } from "./search-words.js";
+import { braceExpand } from "../shell-parse.js";
 import { EngineTrace } from "./trace.js";
 
 type ToolCall = { toolCallId?: string; title?: string; kind?: string; locations?: Array<{ path?: string }>; rawInput?: unknown };
@@ -40,6 +41,15 @@ type ConfigOption = { id?: string; currentValue?: string; options?: Array<{ valu
 
 const str = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value : null);
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
+
+/** The input fields only Copilot's grep takes (its glob takes `pattern` and `path` alone). */
+const GREP_FIELDS = ["output_mode", "glob", "type", "-i", "-n", "-A", "-B", "-C", "head_limit", "multiline"];
+
+/** Whether any brace word of a pattern names a place; one with too many to expand might. */
+function namesAnyPlace(pattern: string): boolean {
+  const words = braceExpand(pattern);
+  return words === null || words.some(namesPlace);
+}
 
 /** At most this many follow-up messages after refusals, so a run cannot loop on a refused call. */
 export const REFUSAL_FOLLOW_UPS = 6;
@@ -81,10 +91,12 @@ export function copilotCalls(toolCall: ToolCall, announced?: string | null): Eng
     case "search": {
       const named = [raw.path, ...(Array.isArray(raw.paths) ? raw.paths : [raw.paths])].map(str);
       const paths = [...new Set([...locations, ...named.filter((path): path is string => Boolean(path))])];
-      // Failing closed: a pattern that names a place (absolute, from `~`, with `..`) is judged for where it looks whatever
-      // the call is titled; a grep's regex shaped like one only makes the check wider.
+      // A grep says so by its own fields (`output_mode`, `-n`, `head_limit`…): its pattern is a regex, never a place. Else
+      // failing closed: a call titled a glob, or one whose pattern names a place in any of its brace words (absolute, from
+      // `~`, with `..`), is judged for where it looks.
       const pattern = str(raw.pattern);
-      const glob = pattern && (/\bglob\b/i.test(`${announced ?? ""} ${toolCall.title ?? ""}`) || namesPlace(pattern)) ? pattern : null;
+      const grep = GREP_FIELDS.some((field) => field in raw);
+      const glob = pattern && !grep && (/\bglob\b/i.test(`${announced ?? ""} ${toolCall.title ?? ""}`) || namesAnyPlace(pattern)) ? pattern : null;
       return [{ tool: glob ? "Glob" : "Grep", input: { ...(paths.length ? { paths } : {}), ...(glob ? { pattern: glob } : {}) } }];
     }
     case "fetch":

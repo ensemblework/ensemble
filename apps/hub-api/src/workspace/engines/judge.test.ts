@@ -44,48 +44,62 @@ function ctx(over: Omit<Partial<Ctx>, "job"> & { job?: Partial<WorkspaceJob> } =
   } as unknown as Ctx;
 }
 
-/** What the reference work of `slowness` takes on a quiet machine. */
-const QUIET_REFERENCE_MS = 6;
-const REFERENCE_COMMAND = `echo ${"a ".repeat(20_000)}`;
+/** What the reference work of `slowness` takes on a quiet machine, and that work: reading a fixed 1 MB of JSON. */
+const QUIET_REFERENCE_MS = 8;
+const REFERENCE_JSON = JSON.stringify(Array.from({ length: 20_000 }, (_, index) => ({ id: index, name: `item ${index}`, tags: ["a", "b", "c"] })));
+/** The most a timing bound stretches on a busy machine. */
+const MAX_SLOWNESS = 4;
 
 /**
- * How slow this machine is right now against a quiet one, between 1 and 8: the fastest of five readings of a fixed plain
- * command (after two that warm up) over what that takes there. The timing tests' point is that nothing takes many times
- * longer than it should (a blow-up once took 22 s), not the machine's speed: a busy runner scales their bounds by this,
- * and a real blow-up still fails at eight times the bound.
+ * How slow this machine is right now against a quiet one, between 1 and `MAX_SLOWNESS`: the fastest of five readings of
+ * a fixed JSON text (after two that warm up; work that shares no code with the judges, so a slower judge never stretches
+ * its own bound) over what that takes there. The timing tests' point is that nothing takes many times longer than it
+ * should (a blow-up once took 22 s), not the machine's speed: a busy runner scales their bounds by this, and a real
+ * blow-up still fails at four times the bound.
  */
 function slowness(): number {
   let best = Infinity;
   for (let run = 0; run < 7; run += 1) {
     const started = performance.now();
-    parseShell(REFERENCE_COMMAND, "/w");
+    JSON.parse(REFERENCE_JSON);
     if (run >= 2) best = Math.min(best, performance.now() - started);
   }
-  return Math.min(8, Math.max(1, best / QUIET_REFERENCE_MS));
+  return Math.min(MAX_SLOWNESS, Math.max(1, best / QUIET_REFERENCE_MS));
 }
 
-/** How long `work` takes, the fastest of up to three tries, and its bound: `ms`, scaled by `slowness` once a try is slower. Assert `took < bound`. */
-async function timed(ms: number, work: () => unknown): Promise<{ took: number; bound: number }> {
+/**
+ * How long `work` takes, the fastest of up to three tries, its bound (`ms`, scaled by `slowness` once a try is slower),
+ * and `note`, the bound and the scale for an assertion's message. A stretched bound is logged, so a pass on a busy
+ * machine shows in the log. Assert `took < bound`.
+ */
+async function timed(ms: number, work: () => unknown): Promise<{ took: number; bound: number; note: string }> {
   let took = Infinity;
   let bound = ms;
+  let scale = 1;
   for (let attempt = 0; attempt < 3 && took >= bound; attempt += 1) {
     const started = performance.now();
     await work();
     took = Math.min(took, performance.now() - started);
-    if (took >= bound) bound = ms * slowness();
+    if (took >= bound) {
+      scale = slowness();
+      bound = ms * scale;
+    }
   }
-  return { took, bound };
+  const note = `bound ${bound.toFixed(0)} ms, machine ${scale.toFixed(2)}x slower than quiet`;
+  if (scale > 1) console.log(`timing: ${took.toFixed(0)} ms against a ${ms} ms bound stretched to ${note}`);
+  return { took, bound, note };
 }
 
-test("a timing bound stretches with a busy machine, never past eight times: a blow-up still fails", async () => {
+test("a timing bound stretches with a busy machine, never past four times: a blow-up still fails", async () => {
   const spin = (ms: number) => {
     const end = performance.now() + ms;
     while (performance.now() < end);
   };
   const { took, bound } = await timed(10, () => spin(100));
-  assert.ok(bound >= 10 && bound <= 80, `bound ${bound}`);
+  assert.ok(bound >= 10 && bound <= 10 * MAX_SLOWNESS, `bound ${bound}`);
   assert.ok(took >= bound, `${took} ms within ${bound} ms`);
-  assert.ok(slowness() >= 1 && slowness() <= 8);
+  const scale = slowness();
+  assert.ok(scale >= 1 && scale <= MAX_SLOWNESS, String(scale));
 });
 
 test("inside the trusted folder an unattended run goes ahead; Local only refuses a commit", async () => {
@@ -477,8 +491,8 @@ test("reading a command stays fast however its substitutions nest; one too long 
     `echo ${"${x:-".repeat(20_000)}`,
   ];
   for (const command of [nest(40, "$((", ") )"), nest(40, '$(("', '") )'), ...adversarial]) {
-    const { took, bound } = await timed(50, () => parseShell(command, "/w"));
-    assert.ok(took < bound, `${command.slice(0, 20)}… (${command.length} characters) read in ${took.toFixed(1)} ms (bound ${bound.toFixed(0)} ms)`);
+    const { took, bound, note } = await timed(50, () => parseShell(command, "/w"));
+    assert.ok(took < bound, `${command.slice(0, 20)}… (${command.length} characters) read in ${took.toFixed(1)} ms (${note})`);
   }
   // Forty levels are read in full, each a command substitution of a subshell.
   const forty = parseShell(nest(40, "$((", ") )"), "/w");
@@ -494,12 +508,12 @@ test("reading a command stays fast however its substitutions nest; one too long 
     for (const [mode, run] of Object.entries(runs)) {
       for (const command of hidden) {
         let answer: Awaited<ReturnType<typeof judgeEngineCall>> | undefined;
-        const { took, bound } = await timed(1_000, async () => {
+        const { took, bound, note } = await timed(1_000, async () => {
           answer = await judgeEngineCall(run, { tool: "Bash", input: { command } });
         });
         assert.equal(answer?.decision, "deny", `${mode}: ${command.slice(0, 20)}`);
         assert.match(answer?.message ?? "", /cannot be told/, `${mode}: ${command.slice(0, 20)}`);
-        assert.ok(took < bound, `${mode}: ${command.slice(0, 20)} judged in ${took.toFixed(0)} ms (bound ${bound.toFixed(0)} ms)`);
+        assert.ok(took < bound, `${mode}: ${command.slice(0, 20)} judged in ${took.toFixed(0)} ms (${note})`);
       }
     }
     for (const command of hidden) assert.equal((await judgeFloor(folder, { tool: "Bash", input: { command } })).decision, "deny", command.slice(0, 20));
@@ -1451,7 +1465,7 @@ test("Copilot's searches and patches name every path they touch, so the hard flo
   }
 });
 
-const { globRoots, MAX_SEARCH_PLACES } = await import("./judge.js");
+const { globRoots, MAX_GREP_PLACES, MAX_SEARCH_PLACES } = await import("./judge.js");
 const { searchedWords } = await import("./search-words.js");
 const { copilotCalls } = await import("./copilot.js");
 const { cursorCall } = await import("./cursor.js");
@@ -1517,6 +1531,18 @@ test("a search never reads through a folder holding keys, sign-ins or Ensemble's
       ["Bash", { command: "fdfind -e pem . ~/.config" }],
       ["Bash", { command: "rg -t ts KEY ~/.config" }],
       ["Bash", { command: "rg --glob=~/.config/** KEY" }],
+      // The second review: a pattern option after the folder, an exact flag that starts a valued one, ugrep's depth,
+      // fd's exec words closed with `;`, and more names for the same programs.
+      ["Bash", { command: "rg ~/.config -e token" }],
+      ["Bash", { command: "rg ~/.config -f pats" }],
+      ["Bash", { command: "grep -r ~/.config --regexp=token" }],
+      ["Bash", { command: "rg ~ --files" }],
+      ["Bash", { command: "grep -r --binary token ~/.config" }],
+      ["Bash", { command: "grep -3 token ~/.config" }],
+      ["Bash", { command: "grep --depth=3 token ~/.config" }],
+      ["Bash", { command: "fd -t f -x cat ';' . ~/.config" }],
+      ["Bash", { command: "pcre2grep -r token ~/.config" }],
+      ["Bash", { command: "rga token ~/.config" }],
     ];
     const allowed: Array<[string, Record<string, unknown>]> = [
       ["Grep", { pattern: "TODO" }],
@@ -1564,7 +1590,17 @@ test("a search never reads through a folder holding keys, sign-ins or Ensemble's
     assert.equal(wide.decision, "deny");
     assert.match(wide.message ?? "", /more places than Ensemble judges at once/);
     assert.deepEqual(many.asked, []);
-    assert.equal((await judgeFloor(folder, { tool: "Glob", input: { pattern: places(MAX_SEARCH_PLACES + 1) } })).decision, "deny");
+    // The chats' floor asks nobody: places are not capped there, only judged.
+    assert.equal((await judgeFloor(folder, { tool: "Glob", input: { pattern: places(MAX_SEARCH_PLACES + 1) } })).decision, "allow");
+    // The folder a Glob names is not one of its places; a Grep has its own limit and words.
+    const other = join(base, "other");
+    mkdirSync(other, { recursive: true });
+    assert.equal((await judgeEngineCall(ctx({ root: folder }), { tool: "Glob", input: { path: other, pattern: "{a,b,c,d}/src/*.ts" } })).decision, "allow");
+    const greps = (count: number) => Array.from({ length: count }, (_, index) => join(other, `p${index}`));
+    assert.equal((await judgeEngineCall(ctx({ root: folder }), { tool: "Grep", input: { pattern: "x", paths: greps(MAX_GREP_PLACES) } })).decision, "allow");
+    const tooMany = await judgeEngineCall(ctx({ root: folder }), { tool: "Grep", input: { pattern: "x", paths: greps(MAX_GREP_PLACES + 1) } });
+    assert.equal(tooMany.decision, "deny");
+    assert.match(tooMany.message ?? "", /names more than 8 folders outside/);
     assert.equal((await judgeEngineCall(many.run, { tool: "Glob", input: { pattern: places(MAX_SEARCH_PLACES) } })).decision, "allow");
     assert.ok(many.asked.length <= MAX_SEARCH_PLACES, `${many.asked.length} questions`);
     assert.equal((await judgeEngineCall(ctx({ root: folder }), { tool: "Glob", input: { pattern: `{${Array.from({ length: 40 }, (_, index) => `src/f${index}`).join(",")}}/*.ts` } })).decision, "allow", "places in the folder are not counted");
@@ -1613,6 +1649,24 @@ test("which shell words a search reads through: every plain word after its patte
   }
   assert.deepEqual(searchedWords(["fd", "--search-path", "~", "id_"]), ["~"]);
   assert.deepEqual(searchedWords(["fd", "id_", "src", "-x", "cat", "~"]), ["src"], "after -x the words are the other program's");
+  assert.deepEqual(searchedWords(["fd", "-t", "f", "-x", "cat", ";", ".", "~/.config"]), ["~/.config"], "fd reads its own words again after `;`");
+  assert.deepEqual(searchedWords(["fd", "-e", "ts", "-x", "wc", "-l", ";"]), []);
+  // A pattern option anywhere leaves every plain word a place, before it too.
+  for (const argv of [["rg", "~/.config", "-e", "token"], ["rg", "~/.config", "--regexp", "token"], ["rg", "~/.config", "-f", "pats"], ["grep", "-r", "~/.config", "-e", "token"], ["grep", "-r", "~/.config", "--regexp=token"], ["rg", "~/.config", "--files"], ["ack", "~/.config", "--match", "token"]]) {
+    assert.deepEqual(searchedWords(argv), ["~/.config"], argv.join(" "));
+  }
+  // An exact flag that starts the name of one with a value takes none.
+  for (const argv of [["grep", "-r", "--binary", "token", "~/.config"], ["ugrep", "-r", "--binary", "token", "~/.config"], ["ag", "--color", "token", "~/.config"]]) {
+    assert.deepEqual(searchedWords(argv), ["~/.config"], argv.join(" "));
+  }
+  // ugrep's depth options read folders, for `grep` too (Claude Code's shell runs ugrep as grep).
+  for (const argv of [["grep", "-3", "token", "~/.config"], ["grep", "--depth=3", "token", "~/.config"], ["ug", "-35", "token", "~/.config"], ["ugrep", "--depth=2", "token", "~/.config"], ["grep", "-n3", "token", "~/.config"]]) {
+    assert.deepEqual(searchedWords(argv), ["~/.config"], argv.join(" "));
+  }
+  assert.equal(searchedWords(["grep", "-m5", "-A3", "x", "notes.txt"]), null, "a digit that is an option's value");
+  for (const argv of [["pcre2grep", "-r", "KEY", "~"], ["rga", "KEY", "~"], ["ug+", "-r", "KEY", "~"], ["rg.cmd", "KEY", "~"], ["RG.BAT", "KEY", "~"], ["rg.com", "KEY", "~"]]) {
+    assert.deepEqual(searchedWords(argv), ["~"], argv.join(" "));
+  }
   // git grep, from where git runs it.
   assert.deepEqual(searchedWords(["git", "-C", "~/.config", "grep", "--no-index", "token"]), ["~/.config"]);
   assert.deepEqual(searchedWords(["git", "-C", "~", "-C", ".config", "grep", "-e", "token", "gh"]), ["~/.config/gh"]);
@@ -1630,6 +1684,13 @@ test("Copilot's and Cursor's searches are searches for the judge: each folder th
   assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "x", paths: ["/w/a", home] } }), [{ tool: "Grep", input: { paths: ["/w/a", home] } }]);
   assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "~/**/id_*" } }, "glob"), [{ tool: "Glob", input: { pattern: "~/**/id_*" } }]);
   assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "^/home/x" } }), [{ tool: "Grep", input: {} }], "a grep's regex is no place");
+  // A grep says so by its own fields: its regex is never a place, `../utils` and `/api/users` included.
+  assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "../utils", output_mode: "content" } }), [{ tool: "Grep", input: {} }]);
+  assert.deepEqual(copilotCalls({ kind: "search", title: "glob", rawInput: { pattern: "/api/users", "-n": true, paths: "src" } }), [{ tool: "Grep", input: { paths: ["src"] } }]);
+  // A brace word that names a place counts.
+  for (const pattern of ["{~/.ssh,src}/*", "{src,/etc}/*"]) {
+    assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern } }), [{ tool: "Glob", input: { pattern } }], pattern);
+  }
   // Failing closed: a pattern that names a place is judged for where it looks, whatever the call is titled.
   for (const pattern of ["~/**/id_*", "/home/x/*", "../../.ssh/*", "src/../../x"]) {
     assert.deepEqual(copilotCalls({ kind: "search", title: "Find files", rawInput: { pattern } }), [{ tool: "Glob", input: { pattern } }], pattern);
@@ -1807,13 +1868,13 @@ test("no command takes long to read or judge: tokens repeated to 120 KB are read
       const name = `${JSON.stringify(command.slice(0, 16))}… (${command.length} characters)`;
       assert.ok(command.length > 100_000 && command.length <= MAX_COMMAND, name);
       const parsed = await timed(1_000, () => parseShell(command, folder));
-      assert.ok(parsed.took < parsed.bound, `${name} read in ${parsed.took.toFixed(0)} ms (bound ${parsed.bound.toFixed(0)} ms)`);
+      assert.ok(parsed.took < parsed.bound, `${name} read in ${parsed.took.toFixed(0)} ms (${parsed.note})`);
       for (const mode of ["unattended", "Ask, sandbox off"] as const) {
         const judged = await timed(1_000, () => judgeEngineCall(runs[mode], { tool: "Bash", input: { command } }));
-        assert.ok(judged.took < judged.bound, `${mode}: ${name} judged in ${judged.took.toFixed(0)} ms (bound ${judged.bound.toFixed(0)} ms)`);
+        assert.ok(judged.took < judged.bound, `${mode}: ${name} judged in ${judged.took.toFixed(0)} ms (${judged.note})`);
       }
       const floor = await timed(1_000, () => judgeFloor(folder, { tool: "Bash", input: { command } }));
-      assert.ok(floor.took < floor.bound, `floor: ${name} judged in ${floor.took.toFixed(0)} ms (bound ${floor.bound.toFixed(0)} ms)`);
+      assert.ok(floor.took < floor.bound, `floor: ${name} judged in ${floor.took.toFixed(0)} ms (${floor.note})`);
     }
     // Past the most programs, folders or path checks the judges make, a command is too intricate to judge: refused in every mode.
     const valued = `for f in a b c d e f g h i j k l m n o p; do cat ${"$f ".repeat(2_000)}; done`;
@@ -2729,10 +2790,10 @@ test("a command of many glob words is judged in under a second, sharing one list
           ["floor", () => judgeFloor(folder, { tool: "Bash", input: { command } })],
         ] as const) {
           let answer: Awaited<ReturnType<typeof judge>> | undefined;
-          const { took, bound } = await timed(1_000, async () => {
+          const { took, bound, note } = await timed(1_000, async () => {
             answer = await judge();
           });
-          assert.ok(took < bound, `${label}, ${command.slice(0, 30)}… (${size}): ${Math.round(took)} ms (bound ${Math.round(bound)} ms)`);
+          assert.ok(took < bound, `${label}, ${command.slice(0, 30)}… (${size}): ${Math.round(took)} ms (${note})`);
           if (size >= 20_000) assert.match(answer?.message ?? "", /too long or intricate/, `${label}: ${size}`);
         }
       }

@@ -3,18 +3,22 @@
  * and which of their words name those folders. The judges refuse one that reads through a folder holding keys, sign-ins
  * or Ensemble's data (engines/judge.ts `searchHolds`, docs/30 "Searches").
  *
- * Each program's options are read as the program reads them: the ones that must have a value (`-A 3`, `-t ts`,
- * `--glob=x`) take it, so the value is never taken for the pattern or a folder (one whose value is optional takes none,
- * so a word after it stays a word: wider, never narrower); GNU-style programs accept any prefix of a long option
- * (`--recur`, `--directories=rec`), counted here whether or not it is unique (an ambiguous one makes the program stop).
- * A value that may name a place (`--glob=~/.ssh/*`, `--include=/etc/*`) counts as a folder it searches when it is absolute,
- * starts with `~` or holds `..`.
+ * Each program's words are read as the program reads them, and wherever unsure, read wider, never narrower:
+ * - Whether an option gives the pattern (`-e`, `--regexp`, `--files`) is decided over all the words first, wherever it
+ *   stands (`rg ~/.config -e token` searches `~/.config`); without one, the first plain word is the pattern.
+ * - An option takes a value only when its exact name must have one (`-A 3`, `-t ts`, `--glob x`), so the value is
+ *   neither the pattern nor a folder; an exact flag (`--binary`, `--color`) and a prefix take none, so a word after them
+ *   stays a word.
+ * - A prefix of a long option counts for what makes the search wider (`--recur`, `--directories=rec`) where the program
+ *   reads prefixes (GNU getopt, Perl's Getopt::Long, git), unique or not (an ambiguous one makes the program stop).
+ * - A value that may name a place (`--glob=~/.ssh/*`, `--include=/etc/*`: absolute, from `~`, or with `..`) counts as a
+ *   folder it searches.
  */
 
 type SearchTool = {
-  /** Short options that take a value, attached (`-A3`) or as the next word. */
+  /** Short options that must have a value, attached (`-A3`) or as the next word. */
   short: string;
-  /** Long options that take a value, after `=` or as the next word. */
+  /** Long options that must have a value, after `=` or as the next word. */
   long: readonly string[];
   /** Short and long options that give the pattern, so that no plain word is the pattern. */
   patternShort?: string;
@@ -23,6 +27,8 @@ type SearchTool = {
   recursiveShort?: string;
   recursiveLong?: readonly string[];
   directories?: { short: string; long: string };
+  /** ugrep's depth options read folders too: `-1` … `-9`, `-35`, `--depth=N`. */
+  depth?: boolean;
   /** It reads every folder it is given whatever its options. */
   always: boolean;
   /** A long option may be any prefix of its name (GNU getopt, Perl's Getopt::Long, git). */
@@ -31,29 +37,34 @@ type SearchTool = {
   folderValues?: readonly string[];
   /** Options whose value is a glob that may name a place (`--glob`, `--include`). */
   globValues?: readonly string[];
-  /** Options after which the rest of the words are another program's (`fd -x cat`). */
+  /** Options after which the words up to a `;` (or the end) are another program's (`fd -x cat ';'`). */
   restShort?: string;
   restLong?: readonly string[];
 };
 
+// `grep` is GNU grep, or ugrep where Claude Code's shell defines it so: what either reads wider counts (ugrep's depth
+// options, GNU's prefixes), and only what both must have a value for takes one (ugrep's `--group-separator` value is optional).
 const GREP: SearchTool = {
   short: "efmABCdD",
-  long: ["regexp", "file", "max-count", "after-context", "before-context", "context", "directories", "devices", "binary-files", "include", "exclude", "exclude-from", "exclude-dir", "label", "group-separator"],
+  long: ["regexp", "file", "max-count", "after-context", "before-context", "context", "directories", "devices", "binary-files", "include", "exclude", "exclude-from", "exclude-dir", "label"],
   patternShort: "ef",
   patternLong: ["regexp", "file"],
   recursiveShort: "rR",
   recursiveLong: ["recursive", "dereference-recursive"],
   directories: { short: "d", long: "directories" },
+  depth: true,
   always: false,
   abbreviates: true,
   globValues: ["include", "exclude", "exclude-dir"],
 };
 
+// ugrep reads no prefixes of its long options (it stops and suggests the full name).
 const UGREP: SearchTool = {
   ...GREP,
   short: "efmABCdDtgOMKNJ",
-  long: [...GREP.long, "file-type", "glob", "iglob", "file-extension", "file-magic", "range", "neg-regexp", "jobs"],
-  globValues: ["g", "glob", "iglob", "include", "exclude", "exclude-dir"],
+  long: [...GREP.long, "file-type", "glob", "iglob", "file-extension", "file-magic", "range", "neg-regexp", "jobs", "include-dir", "include-from", "min-count", "min-line", "max-line"],
+  abbreviates: false,
+  globValues: ["g", "glob", "iglob", "include", "exclude", "exclude-dir", "include-dir"],
 };
 
 const RG: SearchTool = {
@@ -117,9 +128,13 @@ const TOOLS: Readonly<Record<string, SearchTool>> = {
   fgrep: GREP,
   ggrep: GREP,
   rgrep: { ...GREP, always: true },
+  pcre2grep: GREP,
   ugrep: UGREP,
   ug: UGREP,
+  "ug+": UGREP,
+  "ugrep+": UGREP,
   rg: RG,
+  rga: RG,
   ag: AG,
   ack: ACK,
   "ack-grep": ACK,
@@ -127,9 +142,9 @@ const TOOLS: Readonly<Record<string, SearchTool>> = {
   fdfind: FD,
 };
 
-/** A program's name as a disk that may ignore case finds it (macOS, Windows): its last part, lowercase, without `.exe`. */
+/** A program's name as a disk that may ignore case finds it (macOS, Windows): its last part, lowercase, without `.exe`, `.cmd`, `.bat` or `.com`. */
 export function searchProgram(word: string): string {
-  return word.split(/[\\/]/).pop()!.toLowerCase().replace(/\.exe$/, "");
+  return word.split(/[\\/]/).pop()!.toLowerCase().replace(/\.(exe|cmd|bat|com)$/, "");
 }
 
 /** A value that may name a place outside the folder: absolute, from `~`, or with a `..` part. */
@@ -138,24 +153,34 @@ const PLACE = /^(?:~|[\\/]|[A-Za-z]:[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)/;
 /** Whether a pattern or an option's value may name a place outside the folder (`PLACE`). */
 export const namesPlace = (value: string): boolean => PLACE.test(value);
 
-/** The plain words after a search's pattern, the folders its options name, and whether it reads folders at all. */
+/** The folders a search's words name, and whether it reads folders at all (`SearchTool`; see the top of this file). */
 function readSearch(tool: SearchTool, args: string[]): { folders: string[]; recursive: boolean } {
-  let pattern = false;
+  let patternGiven = false;
   let recursive = tool.always;
   let options = true;
+  let other = false;
   const folders: string[] = [];
   const plain: string[] = [];
-  const named = (full: string, name: string) => name === full || (tool.abbreviates && name.length > 0 && full.startsWith(name));
-  const valueOf = (option: string, value: string | undefined, long: boolean) => {
+  /** A long option's name as written matches `full`: exactly, or as a prefix where the program reads prefixes. */
+  const reads = (full: string, name: string) => name === full || (tool.abbreviates && name.length > 0 && full.startsWith(name));
+  const readsAny = (list: readonly string[] | undefined, name: string) => Boolean(list?.some((full) => reads(full, name)));
+  const valued = (option: string, value: string | undefined, long: boolean) => {
     if (value === undefined) return;
-    const directories = tool.directories && (long ? named(tool.directories.long, option) : option === tool.directories.short);
-    if (directories && value.length > 0 && "recurse".startsWith(value.toLowerCase())) recursive = true;
-    const is = (list?: readonly string[]) => Boolean(list?.some((one) => (long ? named(one, option) : one === option)));
-    if (is(tool.folderValues)) folders.push(value);
-    if (is(tool.globValues) && PLACE.test(value)) folders.push(value);
+    const among = (list?: readonly string[]) => (long ? readsAny(list, option) : Boolean(list?.includes(option)));
+    if (among(tool.folderValues)) folders.push(value);
+    if (among(tool.globValues) && PLACE.test(value)) folders.push(value);
+  };
+  /** `-d rec`, `--directories=rec`, `--direc rec`: a value that is a prefix of `recurse` (looked at, never taken, unless the option must have one). */
+  const directories = (value: string | undefined) => {
+    if (value !== undefined && value.length > 0 && "recurse".startsWith(value.toLowerCase())) recursive = true;
   };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
+    // Another program's words (`fd -x cat {} ';'`), up to the `;` that ends them.
+    if (other) {
+      if (arg === ";") other = false;
+      continue;
+    }
     if (options && arg === "--") {
       options = false;
       continue;
@@ -163,38 +188,45 @@ function readSearch(tool: SearchTool, args: string[]): { folders: string[]; recu
     if (options && arg.startsWith("--")) {
       const equals = arg.indexOf("=");
       const name = arg.slice(2, equals < 0 ? undefined : equals);
-      if (tool.restLong?.some((one) => named(one, name))) break;
-      if (tool.recursiveLong?.some((one) => named(one, name))) recursive = true;
-      if (tool.patternLong?.some((one) => named(one, name))) pattern = true;
-      const takes = tool.long.some((one) => named(one, name)) || (tool.directories !== undefined && named(tool.directories.long, name));
-      valueOf(name, equals >= 0 ? arg.slice(equals + 1) : takes ? args[++index] : undefined, true);
+      const attached = equals >= 0 ? arg.slice(equals + 1) : undefined;
+      if (readsAny(tool.restLong, name)) {
+        other = true;
+        continue;
+      }
+      if (readsAny(tool.recursiveLong, name) || (tool.depth && reads("depth", name))) recursive = true;
+      if (readsAny(tool.patternLong, name)) patternGiven = true;
+      // Only an exact name that must have a value takes the next word.
+      const takes = attached === undefined && tool.long.includes(name);
+      const value = attached ?? (takes ? args[index + 1] : undefined);
+      if (tool.directories && reads(tool.directories.long, name)) directories(attached ?? args[index + 1]);
+      valued(name, value, true);
+      if (takes) index += 1;
       continue;
     }
     if (options && arg.startsWith("-") && arg.length > 1) {
-      let rest = false;
       for (let at = 1; at < arg.length; at += 1) {
         const letter = arg[at]!;
         if (tool.restShort?.includes(letter)) {
-          rest = true;
+          other = true;
           break;
         }
+        if (tool.depth && /[0-9]/.test(letter)) recursive = true;
         if (tool.recursiveShort?.includes(letter)) recursive = true;
-        if (tool.patternShort?.includes(letter)) pattern = true;
+        if (tool.patternShort?.includes(letter)) patternGiven = true;
         if (tool.short.includes(letter)) {
-          valueOf(letter, at + 1 < arg.length ? arg.slice(at + 1) : args[++index], false);
+          const attached = at + 1 < arg.length ? arg.slice(at + 1) : undefined;
+          const value = attached ?? args[++index];
+          if (tool.directories && letter === tool.directories.short) directories(value);
+          valued(letter, value, false);
           break;
         }
       }
-      if (rest) break;
-      continue;
-    }
-    if (!pattern) {
-      pattern = true;
       continue;
     }
     plain.push(arg);
   }
-  return { folders: [...plain, ...folders], recursive };
+  // A pattern given by an option, wherever it stands, leaves every plain word a place; otherwise the first is the pattern.
+  return { folders: [...(patternGiven ? plain : plain.slice(1)), ...folders], recursive };
 }
 
 /** Git's own options before its subcommand that take the next word. */

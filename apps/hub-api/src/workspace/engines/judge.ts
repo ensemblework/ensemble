@@ -128,15 +128,17 @@ export function pathsOf(input: Record<string, unknown>): string[] {
   return [str(input.file_path), str(input.path), str(input.notebook_path), str(input.filePath), ...many.map(str)].filter((value): value is string => Boolean(value));
 }
 
-/** At most this many places outside the folder for one search: each may need its own question. */
+/** At most this many places outside the folder for one Glob, where each may need its own question. */
 export const MAX_SEARCH_PLACES = 4;
+/** At most this many folders outside the folder for one Grep. */
+export const MAX_GREP_PLACES = 8;
 
 /**
  * Where a Glob looks, from each folder it names or else `root` (`globRoots`). Null when its pattern cannot be judged:
- * too many brace words, or more than `MAX_SEARCH_PLACES` places outside `root` (`{/opt/a,…,/opt/z}/*` would otherwise
- * ask once for each).
+ * too many brace words, or, with `capped` (a judge that may ask about each place), more than `MAX_SEARCH_PLACES` places
+ * outside `root` (`{/opt/a,…,/opt/z}/*` would otherwise ask once for each). The folders it names are not among them.
  */
-export function searchRoots(root: string, named: string[], pattern: unknown): string[] | null {
+export function searchRoots(root: string, named: string[], pattern: unknown, capped = true): string[] | null {
   const roots = new Set<string>();
   for (const base of named.length ? named.map((path) => toolPath(root, path)) : [root]) {
     const found = globRoots(pattern, base);
@@ -144,12 +146,15 @@ export function searchRoots(root: string, named: string[], pattern: unknown): st
     for (const one of found) roots.add(one);
   }
   const home = resolve(root);
-  if ([...roots].filter((one) => !within(home, resolve(one))).length > MAX_SEARCH_PLACES) return null;
+  if (capped && [...roots].filter((one) => !within(home, resolve(one))).length > MAX_SEARCH_PLACES) return null;
   return [...roots];
 }
 
 /** A glob's part that matches more than one name: a wildcard, a set, or braces left after expansion. */
 const WILD_PART = /[*?[{]/;
+
+/** Said when a Grep names more folders outside the run's than Ensemble asks about at once. */
+const GREP_TOO_WIDE = `This search names more than ${MAX_GREP_PLACES} folders outside the run's folder, more than Ensemble asks about at once. Search fewer folders at a time.`;
 
 /** Said when a glob looks in more places than Ensemble judges at once. */
 export const GLOB_TOO_WIDE = "This pattern looks in more places than Ensemble judges at once. Use a simpler pattern, or search fewer folders at a time.";
@@ -758,7 +763,8 @@ async function floorJudged(root: string, call: EngineCall, options: { neverProgr
   }
   if (READS.has(call.tool) || WRITES.has(call.tool)) {
     const named = pathsOf(input);
-    const globbed = call.tool === "Glob" ? searchRoots(root, named, input.pattern) : [];
+    // The floor asks nobody, so no cap on places here: only a pattern whose brace lists cannot be judged is too wide.
+    const globbed = call.tool === "Glob" ? searchRoots(root, named, input.pattern, false) : [];
     if (!globbed) return { decision: "deny", message: GLOB_TOO_WIDE };
     const realRoot = await realOutside(root);
     // A Glob with a pattern is searched where the pattern looks from the folder it names (`searchRoots`); that folder is a name.
@@ -875,8 +881,10 @@ export async function judgeEngineCall(ctx: JobContext, call: EngineCall): Promis
       for (const { full, real } of paths) {
         if (searched.has(full) && (await searchHolds(real, realRoot, readable, held))) return searchRefused(full);
       }
-      // A link in the folder can lead a place out of it too: never more places outside than one question each can cover.
-      if (new Set(paths.filter(({ real }) => !within(realRoot, real)).map(({ real }) => real)).size > MAX_SEARCH_PLACES) return { decision: "deny", message: GLOB_TOO_WIDE };
+      // A link in the folder can lead a place out of it too: never more places searched outside it than questions can cover.
+      const away = new Set(paths.filter(({ full, real }) => searched.has(full) && !within(realRoot, real)).map(({ real }) => real)).size;
+      if (tool === "Glob" && away > MAX_SEARCH_PLACES) return { decision: "deny", message: GLOB_TOO_WIDE };
+      if (tool === "Grep" && away > MAX_GREP_PLACES) return { decision: "deny", message: GREP_TOO_WIDE };
     }
     const inside = paths.filter(({ real }) => within(realRoot, real));
     for (const { full, real } of paths) {
