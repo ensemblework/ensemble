@@ -240,13 +240,24 @@ test("a skill added from the catalog updates only to the commit Ensemble reviewe
   assert.ok(same && "changed" in same && !same.changed && same.commit === reviewed.commit);
   assert.equal(apiCalls(quiet), 0);
 
-  // Behind it: the reviewed text, never main's.
-  const [newer] = await checkUpstream([{ id: "behind", source: behind!.source }], options(github()));
-  assert.ok(newer && "changed" in newer && newer.changed && newer.record && newer.upstream.commit === reviewed.commit);
-  assert.equal(updateAvailable(behind!.source, newer.upstream), true);
-  const latest = await readLatest(behind!.source, options(github()));
-  assert.match(latest.body, /Reviewed\./);
-  assert.equal(latest.source.kind === "github" && latest.source.commit, reviewed.commit);
+  // Added at an earlier pin of the entry: the reviewed text, never main's.
+  entry.source.earlier = [older.commit];
+  try {
+    const [newer] = await checkUpstream([{ id: "behind", source: behind!.source }], options(github()));
+    assert.ok(newer && "changed" in newer && newer.changed && newer.record && newer.upstream.commit === reviewed.commit);
+    assert.equal(updateAvailable(behind!.source, newer.upstream), true);
+    const latest = await readLatest(behind!.source, options(github()));
+    assert.match(latest.body, /Reviewed\./);
+    assert.equal(latest.source.kind === "github" && latest.source.commit, reviewed.commit);
+  } finally {
+    delete entry.source.earlier;
+  }
+  // Holding a commit the entry was never pinned to (taken from main before updates followed the catalog): no
+  // update at all, never the reviewed commit, which may be older text than it holds.
+  const [other] = await checkUpstream([{ id: "other", source: behind!.source }], options(quiet));
+  assert.ok(other && "changed" in other && !other.changed && other.commit === older.commit);
+  assert.equal(updateAvailable(behind!.source, { commit: reviewed.commit, treeSha: "f".repeat(40), checkedAt: new Date().toISOString() }), false);
+  assert.equal(apiCalls(quiet), 0);
 
   // Added by link, the same folder follows main.
   const { catalogId: _catalogId, ...linked } = atPin!.source;

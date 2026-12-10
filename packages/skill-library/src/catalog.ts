@@ -15,14 +15,17 @@ export function catalogSkill(id: string): CatalogSkill | undefined {
 
 /**
  * The commit a skill added from the catalog (`source.catalogId`) updates to: the one Ensemble reviewed for its
- * entry, never wherever `ref` has moved since. When the entry is gone or now names another folder, the commit
- * the skill holds (no update). Undefined for a skill added by link, which follows the head of its `ref`.
+ * entry, never wherever `ref` has moved since, and only while the skill still holds text the catalog reviewed
+ * (that commit, or one the entry was pinned to before). A skill holding any other commit, or whose entry is gone
+ * or now names another folder, keeps the commit it holds: no update. Undefined for a skill added by link, which
+ * follows the head of its `ref`.
  */
 export function reviewedCommit(source: SkillSource | null | undefined): string | undefined {
   if (source?.kind !== "github" || !source.catalogId) return undefined;
   const entry = skills.get(source.catalogId)?.source;
   const same = entry?.commit && entry.repo.toLowerCase() === source.repo.toLowerCase() && entry.path === source.path;
-  return same ? entry.commit : source.commit;
+  const reviewedText = same && (source.commit === entry.commit || entry.earlier?.includes(source.commit) === true);
+  return reviewedText ? entry.commit : source.commit;
 }
 
 export function catalogRole(id: string): CatalogRole | undefined {

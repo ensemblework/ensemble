@@ -19,7 +19,7 @@ Object.defineProperty(globalThis, "self", { configurable: true, value: window })
 
 const OLD = "4f2b8c10d9e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4";
 const NEW = "9c1e7a2d0f3b4c5a6e7d8c9b0a1f2e3d4c5b6a79";
-/** The commit Ensemble reviewed for the catalog's systematic-debugging, which the fixture was added from. */
+/** The commit Ensemble reviewed for the catalog's systematic-debugging, the fixture's entry. */
 const REVIEWED = catalogSkill("systematic-debugging")!.source.commit!;
 const SHA = "a".repeat(40);
 
@@ -154,12 +154,22 @@ test("the detail reads from SKILL.md: source line, files by kind, history, and R
     // Added from the catalog: where main moved since is no update; the commit Ensemble reviewed is.
     await view.render(<LibraryDetail key="h" skill={skill({ upstream: { commit: NEW, checkedAt: "2026-12-02T10:00:00Z" } })} name="Systematic debugging" onReview={() => {}} onRemoved={() => {}} />);
     assert.equal([...view.host.querySelectorAll('[role="status"]')].some((node) => node.textContent?.includes("Update available")), false);
-    await view.render(<LibraryDetail key="u" skill={skill({ edited: true, upstream: { commit: REVIEWED, checkedAt: "2026-12-02T10:00:00Z" } })} name="Systematic debugging" onReview={(id) => { reviewed += id === "b1" ? 1 : 0; }} onRemoved={() => {}} />);
-    const banner = [...view.host.querySelectorAll('[role="status"]')].find((node) => node.textContent?.includes("Update available"));
-    assert.match(banner?.textContent ?? "", new RegExp(`Update available·${REVIEWED.slice(0, 7)}`));
-    assert.match(view.host.querySelector('[data-testid="skill-source"]')?.textContent ?? "", /Edited by you/);
-    await act(async () => button(view.host, "Review update")!.click());
-    assert.equal(reviewed, 1);
+    // ...and only while the skill holds text the catalog reviewed: here a commit its entry was pinned to before.
+    const atReviewed = skill({ edited: true, upstream: { commit: REVIEWED, checkedAt: "2026-12-02T10:00:00Z" } });
+    await view.render(<LibraryDetail key="o" skill={atReviewed} name="Systematic debugging" onReview={() => {}} onRemoved={() => {}} />);
+    assert.equal([...view.host.querySelectorAll('[role="status"]')].some((node) => node.textContent?.includes("Update available")), false, "not from a commit the catalog never pinned");
+    const entry = catalogSkill("systematic-debugging")!;
+    entry.source.earlier = [OLD];
+    try {
+      await view.render(<LibraryDetail key="u" skill={atReviewed} name="Systematic debugging" onReview={(id) => { reviewed += id === "b1" ? 1 : 0; }} onRemoved={() => {}} />);
+      const banner = [...view.host.querySelectorAll('[role="status"]')].find((node) => node.textContent?.includes("Update available"));
+      assert.match(banner?.textContent ?? "", new RegExp(`Update available·${REVIEWED.slice(0, 7)}`));
+      assert.match(view.host.querySelector('[data-testid="skill-source"]')?.textContent ?? "", /Edited by you/);
+      await act(async () => button(view.host, "Review update")!.click());
+      assert.equal(reviewed, 1);
+    } finally {
+      delete entry.source.earlier;
+    }
 
     await view.render(<LibraryDetail key="g" skill={skill({ license: null })} name="Systematic debugging" unreachable onReview={() => {}} onRemoved={() => {}} />);
     assert.match(view.host.textContent ?? "", /Its source can't be reached\. It keeps working as it is\./);
