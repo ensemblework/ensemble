@@ -232,21 +232,45 @@ test("ensemble mcp: tools off at start come back when the owner turns find-skill
   }
 });
 
-test("ensemble mcp starts with no request while this key's copy is fresh and agrees with Ensemble's switch", async () => {
+test("ensemble mcp asks Ensemble once at start, unless this key synced a moment ago and its copy agrees about the switch", async () => {
   const { skills, asked, clock } = await setup();
-  await skills.start(true);
+  await skills.start({ findSkills: true });
   assert.deepEqual(asked.api.filter((path) => path.endsWith("/manifest")), ["/api/bridge/skills/manifest"], "no copy yet: one sync");
   asked.api.length = 0;
-  clock.at = new Date("2026-12-02T10:20:00Z");
-  await skills.start(true);
+  clock.at = new Date("2026-12-02T10:01:30Z");
+  await skills.start({ findSkills: true });
   await skills.start();
-  assert.deepEqual(asked.api, [], "a copy 20 minutes old that agrees: no request");
-  await skills.start(false);
+  assert.deepEqual(asked.api, [], "synced 90 seconds ago (sessions starting together): no request");
+  await skills.start({ findSkills: false });
   assert.deepEqual(asked.api, ["/api/bridge/skills/manifest"], "Ensemble says otherwise about the switch: one conditional request");
   asked.api.length = 0;
-  clock.at = new Date("2026-12-02T10:51:00Z");
-  await skills.start(true);
-  assert.deepEqual(asked.api, ["/api/bridge/skills/manifest"], "older than half an hour: one conditional request");
+  clock.at = new Date("2026-12-02T10:05:00Z");
+  await skills.start({ findSkills: true });
+  assert.deepEqual(asked.api, ["/api/bridge/skills/manifest"], "a few minutes old: one conditional request, so a new session sees today's skills");
+});
+
+test("ensemble_skills leaves the answer to Ensemble when it refused the key, or says otherwise about the switch than the copy", async () => {
+  const { spaces, fetcher, clock, root } = await setup();
+  let offline = false;
+  const skills = localSkills({ root, apiBase: "https://api.test", token: "ens_test", spaceId: "space-1", fetch: (input, init) => (offline ? Promise.reject(new TypeError("fetch failed")) : fetcher(input, init)), rawBase: "https://raw.test", now: () => clock.at });
+  await skills.sync();
+  assert.ok(await skills.list({}, undefined), "the copy answers");
+  // whoami says the switch is off, and the copy cannot be brought in step.
+  offline = true;
+  await skills.start({ findSkills: false });
+  assert.equal(await skills.list({}, undefined), null, "Ensemble says otherwise than the copy: Ensemble answers");
+  assert.equal(await skills.read("s2", undefined), null);
+  // In step again, both off: refused here with Ensemble's own words.
+  offline = false;
+  spaces[0]!.findSkills = false;
+  await skills.sync();
+  await assert.rejects(skills.list({}, undefined), (error: Error) => error.message === FIND_OFF);
+
+  const revoked = localSkills({ root, apiBase: "https://api.test", token: "ens_revoked", spaceId: "space-1", fetch: async () => Response.json({ error: "This key was revoked." }, { status: 401 }), rawBase: "https://raw.test", now: () => clock.at });
+  await revoked.start({ refused: true });
+  assert.equal(await revoked.list({}, undefined), null, "a revoked key: Ensemble answers with its refusal");
+  assert.equal(await revoked.read("s2", undefined), null);
+  assert.equal(await revoked.findSkills(), false, "and find-skill is offered to it no more");
 });
 
 test("ensemble_skills lists and reads from the copy with no request; turned-off skills and others go to Ensemble; refused while the switch is off", async () => {
@@ -266,7 +290,7 @@ test("ensemble_skills lists and reads from the copy with no request; turned-off 
   const client = new Client({ name: "ensemble-cli-mcp-test", version: "0" });
   await client.connect(clientTransport);
   try {
-    assert.equal(built.live, true);
+    assert.deepEqual(built.live, { findSkills: true });
     await built.skills!.start(built.live);
     hubAsked.length = 0;
     fake.asked.api.length = 0;

@@ -6,15 +6,15 @@ import { SKILL_TOOL_NAMES } from "@ensemble/context-bridge/skills";
 import { skillsRoot } from "@ensemble/skill-library/local";
 import { loadConfig, loadToken, normalizeApiBase } from "./config.js";
 import { resolveCliPaths } from "./paths.js";
-import { localSkills, type LocalSkills, type LocalSkillsOptions } from "./skills/local.js";
+import { localSkills, type Live, type LocalSkills, type LocalSkillsOptions } from "./skills/local.js";
 
 /**
  * The MCP server `ensemble mcp` runs: the Context Bridge over Ensemble with this key, with find-skill and
  * `ensemble_skills` answered from this computer's copy of the skills. The copy is synced in the background when
  * it is not fresh and looked at every few minutes, and the two find-skill tools come and go with the owner's
- * switch while the session runs. `live`: the switch as Ensemble said it just now, when it answered.
+ * switch while the session runs. `live`: what Ensemble's `whoami` said just now about the switch and the key.
  */
-export async function buildMcp(input: { hub: HubClient; dataHome: string; apiBase: string; token: string | null; skills?: Partial<LocalSkillsOptions>; checkMs?: number }): Promise<{ server: McpServer; skills: LocalSkills | null; stop: () => void; live?: boolean }> {
+export async function buildMcp(input: { hub: HubClient; dataHome: string; apiBase: string; token: string | null; skills?: Partial<LocalSkillsOptions>; checkMs?: number }): Promise<{ server: McpServer; skills: LocalSkills | null; stop: () => void; live: Live }> {
   const grants = await keyGrants(input.hub);
   const skills = input.token ? localSkills({ root: skillsRoot(input.dataHome), apiBase: input.apiBase, token: input.token, spaceId: grants.spaceId, ...input.skills }) : null;
   const findSkills = grants.reached ? grants.findSkills : ((await skills?.findSkills()) ?? false);
@@ -30,7 +30,7 @@ export async function buildMcp(input: { hub: HubClient; dataHome: string; apiBas
     }
   });
   const stop = skills ? skills.watch(input.checkMs) : () => undefined;
-  return { server, skills, stop, ...(grants.reached ? { live: grants.findSkills } : {}) };
+  return { server, skills, stop, live: { ...(grants.reached ? { findSkills: grants.findSkills } : {}), ...(grants.refused ? { refused: true } : {}) } };
 }
 
 export async function runMcp(input: { api?: string } = {}): Promise<void> {

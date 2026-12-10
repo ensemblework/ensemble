@@ -125,6 +125,8 @@ export interface KeyGrants {
   spaceId?: string;
   /** Ensemble answered, even with a refusal; false when it could not be reached. */
   reached: boolean;
+  /** Ensemble refused the key (revoked, or not a bridge key). */
+  refused?: boolean;
 }
 
 /** What the key behind this hub client may do; nothing beyond reads when Ensemble cannot be asked. */
@@ -141,7 +143,7 @@ export async function keyGrants(hub: HubClient): Promise<KeyGrants> {
       reached: true,
     };
   } catch (error) {
-    return { canWrite: false, canUseApps: false, apps: [], findSkills: false, reached: !(error instanceof HubError && error.code === "down") };
+    return { canWrite: false, canUseApps: false, apps: [], findSkills: false, reached: !(error instanceof HubError && error.code === "down"), ...(error instanceof HubError && error.code === "auth" ? { refused: true } : {}) };
   }
 }
 

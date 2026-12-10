@@ -1,9 +1,9 @@
 /**
  * find-skill answered on this computer (docs/CONTEXT_BRIDGE.md §5.6, docs/26 §3.1): `ensemble mcp` keeps
- * the copy of the owner's skills in `<data>/skills` in step with one conditional request when it starts
- * with a copy that is missing, half an hour old or out of step with the switch (and when the copy is half an
- * hour old and an editor asks), and answers `ensemble_find_skill`, `ensemble_load_skill` and
- * `ensemble_skills` from the files. No server call per find, load, list or read.
+ * the copy of the owner's skills in `<data>/skills` in step with one conditional request when it starts (unless
+ * this key synced a moment ago) and when the copy is half an hour old and an editor asks, and answers
+ * `ensemble_find_skill`, `ensemble_load_skill` and `ensemble_skills` from the files. No server call per find,
+ * load, list or read.
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -32,6 +32,11 @@ import {
 
 /** How long a copy is trusted before a find asks Ensemble again (one conditional request). */
 export const STALE_MS = 30 * 60_000;
+/** At start a copy this key synced this recently is used as it is: several editor sessions starting together ask once. */
+export const START_FRESH_MS = 2 * 60_000;
+
+/** What Ensemble's `whoami` said when `ensemble mcp` started: the switch in the key's space (when it answered), and whether it refused the key. */
+export type Live = { findSkills?: boolean; refused?: boolean };
 /** How long a find waits for the first copy on a computer that has none. */
 const FIRST_WAIT_MS = 4_000;
 
@@ -54,10 +59,10 @@ export type LocalSkills = Required<SkillTools> & {
   /** Brings the copy up to date now; a call while one runs waits for it. */
   sync(): Promise<SyncResult>;
   /**
-   * When `ensemble mcp` starts: syncs only when this key's copy is missing, older than `STALE_MS`, or says otherwise
-   * than Ensemble just did about the switch (`live`, when it answered); else the copy is used as it is, no request.
+   * When `ensemble mcp` starts: one conditional request, unless this key synced in the last `START_FRESH_MS` and
+   * its copy says what Ensemble's `whoami` just did about the switch.
    */
-  start(live?: boolean): Promise<void>;
+  start(live?: Live): Promise<void>;
   /** Told when the key's space starts or stops letting editors find skills (a sync here, or the runtime's). */
   onChange(listener: (findSkills: boolean) => void): void;
   /** Whether the copy says editors may find skills in the key's space; null when this key has not synced it. */
@@ -122,6 +127,9 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
   let retryAt = 0;
   let unavailable = false;
   const due = () => !running && !unavailable && now().getTime() >= retryAt;
+  // What Ensemble last said: the switch in the key's space (whoami at start, then each sync), and whether it refused the key.
+  let switchOn: boolean | undefined;
+  let refused = false;
 
   const sync = (): Promise<SyncResult> => {
     running ??= syncSkills({ root: options.root, apiBase: options.apiBase, via: "bridge", headers: { authorization: `Bearer ${options.token}` }, fetch: options.fetch, rawBase: options.rawBase, now })
@@ -130,10 +138,13 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
           failures = 0;
           retryAt = 0;
           unavailable = false;
+          refused = false;
+          if (result.findSkills !== undefined) switchOn = result.findSkills;
           await tell();
         } else if (result.status === "unavailable") {
           unavailable = true;
         } else if (result.status === "failed") {
+          if (result.refused) refused = true;
           failures += 1;
           retryAt = now().getTime() + Math.min(CHECK_MS * 2 ** failures, BACKOFF_MAX_MS);
         }
@@ -181,9 +192,11 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
     return read;
   };
 
-  async function start(live?: boolean): Promise<void> {
+  async function start(live: Live = {}): Promise<void> {
+    switchOn = live.findSkills;
+    refused = live.refused === true;
     const at = mine(await current())?.at;
-    const fresh = Boolean(at) && now().getTime() - Date.parse(at!) <= STALE_MS && (live === undefined || (await findSkills()) === live);
+    const fresh = Boolean(at) && now().getTime() - Date.parse(at!) <= START_FRESH_MS && (switchOn === undefined || (await findSkills()) === switchOn);
     if (!fresh && due()) await sync();
     else await tell();
   }
@@ -196,16 +209,22 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
   }
 
   async function findSkills(): Promise<boolean | null> {
+    if (refused) return false;
     const read = await current();
     if (!ours(read)) return null;
     return spaceOf(read, undefined, home(read), mine(read)!.spaces)?.findSkills ?? null;
   }
 
-  /** The space of the copy a list or read is answered from, refused like find while the switch is off; null when the copy cannot answer. */
+  /**
+   * The space of the copy a list or read is answered from, refused like find while the switch is off. Null, for
+   * Ensemble to answer, when the copy cannot: it lacks the space, Ensemble refused the key, or Ensemble last said
+   * otherwise about the switch in the key's space than the copy does.
+   */
   const listedSpace = async (wanted: string | undefined): Promise<{ read: LocalCopy; space: LocalSpace } | null> => {
+    if (refused) return null;
     const read = await ready();
     const space = ours(read) ? spaceOf(read, wanted, home(read), mine(read)!.spaces) : undefined;
-    if (!space) return null;
+    if (!space || (switchOn !== undefined && space.spaceId === home(read) && space.findSkills !== switchOn)) return null;
     if (!space.findSkills) throw new Error(FIND_OFF);
     return { read, space };
   };

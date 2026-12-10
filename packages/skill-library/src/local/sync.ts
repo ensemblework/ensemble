@@ -70,6 +70,8 @@ export type SyncResult = {
   files: { fetched: number; failed: number };
   findSkills?: boolean;
   error?: string;
+  /** Ensemble refused the credential (401 or 403): a key revoked or made for less. */
+  refused?: true;
 };
 
 class SyncError extends Error {
@@ -273,7 +275,8 @@ export async function syncSkills(options: SyncOptions): Promise<SyncResult> {
     await writeJsonInStore(root, [INDEX_FILE], { schema: STORE_SCHEMA, apiBase: options.apiBase, credentials, spaces: kept, syncedAt: at, checkedAt: at } satisfies LocalIndex);
     return { ...result, status: "updated", skills: [...after.values()].reduce((sum, space) => sum + space.skills.length, 0), findSkills: findOf(after, home), ...(whole ? {} : { error: "Some skills could not be copied; the next sync tries again." }) };
   } catch (error) {
-    return { ...result, status: "failed", error: error instanceof Error ? error.message : String(error) };
+    const refused = error instanceof SyncError && (error.status === 401 || error.status === 403);
+    return { ...result, status: "failed", error: error instanceof Error ? error.message : String(error), ...(refused ? { refused: true as const } : {}) };
   } finally {
     await release?.().catch(() => undefined);
   }
