@@ -8,13 +8,85 @@ import { useInkContext } from "./context";
 const GAP = 10;
 const EDGE = 8;
 
+type Box = { left: number; top: number; right: number; bottom: number };
+
+function overlap(a: Box, b: Box): number {
+  const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+  const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
+/**
+ * Where the bar goes: the first of above, below, right, left of the selection, then its outer corners, that
+ * stays inside `bounds` and covers nothing in `avoid` (the host's content, the tool row); then the same places
+ * one bar farther out. Failing that, the nearby candidate that covers least, kept inside `bounds`.
+ */
+export function placeBar(selection: Box, size: { width: number; height: number }, bounds: Box, avoid: readonly Box[]): { left: number; top: number } {
+  const { width, height } = size;
+  const cx = (selection.left + selection.right) / 2 - width / 2;
+  const cy = (selection.top + selection.bottom) / 2 - height / 2;
+  const above = selection.top - height - GAP;
+  const below = selection.bottom + GAP;
+  const right = selection.right + GAP;
+  const left = selection.left - width - GAP;
+  const candidates = [
+    { left: cx, top: above },
+    { left: cx, top: below },
+    { left: right, top: cy },
+    { left: left, top: cy },
+    { left: right, top: above },
+    { left: left, top: above },
+    { left: right, top: below },
+    { left: left, top: below },
+  ];
+  const clamp = (c: { left: number; top: number }) => ({
+    left: Math.min(Math.max(c.left, bounds.left), Math.max(bounds.left, bounds.right - width)),
+    top: Math.min(Math.max(c.top, bounds.top), Math.max(bounds.top, bounds.bottom - height)),
+  });
+  const box = (c: { left: number; top: number }): Box => ({ left: c.left, top: c.top, right: c.left + width, bottom: c.top + height });
+  const covered = (c: { left: number; top: number }) => avoid.reduce((sum, rect) => sum + overlap(box(c), rect), 0);
+  // The same places one bar farther out, for a selection packed between blocks (a zoomed-out diagram).
+  const above2 = above - height - GAP;
+  const below2 = below + height + GAP;
+  const right2 = right + width + GAP;
+  const left2 = left - width - GAP;
+  const farther = [
+    { left: cx, top: above2 },
+    { left: cx, top: below2 },
+    { left: right2, top: cy },
+    { left: left2, top: cy },
+    { left: right2, top: above2 },
+    { left: left2, top: above2 },
+    { left: right2, top: below2 },
+    { left: left2, top: below2 },
+  ];
+  for (const c of [...candidates, ...farther]) {
+    const inside = c.left >= bounds.left && c.top >= bounds.top && c.left + width <= bounds.right && c.top + height <= bounds.bottom;
+    if (inside && covered(c) === 0) return c;
+  }
+  let best = clamp(candidates[0]!);
+  let least = Infinity;
+  for (const c of candidates) {
+    const fitted = clamp(c);
+    // Covering the strokes themselves is worse than covering anything else.
+    const cost = covered(fitted) + 4 * overlap(box(fitted), selection);
+    if (cost < least) {
+      least = cost;
+      best = fitted;
+    }
+  }
+  return best;
+}
+
 /**
  * Delete for a lasso selection, floating above the selection box (below it near the top of the window) and
  * hidden while the selection is dragged. Drag the selection or use the arrow keys to move it; the tool row's
  * colours and widths restyle it, so only one palette is on screen.
  */
-export function InkSelectionBar() {
+export function InkSelectionBar({ avoid }: { avoid?: () => readonly DOMRect[] }) {
   const { store, actions } = useInkContext();
+  const avoidRef = useRef(avoid);
+  avoidRef.current = avoid;
   const ui = useSyncExternalStore(store.subscribeUi, store.ui, store.ui);
   const busy = useSyncExternalStore(store.subscribeBusy, store.busy, store.busy);
   const barRef = useRef<HTMLDivElement>(null);
@@ -39,11 +111,18 @@ export function InkSelectionBar() {
       const bar = barRef.current;
       if (!box || !bar) return;
       const rect = box.getBoundingClientRect();
-      const width = bar.offsetWidth;
-      const height = bar.offsetHeight;
-      let top = rect.top - height - GAP;
-      if (top < EDGE) top = Math.min(rect.bottom + GAP, window.innerHeight - height - EDGE);
-      const left = Math.min(Math.max(rect.left + rect.width / 2 - width / 2, EDGE), Math.max(EDGE, window.innerWidth - width - EDGE));
+      const area = store.host(selection.frameId)?.hitArea();
+      const bounds = {
+        left: Math.max(EDGE, area?.left ?? EDGE),
+        top: Math.max(EDGE, area?.top ?? EDGE),
+        right: Math.min(window.innerWidth - EDGE, area?.right ?? window.innerWidth),
+        bottom: Math.min(window.innerHeight - EDGE, area?.bottom ?? window.innerHeight),
+      };
+      // The tool row is always in the way; the host names its own content (a diagram's blocks and bars).
+      const rows = Array.from(document.querySelectorAll(".ink-row[data-ink-chrome]"))
+        .filter((element) => element !== bar)
+        .map((element) => element.getBoundingClientRect());
+      const { left, top } = placeBar(rect, { width: bar.offsetWidth, height: bar.offsetHeight }, bounds, [...rows, ...(avoidRef.current?.() ?? [])]);
       setPlace((current) => (current && current.left === left && current.top === top ? current : { left, top }));
     };
     const schedule = () => {
@@ -62,6 +141,8 @@ export function InkSelectionBar() {
   }, [open, selection, store]);
 
   if (!open || typeof document === "undefined") return null;
+  // In the browser's full screen (a diagram's canvas only) only that element's subtree is drawn.
+  const layer = document.fullscreenElement ?? document.body;
   const count = store.selectedElements().length;
 
   return createPortal(
@@ -81,6 +162,6 @@ export function InkSelectionBar() {
         </span>
       </button>
     </div>,
-    document.body,
+    layer,
   );
 }

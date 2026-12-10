@@ -63,11 +63,16 @@ async function plotImages(embed: EmbedRef): Promise<ImageBlock[]> {
 }
 
 async function diagramImage(embed: EmbedRef): Promise<ImageBlock[]> {
-  const [{ api }, { laidOut }, { diagramFiles }] = await Promise.all([import("@/lib/api"), import("@/components/diagrams/layout-client"), import("@/components/diagrams/export-image")]);
-  const { diagram } = await api.diagram(embed.id);
+  const [{ api }, { laidOut }, { diagramFiles }, { loadDiagramInk }] = await Promise.all([
+    import("@/lib/api"),
+    import("@/components/diagrams/layout-client"),
+    import("@/components/diagrams/export-image"),
+    import("@/components/diagrams/ink-data"),
+  ]);
+  const [{ diagram }, ink] = await Promise.all([api.diagram(embed.id), loadDiagramInk(embed.id)]);
   const model = await laidOut(diagram.model as DiagramModel);
   // The caption names the diagram, so the drawing leaves its own title out.
-  const files = await diagramFiles({ ...model, meta: { ...model.meta, title: "" } });
+  const files = await diagramFiles({ ...model, meta: { ...model.meta, title: "" } }, ink);
   if (!files.png) throw new Error("The diagram could not be drawn.");
   const box = /viewBox="[\d.\-]+\s+[\d.\-]+\s+([\d.]+)\s+([\d.]+)"/.exec(files.svg);
   const width = Number(box?.[1]) || 800;
