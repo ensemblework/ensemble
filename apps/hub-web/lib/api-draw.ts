@@ -111,3 +111,6 @@ export function noticeIsFor(notice: DrawingChangedNotice, target: DrawingTarget,
   if (target.kind === "whiteboard") return notice.documentId === target.id;
   return notice.kind === target.kind && notice.id === target.id;
 }
+
+/** Said when a copy (Duplicate, a template) answers `inkLeftBehind`: it was made without the ink. */
+export const INK_LEFT_BEHIND = "Copied without its drawings: this space has no room for more ink.";

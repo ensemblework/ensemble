@@ -26,6 +26,7 @@ export const InkLayer = {
 };
 
 export { useInk, useInkBusy, useLostInk } from "./context";
+export { useInkSurface } from "./surface";
 export { defaultInkTap } from "./driver";
 export { InkOverlay } from "./overlay";
 export type { InkOverlayProps } from "./overlay";

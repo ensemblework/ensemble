@@ -310,3 +310,78 @@ test("a rule lifted out of a list with its line gets an id like every top-level 
     editor.destroy();
   }
 });
+
+test("a block made anew from another keeps its id: Turn into and back, Ctrl+Alt+0 over a list, Markdown shortcuts", () => {
+  const topIds = (editor: Editor) => editor.getJSON().content!.map((node) => node.attrs?.blockId ?? null);
+  const nestedIds = (editor: Editor) => {
+    const found: string[] = [];
+    editor.state.doc.descendants((node, _pos, parent) => {
+      if (parent !== editor.state.doc && typeof node.attrs.blockId === "string") found.push(node.attrs.blockId);
+      return true;
+    });
+    return found;
+  };
+  const editor = page(p("Line", { blockId: "line" }), p("Other", { blockId: "other" }));
+  try {
+    for (const kind of ["bullet-list", "text", "list", "text", "check-list", "text", "quote", "text", "toggle", "text", "h1", "code", "text"] as const) {
+      // A list's handle is its item's.
+      const at = ["bulletList", "orderedList", "taskList"].includes(editor.state.doc.child(0).type.name) ? 1 : 0;
+      assert.ok(turnBlockInto(editor, at, kind), kind);
+      assert.deepEqual([kind, topIds(editor)], [kind, ["line", "other"]], `${kind}: the block keeps its id`);
+      assert.deepEqual(nestedIds(editor), [], `${kind}: no copy inside`);
+    }
+    // Ctrl+Alt+0 over lines that are a list's already: they leave it, the first line with the list's id.
+    assert.ok(turnBlockInto(editor, 0, "bullet-list"));
+    editor.commands.setTextSelection({ from: 3, to: 7 });
+    assert.ok(editor.commands.setParagraph());
+    assert.deepEqual(topIds(editor), ["line", "other"]);
+    // Markdown shortcuts at the start of a line keep its id; Backspace gives the characters back, with it.
+    for (const shortcut of ["# ", "> ", "- ", "[] "]) {
+      editor.commands.setContent({ type: "doc", content: [p("", { blockId: "line" }), p("Other", { blockId: "other" })] });
+      editor.commands.setTextSelection(1);
+      type(editor, shortcut);
+      assert.deepEqual([shortcut, topIds(editor)], [shortcut, ["line", "other"]]);
+      assert.deepEqual(nestedIds(editor), []);
+      press(editor, "Backspace");
+      assert.deepEqual([shortcut, editor.state.doc.child(0).type.name, editor.state.doc.child(0).attrs.blockId], [shortcut, "paragraph", "line"]);
+    }
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("a deleted block's id does not pass to the block that takes its place with other words", () => {
+  const editor = make(p("Gone words", { blockId: "gone" }), p("Kept", { blockId: "kept" }));
+  try {
+    const first = editor.state.doc.child(0);
+    editor.view.dispatch(editor.state.tr.replaceWith(0, first.nodeSize, editor.schema.nodes.paragraph!.create(null, editor.schema.text("Something else"))));
+    assert.notEqual(ids(editor)[0], "gone", "the new line gets an id of its own");
+    assert.ok(ids(editor)[0]);
+    // An empty line in its place does not take it either.
+    editor.commands.setContent({ type: "doc", content: [p("Gone words", { blockId: "gone" }), p("Kept", { blockId: "kept" })] });
+    editor.view.dispatch(editor.state.tr.replaceWith(0, editor.state.doc.child(0).nodeSize, editor.schema.nodes.paragraph!.create()));
+    assert.notEqual(ids(editor)[0], "gone");
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("a deleted block's id does not pass to an unnamed line below it, whatever that line says", () => {
+  // An unnamed line is one from a page saved before ids, or a phone's that has not been named yet.
+  const cases: Array<[string, string]> = [
+    ["Yes, ship it", "Yes"],
+    ["Budget", "Budget review on Friday"],
+    ["", ""],
+  ];
+  for (const [gone, next] of cases) {
+    const editor = make(p(gone, { blockId: "gone" }), p(next), p("Kept", { blockId: "kept" }));
+    try {
+      editor.view.dispatch(editor.state.tr.delete(0, editor.state.doc.child(0).nodeSize));
+      assert.deepEqual(texts(editor), [next, "Kept"], `${JSON.stringify(gone)} deleted`);
+      const [id] = ids(editor);
+      assert.ok(id && id !== "gone", `${JSON.stringify(gone)} deleted: ${JSON.stringify(next)} gets an id of its own, not ${id}`);
+    } finally {
+      editor.destroy();
+    }
+  }
+});

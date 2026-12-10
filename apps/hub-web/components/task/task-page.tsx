@@ -75,6 +75,7 @@ import { KeptEdits } from "../pages/kept-edits";
 import { taskMenu, taskMenuFor } from "../context-menu/builders";
 import { openContextMenu } from "../context-menu/menu-store";
 import { PageMenuContext, type PageMenuValue } from "../context-menu/page-menu";
+import { DrawButton } from "../editor/page-ink/draw-button";
 
 function useBlockEditor() {
   const [Editor, setEditor] = useState(() => blockEditor);
@@ -415,6 +416,7 @@ export function TaskPage({
       inert={leaving}
       data-page-focus={focusMode.active ? "true" : undefined}
       data-plain-canvas
+      data-ink-area
     >
       {focusMode.active ? <PageFocusBar status={saveText} error={saveState === "error"} onExit={focusMode.exit} /> : null}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[12.5px] text-muted">
@@ -428,6 +430,7 @@ export function TaskPage({
           {canEditProperties && propsState === "saving" ? <span role="status">Saving…</span> : null}
           {variant === "page" ? (
             <>
+              <DrawButton page={{ kind: "task", id: taskId }} editable={canEdit} />
               <PageFocusButton onEnter={focusMode.enter} />
               <TaskExportMenu taskId={taskId} extra={exportBackItems(source, pageNow)} />
               {shared ? null : <ShareButton compact target={{ kind: "task", resourceId: taskId, title: record.title }} />}

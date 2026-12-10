@@ -103,6 +103,7 @@ export {
   glyphMap,
   measurePressure,
   measureSlant,
+  slantOf,
   normaliseGlyph,
   ownGlyph,
   validateStyleProfile,

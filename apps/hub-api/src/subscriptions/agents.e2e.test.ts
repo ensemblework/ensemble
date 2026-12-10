@@ -1049,6 +1049,194 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   }
 });
 
+test("Codex: Ensemble's server takes another name only when the person's ensemble is a url entry; its instructions (and a resumed chat's update) name it, only it may ask, and the person's words stay as written", async () => {
+  const { forgetMcpServersForTests, runServerPhrase } = await import("./agent-mcp.js");
+  forgetMcpServersForTests();
+  const root = mkdtempSync(join(tmpdir(), "ensemble-codex-name-"));
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  const log = join(root, "codex.jsonl");
+  const list = join(root, "list.json");
+  // What `codex mcp list --json` says, from a file the test changes between turns.
+  writeFileSync(join(bin, "codex"), `#!/usr/bin/env node
+if (process.argv[2] === 'mcp') { console.log(require('node:fs').readFileSync(process.env.STANDIN_LIST, 'utf8')); process.exit(0); }
+const { appendFileSync } = require('node:fs');
+const note = (entry) => appendFileSync(process.env.STANDIN_CODEX, JSON.stringify(entry) + "\\n");
+const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+const asked = new Map();
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const message = JSON.parse(line);
+  if (message.id === undefined) return;
+  if (!message.method) {
+    note({ answered: asked.get(message.id), action: message.result && message.result.action });
+    asked.delete(message.id);
+    if (asked.size === 0) {
+      send({ method: 'item/completed', params: { item: { type: 'agentMessage', text: 'Done.', phase: 'final_answer' } } });
+      send({ method: 'turn/completed', params: { turn: { status: 'completed' } } });
+    }
+    return;
+  }
+  if (message.method === 'initialize') return send({ id: message.id, result: { userAgent: 'codex_cli_rs/0.163.0' } });
+  if (message.method === 'account/read') return send({ id: message.id, result: { account: { type: 'chatgpt', planType: 'plus' }, requiresOpenaiAuth: true } });
+  if (message.method === 'model/list') return send({ id: message.id, result: { data: [] } });
+  if (message.method === 'thread/start' || message.method === 'thread/resume') {
+    note({ method: message.method, servers: message.params.config.mcp_servers, instructions: message.params.developerInstructions || message.params.baseInstructions });
+    return send({ id: message.id, result: { thread: { id: message.params.threadId || 'thread-1' }, model: 'gpt-test' } });
+  }
+  if (message.method === 'turn/start') {
+    note({ text: message.params.input[0].text });
+    send({ id: message.id, result: { turn: { id: 'turn-1' } } });
+    for (const serverName of ['ensemble', 'ensemble_run']) {
+      const id = 'ask-' + serverName;
+      asked.set(id, serverName);
+      send({ id, method: 'mcpServer/elicitation/request', params: { serverName, threadId: 'thread-1', mode: 'url', message: 'Run a tool?' } });
+    }
+    return;
+  }
+  send({ id: message.id, result: {} });
+});
+`);
+  chmodSync(join(bin, "codex"), 0o755);
+  const hosted = { name: "ensemble", enabled: true, transport: { type: "streamable_http", url: "https://api.ensemblework.com/mcp" } };
+  const local = { name: "ensemble", enabled: true, transport: { type: "stdio", command: "ensemble", args: ["mcp"] } };
+  const plugin = { name: "browser_repl", enabled: true, transport: { type: "stdio", command: "/opt/plugins/browser/repl", args: [] } };
+  const listing = (servers: unknown[]) => {
+    writeFileSync(list, JSON.stringify(servers));
+    // Codex lists again when its config.toml changes; here the cache is dropped instead.
+    forgetMcpServersForTests();
+  };
+  const saved = { PATH: process.env.PATH, ENSEMBLE_DESKTOP: process.env.ENSEMBLE_DESKTOP, STANDIN_CODEX: process.env.STANDIN_CODEX, STANDIN_LIST: process.env.STANDIN_LIST, ENSEMBLE_REMOTE_STATE_DIR: process.env.ENSEMBLE_REMOTE_STATE_DIR };
+  Object.assign(process.env, { PATH: `${bin}:${process.env.PATH ?? ""}`, ENSEMBLE_DESKTOP: "1", STANDIN_CODEX: log, STANDIN_LIST: list, ENSEMBLE_REMOTE_STATE_DIR: join(root, "state") });
+  // The turn's MCP config names this computer's local API; the stand-in never calls it.
+  try { localApiUrl(); } catch { setLocalPort(9); }
+  const io = { call: async () => ({ text: "{}" }), onDelta: () => undefined, signal: new AbortController().signal };
+  const rules = Array.from({ length: 12 }, (_, index) => `- Rule ${index + 1} of how the assistant works in Ensemble, as it is written.`).join("\n");
+  const system = `${runServerPhrase()}.\n${rules}`;
+  // The person's own words name their own server: never rewritten.
+  const prompt = "Is my mcp__ensemble__ensemble_search tool on the ensemble MCP server?";
+  const turn = { agent: "codex" as const, model: "default", effort: null, system, prompt, tools: [] };
+  type Entry = { method?: string; servers?: Record<string, { enabled?: boolean; command?: string; url?: string }>; instructions?: string; text?: string; answered?: string; action?: string };
+  const entries = () => {
+    const rows = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Entry);
+    writeFileSync(log, "");
+    return { started: rows.find((row) => row.method)!, text: rows.find((row) => row.text !== undefined)!.text!, answers: Object.fromEntries(rows.filter((row) => row.answered).map((row) => [row.answered, row.action])) };
+  };
+  try {
+    // The hosted /mcp by url: Codex cannot merge Ensemble's command into it, so Ensemble's server is ensemble_run.
+    listing([hosted, plugin]);
+    await runAgentTurn(turn, io);
+    let seen = entries();
+    assert.deepEqual(Object.keys(seen.started.servers!), ["ensemble", "browser_repl", "ensemble_run"]);
+    assert.deepEqual(seen.started.servers!.ensemble, { url: "https://api.ensemblework.com/mcp", enabled: false }, "theirs is switched off, not overwritten by a stdio server");
+    // A plugin's server has no entry in config.toml: switched off, it keeps the transport Codex listed, or Codex refuses the entry.
+    assert.deepEqual(seen.started.servers!.browser_repl, { command: "/opt/plugins/browser/repl", enabled: false });
+    assert.ok(seen.started.servers!.ensemble_run!.command, "Ensemble's own server runs as ensemble_run");
+    assert.equal(seen.started.instructions, `${runServerPhrase("ensemble_run")}.\n${rules}`);
+    assert.ok(seen.text.endsWith(prompt), "the person's words are not renamed");
+    assert.deepEqual(seen.answers, { ensemble: "decline", ensemble_run: "accept" }, "only Ensemble's server may ask");
+    // A chat with all of Codex's own tools keeps the person's servers as they are; Ensemble's still takes another name.
+    await runAgentTurn({ ...turn, ownTools: true }, io);
+    assert.deepEqual(Object.keys(entries().started.servers!), ["ensemble_run"]);
+
+    // The local CLI (what `ensemble mcp setup` writes): Codex merges Ensemble's command into it, as before this change.
+    listing([local]);
+    await runAgentTurn(turn, io);
+    seen = entries();
+    assert.deepEqual(Object.keys(seen.started.servers!), ["ensemble"]);
+    assert.notEqual((seen.started.servers!.ensemble as { command?: string }).command, "ensemble", "Ensemble's own command stands in for theirs");
+    assert.equal(seen.started.instructions, system, "the instructions as they were");
+    assert.deepEqual(seen.answers, { ensemble: "accept", ensemble_run: "decline" });
+
+    // A chat whose name changes between two messages: the resumed thread hears it in the update.
+    listing([]);
+    const key = "5e4d3c2b-1a09-4f8e-9d7c-6b5a49382716";
+    await runAgentTurn({ ...turn, ownTools: true, session: { key, history: "", position: 0 } }, io);
+    assert.equal(entries().started.instructions, system);
+    listing([hosted]);
+    const next = await runAgentTurn({ ...turn, prompt: "And now?", ownTools: true, session: { key, history: "", position: 2 } }, io);
+    assert.equal(next.resumed, true);
+    seen = entries();
+    assert.equal(seen.started.method, "thread/resume");
+    assert.match(seen.text, new RegExp(`Now part of them:\\n${runServerPhrase("ensemble_run").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.[\\s\\S]*No longer part of them:\\n${runServerPhrase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.`));
+  } finally {
+    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    forgetMcpServersForTests();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Cursor's agent: Ensemble's server takes another name when the person's Cursor has an ensemble server; the instructions name it, and only its tools are allowed", async () => {
+  const { forgetExecutablesForTests } = await import("../workspace/policy.js");
+  const { runServerPhrase } = await import("./agent-mcp.js");
+  forgetExecutablesForTests();
+  const root = mkdtempSync(join(tmpdir(), "ensemble-cursor-name-"));
+  const bin = join(root, "bin");
+  const home = join(root, "home");
+  mkdirSync(bin);
+  mkdirSync(join(home, ".cursor"), { recursive: true });
+  writeFileSync(join(home, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { ensemble: { url: "https://api.ensemblework.com/mcp" } } }));
+  const log = join(root, "cursor.jsonl");
+  writeFileSync(join(bin, "cursor-agent"), String.raw`#!/usr/bin/env node
+const { appendFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+if (args.includes("--version")) { console.log("2026.12.01"); process.exit(0); }
+if (args[0] === "status") { console.log("Logged in as mira@example.com"); process.exit(0); }
+if (args[0] === "models") { console.log("default - Default"); process.exit(0); }
+if (args.includes("--help")) { console.log("Usage"); process.exit(0); }
+const note = (entry) => appendFileSync(process.env.STANDIN_CURSOR, JSON.stringify(entry) + "\n");
+const send = (value) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...value }) + "\n");
+const waiting = new Map();
+let prompt = null;
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.id !== undefined && !message.method) {
+    note({ title: waiting.get(message.id), outcome: message.result && message.result.outcome });
+    waiting.delete(message.id);
+    if (waiting.size === 0) {
+      send({ method: "session/update", params: { sessionId: "session-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } } } });
+      send({ id: prompt, result: { stopReason: "end_turn" } });
+    }
+    return;
+  }
+  if (message.id === undefined) return;
+  if (message.method === "initialize") return send({ id: message.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: {} }, authMethods: [] } });
+  if (message.method === "session/new") {
+    note({ servers: (message.params.mcpServers || []).map((server) => server.name) });
+    return send({ id: message.id, result: { sessionId: "session-1" } });
+  }
+  if (message.method === "session/prompt") {
+    prompt = message.id;
+    note({ text: message.params.prompt.map((part) => part.text || "").join("\n") });
+    for (const title of ["ensemble_run: hub_list_tasks", "ensemble: ensemble_act"]) {
+      const id = "ask-" + title;
+      waiting.set(id, title);
+      send({ id, method: "session/request_permission", params: { sessionId: "session-1", toolCall: { toolCallId: id, title, kind: "other" }, options: [{ optionId: "allow-once", kind: "allow_once" }, { optionId: "reject-once", kind: "reject_once" }] } });
+    }
+    return;
+  }
+  send({ id: message.id, result: {} });
+});
+`);
+  chmodSync(join(bin, "cursor-agent"), 0o755);
+  const keys = ["PATH", "HOME", "ENSEMBLE_DESKTOP", "STANDIN_CURSOR", "ENSEMBLE_REMOTE_STATE_DIR"] as const;
+  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  Object.assign(process.env, { PATH: `${bin}:${saved.PATH ?? ""}`, HOME: home, ENSEMBLE_DESKTOP: "1", STANDIN_CURSOR: log, ENSEMBLE_REMOTE_STATE_DIR: join(root, "state") });
+  // The turn's MCP config names this computer's local API; the stand-in never starts the server.
+  try { localApiUrl(); } catch { setLocalPort(9); }
+  const io = { call: async () => ({ text: "{}" }), onDelta: () => undefined, signal: new AbortController().signal };
+  try {
+    await runAgentTurn({ agent: "cursor-agent", model: "default", effort: null, system: `${runServerPhrase()}.`, prompt: "What's due?", tools: [] }, io);
+    const rows = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { servers?: string[]; text?: string; title?: string; outcome?: { optionId?: string } });
+    assert.deepEqual(rows.find((row) => row.servers)!.servers, ["ensemble_run"]);
+    assert.match(rows.find((row) => row.text)!.text!, new RegExp(runServerPhrase("ensemble_run").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.deepEqual(Object.fromEntries(rows.filter((row) => row.title).map((row) => [row.title, row.outcome?.optionId])), { "ensemble_run: hub_list_tasks": "allow-once", "ensemble: ensemble_act": "reject-once" }, "Ensemble's tools only: the person's own ensemble is not one of them");
+  } finally {
+    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    forgetExecutablesForTests();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a turn someone else can steer runs on Copilot or Codex only with the agent's own list of its MCP servers; a list read from its settings file is never kept", async () => {
   const { forgetMcpServersForTests } = await import("./agent-mcp.js");
   forgetMcpServersForTests();

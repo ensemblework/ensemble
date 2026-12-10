@@ -6,7 +6,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { ArrowLeft, Columns3, FileText, FolderGit2, LineChart, BookOpen, CalendarCheck, Briefcase, Workflow, CheckSquare, ShieldOff, X } from "lucide-react";
 import { ApiError, HUB_API, SHARE_GONE_EVENT, api, setOpenLink, setOpenShare, withLink, withShare, type OpenedShare, type ShareKind, type TaskRecord, type TaskStatus } from "@/lib/api";
-import { LIVE_OPENED_EVENT, LIVE_REOPENED_EVENT, PAGE_STEPS_EVENT, eventSourceInit, eventsStreamUrl } from "@/lib/events";
+import { DRAWING_CHANGED_EVENT, LIVE_OPENED_EVENT, LIVE_REOPENED_EVENT, PAGE_STEPS_EVENT, eventSourceInit, eventsStreamUrl } from "@/lib/events";
 import { invalidateSoon } from "@/lib/invalidate";
 import { presenceStore, usePresenceSession } from "@/lib/presence";
 import { STATUS } from "@/lib/format";
@@ -16,7 +16,9 @@ import { Tag } from "@/components/ui";
 import { useToast } from "@/components/toast";
 import { MarkdownText } from "@/components/markdown-text";
 import { skillPreview } from "@/lib/skill-preview";
-import { markdownParagraphsText } from "@ensemble/shared-types";
+import { markdownParagraphsText, type PageDocument } from "@ensemble/shared-types";
+import { PageErrorBoundary } from "@/components/page-error";
+import { ItemModules } from "@/lib/module-flag";
 
 const NotePage = dynamic(() => import("@/components/pages/note-page").then((mod) => mod.NotePage), { ssr: false });
 const TaskPage = dynamic(() => import("@/components/task/task-page").then((mod) => mod.TaskPage), { ssr: false });
@@ -64,6 +66,8 @@ function useShareLive(shareId: string, link: boolean, active: boolean) {
         relay("page", "ensemble:page");
         relay("page.steps", PAGE_STEPS_EVENT);
         relay("diagram", "ensemble:diagram");
+        // Ink written by others on this item (lib/draw reads the rows it names).
+        relay("drawing.changed", DRAWING_CHANGED_EVENT);
         source.addEventListener("page", () => invalidateSoon(client, ["page"]));
         source.addEventListener("task", () => {
           invalidateSoon(client, ["task"]);
@@ -251,13 +255,16 @@ function SharedMeeting({ id }: { id: string }) {
     queryFn: async () => {
       try {
         const { session } = await api.meetingSession(id);
-        // Notes saved as Markdown in plain paragraphs read as the Markdown they hold.
-        const notes = markdownParagraphsText(session.content) ?? session.notes;
-        return { title: session.title, when: session.startedAt, body: [session.recap, notes].filter(Boolean).join("\n\n"), decisions: [] as string[], actions: [] as string[] };
+        // Notes saved as Markdown in plain paragraphs read as the Markdown they hold; other notes show as the
+        // page they are, read only, with their ink.
+        const markdown = markdownParagraphsText(session.content);
+        const page = !markdown && session.content?.content?.length ? session.content : null;
+        const notes = page ? null : markdown ?? session.notes;
+        return { title: session.title, when: session.startedAt, body: [session.recap, notes].filter(Boolean).join("\n\n"), page, decisions: [] as string[], actions: [] as string[] };
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 404) throw error;
         const { note } = await api.importedMeetingNote(id);
-        return { title: note.title, when: note.occurredAt, body: note.summary, decisions: note.decisions, actions: note.actionItems.map((item) => item.text) };
+        return { title: note.title, when: note.occurredAt, body: note.summary, page: null, decisions: note.decisions, actions: note.actionItems.map((item) => item.text) };
       }
     },
   });
@@ -267,7 +274,9 @@ function SharedMeeting({ id }: { id: string }) {
     <div className="mx-auto w-full max-w-[820px] px-6 py-8">
       <h1 className="text-[28px] font-semibold tracking-tight">{data.title || "Meeting"}</h1>
       <p className="mt-1 text-[13px] text-muted">{new Date(data.when).toLocaleString()}</p>
-      {data.body ? <MarkdownText text={data.body} className="mt-6 space-y-3 text-[14.5px] leading-6" /> : <p className="mt-6 text-muted">No notes were written.</p>}
+      {data.body ? <MarkdownText text={data.body} className="mt-6 space-y-3 text-[14.5px] leading-6" /> : null}
+      {data.page ? <SharedNotes id={id} content={data.page} /> : null}
+      {!data.body && !data.page ? <p className="mt-6 text-muted">No notes were written.</p> : null}
       {data.decisions.length ? (
         <section className="mt-8">
           <h2 className="text-[13px] font-semibold uppercase tracking-wide text-faint">Decisions</h2>
@@ -280,6 +289,25 @@ function SharedMeeting({ id }: { id: string }) {
           <ul className="mt-2 list-disc space-y-1 pl-5 text-[14px]">{data.actions.map((line) => <li key={line}>{line}</li>)}</ul>
         </section>
       ) : null}
+    </div>
+  );
+}
+
+const NO_ENTITIES = () => [];
+
+/** The page editor, in its own chunk, for meeting notes on a link or a share. */
+const NotesEditor = dynamic(() => import("@/components/editor/block-editor").then((mod) => mod.BlockEditor), {
+  ssr: false,
+  loading: () => <div className="mt-6 h-40 w-full animate-pulse rounded-md bg-panel" aria-hidden />,
+});
+
+/** Meeting notes, read only: the page editor shows them with their ink (`components/editor/page-ink`). */
+function SharedNotes({ id, content }: { id: string; content: PageDocument }) {
+  return (
+    <div className="mt-6" data-ink-area="">
+      <PageErrorBoundary title="These notes could not be shown">
+        <NotesEditor initial={content} entities={NO_ENTITIES} onChange={() => undefined} editable={false} page={{ kind: "meeting", id }} comments={false} />
+      </PageErrorBoundary>
     </div>
   );
 }
@@ -408,7 +436,9 @@ function Opened({ share, gone }: { share: OpenedShare; gone: boolean }) {
       {gone ? <GoneBanner>{share.owner.name} stopped sharing this with you. It stays on screen until you leave, and nothing you change here is saved.</GoneBanner> : null}
       <main className="min-h-0 flex-1 overflow-y-auto">
         <PresenceInHeader.Provider value>
-          <Body share={share} gone={gone} />
+          <ItemModules.Provider value={{ drawings: share.drawings === true }}>
+            <Body share={share} gone={gone} />
+          </ItemModules.Provider>
         </PresenceInHeader.Provider>
       </main>
       <FollowBanner />
@@ -529,7 +559,9 @@ function PublicOpened({ token, link, gone }: { token: string; link: NonNullable<
       {gone ? <GoneBanner>The owner turned this link off. What's here stays on screen until you leave, and nothing you change here is saved.</GoneBanner> : null}
       <main className="min-h-0 flex-1 overflow-y-auto">
         <PresenceInHeader.Provider value>
-          <Body share={link} link gone={gone} />
+          <ItemModules.Provider value={{ drawings: link.drawings === true }}>
+            <Body share={link} link gone={gone} />
+          </ItemModules.Provider>
         </PresenceInHeader.Provider>
       </main>
       <FollowBanner />

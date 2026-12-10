@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FastifyRequest } from "fastify";
-import { MemoryRateLimiter, classifyRateLimit, consumeRateLimit, rateLimitConfig, rateLimitKey } from "./rate-limit.js";
+import { MemoryRateLimiter, classifyRateLimit, consumeRateLimit, linkRateLimit, rateLimitConfig, rateLimitKey } from "./rate-limit.js";
 
 function request(partial: { method?: string; ip?: string; userId?: string; tokenId?: string; forwarded?: string }): FastifyRequest {
   return {
@@ -48,6 +48,8 @@ test("login, signup, model, token, CLI and MCP routes are classified", () => {
   assert.equal(classifyRateLimit("PUT", "/api/drawings/style"), "drawingStyle");
   assert.equal(classifyRateLimit("DELETE", "/api/drawings/style"), "drawingStyle");
   assert.equal(classifyRateLimit("GET", "/api/drawings/style"), null);
+  // Learn now sends pictures of handwriting to a model: its own low limit, not the saves' one.
+  assert.equal(classifyRateLimit("POST", "/api/drawings/style/learn"), "styleLearn");
   assert.equal(classifyRateLimit("POST", "/api/skills/library"), "skills");
   assert.equal(classifyRateLimit("POST", "/api/skills/abc/update"), "skills");
   assert.equal(classifyRateLimit("POST", "/api/skills/abc/replace"), "skills");
@@ -72,9 +74,17 @@ test("model and token limits follow the user and auth limits follow the address"
   assert.equal(rateLimitKey("device", request({ userId: "user-1" })), "device:user:user-1");
   assert.equal(rateLimitKey("mcp", request({ userId: "user-1" })), "mcp:user:user-1");
   assert.equal(rateLimitKey("skills", request({ userId: "user-1" })), "skills:user:user-1");
+  assert.equal(rateLimitKey("styleLearn", request({ userId: "user-1" })), "styleLearn:account:user-1");
   assert.equal(rateLimitKey("cliStart", request({})), "cliStart:ip:203.0.113.4");
   assert.equal(rateLimitKey("cliToken", request({})), "cliToken:ip:203.0.113.4");
   assert.equal(rateLimitKey("login", request({ forwarded: "198.51.100.8, 127.0.0.1" })), "login:ip:198.51.100.8");
+});
+
+test("Learn now is limited to a few passes an hour per account", () => {
+  const config = rateLimitConfig({});
+  assert.equal(config.styleLearn.limit, 6);
+  assert.equal(config.styleLearn.windowMs, 3_600_000);
+  assert.equal(rateLimitConfig({ ENSEMBLE_RATE_STYLE_LEARN_LIMIT: "2" }).styleLearn.limit, 2);
 });
 
 test("env overrides the default windows", () => {
@@ -120,4 +130,13 @@ test("consumeRateLimit returns 429 details and names the wait", () => {
   assert.match(hit.error, /sign-in/i);
   assert.equal(hit.retryAfterSeconds >= 1, true);
   assert.equal(consumeRateLimit(limiter, req, "/api/tasks", config), null);
+});
+
+test("ink reads on a public link have a bucket of their own, smaller than the link's other reads", () => {
+  const limiter = new MemoryRateLimiter(() => 0);
+  const env = { ENSEMBLE_RATE_LINK_DRAWING_READ_LIMIT: "3", ENSEMBLE_RATE_LINK_READ_LIMIT: "100" } as NodeJS.ProcessEnv;
+  const read = (url: string) => linkRateLimit(limiter, { ...request({ method: "GET" }), url } as FastifyRequest, env);
+  for (let n = 0; n < 3; n += 1) assert.equal(read("/api/drawings/page/p1/pages/d1"), null);
+  assert.ok(read("/api/drawings/page/p1/pages/d1/elements?since=4"), "the fourth ink read in a minute waits");
+  assert.equal(read("/api/pages/p1"), null, "the page itself still reads");
 });

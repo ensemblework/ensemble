@@ -28,6 +28,7 @@ import { PageLink, Underline, NotionColor } from "./imported-blocks";
 import { TrailingBlock } from "./trailing-block";
 import { BlockIds } from "./block-ids";
 import { SoftHistory, SoftHistoryInput } from "./soft-history";
+import { InkUndo } from "./page-ink/ink-undo";
 import { WritingSpace, spacesAllowed, type WritingSpaceOptions } from "./writing-space";
 import { BlockEscape, BlockSelectionExtension } from "./block-selection";
 import { canNestPages, livePageLink, NestedPage, type NestedPageOptions } from "./nested-page";
@@ -274,6 +275,7 @@ export function editorExtensions(
     TrailingBlock,
     BlockIds,
     SoftHistory,
+    InkUndo,
     SoftHistoryInput,
     WritingSpace.configure({ allowed: spaces.allowed ?? (() => false) }),
     BlockSelectionExtension,

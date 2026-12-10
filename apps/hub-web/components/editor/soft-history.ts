@@ -15,9 +15,7 @@ type HistoryStateClass = new (done: Branch, undone: Branch, prevRanges: null, pr
 const HISTORY = "history$";
 
 /**
- * Undo's (or Redo's) latest event taken off its branch without applying it. Its steps stay as maps only, as a
- * collaborator's change does: the change stays in the document, so the events before it are mapped through it.
- * Null when there is none.
+ * Undo's (or Redo's) latest event taken off its branch without applying it. Null when there is none.
  */
 export function dropEvent(state: EditorState, redoing: boolean): Transaction | null {
   const history = (state as unknown as Record<string, HistoryState | undefined>)[HISTORY];
@@ -29,7 +27,14 @@ export function dropEvent(state: EditorState, redoing: boolean): Transaction | n
   if (start < 0) return null;
   const Item = items.get(start).constructor as ItemClass;
   const kept: Item[] = [];
-  items.forEach((item) => kept.push(item.step ? new Item(item.map) : item), start, items.length);
+  // With collaboration (historyPreserveItems, always on a page) the event's steps stay as maps, as a collaborator's
+  // change does: the change is in the document and the events before it map through it. Without it a stale
+  // event's change is not there as recorded, so its steps go with their maps.
+  const preserve = state.plugins.some((plugin) => Boolean((plugin.spec as { historyPreserveItems?: boolean }).historyPreserveItems));
+  items.forEach((item) => {
+    if (!item.step) kept.push(item);
+    else if (preserve) kept.push(new Item(item.map));
+  }, start, items.length);
   const remaining = new (branch.constructor as BranchClass)(items.slice(0, start).append(kept), branch.eventCount - 1);
   const State = history.constructor as HistoryStateClass;
   const next = new State(redoing ? history.done : remaining, redoing ? remaining : history.undone, null, 0, -1);
