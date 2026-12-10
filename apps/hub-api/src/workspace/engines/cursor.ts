@@ -17,6 +17,7 @@ import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:chil
 import { createInterface } from "node:readline";
 import { cursorAgentProgram } from "../../subscriptions/agent-apps.js";
 import { withoutHostSession } from "../../subscriptions/host-session.js";
+import { cursorMcpServerNames, RUN_SERVER, runServerName, withRunServerName } from "../../subscriptions/agent-mcp.js";
 import { acpPrompts, acpTurns, MAX_REPLAYED, type OutsideTurn } from "../../subscriptions/outside.js";
 import { appendLive, touchLive } from "../live-log.js";
 import { withPrompts, type ReplayHook } from "../outside-runs.js";
@@ -65,6 +66,19 @@ export function cursorCall(toolCall: ToolCall): { tool: string; input: Record<st
   return { tool: title || "tool", input: {} };
 }
 
+/**
+ * A call as the run's judge knows it when Ensemble's server is called `server` in the run (runServerName): its tools by
+ * their usual `mcp__ensemble__` names, and a server of the person's own called `ensemble` apart from them, so its tools
+ * are judged like any other server's and not passed as Ensemble's.
+ */
+export function judgedCall(call: { tool: string; input: Record<string, unknown> }, server: string): { tool: string; input: Record<string, unknown> } {
+  if (server === RUN_SERVER) return call;
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(call.tool);
+  if (mcp?.[1] === server) return { ...call, tool: `mcp__${RUN_SERVER}__${mcp[2]}` };
+  if (mcp?.[1] === RUN_SERVER) return { ...call, tool: `mcp__${RUN_SERVER} (your own)__${mcp[2]}` };
+  return call;
+}
+
 /** The option Cursor offered for once: allow-once on yes, reject-once on no. */
 function pick(options: Option[], allow: boolean): string | null {
   const wanted = allow ? "allow_once" : "reject_once";
@@ -78,10 +92,11 @@ export async function answerCursor(
   params: Record<string, unknown>,
   judge: typeof judgeEngineCall = judgeEngineCall,
   ask: typeof askPerson = askPerson,
+  server: string = RUN_SERVER,
 ): Promise<unknown> {
   if (method === "session/request_permission") {
     const options = (Array.isArray(params.options) ? params.options : []) as Option[];
-    const call = cursorCall((params.toolCall ?? {}) as ToolCall);
+    const call = judgedCall(cursorCall((params.toolCall ?? {}) as ToolCall), server);
     let verdict: EngineAnswer;
     // A single-choice question Cursor asks as a permission (when ask_question is not supported): the person picks.
     const question = options.some((option) => option.optionId === "__ask_question_skip__");
@@ -142,6 +157,9 @@ export async function runCursor(
   for (const key of KEY_VARIABLES) delete env[key];
   delete env.ENSEMBLE_DESKTOP_TOKEN;
   delete env.ENSEMBLE_INTERNAL_TOKEN;
+  // Ensemble's server keeps its name unless one of the person's Cursor servers has it: Cursor would load both under one
+  // name (subscriptions/agent-mcp.ts runServerName).
+  const server = runServerName(await cursorMcpServerNames(ctx.root, env));
   const args = ["--sandbox", ctx.sandboxed ? "enabled" : "disabled", "--workspace", ctx.root, ...(options.model && options.model !== "default" ? ["--model", options.model] : []), "acp"];
   const child: ChildProcessWithoutNullStreams = spawn(agent, args, { cwd: ctx.root, env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
   engineStarted(ctx, child);
@@ -186,7 +204,7 @@ export async function runCursor(
   };
   rpc.onRequest = (method, params) => {
     if (method === "cursor/task") cursorTask(params);
-    return answerCursor(ctx, method, params);
+    return answerCursor(ctx, method, params, judgeEngineCall, askPerson, server);
   };
   rpc.onNotification = (method, params) => {
     if (method === "cursor/task") return cursorTask(params);
@@ -267,7 +285,7 @@ export async function runCursor(
     await rpc.request("authenticate", { methodId: "cursor_login" }).catch(() => undefined);
     const mcpServers = [
       {
-        name: "ensemble",
+        name: server,
         command: process.execPath,
         args: [hookScriptPath("ensemble-ask-mcp.mjs")],
         env: Object.entries(ensembleMcp).map(([name, value]) => ({ name, value })),
@@ -304,7 +322,7 @@ export async function runCursor(
     // app since its last run there, and its note leads the prompt.
     history = options.resume && !overflow ? acpTurns(replayed) : null;
     const note = history && options.onReplay ? await options.onReplay(sessionId, history).catch(() => null) : null;
-    const brief = options.resume || options.chat ? options.prompt : titledPrompt(ctx.taskTitle, options.prompt);
+    const brief = withRunServerName(options.resume || options.chat ? options.prompt : titledPrompt(ctx.taskTitle, options.prompt), server);
     const text = note ? `${note}\n\n${brief}` : brief;
     sent += 1;
     const done = (await rpc.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] })) as { stopReason?: string; usage?: { inputTokens?: number; outputTokens?: number } };

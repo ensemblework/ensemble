@@ -25,8 +25,35 @@ import { stateDir } from "../remote/store.js";
 
 /** `readOnly`: the server says it only reads (GitHub's built-in server at its read-only address). */
 export type AgentMcpServer = { name: string; source: string; readOnly: boolean };
-/** The servers, and whether the agent listed them itself (`mcp list --json`), else they were read from its settings file. */
-export type AgentMcpListing = { servers: AgentMcpServer[]; listed: boolean };
+/**
+ * The servers, and whether the agent listed them itself (`mcp list --json`), else they were read from its settings file.
+ * `names`: every server's name, those switched off too (Codex), which Ensemble's own server must not take.
+ */
+export type AgentMcpListing = { servers: AgentMcpServer[]; listed: boolean; names?: string[] };
+
+/**
+ * What Ensemble's server is called in a turn or a run: `ensemble`, unless a server of the person's own for that agent
+ * already is (`ensemble mcp setup` names theirs so). Codex then merges the two into one entry it refuses ("url is not
+ * supported for stdio"), and Cursor's agent loads both under one name; Ensemble's takes `ensemble_run` instead.
+ */
+export const RUN_SERVER = "ensemble";
+export function runServerName(taken: Iterable<string>): string {
+  const names = new Set(taken);
+  if (!names.has(RUN_SERVER)) return RUN_SERVER;
+  for (let count = 1; ; count += 1) {
+    const name = count === 1 ? "ensemble_run" : `ensemble_run_${count}`;
+    if (!names.has(name)) return name;
+  }
+}
+
+/** Text an agent is given, for a turn or run whose Ensemble server is called `name`: where it names `ensemble` as that server, `name`. The same text when it is `ensemble`. */
+export function withRunServerName(text: string, name: string): string {
+  if (name === RUN_SERVER) return text;
+  return text
+    .replace(/"ensemble" MCP server/g, `"${name}" MCP server`)
+    .replace(/\bensemble MCP server\b/g, `${name} MCP server`)
+    .replace(/\bmcp__ensemble__/g, `mcp__${name}__`);
+}
 
 const CACHE_MS = 10 * 60_000;
 const cache = new Map<string, { at: number; listing: Promise<AgentMcpListing> }>();
@@ -107,16 +134,30 @@ export async function codexMcpServers(bin: string, folder: string, env: NodeJS.P
   return remembered(await keyOf("codex", bin, folder, [join(home, "config.toml")]), async () => {
     const found = listed(await printed(bin, ["mcp", "list", "--json"], folder, env));
     if (Array.isArray(found)) {
-      const servers = found
-        .filter((server): server is { name: string; enabled?: unknown } => typeof (server as { name?: unknown })?.name === "string")
-        .filter((server) => server.enabled !== false)
-        .map((server) => ({ name: server.name, source: "user", readOnly: false }));
-      return { servers, listed: true };
+      const named = found.filter((server): server is { name: string; enabled?: unknown } => typeof (server as { name?: unknown })?.name === "string");
+      const servers = named.filter((server) => server.enabled !== false).map((server) => ({ name: server.name, source: "user", readOnly: false }));
+      return { servers, listed: true, names: named.map((server) => server.name) };
     }
     const text = await readFile(join(home, "config.toml"), "utf8").catch(() => "");
-    const names = [...text.matchAll(/^\s*\[mcp_servers\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\]\s*$/gm)].map((match) => match[1] ?? match[2]!);
-    return { servers: [...new Set(names)].map((name) => ({ name, source: "user", readOnly: false })), listed: false };
+    const names = [...new Set([...text.matchAll(/^\s*\[mcp_servers\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\]\s*$/gm)].map((match) => match[1] ?? match[2]!))];
+    return { servers: names.map((name) => ({ name, source: "user", readOnly: false })), listed: false, names };
   });
+}
+
+/** The MCP servers Cursor's agent loads by itself for `folder`, by name: the person's `~/.cursor/mcp.json` and the folder's `.cursor/mcp.json`. */
+export async function cursorMcpServerNames(folder: string, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
+  const files = [join(env.HOME || homedir(), ".cursor", "mcp.json"), join(folder, ".cursor", "mcp.json")];
+  const names = await Promise.all(
+    files.map(async (file) => {
+      try {
+        const servers = (JSON.parse(await readFile(file, "utf8")) as { mcpServers?: unknown }).mcpServers;
+        return servers && typeof servers === "object" && !Array.isArray(servers) ? Object.keys(servers) : [];
+      } catch {
+        return [];
+      }
+    }),
+  );
+  return [...new Set(names.flat())];
 }
 
 /** Tests: list again. */

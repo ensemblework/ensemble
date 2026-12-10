@@ -36,6 +36,7 @@ import { codexProject, codexProjectThreads, fileCodexAppProject, nameCodexThread
 import { agentProjectOf } from "../agent-projects.js";
 import { codexProviderKey, codexProviderKeyEnv } from "../../subscriptions/detect.js";
 import { withoutHostSession } from "../../subscriptions/host-session.js";
+import { codexMcpServers, runServerName, withRunServerName } from "../../subscriptions/agent-mcp.js";
 
 /** Keys in Ensemble's own environment that must not stand in for the person's Codex sign-in. */
 const KEY_VARIABLES = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"];
@@ -63,6 +64,7 @@ export async function answerCodex(
   files: Map<string, string[]>,
   judge: typeof judgeEngineCall = judgeEngineCall,
   ask: typeof askPerson = askPerson,
+  server = "ensemble",
 ): Promise<unknown> {
   const verdictFor = async (calls: Array<{ tool: string; input: Record<string, unknown> }>): Promise<EngineAnswer> => {
     for (const call of calls) {
@@ -128,9 +130,9 @@ export async function answerCodex(
       return { answers };
     }
     case "mcpServer/elicitation/request": {
-      // Ensemble's own ask_person server never elicits. A form with fields is a question from that server, asked
-      // like any other; one without fields (Codex's approval to run an MCP tool) needs the person like a command.
-      if (params.serverName === "ensemble") return { action: "accept", content: null, _meta: null };
+      // Ensemble's own ask_person server (`server`, its name in the run) never elicits. A form with fields is a question from
+      // another server, asked like any other; one without fields (Codex's approval to run an MCP tool) needs the person like a command.
+      if (params.serverName === server) return { action: "accept", content: null, _meta: null };
       const schema = (params.requestedSchema ?? {}) as { properties?: Record<string, unknown> };
       if (typeof params.mode === "string" && /form/i.test(params.mode) && Object.keys(schema.properties ?? {}).length) {
         const form = await answerForm(ctx, { message: typeof params.message === "string" ? params.message : "", requestedSchema: schema }, ask);
@@ -197,6 +199,9 @@ export async function runCodex(
   for (const key of KEY_VARIABLES) if (key !== codexProviderKey()) delete env[key];
   delete env.ENSEMBLE_DESKTOP_TOKEN;
   delete env.ENSEMBLE_INTERNAL_TOKEN;
+  // Ensemble's server keeps its name unless one of the person's Codex servers has it (`ensemble mcp setup` names theirs
+  // so): Codex would merge the two into one entry it refuses (subscriptions/agent-mcp.ts runServerName).
+  const ours = runServerName((await codexMcpServers(codex, ctx.root, env)).names ?? []);
   const child: ChildProcessWithoutNullStreams = spawn(codex, ["app-server"], { cwd: ctx.root, env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
   engineStarted(ctx, child);
   // Codex may exit first; a late write is dropped, never thrown.
@@ -217,7 +222,7 @@ export async function runCodex(
   let finished: (status: { status: string; error?: string }) => void = () => {};
   const turnDone = new Promise<{ status: string; error?: string }>((resolve) => (finished = resolve));
 
-  server.onRequest = (method, params) => answerCodex(ctx, method, params, files);
+  server.onRequest = (method, params) => answerCodex(ctx, method, params, files, judgeEngineCall, askPerson, ours);
   // Notifications are handled concurrently; the turn ends only after every earlier one is done, so
   // the reply and the last tool calls are in before the result is read.
   const handling = new Set<Promise<void>>();
@@ -370,7 +375,7 @@ export async function runCodex(
         // Codex leaves *KEY*, *SECRET* and *TOKEN* variables out of commands unless set here; this goes over its stdin.
         ...(Object.keys(ctx.secretEnv ?? {}).length ? { shell_environment_policy: { set: ctx.secretEnv } } : {}),
         mcp_servers: {
-          ensemble: {
+          [ours]: {
             command: process.execPath,
             args: [hookScriptPath("ensemble-ask-mcp.mjs")],
             env: ensembleMcp,
@@ -428,7 +433,7 @@ export async function runCodex(
     await ctx.progress(`Codex started${result.model ? ` (${result.model})` : ""}`);
     const turn = (await server.request("turn/start", {
       threadId,
-      input: [{ type: "text", text: options.prompt, text_elements: [] }],
+      input: [{ type: "text", text: withRunServerName(options.prompt, ours), text_elements: [] }],
       sandboxPolicy: ctx.sandboxed
         ? { type: "workspaceWrite", writableRoots: writable, networkAccess: ctx.network, excludeTmpdirEnvVar: false, excludeSlashTmp: false }
         : { type: "dangerFullAccess" },

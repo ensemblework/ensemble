@@ -18,6 +18,8 @@ const { join } = require("node:path");
 const { homedir } = require("node:os");
 const args = process.argv.slice(2);
 if (args[0] === "--version") { console.log("codex-cli 0.162.0"); process.exit(0); }
+// The person's own Codex has a server called ensemble (\`ensemble mcp setup\` names theirs so).
+if (args[0] === "mcp") { console.log(JSON.stringify([{ name: "ensemble", enabled: true }])); process.exit(0); }
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
 const waiting = new Map();
 let next = 100;
@@ -35,7 +37,10 @@ async function work(cwd) {
   seen.push("write:" + write);
   const user = await ask("item/tool/requestUserInput", { threadId: "t1", turnId: "u1", itemId: "q", isBlocking: true, autoResolutionMs: null, questions: [{ id: "q1", header: "Colour", question: "Which colour?", isOther: true, isSecret: false, options: [{ label: "Red", description: "" }, { label: "Blue (Recommended)", description: "" }] }] });
   seen.push("question:" + user.answers.q1.answers[0]);
-  const mcp = thread.config.mcp_servers.ensemble;
+  const ours = Object.keys(thread.config.mcp_servers).find((name) => thread.config.mcp_servers[name].command);
+  seen.push("server:" + ours, "theirs:" + (thread.config.mcp_servers.ensemble ? "overwritten" : "kept"));
+  seen.push("elicit:" + (await ask("mcpServer/elicitation/request", { serverName: ours, threadId: "t1", turnId: "u1", mode: "url", message: "Run it?" })).action);
+  const mcp = thread.config.mcp_servers[ours];
   const reply = execFileSync(mcp.command, mcp.args, {
     input: [
       { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake", version: "1" } } },
@@ -103,6 +108,8 @@ test("Codex as the engine: approvals and questions are answered by the run's rul
     assert.match(summary, /write:accept/);
     assert.match(summary, /question:Blue \(Recommended\)/, "unattended: Codex's recommended option");
     assert.match(summary, /mcp:The person answered: Large/, "ask_person through the thread's MCP config");
+    assert.match(summary, /server:ensemble_run theirs:kept/, "the person's own ensemble server keeps its name; Ensemble's takes another");
+    assert.match(summary, /elicit:accept/, "Ensemble's server, by its name in the run, is accepted");
     assert.match(summary, /policy:untrusted/, "without its sandbox, Codex asks and the run's rules answer");
     assert.match(summary, /sandbox:danger-full-access/, "the sandbox was off for this run");
     assert.match(summary, /trust:untrusted/, "the folder's own .codex/ does not run");

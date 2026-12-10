@@ -72,7 +72,7 @@ export async function writeCopilotFloorPlugin(dir: string, hookCommand: string):
 }
 
 /** Codex's own requests in such a turn, answered by the turn's judge. `files`: the paths each file change touches (from its `item/started`). */
-export async function answerCodexOwnTools(judge: OwnJudge, method: string, params: Record<string, unknown>, files: Map<string, string[]>): Promise<unknown> {
+export async function answerCodexOwnTools(judge: OwnJudge, method: string, params: Record<string, unknown>, files: Map<string, string[]>, server = "ensemble"): Promise<unknown> {
   const cwd = typeof params.cwd === "string" && params.cwd ? { cwd: params.cwd } : {};
   switch (method) {
     case "item/commandExecution/requestApproval": {
@@ -110,7 +110,8 @@ export async function answerCodexOwnTools(judge: OwnJudge, method: string, param
     case "item/tool/requestUserInput":
       return { answers: {} };
     case "mcpServer/elicitation/request":
-      return { action: params.serverName === "ensemble" ? "accept" : "decline", content: null, _meta: null };
+      // Only Ensemble's server, by its name in the turn (agent-mcp.ts runServerName).
+      return { action: params.serverName === server ? "accept" : "decline", content: null, _meta: null };
     default:
       throw new Error(`${method} is not handled by Ensemble.`);
   }

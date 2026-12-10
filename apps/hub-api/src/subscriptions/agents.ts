@@ -45,7 +45,7 @@ import { announce, answerOwnWeb, type Announced } from "./own-web.js";
 import { RpcConnection } from "../workspace/engines/rpc.js";
 import { hookScriptPath, localApiUrl } from "../workspace/engines/registry.js";
 import { openBridge, type OwnAnswer, type OwnAsk, type OwnJudge, type OwnToolEvent, type ToolAnswer, type ToolSpec } from "./bridge.js";
-import { codexMcpServers, copilotMcpServers, cursorWithoutOwnMcp, othersHome, type AgentMcpServer } from "./agent-mcp.js";
+import { codexMcpServers, copilotMcpServers, cursorMcpServerNames, cursorWithoutOwnMcp, othersHome, runServerName, withRunServerName, type AgentMcpServer } from "./agent-mcp.js";
 import { agentBinary, agentEnv, codexEnv, refreshAgent } from "./detect.js";
 import { copilotEnv, copilotHasSession } from "./copilot.js";
 import { acpReply } from "./acp-output.js";
@@ -184,7 +184,7 @@ type DriverResult = AgentTurnResult & { session?: string | null; oneOff?: string
  * `took`: a new session's id, as soon as an agent that names its own sessions says it, before it has the message
  * (`takeSession`).
  */
-type Driver = (input: { spec: AgentTurnSpec; io: AgentTurnIO; bin: string; folder: string; own?: string; mcp: McpServer; files: SavedTurnFile[]; session: TurnSession; judge?: OwnJudge; servers?: AgentMcpServer[]; verdicts?: OwnVerdicts; listed?: () => boolean; took?: (id: string) => Promise<void> }) => Promise<DriverResult>;
+type Driver = (input: { spec: AgentTurnSpec; io: AgentTurnIO; bin: string; folder: string; own?: string; mcp: McpServer; files: SavedTurnFile[]; session: TurnSession; judge?: OwnJudge; servers?: AgentMcpServer[]; taken?: readonly string[]; verdicts?: OwnVerdicts; listed?: () => boolean; took?: (id: string) => Promise<void> }) => Promise<DriverResult>;
 
 /**
  * The chat's earlier session could not be reopened (deleted, or the agent lost it): the turn starts a new one.
@@ -423,8 +423,8 @@ const runClaude: Driver = async ({ spec, io, bin, folder, own, mcp, files, sessi
   }
 };
 
-/** Codex's own requests during an assistant turn: nothing of its own may run. */
-export async function answerCodexTurn(method: string, params: Record<string, unknown>): Promise<unknown> {
+/** Codex's own requests during an assistant turn: nothing of its own may run; only Ensemble's server (`server`, its name in the turn) may ask. */
+export async function answerCodexTurn(method: string, params: Record<string, unknown>, server = "ensemble"): Promise<unknown> {
   switch (method) {
     case "item/commandExecution/requestApproval":
     case "item/fileChange/requestApproval":
@@ -437,13 +437,16 @@ export async function answerCodexTurn(method: string, params: Record<string, unk
     case "item/tool/requestUserInput":
       return { answers: {} };
     case "mcpServer/elicitation/request":
-      return { action: params.serverName === "ensemble" ? "accept" : "decline", content: null, _meta: null };
+      return { action: params.serverName === server ? "accept" : "decline", content: null, _meta: null };
     default:
       throw new Error(`${method} is not handled by Ensemble.`);
   }
 }
 
-const runCodex: Driver = async ({ spec, io, bin, folder, mcp, files, session, judge, servers, verdicts, took }) => {
+const runCodex: Driver = async ({ spec: given, io, bin, folder, mcp, files, session, judge, servers, taken, verdicts, took }) => {
+  // Ensemble's server keeps its name unless one of the person's Codex servers has it (agent-mcp.ts runServerName).
+  const ours = runServerName(taken ?? []);
+  const spec = { ...given, system: withRunServerName(given.system, ours) };
   const child = spawn(bin, ["app-server"], { cwd: folder, env: codexEnv(mcp.env), stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
   child.stdin.on("error", () => undefined);
   const server = new RpcConnection((line) => {
@@ -459,13 +462,13 @@ const runCodex: Driver = async ({ spec, io, bin, folder, mcp, files, session, ju
   // With its own tools, the paths each file change touches, for its approval (own-tools.ts).
   const changes = new Map<string, string[]>();
   const tools = new OwnToolLog("codex", io.onOwnTool, verdicts);
-  server.onRequest = (method, params) => (judge ? answerCodexOwnTools(judge, method, params, changes) : answerCodexTurn(method, params));
+  server.onRequest = (method, params) => (judge ? answerCodexOwnTools(judge, method, params, changes, ours) : answerCodexTurn(method, params, ours));
   server.onNotification = (method, params) => {
     if (method === "item/started" || method === "item/completed") {
       const item = (params.item ?? {}) as { type?: string; id?: string; changes?: Array<{ path: string }>; command?: string; server?: string; tool?: string; arguments?: unknown; query?: string; aggregatedOutput?: string | null; exitCode?: number | null; status?: string; result?: unknown; error?: unknown };
       if (item.type === "fileChange" && item.id) changes.set(item.id, (item.changes ?? []).map((change) => change.path));
       // Its own calls for the AI activity log; Ensemble's MCP tools are logged where they run.
-      const own = item.type === "commandExecution" || item.type === "fileChange" || item.type === "webSearch" || (item.type === "mcpToolCall" && item.server !== "ensemble");
+      const own = item.type === "commandExecution" || item.type === "fileChange" || item.type === "webSearch" || (item.type === "mcpToolCall" && item.server !== ours);
       if (own && item.id && method === "item/started") {
         const input = item.type === "commandExecution" ? { command: item.command } : item.type === "fileChange" ? { files: (item.changes ?? []).map((change) => change.path) } : item.type === "webSearch" ? { query: item.query } : { server: item.server, tool: item.tool, arguments: item.arguments };
         tools.start(item.id, item.type === "mcpToolCall" ? `${item.server}/${item.tool}` : item.type!, input);
@@ -536,8 +539,8 @@ const runCodex: Driver = async ({ spec, io, bin, folder, mcp, files, session, ju
         // The person's own servers stay off (`enabled: false` merges into their config): Codex calls their tools without an
         // approval Ensemble could judge. Only a chat with all of its own tools keeps them (runTurn passes none).
         mcp_servers: {
-          ...Object.fromEntries((servers ?? []).filter((server) => server.name !== "ensemble").map((server) => [server.name, { enabled: false }])),
-          ensemble: { command: mcp.command, args: mcp.args, env: mcp.env, tool_timeout_sec: TOOL_TIMEOUT_MS / 1000 },
+          ...Object.fromEntries((servers ?? []).filter((server) => server.name !== ours).map((server) => [server.name, { enabled: false }])),
+          [ours]: { command: mcp.command, args: mcp.args, env: mcp.env, tool_timeout_sec: TOOL_TIMEOUT_MS / 1000 },
         },
         // Codex's own web search runs at OpenAI, not in the sandbox: the person's plan reads the web.
         ...(spec.ownWeb || spec.ownTools ? { web_search: "live" } : {}),
@@ -687,12 +690,14 @@ export function answerCursorTurn(method: string, params: Record<string, unknown>
   throw Object.assign(new Error(`${method} is not handled by Ensemble.`), { code: -32601 });
 }
 
-const runCursor: Driver = async ({ spec, io, bin, folder, mcp, files, session, judge, verdicts, listed, took }) => {
-  const model = chosen(spec.model);
+const runCursor: Driver = async ({ spec: given, io, bin, folder, mcp, files, session, judge, verdicts, listed, took }) => {
+  const model = chosen(given.model);
   const env = agentEnv(mcp.env);
   // A turn someone else can steer: Cursor's data folder is Ensemble's, with each of the person's own MCP servers off there
   // (an `ensemble` of theirs too), and Ensemble's server has a name of this turn's own, the only one whose tools may run.
-  const server = spec.others ? `ensemble-${randomBytes(4).toString("hex")}` : "ensemble";
+  // Otherwise it keeps its name, unless a server of the person's Cursor has it: Cursor would load both under one name.
+  const server = given.others ? `ensemble-${randomBytes(4).toString("hex")}` : runServerName(await cursorMcpServerNames(folder));
+  const spec = { ...given, system: withRunServerName(given.system, server) };
   if (spec.others) {
     const off = await cursorWithoutOwnMcp(folder);
     if (!off) throw othersRefused("cursor-agent", "Cursor's agent could not read your ~/.cursor/mcp.json");
@@ -1180,19 +1185,22 @@ async function runTurn(spec: AgentTurnSpec, io: AgentTurnIO, key: string | null,
   // too old to load a plugin, too), and on Codex in a node's turn as well; in a node's own turn on Copilot they stay and
   // its judge knows their tools by name. A chat with all of its own tools keeps them as the person set them up.
   const restricted = !spec.ownTools || Boolean(spec.node);
+  // Codex's are listed in every turn: Ensemble's server must not take the name of one of them (agent-mcp.ts runServerName).
   const listing =
     spec.agent === "copilot-cli" && (restricted || !(await copilotTakesPlugins(found_.path)))
       ? await copilotMcpServers(found_.path, folder, copilotEnv({}))
-      : spec.agent === "codex" && restricted
+      : spec.agent === "codex"
         ? await codexMcpServers(found_.path, folder, codexEnv({}))
         : null;
-  // Read from a settings file the list can miss servers (a plugin's, a folder's): a turn someone else can steer needs the agent's own.
-  if (spec.others && listing && !listing.listed) {
+  // Read from a settings file the list can miss servers (a plugin's, a folder's): a turn someone else can steer needs the agent's own
+  // (where they are turned off; a chat with all of Codex's own tools lists them only for the name).
+  if (spec.others && listing && !listing.listed && (spec.agent !== "codex" || restricted)) {
     if (!key) await rm(folder, { recursive: true, force: true }).catch(() => undefined);
     const [name, program] = spec.agent === "codex" ? ["Codex", "codex"] : ["GitHub Copilot", "copilot"];
     throw othersRefused(spec.agent, `${name} did not list its MCP servers here (\`${program} mcp list --json\` failed or took longer than 15 seconds)`);
   }
-  const servers = listing?.servers ?? [];
+  // Turned off only where the turn has Ensemble's tools only, or is a node's: a chat with all of Codex's own tools keeps them.
+  const servers = spec.agent === "codex" && !restricted ? [] : (listing?.servers ?? []);
   // With its own tools, each of the agent's calls is judged from the turn's folder: by the hard floor, or a node's folder
   // policy (loaded only for a node's turn: it reads this computer's own settings and rules).
   // A node's turn keeps how each of the agent's own calls was answered, for its trace.
@@ -1282,6 +1290,7 @@ async function runTurn(spec: AgentTurnSpec, io: AgentTurnIO, key: string | null,
           session,
           own,
           servers,
+          ...(listing?.names ? { taken: listing.names } : {}),
           listed: bridge.listed,
           ...(judge ? { judge } : {}),
           ...(verdicts ? { verdicts } : {}),

@@ -45,6 +45,15 @@ test("an MCP server's form inside Codex is the person's question; a bare approva
   assert.equal(calls.at(-1)!.tool, "mcp__deploy");
 });
 
+test("only Ensemble's own server, by its name in the run, is accepted without a question", async () => {
+  const { judge, calls } = judgeLike(() => true);
+  const bare = { threadId: "t", mode: "url", message: "Run it?" };
+  assert.deepEqual(await answerCodex(ctx(), "mcpServer/elicitation/request", { ...bare, serverName: "ensemble_run" }, new Map(), judge, undefined, "ensemble_run"), { action: "accept", content: null, _meta: null });
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await answerCodex(ctx(), "mcpServer/elicitation/request", { ...bare, serverName: "ensemble" }, new Map(), judge, undefined, "ensemble_run"), { action: "decline", content: null, _meta: null });
+  assert.equal(calls.at(-1)!.tool, "mcp__ensemble", "a server of the person's called ensemble is judged like any other");
+});
+
 test("more access is granted only as far as the run's rules allow", async () => {
   const { judge } = judgeLike((tool, input) => tool === "Write" && String(input.file_path).startsWith("/etc"));
   const granted = await answerCodex(ctx(), "item/permissions/requestApproval", { permissions: { network: { enabled: true }, fileSystem: { read: ["/data"], write: ["/etc/hosts", "/w/out"] } } }, new Map(), judge);
