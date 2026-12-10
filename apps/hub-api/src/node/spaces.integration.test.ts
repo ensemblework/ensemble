@@ -11,6 +11,7 @@ import test, { after, afterEach } from "node:test";
 import { randomBytes } from "node:crypto";
 import type { LightMyRequestResponse } from "fastify";
 import { OPTIONAL_MODULES, serializeModules } from "@ensemble/shared-types";
+import { defaultStyleProfile } from "@ensemble/drawing";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
 import type { RuntimeTurn } from "../lib/model-turn.js";
 
@@ -136,6 +137,9 @@ const delegated = (request: { method: "GET" | "POST" | "PATCH" | "DELETE"; url: 
 
 test("parity: a node can call every assistant tool but the two its session tools replace, and each Hub tool takes a space", async () => {
   const mira = await person("Mira");
+  // Writing and drawing in her hand are offered only with her consent and a taught hand: give her both.
+  await h.prisma.user.update({ where: { id: mira.id }, data: { handwritingAiAt: new Date() } });
+  await h.prisma.drawingStyleProfile.create({ data: { userId: mira.id, profile: { ...defaultStyleProfile(), glyphs: { o: { strokes: [{ points: [[0.2, 0], [0.5, -0.5], [0.8, 0], [0.5, 0.2]] }], left: 0, advance: 1 } } } as object, glyphCount: 1 } });
   const { node, room } = await createNode(mira);
   const assistant = await toolsForTurn({ app: h.app, prisma: h.prisma, userId: mira.id, actor: "agent", settings: await loadSettings(h.prisma, mira.id), modules: MODULES });
   const names = [...new Set([...TOOL_NAMES, ...assistant.map((tool) => tool.name)])];

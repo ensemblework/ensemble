@@ -5,7 +5,7 @@ import type { InkSpec, InkSpecEdgeStyle, InkSpecMark, InkSpecMarkType, InkSpecSi
 import { strokeRadius } from "./stroke.js";
 import { type Glyph, type StyleProfile, measureSlant, ownGlyph } from "./style.js";
 import type { EnsembleData, FreedrawElement, Point, TextAnchor } from "./types.js";
-import { jsonBytes, validateElement } from "./validate.js";
+import { AGENT_TEXT_MAX, jsonBytes, validateElement } from "./validate.js";
 
 /**
  * `renderInkSpec` (build decision D6): an ink spec drawn in the person's hand, with a seed so the same spec and
@@ -472,6 +472,24 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
   const out: InkSpecRender = { elements: [], spaces: [], typed: [], edges: [], skipped: [] };
   let bytes = 0;
   const bytesMax = Math.max(0, Math.min(INK_SPEC_BYTES_MAX, options.bytes === undefined ? INK_SPEC_BYTES_MAX : Number.isNaN(options.bytes) ? 0 : Math.floor(options.bytes)));
+  /**
+   * An item's writing kept as text on its first stroke (`EnsembleData.text`, at most `AGENT_TEXT_MAX` characters),
+   * so a reading shows what was written without reading the strokes; left off when the bytes are not there.
+   */
+  const withText = (made: FreedrawElement[], text: string): FreedrawElement[] => {
+    const first = made[0];
+    const ensemble = first?.customData?.ensemble;
+    if (!first || !ensemble) return made;
+    let kept = "";
+    for (const char of text.replace(/\s+/g, " ").trim()) {
+      if (kept.length + char.length > AGENT_TEXT_MAX) break;
+      kept += char;
+    }
+    const extra = jsonBytes({ text: kept });
+    if (!kept || bytes + extra > bytesMax) return made;
+    bytes += extra;
+    return [{ ...first, customData: { ...first.customData, ensemble: { ...ensemble, text: kept } } }, ...made.slice(1)];
+  };
   /** Why ink that does not fit is left out: the target is full, or one change cannot hold that much. */
   const tooMuch = (oneChange: string) => (bytesMax < INK_SPEC_BYTES_MAX ? "There is no room for that much ink here." : oneChange);
   /** Points laid out so far, as estimated before each item (`pointsOf`). */
@@ -622,7 +640,7 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
       }
       lastSpace.set(at.after, after);
       out.spaces.push(...requests);
-      out.elements.push(...made);
+      out.elements.push(...withText(made, item.text));
       return;
     }
     const lines = layoutWriting(words.lines, size, profile, FREE_COLUMN, shear, pad, rand);
@@ -635,7 +653,7 @@ export function renderInkSpec(spec: InkSpec, profile: StyleProfile, options: Ren
       false,
     );
     if (!made) return typed("Too long to handwrite here.");
-    out.elements.push(...made);
+    out.elements.push(...withText(made, item.text));
   });
 
   const keys = out.elements.length ? keysBetween(options.after ?? null, null, out.elements.length) : [];

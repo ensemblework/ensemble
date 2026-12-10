@@ -8,7 +8,7 @@ import { type InkSpec, validateInkSpec } from "./spec.js";
 import { inkToSvg, markFit, placeStroke, strokeRadius } from "./stroke.js";
 import { GLYPH_INK_MAX, GLYPH_POINTS_MAX, type Glyph, type StyleProfile, defaultStyleProfile, glyphBody, glyphMap, validateStyleProfile } from "./style.js";
 import type { Anchor, FreedrawElement } from "./types.js";
-import { jsonBytes, validateElement } from "./validate.js";
+import { AGENT_TEXT_MAX, jsonBytes, validateElement } from "./validate.js";
 
 const NOW = 1_765_000_000_000;
 const options = { seed: 7, change: "chg_test.1", now: NOW };
@@ -551,4 +551,21 @@ test("property: any stored profile and any valid spec make valid elements within
   assert.ok(drawn > 1_000, `the runs drew ink (${drawn} strokes)`);
   assert.ok(fellBack > 0, "and some writing was too much for one change");
   assert.ok(GLYPH_INK_MAX >= 15 * 13, "the heavy glyph is within the cap");
+});
+
+test("an agent's writing keeps its text on the first stroke of each piece, bounded, so a reading shows it", () => {
+  const out = renderInkSpec({ items: [{ kind: "write", text: "hello\n  hello", at: { after: "b1" } }, { kind: "write", text: "hole", at: { after: "b2" } }] }, handProfile(), options);
+  const texts = out.elements.map((element) => element.customData?.ensemble?.text).filter(Boolean);
+  assert.deepEqual(texts, ["hello hello", "hole"], "once a piece, whitespace folded");
+  for (const element of out.elements) assert.ok(validateElement(element).ok);
+  const long = renderInkSpec({ items: [{ kind: "write", text: Array.from({ length: 100 }, () => "hello").join(" "), at: { after: "b1" } }] }, handProfile(), options);
+  const kept = long.elements.find((element) => element.customData?.ensemble?.text)?.customData?.ensemble?.text ?? "";
+  assert.ok(kept.length > 0 && kept.length <= AGENT_TEXT_MAX, `${kept.length} characters`);
+});
+
+test("only an agent's ink keeps text, and only so much", () => {
+  const stroke = renderInkSpec({ items: [{ kind: "write", text: "hello", at: { after: "b1" } }] }, handProfile(), options).elements[0]!;
+  const ensemble = stroke.customData!.ensemble!;
+  assert.equal(validateElement({ ...stroke, customData: { ensemble: { ...ensemble, by: undefined } } }).ok, false, "not on the person's own ink");
+  assert.equal(validateElement({ ...stroke, customData: { ensemble: { ...ensemble, text: "x".repeat(AGENT_TEXT_MAX + 1) } } }).ok, false);
 });

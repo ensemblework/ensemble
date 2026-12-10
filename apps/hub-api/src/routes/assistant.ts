@@ -41,6 +41,7 @@ import { assistantHeaders } from "../assistant/request.js";
 import { conversationSpaces } from "../node/spaces.js";
 import { streamCorsHeaders } from "../lib/cors-origin.js";
 import { hubCorsPolicy } from "../lib/hub-cors.js";
+import { requireBrowserOrPhone } from "../bridge/auth.js";
 
 /** Ensemble Code (the CLI's Chat tab): only the runtime on the person's own computer accepts it. */
 const CodeBody = z.object({
@@ -194,6 +195,15 @@ export async function assistantRoutes(app: FastifyInstance): Promise<void> {
             : "This does not match its saved proposal. Ask Ensemble again.",
         });
       }
+      if (!item.tool.asProposed) continue;
+      // Pressed by the person themself (their page, desktop app or phone), or by Ensemble for a Node card they
+      // approved; never by another key. And only a call still waiting, or one an earlier Apply failed: never one the
+      // person declined, or one whose preparation or preview failed.
+      if (request.authVia !== "internal") requireBrowserOrPhone(request);
+      // ("ok": already applied, answered below without running it again.)
+      if (!(original.state === "awaiting_approval" || original.state === "ok" || (original.state === "failed" && original.applyFailed === true))) {
+        return reply.code(409).send({ error: "This was not approved, or could not be proposed. Ask Ensemble again." });
+      }
     }
     const done = planned.filter((item) => item.call.callId && stored.get(item.call.callId)?.state === "ok");
     const pending = planned.filter((item) => !done.includes(item));
@@ -265,7 +275,7 @@ export async function assistantRoutes(app: FastifyInstance): Promise<void> {
     const mark = (call: Record<string, unknown>, piece: AppliedPiece): Record<string, unknown> =>
       piece.state === "ok"
         ? { ...call, state: "ok", summary: piece.summary, undoEntryId: piece.undoEntryId, ...(piece.href ? { href: piece.href } : {}), ...(piece.refs.length ? { refs: piece.refs } : {}) }
-        : { ...call, state: "failed", error: piece.error, summary: piece.error };
+        : { ...call, state: "failed", error: piece.error, summary: piece.error, applyFailed: true };
     // Recorded before anything else, so a later failure cannot leave a landed call looking unapplied.
     const replies: Array<{ id: string; content: string; toolCalls: unknown }> = [];
     if (body.conversationId) {
