@@ -27,7 +27,7 @@ import { loadConnections } from "./connections.js";
 import { assistantInstructions } from "./state.js";
 
 /** The instructions for a person with no apps or skills. */
-const ASSISTANT_INSTRUCTIONS = assistantInstructions({ skills: [], user: { firstName: "", onboardingRole: null } }, { timezone: "their time zone", writeMode: "<how writes behave under their setting>" });
+const ASSISTANT_INSTRUCTIONS = assistantInstructions({ skills: [], user: { firstName: "", onboardingRole: null } }, { writeMode: "<how writes behave under their setting>" });
 import { setAppTokenResolverForTests } from "./tools/apps-common.js";
 import { defineTool, toolOk, type AnyHubTool, type ToolContext } from "./types.js";
 import { z } from "zod";
