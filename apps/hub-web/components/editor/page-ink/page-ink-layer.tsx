@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
@@ -15,7 +15,7 @@ import { SAVE_LABELS, canvasKey } from "@/lib/draw/sync";
 import { useDrawingSync } from "@/lib/draw/use-drawing";
 import { blockText, boxOf, keyOf, pageBlocks, textAnchorFor, textPlace, wordsNear, type Box, type PageBlock } from "./anchors";
 import { drawKey, setDrawMode, useDrawMode } from "./draw-mode";
-import { releaseInkUndo, setInkUndo } from "./ink-undo";
+import { lowerInkUndoBase, releaseInkUndo, setInkUndo } from "./ink-undo";
 import type { PageInkSlots, PageRef, TapRoutes } from "./page-ink";
 
 /**
@@ -68,7 +68,7 @@ export function PageInkLayer({ page, kind, editable, slots, editor, onMention, n
 
 function PageInkBody({ kind, frameId, id, editable, slots, editor, onMention, navigate }: { kind: DrawingRouteKind; frameId: string; id: string; editable: boolean; slots: PageInkSlots; editor: Editor } & TapRoutes) {
   // The actions are stable; `useInk()` itself is a new object on every change of the tool state.
-  const { replace, reset, drop, releaseLost, deleteElements, relayout, undo, redo } = useInk();
+  const { replace, reset, drop, releaseLost, deleteElements, relayout, undo, redo, undoDepth } = useInk();
   const lastInput = useRef<"pen" | "pointer" | undefined>(undefined);
   const { sync, snapshot } = useDrawingSync(kind, id, {
     onRemote: (elements) => replace(frameId, elements as InkElement[]),
@@ -109,14 +109,15 @@ function PageInkBody({ kind, frameId, id, editable, slots, editor, onMention, na
   useInkSurface(slots.wrapper, { className: "page-ink-surface", onTap });
 
   // ⌘Z after a pen stroke is ink's (see `ink-undo.ts`); the page's own typing gives the key back to the editor.
+  const depth = useRef(undoDepth);
+  useLayoutEffect(() => {
+    depth.current = undoDepth;
+  }, [undoDepth]);
   useEffect(() => {
-    setInkUndo(editor, (again) => {
-      if (again) redo();
-      else undo();
-      return true;
-    });
+    setInkUndo(editor, { undo: (again) => (again ? redo() : undo()), depth: () => depth.current });
     return () => setInkUndo(editor, null);
   }, [editor, undo, redo]);
+  useEffect(() => lowerInkUndoBase(editor, undoDepth), [editor, undoDepth]);
 
   // Ink in the page's side margin, and a loop around the first line's words: the surface reaches into the
   // host's padding ([data-ink-area]) and above the first line by as much margin as padding, so nothing moves
@@ -297,7 +298,7 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
       if (remote) state.remote = true;
       else state.local = true;
       // The page's own typing gives ⌘Z back to the editor; ink's own steps (an id, a space grown) do not.
-      if (!remote && !transaction.getMeta(INK_HOST) && !transaction.getMeta("preventUpdate")) releaseInkUndo();
+      if (!remote && !transaction.getMeta(INK_HOST) && !transaction.getMeta("preventUpdate")) releaseInkUndo(editor);
       schedule();
     };
     editor.on("transaction", onTransaction);

@@ -78,6 +78,8 @@ export type InkUiState = {
   fingerDraws: boolean;
   canUndo: boolean;
   canRedo: boolean;
+  /** How many steps Undo can take back: a host that shares ⌘Z with its own history counts the ones made since. */
+  undoDepth: number;
   selection: InkSelection | null;
   /** The frame last drawn, erased, or selected on: the tool row shows its swatches in this frame's scheme. */
   activeFrame: string | null;
@@ -151,6 +153,7 @@ export class InkStore {
       fingerDraws: false,
       canUndo: false,
       canRedo: false,
+      undoDepth: 0,
       selection: null,
       activeFrame: null,
       frameCount: 0,
@@ -458,7 +461,7 @@ export class InkStore {
   }
 
   private syncHistory(): void {
-    this.setUi({ canUndo: this.history.canUndo, canRedo: this.history.canRedo });
+    this.setUi({ canUndo: this.history.canUndo, canRedo: this.history.canRedo, undoDepth: this.history.depth });
   }
 
   /**
