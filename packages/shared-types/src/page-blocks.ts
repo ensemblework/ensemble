@@ -194,8 +194,9 @@ function pairChanged(a: readonly PageNode[], b: readonly PageNode[]): Array<[num
       shared += Math.min(count, stored.get(word) ?? 0);
     }
     // An empty stored block (a blank line typed into) pairs with text only when nothing else could: one
-    // block on each side.
-    if (!total) return a.length === 1 && b.length === 1 ? 2 : 0;
+    // block on each side. Never an empty writing space: text never takes a space, so its id would leave
+    // the space's ink on a line that is not it.
+    if (!total) return a.length === 1 && b.length === 1 && !(other && spaceHeight(a[i]!.attrs?.[SPACE_ATTR]) !== null) ? 2 : 0;
     if (shared / total >= 0.5) return 2 + Math.floor((9 * shared) / Math.max(total, other));
     // A typo in a short line, or writing without spaces (Chinese, Japanese): close by its letters.
     return letterKin(leftText[i]!, rightText[j]!) ? 2 : 0;

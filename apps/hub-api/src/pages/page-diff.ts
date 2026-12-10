@@ -319,14 +319,16 @@ export function attrRun(steps: readonly Step[], start = 0): number {
 
 /**
  * `steps` applied in order, each run of attribute steps in one pass. The document after each step is not
- * kept; null when a step does not apply.
+ * kept; null when a step does not apply. A run `applyAttrRun` refuses (an attribute this schema does not
+ * know, from a newer editor) goes step by step, as the plugin's own path would take it.
  */
 export function applySteps(doc: Node, steps: readonly Step[]): Node | null {
   let next: Node | null = doc;
   for (let index = 0; index < steps.length && next; ) {
     const run = attrRun(steps, index);
     if (run > 1) {
-      next = applyAttrRun(next, steps.slice(index, index + run));
+      const slice = steps.slice(index, index + run);
+      next = applyAttrRun(next, slice) ?? slice.reduce<Node | null>((at, step) => (at ? step.apply(at).doc : null), next);
       index += run;
     } else {
       next = steps[index]!.apply(next).doc;

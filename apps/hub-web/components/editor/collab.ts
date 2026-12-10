@@ -1083,12 +1083,19 @@ export class CollabSession {
   }
 
   private advanceSaved(): void {
-    while (this.window.length && this.savedDoc && this.savedDocVersion < this.saved) {
-      const { step } = this.window.shift()!;
-      this.savedDoc = step.apply(this.savedDoc).doc ?? this.savedDoc;
-      this.savedJSON = null;
-      this.savedDocVersion += 1;
+    const count = Math.min(this.window.length, this.saved - this.savedDocVersion);
+    if (!this.savedDoc || count <= 0) return;
+    const steps = this.window.slice(0, count).map((entry) => entry.step);
+    this.window = this.window.slice(count);
+    // In one pass per run of attribute steps (a page named at once); a step that no longer applies is skipped.
+    let doc = applySteps(this.savedDoc, steps);
+    if (!doc) {
+      doc = this.savedDoc;
+      for (const step of steps) doc = step.apply(doc).doc ?? doc;
     }
+    this.savedDoc = doc;
+    this.savedJSON = null;
+    this.savedDocVersion += count;
   }
 
   private take(batch: CollabBatch): void {

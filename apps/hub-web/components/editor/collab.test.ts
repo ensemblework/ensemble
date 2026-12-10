@@ -16,7 +16,7 @@ import { pageDoc, pageSchema } from "../../../hub-api/src/pages/schema";
 import { editorExtensions } from "./extensions";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { AttrStep, ReplaceStep, type Step } from "@tiptap/pm/transform";
-import { Fragment, Slice } from "@tiptap/pm/model";
+import { Fragment, Slice, type Node as ProseNode, type Schema } from "@tiptap/pm/model";
 import { collab, getVersion, receiveTransaction, sendableSteps } from "@tiptap/pm/collab";
 import { CollabSession, CollabSync, collabTab, receiveSteps, type CollabBatch, type CollabStatus, type CollabTab, type CollabTransport, type Draft, type DraftStore } from "./collab";
 
@@ -545,6 +545,63 @@ test("an editor takes in a naming batch by runs: the same document, in a fractio
   assert.equal(getVersion(fast), getVersion(plain));
   assert.equal(sendableSteps(fast), null);
   assert.ok(fastMs * 3 < plainMs, `by runs ${Math.round(fastMs)} ms, step by step ${Math.round(plainMs)} ms`);
+});
+
+test("an old tab takes a page named at once without starting over: a run of attributes it does not know goes step by step", async () => {
+  const page: PageDocument = { type: "doc", content: Array.from({ length: 150 }, (_, index) => ({ type: "paragraph", content: [{ type: "text", text: `Line ${index} ` }] })) };
+  const server = new Server(page, random(13));
+  const base = server.transport("old");
+  let joins = 0;
+  const old = await open(server, "old", memoryDrafts(), { old: true, transport: { ...base, join: (options) => ((joins += 1), base.join(options)) } });
+  try {
+    server.external((stored) => normalizeBlocks(stored, { previous: stored }).doc);
+    assertNamed(server);
+    for (let round = 0; round < 100 && getVersion(old.editor.state) < server.authority.version; round += 1) {
+      await server.quiet();
+      await sleep(5);
+    }
+    assert.equal(getVersion(old.editor.state), server.authority.version, "the old tab is at the server's version");
+    assert.equal(joins, 1, "without joining again");
+    assert.deepEqual(words(old.editor), words(server.stored));
+  } finally {
+    old.close();
+  }
+});
+
+test("a long written-back window (a page named at once) is taken in one pass per run, with the same document", async () => {
+  const size = 3000;
+  const page: PageDocument = { type: "doc", content: Array.from({ length: size }, (_, index) => ({ type: "paragraph", content: [{ type: "text", text: `Line ${index}` }] })) };
+  const server = new Server(page, random(12));
+  const a = await open(server, "a");
+  try {
+    // What the session tracks (private): the stored copy, the steps after it, and the version written back.
+    const session = a.session as unknown as { saved: number; savedDoc: ProseNode; savedDocVersion: number; window: unknown[]; track(schema: Schema, doc: ProseNode, version: number, stored: unknown): void; advanceSaved(): void };
+    const doc = pageDoc(page);
+    const steps: Step[] = [];
+    doc.forEach((_node, offset, index) => steps.push(new AttrStep(offset, "blockId", `b${index}`)));
+    session.saved = 0;
+    session.track(pageSchema, doc, 0, { version: 0, doc: page, steps: steps.map((step) => step.toJSON()), clientIDs: steps.map(() => "server") });
+    session.saved = steps.length;
+    const started = performance.now();
+    session.advanceSaved();
+    const took = performance.now() - started;
+    let expected = doc;
+    for (const step of steps) expected = step.apply(expected).doc ?? expected;
+    assert.ok(session.savedDoc.eq(expected), "the same document as step by step");
+    assert.equal(session.savedDocVersion, steps.length);
+    assert.equal(session.window.length, 0);
+    assert.ok(took < 150, `${size} names written back in ${Math.round(took)} ms`);
+    // A step that no longer applies is skipped, as before.
+    const short = [new AttrStep(0, "blockId", "first"), new AttrStep(doc.content.size, "blockId", "gone"), new AttrStep(doc.child(0).nodeSize, "blockId", "second")];
+    session.saved = 0;
+    session.track(pageSchema, doc, 0, { version: 0, doc: page, steps: short.map((step) => step.toJSON()), clientIDs: short.map(() => "server") });
+    session.saved = short.length;
+    session.advanceSaved();
+    assert.deepEqual([session.savedDoc.child(0).attrs.blockId, session.savedDoc.child(1).attrs.blockId], ["first", "second"]);
+    assert.equal(session.savedDocVersion, short.length);
+  } finally {
+    a.close();
+  }
 });
 
 test("by runs or step by step, a batch leaves the cursor where it was when others type at it", () => {

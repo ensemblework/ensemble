@@ -257,15 +257,17 @@ describe("round 4 of #518", () => {
     assert.deepEqual(ids(result.doc), ["a", "b"]);
   });
 
-  it("pairs an empty stored line with text only one to one, and never carries a space onto text", () => {
+  it("pairs an empty stored line with text only one to one, and never an empty space with text", () => {
     const stored = doc(p("Keep", { blockId: "k" }), p("", { blockId: "e1", space: 0.5 }), p("", { blockId: "e2" }), p("End", { blockId: "z" }));
     const rewritten = normalizeBlocks(doc(p("Keep"), p("A rewritten paragraph"), p("Another new one"), p("End")), { previous: stored, newId: counter() });
     assert.deepEqual(ids(rewritten.doc), ["k", "new1", "new2", "z"]);
+    // The untouched empty line lines up with its twin, which leaves the typed line one to one with the space:
+    // text never takes a space, so it gets an id of its own.
     const typed = normalizeBlocks(doc(p("Keep"), p("Typed into the space"), p(""), p("End")), { previous: stored, newId: counter() });
-    // The untouched empty line lines up with its twin, which leaves the typed line one to one with e1.
-    assert.deepEqual((typed.doc.content![1] as PageNode).attrs, { blockId: "e1" }, "its id, never its space");
-    const oneToOne = normalizeBlocks(doc(p("Keep"), p("Typed into the space"), p("End")), { previous: doc(p("Keep", { blockId: "k" }), p("", { blockId: "e1", space: 0.5 }), p("End", { blockId: "z" })), newId: counter() });
-    assert.deepEqual((oneToOne.doc.content![1] as PageNode).attrs, { blockId: "e1" }, "the id, without the space");
+    assert.deepEqual((typed.doc.content![1] as PageNode).attrs, { blockId: "new1" });
+    assert.equal((typed.doc.content![2] as PageNode).attrs?.blockId, "e2");
+    const line = normalizeBlocks(doc(p("Keep"), p("Typed into the line"), p("End")), { previous: doc(p("Keep", { blockId: "k" }), p("", { blockId: "e1" }), p("End", { blockId: "z" })), newId: counter() });
+    assert.deepEqual((line.doc.content![1] as PageNode).attrs, { blockId: "e1" }, "an ordinary empty line one to one keeps its id");
   });
 
   it("keeps the id through a typo in a one-word line and through edits in writing without spaces", () => {
@@ -274,5 +276,18 @@ describe("round 4 of #518", () => {
     assert.equal(one("会议进行得很顺利", "会议进行得非常顺利。"), "it");
     assert.equal(one("会议进行得很顺利", "预算周五到期"), "new1");
     assert.equal(one("Budget", "Agenda"), "new1");
+  });
+});
+
+describe("an empty writing space and text", () => {
+  it("never pair, even one to one: the text gets an id of its own and the space's ink is lost, not moved", () => {
+    const stored = doc(p("", { blockId: "roomxxxxxxxx", space: 0.5 }));
+    const result = normalizeBlocks(doc(p("Typed on an old phone")), { previous: stored, newId: counter() });
+    const node = result.doc.content![0] as PageNode;
+    assert.notEqual(node.attrs?.blockId, "roomxxxxxxxx");
+    assert.equal(node.attrs?.space, undefined);
+    // An empty ordinary line still pairs with the one line typed into it.
+    const line = normalizeBlocks(doc(p("Typed")), { previous: doc(p("", { blockId: "linexxxxxxxx" })), newId: counter() });
+    assert.equal((line.doc.content![0] as PageNode).attrs?.blockId, "linexxxxxxxx");
   });
 });

@@ -651,3 +651,17 @@ test("runs of attribute steps anywhere in a change apply in one pass and give th
   const runs = applySteps(doc, steps);
   assert.ok(runs?.eq(stepwise));
 });
+
+test("a run with an attribute this schema does not know applies step by step, as an older editor takes it", async () => {
+  const { applyAttrRun, applySteps } = await import("./page-diff.js");
+  const { AttrStep } = await import("prosemirror-transform");
+  const doc = pageDoc({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "One" }] }, { type: "paragraph", content: [{ type: "text", text: "Two" }] }] });
+  const steps: Step[] = [new AttrStep(0, "blockId", "a"), new AttrStep(0, "inkLayer", "later"), new AttrStep(doc.child(0).nodeSize, "blockId", "b")];
+  assert.equal(applyAttrRun(doc, steps), null, "the one-pass path refuses it");
+  let stepwise = doc;
+  for (const step of steps) stepwise = step.apply(stepwise).doc!;
+  const applied = applySteps(doc, steps);
+  assert.ok(applied, "no reset");
+  assert.ok(applied!.eq(stepwise));
+  assert.deepEqual([applied!.child(0).attrs.blockId, applied!.child(1).attrs.blockId], ["a", "b"]);
+});
