@@ -1170,7 +1170,7 @@ How each part of desktop control works on Windows through Cua Driver (§11.11), 
 
 ### 4.3 Local routes
 
-`GET /api/remote`, `POST /api/remote/pair`, `/unpair`, `/folders`, and `DELETE /api/remote/folders/:label` manage the runtime locally. A hosted job cannot set Code folders, trust or web-control settings. [26](26_CLI.md) lists the CLI commands.
+`GET /api/remote`, `POST /api/remote/pair`, `/unpair`, `/folders`, `/skills/prune` (`ensemble skills prune`, [04 §2.3](04_MODULE_SKILL_FORGE.md#23-the-skills-block-pointers-not-copies)) and `DELETE /api/remote/folders/:label` manage the runtime locally. A hosted job cannot set Code folders, trust or web-control settings. [26](26_CLI.md) lists the CLI commands.
 
 
 
