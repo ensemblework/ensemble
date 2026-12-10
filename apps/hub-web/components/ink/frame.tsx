@@ -95,6 +95,16 @@ function pathOf(element: FreedrawElement): string {
 }
 
 /** Marks a cached path as used now, so paths made next push out others first. */
+/**
+ * The shared path cache, for the dev-only harness's stroke budget (`e2e/ink-budget.mjs`): how many paths it keeps
+ * and their text, and a way to empty it to see what it holds in the heap.
+ */
+export function inkPathCache(): { paths: number; chars: number; limit: number; drop(): void } {
+  let chars = 0;
+  for (const d of pathCache.values()) chars += d.length;
+  return { paths: pathCache.size, chars, limit: pathLimit(), drop: () => pathCache.clear() };
+}
+
 function touchPath(element: FreedrawElement): void {
   const d = pathCache.get(element);
   if (d === undefined) return;
@@ -196,6 +206,8 @@ type IdleWindow = Window & {
 const SLICE_MS = 6;
 /** Paths a render may make for strokes entering the viewport; the rest follow on the next frames. */
 const RENDER_SLICE_MS = 8;
+/** The newest strokes (last in z-order) whose paths a render makes before its walk, whatever the slice. */
+const NEWEST_FIRST = 8;
 /**
  * While a view catches up, partial batches of made paths are drawn at most this often: each redraw walks every
  * stroke, so one per slice made scrolling a dense page janky on a slow CPU. A complete view is drawn at once.
@@ -298,6 +310,19 @@ const FrameStrokes = memo(function FrameStrokes({ frameId, snapshot, region, sch
   const ahead: FreedrawElement[] = [];
   let inView = 0;
   const sliceEnd = performance.now() + RENDER_SLICE_MS;
+  // The newest strokes are last in z-order. On a dense page the slice runs out before the walk reaches them, so
+  // a stroke just written would wait for the next frame and a second walk: their paths are made first.
+  if (region) {
+    let seen = 0;
+    for (let i = snapshot.ordered.length - 1; i >= 0 && seen < NEWEST_FIRST; i -= 1) {
+      const element = snapshot.ordered[i]!;
+      if (!isFreedraw(element) || snapshot.hidden.has(element.id)) continue;
+      seen += 1;
+      if (pathCache.has(element) || !store.placement(frameId, element)) continue;
+      const bounds = store.bounds(frameId, element);
+      if (bounds && intersects(bounds, region.core)) pathOf(element);
+    }
+  }
   for (const element of region === undefined ? [] : snapshot.ordered) {
     if (!isFreedraw(element) || snapshot.hidden.has(element.id)) continue;
     const placement = store.placement(frameId, element);

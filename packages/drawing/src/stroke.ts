@@ -73,13 +73,16 @@ export function svgPathFromOutline(points: number[][]): string {
   if (!points.length) return "";
   const first = points[0]!;
   const start = `${cut(first[0]!)},${cut(first[1]!)}`;
-  let d = `M ${start} Q`;
+  // Joined from parts, not built with `+=`: V8 keeps a string built piece by piece as a rope of the pieces until
+  // something flattens it, about 10 bytes a character against 1, and the path caches keep thousands of these.
+  const parts = [`M ${start} Q`];
   for (let i = 0; i < points.length; i += 1) {
     const point = points[i]!;
     const next = i === points.length - 1 ? first : points[i + 1]!;
-    d += ` ${cut(point[0]!)},${cut(point[1]!)} ${cut((point[0]! + next[0]!) / 2)},${cut((point[1]! + next[1]!) / 2)}`;
+    parts.push(`${cut(point[0]!)},${cut(point[1]!)} ${cut((point[0]! + next[0]!) / 2)},${cut((point[1]! + next[1]!) / 2)}`);
   }
-  return `${d} L ${start} Z`;
+  parts.push(`L ${start} Z`);
+  return parts.join(" ");
 }
 
 /** The element's path in its own coordinates (relative to its `x`/`y`), exactly as Excalidraw draws it. */
