@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { handProfile } from "./glyph-fixtures.js";
 import { compareIndex } from "./order.js";
-import { INK_SPEC_BYTES_MAX, INK_SPEC_ELEMENTS_MAX, STROKE_POINTS_MAX, WRITING_SPACE_MAX, renderInkSpec } from "./render-spec.js";
+import { INK_SPEC_BYTES_MAX, INK_SPEC_ELEMENTS_MAX, INK_SPEC_WORK_MAX, STROKE_POINTS_MAX, WRITING_SPACE_MAX, renderInkSpec } from "./render-spec.js";
 import { type InkSpec, validateInkSpec } from "./spec.js";
 import { inkToSvg, markFit, placeStroke } from "./stroke.js";
 import { GLYPH_INK_MAX, GLYPH_POINTS_MAX, type Glyph, type StyleProfile, defaultStyleProfile, glyphBody, glyphMap, validateStyleProfile } from "./style.js";
@@ -363,6 +363,86 @@ test("writing taller than a writing space may be goes into several, one after th
   }
 });
 
+/** The heaviest "a" a stored profile may hold: 16 zig-zag strokes of 20 points, about 195 em of ink, with pen size 40. */
+function heavyHand(): StyleProfile {
+  const strokes = Array.from({ length: 16 }, (_, s) => {
+    const points = Array.from({ length: 20 }, (_, i) => [(i * 9.5) / 19, -3.5 + (s % 6) + (i % 2 ? 0.2 : -0.2)] as [number, number]);
+    return { points, pressures: points.map(() => 0.5) };
+  });
+  const glyphs = glyphMap();
+  glyphs.a = { strokes, ...glyphBody(strokes, 9.5) };
+  const checked = validateStyleProfile({ ...defaultStyleProfile(), pen: { ...defaultStyleProfile().pen, size: 40, width: 8 }, glyphs });
+  assert.ok(checked.ok, checked.ok ? "" : checked.reason);
+  return checked.profile;
+}
+
+/** Every stroke anchored to a writing space lies inside it: from its top to its height in column widths. */
+function insideSpaces(out: ReturnType<typeof renderInkSpec>, column: number, label = "") {
+  for (const element of out.elements) {
+    const anchor = element.customData?.ensemble?.anchor as { kind: string; id: string } | undefined;
+    if (anchor?.kind !== "block") continue;
+    const space = out.spaces.find((item) => item.id === anchor.id);
+    assert.ok(space, `${label} a stroke's space is requested`);
+    for (const [, py] of element.points) {
+      const y = element.y + py;
+      assert.ok(y >= -0.01 && y <= space!.space * column + 0.01, `${label} ink at ${y.toFixed(2)} is outside its space of ${(space!.space * column).toFixed(2)}`);
+    }
+  }
+}
+
+test("a render's time is bounded across items: writing too heavy for one change is typed before it is laid out", () => {
+  const heavy = heavyHand();
+  const one = renderInkSpec({ items: [{ kind: "write", text: "a", at: { after: "b1" } }] }, heavy, options);
+  assert.equal(one.elements.length, 16, "one heavy letter is drawn");
+  const items: InkSpec["items"] = Array.from({ length: 200 }, () => ({ kind: "write" as const, text: "a".repeat(62), at: { after: "b1" } }));
+  const started = performance.now();
+  const out = renderInkSpec({ items }, heavy, options);
+  const took = performance.now() - started;
+  assert.equal(out.elements.length, 0);
+  assert.equal(out.typed.length, 200);
+  assert.ok(out.typed.every((item) => item.reason === "Too long to handwrite in one change."));
+  assert.ok(took < 1_000, `200 items of 62 heavy letters took ${Math.round(took)} ms`);
+  // One that fits first is still drawn; the rest are typed.
+  const mixed = renderInkSpec({ items: [{ kind: "write", text: "a a", at: { after: "b1" } }, ...items.slice(0, 50)] }, heavy, options);
+  assert.equal(mixed.elements.length, 32);
+  assert.equal(mixed.typed.length, 50);
+});
+
+test("marks are bounded the same way: past the bytes of one change they are skipped before they are filled in", () => {
+  const quote = "words ".repeat(83).trim();
+  const items: InkSpec["items"] = Array.from({ length: 200 }, (_, i) => ({ kind: "mark" as const, type: i % 2 ? "circle" : "box", target: { block: "b2", quote } }));
+  const started = performance.now();
+  const out = renderInkSpec({ items }, handProfile(), { ...options, column: 4_000 });
+  const took = performance.now() - started;
+  const bytes = out.elements.reduce((sum, element) => sum + jsonBytes(element), 0);
+  assert.ok(bytes <= INK_SPEC_BYTES_MAX, `${bytes} bytes`);
+  assert.ok(out.elements.length > 0 && out.skipped.length > 0, `${out.elements.length} drawn, ${out.skipped.length} skipped`);
+  assert.ok(out.skipped.every((item) => item.reason === "Too much ink for one change."));
+  assert.ok(took < 1_000, `200 long marks took ${Math.round(took)} ms`);
+  assert.ok(INK_SPEC_WORK_MAX >= 2 * (INK_SPEC_BYTES_MAX / 20), "the work bound leaves room for a full change of writing");
+});
+
+test("ink never runs outside its writing space: each line reaches as high and as low as its letters", () => {
+  // An "l" from the top of the stored box to its bottom, much taller than the nominal ascent and descent.
+  const tall = [{ points: [[0.1, -3.9], [0.12, 1.9]] as Array<[number, number]>, pressures: [] }];
+  const small = [{ points: [[0, -0.5], [0.4, -0.5]] as Array<[number, number]>, pressures: [] }];
+  const glyphs = glyphMap();
+  glyphs.l = { strokes: tall, ...glyphBody(tall, 0.3) };
+  glyphs.a = { strokes: small, ...glyphBody(small, 0.5) };
+  const profile = validateStyleProfile({ ...defaultStyleProfile(), pen: { ...defaultStyleProfile().pen, size: 20, lineSpacing: 1.2 }, glyphs });
+  assert.ok(profile.ok);
+  for (const text of ["l", "a l a", "a\na\nl", "l\na\na a\nl"]) {
+    const out = renderInkSpec({ items: [{ kind: "write", text, size: "heading", at: { after: "b1" } }] }, profile.profile, { ...options, column: 300 });
+    assert.deepEqual(out.typed, []);
+    insideSpaces(out, 300, JSON.stringify(text));
+  }
+  // Under a diagram block, and at a point on a whiteboard, the writing hangs below where it is put.
+  const node = renderInkSpec({ items: [{ kind: "write", text: "l a", at: { node: "n1" } }] }, profile.profile, { ...options, layout: { nodes: () => ({ w: 160, h: 60 }) } });
+  for (const element of node.elements) for (const [, py] of element.points) assert.ok(element.y + py >= 64 - 0.01, "below the block");
+  const board = renderInkSpec({ items: [{ kind: "write", text: "l a", at: { x: 500, y: 300 } }] }, profile.profile, options);
+  for (const element of board.elements) for (const [, py] of element.points) assert.ok(element.y + py >= 300 - 0.01, "below the point");
+});
+
 /** A random profile within the stored bounds: big pens, long glyphs, many strokes. */
 function randomProfile(next: () => number): StyleProfile {
   const glyphs = glyphMap();
@@ -423,6 +503,7 @@ test("property: any stored profile and any valid spec make valid elements within
     }
     assert.ok(bytes <= INK_SPEC_BYTES_MAX, `run ${run}: ${bytes} bytes`);
     for (const space of out.spaces) assert.ok(space.space <= WRITING_SPACE_MAX, `run ${run}: a space of ${space.space} column widths`);
+    insideSpaces(out, Math.min(4_000, Math.max(80, column)), `run ${run}:`);
     drawn += out.elements.length;
     fellBack += out.typed.filter((item) => /Too long|Too large|no room/.test(item.reason)).length;
   }
