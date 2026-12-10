@@ -66,7 +66,7 @@ export async function bridgeSkillRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/bridge/skills/find", async (request, reply) => {
     if (!(await findSkillsOn(app.prisma, request.userId))) return reply.code(403).send({ error: FIND_SKILLS_OFF });
     const query = FindQuery.parse(request.query);
-    const kinds = (query.kinds ?? "").split(",").map((kind) => kind.trim()).filter((kind): kind is "learned" | "library" => kind === "learned" || kind === "library");
+    const kinds = (query.kinds ?? "").split(",").map((kind) => kind.trim()).filter((kind): kind is "learned" | "library" | "ensemble" => kind === "learned" || kind === "library" || kind === "ensemble");
     return hostedFind(app.prisma, request.userId, { task: query.task, repo: query.repo, files: pathsOf(query.files), kinds, limit: query.limit });
   });
 

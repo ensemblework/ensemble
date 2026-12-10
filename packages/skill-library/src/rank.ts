@@ -1,17 +1,21 @@
 /**
- * Ranking the owner's skills against what an agent is about to do (find-skill, docs/CONTEXT_BRIDGE.md §5.6):
- * BM25F over a skill's name, description, keywords, headings and the start of its text, with light
- * stemming, stopwords and a small table of developer synonyms. No embeddings and no network: the CLI
- * builds the index from its local copy, the hosted `/mcp` from one database read.
+ * Ranking skills against what an agent is about to do (find-skill, docs/CONTEXT_BRIDGE.md §5.6): the owner's
+ * and Ensemble's own, by BM25F over a skill's name, description, keywords, headings and the start of its text,
+ * with light stemming, stopwords and a small table of developer synonyms. No embeddings and no network: the CLI
+ * builds the index from its local copy and its install's share/skills, the hosted `/mcp` from one database read
+ * and the compiled module.
  */
 import type { SkillKind } from "@ensemble/shared-types";
 import { frontMatterOf, readYaml } from "./skill-md.js";
+
+/** The kinds find-skill ranks: the owner's (`learned`, `library`) and Ensemble's own (`ensemble`, docs/04 §2.1). */
+export type FinderKind = SkillKind | "ensemble";
 
 export type RankDoc = {
   id: string;
   name: string;
   slug?: string;
-  kind: SkillKind;
+  kind: FinderKind;
   description?: string;
   /** Claude Code's `when_to_use`, read with the description. */
   whenToUse?: string;
@@ -19,6 +23,8 @@ export type RankDoc = {
   keywords?: readonly string[];
   /** The skill's text: its headings and its first 2,000 characters are indexed (front matter is skipped). */
   body?: string;
+  /** What the index reads of the text, worked out already where the text is not kept (the hosted find, Ensemble's skills): `indexedText`. */
+  indexed?: IndexedText;
   /** Characters in the whole body. */
   size?: number;
   /** Repositories the skill is about (`owner/name` or a name): a library skill's source, its scope. */
@@ -34,7 +40,7 @@ export type RankQuery = {
   repo?: string;
   /** Paths the agent will touch. */
   files?: readonly string[];
-  kinds?: readonly SkillKind[];
+  kinds?: readonly FinderKind[];
   now?: number;
 };
 
@@ -52,7 +58,8 @@ const FIELDS: Record<Field, { weight: number; b: number }> = {
 };
 const FIELD_ORDER = Object.keys(FIELDS) as Field[];
 const K1 = 1.2;
-const BODY_CHARS = 2_000;
+/** The start of a skill's text the index reads, after its front matter. */
+export const INDEXED_START = 2_000;
 /**
  * Scores are divided by the weight of a word only one skill has, so they read the same in a library of
  * five skills or five hundred. Below this a match is noise (one weak word in a long text).
@@ -187,12 +194,26 @@ export function frontMatterValue(text: string, key: string): string | undefined 
   return typeof value === "number" || typeof value === "boolean" ? String(value) : undefined;
 }
 
-function headingsOf(body: string): string {
+/** A Markdown heading line, as the index counts one (the hosted find reads them with the same pattern in SQL). */
+export const HEADING_LINE = /^#{1,6}[ \t\r\f\v]/;
+
+/** The text of every heading line, one string. */
+export function headingsOf(body: string): string {
   return body
     .split(/\r?\n/)
-    .filter((line) => /^#{1,6}\s/.test(line))
+    .filter((line) => HEADING_LINE.test(line))
     .map((line) => line.replace(/^#+\s*/, ""))
     .join(" ");
+}
+
+/** What the index reads of a skill's text besides its name, description and keywords: its headings and its first `INDEXED_START` characters, front matter skipped. */
+export type IndexedText = { headings: string; start: string };
+
+/** The parts of a skill's text the index reads: `when_to_use` from its front matter, its headings, the start of its body. Nothing else of the text is needed to rank it. */
+export function indexedText(text: string): { whenToUse?: string; indexed: IndexedText } {
+  const body = withoutFrontMatter(text);
+  const whenToUse = frontMatterValue(text, "when_to_use");
+  return { ...(whenToUse ? { whenToUse } : {}), indexed: { headings: headingsOf(body), start: body.slice(0, INDEXED_START) } };
 }
 
 type Posting = { doc: number; tf: number; fields: number };
@@ -200,18 +221,25 @@ type Posting = { doc: number; tf: number; fields: number };
 export type SkillIndex = {
   docs: readonly RankDoc[];
   postings: ReadonlyMap<string, readonly Posting[]>;
-  /** Each skill's name, description and text in lowercase, to find a repository it names. */
+  /** Each skill's name, description and text in lowercase (what the index reads of it, when that is all it has), to find a repository it names. */
   texts: readonly string[];
 };
 
-function fieldTokens(doc: RankDoc): Record<Field, string[]> {
+/** What the index reads of a skill's text: given (`indexed`), or from its whole text. */
+function viewOf(doc: RankDoc): IndexedText {
+  if (doc.indexed) return doc.indexed;
   const text = withoutFrontMatter(doc.body ?? "");
+  return { headings: headingsOf(text), start: text.slice(0, INDEXED_START) };
+}
+
+function fieldTokens(doc: RankDoc): Record<Field, string[]> {
+  const view = viewOf(doc);
   return {
     name: [...new Set([...tokenize(doc.slug ?? ""), ...tokenize(doc.name)])],
     description: tokenize(`${doc.description ?? ""} ${doc.whenToUse ?? ""}`),
     keywords: tokenize((doc.keywords ?? []).join(" ")),
-    headings: tokenize(headingsOf(text)),
-    body: tokenize(text.slice(0, BODY_CHARS)),
+    headings: tokenize(view.headings),
+    body: tokenize(view.start),
   };
 }
 
@@ -246,7 +274,7 @@ export function buildSkillIndex(docs: readonly RankDoc[]): SkillIndex {
       postings.set(token, list);
     }
   });
-  const texts = docs.map((doc) => `${doc.name}\n${doc.description ?? ""}\n${doc.whenToUse ?? ""}\n${doc.body ?? ""}`.toLowerCase());
+  const texts = docs.map((doc) => `${doc.name}\n${doc.description ?? ""}\n${doc.whenToUse ?? ""}\n${doc.indexed ? `${doc.indexed.start}\n${doc.indexed.headings}` : (doc.body ?? "")}`.toLowerCase());
   return { docs, postings, texts };
 }
 

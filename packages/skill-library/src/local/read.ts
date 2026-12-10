@@ -107,8 +107,9 @@ export async function localCards(copy: LocalCopy, space: LocalSpace, usage: Loca
   return cards;
 }
 
-export async function localFinder(copy: LocalCopy, space: LocalSpace, usage?: LocalUsage): Promise<SkillFinder> {
-  return skillFinder(await localCards(copy, space, usage ?? (await readUsage(copy.root))));
+/** The finder for one space of the copy; `ensemble`: Ensemble's own skills ranked with them (`sharedSkillCards`). */
+export async function localFinder(copy: LocalCopy, space: LocalSpace, usage?: LocalUsage, ensemble: readonly SkillCard[] = []): Promise<SkillFinder> {
+  return skillFinder([...(await localCards(copy, space, usage ?? (await readUsage(copy.root)))), ...ensemble]);
 }
 
 /** A skill's whole text from the copy. */

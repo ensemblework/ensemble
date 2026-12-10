@@ -3,8 +3,7 @@
  * the skills that fit a task, with the bodies of the clearly best one or two loaded at once, within a
  * character budget. A skill run by hand only (`manualOnly`) is listed but never loaded by itself.
  */
-import type { SkillKind } from "@ensemble/shared-types";
-import { buildSkillIndex, rankSkills, withoutFrontMatter, type RankDoc, type RankedSkill, type SkillIndex } from "./rank.js";
+import { buildSkillIndex, indexedText, rankSkills, withoutFrontMatter, type FinderKind, type RankDoc, type RankedSkill, type SkillIndex } from "./rank.js";
 
 export const FIND_LIMIT = 3;
 export const FIND_LIMIT_MAX = 5;
@@ -18,7 +17,7 @@ export type FindSkillInput = {
   task: string;
   repo?: string;
   files?: readonly string[];
-  kinds?: readonly SkillKind[];
+  kinds?: readonly FinderKind[];
   limit?: number;
 };
 
@@ -38,7 +37,7 @@ export type SkillCard = RankDoc & {
 export type FindSkillMatch = {
   id: string;
   name: string;
-  kind: SkillKind;
+  kind: FinderKind;
   description: string;
   score: number;
   why: string[];
@@ -50,7 +49,7 @@ export type FindSkillMatch = {
 export type LoadedSkill = {
   id: string;
   name: string;
-  kind: SkillKind;
+  kind: FinderKind;
   /** The body without front matter, wrapped in `<skill_content>` with its resources listed. */
   content: string;
   folder?: string;
@@ -63,6 +62,32 @@ export type FindSkillResult = {
   skills: LoadedSkill[];
   note: string;
 };
+
+/** An Ensemble skill's id in find-skill: `ensemble:<name>` (the owner's skills have database ids). */
+export const ENSEMBLE_SKILL_ID = (name: string): string => `ensemble:${name}`;
+
+/** What an Ensemble skill gives the index, from the compiled module (hosted) or share/skills (local): the same fields either way. */
+export type EnsembleSkillText = { name: string; description: string; keywords: readonly string[]; body: string; references: readonly string[] };
+
+/**
+ * One of Ensemble's own skills as a card: what the index reads of its text (not the text: a load reads it from the
+ * module or the file), its references as resources, its folder when it is on this computer.
+ */
+export function ensembleCard(skill: EnsembleSkillText, folder?: string): SkillCard {
+  const body = withoutFrontMatter(skill.body).trim();
+  return {
+    id: ENSEMBLE_SKILL_ID(skill.name),
+    name: skill.name,
+    slug: skill.name,
+    kind: "ensemble",
+    description: skill.description,
+    keywords: skill.keywords,
+    indexed: indexedText(body).indexed,
+    size: body.length,
+    resources: skill.references,
+    ...(folder ? { folder } : {}),
+  };
+}
 
 const attr = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 /** A closing tag of the wrapper inside a skill's text or a file name would end the wrapper early. */
@@ -154,11 +179,16 @@ export async function findSkill(
   return { matches, loadedAutomatically: skills.map((skill) => skill.id), skills, note: matches.length ? FIND_NOTE : FIND_NONE };
 }
 
-/** A skill by id, or by its exact name or slug when an agent passes that instead. */
+/**
+ * A skill by id, or by its exact name or slug when an agent passes that instead. A name is the owner's skill
+ * first: one of Ensemble's of the same name answers only to its id (`ensemble:<name>`) or when the owner has none.
+ */
 export function cardFor(finder: SkillFinder, wanted: string): SkillCard | undefined {
   const exact = finder.cards.get(wanted);
   if (exact) return exact;
   const key = wanted.trim().toLowerCase();
   const named = [...finder.cards.values()].filter((card) => card.name.toLowerCase() === key || card.slug?.toLowerCase() === key);
-  return named.length === 1 ? named[0] : undefined;
+  const own = named.filter((card) => card.kind !== "ensemble");
+  const pick = own.length ? own : named;
+  return pick.length === 1 ? pick[0] : undefined;
 }
