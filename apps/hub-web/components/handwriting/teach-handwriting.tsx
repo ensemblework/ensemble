@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eraser, Hand, MousePointer2, PenLine, Redo2, Undo2, X } from "lucide-react";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { type Glyph, type StyleProfile, renderInkSpec, strokeSvgPath } from "@ensemble/drawing";
+import { type Glyph, type StyleProfile, ownGlyph, renderInkSpec, strokeSvgPath } from "@ensemble/drawing";
 import { confirmAction } from "@/components/ask-dialog";
 import { InkLayer, InkOverlay, useInk } from "@/components/ink";
 import { useHubScheme } from "@/components/ink/context";
@@ -12,8 +12,8 @@ import type { InkMode } from "@/components/ink/input";
 import { PEN_COLORS, PEN_WIDTHS, displayColor } from "@/components/ink/theme";
 import { markUnsaved } from "@/components/settings/unsaved";
 import { useToast } from "@/components/toast";
-import { SectionCard, SkeletonRows, cx } from "@/components/ui";
-import { ApiError } from "@/lib/api";
+import { SectionCard, SettingRow, SkeletonRows, Toggle, cx } from "@/components/ui";
+import { ApiError, api } from "@/lib/api";
 import { DRAWING_STYLE_QUERY, type DrawingStyleView, drawingStyleApi } from "@/lib/api-draw-style";
 import {
   GUIDE,
@@ -57,11 +57,18 @@ export function HandwritingTab() {
   return <Teach key={generation} view={query.data} onReload={reload} />;
 }
 
-/** Pen first on a touch screen (a finger scrolls); a mouse writes on a computer without one. */
+/**
+ * Pen first on a tablet (a finger scrolls); a mouse writes on a computer. The primary pointer decides, so a laptop
+ * with a touch screen still writes with its mouse.
+ */
 function startingMode(): InkMode {
   if (typeof window === "undefined" || !window.matchMedia) return "pen";
-  return window.matchMedia("(any-pointer: coarse)").matches ? "pen" : "draw";
+  return window.matchMedia("(pointer: coarse)").matches ? "pen" : "draw";
 }
+
+/** The account's switch, as Settings › Account shows it (docs/stylus-drawing-build.md D6). */
+const CONSENT_TITLE = "Let Ensemble's AI read and learn my handwriting";
+const CONSENT_NOTE = "Needed to save your handwriting. Turning this off deletes the handwriting you taught and what was learned.";
 
 type Boxes = ReadonlyMap<string, InkElement[]>;
 
@@ -70,7 +77,7 @@ function boxesFrom(profile: StyleProfile | null): Map<string, InkElement[]> {
   if (!profile) return boxes;
   for (const section of TEACH_SECTIONS) {
     for (const key of section.keys) {
-      const glyph = profile.glyphs[key];
+      const glyph = ownGlyph(profile.glyphs, key);
       if (glyph) boxes.set(key, boxFromGlyph(glyph, section.box, profile.pen));
     }
   }
@@ -80,6 +87,32 @@ function boxesFrom(profile: StyleProfile | null): Map<string, InkElement[]> {
 function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Promise<void> }) {
   const client = useQueryClient();
   const toast = useToast();
+  // Saving needs the account's switch on; turning it off here deletes the handwriting, so it asks first.
+  const me = useQuery({ queryKey: ["me"], queryFn: api.me, staleTime: 30_000 });
+  const allowed = me.data?.user.handwritingAi === true;
+  const consent = useMutation({
+    mutationFn: (on: boolean) => api.updateMe({ handwritingAi: on }),
+    onSuccess: async (result, on) => {
+      client.setQueryData<Awaited<ReturnType<typeof api.me>>>(["me"], (old) => (old ? { ...old, user: { ...old.user, ...result.user } } : old));
+      if (!on) {
+        toast("Turned off. Your handwriting is deleted.", { tone: "ok" });
+        await onReload();
+      }
+    },
+    onError: (error) => toast((error as Error).message, { tone: "error" }),
+  });
+  const switchConsent = async (on: boolean) => {
+    if (!on && view.profile) {
+      const yes = await confirmAction({
+        title: "Turn off and delete your handwriting?",
+        body: "Ensemble stops reading and learning your handwriting, and deletes the letters you taught and what was learned. Your drawings and notes stay as they are.",
+        confirm: "Turn off and delete",
+        danger: true,
+      });
+      if (!yes) return;
+    }
+    consent.mutate(on);
+  };
   const [mode, setMode] = useState<InkMode>(startingMode);
   const [boxes, setBoxes] = useState<Boxes>(() => boxesFrom(view.profile));
   const [dirty, setDirty] = useState(false);
@@ -154,6 +187,11 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
           }
         >
           <Preview base={view.profile} boxes={boxes} glyphs={glyphs} />
+          <div className="hw-consent">
+            <SettingRow title={CONSENT_TITLE} description={CONSENT_NOTE}>
+              <Toggle label={CONSENT_TITLE} checked={allowed} disabled={!me.data || consent.isPending} onChange={(on) => void switchConsent(on)} />
+            </SettingRow>
+          </div>
         </SectionCard>
 
         <div className="hw-sheet">
@@ -180,7 +218,7 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
         {dirty || conflict ? (
           <div className="hw-savebar" role="region" aria-label="Save handwriting">
             <p className="hw-savebar-text" role={conflict ? "alert" : undefined}>
-              {conflict ?? (written ? "Your handwriting has changes that are not saved." : "Every box is empty. Saving keeps no letters.")}
+              {conflict ?? (!allowed ? "To save your handwriting, turn on “Let Ensemble's AI read and learn my handwriting” above." : written ? "Your handwriting has changes that are not saved." : "Every box is empty. Saving keeps no letters.")}
             </p>
             <div className="hw-savebar-actions">
               {conflict ? (
@@ -192,7 +230,7 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
                   <button type="button" className="btn" disabled={save.isPending} onClick={() => void onReload()}>
                     Discard
                   </button>
-                  <button type="button" className="btn-primary" disabled={save.isPending || (!written && !saved)} onClick={() => save.mutate()}>
+                  <button type="button" className="btn-primary" disabled={!allowed || save.isPending || (!written && !saved)} onClick={() => save.mutate()}>
                     {save.isPending ? "Saving…" : "Save handwriting"}
                   </button>
                 </>
@@ -243,14 +281,21 @@ function Preview({ base, boxes, glyphs }: { base: StyleProfile | null; boxes: Bo
     // The writing space has 6 units of room of its own on each side; the rest of the inset is added here.
     const x = PAPER_INSET - 6 * scale + ((1 - scale) * column) / 2;
     const y = (size.height - ink * scale) / 2;
-    return { elements: out.elements, transform: `translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${scale.toFixed(3)})` };
+    const words = spec.items[0]?.kind === "write" ? spec.items[0].text.replace(/\n/g, " ") : "";
+    return { elements: out.elements, words, transform: `translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${scale.toFixed(3)})` };
   }, [glyphs, profile, size, text]);
   const taught = Object.keys(glyphs).length > 0;
   const missing = useMemo(() => (taught ? missingCharacters(text, glyphs) : []), [glyphs, taught, text]);
 
   return (
     <div className="hw-preview">
-      <div ref={paper} className="hw-paper" data-preview={rendered ? "ink" : "empty"}>
+      <div
+        ref={paper}
+        className="hw-paper"
+        data-preview={rendered ? "ink" : "empty"}
+        role={rendered ? "img" : undefined}
+        aria-label={rendered ? `Preview: “${rendered.words}” in your handwriting` : undefined}
+      >
         {rendered ? (
           <InkOverlay elements={rendered.elements} transform={rendered.transform} scheme={scheme} />
         ) : (

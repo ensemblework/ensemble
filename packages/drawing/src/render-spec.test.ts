@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { handProfile } from "./glyph-fixtures.js";
 import { compareIndex } from "./order.js";
-import { INK_SPEC_ELEMENTS_MAX, renderInkSpec } from "./render-spec.js";
-import type { InkSpec } from "./spec.js";
+import { INK_SPEC_BYTES_MAX, INK_SPEC_ELEMENTS_MAX, STROKE_POINTS_MAX, WRITING_SPACE_MAX, renderInkSpec } from "./render-spec.js";
+import { type InkSpec, validateInkSpec } from "./spec.js";
 import { inkToSvg, markFit, placeStroke } from "./stroke.js";
-import { defaultStyleProfile } from "./style.js";
+import { GLYPH_INK_MAX, GLYPH_POINTS_MAX, type Glyph, type StyleProfile, defaultStyleProfile, glyphBody, glyphMap, validateStyleProfile } from "./style.js";
 import type { Anchor, FreedrawElement } from "./types.js";
-import { validateElement } from "./validate.js";
+import { jsonBytes, validateElement } from "./validate.js";
 
 const NOW = 1_765_000_000_000;
 const options = { seed: 7, change: "chg_test.1", now: NOW };
@@ -277,4 +277,150 @@ test("snapshot: handwriting on a whiteboard with a slant and wobble of its own",
   assert.deepEqual(out.typed, []);
   assert.ok(out.elements.length > 20);
   matchSnapshot("render-spec-whiteboard.svg", inkToSvg(out.elements, { background: "#ffffff" }).svg);
+});
+
+/** A hand with every small letter and an underscore, each an "o" ring: enough to write any lowercase word. */
+function ringHand(): StyleProfile {
+  const o = handProfile().glyphs.o!;
+  const glyphs = glyphMap();
+  for (const char of "abcdefghijklmnopqrstuvwxyz_") glyphs[char] = o;
+  return { ...defaultStyleProfile(), glyphs };
+}
+
+test("words named like an object's built-in members are written letter by letter, never looked up on a prototype", () => {
+  const text = "constructor toString __proto__ valueOf hasOwnProperty";
+  const out = renderInkSpec({ items: [{ kind: "write", text, at: { after: "b1" } }] }, ringHand(), options);
+  assert.deepEqual(out.typed, []);
+  assert.equal(out.elements.length, [...text.replace(/ /g, "")].length, "one ring a letter");
+  // A capital borrows its small letter (here "S" and "V"); a profile round-tripped through JSON behaves the same.
+  const stored = validateStyleProfile(JSON.parse(JSON.stringify(ringHand())));
+  assert.ok(stored.ok);
+  assert.equal(renderInkSpec({ items: [{ kind: "write", text, at: { after: "b1" } }] }, stored.profile, options).elements.length, out.elements.length);
+});
+
+test("a capital the person has not written borrows their small letter, never the other way", () => {
+  const capitalsOnly = { ...defaultStyleProfile(), glyphs: Object.assign(glyphMap(), { H: handProfile().glyphs.h! }) };
+  const small = renderInkSpec({ items: [{ kind: "write", text: "hh", at: { after: "b1" } }] }, capitalsOnly, options);
+  assert.equal(small.typed[0]?.reason, 'No handwriting for "h" yet.', "a small letter does not borrow a capital");
+  const borrowed = renderInkSpec({ items: [{ kind: "write", text: "Hello", at: { after: "b1" } }] }, handProfile(), options);
+  assert.deepEqual(borrowed.typed, []);
+});
+
+test("letters are spaced by their bodies: a bar reaches over the next letter", () => {
+  const profile = handProfile({ pen: { ...defaultStyleProfile().pen, wobble: 0 } });
+  const out = renderInkSpec({ items: [{ kind: "write", text: "Tu", at: { x: 0, y: 0 } }] }, profile, options);
+  // "T" borrows "t": its crossbar reaches right of its stem; "u" starts within the bar's reach.
+  const right = (element: FreedrawElement) => element.x + Math.max(...element.points.map(([x]) => x));
+  const left = (element: FreedrawElement) => element.x + Math.min(...element.points.map(([x]) => x));
+  const [stem, bar, cup] = out.elements as [FreedrawElement, FreedrawElement, FreedrawElement];
+  assert.ok(left(cup) < right(bar) + profile.pen.letterSpacing * profile.pen.size, `u at ${left(cup)}, the bar ends at ${right(bar)}`);
+  assert.ok(right(stem) < left(cup), "but the stems never touch");
+});
+
+test("on a diagram the writing hangs under its block, anchored to it", () => {
+  const out = renderInkSpec({ items: [{ kind: "write", text: "hello", at: { node: "n1" } }] }, handProfile(), { ...options, layout: { nodes: (id) => (id === "n1" ? { w: 240, h: 90 } : undefined) } });
+  assert.ok(out.elements.length > 0);
+  for (const element of out.elements) {
+    assert.deepEqual(element.customData?.ensemble?.anchor, { kind: "node", id: "n1", w: 240, h: 90 });
+    assert.ok(element.y > 90, "below the block");
+    assert.ok(validateElement(element).ok);
+  }
+  const unsized = renderInkSpec({ items: [{ kind: "write", text: "hello", at: { node: "n2" } }] }, handProfile(), options);
+  assert.deepEqual(unsized.elements[0]!.customData?.ensemble?.anchor, { kind: "node", id: "n2", w: 200, h: 80 });
+});
+
+test("a render never makes more than the target has room for, and checks its change id", () => {
+  const roomy = renderInkSpec({ items: [{ kind: "write", text: "hello", at: { after: "b1" } }, { kind: "mark", type: "circle", target: { block: "b2", quote: "x" } }] }, handProfile(), { ...options, room: 3 });
+  assert.equal(roomy.typed[0]?.reason, "There is no room for that much ink here.");
+  assert.equal(roomy.elements.length, 1, "the mark still fits");
+  const full = renderInkSpec({ items: [{ kind: "mark", type: "underline", target: { block: "b2", quote: "x" } }] }, handProfile(), { ...options, room: 0 });
+  assert.deepEqual(full.elements, []);
+  assert.equal(full.skipped[0]?.reason, "There is no room for more ink here.");
+  assert.throws(() => renderInkSpec({ items: [{ kind: "write", text: "hello", at: { after: "b1" } }] }, handProfile(), { ...options, change: "two words" }), TypeError);
+});
+
+test("writing taller than a writing space may be goes into several, one after the other", () => {
+  const big = handProfile({ pen: { ...defaultStyleProfile().pen, size: 40 } });
+  const text = Array.from({ length: 60 }, () => "hello world").join("\n");
+  const out = renderInkSpec({ items: [{ kind: "write", text, size: "heading", at: { after: "b1" } }] }, big, { ...options, column: 400 });
+  assert.deepEqual(out.typed, []);
+  assert.ok(out.spaces.length >= 2, `${out.spaces.length} spaces`);
+  assert.equal(out.spaces[0]!.after, "b1");
+  for (let i = 1; i < out.spaces.length; i += 1) assert.equal(out.spaces[i]!.after, out.spaces[i - 1]!.id, "each after the last");
+  for (const space of out.spaces) assert.ok(space.space <= WRITING_SPACE_MAX && space.space >= 0.05, String(space.space));
+  const ids = new Set(out.spaces.map((space) => space.id));
+  for (const element of out.elements) {
+    const anchor = element.customData!.ensemble!.anchor as { id: string };
+    assert.ok(ids.has(anchor.id));
+    const space = out.spaces.find((item) => item.id === anchor.id)!;
+    for (const [, py] of element.points) assert.ok(element.y + py >= 0 && element.y + py <= space.space * 400 + 0.01);
+  }
+});
+
+/** A random profile within the stored bounds: big pens, long glyphs, many strokes. */
+function randomProfile(next: () => number): StyleProfile {
+  const glyphs = glyphMap();
+  for (const char of "abcdefghijklmnopqrstuvwxyzT.,") {
+    const strokes = Array.from({ length: 1 + Math.floor(next() * 15) }, () => {
+      const count = 2 + Math.floor(next() * (GLYPH_POINTS_MAX / 16 - 2));
+      let x = next() * 12;
+      let y = -4 + next() * 6;
+      const points: Array<[number, number]> = [];
+      for (let i = 0; i < count; i += 1) {
+        x = Math.min(12, Math.max(0, x + (next() - 0.5) * 1.5));
+        y = Math.min(2, Math.max(-4, y + (next() - 0.5) * 1.5));
+        points.push([Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000]);
+      }
+      return { points, pressures: next() < 0.5 ? [] : points.map(() => Math.round(next() * 1000) / 1000) };
+    });
+    const glyph: Glyph = { strokes, ...glyphBody(strokes, 12) };
+    if (validateStyleProfile({ ...defaultStyleProfile(), glyphs: { [char]: glyph } }).ok) glyphs[char] = glyph;
+  }
+  // The heaviest glyph a profile may hold: 15 strokes across the whole box, near the ink cap.
+  const heavy = Array.from({ length: 15 }, (_, i) => ({ points: [[0, -4 + (i % 6)], [12, 2 - (i % 6)]] as Array<[number, number]>, pressures: [] }));
+  glyphs.H = { strokes: heavy, ...glyphBody(heavy, 12) };
+  const pen = { ...defaultStyleProfile().pen, size: 3 + next() * 37, slant: (next() - 0.5) * 90, lineSpacing: 1 + next() * 7, letterSpacing: -0.5 + next() * 2.5, wordSpacing: 0.1 + next() * 3.9, wobble: next() * 0.5 };
+  const checked = validateStyleProfile({ ...defaultStyleProfile(), pen, glyphs });
+  assert.ok(checked.ok, checked.ok ? "" : checked.reason);
+  return checked.profile;
+}
+
+test("property: any stored profile and any valid spec make valid elements within every bound", () => {
+  let state = 20261210;
+  const next = () => ((state = (state * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+  const words = ["hello", "Ta.", "the", "a,b", "quick", "xyz", "H"];
+  let drawn = 0;
+  let fellBack = 0;
+  for (let run = 0; run < 24; run += 1) {
+    const profile = randomProfile(next);
+    const items: InkSpec["items"] = Array.from({ length: 1 + Math.floor(next() * 6) }, () => {
+      const text = Array.from({ length: 1 + Math.floor(next() * 40) }, () => words[Math.floor(next() * words.length)]).join(next() < 0.2 ? "\n" : " ");
+      const where = next();
+      const size = (["body", "heading", "small"] as const)[Math.floor(next() * 3)];
+      if (where < 0.4) return { kind: "write" as const, text, size, at: { after: "b1" } };
+      if (where < 0.6) return { kind: "write" as const, text, size, at: { node: "n1" } };
+      if (where < 0.8) return { kind: "write" as const, text, size, at: { x: (next() - 0.5) * 2_000_000, y: (next() - 0.5) * 2_000_000 } };
+      return { kind: "mark" as const, type: (["circle", "underline", "highlight", "strike", "box"] as const)[Math.floor(next() * 5)], target: { block: "b2", quote: "words ".repeat(1 + Math.floor(next() * 80)).trim() } };
+    });
+    const spec = validateInkSpec({ items });
+    assert.ok(spec.ok, spec.ok ? "" : spec.reason);
+    const column = 80 + Math.floor(next() * 1200);
+    const out = renderInkSpec(spec.spec, profile, { ...options, seed: run, column });
+    assert.deepEqual(renderInkSpec(spec.spec, profile, { ...options, seed: run, column }), out, "deterministic");
+    assert.ok(out.elements.length <= INK_SPEC_ELEMENTS_MAX);
+    let bytes = 0;
+    for (const element of out.elements) {
+      const checked = validateElement(element);
+      assert.ok(checked.ok, checked.ok ? "" : `run ${run}: ${checked.reason}`);
+      assert.ok(element.points.length <= STROKE_POINTS_MAX);
+      bytes += jsonBytes(element);
+    }
+    assert.ok(bytes <= INK_SPEC_BYTES_MAX, `run ${run}: ${bytes} bytes`);
+    for (const space of out.spaces) assert.ok(space.space <= WRITING_SPACE_MAX, `run ${run}: a space of ${space.space} column widths`);
+    drawn += out.elements.length;
+    fellBack += out.typed.filter((item) => /Too long|Too large|no room/.test(item.reason)).length;
+  }
+  assert.ok(drawn > 1_000, `the runs drew ink (${drawn} strokes)`);
+  assert.ok(fellBack > 0, "and some writing was too much for one change");
+  assert.ok(GLYPH_INK_MAX >= 15 * 13, "the heavy glyph is within the cap");
 });

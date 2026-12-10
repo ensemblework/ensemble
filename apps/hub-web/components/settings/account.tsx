@@ -102,7 +102,7 @@ export function AccountSection() {
     mutationFn: (on: boolean) => api.updateMe({ handwritingAi: on }),
     onSuccess: (result, on) => {
       client.setQueryData<Awaited<ReturnType<typeof api.me>>>(["me"], (old) => (old ? { ...old, user: { ...old.user, ...result.user } } : old));
-      toast(on ? "Ensemble's AI can now read your handwriting." : "Turned off. What was read of your handwriting is deleted.", { tone: "ok" });
+      toast(on ? "Ensemble's AI can now read your handwriting." : "Turned off. What was read of your handwriting, and the handwriting you taught, is deleted.", { tone: "ok" });
     },
     onError: (error) => toast((error as Error).message, { tone: "error" }),
   });
@@ -289,7 +289,7 @@ export function AccountSection() {
         <div className="mt-3 divide-y divide-[var(--line)]">
           <SettingRow
             title="Let Ensemble's AI read and learn my handwriting"
-            description="Agents always read your typed text and the marks you make on it. With this on, they also read your handwriting when you or your node asks about a page, with your Automations model, and show it as uncertain. Turning it off deletes what was read; answers already given in chats keep what they quoted."
+            description="Agents always read your typed text and the marks you make on it. With this on, they also read your handwriting when you or your node asks about a page, with your Automations model, and show it as uncertain. Turning it off deletes what was read and the handwriting you taught or Ensemble learned (Settings › Handwriting); answers already given in chats keep what they quoted."
           >
             <Toggle
               label="Let Ensemble's AI read and learn my handwriting"

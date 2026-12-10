@@ -1,4 +1,4 @@
-import { type Glyph, type GlyphPoint, defaultStyleProfile, type StyleProfile } from "./style.js";
+import { type Glyph, type GlyphPoint, defaultStyleProfile, glyphBody, glyphMap, type StyleProfile } from "./style.js";
 
 // A tiny single-stroke hand for tests: enough letters for "hello world", "Q3 goals:", "turn it in." and a few
 // more, in em units (baseline 0, x-height -1). Not anyone's handwriting; the shapes only need to read.
@@ -39,18 +39,16 @@ function glyph(strokes: GlyphPoint[][], pressure: boolean): Glyph {
   let minX = Infinity;
   let maxX = -Infinity;
   for (const stroke of strokes) for (const [x] of stroke) [minX, maxX] = [Math.min(minX, x), Math.max(maxX, x)];
-  return {
-    strokes: strokes.map((points) => ({
-      points: points.map(([x, y]) => [round(x - minX), y] as GlyphPoint),
-      pressures: pressure ? points.map((_, i) => round(0.35 + 0.3 * Math.sin((PI * i) / Math.max(1, points.length - 1)))) : [],
-    })),
-    advance: round(Math.max(0.05, maxX - minX)),
-  };
+  const out = strokes.map((points) => ({
+    points: points.map(([x, y]) => [round(x - minX), y] as GlyphPoint),
+    pressures: pressure ? points.map((_, i) => round(0.35 + 0.3 * Math.sin((PI * i) / Math.max(1, points.length - 1)))) : [],
+  }));
+  return { strokes: out, ...glyphBody(out, maxX - minX) };
 }
 
 /** The test hand's glyphs; every second letter has no pressure, as if written with a mouse. */
 export function handGlyphs(): Record<string, Glyph> {
-  return Object.fromEntries(Object.entries(SHAPES).map(([char, strokes], i) => [char, glyph(strokes, i % 2 === 0)]));
+  return Object.assign(glyphMap(), Object.fromEntries(Object.entries(SHAPES).map(([char, strokes], i) => [char, glyph(strokes, i % 2 === 0)])));
 }
 
 export function handProfile(changes: Partial<StyleProfile> = {}): StyleProfile {

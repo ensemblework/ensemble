@@ -24,8 +24,9 @@ const SESSION_NO_INK = process.env.SESSION_NO_INK ?? "";
 if (!SESSION) throw new Error("Set SESSION to an ensemble_session with the drawings module on.");
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
-const call = async (method, path) => {
-  const response = await fetch(`${API}${path}`, { method, headers: { cookie: `ensemble_session=${SESSION}` } });
+const call = async (method, path, body) => {
+  const headers = { cookie: `ensemble_session=${SESSION}`, ...(body === undefined ? {} : { "content-type": "application/json" }) };
+  const response = await fetch(`${API}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await response.text();
   return { status: response.status, json: text ? JSON.parse(text) : null };
 };
@@ -206,6 +207,16 @@ if (SESSION_NO_INK) {
   assert.equal(await page.locator(".hw-paper").getAttribute("data-preview"), "ink");
   assert.equal(await page.locator(".hw-missing kbd").count(), 0, "every letter of the sentence is taught");
   assert.ok((await page.locator(".hw-paper path").count()) > 40, "the sentence is drawn in the taught hand");
+  // Saving needs the account's handwriting switch: off, Save waits and says why.
+  const consent = page.getByRole("switch", { name: "Let Ensemble's AI read and learn my handwriting" });
+  assert.equal(await consent.getAttribute("aria-checked"), "false");
+  await page.locator(".hw-savebar").getByText("turn on").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Save handwriting" }).isDisabled(), true, "no save without the switch");
+  const refusal = await call("PUT", "/api/drawings/style", { profile: {}, version: 0 });
+  assert.equal(refusal.status, 403, "nor through the API");
+  assert.match(refusal.json.error, /read and learn my handwriting/);
+  await consent.click();
+  await page.waitForFunction(() => document.querySelector('[role="switch"][aria-checked="true"]'));
   await page.locator(".hw-savebar").getByText("not saved").waitFor();
   await scrollTo(page, '[data-section="words"]', -40);
   await page.waitForTimeout(300);
@@ -340,6 +351,27 @@ if (SESSION_NO_INK) {
   assert.deepEqual(errors, []);
   await context.close();
   console.log("ok: Delete forgets the handwriting");
+}
+
+// ---------------------------------------------------------------- turning the switch off deletes it
+
+{
+  const { context, page, cdp, errors } = await open();
+  await write(page, cdp, "o");
+  await page.getByRole("button", { name: "Save handwriting" }).click();
+  await page.locator(".hw-savebar").waitFor({ state: "detached", timeout: 20_000 });
+  assert.equal((await call("GET", "/api/drawings/style")).json.glyphCount, 1);
+  await scrollTo(page, null);
+  await page.getByRole("switch", { name: "Let Ensemble's AI read and learn my handwriting" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Turn off and delete your handwriting?").waitFor();
+  await dialog.getByRole("button", { name: "Turn off and delete" }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".hw-cell[data-written]").length === 0, null, { timeout: 20_000 });
+  assert.equal((await call("GET", "/api/drawings/style")).json.profile, null, "the taught letters went with the switch");
+  assert.equal((await call("GET", "/api/auth/me")).json.user.handwritingAi, false);
+  assert.deepEqual(errors, []);
+  await context.close();
+  console.log("ok: turning the switch off deletes the handwriting");
 }
 
 await browser.close();

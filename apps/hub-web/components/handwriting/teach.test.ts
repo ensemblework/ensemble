@@ -110,9 +110,22 @@ test("the profile takes the glyphs and the pen most used, and keeps everything e
   assert.equal(profileFromBoxes(null, new Map()).pen.color, defaultStyleProfile().pen.color);
 });
 
+test("a save keeps glyphs the page does not teach, and a cleared box removes its own", () => {
+  const learned = glyphFromBox(ell())!;
+  const base = { ...defaultStyleProfile(), glyphs: Object.assign(Object.create(null), { meeting: learned, o: learned, l: learned }) };
+  // The "o" box was cleared; "l" is written again; "meeting" is a word the learning job added.
+  const profile = profileFromBoxes(base, new Map([["l", ell(40)], ["o", []]]));
+  assert.deepEqual(Object.keys(profile.glyphs).sort(), ["l", "meeting"]);
+  assert.equal(profile.glyphs.meeting, learned);
+  assert.equal(Object.getPrototypeOf(profile.glyphs), null);
+});
+
 test("the preview writes the words it can, and names the letters still to teach", () => {
   const glyphs = glyphsFromBoxes(new Map([["l", ell()], ["o", oh()]]));
   assert.deepEqual(missingCharacters("Lol, lo", glyphs), [","], "a capital borrows its small letter");
+  assert.deepEqual(missingCharacters("constructor toString", glyphs).includes("c"), true, "no prototype member counts as a glyph");
+  const capitals = glyphsFromBoxes(new Map([["L", ell()]]));
+  assert.deepEqual(missingCharacters("Ll", capitals), ["l"], "a small letter never borrows its capital");
   assert.deepEqual(previewSpec("lol ox lo\nzz", glyphs), { items: [{ kind: "write", text: "lol lo", size: "heading", at: { after: "preview" } }] });
   assert.equal(previewSpec("xyz", glyphs), null);
   const spec = previewSpec("lol lo", glyphs)!;

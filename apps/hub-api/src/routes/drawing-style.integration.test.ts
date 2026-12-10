@@ -16,10 +16,17 @@ after(() => h.close());
 const URL = "/api/drawings/style";
 type View = { profile: StyleProfile | null; version: number; glyphCount: number; updatedAt: string | null };
 
-async function person(): Promise<HttpUser> {
+async function person({ consent = true } = {}): Promise<HttpUser> {
   const user = await h.asUser();
   await h.prisma.user.update({ where: { id: user.id }, data: { onboardingRole: "student", onboardingCompletedAt: new Date(), emailVerifiedAt: new Date() } });
+  if (consent) await allowHandwriting(user, true);
   return user;
+}
+
+/** "Let Ensemble's AI read and learn my handwriting", as Settings › Account turns it on and off. */
+async function allowHandwriting(user: HttpUser, on: boolean) {
+  const response = await user.inject({ method: "PATCH", url: "/api/auth/me", payload: { handwritingAi: on } });
+  assert.equal(response.statusCode, 200, response.body);
 }
 
 function as(user: HttpUser, request: InjectOptions, space?: string) {
@@ -62,7 +69,7 @@ test("a person saves, reads, replaces and deletes their handwriting", async () =
   assert.equal(removed.statusCode, 204);
   assert.equal((await mira.inject({ method: "GET", url: URL })).json().profile, null);
   assert.equal((await mira.inject({ method: "DELETE", url: URL })).statusCode, 204, "deleting nothing is fine");
-  const again = (await mira.inject({ method: "PUT", url: URL, payload: { profile: taught() } })).json() as View;
+  const again = (await mira.inject({ method: "PUT", url: URL, payload: { profile: taught(), version: 0 } })).json() as View;
   assert.equal(again.version, 1, "a new profile starts over");
 });
 
@@ -75,13 +82,14 @@ test("a profile that fails a check is refused with the reason, and nothing is sa
     [null, /profile must be an object/],
   ];
   for (const [profile, reason] of cases) {
-    const response = await mira.inject({ method: "PUT", url: URL, payload: { profile } });
+    const response = await mira.inject({ method: "PUT", url: URL, payload: { profile, version: 0 } });
     assert.equal(response.statusCode, 400, response.body);
     assert.match(response.json().error, reason);
   }
   assert.equal((await mira.inject({ method: "PUT", url: URL, payload: { profile: taught(), version: -1 } })).statusCode, 400);
   const huge = { ...taught(), palette: ["#000000"], padding: "x".repeat(600 * 1024) };
-  assert.equal((await mira.inject({ method: "PUT", url: URL, payload: { profile: huge } })).statusCode, 413);
+  assert.equal((await mira.inject({ method: "PUT", url: URL, payload: { profile: huge, version: 0 } })).statusCode, 413);
+  assert.equal((await mira.inject({ method: "PUT", url: URL, payload: { profile: taught() } })).statusCode, 400, "a save names the version it replaces");
   assert.equal(await h.prisma.drawingStyleProfile.count({ where: { userId: mira.id } }), 0);
 });
 
@@ -99,14 +107,14 @@ test("a save over a newer copy is refused, so two tabs never undo each other", a
 test("the profile is personal: in someone else's space a member reads and writes only their own", async () => {
   const mira = await person();
   const vic = await person();
-  await mira.inject({ method: "PUT", url: URL, payload: { profile: taught("#e03131") } });
+  await mira.inject({ method: "PUT", url: URL, payload: { profile: taught("#e03131"), version: 0 } });
   await as(mira, { method: "POST", url: "/api/sharing/contacts", payload: { personId: vic.id } });
   const added = await as(mira, { method: "POST", url: `/api/sharing/spaces/${mira.id}/members`, payload: { personId: vic.id, role: "viewer" } });
   assert.equal(added.statusCode, 201, added.body);
 
   // A viewer may save: it is their own account's profile, not the space's content.
   assert.equal(((await as(vic, { method: "GET", url: URL }, mira.id)).json() as View).profile, null, "not the owner's");
-  const own = await as(vic, { method: "PUT", url: URL, payload: { profile: taught("#2f9e44") } }, mira.id);
+  const own = await as(vic, { method: "PUT", url: URL, payload: { profile: taught("#2f9e44"), version: 0 } }, mira.id);
   assert.equal(own.statusCode, 200, own.body);
   assert.equal(((await vic.inject({ method: "GET", url: URL })).json() as View).profile!.pen.color, "#2f9e44", "saved on vic's account");
   assert.equal(((await mira.inject({ method: "GET", url: URL })).json() as View).profile!.pen.color, "#e03131", "mira's is untouched");
@@ -117,7 +125,7 @@ test("the profile is personal: in someone else's space a member reads and writes
 
 test("the routes are off without the drawings module", async () => {
   const mira = await person();
-  await mira.inject({ method: "PUT", url: URL, payload: { profile: taught() } });
+  await mira.inject({ method: "PUT", url: URL, payload: { profile: taught(), version: 0 } });
   await h.prisma.user.update({ where: { id: mira.id }, data: { moduleSet: "diagrams" } });
   await h.prisma.session.updateMany({ where: { userId: mira.id }, data: { modules: "diagrams" } });
   for (const method of ["GET", "PUT", "DELETE"] as const) {
@@ -129,7 +137,7 @@ test("the routes are off without the drawings module", async () => {
 
 test("the profile goes with the account's export and deletion", async () => {
   const mira = await person();
-  await mira.inject({ method: "PUT", url: URL, payload: { profile: taught() } });
+  await mira.inject({ method: "PUT", url: URL, payload: { profile: taught(), version: 0 } });
   const exported = await exportAccountData(h.prisma, mira.id);
   const rows = exported.tables.drawing_style_profiles as unknown as Array<{ user_id: string; version: number; glyph_count: number; profile: StyleProfile }>;
   assert.equal(rows.length, 1);
@@ -137,4 +145,34 @@ test("the profile goes with the account's export and deletion", async () => {
   assert.deepEqual(Object.keys(rows[0]!.profile.glyphs).sort(), ["l", "o"]);
   await deleteAccountData(h.prisma, mira.id);
   assert.equal(await h.prisma.drawingStyleProfile.count({ where: { userId: mira.id } }), 0);
+});
+
+test("saving needs the handwriting setting, and turning it off deletes the handwriting", async () => {
+  const mira = await person({ consent: false });
+  const refused = await mira.inject({ method: "PUT", url: URL, payload: { profile: taught(), version: 0 } });
+  assert.equal(refused.statusCode, 403);
+  assert.match(refused.json().error, /Let Ensemble's AI read and learn my handwriting/);
+  assert.equal(await h.prisma.drawingStyleProfile.count({ where: { userId: mira.id } }), 0, "nothing stored");
+  // Reading and deleting stay open: there is nothing to read, and Delete always works.
+  assert.equal((await mira.inject({ method: "GET", url: URL })).statusCode, 200);
+  assert.equal((await mira.inject({ method: "DELETE", url: URL })).statusCode, 204);
+
+  await allowHandwriting(mira, true);
+  assert.equal((await mira.inject({ method: "PUT", url: URL, payload: { profile: taught(), version: 0 } })).statusCode, 200);
+  await allowHandwriting(mira, false);
+  assert.equal((await mira.inject({ method: "GET", url: URL })).json().profile, null, "taught glyphs go with the setting");
+  assert.equal(await h.prisma.drawingStyleProfile.count({ where: { userId: mira.id } }), 0);
+});
+
+test("only a signed-in page or the person's phone changes the handwriting", async () => {
+  const mira = await person();
+  await mira.inject({ method: "PUT", url: URL, payload: { profile: taught(), version: 0 } });
+  const key = await h.asToken(mira, "full");
+  assert.equal((await key.inject({ method: "GET", url: URL })).statusCode, 200, "a key may read it");
+  assert.equal((await key.inject({ method: "PUT", url: URL, payload: { profile: taught("#e03131"), version: 1 } })).statusCode, 403);
+  assert.equal((await key.inject({ method: "DELETE", url: URL })).statusCode, 403);
+  const phone = await h.asToken(mira, "mobile");
+  const fromPhone = await phone.inject({ method: "PUT", url: URL, payload: { profile: taught("#2f9e44"), version: 1 } });
+  assert.equal(fromPhone.statusCode, 200, fromPhone.body);
+  assert.equal((fromPhone.json() as View).profile!.pen.color, "#2f9e44");
 });

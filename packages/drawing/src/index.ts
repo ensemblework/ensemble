@@ -67,6 +67,7 @@ export {
   type WordBox,
 } from "./stroke.js";
 export {
+  INK_SPEC_COORD_MAX,
   INK_SPEC_EDGE_STYLES,
   INK_SPEC_ITEMS_MAX,
   INK_SPEC_MARKS,
@@ -86,16 +87,24 @@ export {
   type InkSpecWrite,
 } from "./spec.js";
 export {
+  GLYPH_INK_MAX,
   GLYPH_KEY_MAX,
   GLYPH_KEYS_MAX,
   GLYPH_POINTS_MAX,
+  GLYPH_SEGMENT_MAX,
   GLYPH_STROKES_MAX,
+  GLYPH_X_MAX,
+  GLYPH_Y_MAX,
+  GLYPH_Y_MIN,
   STYLE_PROFILE_MAX_BYTES,
   STYLE_PROFILE_VERSION,
   defaultStyleProfile,
+  glyphBody,
+  glyphMap,
   measurePressure,
   measureSlant,
   normaliseGlyph,
+  ownGlyph,
   validateStyleProfile,
   type DiagramHabits,
   type Glyph,
@@ -107,8 +116,12 @@ export {
   type StyleProfileResult,
 } from "./style.js";
 export {
+  INK_SPEC_BYTES_MAX,
   INK_SPEC_COLUMN,
   INK_SPEC_ELEMENTS_MAX,
+  STROKE_POINTS_MAX,
+  WRITING_SPACE_MAX,
+  WRITING_SPACE_MIN,
   densifyStroke,
   renderInkSpec,
   type EdgeRequest,

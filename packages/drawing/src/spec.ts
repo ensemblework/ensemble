@@ -9,8 +9,11 @@ import { isStorableString } from "./validate.js";
 export const INK_SPEC_ITEMS_MAX = 200;
 export const INK_SPEC_TEXT_MAX = 2_000;
 export const INK_SPEC_QUOTE_MAX = 500;
-/** Coordinates for diagram and whiteboard items stay inside what an element may hold. */
-const COORD_MAX = 10_000_000;
+/**
+ * A whiteboard point stays well inside what an element may hold (`COORD_LIMIT`, 10,000,000), so the writing laid out
+ * from it does too.
+ */
+export const INK_SPEC_COORD_MAX = 1_000_000;
 
 export type InkSpecSize = "body" | "heading" | "small";
 export const INK_SPEC_SIZES: readonly InkSpecSize[] = ["body", "heading", "small"];
@@ -19,12 +22,15 @@ export const INK_SPEC_MARKS: readonly InkSpecMarkType[] = ["circle", "underline"
 export type InkSpecEdgeStyle = "hand" | "plain";
 export const INK_SPEC_EDGE_STYLES: readonly InkSpecEdgeStyle[] = ["hand", "plain"];
 
-/** Handwriting: after a page block (a writing space is made there), or at a point on a diagram or whiteboard. */
+/**
+ * Handwriting: after a page block (a writing space is made there), at a diagram block (ink anchored to it, so it
+ * moves with the block), or at a point on a whiteboard.
+ */
 export interface InkSpecWrite {
   kind: "write";
   text: string;
   size?: InkSpecSize;
-  at: { after: string } | { x: number; y: number };
+  at: { after: string } | { node: string } | { x: number; y: number };
 }
 
 /** A mark on typed words: the words are found again by their quote on every layout. */
@@ -77,10 +83,15 @@ function only(value: Record<string, unknown>, path: string, keys: readonly strin
   for (const key of Object.keys(value)) if (!keys.includes(key)) fail(`${path}.${key}`, `${path} has no field ${JSON.stringify(key.slice(0, 40))}.`);
 }
 
+/** Controls (C0 but tab and line breaks, DEL, C1) and direction marks, which reach typed text as they are. */
+const HIDDEN_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+/** Space and zero-width characters: text of nothing else says nothing. */
+const BLANK_RE = /^[\s\u200b-\u200d\u2060\ufeff]*$/;
+
 function text(value: unknown, path: string, max: number): string {
-  if (typeof value !== "string" || !value.trim()) fail(path, `${path} must be text.`);
+  if (typeof value !== "string" || BLANK_RE.test(value)) fail(path, `${path} must be text.`);
   if (value.length > max) fail(path, `${path} is over ${max.toLocaleString("en-US")} characters.`);
-  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value) || !isStorableString(value)) fail(path, `${path} has characters that can't be saved.`);
+  if (HIDDEN_RE.test(value) || !isStorableString(value)) fail(path, `${path} has characters that can't be saved.`);
   return value;
 }
 
@@ -96,7 +107,7 @@ function oneOf<T extends string>(value: unknown, path: string, allowed: readonly
 }
 
 function coordinate(value: unknown, path: string): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || Math.abs(value) > COORD_MAX) fail(path, `${path} must be a number within ±${COORD_MAX.toLocaleString("en-US")}.`);
+  if (typeof value !== "number" || !Number.isFinite(value) || Math.abs(value) > INK_SPEC_COORD_MAX) fail(path, `${path} must be a number within ±${INK_SPEC_COORD_MAX.toLocaleString("en-US")}.`);
   return value;
 }
 
@@ -106,14 +117,21 @@ function item(value: unknown, path: string, target: InkSpecTarget | undefined): 
   if (kind === "write") {
     only(raw, path, ["kind", "text", "size", "at"]);
     const at = record(raw.at, `${path}.at`);
+    // Each kind of target has one way to say where: after a page block, at a diagram block, at a whiteboard point.
+    const want = target ? ({ page: "after", diagram: "node", whiteboard: "point" } as const)[target.kind] : null;
+    const said = "after" in at ? "after" : "node" in at ? "node" : "point";
+    if (want && said !== want) {
+      fail(`${path}.at`, want === "after" ? `${path}.at on a page names the block to write after.` : want === "node" ? `${path}.at on a diagram names the block to write at.` : `${path}.at on a whiteboard is a point (x, y).`);
+    }
     let place: InkSpecWrite["at"];
-    if ("after" in at) {
+    if (said === "after") {
       only(at, `${path}.at`, ["after"]);
-      if (target && target.kind !== "page") fail(`${path}.at`, `${path}.at on a ${target.kind} is a point (x, y), not a block.`);
       place = { after: id(at.after, `${path}.at.after`, target) };
+    } else if (said === "node") {
+      only(at, `${path}.at`, ["node"]);
+      place = { node: id(at.node, `${path}.at.node`, target) };
     } else {
       only(at, `${path}.at`, ["x", "y"]);
-      if (target?.kind === "page") fail(`${path}.at`, `${path}.at on a page names the block to write after.`);
       place = { x: coordinate(at.x, `${path}.at.x`), y: coordinate(at.y, `${path}.at.y`) };
     }
     const out: InkSpecWrite = { kind, text: text(raw.text, `${path}.text`, INK_SPEC_TEXT_MAX), at: place };

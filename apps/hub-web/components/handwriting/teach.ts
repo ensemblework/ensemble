@@ -6,10 +6,12 @@ import {
   defaultStyleProfile,
   densifyStroke,
   framePoints,
+  glyphMap,
   keysBetween,
   measurePressure,
   measureSlant,
   normaliseGlyph,
+  ownGlyph,
 } from "@ensemble/drawing";
 import { type FreedrawElement, type InkElement, createFreedraw, isFreedraw, isHighlighter } from "../ink/element";
 
@@ -93,7 +95,7 @@ function mostUsed<T>(values: readonly T[]): T | null {
 
 /** Every box's glyph, by key; empty boxes are left out. `cache` keeps a box's glyph while its elements are unchanged. */
 export function glyphsFromBoxes(boxes: ReadonlyMap<string, readonly InkElement[]>, cache?: WeakMap<readonly InkElement[], Glyph | null>): Record<string, Glyph> {
-  const glyphs: Record<string, Glyph> = {};
+  const glyphs = glyphMap();
   for (const key of TEACH_KEYS) {
     const elements = boxes.get(key);
     if (!elements?.length) continue;
@@ -108,13 +110,18 @@ export function glyphsFromBoxes(boxes: ReadonlyMap<string, readonly InkElement[]
 }
 
 /**
- * The profile to save: the glyphs from the boxes, and the pen habits they show (colour and width most used,
- * pressure range, slant). Everything else (size, spacing, palette, diagram habits) stays as it was.
+ * The profile to save: the glyphs from the boxes laid over the ones the page does not teach (word samples the
+ * learning job added stay; a cleared box removes its own key), and the pen habits the boxes show (colour and width
+ * most used, pressure range, slant). Everything else (size, spacing, palette, diagram habits) stays as it was.
  */
-export function profileFromBoxes(base: StyleProfile | null, boxes: ReadonlyMap<string, readonly InkElement[]>, glyphs = glyphsFromBoxes(boxes)): StyleProfile {
+export function profileFromBoxes(base: StyleProfile | null, boxes: ReadonlyMap<string, readonly InkElement[]>, taught = glyphsFromBoxes(boxes)): StyleProfile {
   const start = base ?? defaultStyleProfile();
   const strokes = [...boxes.values()].flatMap(penStrokes);
-  const values = Object.values(glyphs);
+  const glyphs = glyphMap();
+  const teaches = new Set(TEACH_KEYS);
+  for (const key of Object.keys(start.glyphs)) if (!teaches.has(key)) glyphs[key] = start.glyphs[key]!;
+  Object.assign(glyphs, taught);
+  const values = Object.values(taught);
   return {
     ...start,
     pen: {
@@ -128,11 +135,11 @@ export function profileFromBoxes(base: StyleProfile | null, boxes: ReadonlyMap<s
   };
 }
 
-/** Characters of `text` the glyphs cannot write yet (a capital may borrow its small letter, and the other way). */
+/** Characters of `text` the glyphs cannot write yet (a capital may borrow its small letter, never the other way). */
 export function missingCharacters(text: string, glyphs: Readonly<Record<string, Glyph>>): string[] {
   const missing = new Set<string>();
   for (const char of text) {
-    if (/\s/.test(char) || glyphs[char] || glyphs[char.toLowerCase()] || glyphs[char.toUpperCase()]) continue;
+    if (/\s/.test(char) || ownGlyph(glyphs, char) || (char.toLowerCase() !== char && ownGlyph(glyphs, char.toLowerCase()))) continue;
     if ("‘’“”–—…".includes(char)) continue;
     missing.add(char);
   }

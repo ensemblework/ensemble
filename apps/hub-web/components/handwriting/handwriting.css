@@ -99,6 +99,15 @@
   .hw-preview-foot {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* Under the description on a phone: it lines up with the text, not to the right. */
+  .hw-count {
+    min-width: 0;
+    text-align: left;
+  }
+}
+.hw-consent {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
 }
 
 /* ── the sheet and its pen tray ───────────────────────────────────── */

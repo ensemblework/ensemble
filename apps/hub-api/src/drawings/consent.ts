@@ -6,9 +6,11 @@ import type { PrismaClient } from "@prisma/client";
 
 /**
  * Turning the setting off: every reading of the account's handwriting goes, in every space, and so does every
- * reading of a group with a stroke the account last edited (a reading needs every editor's consent too).
+ * reading of a group with a stroke the account last edited (a reading needs every editor's consent too). The
+ * account's style profile goes as well, taught glyphs included: it exists only with the setting on (D6).
  */
 export async function forgetHandwriting(db: PrismaClient, account: string): Promise<number> {
+  await db.drawingStyleProfile.deleteMany({ where: { userId: account } });
   const written = (await db.drawingTranscription.deleteMany({ where: { authorId: account } })).count;
   const edited = await db.$executeRaw`
     DELETE FROM drawing_transcriptions t
