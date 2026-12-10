@@ -30,7 +30,7 @@ export { defaultInkTap } from "./driver";
 export { InkOverlay } from "./overlay";
 export type { InkOverlayProps } from "./overlay";
 export { darkInk } from "./theme";
-export type { InkActions } from "./context";
+export type { InkActions, InkHostHistory } from "./context";
 export type { InkFrameProps } from "./frame";
 export type { InkRootProps } from "./root";
 export type { InkSurfaceProps } from "./surface";

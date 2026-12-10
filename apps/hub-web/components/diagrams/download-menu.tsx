@@ -4,10 +4,12 @@ import { useState } from "react";
 import { ChevronDown, Copy, Download, FileCode2, FileImage, FileText, Image as ImageIcon, MoreHorizontal, Shapes, Trash2 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { parseDiagram, toMermaid, type DiagramModel } from "@ensemble/block-diagrams";
+import type { StoredElement } from "@ensemble/drawing";
 
 import { api } from "@/lib/api";
 import { Popover, Spinner } from "../ui";
 import { useToast } from "../toast";
+import { loadDiagramInk } from "./ink-data";
 import { copyDiagramPng, downloadDiagram, type DiagramExportKind } from "./export-image";
 
 export const EXPORT_KINDS: Array<{ id: DiagramExportKind; label: string; icon: LucideIcon }> = [
@@ -37,8 +39,8 @@ export function DiagramCardMenu({ id, title, onDelete }: { id: string; title: st
   const run = async (kind: DiagramExportKind, close: () => void) => {
     setBusy(kind);
     try {
-      const { diagram } = await api.diagram(id);
-      await downloadDiagram(parseDiagram(diagram.source).model, kind);
+      const [{ diagram }, ink] = await Promise.all([api.diagram(id), loadDiagramInk(id)]);
+      await downloadDiagram(parseDiagram(diagram.source).model, kind, ink);
       close();
     } catch (error) {
       toast(error instanceof Error ? error.message : "Download failed", { tone: "error" });
@@ -78,8 +80,18 @@ export function DiagramCardMenu({ id, title, onDelete }: { id: string; title: st
   );
 }
 
-/** The editor's one primary action: download the drawing, or copy it as an image or as Mermaid. */
-export function DiagramExportMenu({ model, exporting, onExport }: { model: DiagramModel; exporting: boolean; onExport: (kind: DiagramExportKind) => void }) {
+/** The editor's one primary action: download the drawing, or copy it as an image or as Mermaid. `ink` is the diagram's ink as shown. */
+export function DiagramExportMenu({
+  model,
+  ink,
+  exporting,
+  onExport,
+}: {
+  model: DiagramModel;
+  ink?: () => readonly StoredElement[];
+  exporting: boolean;
+  onExport: (kind: DiagramExportKind) => void;
+}) {
   const toast = useToast();
   return (
     <Popover
@@ -114,7 +126,7 @@ export function DiagramExportMenu({ model, exporting, onExport }: { model: Diagr
             label="Copy as image"
             onClick={() => {
               close();
-              void copyDiagramPng(model).then(
+              void copyDiagramPng(model, ink?.()).then(
                 () => undefined,
                 () => toast("Couldn't copy the image.", { tone: "error" }),
               );

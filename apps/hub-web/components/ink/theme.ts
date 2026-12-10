@@ -1,3 +1,5 @@
+import { darkInk } from "@ensemble/drawing";
+
 /**
  * Ink colours, widths, and how ink is shown on a dark page. Colours are Excalidraw's own palette
  * (open-color shades), so the whiteboard's colour picker recognises them.
@@ -60,34 +62,14 @@ export function widthsFor(tool: DrawingTool): readonly WidthChoice[] {
   return tool === "highlighter" ? HIGHLIGHTER_WIDTHS : PEN_WIDTHS;
 }
 
+/** Excalidraw's dark-theme colour for a stroke colour (`invert(93%) hue-rotate(180deg)`), from `@ensemble/drawing`. */
+export { darkInk };
+
 function parseHex(color: string): [number, number, number] | null {
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim())?.[1];
   if (!hex) return null;
   const full = hex.length === 3 ? hex.split("").map((c) => c + c).join("") : hex;
   return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16) / 255) as [number, number, number];
-}
-
-function toHex(channels: readonly number[]): string {
-  return `#${channels
-    .map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, "0"))
-    .join("")}`;
-}
-
-/**
- * The colour Excalidraw shows in its dark theme, which filters the canvas with
- * `invert(93%) hue-rotate(180deg)`. Computed per stroke so a dark page needs no CSS filter over the
- * whole layer (a filter would repaint every stroke on each live frame). Unknown colour syntax is kept.
- */
-export function darkInk(color: string): string {
-  const rgb = parseHex(color);
-  if (!rgb) return color;
-  const [r, g, b] = rgb.map((c) => 0.93 - 0.86 * c) as [number, number, number];
-  // hue-rotate(180deg): the CSS Filter Effects matrix with cos = -1, sin = 0.
-  return toHex([
-    -0.574 * r + 1.43 * g + 0.144 * b,
-    0.426 * r + 0.43 * g + 0.144 * b,
-    0.426 * r + 1.43 * g - 0.856 * b,
-  ]);
 }
 
 export type InkScheme = "light" | "dark";

@@ -372,3 +372,102 @@ test("over a light page in a dark app, width samples use the row's own foregroun
     light.host.remove();
   }
 });
+
+test("with a host history, ink announces each step and the tool row's Undo and the keys are the host's", async () => {
+  const changes: Change[] = [];
+  const calls: string[] = [];
+  let undoInk: (() => boolean) | null = null;
+  function Bridge() {
+    const ink = useInk();
+    undoInk = ink.undoInk;
+    return null;
+  }
+  function HostWithHistory() {
+    const [elements, setElements] = useState<InkElement[]>([]);
+    const [steps, setSteps] = useState(0);
+    const [undone, setUndone] = useState(0);
+    const history = React.useMemo(
+      () => ({
+        canUndo: steps > 0,
+        canRedo: undone > 0,
+        undo: () => {
+          calls.push("host undo");
+          setUndone((count) => count + 1);
+        },
+        redo: () => calls.push("host redo"),
+        recorded: () => {
+          calls.push("recorded");
+          setSteps((count) => count + 1);
+        },
+      }),
+      [steps, undone],
+    );
+    return (
+      <InkLayer.Root defaultMode="draw" history={history}>
+        <InkLayer.ToolRow />
+        <Bridge />
+        <InkLayer.Surface>
+          <InkLayer.Frame
+            id="diagram"
+            elements={elements}
+            onChange={(changed, meta) => {
+              changes.push({ changed, meta });
+              setElements((list) => [...list.filter((element) => !changed.some((next) => next.id === element.id)), ...changed]);
+            }}
+          />
+        </InkLayer.Surface>
+      </InkLayer.Root>
+    );
+  }
+  const mounted = await mount(<HostWithHistory />);
+  try {
+    const surface = document.querySelector(".ink-surface")!;
+    const undo = () => document.querySelector('[aria-label="Undo"]') as HTMLButtonElement;
+    assert.equal(undo().disabled, true, "the host's history is empty");
+    await stroke(surface, "mouse", [[10, 50], [60, 50], [110, 52]]);
+    assert.deepEqual(calls, ["recorded"], "one stroke, one step on the host's stack");
+    assert.equal(undo().disabled, false);
+    await act(async () => undo().click());
+    assert.deepEqual(calls, ["recorded", "host undo"], "the row's Undo asks the host");
+    assert.equal(changes.length, 1, "the host decides whose step is next; the layer changed nothing yet");
+    await act(async () => window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "z", ctrlKey: true, shiftKey: true })));
+    assert.deepEqual(calls.at(-1), "host redo");
+    let undone = false;
+    await act(async () => {
+      undone = undoInk!();
+    });
+    assert.equal(undone, true);
+    assert.equal(changes[1]!.changed[0]!.isDeleted, true, "undoInk takes the stroke back");
+    assert.equal(calls.filter((call) => call === "recorded").length, 1, "an undo is not a new step");
+    assert.equal(undoInk!(), false, "nothing of ink's own is left");
+  } finally {
+    await act(async () => mounted.root.unmount());
+    mounted.host.remove();
+  }
+});
+
+test("the selection bar takes the first free place around the strokes, inside the frame, and covers nothing", () => {
+  const { placeBar } = load("./selection-bar") as typeof import("./selection-bar");
+  const size = { width: 54, height: 54 };
+  const bounds = { left: 0, top: 0, right: 1000, bottom: 800 };
+  const strokes = { left: 400, top: 300, right: 500, bottom: 340 };
+  assert.deepEqual(placeBar(strokes, size, bounds, []), { left: 423, top: 236 }, "above, centred");
+  const blockAbove = { left: 380, top: 200, right: 520, bottom: 290 };
+  assert.deepEqual(placeBar(strokes, size, bounds, [blockAbove]), { left: 423, top: 350 }, "below when a block is above");
+  const blockBelow = { left: 380, top: 345, right: 505, bottom: 420 };
+  assert.deepEqual(placeBar(strokes, size, bounds, [blockAbove, blockBelow]), { left: 510, top: 293 }, "to the right when both are taken");
+  const nearTop = { left: 400, top: 20, right: 500, bottom: 60 };
+  const toolRow = { left: 200, top: 0, right: 800, bottom: 70 };
+  const placed = placeBar(nearTop, size, bounds, [toolRow]);
+  assert.ok(placed.top >= 70 || placed.left >= 800 || placed.left + 54 <= 200, "never on the tool row");
+  // Packed in on every side within one bar's reach: one bar farther out, above, is free.
+  const packed = [
+    { left: 380, top: 230, right: 520, bottom: 290 },
+    blockBelow,
+    { left: 505, top: 250, right: 580, bottom: 400 },
+    { left: 320, top: 250, right: 395, bottom: 400 },
+  ];
+  assert.deepEqual(placeBar(strokes, size, bounds, packed), { left: 423, top: 172 }, "one bar farther out before covering anything");
+  const walled = placeBar(strokes, size, { left: 390, top: 290, right: 510, bottom: 350 }, []);
+  assert.ok(walled.left >= 390 && walled.top >= 290 && walled.left + 54 <= 510 && walled.top + 54 <= 350, "kept inside the frame when nothing fits");
+});

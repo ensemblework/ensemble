@@ -1,4 +1,5 @@
 import { DIAGRAM_PAPER, renderDiagramSvg, type DiagramModel, type DiagramTheme } from "@ensemble/block-diagrams";
+import { inkOnNodes, type StoredElement } from "@ensemble/drawing";
 
 export type DiagramExportKind = "png" | "jpg" | "pdf" | "svg";
 
@@ -11,6 +12,14 @@ function currentTheme(): DiagramTheme {
   return document.documentElement.dataset.theme === "light" ? "light" : "dark";
 }
 
+/**
+ * The diagram as a picture, with its ink over it: ink on a block follows the block's box as drawn, ink on a
+ * deleted block is left out, as on the canvas.
+ */
+export function diagramSvg(model: DiagramModel, theme: DiagramTheme, ink?: readonly StoredElement[]): string {
+  return renderDiagramSvg(model, { theme, overlay: ink?.length ? (boxes) => inkOnNodes(ink, boxes, theme) : undefined });
+}
+
 function saveUrl(href: string, name: string) {
   const link = document.createElement("a");
   link.href = href;
@@ -20,8 +29,17 @@ function saveUrl(href: string, name: string) {
   link.remove();
 }
 
-async function draw(model: DiagramModel, theme: DiagramTheme): Promise<{ canvas: HTMLCanvasElement; width: number; height: number }> {
-  const svg = renderDiagramSvg(model, { theme });
+/** Browsers refuse canvases past about 16 M pixels or 16,384 px a side (far-away ink widens the picture). */
+const MAX_PIXELS = 16_000_000;
+const MAX_SIDE = 16_384;
+
+/** 2× for a sharp picture, less when that would pass the browser's canvas limits. */
+export function exportScale(width: number, height: number): number {
+  return Math.min(2, Math.sqrt(MAX_PIXELS / Math.max(1, width * height)), MAX_SIDE / Math.max(1, width), MAX_SIDE / Math.max(1, height));
+}
+
+async function draw(model: DiagramModel, theme: DiagramTheme, ink?: readonly StoredElement[]): Promise<{ canvas: HTMLCanvasElement; width: number; height: number }> {
+  const svg = diagramSvg(model, theme, ink);
   const viewBox = /viewBox="([^"]+)"/.exec(svg)?.[1] ?? "0 0 800 600";
   const parts = viewBox.split(/\s+/).map(Number);
   const width = Math.max(1, parts[2] ?? 800);
@@ -35,7 +53,7 @@ async function draw(model: DiagramModel, theme: DiagramTheme): Promise<{ canvas:
       image.onerror = () => reject(new Error("Could not draw the diagram."));
       image.src = url;
     });
-    const scale = 2;
+    const scale = exportScale(width, height);
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(width * scale);
     canvas.height = Math.round(height * scale);
@@ -50,8 +68,8 @@ async function draw(model: DiagramModel, theme: DiagramTheme): Promise<{ canvas:
   }
 }
 
-export async function copyDiagramPng(model: DiagramModel): Promise<void> {
-  const { canvas } = await draw(model, currentTheme());
+export async function copyDiagramPng(model: DiagramModel, ink?: readonly StoredElement[]): Promise<void> {
+  const { canvas } = await draw(model, currentTheme(), ink);
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob((value) => resolve(value), "image/png"));
   if (!blob || typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
     throw new Error("Couldn't copy the image.");
@@ -59,17 +77,18 @@ export async function copyDiagramPng(model: DiagramModel): Promise<void> {
   await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
 }
 
-export async function downloadDiagram(model: DiagramModel, kind: DiagramExportKind): Promise<void> {
+/** Downloads the diagram, with `ink` (the diagram's drawing elements) over it. */
+export async function downloadDiagram(model: DiagramModel, kind: DiagramExportKind, ink?: readonly StoredElement[]): Promise<void> {
   const theme = currentTheme();
   const name = filename(model.meta.title);
   if (kind === "svg") {
-    const blob = new Blob([renderDiagramSvg(model, { theme })], { type: "image/svg+xml;charset=utf-8" });
+    const blob = new Blob([diagramSvg(model, theme, ink)], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     saveUrl(url, `${name}.svg`);
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
     return;
   }
-  const { canvas, width, height } = await draw(model, theme);
+  const { canvas, width, height } = await draw(model, theme, ink);
   if (kind === "pdf") {
     const { jsPDF } = await import("jspdf");
     const pdf = new jsPDF({ orientation: width > height ? "landscape" : "portrait", unit: "pt", format: [width, height] });
@@ -82,10 +101,10 @@ export async function downloadDiagram(model: DiagramModel, kind: DiagramExportKi
 }
 
 /** PNG and SVG for one diagram, for exports that bundle many files. Always the light theme so they print well. */
-export async function diagramFiles(model: DiagramModel): Promise<{ svg: string; png: Blob | null }> {
-  const svg = renderDiagramSvg(model, { theme: "light" });
+export async function diagramFiles(model: DiagramModel, ink?: readonly StoredElement[]): Promise<{ svg: string; png: Blob | null }> {
+  const svg = diagramSvg(model, "light", ink);
   try {
-    const { canvas } = await draw(model, "light");
+    const { canvas } = await draw(model, "light", ink);
     const png = await new Promise<Blob | null>((resolve) => canvas.toBlob((value) => resolve(value), "image/png"));
     return { svg, png };
   } catch {

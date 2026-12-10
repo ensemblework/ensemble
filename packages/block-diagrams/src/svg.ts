@@ -70,6 +70,17 @@ export function lineDash(line: "solid" | "dashed" | "dotted", width: number): st
 
 export interface SvgOptions {
   theme?: DiagramTheme;
+  /**
+   * Marks drawn over the whole diagram in its own coordinates, such as freehand ink. Called with every
+   * block's, text box's, and group frame's box as drawn; `bounds` widens the picture to take the marks in.
+   */
+  overlay?: (boxes: Readonly<Record<string, LayoutBox>>) => SvgOverlay | null;
+}
+
+export interface SvgOverlay {
+  /** SVG markup in diagram coordinates. */
+  markup: string;
+  bounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
 }
 
 /** Headless SVG. The interactive canvas is a separate renderer; a native app can draw this path data too. */
@@ -80,10 +91,19 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
   const muted = PALETTE[theme].slate.stroke;
   const layout = boxesFor(model);
   const values = Object.values(layout);
-  const minX = (values.length ? Math.min(...values.map((box) => box.x)) : 0) - 36;
-  const minY = (values.length ? Math.min(...values.map((box) => box.y)) : 0) - 36;
-  const maxX = (values.length ? Math.max(...values.map((box) => box.x + box.w)) : 320) + 36;
-  const maxY = (values.length ? Math.max(...values.map((box) => box.y + box.h)) : 180) + 36;
+  const overlay = options.overlay?.(layout) ?? null;
+  const marks = overlay?.bounds;
+  let minX = (values.length ? Math.min(...values.map((box) => box.x)) : 0) - 36;
+  let minY = (values.length ? Math.min(...values.map((box) => box.y)) : 0) - 36;
+  let maxX = (values.length ? Math.max(...values.map((box) => box.x + box.w)) : 320) + 36;
+  let maxY = (values.length ? Math.max(...values.map((box) => box.y + box.h)) : 180) + 36;
+  if (marks) {
+    // The marks' own bounds are padded already; a margin like the blocks' keeps them off the edge.
+    minX = n(Math.min(minX, marks.minX - 16));
+    minY = n(Math.min(minY, marks.minY - 16));
+    maxX = n(Math.max(maxX, marks.maxX + 16));
+    maxY = n(Math.max(maxY, marks.maxY + 16));
+  }
   const width = Math.max(240, maxX - minX);
   const height = Math.max(160, maxY - minY);
   const parts: string[] = [];
@@ -171,5 +191,6 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
     return `<text x="${n(x)}" y="${n(box.y + 6 + metrics.size)}" text-anchor="${anchor}" ${fontAttrs(text.font, LABEL_SIZE.text, 560)} fill="${ink}">${lines}</text>`;
   }
   parts.push(...labels);
+  if (overlay?.markup) parts.push(`<g>${overlay.markup}</g>`);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${minX} ${minY} ${width} ${height}" font-family="ui-sans-serif, system-ui, sans-serif">${parts.join("")}</svg>\n`;
 }

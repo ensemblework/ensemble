@@ -6,7 +6,9 @@ import { placeMissing } from "@ensemble/block-diagrams/layout";
 import { rememberRevision } from "../diagrams/history.js";
 import { declareModule } from "../lib/module-gate.js";
 import { sseHub } from "../lib/sse.js";
-import { copyInk, judgeDiagramInk } from "../drawings/store.js";
+import { copyInk, judgeDiagramInk, readPage } from "../drawings/store.js";
+import { inkOnNodes, strokeSvgPath, type FreedrawElement } from "@ensemble/drawing";
+import { hasModule } from "@ensemble/shared-types";
 import { accountIdOf } from "../lib/auth.js";
 
 const writeBody = z.object({
@@ -68,8 +70,56 @@ function present(row: {
   };
 }
 
-/** Drawn SVGs by diagram id, version, theme and title, the most recent 200. */
+/**
+ * Drawn SVGs by diagram id, theme, title, version and ink page seq, bounded by size: a diagram's ink can make a
+ * picture of several MB. A new drawing of a diagram replaces its older ones.
+ */
 const svgCache = new Map<string, string>();
+const SVG_CACHE_CHARS = 48 * 1024 * 1024;
+let svgCacheChars = 0;
+
+function rememberSvg(key: string, sameDiagram: string, svg: string): void {
+  for (const [old, value] of svgCache) {
+    if (old.startsWith(sameDiagram) && old !== key) {
+      svgCache.delete(old);
+      svgCacheChars -= value.length;
+    }
+  }
+  // Two requests that missed for one key both store it (there are awaits between the read and this write):
+  // the second replaces the first, so its size comes off before the new one is counted.
+  const stored = svgCache.get(key);
+  if (stored !== undefined) {
+    svgCache.delete(key);
+    svgCacheChars -= stored.length;
+  }
+  svgCache.set(key, svg);
+  svgCacheChars += svg.length;
+  for (const [old, value] of svgCache) {
+    if (svgCacheChars <= SVG_CACHE_CHARS || svgCache.size <= 1) break;
+    svgCache.delete(old);
+    svgCacheChars -= value.length;
+  }
+}
+
+/** Stroke outlines by element id, version and nonce: one stroke written re-renders one path, not the page's ink. */
+const strokePaths = new Map<string, string>();
+const STROKE_PATH_CHARS = 24 * 1024 * 1024;
+let strokePathChars = 0;
+
+function cachedStrokePath(element: FreedrawElement): string {
+  const key = `${element.id}:${element.version}:${element.versionNonce}`;
+  let d = strokePaths.get(key);
+  if (d !== undefined) return d;
+  d = strokeSvgPath(element);
+  strokePaths.set(key, d);
+  strokePathChars += d.length;
+  for (const [old, value] of strokePaths) {
+    if (strokePathChars <= STROKE_PATH_CHARS || strokePaths.size <= 1) break;
+    strokePaths.delete(old);
+    strokePathChars -= value.length;
+  }
+  return d;
+}
 
 export async function diagramRoutes(app: FastifyInstance): Promise<void> {
   declareModule(app, "diagrams");
@@ -182,21 +232,31 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // The diagram as the editor draws it: blocks with no saved position are placed the way the
-  // editor places them, in the viewer's theme. `title=0` leaves the title out (a card shows it).
+  // editor places them, in the viewer's theme, with its ink over it. `title=0` leaves the title out (a card shows it).
   app.get("/api/diagrams/:id/svg", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
     const query = z.object({ theme: z.enum(["light", "dark"]).default("light"), title: z.enum(["0", "1"]).default("1") }).parse(request.query ?? {});
     const row = await db.blockDiagram.findFirst({ where: { id, userId: request.userId, deletedAt: null }, select: { document: true, version: true } });
     if (!row) return notFound(reply);
+    // Ink (build decision D3) is the diagram's drawing page. Ink writes leave the diagram's version alone, so the
+    // key has the page's seq too.
+    const inkPage = hasModule(request.modules, "drawings")
+      ? await db.drawingPage.findFirst({ where: { userId: request.userId, document: { targetKind: "diagram", targetId: id } }, select: { id: true, seq: true } })
+      : null;
     // Placing blocks and routing lines is the costly part, and a version never changes: draw it once.
-    const key = `${id}:${row.version}:${query.theme}:${query.title}`;
+    const sameDiagram = `${id}:${query.theme}:${query.title}:`;
+    const key = `${sameDiagram}${row.version}:${inkPage?.seq ?? 0}`;
     let svg = svgCache.get(key);
     if (!svg) {
       const saved = row.document as unknown as DiagramModel;
       const model = await placeMissing(saved).catch(() => saved);
-      svg = renderDiagramSvg(query.title === "0" ? { ...model, meta: { ...model.meta, title: "" } } : model, { theme: query.theme });
-      svgCache.set(key, svg);
-      if (svgCache.size > 200) svgCache.delete(svgCache.keys().next().value!);
+      const ink = inkPage ? (await readPage(db, inkPage.id)).elements : [];
+      svg = renderDiagramSvg(query.title === "0" ? { ...model, meta: { ...model.meta, title: "" } } : model, {
+        theme: query.theme,
+        // Ink on a block is drawn on the block's box; ink on a deleted block is left out, as the editor hides it.
+        overlay: ink.length ? (boxes) => inkOnNodes(ink, boxes, query.theme, { path: cachedStrokePath }) : undefined,
+      });
+      rememberSvg(key, sameDiagram, svg);
     }
     return reply.type("image/svg+xml; charset=utf-8").send(svg);
   });

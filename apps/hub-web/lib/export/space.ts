@@ -7,6 +7,7 @@
  */
 
 import { parseDiagram } from "@ensemble/block-diagrams";
+import { hasModule } from "@ensemble/shared-types/modules";
 
 import { api, type TaskRecord } from "../api";
 import { OWNER_LABEL, PRIORITY, STATUS, plural } from "../format";
@@ -203,14 +204,19 @@ export async function exportSpace(options: {
     report("diagrams", 0, 1, "Reading diagrams");
     const list = await api.diagrams().catch(() => null);
     if (!list) skipped.push("Diagrams (turned off in this space)");
-    const { diagramFiles } = await import("@/components/diagrams/export-image");
+    const [{ diagramFiles }, { loadDiagramInk }] = await Promise.all([import("@/components/diagrams/export-image"), import("@/components/diagrams/ink-data")]);
     const rows = list?.diagrams ?? [];
+    // Ink only where drawing is on in the space: one check, not a refused request per diagram.
+    const inkOn = await api
+      .shell()
+      .then((shell) => hasModule(shell.modules, "drawings"))
+      .catch(() => false);
     await eachLimited(rows, 3, async (summary, index) => {
       try {
-        const { diagram } = await api.diagram(summary.id);
+        const [{ diagram }, ink] = await Promise.all([api.diagram(summary.id), inkOn ? loadDiagramInk(summary.id) : Promise.resolve([])]);
         const name = uniqueName(used, "diagrams", diagram.title || summary.title || "diagram", "txt").replace(/\.txt$/, "");
         put(`${name}.txt`, diagram.source);
-        const images = await diagramFiles(parseDiagram(diagram.source).model);
+        const images = await diagramFiles(parseDiagram(diagram.source).model, ink);
         put(`${name}.svg`, images.svg);
         if (images.png) put(`${name}.png`, new Uint8Array(await images.png.arrayBuffer()));
       } catch {
