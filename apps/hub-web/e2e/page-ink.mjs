@@ -540,14 +540,14 @@ try {
     recipient.on("pageerror", (error) => errors.push(error.message));
     await recipient.goto(`${WEB}/shared/${shareId}`, { waitUntil: "domcontentloaded" });
     await recipient.locator(".ProseMirror").filter({ hasText: "the north" }).waitFor({ timeout: 120_000 });
-    const before = (await inkOf("page", pageId)).length;
+    const before = (await serverInk("page", pageId)).length;
     await until(async () => (await strokes(recipient)) === before, `the recipient sees all ${before} strokes`);
     assert.equal(await recipient.locator("[data-page-draw]").count(), 1, "an edit share has the Draw control");
     await recipient.screenshot({ path: join(SHOTS, "light-desktop-share.png") });
     const cdp = await context.newCDPSession(recipient);
     const ask = await wordBox(recipient, "Ask");
     await pen(cdp, scribble(ask.x + 300, ask.y + ask.h + 60, 70));
-    await until(async () => (await inkOf("page", pageId)).length === before + 1, "the recipient's stroke is saved on the owner's page");
+    await until(async () => (await serverInk("page", pageId)).length === before + 1, "the recipient's stroke is saved on the owner's page");
     assert.deepEqual(errors, [], errors.join("\n"));
     await context.close();
   }
