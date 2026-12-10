@@ -421,11 +421,17 @@ async function runRule(ctx: JobContext, toolName: string, command: string | unde
   return same ? (same.decision === "deny" ? "deny" : "allow") : null;
 }
 
+/**
+ * One of the run's own browser or capture tools by its full name (`mcp__ensemble__browser_open`): its group is the second
+ * match. Only a plain tool name, so a server of the person's called `ensemble__browser_x` gets no rule of the group.
+ */
+export const RUN_TOOL_GROUP = /^mcp__ensemble__(browser|capture)(?:_[a-z0-9]+)+$/;
+
 /** What a run rule covers beyond its very value: a write anywhere in the run's own folder, a site, the run's browser or capture tools, or a command's kind. */
 function ruleKind(ctx: Pick<JobContext, "root">, toolName: string, value: string): string | null {
   if (toolName === OUTSIDE_TOOL || toolName === OUTSIDE_READ_TOOL || value === "*") return null;
   if (toolName === WRITE_TOOL) return within(ctx.root, resolve(ctx.root, expandHome(value))) ? "inside" : null;
-  const ensembleTools = /^mcp__ensemble__(browser|capture)_/.exec(value);
+  const ensembleTools = RUN_TOOL_GROUP.exec(value);
   if (ensembleTools) return `mcp__ensemble__${ensembleTools[1]}`;
   return urlKind(value) ?? commandKind(value, ctx.root);
 }

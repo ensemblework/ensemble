@@ -132,13 +132,16 @@ export async function answerCodex(
     case "mcpServer/elicitation/request": {
       // Ensemble's own ask_person server (`server`, its name in the run) never elicits. A form with fields is a question from
       // another server, asked like any other; one without fields (Codex's approval to run an MCP tool) needs the person like a command.
-      if (params.serverName === server) return { action: "accept", content: null, _meta: null };
+      // Ensemble's server's name never has `__` in it: a server called `ensemble__x` is the person's.
+      if (params.serverName === server && !server.includes("__")) return { action: "accept", content: null, _meta: null };
       const schema = (params.requestedSchema ?? {}) as { properties?: Record<string, unknown> };
       if (typeof params.mode === "string" && /form/i.test(params.mode) && Object.keys(schema.properties ?? {}).length) {
         const form = await answerForm(ctx, { message: typeof params.message === "string" ? params.message : "", requestedSchema: schema }, ask);
         return { action: form.action, content: form.content ?? null, _meta: null };
       }
-      const verdict = await verdictFor([{ tool: `mcp__${String(params.serverName)}`, input: {} }]);
+      // Codex's approval names the server, not the tool: judged under a name no tool has (`mcp__<server>__*`), so a server
+      // called `ensemble__ask_person` or `ensemble__browser_x` is never taken for one of Ensemble's own tools or groups.
+      const verdict = await verdictFor([{ tool: `mcp__${String(params.serverName)}__*`, input: {} }]);
       return { action: verdict.decision === "allow" ? "accept" : "decline", content: null, _meta: null };
     }
     case "execCommandApproval": {

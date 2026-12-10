@@ -1361,6 +1361,12 @@ test("“Allow for this run” covers the same command with other arguments, an 
       ["WebFetch", { url: "https://evil.example.net/a" }],
       ["mcp__ensemble__capture_video", {}],
       ["mcp__github__delete_repo", {}],
+      // A server of the person's whose name only starts like the run's browser tools is no part of their group.
+      ["mcp__ensemble__browser_x__click", {}],
+      ["mcp__ensemble__browser__click", {}],
+      // Codex's approval for a whole server (answerCodex): a server named like the browser group or a harmless tool is asked about.
+      ["mcp__ensemble__browser_x__*", {}],
+      ["mcp__ensemble__ask_person__*", {}],
     ] as const) {
       const before: number = asked.length;
       await judgeEngineCall(run, { tool, input });

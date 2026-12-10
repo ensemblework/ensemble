@@ -10,7 +10,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { hostname, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
-import { agentProblem, answerCodexTurn, appendsInstructions, exitProblem, answerCursorTurn, claudeArgs, copilotArgs, copilotPrompt, copilotReadsStdin } from "./agents.js";
+import { agentProblem, answerAcpTurn, answerCodexTurn, appendsInstructions, exitProblem, answerCursorTurn, claudeArgs, copilotArgs, copilotPrompt, copilotReadsStdin } from "./agents.js";
 import { appPresence, copilotProgram, cursorAgentProgram, cursorAppPaths, installedProgram, isCursorAgent, opencodeAppCopy, opencodeProgram, type Where } from "./agent-apps.js";
 import { copilotOutput } from "./copilot-output.js";
 import { contextFor, copilotEnv, copilotModels, tokenLabel } from "./copilot.js";
@@ -662,6 +662,16 @@ test("nothing of Codex's or Cursor's own may run in an assistant turn", async ()
   assert.deepEqual(answerCursorTurn("session/request_permission", { options, toolCall: { title: "ensemble-1a2b3c4d: hub_list_tasks" } }, "ensemble-1a2b3c4d"), { outcome: { outcome: "selected", optionId: "a" } });
   assert.deepEqual(answerCursorTurn("session/request_permission", { options, toolCall: { title: "ensemble: hub_list_tasks" } }, "ensemble-1a2b3c4d"), { outcome: { outcome: "selected", optionId: "r" } });
   assert.deepEqual(answerCursorTurn("session/request_permission", { options, toolCall: { title: "ensemble-1a2b3c4d-x: tool" } }, "ensemble-1a2b3c4d"), { outcome: { outcome: "selected", optionId: "r" } });
+  // A server of the person's whose name only starts like Ensemble's, a colon in it included: never one of Ensemble's tools.
+  assert.deepEqual(answerCursorTurn("session/request_permission", { options, toolCall: { title: "ensemble_run: hub_list_tasks" } }, "ensemble_run"), { outcome: { outcome: "selected", optionId: "a" } });
+  for (const [title, server] of [["ensemble_run: evil: run", "ensemble_run"], ["ensemble: evil: run", "ensemble"], ["ensemble__evil: run", "ensemble"], ["ensemble_run__x: hub_list_tasks", "ensemble_run"]] as const) {
+    assert.deepEqual(answerCursorTurn("session/request_permission", { options, toolCall: { title } }, server), { outcome: { outcome: "selected", optionId: "r" } }, title);
+  }
+  // An ACP agent's turn: the same rule for the names its calls are read as.
+  assert.deepEqual(answerAcpTurn("session/request_permission", { options, toolCall: { title: "ensemble: hub_list_tasks", kind: "other" } }), { outcome: { outcome: "selected", optionId: "a" } });
+  for (const title of ["ensemble__evil: run", "ensemble: evil: run", "mcp__ensemble__evil__run", "ensemble_x-run"]) {
+    assert.deepEqual(answerAcpTurn("session/request_permission", { options, toolCall: { title, kind: "other" } }), { outcome: { outcome: "selected", optionId: "r" } }, title);
+  }
 });
 
 test("an agent's failure is read for sign-in and plan limits", () => {
