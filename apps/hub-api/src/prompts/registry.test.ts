@@ -33,3 +33,17 @@ test("Settings → Prompts shows the own-plan text a chat gets: the agent keeps 
   assert.match(fallback.when, /too old/);
   assert.match(fallback.body, /You have no shell or files of your own/);
 });
+
+test("Settings → Prompts shows the person's work as one plain line, their fitting skills with the message, and the own plan's facts from its own web search", () => {
+  const instructions = byId("assistant.instructions");
+  assert.match(instructions, /\nThe person works as an engineer\.\n/);
+  assert.doesNotMatch(instructions, /Mira works|Standing preferences|hub_read_skill/, "no name, no tone, no skill list in the instructions");
+  const context = byId("assistant.context");
+  assert.match(context, /<\/context>\n\nThe person's own skills that fit this message[^\n]*hub_read_skill and its id:\n- Release notes \(skill\): How I like release notes written\nhub_list_skills finds more\./);
+  for (const id of ["assistant.subscription", "assistant.subscription.ensemble-tools"]) {
+    const plan = byId(id);
+    assert.match(plan, /come from your own web search and the page itself/, id);
+    assert.doesNotMatch(plan, /come from hub_web_search/, `${id}: one web rule`);
+  }
+  assert.match(promptCatalog().find((entry) => entry.id === "assistant.subscription")!.when, /keep their own system prompt and get this added to it/);
+});

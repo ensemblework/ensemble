@@ -68,15 +68,15 @@ import { advertisedTools, playbookText, findPlaybook, playbooksFor, routePlayboo
 import { missingRefs, RefLookupError, refFields, resolveRefs } from "./tools/lookup.js";
 import { alignKeys, parseLeniently } from "./forgiving-input.js";
 import { resolveToolCall, unknownToolHint } from "./tool-aliases.js";
-import { INCLUDED_PROVIDER, INCLUDED_SOURCE, isSubscriptionProvider } from "@ensemble/shared-types";
+import { INCLUDED_PROVIDER, INCLUDED_SOURCE, isSubscriptionProvider, type SubscriptionProvider } from "@ensemble/shared-types";
 import type { OwnAnswer, OwnAsk, OwnToolEvent, OwnVerdict, ToolAnswer } from "../subscriptions/bridge.js";
 import type { NodeTurnPolicy } from "../subscriptions/node-own-tools.js";
-import { agentConversation, runSubscriptionTurn, USE_TOOL, type SubscriptionTurnInput } from "../subscriptions/turn.js";
+import { agentConversation, runSubscriptionTurn, searchesOwnWeb, USE_TOOL, type SubscriptionTurnInput } from "../subscriptions/turn.js";
 import { TurnCutOff } from "../subscriptions/relay.js";
 import { RuntimeError } from "../lib/runtime-error.js";
 import { pastScheduleWarning, withPastScheduleWarning } from "./schedule.js";
 import { cutOffReply, historyEntries, replyAfterStreamFailure, withoutEcho } from "./cutoff.js";
-import { assistantInstructions, buildHubState, loadOpenPage, turnContext } from "./state.js";
+import { assistantInstructions, buildHubState, loadOpenPage, skillsBlock, skillsForMessage, turnContext } from "./state.js";
 import { defineTool, ToolBlockedError, type AnyHubTool, type CallSpace, type CodeSession, type SpaceGateway, type ToolContext } from "./types.js";
 import { z } from "zod";
 import { codePreamble, codeTools } from "./tools/code.js";
@@ -601,7 +601,8 @@ async function drive(
     // With toolsets off every allowed tool is listed, the held-back ones too.
     const selected = advertisedTools(process.env.ENSEMBLE_ASSISTANT_TOOLSETS === "off" ? tools : tools.filter((tool) => !hidden.has(tool.name)), active.values(), routeWords);
     const always = args.coreTools?.length && process.env.ENSEMBLE_ASSISTANT_TOOLSETS !== "off" ? tools.filter((tool) => args.coreTools!.includes(tool.name)) : [];
-    const ordered = [...turnTools, ...(args.code ? codeTools : []), ...(args.extraTools ?? []), ...always, ...selected];
+    // Last, so the list keeps its order: a tool the instructions or the message's skills name, which a narrow toolset left out.
+    const ordered = [...turnTools, ...(args.code ? codeTools : []), ...(args.extraTools ?? []), ...always, ...selected, ...tools.filter((tool) => named.has(tool.name))];
     return [...new Map(ordered.map(tool => [tool.name, tool])).values()].slice(0, 128);
   };
   /** Held-back tools not listed yet: hub_use_tool names them, on both loops. */
@@ -624,22 +625,37 @@ async function drive(
   const persona =
     args.agentPersona !== undefined || args.nodeInstructions !== undefined || (args.preamble !== undefined && args.actAs === undefined)
       ? undefined
-      : personaBlock(personaFor(args.actAs ?? settings.assistant.actAs, state.user.onboardingRole), state.user.firstName);
+      : personaBlock(personaFor(args.actAs ?? settings.assistant.actAs, state.user.onboardingRole));
+  // On the person's own plan, outside a node's turn: how their agent runs (as in the turn below), so the instructions'
+  // facts line says what its run notes say (turn.ts howYouRun): its own web search when it has one.
+  const plan =
+    subscription && !args.nodeInstructions && args.subscription?.node !== true
+      ? { agent: args.provider as SubscriptionProvider, ownWeb: agentOwnWeb(args.subscription?.ownWeb !== false), ...(args.subscription?.allWeb ? { allWeb: true } : {}), ownTools: args.subscription?.ownTools !== false }
+      : null;
+  const spaces = args.spaces ? await args.spaces.instructions() : undefined;
   // Instructions stay the same from message to message; what this message is about goes in its context.
-  const system = assistantInstructions(state, {
-    timezone: settings.timezone,
-    writeMode: writeModeNote(settings.assistant.writePolicy),
-    persona: persona || undefined,
-    // A guest's instructions already say the owner's apps are private.
-    apps: isGuestIn(userId) ? undefined : appsPrompt(connections, settings),
-    playbooks,
-    ...(args.spaces ? { spaces: await args.spaces.instructions() } : {}),
-    ...(args.where ? { where: args.where } : {}),
-    // A node's own instructions carry the shared rules (packages/prompts constitution), and its owner's skills in its catalogue (node/skills.ts).
-    ...(args.nodeInstructions ? { rules: false, skills: false } : {}),
-    // A turn without Ensemble's web search (a node's room-bound turn with that beta off) is told to use its own, or to say it has none.
-    ...(args.withoutTools?.includes("hub_web_search") ? { ensembleWeb: false } : {}),
-  });
+  const instructions = (ownWeb: boolean) =>
+    assistantInstructions(state, {
+      timezone: settings.timezone,
+      writeMode: writeModeNote(settings.assistant.writePolicy),
+      persona: persona || undefined,
+      // A guest's instructions already say the owner's apps are private.
+      apps: isGuestIn(userId) ? undefined : appsPrompt(connections, settings),
+      playbooks,
+      ...(spaces !== undefined ? { spaces } : {}),
+      ...(args.where ? { where: args.where } : {}),
+      // A node's own instructions carry the shared rules (packages/prompts constitution), and its owner's skills in its catalogue (node/skills.ts).
+      ...(args.nodeInstructions ? { rules: false } : {}),
+      // A turn without Ensemble's web search (a node's room-bound turn with that beta off) is told to use its own, or to say it has none;
+      // so is the person's own agent with its own web search.
+      ...(args.withoutTools?.includes("hub_web_search") ? { ensembleWeb: false as const } : ownWeb ? { ensembleWeb: "own" as const } : {}),
+    });
+  const system = instructions(plan !== null && searchesOwnWeb(plan.agent, plan));
+  // The person's learned skills that fit this message come with it, never in the instructions; a node lists its owner's in its own catalogue.
+  const fit = args.nodeInstructions ? null : skillsForMessage(state.skills, routeWords);
+  const skills = fit ? skillsBlock(fit) : "";
+  /** Tools the turn's instructions and its skills name: listed whenever the turn has them, so nothing is named that is not offered. */
+  const named = new Set(args.nodeInstructions ? [] : [...`${system}\n${skills}`.matchAll(/\bhub_[a-z_]+\b/g)].map((match) => match[0]));
   const context = turnContext(openPage, {
     today: clock.date,
     weekday: clock.weekday,
@@ -647,12 +663,14 @@ async function drive(
     mentions: args.mentions?.length ? args.mentions.map((mention) => (mention.kind === "date" ? `${mention.label} (${mention.id})` : refLink(mention))).join("; ") : undefined,
     reference: args.referenceContext,
     playbooks: [...active.values()].map((playbook) => ({ title: playbook.title, text: playbookText(playbook, routeWords) })),
+    ...(skills ? { skills } : {}),
   });
   const prior = await priorTurns(app, args.conversationId, args.messageId, args.spaces, { tokens: limits.historyTokens, rows: loop.historyRows });
   const history = prior.messages;
   const attached = await messageAttachments(app.prisma, userId, args.mentions, { signal: stop.signal });
   // Every record the model is shown by id, so a reply that names one by id can show its title instead.
-  const contextRefs = mergeRefs([mentionRefs(args.mentions), stateRefs(state, openPage?.open), linkedRefs(args.message), args.extraRefs, prior.refs]);
+  // The skills shown by id: those listed with the message; a node's turn, its owner's newest, as before.
+  const contextRefs = mergeRefs([mentionRefs(args.mentions), stateRefs({ skills: fit ? fit.listed : state.skills.slice(0, 12) }, openPage?.open), linkedRefs(args.message), args.extraRefs, prior.refs]);
   const known = new Map<string, AssistantRef>(contextRefs.map((ref) => [ref.id.toLowerCase(), ref]));
   const learn = (refs: readonly AssistantRef[] | undefined) => {
     // A tool result is fresher than the snapshot: a renamed task shows its new title.
@@ -845,7 +863,10 @@ async function drive(
         system: conversation.system,
         // A computer whose Ensemble is too old for the agent's own tools (in a node's turn: for the node's policy) is told it has only
         // Ensemble's, by its run notes and by the node's instructions for such a computer.
-        ...(how.ownTools ? { systemWithoutOwnTools: agentConversation(swapSystem(messages, args.nodeInstructions?.stable, args.subscription?.stableWithoutOwnTools), agent, { ...how, ownTools: false }).system } : {}),
+        // Outside a node's turn its instructions' facts line follows too: its own web search only when it still has one.
+        ...(how.ownTools
+          ? { systemWithoutOwnTools: agentConversation(swapSystem(swapSystem(messages, args.nodeInstructions?.stable, args.subscription?.stableWithoutOwnTools), system, plan ? instructions(searchesOwnWeb(agent, { ...plan, ownTools: false })) : undefined), agent, { ...how, ownTools: false }).system }
+          : {}),
         // What a new session is given when the old one is gone: an inline ask's page brings its earlier asks.
         history: [args.subscription?.history ?? "", conversation.history].filter(Boolean).join("\n\n"),
         // One chat is one session of the person's agent: a new chat starts a new one. An inline ask runs in its page's session.

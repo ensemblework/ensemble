@@ -34,7 +34,7 @@ Transferring ownership ([29](29_SHARING.md)) assigns an unused numbered name, su
 
 By default each space keeps its own settings. `copySettings` copies:
 
-- the `hub.settings` document, except `connections`, `connectorProducts`, `code` (folders on disk) and `assistant.actAs` (the tone the space's template set);
+- the `hub.settings` document, except `connections`, `connectorProducts`, `code` (folders on disk) and `assistant.actAs` (the line about the person's work that the space's template set);
 - model API keys (`model_credentials`), except the paired-device token and the GitHub clone token;
 - `ui.*` preferences such as keyboard shortcuts, except `ui.onboarding-tour` (each space keeps its own tour progress).
 
