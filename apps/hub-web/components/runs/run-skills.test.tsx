@@ -4,7 +4,8 @@ import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { RunDetail, SkillRecord } from "@/lib/api";
+import type { RunDetail, SkillSummary } from "@/lib/api";
+import { SKILL_LIST_KEY } from "@/components/skills/skill-data";
 import { RunPreview } from "./run-preview.js";
 
 (globalThis as { React?: typeof React }).React = React;
@@ -21,7 +22,8 @@ test("the run sheet names the skills the run was given, each opening on the Skil
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity } } });
   client.setQueryData(["run", "run-1"], { run, job: null });
   client.setQueryData(["shell"], { user: { id: "u1" }, modules: "runs,workspace,skills", activeTemplateId: "mkt.branch-desk", space: null });
-  client.setQueryData(["skills"], { skills: [{ id: "s1", name: "Partner status update" } as SkillRecord] });
+  // The list without texts: names are all the sheet shows.
+  client.setQueryData(SKILL_LIST_KEY, { skills: [{ id: "s1", name: "Partner status update" } as SkillSummary] });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
