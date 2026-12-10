@@ -21,6 +21,12 @@ test("a mobile key lists, makes, renames, pictures and draws on whiteboards, and
   const mira = await h.asUser();
   await h.prisma.user.update({ where: { id: mira.id }, data: { onboardingRole: "student", onboardingCompletedAt: new Date(), emailVerifiedAt: new Date() } });
   const phone = await h.asToken(mira, "mobile");
+  // The app shows Whiteboards only when the shell says the space has the drawings module (a preview module).
+  const before = (await phone.inject({ method: "GET", url: "/api/shell" })).json() as { modules: string | null };
+  const withDrawings = [...new Set([...(before.modules ?? "").split(",").filter(Boolean), "drawings"])].join(",");
+  await h.prisma.user.update({ where: { id: mira.id }, data: { moduleSet: withDrawings } });
+  const shell = (await phone.inject({ method: "GET", url: "/api/shell" })).json() as { modules: string | null };
+  assert.ok((shell.modules ?? "").split(",").includes("drawings"), `the phone's shell lists drawings: ${shell.modules}`);
   const frames: Array<{ event: string; data: unknown; about?: unknown }> = [];
   const stop = sseHub.onFrame(({ userId, frame }) => {
     if (userId === mira.id && (frame.event === "whiteboard" || frame.event === "drawing.changed")) frames.push(frame);
@@ -80,6 +86,15 @@ test("a mobile key lists, makes, renames, pictures and draws on whiteboards, and
     assert.ok(boards.length >= 3, "made, renamed and thumbnailed are notices for the list");
     assert.ok(boards.every((frame) => delivers(owner, frame as never, undefined)));
 
+    // Leaving gives the place up: the answer says the phone no longer draws, and nobody is on the board.
+    const left = await phone.inject({ method: "POST", url: `/api/whiteboards/${id}/watch`, payload: { client: "phone-screen", open: false, edit: false } });
+    assert.equal(left.statusCode, 200, left.body);
+    const gone = left.json() as { editing: boolean; screens: number; people: unknown[] };
+    assert.deepEqual([gone.editing, gone.screens, gone.people.length], [false, 0, 0]);
+    const refused = await phone.inject({ method: "POST", url: `${url}/elements`, payload: { clientId: "phone", elements: [touch(stroke, { x: 20 })] } });
+    assert.equal(refused.statusCode, 409, "a write after leaving is refused until the board is watched again");
+    assert.equal((refused.json() as { code: string }).code, "editor_place");
+
     // Archive and restore, as the phone's list offers.
     assert.equal((await phone.inject({ method: "PATCH", url: `/api/whiteboards/${id}`, payload: { archived: true } })).statusCode, 200);
     assert.deepEqual((((await phone.inject({ method: "GET", url: "/api/whiteboards?archived=1" })).json()) as { whiteboards: Array<{ id: string }> }).whiteboards.map((row) => row.id), [id]);
@@ -117,9 +132,9 @@ test("another account's mobile key reads and writes none of a whiteboard, not ev
   assert.deepEqual(((await stranger.inject({ method: "GET", url: "/api/whiteboards" })).json() as { whiteboards: unknown[] }).whiteboards, []);
   // Naming the owner's space does not reach it either: a key acts only in its own account's spaces.
   const crossed = await stranger.inject({ method: "GET", url: "/api/whiteboards", headers: { "x-ensemble-space": mira.id } });
-  assert.ok(crossed.statusCode >= 400 && crossed.statusCode < 500, `another space by header: ${crossed.statusCode}`);
+  assert.equal(crossed.statusCode, 404, `another space by header: ${crossed.statusCode} ${crossed.body}`);
   const crossedWrite = await stranger.inject({ method: "PATCH", url: `/api/whiteboards/${id}`, headers: { "x-ensemble-space": mira.id }, payload: { title: "Theirs" } });
-  assert.ok(crossedWrite.statusCode >= 400 && crossedWrite.statusCode < 500, `a write in another space by header: ${crossedWrite.statusCode}`);
+  assert.equal(crossedWrite.statusCode, 404, `a write in another space by header: ${crossedWrite.statusCode} ${crossedWrite.body}`);
   // Nothing changed.
   const after = (await owner.inject({ method: "GET", url: `/api/whiteboards/${id}` })).json() as { whiteboard: { title: string; archivedAt: string | null; thumbnailSeq: number | null } };
   assert.deepEqual([after.whiteboard.title, after.whiteboard.archivedAt, after.whiteboard.thumbnailSeq], ["Mine", null, null]);
@@ -179,4 +194,21 @@ test("another account's mobile key lists none of a whiteboard", async () => {
   assert.equal((await stranger.inject({ method: "GET", url: `/api/whiteboards/${id}` })).statusCode, 404, "another account's phone reaches nothing of it");
   assert.equal((await stranger.inject({ method: "GET", url: `/api/drawings/whiteboard/${id}` })).statusCode, 404);
   assert.deepEqual(((await stranger.inject({ method: "GET", url: "/api/whiteboards" })).json() as { whiteboards: unknown[] }).whiteboards, []);
+});
+
+test("a phone and a web session of one account share one editor place", async () => {
+  const mira = await h.asUser();
+  const phone = await h.asToken(mira, "mobile");
+  const id = ((await phone.inject({ method: "POST", url: "/api/whiteboards", payload: { title: "Shared place" } })).json() as { whiteboard: { id: string } }).whiteboard.id;
+  const phoneWatch = (await phone.inject({ method: "POST", url: `/api/whiteboards/${id}/watch`, payload: { client: "phone-screen", open: true, edit: true } })).json() as { editing: boolean; screens: number; people: Array<{ accountId: string; editing: boolean }> };
+  const webWatch = (await mira.inject({ method: "POST", url: `/api/whiteboards/${id}/watch`, payload: { client: "web-tab", open: true, edit: true } })).json() as { editing: boolean; screens: number; people: Array<{ accountId: string; editing: boolean }> };
+  assert.equal(phoneWatch.editing, true);
+  assert.equal(webWatch.editing, true);
+  assert.equal(webWatch.screens, 2, "two screens");
+  assert.deepEqual(webWatch.people.filter((person) => person.editing).map((person) => person.accountId), [mira.id], "one person, one place");
+  // Either screen's write lands.
+  const pageId = ((await phone.inject({ method: "GET", url: `/api/drawings/whiteboard/${id}` })).json() as { document: { pages: Array<{ id: string }> } }).document.pages[0]!.id;
+  const url = `/api/drawings/whiteboard/${id}/pages/${pageId}/elements`;
+  assert.equal((await phone.inject({ method: "POST", url, payload: { clientId: "phone", elements: [newFreedraw({ id: "from-phone", points: [[0, 0], [4, 4]] })] } })).statusCode, 200);
+  assert.equal((await mira.inject({ method: "POST", url, payload: { clientId: "web", elements: [newFreedraw({ id: "from-web", points: [[0, 0], [6, 6]] })] } })).statusCode, 200);
 });
