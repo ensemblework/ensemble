@@ -34,6 +34,7 @@ import { guardedSave, lockSave, saveBase } from "../lib/save-conflict.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
 import { recordLayoutUndo } from "../lib/undo.js";
 import { noteProjectDeleted } from "../workspace/project-delete.js";
+import { idsMoved, judgeInk } from "../pages/blocks.js";
 
 const HOSTED_PREFERENCE_PREFIX = "hosted.";
 
@@ -385,7 +386,7 @@ export async function contextRoutes(app: FastifyInstance): Promise<void> {
           ? new Map(personIds.map((personId) => [personId, undefined as string | null | undefined]))
           : null;
       // The page and its Markdown move together: notes alone (an agent's hub_update_project) rebuild the page.
-      const page = content !== undefined ? meetingNotesFields({ content }) : fields.notes !== undefined ? meetingNotesFields({ notes: fields.notes }) : null;
+      const page = content !== undefined ? meetingNotesFields({ content }, current.content) : fields.notes !== undefined ? meetingNotesFields({ notes: fields.notes }, current.content) : null;
       const data = { ...fields, ...(page ? { notes: page.notes, content: page.content } : {}) };
       for (const personId of members?.keys() ?? []) await assertOwned(tx, request.userId, "person", personId);
       for (const repoId of repoIds ?? []) await assertOwned(tx, request.userId, "repo", repoId);
@@ -393,6 +394,7 @@ export async function contextRoutes(app: FastifyInstance): Promise<void> {
         where: { id },
         data: { ...data, completedAt: data.status === "done" ? new Date() : data.status === "active" ? null : undefined },
       });
+      if (page) await judgeInk(tx, request.userId, "project", id, idsMoved(current.content, page.content));
       if (members) {
         const saved = new Map((await tx.projectPerson.findMany({ where: { projectId: id }, select: { personId: true, role: true } })).map((row) => [row.personId, row.role]));
         const removed = [...saved.keys()].filter((personId) => !members.has(personId));

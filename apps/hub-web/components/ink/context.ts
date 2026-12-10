@@ -11,8 +11,17 @@ export type InkActions = {
   setTool(tool: InkTool): void;
   setStyle(tool: DrawingTool, patch: Partial<ToolStyle>): void;
   setFingerDraws(on: boolean): void;
+  /** Undo for the person: the host's history when Root has one (`history`), otherwise the layer's own. */
   undo(): void;
   redo(): void;
+  /**
+   * The layer's own last step only, for a host that keeps one history with its edits. False when there was none
+   * or it changes nothing now (it is then forgotten, so the host passes over it).
+   */
+  undoInk(): boolean;
+  redoInk(): boolean;
+  /** Moves elements by frame-unit offsets in one undo step (free ink carried by a host's own move). */
+  moveElements(frameId: string, moves: ReadonlyArray<{ id: string; dx: number; dy: number }>): void;
   deleteSelection(): void;
   recolourSelection(color: string): void;
   /** Sets the selected strokes' colour or width; with `kind`, only the pens or only the highlighters among them. */
@@ -33,7 +42,20 @@ export type InkActions = {
   drop(frameId: string, ids: readonly string[]): void;
 };
 
-export type InkContextValue = { store: InkStore; actions: InkActions };
+/**
+ * A host's own undo history that ink joins (a diagram's): the tool row's Undo and Redo and the keyboard act on
+ * it, and the host calls `undoInk` / `redoInk` when ink's step is next.
+ */
+export type InkHostHistory = {
+  undo(): void;
+  redo(): void;
+  canUndo: boolean;
+  canRedo: boolean;
+  /** The layer recorded an undo step: the host puts ink's turn on its stack. */
+  recorded(): void;
+};
+
+export type InkContextValue = { store: InkStore; actions: InkActions; history: InkHostHistory | null };
 
 export const InkContext = createContext<InkContextValue | null>(null);
 
@@ -51,9 +73,9 @@ export function useInkBusy(): boolean {
 
 /** Tool, mode, pen and selection state plus the actions hosts call from their own controls. */
 export function useInk(): InkUiState & InkActions {
-  const { store, actions } = useInkContext();
+  const { store, actions, history } = useInkContext();
   const ui = useSyncExternalStore(store.subscribeUi, store.ui, store.ui);
-  return { ...ui, ...actions };
+  return history ? { ...ui, ...actions, canUndo: history.canUndo, canRedo: history.canRedo } : { ...ui, ...actions };
 }
 
 function subscribeTheme(listener: () => void): () => void {

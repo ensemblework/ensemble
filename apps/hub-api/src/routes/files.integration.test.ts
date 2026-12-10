@@ -287,7 +287,9 @@ test("files become pages: Markdown, code and CSV on the server, PDF from the bro
   const codePage = await ok<{ pageId: string }>(mira.inject({ method: "POST", url: `/api/documents/${code.id}/page`, payload: { title: "Sync script" } }), 201);
   const codeDoc = await ok<Page>(mira.inject({ method: "GET", url: `/api/pages/${codePage.pageId}` }));
   assert.equal(codeDoc.title, "Sync script");
-  assert.deepEqual(codeDoc.content.content[0]!.attrs, { language: "python" });
+  const { blockId, ...codeAttrs } = codeDoc.content.content[0]!.attrs!;
+  assert.match(String(blockId), /^[A-Za-z0-9]{12}$/, "a new page's blocks have ids");
+  assert.deepEqual(codeAttrs, { language: "python" });
 
   const csv = await uploaded(mira, "people.csv", "name,team\nMira Chen,Research\n");
   const csvPage = await ok<{ pageId: string }>(mira.inject({ method: "POST", url: `/api/documents/${csv.id}/page` }), 201);

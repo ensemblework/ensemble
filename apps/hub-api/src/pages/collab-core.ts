@@ -9,11 +9,12 @@
  * the stored copy it was based on and what it wrote, mapped through the steps typed meanwhile.
  */
 import { randomUUID } from "node:crypto";
-import type { Fragment, Node, Schema } from "prosemirror-model";
-import { AttrStep, ReplaceAroundStep, ReplaceStep, Step } from "prosemirror-transform";
+import { Fragment, type Node, type Schema } from "prosemirror-model";
+import { AttrStep, Mapping, ReplaceAroundStep, ReplaceStep, Step } from "prosemirror-transform";
 import { PAGE_IMAGE_MAX_BYTES, PAGE_IMAGE_MAX_LABEL, PageMention, dataUrlBytes, type PageDocument } from "@ensemble/shared-types";
 import { mergeDocs } from "@ensemble/shared-types/page-merge";
-import { diffSteps, rebaseSteps } from "./page-diff.js";
+import { blockAttrChanges, type BlockAttrChange } from "@ensemble/shared-types/page-blocks";
+import { applyAttrRun, attrRun, diffSteps, rebaseSteps } from "./page-diff.js";
 import { LONE_SURROGATE } from "./content.js";
 
 export type ClientID = string;
@@ -139,6 +140,34 @@ type Known = {
   exact: boolean;
 };
 
+/**
+ * `doc` with attribute changes applied: those on top-level blocks in one pass (one new list of blocks,
+ * not one per change), the rare ones below the top one by one. The same document the changes' `AttrStep`s
+ * give in order, since attribute steps move nothing.
+ */
+export function withAttrChanges(doc: Node, changes: readonly BlockAttrChange[]): Node {
+  const children: Node[] = [];
+  const at = new Map<number, number>();
+  doc.forEach((child, offset, index) => {
+    children.push(child);
+    at.set(offset, index);
+  });
+  const top = new Map<number, Record<string, unknown>>();
+  const nested: BlockAttrChange[] = [];
+  for (const change of changes) {
+    const index = at.get(change.pos);
+    if (index === undefined) nested.push(change);
+    else top.set(index, { ...top.get(index), [change.attr]: change.value });
+  }
+  for (const [index, attrs] of top) {
+    const child = children[index]!;
+    children[index] = child.type.create({ ...child.attrs, ...attrs }, child.content, child.marks);
+  }
+  let next = top.size ? doc.copy(Fragment.fromArray(children)) : doc;
+  for (const change of nested) next = new AttrStep(change.pos, change.attr, change.value).apply(next).doc ?? next;
+  return next;
+}
+
 export class Authority {
   /** Changes whenever an authority is loaded, so an editor never mixes versions of two. */
   readonly epoch: string = randomUUID();
@@ -247,9 +276,36 @@ export class Authority {
       this.docBytes = measured;
       this.grown = 0;
     } else this.grown += bytes;
+    const fixed = this.keepBlockRules();
     // The answer is the steps just taken, even when the log (by steps or bytes) cannot hold them
     // all: answered from the log, a large batch would read as "start over" after it was taken.
-    return { epoch: this.epoch, from: version, version: this.version, steps: parsed.map((step) => step.toJSON()), clientIDs: parsed.map(() => clientID), saved: this.saved };
+    return {
+      epoch: this.epoch,
+      from: version,
+      version: this.version,
+      steps: [...parsed, ...fixed].map((step) => step.toJSON()),
+      clientIDs: [...parsed.map(() => clientID), ...fixed.map(() => SERVER_CLIENT)],
+      saved: this.saved,
+    };
+  }
+
+  /**
+   * Block ids and writing spaces (`page-blocks.ts` in shared-types) for steps that broke them: an
+   * editor that does not know the attributes, a merge that kept both copies of a block, a page saved
+   * before ids. Taken as server steps after the change, so every editor gets the same ids. A page saved
+   * before ids gets at most half the step log's worth of names per change (editors that were behind
+   * keep catching up rather than starting over), built in one pass.
+   */
+  private keepBlockRules(): Step[] {
+    let budget = Math.floor(this.limits.log / 2);
+    const changes = blockAttrChanges(this.doc, { name: () => budget-- > 0 });
+    if (!changes.length) return [];
+    const steps = changes.map((change) => new AttrStep(change.pos, change.attr, change.value));
+    const doc = withAttrChanges(this.doc, changes);
+    const sizes = steps.map((step) => JSON.stringify(step.toJSON()).length);
+    this.commit(steps, SERVER_CLIENT, doc, sizes);
+    for (const size of sizes) this.grown += size;
+    return steps;
   }
 
   /** Why a step is refused before it is applied: a mention the store cannot index, or a `data:` image over the limit. */
@@ -306,26 +362,50 @@ export class Authority {
       return null;
     }
     let steps: Step[] | null = null;
-    if (known.exact && known.version >= this.first) steps = rebaseSteps(known.doc, change, this.log.slice(known.version - this.first));
+    if (known.exact && known.version >= this.first) {
+      // Naming a page saved before ids leads the change as one attribute step per block: those move over
+      // the typing since by their positions alone and apply in one pass; the rest is rebased as before.
+      const run = attrRun(change);
+      const base = run ? applyAttrRun(known.doc, change.slice(0, run)) : known.doc;
+      const over = this.log.slice(known.version - this.first);
+      const mapping = new Mapping(over.map((step) => step.getMap()));
+      const named = change.slice(0, run).flatMap((step) => step.map(mapping) ?? []);
+      const rest = base && change.length > run ? rebaseSteps(base, change.slice(run), over) : [];
+      steps = base && rest ? [...named, ...rest] : null;
+    }
     steps ??= this.merged(known.doc, theirs);
+    // Applied in order, every run of attribute steps in one pass; up to the first step that no longer fits.
     let doc = this.doc;
     const applied: Step[] = [];
-    for (const step of steps) {
-      const result = step.apply(doc);
+    for (let index = 0; index < steps.length; ) {
+      const run = attrRun(steps, index);
+      const ahead = run > 1 ? applyAttrRun(doc, steps.slice(index, index + run)) : null;
+      if (ahead) {
+        doc = ahead;
+        applied.push(...steps.slice(index, index + run));
+        index += run;
+        continue;
+      }
+      const result = steps[index]!.apply(doc);
       if (!result.doc) break;
       doc = result.doc;
-      applied.push(step);
+      applied.push(steps[index]!);
+      index += 1;
     }
+    let fixed: Step[] = [];
     if (applied.length) {
       this.commit(applied, SERVER_CLIENT, doc);
       this.docBytes = JSON.stringify(doc.toJSON()).length;
       this.grown = 0;
+      fixed = this.keepBlockRules();
     }
     const exact = this.doc.eq(theirs);
     this.known = { revision, raw, doc: theirs, version: this.version, exact };
     // The stored copy already holds everything typed: it is saved as it is.
     if (exact) this.saved = this.version;
-    return this.version > from ? this.since(from) : null;
+    // The steps just taken, not the log: a change larger than the log can hold would read as "start over".
+    const taken = [...applied, ...fixed];
+    return taken.length ? { epoch: this.epoch, from, version: this.version, steps: taken.map((step) => step.toJSON()), clientIDs: taken.map(() => SERVER_CLIENT), saved: this.saved } : null;
   }
 
   /** Three-way merge of the stored copy's change into the live document, when mapping cannot place it. */

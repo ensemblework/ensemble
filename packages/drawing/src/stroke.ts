@@ -73,13 +73,16 @@ export function svgPathFromOutline(points: number[][]): string {
   if (!points.length) return "";
   const first = points[0]!;
   const start = `${cut(first[0]!)},${cut(first[1]!)}`;
-  let d = `M ${start} Q`;
+  // Joined from parts, not built with `+=`: V8 keeps a string built piece by piece as a rope of the pieces until
+  // something flattens it, about 10 bytes a character against 1, and the path caches keep thousands of these.
+  const parts = [`M ${start} Q`];
   for (let i = 0; i < points.length; i += 1) {
     const point = points[i]!;
     const next = i === points.length - 1 ? first : points[i + 1]!;
-    d += ` ${cut(point[0]!)},${cut(point[1]!)} ${cut((point[0]! + next[0]!) / 2)},${cut((point[1]! + next[1]!) / 2)}`;
+    parts.push(`${cut(point[0]!)},${cut(point[1]!)} ${cut((point[0]! + next[0]!) / 2)},${cut((point[1]! + next[1]!) / 2)}`);
   }
-  return `${d} L ${start} Z`;
+  parts.push(`L ${start} Z`);
+  return parts.join(" ");
 }
 
 /** The element's path in its own coordinates (relative to its `x`/`y`), exactly as Excalidraw draws it. */
@@ -372,16 +375,23 @@ export function markFit(element: Pick<FreedrawElement, "points" | "customData">)
 
 export type InkSvgOptions = {
   /**
-   * Where each stroke sits (`placeStroke` with the host's anchor frames), or null to leave it out. Default:
-   * free ink as stored, anchored ink at its last absolute position (`at`), for a server with no layout.
+   * Where each stroke sits, or null to leave it out. Default: `frameFor` when given, otherwise free ink as
+   * stored and anchored ink at its last absolute position (`at`), for a server with no layout.
    */
   placement?: (element: FreedrawElement) => StrokePlace | null;
+  /**
+   * Where each anchor is now (a diagram's node boxes, say): anchored ink is placed on it with `placeStroke`,
+   * and ink whose anchor is gone is left out, as the ink layer hides it.
+   */
+  frameFor?: (anchor: Anchor) => AnchorFrame | null | undefined;
   /** Space around the strokes, in the strokes' units. Default 8. */
   padding?: number;
   /** Shown colour for a stroke colour (a dark theme maps it). Default: the stored colour. */
   color?: (color: string, element: FreedrawElement) => string;
   /** A background fill, or none. */
   background?: string;
+  /** Each stroke's path data, for a caller that caches it (a server keys it by id and version). Default `strokeSvgPath`. */
+  path?: (element: FreedrawElement) => string;
 };
 
 const SAFE_COLOR = /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i;
@@ -399,7 +409,7 @@ function round(n: number): string {
  * exactly as the ink layer and Excalidraw draw them. Plain strings: hub-api uses it for server pictures
  * (transcription, snapshots) and diagram exports.
  */
-export function inkToSvg(elements: readonly StoredElement[], options: InkSvgOptions = {}): { svg: string; bounds: Extent | null } {
+export function inkToSvg(elements: readonly StoredElement[], options: InkSvgOptions = {}): { svg: string; markup: string; bounds: Extent | null } {
   const padding = options.padding ?? 8;
   const paths: string[] = [];
   let minX = Infinity;
@@ -408,7 +418,7 @@ export function inkToSvg(elements: readonly StoredElement[], options: InkSvgOpti
   let maxY = -Infinity;
   for (const element of elements) {
     if (element.isDeleted || element.type !== "freedraw" || !("points" in element)) continue;
-    const place = options.placement ? options.placement(element) : placeStroke(element, () => null);
+    const place = options.placement ? options.placement(element) : framed(element, options.frameFor);
     if (!place) continue;
     const box = frameBounds(element, place);
     if (box.minX < minX) minX = box.minX;
@@ -418,13 +428,68 @@ export function inkToSvg(elements: readonly StoredElement[], options: InkSvgOpti
     const color = safeColor(options.color ? options.color(element.strokeColor, element) : element.strokeColor);
     const opacity = Number.isFinite(element.opacity) && element.opacity < 100 ? ` fill-opacity="${round(Math.max(0, element.opacity) / 100)}"` : "";
     const transform = strokeTransform(element, { x: Number(round(place.x)), y: Number(round(place.y)), scaleX: Number(round(place.scaleX)), scaleY: Number(round(place.scaleY)) });
-    paths.push(`<path d="${strokeSvgPath(element)}" transform="${transform}" fill="${color}"${opacity}/>`);
+    paths.push(`<path d="${options.path ? options.path(element) : strokeSvgPath(element)}" transform="${transform}" fill="${color}"${opacity}/>`);
   }
-  if (!paths.length) return { svg: '<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0"/>', bounds: null };
+  if (!paths.length) return { svg: '<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0"/>', markup: "", bounds: null };
   const bounds = { minX: minX - padding, minY: minY - padding, maxX: maxX + padding, maxY: maxY + padding };
   const w = bounds.maxX - bounds.minX;
   const h = bounds.maxY - bounds.minY;
   const background = options.background ? `<rect x="${round(bounds.minX)}" y="${round(bounds.minY)}" width="${round(w)}" height="${round(h)}" fill="${safeColor(options.background)}"/>` : "";
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${round(bounds.minX)} ${round(bounds.minY)} ${round(w)} ${round(h)}" width="${round(w)}" height="${round(h)}">${background}${paths.join("")}</svg>`;
-  return { svg, bounds };
+  const markup = paths.join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${round(bounds.minX)} ${round(bounds.minY)} ${round(w)} ${round(h)}" width="${round(w)}" height="${round(h)}">${background}${markup}</svg>`;
+  return { svg, markup, bounds };
+}
+
+/**
+ * A diagram's ink for its picture (`renderDiagramSvg`'s overlay): ink on a node is placed and scaled on the
+ * node's box as drawn, ink on a node that is gone is left out, and pens take the theme's colour.
+ */
+export function inkOnNodes(
+  elements: readonly StoredElement[],
+  boxes: Readonly<Record<string, AnchorFrame>>,
+  theme: "light" | "dark",
+  options: Pick<InkSvgOptions, "path"> = {},
+): { markup: string; bounds: Extent | null } {
+  const { markup, bounds } = inkToSvg(elements, {
+    // Own keys only: an id such as `constructor` is not a block.
+    frameFor: (anchor) => (anchor.kind === "node" && Object.hasOwn(boxes, anchor.id) ? boxes[anchor.id] : null),
+    color: (_color, element) => inkColor(element, theme),
+    path: options.path,
+  });
+  return { markup, bounds };
+}
+
+function framed(element: FreedrawElement, frameFor: InkSvgOptions["frameFor"]): StrokePlace | null {
+  const place = placeStroke(element, frameFor ?? (() => null));
+  return frameFor && place.state === "lost" ? null : place;
+}
+
+function hexChannels(color: string): [number, number, number] | null {
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim())?.[1];
+  if (!hex) return null;
+  const full = hex.length === 3 ? hex.split("").map((c) => c + c).join("") : hex;
+  return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16) / 255) as [number, number, number];
+}
+
+/**
+ * The colour Excalidraw shows in its dark theme, which filters the canvas with
+ * `invert(93%) hue-rotate(180deg)`. Computed per stroke, so a dark picture or a dark page needs no CSS filter.
+ * Colour syntax other than hex is kept.
+ */
+export function darkInk(color: string): string {
+  const rgb = hexChannels(color);
+  if (!rgb) return color;
+  const [r, g, b] = rgb.map((c) => 0.93 - 0.86 * c) as [number, number, number];
+  // hue-rotate(180deg): the CSS Filter Effects matrix with cos = -1, sin = 0.
+  const channels = [-0.574 * r + 1.43 * g + 0.144 * b, 0.426 * r + 0.43 * g + 0.144 * b, 0.426 * r + 1.43 * g - 0.856 * b];
+  return `#${channels.map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, "0")).join("")}`;
+}
+
+/**
+ * A stroke's shown colour in a light or dark picture: pens take Excalidraw's dark colour, a highlighter keeps
+ * its own (inverted, a light highlight turns dark and vanishes).
+ */
+export function inkColor(element: Pick<FreedrawElement, "strokeColor" | "customData">, theme: "light" | "dark"): string {
+  if (theme === "light" || element.customData?.ensemble?.role === "highlighter") return element.strokeColor;
+  return darkInk(element.strokeColor);
 }

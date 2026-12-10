@@ -4,6 +4,7 @@ description: Use when a command, build, test, tool call, routine, page or connec
 license: FSL-1.1-MIT
 metadata:
   priority: p0
+  audience: node
   keywords: error, errors, fails, failed, failing, failure, build fails, build failed, test fails, tests fail, broken, crash, crashes, crashed, bug, bugs, debug, exception, stack trace, traceback, not working, does not work, doesn't work, unexpected, wrong result, regression, flaky
   source: Ensemble. The order (cause before fix, one change at a time, three failed fixes mean a new approach) follows superpowers systematic-debugging (MIT, see THIRD_PARTY_NOTICES).
 ---

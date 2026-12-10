@@ -18,6 +18,7 @@ import {
   type PageMention,
 } from "@ensemble/shared-types";
 import { unwrapToggle, wrapInToggle } from "./toggle-block";
+import { keepInk } from "./block-ids";
 
 export type BlockCommandId =
   | "text"
@@ -36,7 +37,8 @@ export type BlockCommandId =
   | "file"
   | "page"
   | "equation"
-  | "inline-equation";
+  | "inline-equation"
+  | "space";
 
 export interface BlockCommand {
   id: BlockCommandId;
@@ -64,6 +66,7 @@ export const BLOCK_COMMANDS: readonly BlockCommand[] = [
   { id: "page", label: "Page", detail: "A new page inside this one", aliases: "subpage sub-page nested child new doc document note", symbol: "▤" },
   { id: "equation", label: "Equation", detail: "TeX math on its own line", aliases: "math latex tex formula katex block display", symbol: "∑" },
   { id: "inline-equation", label: "Inline equation", detail: "TeX math inside the line", aliases: "math latex tex formula katex", symbol: "x²" },
+  { id: "space", label: "Writing space", detail: "Room to write or draw by hand", aliases: "space room pen pencil stylus handwriting draw ink blank gap", symbol: "✎" },
 ];
 
 export function matchCommands(query: string): BlockCommand[] {
@@ -89,11 +92,12 @@ function liftOutOfStyles(tr: Transaction): void {
   }
 }
 
+/** Turn into: the selected lines become `name` in place, each keeping its id (and its space as a line). */
 function setTextblocks(name: string, attrs?: Record<string, unknown>) {
   return ({ tr }: { tr: Transaction }) => {
     const type = tr.doc.type.schema.nodes[name];
     if (!type) return false;
-    tr.setBlockType(tr.selection.from, tr.selection.to, type, attrs);
+    tr.setBlockType(tr.selection.from, tr.selection.to, type, keepInk(type, attrs));
     return true;
   };
 }
@@ -171,6 +175,9 @@ export function applyBlock(editor: Editor, range: Range, command: BlockCommandId
       break;
     case "inline-equation":
       chain.insertInlineMath().run();
+      break;
+    case "space":
+      chain.insertWritingSpace().run();
       break;
     default:
       convert(chain, command);

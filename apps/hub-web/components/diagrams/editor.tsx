@@ -42,17 +42,21 @@ import {
   type PortName,
   type ShapeId,
 } from "@ensemble/block-diagrams";
-import { isLocked, layoutOverlaps } from "@ensemble/block-diagrams/layout";
+import { isLocked, layoutOverlaps, refitGroups } from "@ensemble/block-diagrams/layout";
 import { SHORTCUTS, eventMatchesChord } from "@ensemble/shared-types";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CloudOff, Copy, Download, Eye, LayoutGrid, Lock, LockOpen, Maximize2, Minimize2, MonitorSmartphone, MoveDown, MoveRight, RotateCw, Shapes, Type, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CloudOff, Copy, Download, Eye, LayoutGrid, Lock, LockOpen, Maximize2, Minimize2, MonitorSmartphone, MoveDown, MoveRight, PenLine, RotateCw, Shapes, Type, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { IdeSpace, ThemeControl } from "@/components/code/ide-theme";
 import { useToast } from "@/components/toast";
-import { ApiError, api } from "@/lib/api";
+import { ApiError, api, inItemView } from "@/lib/api";
+import type { SaveStatus as InkSaveStatus } from "@/lib/draw/sync";
+import { useModuleState } from "@/lib/use-module";
+import { InkLayer, type InkHostHistory, type InkMode } from "@/components/ink";
 import { isApplePlatform } from "@/lib/platform";
 import { DiagramCanvas, ZoomPill, type DiagramCanvasHandle } from "./canvas";
+import { DiagramInkProvider, type DiagramInkHandle } from "./diagram-ink";
 import type { DiagramCodeHandle } from "./diagram-code";
 import { DiagramFreshness, DiagramMoreMenu } from "./diagram-more";
 import { DiagramExportMenu, EXPORT_KINDS } from "./download-menu";
@@ -102,13 +106,13 @@ const QUICK_SHAPES: ShapeId[] = ["rectangle", "rounded", "diamond", "circle", "c
 /** Which floating menu on the canvas is open. One at a time. */
 type CanvasMenu = "shapes" | "layout" | "export" | null;
 
-type SaveState = "idle" | "saving" | "saved" | "error";
+type SaveState = "idle" | "saving" | "saved" | "error" | "device";
 
 function SaveStatus({ state }: { state: SaveState }) {
-  const text = state === "saving" ? "Saving…" : state === "error" ? "Not saved" : "Saved";
+  const text = state === "saving" ? "Saving…" : state === "error" ? "Not saved" : state === "device" ? "Saved on this device" : "Saved";
   return (
     <span className="dg-save" data-state={state} role="status" title="Edits save automatically">
-      {state === "error" ? <CloudOff size={13} aria-hidden /> : state === "saving" ? <span className="dg-save-dot" aria-hidden /> : <Check size={13} aria-hidden />}
+      {state === "error" || state === "device" ? <CloudOff size={13} aria-hidden /> : state === "saving" ? <span className="dg-save-dot" aria-hidden /> : <Check size={13} aria-hidden />}
       {text}
     </span>
   );
@@ -134,15 +138,80 @@ function mergeLayout(previous: DiagramModel, next: DiagramModel, source: string)
   return { ...next, layout };
 }
 
+/** The text's save state with the ink's: the less settled of the two. */
+function shownSave(text: SaveState, ink: InkSaveStatus | null): SaveState {
+  if (text === "error" || ink === "failed") return "error";
+  if (text === "saving" || ink === "saving") return "saving";
+  if (ink === "device") return "device";
+  return text;
+}
+
+/**
+ * The diagram's ink (build decision D3): one ink layer per editor, always mounted so the canvas never remounts
+ * when ink turns on or off. `readOnly` ink shows and takes no input (mode `off`). With `history` its Undo and
+ * Redo are the editor's, so ink and canvas edits are one stack.
+ */
+function DiagramInkRoot({
+  on,
+  diagramId,
+  readOnly,
+  link,
+  mode,
+  onModeChange,
+  history,
+  handle,
+  onStatus,
+  onLost,
+  stage,
+  children,
+}: {
+  on: boolean;
+  diagramId: string;
+  readOnly: boolean;
+  link: boolean;
+  mode: InkMode;
+  onModeChange: (mode: InkMode) => void;
+  history?: InkHostHistory;
+  handle: { current: DiagramInkHandle | null };
+  onStatus?: (status: InkSaveStatus | null) => void;
+  onLost?: (count: number) => void;
+  /** The canvas's stage: the lasso's selection bar stays off the blocks and bars in it. */
+  stage: { current: HTMLElement | null };
+  children: ReactNode;
+}) {
+  const avoidRects = useCallback(() => {
+    const root = stage.current;
+    if (!root) return [];
+    return Array.from(root.querySelectorAll(AVOID)).map((element) => element.getBoundingClientRect());
+  }, [stage]);
+  return (
+    <InkLayer.Root mode={on && !readOnly ? mode : "off"} onModeChange={onModeChange} history={on && !readOnly ? history : undefined} avoidRects={avoidRects}>
+      <DiagramInkProvider diagramId={diagramId} enabled={on} readOnly={readOnly} link={link} handle={handle} onStatus={onStatus} onLost={onLost}>
+        {children}
+      </DiagramInkProvider>
+    </InkLayer.Root>
+  );
+}
+
+/** What the lasso's selection bar must not cover: blocks and text boxes, line labels, and the floating bars. */
+const AVOID = ".react-flow__node-shape, .react-flow__node-text, .diagram-edge-label, .dg-float";
+
+/** Narrower than this, ink stays read only (a phone); wider, a pen writes even where blocks cannot be edited. */
+const INK_MIN_WIDTH = 600;
+
 function typingTarget(target: EventTarget | null): boolean {
   return Boolean((target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable=true], .cm-editor"));
 }
 
 
-export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "view" | "edit" } }) {
+export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "view" | "edit"; link?: boolean } }) {
   const access = useSpaceAccess();
+  // Ink needs the drawings module; a shared item or public link cannot tell, so it tries and shows none on a refusal.
+  const drawings = useModuleState("drawings");
+  const inkOn = inItemView() || drawings === true;
   const roomy = useRoomy();
-  const readOnly = roomy?.ok === false || (shared ? shared.role !== "edit" : !access.canEdit);
+  const canEdit = shared ? shared.role === "edit" : access.canEdit;
+  const readOnly = roomy?.ok === false || !canEdit;
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
   const toast = useToast();
@@ -165,7 +234,23 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
   const [codeReady, setCodeReady] = useState(false);
   const [activeProblem, setActiveProblem] = useState<number | null>(null);
   const [selected, setSelected] = useState<{ nodes: string[]; edges: string[] }>({ nodes: [], edges: [] });
+  /** Pen (a pen draws, the rest selects), or Draw (the Draw tool: a mouse draws too). */
+  const [inkMode, setInkMode] = useState<InkMode>("pen");
+  const [inkStatus, setInkStatus] = useState<InkSaveStatus | null>(null);
+  const [lostInk, setLostInk] = useState(0);
+  // Drawing turned off in the space (known once the ink loads, on a shared item): the ink shows, read only.
+  const inkOff = inkStatus === "off";
+  // Ink takes input only where the person can edit, the ink has loaded (a stroke before that would never be
+  // sent), the window is wider than a phone, and not on a public link (a visitor never writes ink, even on an
+  // edit link). Blocks may still be read only in a small window: the text pane needs the room, a pen does not.
+  const inkReadOnly = !inkOn || !canEdit || Boolean(shared?.link) || inkOff || inkStatus === null || (roomy?.width ?? 0) < INK_MIN_WIDTH;
+  const inkReadOnlyRef = useRef(inkReadOnly);
+  inkReadOnlyRef.current = inkReadOnly;
+  const inkRef = useRef<DiagramInkHandle | null>(null);
+  const [, setHistoryTick] = useState(0);
   const select = (next: { nodes: string[]; edges: string[] }) => {
+    // One selection at a time: picking blocks or lines lets go of strokes taken with the lasso.
+    if (next.nodes.length || next.edges.length) inkRef.current?.clearSelection();
     setSelected((current) => {
       const sameNodes = current.nodes.length === next.nodes.length && current.nodes.every((id, index) => id === next.nodes[index]);
       const sameEdges = current.edges.length === next.edges.length && current.edges.every((id, index) => id === next.edges[index]);
@@ -386,9 +471,10 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
    * A canvas edit. Only the statements it touched change in the text (`patchDiagram`), so
    * comments, order and short forms stay; the model is read back from that text.
    */
-  function commit(next: DiagramModel, kind: StepKind | null = null) {
+  /** Returns whether the text changed (and so an undo step was recorded). */
+  function commit(next: DiagramModel, kind: StepKind | null = null): boolean {
     // View only: nothing changes, so nothing saves.
-    if (readOnlyRef.current) return;
+    if (readOnlyRef.current) return false;
     if (parseTimer.current != null) {
       window.clearTimeout(parseTimer.current);
       parseTimer.current = null;
@@ -397,7 +483,8 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     const parsed = parseDiagram(source);
     // The title box keeps what is being typed, trailing space included; the text has it trimmed.
     const shown = { ...parsed.model, meta: { ...parsed.model.meta, title: next.meta.title } };
-    if (source !== textRef.current) {
+    const changed = source !== textRef.current;
+    if (changed) {
       if (!restoring.current) history.current.record(textRef.current, kind);
       setDirty(true);
     }
@@ -407,12 +494,17 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     setModel(shown);
     setText(source);
     setDiagnostics(parsed.diagnostics);
+    return changed;
   }
 
-  /** Undo or redo one step of the shared history. */
+  /** Undo or redo one step of the shared history: the text, the canvas, or the ink. */
   function step(back: boolean) {
     if (readOnlyRef.current) return;
-    const source = back ? history.current.undo(textRef.current) : history.current.redo(textRef.current);
+    const ink = inkRef.current;
+    const source = back
+      ? history.current.undo(textRef.current, () => ink?.undoInk() ?? false)
+      : history.current.redo(textRef.current, () => ink?.redoInk() ?? false);
+    setHistoryTick((tick) => tick + 1);
     if (source == null) return;
     if (parseTimer.current != null) {
       window.clearTimeout(parseTimer.current);
@@ -428,6 +520,30 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     setDiagnostics(parsed.diagnostics);
     setDirty(true);
     restoring.current = false;
+  }
+
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  const canUndo = history.current.canUndo;
+  const canRedo = history.current.canRedo;
+  const inkHistory = useMemo<InkHostHistory>(
+    () => ({
+      undo: () => stepRef.current(true),
+      redo: () => stepRef.current(false),
+      canUndo,
+      canRedo,
+      recorded: () => {
+        history.current.recordInk();
+        setHistoryTick((tick) => tick + 1);
+      },
+    }),
+    [canUndo, canRedo],
+  );
+
+  /** The Draw tool on or off. Off is Select: a pen still draws, a mouse and a finger select. */
+  function setDrawing(on: boolean) {
+    if (inkReadOnlyRef.current) return;
+    setInkMode(on ? "draw" : "pen");
   }
 
   function applyParsed(value: string) {
@@ -668,9 +784,17 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
       // After Delete the focused block is gone and focus falls to the page: undo still works.
       const ours = Boolean(target?.closest?.("[data-diagram-editor]")) || target === document.body || target === document.documentElement;
       if (undoChord && ours && !typingTarget(target)) {
+        // The chord is the diagram's, as on main, and never reaches the Hub's undo (`POST /api/undo`).
         event.preventDefault();
         event.stopPropagation();
-        step(key === "z" && !event.shiftKey);
+        const back = key === "z" && !event.shiftKey;
+        if (!readOnlyRef.current) step(back);
+        else if (!inkReadOnlyRef.current) {
+          // Blocks are read only (a small window): undo covers the ink alone, the ink layer's own steps.
+          const ink = inkRef.current;
+          if (back) ink?.undo();
+          else ink?.redo();
+        }
         return;
       }
       if (typingTarget(event.target)) return;
@@ -683,6 +807,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
         return eventMatchesChord(event, apple ? binding.mac : binding.other!, apple);
       });
       if (!hit) return;
+      const ink = inkRef.current;
       if (hit.id === "diagram-focus-exit") {
         if (menuRef.current) {
           event.preventDefault();
@@ -691,12 +816,33 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
           trigger?.focus({ preventScroll: true });
           return;
         }
+        // Esc lets go of strokes taken with the lasso, then leaves the Draw tool, then canvas only; never from a
+        // dialog, and not while the drawing tools' colour menu is open (its own Esc closes it).
+        const inDialog = Boolean(target?.closest?.('[role="dialog"], [aria-modal="true"]'));
+        const popover = document.querySelector('.ink-style-button[aria-expanded="true"]') !== null;
+        if (ours && !inDialog && !popover && ink?.selected) {
+          event.preventDefault();
+          ink.clearSelection();
+          return;
+        }
+        if (ours && !inDialog && !popover && ink?.mode === "draw") {
+          event.preventDefault();
+          ink.setMode("pen");
+          return;
+        }
         if (!focusRef.current) return;
         event.preventDefault();
         void exitFocus();
         return;
       }
+      // Alt+Shift+D is the Draw tool's only where ink can be drawn; elsewhere the key is left alone.
+      if (hit.id === "diagram-draw" && (!ink || inkReadOnlyRef.current)) return;
       event.preventDefault();
+      if ((hit.id === "diagram-delete" || hit.id === "diagram-backspace") && ink?.selected) {
+        ink.deleteSelection();
+        return;
+      }
+      if (hit.id === "diagram-draw") setDrawing(ink!.mode !== "draw");
       if (hit.id === "diagram-format") codeRef.current?.format();
       if (hit.id === "diagram-comment") codeRef.current?.comment();
       if (hit.id === "diagram-reorganize") void reorganize();
@@ -757,7 +903,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     if (!model) return;
     setExporting(true);
     try {
-      await downloadDiagram(model, kind);
+      await downloadDiagram(model, kind, inkRef.current?.elements());
     } catch (error) {
       toast(error instanceof Error ? error.message : "Couldn't export the diagram.", { tone: "error" });
     } finally {
@@ -789,7 +935,48 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
   }
 
   const title = model.meta.title || "Untitled diagram";
-  const zoomOnly = <div className="dg-bottom"><ZoomPill /></div>;
+  const drawShortcut = shortcutLabel("diagram-draw");
+  const drawing = inkMode === "draw";
+  // Draw: a pen always draws; Draw on lets a mouse (and a finger, before a pen) draw too, and off (a second press,
+  // Esc or Done) is selecting again. One button, so the dock stays one row beside the zoom group on an iPad.
+  const pointerTools = inkReadOnly ? null : (
+    <span className="dg-dock-modes" role="group" aria-label="Pointer">
+      <ToolButton
+        label="Draw"
+        hint={drawing ? "Back to selecting (Esc)" : "Draw with the mouse; a pen always draws"}
+        shortcut={drawShortcut}
+        tip="top"
+        tipAlign="start"
+        active={drawing}
+        aria-pressed={drawing}
+        onClick={() => setDrawing(!drawing)}
+      >
+        <PenLine size={17} aria-hidden />
+      </ToolButton>
+    </span>
+  );
+  const zoomOnly = (
+    <div className="dg-bottom">
+      {pointerTools ? (
+        <div className="dg-float dg-dock" role="toolbar" aria-label="Drawing">
+          {pointerTools}
+        </div>
+      ) : null}
+      <ZoomPill />
+    </div>
+  );
+  const inkRootProps = {
+    on: inkOn,
+    diagramId: id,
+    readOnly: inkReadOnly,
+    link: Boolean(shared?.link),
+    mode: inkMode,
+    onModeChange: setInkMode,
+    handle: inkRef,
+    onStatus: setInkStatus,
+    onLost: setLostInk,
+    stage: stageRef,
+  };
 
   if (!roomy.ok) {
     return (
@@ -807,8 +994,12 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
           <span>Preview only. Editing needs a bigger window.</span>
           <InfoTip text={`Pan and zoom to look around. Editing needs a window of at least ${MIN_VIEWPORT.width} × ${MIN_VIEWPORT.height} px.`} />
         </p>
-        <div className="diagram-stage min-h-0 flex-1" data-arranging={arranging || undefined}>
-          <DiagramCanvas ref={canvasRef} model={model} readOnly readable fitTick={fitTick} onSelection={select} onRename={() => undefined} onMove={() => undefined} onConnect={() => undefined} overlay={zoomOnly} />
+        <div ref={stageRef} className="diagram-stage min-h-0 flex-1" data-arranging={arranging || undefined}>
+          {/* Blocks are read only here; on a tablet in portrait or Split View a pen still writes. */}
+          <DiagramInkRoot {...inkRootProps}>
+            {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" />}
+            <DiagramCanvas ref={canvasRef} model={model} readOnly readable fitTick={fitTick} onSelection={select} onRename={() => undefined} onMove={() => undefined} onConnect={() => undefined} overlay={zoomOnly} />
+          </DiagramInkRoot>
         </div>
       </IdeSpace>
     );
@@ -827,6 +1018,12 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
 
   const dock = readOnly ? null : (
     <div className="dg-float dg-dock" role="toolbar" aria-label="Canvas tools" data-diagram-menu>
+      {pointerTools ? (
+        <>
+          {pointerTools}
+          <ToolDivider />
+        </>
+      ) : null}
       <span className="dg-dock-quick" role="group" aria-label="Shapes">
         {QUICK_SHAPES.map((shape) => {
           const label = SHAPES.find((item) => item.shape === shape)?.label ?? shape;
@@ -957,6 +1154,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
   );
 
   return (
+    <DiagramInkRoot {...inkRootProps} history={readOnly ? undefined : inkHistory}>
     <IdeSpace diagram className="flex h-full min-h-0 flex-col">
       {focus ? null : (
         <header className="dg-topbar">
@@ -973,7 +1171,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
           {readOnly ? (
             <span className="dg-badge"><Eye size={13} aria-hidden />View only</span>
           ) : (
-            <SaveStatus state={saveState} />
+            <SaveStatus state={shownSave(saveState, inkStatus)} />
           )}
           <div className="dg-topbar-actions">
             <PagePeople kind="diagram" id={id} />
@@ -986,8 +1184,19 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
               <Maximize2 size={16} aria-hidden />
             </ToolButton>
             {/* Explain, duplicate and history act on the whole space: not from a shared item or a public link. */}
-            {shared ? null : <DiagramMoreMenu id={id} model={model} onAdopt={adopt} />}
-            <DiagramExportMenu model={model} exporting={exporting} onExport={(kind) => void exportAs(kind)} />
+            {shared ? null : (
+              <DiagramMoreMenu
+                id={id}
+                model={model}
+                onAdopt={adopt}
+                beforeDuplicate={async () => {
+                  // Strokes still waiting in the browser are sent first, so the copy has them.
+                  await inkRef.current?.flush();
+                }}
+                lostInk={lostInk > 0 && !inkReadOnly ? { count: lostInk, show: () => inkRef.current?.showLost(), remove: () => inkRef.current?.deleteLost() } : undefined}
+              />
+            )}
+            <DiagramExportMenu model={model} ink={() => inkRef.current?.elements() ?? []} exporting={exporting} onExport={(kind) => void exportAs(kind)} />
           </div>
         </header>
       )}
@@ -1066,6 +1275,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
               Arranging blocks…
             </span>
           ) : null}
+          {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" />}
           <DiagramCanvas
             ref={canvasRef}
             diagramId={id}
@@ -1079,7 +1289,18 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
               // A block dropped into a group's frame joins it; dropped outside its own, it leaves. One undo step.
               let next = moveItems(model, moves);
               for (const move of moves) if (move.group !== undefined) next = setGroup(next, [move.id], move.group);
-              commit(next, nudge ? "nudge" : null);
+              // Free ink drawn inside a dragged group's frame goes with the frame, in the same undo step.
+              const frames = refitGroups(model).layout;
+              const carried = moves.flatMap((move) => {
+                const box = model.groups[move.id] ? frames[move.id] : undefined;
+                return box ? [{ box, dx: move.x - box.x, dy: move.y - box.y }] : [];
+              });
+              const changed = commit(next, nudge ? "nudge" : null);
+              if (changed && carried.length && !inkReadOnlyRef.current) {
+                history.current.joinInk();
+                inkRef.current?.carryFree(carried);
+                history.current.endJoin();
+              }
             }}
             onResize={(nodeId, box) => commit(resizeItem(model, nodeId, box))}
             onLabel={(edgeId, label) => commit(setEdgeLook(model, [edgeId], { label }))}
@@ -1131,7 +1352,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
             <>
               <div className="dg-float dg-focus-head">
                 <span className="dg-focus-name" title={title}>{title}</span>
-                {readOnly ? <span className="dg-badge"><Eye size={13} aria-hidden />View only</span> : <SaveStatus state={saveState} />}
+                {readOnly ? <span className="dg-badge"><Eye size={13} aria-hidden />View only</span> : <SaveStatus state={shownSave(saveState, inkStatus)} />}
               </div>
               <div className="dg-float dg-focus-actions" role="toolbar" aria-label="Canvas only" data-diagram-menu>
                 <span className="dg-menu-anchor">
@@ -1172,5 +1393,6 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
         </div>
       </div>
     </IdeSpace>
+    </DiagramInkRoot>
   );
 }

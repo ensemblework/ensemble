@@ -4,6 +4,7 @@ description: Use when the work happens in a desktop app rather than a web page: 
 license: FSL-1.1-MIT
 metadata:
   priority: p1
+  audience: node
   keywords: desktop app, app window, application, install, installer, open the app, settings app, file manager, window, windows, gui, native app, electron, tauri, mac app, macos, windows app, windows pc, notepad, microsoft store, winget, linux app, on my screen, apple reminders, reminders app, clock app, alarm on my mac
   tools: capture_app_start, desktop_observe, desktop_act
   source: Ensemble.

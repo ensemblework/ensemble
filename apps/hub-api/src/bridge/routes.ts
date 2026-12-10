@@ -13,6 +13,7 @@ import { sendOriginal } from "../files/serve.js";
 import { bridgeFile, listBridgeFiles } from "./files.js";
 import { bridgeSpaces } from "./spaces.js";
 import { publishedDocs } from "./docs.js";
+import { editorModules, FIND_SKILLS_OFF, findSkillsOn } from "../skills/manifest.js";
 import {
   buildBrief,
   itemContext,
@@ -202,7 +203,9 @@ export async function bridgeRoutes(app: FastifyInstance): Promise<void> {
     return item.item;
   });
 
-  app.get("/api/bridge/skills", async (request) => {
+  // "Let editors find my skills" off: no editor lists, reads, searches or is briefed with a skill (skills/manifest.ts).
+  app.get("/api/bridge/skills", async (request, reply) => {
+    if (!(await findSkillsOn(prisma, request.userId))) return reply.code(403).send({ error: FIND_SKILLS_OFF });
     const query = z
       .object({
         q: z.string().optional(),
@@ -219,6 +222,7 @@ export async function bridgeRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/api/bridge/skills/:id", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    if (!(await findSkillsOn(prisma, request.userId))) return reply.code(403).send({ error: FIND_SKILLS_OFF });
     const item = await readItem(prisma, request.userId, "skill", id, 0, 8000, request.modules);
     if (!item.found) return reply.code(404).send({ error: "Skill not found." });
     return item.item;
@@ -271,7 +275,7 @@ export async function bridgeRoutes(app: FastifyInstance): Promise<void> {
     if (unknown.length) return reply.code(400).send({ error: `Unknown kind ${unknown.join(", ")}. kinds is a comma list of: ${SEARCH_KINDS.join(", ")}.` });
     const near = query.near ? parseItemRef(query.near) : null;
     if (query.near && !near) return reply.code(400).send({ error: "near must name a record: ensemble://<kind>/<id> or a Hub link." });
-    return searchHub(prisma, request.userId, query.q.trim(), { limit: query.limit, kinds: asked as SearchKind[], near }, request.modules);
+    return searchHub(prisma, request.userId, query.q.trim(), { limit: query.limit, kinds: asked as SearchKind[], near }, await editorModules(prisma, request.userId, request.modules));
   });
 
   app.get("/api/bridge/context", async (request, reply) => {
@@ -317,6 +321,7 @@ export async function bridgeRoutes(app: FastifyInstance): Promise<void> {
     if (!kind) {
       return reply.code(400).send({ error: `kind must be one of: ${READ_KIND_LIST} (meeting and file also work).` });
     }
+    if (kind === "skill" && !(await findSkillsOn(prisma, request.userId))) return reply.code(403).send({ error: FIND_SKILLS_OFF });
     const item = await readItem(prisma, request.userId, kind, query.id, query.offset, query.limit, request.modules);
     if (!item.found) return reply.code(404).send({ error: "Not found, or it was deleted." });
     return item.item;
@@ -332,6 +337,6 @@ export async function bridgeRoutes(app: FastifyInstance): Promise<void> {
         limit: briefLimit,
       })
       .parse(request.query);
-    return buildBrief(prisma, request.userId, query, request.modules);
+    return buildBrief(prisma, request.userId, query, await editorModules(prisma, request.userId, request.modules));
   });
 }

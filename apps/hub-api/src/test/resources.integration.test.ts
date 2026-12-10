@@ -99,11 +99,13 @@ test("live page editing: joining, steps, catching up and flushing stay inside th
     const body = { epoch: joined.epoch, version: 0, clientID: joined.clientID, token: joined.token, steps };
     await hidden("POST", path, body);
     const posted = await check(a, "POST", path, 200, "happy-path", { ...body, flush: true });
-    assert.equal(posted.version, 1);
+    // A task page never saved starts from the task's notes, whose block gets its id from the server.
+    const named = path.includes("/tasks/") ? ["server"] : [];
+    assert.equal(posted.version, 1 + named.length);
     assert.equal(typeof posted.revision, "number");
-    assert.deepEqual((await check(a, "GET", `${path}?epoch=${joined.epoch}&version=0`, 200, "happy-path")).clientIDs, [joined.clientID]);
+    assert.deepEqual((await check(a, "GET", `${path}?epoch=${joined.epoch}&version=0`, 200, "happy-path")).clientIDs, [joined.clientID, ...named]);
     await check(a, "POST", path, 400, "invalid-input", { ...body, version: "bad" });
-    await check(a, "POST", path, 400, "invalid-input", { ...body, version: 1, steps: [{ stepType: "replace", from: 999, to: 999 }] });
+    await check(a, "POST", path, 400, "invalid-input", { ...body, version: posted.version, steps: [{ stepType: "replace", from: 999, to: 999 }] });
   }
   assert.match(JSON.stringify((await check(a, "GET", `/api/pages/${pageId}`, 200, "happy-path")).content), /Hi /);
   assert.match(JSON.stringify((await check(a, "GET", `/api/tasks/${taskId}/page`, 200, "happy-path")).content), /Hi Notes/);
@@ -772,11 +774,14 @@ test("deleted notes retain their document, disappear from access and search, and
   await check(a, "PATCH", `/api/pages/${id}`, 200, "happy-path", { title });
   const content = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Keep the content" }, { type: "mention", attrs: { kind: "dataset", id: "dataset-id", label: "measurements.csv" } }] }] };
   await check(a, "PUT", `/api/pages/${id}`, 200, "happy-path", { revision: 1, content });
+  // The saved document is the one sent, with its blocks named (`page-blocks.ts`).
+  const saved = (await harness.prisma.taskPage.findUniqueOrThrow({ where: { id } })).content as typeof content;
+  assert.equal(saved.content[0]!.content[0]!.text, "Keep the content");
   const comment = (await check(a, "POST", `/api/pages/page/${id}/comments`, 201, "happy-path", { body: { text: "Keep the discussion" } })).comment;
   await check(a, "DELETE", `/api/pages/${id}`, 204, "happy-path");
   const stored = await harness.prisma.taskPage.findUniqueOrThrow({ where: { id }, include: { mentions: true } });
   assert.ok(stored.deletedAt);
-  assert.deepEqual(stored.content, content);
+  assert.deepEqual(stored.content, saved);
   assert.equal(stored.mentions.length, 1);
   assert.ok(await harness.prisma.pageDiscussion.findUnique({ where: { id: comment.id } }));
   await check(a, "GET", `/api/pages/${id}`, 404, "unknown-id");
@@ -790,12 +795,12 @@ test("deleted notes retain their document, disappear from access and search, and
   assert.equal((await check(b, "POST", "/api/deleted/restore", 200, "isolation", { kind: "page", id })).restored, 0);
   const undo = await a.inject({ method: "POST", url: "/api/undo", payload: {} });
   assert.equal(undo.statusCode, 200, undo.body);
-  assert.deepEqual((await check(a, "GET", `/api/pages/${id}`, 200, "happy-path")).content, content);
+  assert.deepEqual((await check(a, "GET", `/api/pages/${id}`, 200, "happy-path")).content, saved);
   const redo = await a.inject({ method: "POST", url: "/api/redo", payload: {} });
   assert.equal(redo.statusCode, 200, redo.body);
   await check(a, "GET", `/api/pages/${id}`, 404, "unknown-id");
   assert.equal((await check(a, "POST", "/api/deleted/restore", 200, "happy-path", { kind: "page", id })).restored, 1);
-  assert.deepEqual((await check(a, "GET", `/api/pages/${id}`, 200, "happy-path")).content, content);
+  assert.deepEqual((await check(a, "GET", `/api/pages/${id}`, 200, "happy-path")).content, saved);
   assert.equal(await resourceTitle(harness.prisma, a.id, "page", id), title);
   await check(a, "DELETE", `/api/pages/${id}`, 204, "happy-path");
   await harness.prisma.taskPage.update({ where: { id }, data: { deletedAt: new Date("2000-01-01") } });

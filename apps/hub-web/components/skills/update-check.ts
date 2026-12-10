@@ -11,8 +11,9 @@ import { applySkill } from "./skill-data";
 /**
  * The browser checks its Library skills' sources for new versions (DESIGN §2): when the Library opens, at
  * most once a day per skill, grouped by repository (one commit lookup each, the tree only when it moved),
- * and when the person asks, at most once a minute per repository. A newer commit is saved on the skill
- * (`upstream`); nothing is applied. Each repository's result is kept as it comes in: leaving the Library
+ * and when the person asks, at most once a minute per repository. A skill added from the catalog is checked
+ * against the commit Ensemble reviewed for it, not the head of its branch (`reviewedCommit`). A newer commit
+ * is saved on the skill (`upstream`); nothing is applied. Each repository's result is kept as it comes in: leaving the Library
  * stops the check on its way and keeps what it found, and a repository whose check ended (found, gone or
  * failed) is left for an hour by the check on opening, so switching tabs does not ask GitHub again.
  */

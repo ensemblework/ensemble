@@ -196,6 +196,60 @@ test("find-skill on the hosted /mcp ranks the space's skills, loads the clearly 
   assert.equal(off.spaces[0]!.skills.length, 3, "and still holds the skills, for the Agents tab");
 });
 
+test("with “Let editors find my skills” off, no editor surface gives a skill: list, read, search, brief, MCP tools or actions", async () => {
+  const { mira, learned, lib } = await world();
+  const key = await mint(mira);
+  const act = (name: string, input: unknown) => h.app.inject({ method: "POST", url: `/api/bridge/act/${name}`, headers: { authorization: `Bearer ${key.token}` }, payload: { input } });
+  const task = await db.task.create({ data: { userId: mira.id, title: "Send the weekly digest", status: "todo", createdBy: "me", skillIds: [learned.id] } });
+  const surfaces = async () => {
+    const brief = await key.get(`/api/bridge/brief?task=${task.id}`);
+    assert.equal(brief.statusCode, 200, brief.body);
+    const search = await key.get(`/api/bridge/search?q=${encodeURIComponent("weekly digest")}`);
+    const actions = (await key.get("/api/bridge/actions")).json<{ actions: Array<{ name: string }> }>().actions.map((row) => row.name);
+    const work = await act("hub_search_work", { query: "weekly digest" });
+    return {
+      list: await key.get("/api/bridge/skills"),
+      one: await key.get(`/api/bridge/skills/${learned.id}`),
+      read: await key.get(`/api/bridge/read?kind=skill&id=${lib.id}`),
+      searchSkills: search.json<{ results: Array<{ kind: string }> }>().results.filter((row) => row.kind === "skill").length,
+      howIWork: brief.json<{ howIWork: unknown[] }>().howIWork.length,
+      actions: actions.filter((name) => ["hub_list_skills", "hub_read_skill", "hub_manage_skill"].includes(name)).length,
+      readSkill: await act("hub_read_skill", { skillId: learned.id }),
+      workSkills: work.json<{ data: { hits: Array<{ kind: string }> } }>().data.hits.filter((hit) => hit.kind === "skill").length,
+      surface: await act("hub_read_surface", { path: "/skills" }),
+    };
+  };
+
+  const on = await surfaces();
+  assert.deepEqual([on.list.statusCode, on.one.statusCode, on.read.statusCode, on.readSkill.statusCode, on.surface.statusCode], [200, 200, 200, 200, 200]);
+  assert.ok(on.searchSkills > 0 && on.howIWork > 0 && on.workSkills > 0, "each surface has the skill while the switch is on");
+  assert.equal(on.actions, 3);
+
+  await mira.inject({ method: "PATCH", url: "/api/settings", payload: { skills: { findInEditors: false } } });
+  const off = await surfaces();
+  for (const answer of [off.list, off.one, off.read, off.readSkill]) {
+    assert.equal(answer.statusCode, 403, answer.body);
+    assert.match(answer.json<{ error: string }>().error, /“Let editors find my skills” is off/);
+  }
+  assert.deepEqual([off.searchSkills, off.howIWork, off.actions, off.workSkills], [0, 0, 0, 0]);
+  assert.notEqual(off.surface.statusCode, 200, "the Skills page is not read for an editor either");
+  assert.doesNotMatch(off.surface.body, /The weekly digest/);
+
+  // Through MCP: the tool and the resources answer with the switch, not the text.
+  const client = new Client({ name: "skills-off-test", version: "0.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(mcpUrl), { requestInit: { headers: { authorization: `Bearer ${key.token}` } } }));
+  try {
+    const listed = await client.callTool({ name: "ensemble_skills", arguments: {} });
+    assert.equal(listed.isError, true);
+    assert.doesNotMatch(JSON.stringify(listed.content), /Weekly digest/);
+    await assert.rejects(client.readResource({ uri: `ensemble://skills/${learned.id}` }));
+    await assert.rejects(client.readResource({ uri: `ensemble://items/skill/${learned.id}` }));
+  } finally {
+    await client.close();
+  }
+  // Ensemble's own copy on the person's computers is not an editor's: it keeps the skills (see the find-skill test).
+});
+
 test("skills.changed also follows Trash, Undo, the Skills module and the account's spaces, once each is saved", async () => {
   const { mira, learned, fieldnote } = await world();
   const deviceKey = await h.asToken(mira, "device");

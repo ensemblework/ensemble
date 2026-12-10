@@ -936,7 +936,9 @@ async function finish(app: FastifyInstance, client: HostedClient, job: HeldJob, 
   const summary = scrubOutgoing(local.summary || local.error || "").slice(0, current ? 20_000 : LEGACY_SUMMARY_CHARS);
   const report = (job.protocol ?? 1) >= 6 ? parseReport(local.report) : null;
   // A Code tab turn's packet, skills, checks run again and handoff record; older servers ignore it.
-  const codeTurn = current ? await codeTurnResultOf(prisma, local, scrubOutgoing).catch(() => null) : null;
+  const codeTurn = current
+    ? await codeTurnResultOf(prisma, local, scrubOutgoing, (loss) => app.log.warn({ jobId: local.id, ...loss }, "parts of this Code tab turn's result did not fit; they were left out or cut")).catch(() => null)
+    : null;
   // Any other run's checks as Ensemble ran them again here, which decide whether the web marks its task done.
   const completion = current && !codeTurn ? await runCompletionOf(prisma, local, scrubOutgoing).catch(() => null) : null;
   const runContext = current ? await runContextOf(prisma, local.runId).catch((error: unknown) => {

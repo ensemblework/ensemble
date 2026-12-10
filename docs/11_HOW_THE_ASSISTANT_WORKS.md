@@ -272,7 +272,7 @@ Recent chats in the dock (`ChatHistory` in `components/assistant/assistant-dock.
 
 Other screens can ask on the person's behalf with `attachToAssistant` (`lib/assistant-attach.ts`): `send` sends the prompt at once, `context` goes with it as the turn's `referenceContext` (never shown), `tier` sets that one message's tier and `fresh` asks in a new chat; Connect's **Need a hand?** uses all four ([02](02_MODULE_INTERACTION_HUB_UI.md)), and on Connect the dock's starter questions go with the same setup facts.
 
-Settings → Assistant → Prompts lists every prompt Ensemble sends, from `promptCatalog()` (`prompts/registry.ts`, `GET /api/prompts`); `src/prompts/registry.test.ts` keeps them within size budgets.
+Settings → Assistant → Prompts lists every prompt Ensemble sends, from `promptCatalog()` (`prompts/registry.ts`, `GET /api/prompts`); `src/prompts/registry.test.ts` keeps them within size budgets. The own-plan text (`howYouRun` in `subscriptions/turn.ts`) is listed as a chat gets it, with the agent's own tools, and again as *Ensemble's tools only*, the text an agent gets on a computer whose Ensemble is too old to let it keep its own tools.
 
 The words of the instructions are Markdown sections in `packages/prompts` ([README](../packages/prompts/README.md)). The assistant's own lines are in `sections/assistant/`; its rules on looking things up, acting only through tool calls, sources, records and answering every part are `sections/constitution/` files shared word for word with Ensemble Node, whose turns get the whole constitution ([35 §5.5](35_ENSEMBLE_NODE.md#55-instructions)). A node turn passes `rules: false`, so those rules are not given twice, and `skills: false`: its own skills catalogue lists the person's skills ([35 §5.6](35_ENSEMBLE_NODE.md#56-context-db-memory-and-skills-implementation-reference)). `scripts/generate.mjs` writes them into `src/sections.generated.ts`, which is what the API reads.
 
@@ -290,7 +290,7 @@ App content (MCP tools included) is read only when the person asks for that app'
 
 ### Playbook routing
 
-- `routePlaybooks` (`skills/index.ts`) scores playbooks by `match` words (2–3) and mention kinds (2); the open path adds 1, which only breaks ties: a page alone loads nothing. At most **two** are preloaded, as guides in the message's context. The instructions name every playbook; `hub_how_to`'s description says what each covers, and `hub_how_to` with `map` returns `map.md`.
+- `routePlaybooks` (`skills/index.ts`) scores playbooks by `match` words (2–3) and mention kinds (2); the open path adds 1, which only breaks ties: a page alone loads nothing. At most **two** are preloaded, as guides in the message's context. The instructions name the playbooks this space can use (`playbooksFor`: a `module` playbook needs its module, a `requires` playbook its tools); `hub_how_to` offers the same ones, its names and its description saying what each covers (`howToFor` in `tools/howto.ts`, which `toolsFor` and `getTool` in `registry.ts` give each turn and each editor's `ensemble_act`), and `hub_how_to` with `map` returns `map.md`.
 - On a custom board (the surface's `customBoard` filter), a message that loads `tasks` also loads `boards`, so "move this to Done" moves the board's card.
 - A message naming an app connected in this space also loads `apps` as a third. Names come from that turn's connections (`appNames`: catalog name, id, vendor, parts of a combined name like "Jira & Confluence"); everyday-word names ("Box", "Close", "Front") count only capitalised. A meeting-notes request with a meeting-notes app connected loads it too.
 - `hub_how_to` loads another playbook and adds its tools for the rest of the loop.
@@ -325,7 +325,7 @@ Paths are under `apps/hub-api/src/` unless qualified.
 | `assistant/state.ts` | Instructions (`assistantInstructions`), a message's context (`turnContext`), open item |
 | `prompts/registry.ts` | Every prompt Ensemble sends, built by its real builder with sample values, for Settings → Prompts |
 | `packages/prompts` | The instructions' words as Markdown sections (the shared constitution, the assistant's and nodes' own), their generated module and `assemble` |
-| `assistant/skills/index.ts`, `skills/*.md` | Playbook parsing and routing, `map.md`, recipes; `diagram-skill.ts` adds `.github/skills/block-diagrams/SKILL.md` |
+| `assistant/skills/index.ts`, `skills/*.md` | Playbook parsing and routing, `map.md`, recipes; `diagram-skill.ts` adds the `block-diagrams` skill (`skills/block-diagrams/SKILL.md`, from the compiled `SKILLS`) |
 | `assistant/registry.ts`, `types.ts`, `tools/` | Hub and built-in app tools, `defineTool`, previews, operations |
 | `assistant/apps.ts`, `mcp-tools.ts`, `connections.ts` | Grants and products, item and MCP tools, the Connected apps block, `hub_list_connections` |
 | `assistant/mentions.ts` | Typed mentions (`@people:Mira Chen`) resolved by exact name in the space |

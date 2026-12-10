@@ -479,3 +479,23 @@ test("the tool row's swatches follow the frame drawn on, or the scheme every fra
   assert.equal(store.ui().activeFrame, null);
   assert.equal(store.toolScheme("light"), "dark", "the one frame left");
 });
+
+test("a frame nobody shows, watches, or can undo into is dropped from memory; one with undo steps is kept", () => {
+  const store = new InkStore();
+  const page1 = host();
+  const seen = stroke([[0, 0], [40, 0]]);
+  store.attach("page-1", page1);
+  const unsubscribe = store.subscribeFrame("page-1", () => undefined);
+  store.sync("page-1", [seen]);
+  store.detach("page-1", page1);
+  assert.ok(store.element("page-1", seen.id), "still watched: kept");
+  unsubscribe();
+  assert.equal(store.element("page-1", seen.id), undefined, "scrolled past and unwatched: dropped");
+
+  const page2 = host();
+  store.attach("page-2", page2);
+  const mine = stroke([[0, 0], [40, 0]], "a1");
+  store.commit("page-2", [mine], { input: "pen" });
+  store.detach("page-2", page2);
+  assert.ok(store.element("page-2", mine.id), "undo still mentions it: kept");
+});

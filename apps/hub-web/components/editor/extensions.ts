@@ -26,6 +26,9 @@ import {
 } from "./editor-commands";
 import { PageLink, Underline, NotionColor } from "./imported-blocks";
 import { TrailingBlock } from "./trailing-block";
+import { BlockIds } from "./block-ids";
+import { SoftHistory, SoftHistoryInput } from "./soft-history";
+import { WritingSpace, spacesAllowed, type WritingSpaceOptions } from "./writing-space";
 import { BlockEscape, BlockSelectionExtension } from "./block-selection";
 import { canNestPages, livePageLink, NestedPage, type NestedPageOptions } from "./nested-page";
 import { PageImage } from "./page-image";
@@ -54,7 +57,7 @@ const SlashCommand = Extension.create({
         char: "/",
         // A table cannot go inside a table cell.
         items: ({ query, editor }) =>
-          matchCommands(query).filter((command) => (command.id !== "table" || !inTable(editor.state.selection.$from)) && (command.id !== "page" || canNestPages(editor))).map((command) => ({
+          matchCommands(query).filter((command) => (command.id !== "table" || !inTable(editor.state.selection.$from)) && (command.id !== "page" || canNestPages(editor)) && (command.id !== "space" || spacesAllowed(editor))).map((command) => ({
             type: "block" as const,
             id: command.id,
             label: command.label,
@@ -229,6 +232,7 @@ export function editorExtensions(
   plotsOn: () => boolean | null = () => true,
   files: Partial<FileAttachOptions> = {},
   pages: Partial<NestedPageOptions> = {},
+  spaces: Partial<WritingSpaceOptions> = {},
 ) {
   return [
     // dir="auto" lets each line of Arabic, Hebrew or Persian run right to left on its own. It is
@@ -238,7 +242,7 @@ export function editorExtensions(
     Placeholder.configure({
       // Only an empty line shows a hint. A collapsible block's summary has its own (toggle-block.ts);
       // an empty table, list or quote is not an empty line.
-      placeholder: ({ node }) => (!node.isTextblock ? "" : node.type.name === "heading" ? "Heading" : placeholder),
+      placeholder: ({ node }) => (!node.isTextblock ? "" : node.type.name === "heading" ? "Heading" : node.attrs.space ? "Writing space" : placeholder),
     }),
     Link.configure({ openOnClick: false, autolink: true }),
     Table.configure({ resizable: true }),
@@ -268,6 +272,10 @@ export function editorExtensions(
     BlockMath,
     MathKeys,
     TrailingBlock,
+    BlockIds,
+    SoftHistory,
+    SoftHistoryInput,
+    WritingSpace.configure({ allowed: spaces.allowed ?? (() => false) }),
     BlockSelectionExtension,
     BlockEscape,
     FileAttach.configure(files),

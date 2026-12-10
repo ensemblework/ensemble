@@ -1,0 +1,22 @@
+# Market research: Ensemble
+
+Written 10 December 2026 (open-source and category sweep added the same day). Covers Ensemble 0.9.20 (the `Ensemblework/ensemble` repo at `main`, its `docs/` folder, and the live hosted app read through Ensemble's own MCP).
+
+## Read in this order
+
+| # | File | What's in it | Time |
+|---|---|---|---|
+| 1 | `00-tldr.md` | One page with the key findings and what to do next | 3 min |
+| 2 | `01-what-ensemble-is-today.md` | What the code does, its real strengths, and its gaps (from the repo, not the stale landing page) | 8 min |
+| 3 | `02-competitor-landscape.md` | About 25 competitors in 6 categories, with how close each is to Ensemble and how big a threat it is | 15 min |
+| 4 | `03-comparison-matrix.md` | Feature-by-feature table: Ensemble against the 10 most relevant apps | 5 min |
+| 5 | `04-how-to-stand-out.md` | The differentiation document: positioning, the wedge, the moats worth building, and what to stop doing | 15 min |
+| 6 | `06-open-source-alternatives.md` | **Open-source apps to learn from or copy**, by category, with licence rules (what FSL-licensed Ensemble may copy) and a shortlist of 12 | 20 min |
+| 7 | `07-all-apps-by-category.md` | Catalogue of about 120 apps, open and closed: Node-like agents, Notion-like, Linear-like, ADEs, context and memory, handwriting and stylus, planners | 10 min |
+| 8 | `05-sources.md` | Every link used | — |
+
+## A note on method
+
+- **Ensemble** comes from the repo itself (README, `docs/00_PROJECT_OVERVIEW.md`, `CONTEXT_BRIDGE.md`, `03_MODULE_CONTEXT_ENGINE.md`, `35_ENSEMBLE_NODE.md`, `16_CODE_TAB.md` and others) and from calling the live Ensemble MCP (`ensemble_spaces`, `ensemble_today`, which also returns the product's own "gaps" list). It does not come from the landing page.
+- **Competitors** come from web research dated September to December 2026. Figures such as stars, prices and funding are as reported then and will drift.
+- Phrases like *threat level* and *recommendation* are my judgement, not facts. They are labelled as such.

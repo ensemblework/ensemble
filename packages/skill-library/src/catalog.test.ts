@@ -33,6 +33,10 @@ test("sources name owner/name and a path inside the repository", () => {
     assert.match(source.repo, /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/, id);
     assert.ok(source.ref, id);
     if (source.commit !== undefined) assert.match(source.commit, /^[0-9a-f]{40}$/, id);
+    for (const commit of source.earlier ?? []) {
+      assert.match(commit, /^[0-9a-f]{40}$/, id);
+      assert.notEqual(commit, source.commit, `${id}: an earlier pin is not the current one`);
+    }
     const { path } = source;
     assert.ok(path === "." || (!path.startsWith("/") && !path.endsWith("/") && !path.includes("\\")), `${id}: ${path}`);
     assert.ok(path === "." || path.split("/").every((part) => part !== "" && part !== "." && part !== ".."), `${id}: ${path}`);

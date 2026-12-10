@@ -74,9 +74,16 @@ export function promptCatalog(): PromptEntry[] {
     {
       id: "assistant.subscription",
       title: "Assistant on your own AI plan",
-      when: "Added to the instructions when the assistant runs on Claude, Codex, Copilot or another agent on your computer. One chat is one session of that agent; a new chat starts a new one.",
-      purpose: "Says it has only Ensemble's tools there.",
-      body: howYouRun("claude-code"),
+      when: "Added to the instructions when a chat, Ask Ensemble or a routine runs on Claude, Codex, Copilot or another agent on your computer. One chat is one session of that agent; a new chat starts a new one.",
+      purpose: "Says it has Ensemble's tools and all its own (shell, files, web search), where its working folder is, and what Ensemble refuses.",
+      body: howYouRun("claude-code", { ownTools: true, ownWeb: true }),
+    },
+    {
+      id: "assistant.subscription.ensemble-tools",
+      title: "Assistant on your own AI plan: Ensemble's tools only",
+      when: "In place of the one above when the Ensemble on that computer is too old to let the agent keep its own tools.",
+      purpose: "Says it has Ensemble's tools and its own web search, with no shell or files of its own.",
+      body: howYouRun("claude-code", { ownWeb: true }),
     },
     {
       id: "agent.brief",

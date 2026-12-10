@@ -20,11 +20,11 @@
 import { Extension, type Editor } from "@tiptap/core";
 import { collab, getVersion, receiveTransaction, sendableSteps } from "@tiptap/pm/collab";
 import { Fragment, Slice, type Node as ProseNode, type Schema } from "@tiptap/pm/model";
-import { EditorState, Plugin, type Transaction } from "@tiptap/pm/state";
+import { EditorState, Plugin, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { Mapping, ReplaceStep, Step, type StepMap } from "@tiptap/pm/transform";
 import type { PageDocument } from "@ensemble/shared-types";
 import { mergeDocs, sameDoc } from "@ensemble/shared-types/page-merge";
-import { diffSteps, rebaseSteps } from "./page-diff";
+import { applyAttrRun, applySteps, attrRun, diffSteps, rebaseSteps } from "./page-diff";
 
 export type ClientID = string;
 /**
@@ -505,6 +505,50 @@ function startingOver(schema: Schema, known: Known, fresh: ProseNode, start: Sta
     if (moved) return moved;
   }
   return fromStored(schema, known, fresh, null);
+}
+
+/** From this many steps a batch is worth taking in by runs (`receiveSteps`). */
+const RUNS_FROM = 64;
+
+/**
+ * `receiveTransaction` for steps from others, with each run of attribute steps applied in one pass when this
+ * editor has nothing unconfirmed: the server names a page saved before ids with one step per block, which one
+ * by one costs a new list of blocks each. The plugin's own path whenever that does not hold.
+ */
+export function receiveSteps(state: EditorState, steps: Step[], ids: ClientID[], me: ClientID): Transaction {
+  const plain = () => receiveTransaction(state, steps, ids, { mapSelectionBackward: true });
+  if (steps.length < RUNS_FROM || sendableSteps(state) || ids.some((id) => id === me) || attrRun(steps) < 2) return plain();
+  try {
+    // prosemirror-collab keeps its state in the editor state's `collab$` field: version and unconfirmed steps.
+    const collab = (state as unknown as Record<string, { version: number; unconfirmed: unknown[] } | undefined>)["collab$"];
+    if (!collab || collab.unconfirmed.length) return plain();
+    const Collab = collab.constructor as new (version: number, unconfirmed: unknown[]) => unknown;
+    // `addStep` (prosemirror-transform's own, not in its types) records a step with the document after it.
+    const tr = state.tr as Transaction & { addStep(step: Step, doc: ProseNode): void };
+    for (let index = 0; index < steps.length; ) {
+      const run = attrRun(steps, index);
+      if (run > 1) {
+        const before = tr.doc;
+        const after = applyAttrRun(before, steps.slice(index, index + run));
+        if (!after) return plain();
+        // Each step's document before it is `before`: attribute steps on distinct nodes invert against it.
+        for (let at = 0; at < run; at += 1) tr.addStep(steps[index + at]!, at === run - 1 ? after : before);
+        index += run;
+      } else {
+        tr.step(steps[index]!);
+        index += 1;
+      }
+    }
+    if (state.selection instanceof TextSelection) {
+      // As `receiveTransaction` with `mapSelectionBackward`: text typed at the cursor by others lands after it.
+      const { anchor, head } = state.selection;
+      tr.setSelection(TextSelection.between(tr.doc.resolve(tr.mapping.map(anchor, -1)), tr.doc.resolve(tr.mapping.map(head, -1)), -1));
+      (tr as unknown as { updated: number }).updated &= ~1;
+    }
+    return tr.setMeta("rebased", 0).setMeta("addToHistory", false).setMeta("collab$", new Collab(collab.version + steps.length, []));
+  } catch {
+    return plain();
+  }
 }
 
 /**
@@ -1039,12 +1083,19 @@ export class CollabSession {
   }
 
   private advanceSaved(): void {
-    while (this.window.length && this.savedDoc && this.savedDocVersion < this.saved) {
-      const { step } = this.window.shift()!;
-      this.savedDoc = step.apply(this.savedDoc).doc ?? this.savedDoc;
-      this.savedJSON = null;
-      this.savedDocVersion += 1;
+    const count = Math.min(this.window.length, this.saved - this.savedDocVersion);
+    if (!this.savedDoc || count <= 0) return;
+    const steps = this.window.slice(0, count).map((entry) => entry.step);
+    this.window = this.window.slice(count);
+    // In one pass per run of attribute steps (a page named at once); a step that no longer applies is skipped.
+    let doc = applySteps(this.savedDoc, steps);
+    if (!doc) {
+      doc = this.savedDoc;
+      for (const step of steps) doc = step.apply(doc).doc ?? doc;
     }
+    this.savedDoc = doc;
+    this.savedJSON = null;
+    this.savedDocVersion += count;
   }
 
   private take(batch: CollabBatch): void {
@@ -1066,13 +1117,9 @@ export class CollabSession {
       try {
         const steps = batch.steps.slice(skip).map((json) => Step.fromJSON(state.schema, json));
         const ids = batch.clientIDs.slice(skip);
-        let server = this.serverDoc!;
-        for (const step of steps) {
-          const result = step.apply(server);
-          if (!result.doc) return "reset";
-          server = result.doc;
-        }
-        const tr = receiveTransaction(state, steps, ids, { mapSelectionBackward: true });
+        const server = applySteps(this.serverDoc!, steps);
+        if (!server) return "reset";
+        const tr = receiveSteps(state, steps, ids, this.clientID);
         this.dispatch(tr.setMeta("preventUpdate", true));
         this.serverDoc = server;
         steps.forEach((step, at) => {

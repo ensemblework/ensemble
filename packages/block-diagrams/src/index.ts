@@ -95,7 +95,7 @@ export { routeAround } from "./avoid.js";
 export type { EdgeRoute, RouteHint, RouteInput } from "./route.js";
 export type { DiagramTheme, Paint } from "./palette.js";
 export { lineDash, renderDiagramSvg } from "./svg.js";
-export type { SvgOptions } from "./svg.js";
+export type { SvgOptions, SvgOverlay } from "./svg.js";
 export {
   addBlock,
   addTextBox,

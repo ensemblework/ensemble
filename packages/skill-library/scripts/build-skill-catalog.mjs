@@ -4,6 +4,7 @@
  * scripts and how many files it has at its pinned commit (from the GitHub tree, with the package's own
  * discovery), and the repository's stars. A reviewed pin stays where it is; a skill without one is
  * pinned to the commit its ref points at, and `--refresh` moves every pin there (review the text first).
+ * A pin that moves joins the entry's `earlier` list, so a skill added at it is offered the new one as an update.
  * Installs stay as they are unless `--installs` is given (skills.sh search, at most 30 requests a
  * minute). Only the `skills` entries and `generatedAt` are rewritten; every other byte of the file,
  * the roles included, stays as it is.
@@ -107,11 +108,12 @@ for (const skills of byRepo.values()) {
     if (skill.fileCount !== undefined && skill.fileCount !== files.length) changes.push(`files ${skill.fileCount} → ${files.length}`);
     if (changes.length) drift.push(`${skill.id}: ${changes.join(", ")}`);
     const installCount = installs ? ((await installsOf(skill)) ?? skill.popularity?.installs ?? 0) : (skill.popularity?.installs ?? 0);
-    const { commit: _old, ...source } = skill.source;
+    const { commit: old, ...source } = skill.source;
+    const earlier = old && old !== pin ? [...new Set([...(source.earlier ?? []), old])].slice(-20) : source.earlier;
     const { fileCount: _count, ...rest } = skill;
     next.set(skill.id, {
       ...rest,
-      source: { ...source, commit: pin },
+      source: { ...source, ...(earlier?.length ? { earlier } : {}), commit: pin },
       popularity: { stars: info.stars, installs: installCount },
       hasScripts,
       fileCount: files.length,

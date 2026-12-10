@@ -1,6 +1,10 @@
 ---
 name: block-diagrams
 description: Draw and edit Ensemble block diagrams from facts already in the workspace. Use when the person asks for a diagram, flowchart, architecture sketch, pipeline, or a picture of a repo, project, or task.
+license: FSL-1.1-MIT
+metadata:
+  audience: assistant, agent
+  keywords: diagram, diagrams, block diagram, flowchart, architecture, architecture sketch, pipeline, picture of a repo
 ---
 
 # Block diagrams

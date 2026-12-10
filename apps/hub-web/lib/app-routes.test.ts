@@ -159,3 +159,26 @@ test("a stale session on an unknown URL still goes to login", async () => {
     globalThis.fetch = original;
   }
 });
+
+test("a production build without the ink harness answers /dev/ink with a real 404, signed in or not", async () => {
+  const env = process.env as Record<string, string | undefined>;
+  const before = { node: env.NODE_ENV, harness: env.ENSEMBLE_INK_HARNESS };
+  env.NODE_ENV = "production";
+  delete env.ENSEMBLE_INK_HARNESS;
+  try {
+    for (const cookie of ["", "ensemble_session=present"]) {
+      const response = await middleware(new NextRequest("http://localhost:3000/dev/ink", { headers: { accept: "text/html", ...(cookie ? { cookie } : {}) } }));
+      assert.equal(response.status, 404);
+      assert.equal(response.headers.get("x-middleware-rewrite"), null, "answered here, not rewritten");
+      assert.equal(response.headers.get("x-middleware-next"), null);
+      assert.equal(await response.text(), "Not found");
+    }
+    env.ENSEMBLE_INK_HARNESS = "1";
+    const measured = await middleware(new NextRequest("http://localhost:3000/dev/ink"));
+    assert.equal(measured.headers.get("x-middleware-next"), "1", "a build made to measure the stroke budget serves it");
+  } finally {
+    env.NODE_ENV = before.node;
+    if (before.harness === undefined) delete env.ENSEMBLE_INK_HARNESS;
+    else env.ENSEMBLE_INK_HARNESS = before.harness;
+  }
+});

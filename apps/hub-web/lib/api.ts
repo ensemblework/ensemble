@@ -2679,7 +2679,8 @@ export const api = bindClient({
       `/api/diagrams/${id}/revisions`,
     ),
   restoreDiagram: (id: string, version: number) => post<{ diagram: DiagramDetail }>(`/api/diagrams/${id}/restore`, { version }),
-  duplicateDiagram: (id: string) => post<{ diagram: DiagramDetail }>(`/api/diagrams/${id}/duplicate`),
+  /** `inkLeftBehind`: the copy was made without the diagram's ink, which would pass the space's ink total. */
+  duplicateDiagram: (id: string) => post<{ diagram: DiagramDetail; inkLeftBehind?: boolean }>(`/api/diagrams/${id}/duplicate`),
   plots: () => get<{ plots: Array<{ id: string; title: string; datasetId: string | null; datasetName: string | null; config: unknown; updatedAt: string }> }>("/api/plots"),
   plot: (id: string) => get<{ plot: { id: string; title: string; datasetId: string | null; config: unknown; code: string }; spark: number[] }>(`/api/plots/${encodeURIComponent(id)}`),
   createPlot: (body?: { title?: string; datasetId?: string }) => post<{ plot: { id: string; title: string } }>("/api/plots", body ?? {}),

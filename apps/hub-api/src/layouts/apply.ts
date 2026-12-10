@@ -9,6 +9,7 @@ import type { LayoutDocument, LayoutSurface } from "@ensemble/shared-types/widge
 import { zonedParts } from "../lib/clock.js";
 import { pageSearchText } from "../pages/markdown.js";
 import { loadSettings, saveSettings } from "../lib/settings.js";
+import { withBlocks } from "../pages/blocks.js";
 
 type Db = Prisma.TransactionClient;
 
@@ -120,7 +121,7 @@ export async function seedTemplate(db: Db, userId: string, template: RoleTemplat
     taskIds.set(task.slug, row.id);
     created += 1;
     if (task.page) {
-      const content = PageDocument.parse(docFromText(task.page));
+      const content = withBlocks(PageDocument.parse(docFromText(task.page))).content;
       await db.taskPage.create({
         data: {
           userId,

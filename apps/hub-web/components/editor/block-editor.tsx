@@ -87,6 +87,10 @@ export function BlockEditor({
   const plotsState = useModuleState("plots");
   const plotsStateRef = useRef(plotsState);
   plotsStateRef.current = plotsState;
+  // Insert space is for the pen: offered while drawings is on. Spaces already on a page always show.
+  const drawingsOn = useModuleState("drawings") === true;
+  const drawingsRef = useRef(drawingsOn);
+  drawingsRef.current = drawingsOn;
   const baseline = useRef<string | null>(null);
   pageRef.current = page;
   const [live, setLive] = useState<Editor | null>(null);
@@ -113,6 +117,8 @@ export function BlockEditor({
         // linked where the caret was and opened beside it.
         create: page && !currentLink() ? (instance, pos) => void createNestedPage(instance, pos) : null,
         allowed: () => (pageRef.current?.depth ?? 1) < MAX_PAGE_DEPTH,
+      }, {
+        allowed: () => drawingsRef.current && !currentLink(),
       }),
       // `@ensemble …` reads as a request only where Enter sends one: a page, task or meeting notes, not a public link.
       EnsembleAsk.configure({ active: () => Boolean(pageRef.current) && !currentLink() }),

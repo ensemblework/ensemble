@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test, { after } from "node:test";
 import type { BundledSkill } from "@ensemble/prompts";
 import { SKILLS } from "@ensemble/prompts";
-import { codingSkills, MAX_BUNDLED, skillsToWrite, withStoredFiles, writeSkillFolder, type WrittenSkill } from "./skill-folders.js";
+import { CODE_TAB_SKILLS, codingSkills, MAX_BUNDLED, skillsToWrite, withStoredFiles, writeSkillFolder, type WrittenSkill } from "./skill-folders.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "ensemble-skill-folders-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -19,8 +19,10 @@ const bundled = (name: string, over: Partial<BundledSkill> = {}): BundledSkill =
   priority: "p0",
   keywords: [],
   tools: [],
+  audience: ["node"],
   metadata: {},
   body: `How to do ${name}.`,
+  references: [],
   sha256: "a".repeat(64),
   ...over,
 });
@@ -36,16 +38,18 @@ const status = (root: string) => execFileSync("git", ["-C", root, "status", "--p
 const home = { home: join(scratch, "home") };
 const commit = (root: string) => execFileSync("git", ["-C", root, "-c", "user.name=Mira", "-c", "user.email=mira@fieldnote.example", "commit", "-qm", "theirs"]);
 
-test("the bundled skills a coding agent can follow: none that needs a Node tool, process skills first", () => {
-  const all = [bundled("writing", { priority: "p1" }), bundled("delegation", { tools: ["node_delegate"] }), bundled("planning"), bundled("debugging")];
+test("the bundled skills a coding agent can follow: the Code tab's, none that needs a Node tool, process skills first", () => {
+  const all = [bundled("writing", { priority: "p1" }), bundled("delegation", { tools: ["node_delegate"] }), bundled("planning"), bundled("debugging"), bundled("block-diagrams", { audience: ["assistant", "agent"] })];
   assert.deepEqual(codingSkills(all).map((skill) => skill.name), ["debugging", "planning", "writing"]);
-  // Ensemble's own: web research goes to every coding agent, the node's own skills do not.
+  // The same eight as before Ensemble's skills carried an audience: web research goes to every coding agent, the
+  // node's own tool skills, the diagrams skill and the editor skill do not.
   const names = codingSkills().map((skill) => skill.name);
-  assert.ok(names.includes("web-research"), names.join(", "));
-  assert.ok(!names.includes("recent-pulse") && !names.includes("research"));
-  // Every skill a coding agent can follow goes to it: none is pushed out by the limit without a decision.
-  const eligible = Object.values(SKILLS).filter((skill) => skill.tools.length === 0).map((skill) => skill.name).sort();
+  assert.deepEqual(names, ["clarify-intent", "debugging", "planning", "stuck-recovery", "verify-before-done", "connected-apps", "web-research", "writing"]);
+  assert.ok(!names.includes("recent-pulse") && !names.includes("research") && !names.includes("block-diagrams") && !names.includes("ensemble"));
+  // Every skill named for the Code tab goes to it: none is pushed out by the limit without a decision.
+  const eligible = Object.values(SKILLS).filter((skill) => CODE_TAB_SKILLS.has(skill.name) && skill.tools.length === 0).map((skill) => skill.name).sort();
   assert.deepEqual([...names].sort(), eligible);
+  assert.deepEqual(eligible, [...CODE_TAB_SKILLS].sort(), "every skill named for the Code tab exists and needs no Node tool");
   assert.ok(eligible.length < MAX_BUNDLED, `${eligible.length} skills for coding agents, limit ${MAX_BUNDLED}: raise it or choose which go`);
 });
 

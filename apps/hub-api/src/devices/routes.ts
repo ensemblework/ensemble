@@ -71,7 +71,7 @@ import { CloudRunState, cloudEnded, cloudStatusLabel, computerStartsCloudRuns, i
 import { cloudClaim, cloudRequestOf } from "../cloud/request.js";
 import { cloudDeviceRoutes } from "../cloud/routes.js";
 import { nodeProjectBrief, projectBrief } from "../workspace/agent-projects.js";
-import { CodeTurnResult, profileInstructionsOf } from "../workspace/code-turn.js";
+import { codeTurnResultFrom, profileInstructionsOf } from "../workspace/code-turn.js";
 import { runContextFrom } from "../workspace/run-context.js";
 import { packetSource } from "../workspace/turn-packet.js";
 import { teamSpecOf } from "../roles/orchestration.js";
@@ -985,14 +985,15 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
     const results: DeviceResult[] = body.results.map((result) => ({ kind: result.kind, url: result.url, ...(result.sha ? { sha: result.sha } : {}) }));
     const report = body.report === undefined ? null : parseReport(body.report);
     if (body.report !== undefined && !report) request.log.warn({ jobId: id }, "a computer sent a report that is not a valid StepReport; it was not kept");
-    const codeTurn = body.codeTurn === undefined ? null : CodeTurnResult.safeParse(body.codeTurn);
-    if (codeTurn && !codeTurn.success) request.log.warn({ jobId: id }, "a computer sent a Code tab turn's result that could not be read; it was not kept");
+    // Read one field at a time: a part that does not fit is left out, never the rest of the turn's result.
+    const codeTurn = body.codeTurn === undefined ? null : codeTurnResultFrom(body.codeTurn, (loss) => request.log.warn({ jobId: id, ...loss }, "a computer sent parts of a Code tab turn's result that did not fit; those were left out or cut"));
+    if (body.codeTurn !== undefined && !codeTurn) request.log.warn({ jobId: id }, "a computer sent a Code tab turn's result that could not be read; it was not kept");
     const completion = body.completion === undefined ? null : parseCompletion(body.completion);
     if (body.completion !== undefined && !completion) request.log.warn({ jobId: id }, "a computer sent a run's checks that could not be read; they were not kept");
     const runContext = body.runContext === undefined ? null : runContextFrom(body.runContext);
     if (body.runContext !== undefined && !runContext) request.log.warn({ jobId: id }, "a computer sent a run's context provenance that could not be read; it was not kept");
     const warn = (error: unknown, message: string) => request.log.warn({ err: error, jobId: id }, message);
-    const ok = await finishDeviceJob(prisma, held.job, { outcome: body.outcome, summary: body.summary, results, totals: body.totals, report, codeTurn: codeTurn?.success ? codeTurn.data : null, completion, runContext, warn, verifies: deviceVerifiesRuns(device.capabilities) });
+    const ok = await finishDeviceJob(prisma, held.job, { outcome: body.outcome, summary: body.summary, results, totals: body.totals, report, codeTurn, completion, runContext, warn, verifies: deviceVerifiesRuns(device.capabilities) });
     if (!ok) return reply.code(409).send({ error: LEASE_REJECTED });
     void recordChoiceOutcome(prisma, id).catch((error: unknown) => request.log.warn({ err: error, jobId: id }, "could not record how the session choice went"));
     return { status: body.outcome };

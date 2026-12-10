@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyRequest } from "fastify";
-import { hasModule, skillKind, SkillSource, type SkillManifest, type SkillManifestEntry, type SkillManifestSpace } from "@ensemble/shared-types";
+import { hasModule, parseModules, serializeModules, skillKind, SkillSource, type SkillManifest, type SkillManifestEntry, type SkillManifestSpace } from "@ensemble/shared-types";
 import { SETTINGS_KEY } from "../lib/settings.js";
 import { spaceLabel } from "../spaces/store.js";
 import { crossSpaceAccount, defaultSpaceOf } from "../bridge/spaces.js";
@@ -66,6 +66,20 @@ export async function findSkillsIn(db: Pick<PrismaClient, "preference">, spaceId
 export async function findSkillsOn(db: Pick<PrismaClient, "preference">, spaceId: string): Promise<boolean> {
   return (await findSkillsIn(db, [spaceId])).get(spaceId) ?? true;
 }
+
+/** What an editor is told when it asks for a skill in a space where the switch is off. */
+export const FIND_SKILLS_OFF = "Editors cannot find or read skills in this space: “Let editors find my skills” is off in Settings › Connections › Editors & agents.";
+
+/**
+ * The modules an editor's key reaches in a space: without Skills while "Let editors find my skills" is off
+ * there, so no bridge search, brief or action gives an editor a skill. The switch is read only when the
+ * space has Skills.
+ */
+export async function editorModules(db: Pick<PrismaClient, "preference">, spaceId: string, modules: string | null): Promise<string | null> {
+  return !hasModule(modules, "skills") || (await findSkillsOn(db, spaceId)) ? modules : withoutSkills(modules);
+}
+
+export const withoutSkills = (modules: string | null): string => serializeModules([...parseModules(modules)].filter((id) => id !== "skills"));
 
 const githubManualOnly = (source: SkillSource | undefined) => source?.kind === "github" && source.manualOnly === true;
 

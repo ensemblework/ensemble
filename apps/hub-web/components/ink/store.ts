@@ -133,6 +133,8 @@ export class InkStore {
   private readonly boundsCache = new WeakMap<FreedrawElement, { placement: Placement; bounds: Bounds }>();
   /** Called when an ink gesture starts (a stroke, an erase, a lasso, a move): the Root claims ⌘Z for ink. */
   onGesture: (() => void) | null = null;
+  /** Called after each undo step the layer records, for a host that keeps one history with its own edits. */
+  onRecord: (() => void) | null = null;
 
   /**
    * Starts from the same state on the server and in the browser, so hydration matches; the browser's
@@ -178,7 +180,20 @@ export class InkStore {
   subscribeFrame(frameId: string, listener: () => void): () => void {
     const record = this.record(frameId);
     record.listeners.add(listener);
-    return () => record.listeners.delete(listener);
+    return () => {
+      record.listeners.delete(listener);
+      this.forgetIfIdle(frameId);
+    };
+  }
+
+  /**
+   * Drops a frame nobody shows or watches and undo never mentions (a page of a long document scrolled past),
+   * so its ink does not stay in memory. Mounting it again reads its elements from the host as before.
+   */
+  private forgetIfIdle(frameId: string): void {
+    const record = this.frames.get(frameId);
+    if (!record || record.host || record.listeners.size || this.history.mentions(frameId)) return;
+    this.frames.delete(frameId);
   }
 
   private setUi(patch: Partial<InkUiState>): void {
@@ -238,6 +253,7 @@ export class InkStore {
     if (this.uiState.selection?.frameId === frameId) this.clearSelection();
     if (this.uiState.activeFrame === frameId) this.setUi({ activeFrame: null });
     this.countFrames();
+    this.forgetIfIdle(frameId);
   }
 
   /** The frame a gesture starts on. */
@@ -429,6 +445,7 @@ export class InkStore {
     if (options.record !== false) {
       this.history.record(step);
       this.syncHistory();
+      if (step.length) this.onRecord?.();
     }
     this.pruneSelection(frameId);
     this.publish(frameId);
@@ -471,6 +488,29 @@ export class InkStore {
     }
     this.syncHistory();
     return false;
+  }
+
+  /**
+   * The layer's last step only, for a host that keeps one history with its own edits: false (and the step
+   * forgotten) when it changes nothing now, so the host passes over it instead of the layer undoing an older
+   * step that sits below the host's own.
+   */
+  undoOne(): boolean {
+    const step = this.history.undo();
+    if (!step) return false;
+    const changed = this.applyStep([...step].reverse(), "before");
+    if (!changed) this.history.dropRedo();
+    this.syncHistory();
+    return changed;
+  }
+
+  redoOne(): boolean {
+    const step = this.history.redo();
+    if (!step) return false;
+    const changed = this.applyStep(step, "after");
+    if (!changed) this.history.dropUndo();
+    this.syncHistory();
+    return changed;
   }
 
   /**
@@ -618,6 +658,22 @@ export class InkStore {
       return [bump(this.anchored(host, element, shifted))];
     });
     this.commit(selection.frameId, moved, { input });
+  }
+
+  /**
+   * Moves elements by a frame-unit offset in one undo step, keeping their size on screen: free ink carried by a
+   * host's move (ink inside a diagram group's frame when the frame is dragged).
+   */
+  moveElements(frameId: string, moves: ReadonlyArray<{ id: string; dx: number; dy: number }>, input: InkChangeMeta["input"] = "pointer"): void {
+    const host = this.host(frameId);
+    const moved = moves.flatMap(({ id, dx, dy }) => {
+      const element = this.element(frameId, id);
+      if (!element || !isFreedraw(element) || (dx === 0 && dy === 0)) return [];
+      const placement = this.placement(frameId, element);
+      if (!placement) return [];
+      return [bump(this.anchored(host, element, { ...placement, x: placement.x + dx, y: placement.y + dy }))];
+    });
+    if (moved.length) this.commit(frameId, moved, { input });
   }
 
   /** Moves the selection by a frame-unit offset in one undo step: the keyboard's way to move it. */

@@ -104,3 +104,47 @@ test("learning never reads or changes a library skill: a draft with its slug bec
   const learned = await db.skill.findFirstOrThrow({ where: { userId: user.id, provenance: "mined" } });
   assert.deepEqual([learned.slug, learned.body], ["pr-summaries-2", "Bullets with links."]);
 });
+
+test("a draft whose slug a skill in Trash holds is dropped: the skill stays in Trash and learning does not stall", async () => {
+  const user = await h.asUser();
+  const trashed = await db.skill.create({ data: { userId: user.id, slug: "pr-summaries", name: "PR summaries", body: "Old way.", provenance: "declared", deletedAt: new Date() } });
+  const ids = await completed(user.id, 10, 70);
+  await db.preference.create({ data: { userId: user.id, key: "hub.retention-mining", value: { after: new Date(Date.now() - 1000).toISOString(), tasks: ids, deliverables: [] }, source: "system" } });
+  const prompts: string[] = [];
+  const run: Run = async (input) => {
+    prompts.push(input.prompt);
+    return answer([{ slug: "pr-summaries", name: "PR summaries", description: "Weekly PR summaries", body: "Bullets with links." }]);
+  };
+  await runRetention(app, user.id, { deletedDays: 30, completedDays: 60, miningRun: run });
+  assert.equal(prompts.length, 1);
+  assert.deepEqual((JSON.parse(prompts[0]!) as { existingSkills: unknown[] }).existingSkills, [], "the model never sees Trash");
+  assert.equal(await db.task.count({ where: { id: { in: ids }, deletedAt: null } }), 0, "the batch moves to Trash");
+  assert.equal(await batch(user.id), null);
+  const kept = await db.skill.findUniqueOrThrow({ where: { id: trashed.id } });
+  assert.deepEqual([kept.body, kept.version, Boolean(kept.deletedAt)], ["Old way.", 1, true], "the skill in Trash stays as it was");
+  assert.equal(await db.skill.count({ where: { userId: user.id } }), 1, "nor is it brought back under another slug");
+  assert.match((await db.notification.findFirstOrThrow({ where: { userId: user.id, title: "Completed work reviewed" } })).body, /^0 personal skills created or updated/);
+});
+
+test("a draft whose slug a learned skill the model was not shown holds is added to that skill as a new version", async () => {
+  const user = await h.asUser();
+  // The model reads the 40 newest learned skills: the oldest of 41 is not among them.
+  const old = await db.skill.create({ data: { userId: user.id, slug: "pr-summaries", name: "PR summaries", body: "Old way.", provenance: "declared", updatedAt: new Date(Date.now() - 30 * DAY) } });
+  for (let index = 0; index < 40; index += 1) await db.skill.create({ data: { userId: user.id, slug: `skill-${index}`, name: `Skill ${index}`, body: "Body.", provenance: "declared" } });
+  await db.skill.update({ where: { id: old.id }, data: { updatedAt: new Date(Date.now() - 30 * DAY) } });
+  const ids = await completed(user.id, 10, 70);
+  await db.preference.create({ data: { userId: user.id, key: "hub.retention-mining", value: { after: new Date(Date.now() - 1000).toISOString(), tasks: ids, deliverables: [] }, source: "system" } });
+  const prompts: string[] = [];
+  const run: Run = async (input) => {
+    prompts.push(input.prompt);
+    return answer([{ slug: "pr-summaries", name: "PR summaries", description: "Weekly PR summaries", body: "Bullets with links." }]);
+  };
+  await runRetention(app, user.id, { deletedDays: 30, completedDays: 60, miningRun: run });
+  const shown = (JSON.parse(prompts[0]!) as { existingSkills: Array<{ slug: string }> }).existingSkills.map((row) => row.slug);
+  assert.equal(shown.includes("pr-summaries"), false);
+  assert.equal(await db.task.count({ where: { id: { in: ids }, deletedAt: null } }), 0, "learning does not stall on it");
+  const grown = await db.skill.findUniqueOrThrow({ where: { id: old.id }, include: { versions: { orderBy: { version: "desc" } } } });
+  assert.deepEqual([grown.version, grown.body], [2, "Old way.\n\n## Learned from completed work\n\nBullets with links.\n"]);
+  assert.equal(grown.versions[0]?.note, "Learned from completed work");
+  assert.equal(await db.skill.count({ where: { userId: user.id, provenance: "mined" } }), 0, "no second skill with a numbered slug");
+});

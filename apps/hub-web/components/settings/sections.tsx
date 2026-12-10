@@ -251,7 +251,7 @@ export function PromptsSection() {
           <div className="divide-y divide-[var(--line)]">
             {prompts.data?.prompts.map((prompt) => (
               <div key={prompt.id} className="py-2.5 text-[13px]">
-                <div className="flex items-center gap-2 font-medium">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-medium">
                   {prompt.title} <span className="font-mono text-[11px] text-faint">{prompt.id}</span>
                 </div>
                 <div className="text-muted">

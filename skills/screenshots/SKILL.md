@@ -4,6 +4,7 @@ description: Use when your owner asks for screenshots, screen grabs, charts or g
 license: FSL-1.1-MIT
 metadata:
   priority: p1
+  audience: node
   keywords: screenshot, screenshots, screen shot, screen grab, screen capture, snapshot, chart, charts, graph, graphs, stock chart, picture of the page
   tools: browser_view
   source: Ensemble Node's screenshots skill.

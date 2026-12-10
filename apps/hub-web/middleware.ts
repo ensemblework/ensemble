@@ -2,7 +2,7 @@ import { AppColorTheme } from "@ensemble/shared-types";
 import { BadPathError, normalizePath } from "@ensemble/shared-types/modules";
 import { NextResponse, type NextRequest } from "next/server";
 import { isAnonymousAsset } from "@/lib/anonymous-asset";
-import { isAppRoute, isDevRoute } from "@/lib/app-routes";
+import { isAppRoute, isDevOnlyRoute, isDevRoute } from "@/lib/app-routes";
 import { isExcalidrawAsset } from "@/lib/excalidraw-assets";
 import { cleanContextHref } from "@/lib/context-href";
 import { resolveHubApi } from "./lib/hub-origin";
@@ -107,6 +107,12 @@ export async function middleware(request: NextRequest) {
     isAnonymousAsset(pathname)
   ) {
     return NextResponse.next();
+  }
+  // A development-only page in a build that leaves it out: a real 404 from here. A rewrite to the not-found page
+  // loses its status under `next start` (for every unknown URL, not only these: they answer 200 with the
+  // not-found page's HTML), so the status is set here.
+  if (isDevOnlyRoute(pathname) && !isDevRoute(pathname)) {
+    return new NextResponse("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" } });
   }
   if (PUBLIC.has(pathname) || isDevRoute(pathname)) return NextResponse.next();
   // Context's old widgets view and its removed tabs, and Files' old Connected items view, answer with a

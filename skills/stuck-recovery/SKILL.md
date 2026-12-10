@@ -4,6 +4,7 @@ description: Use when the same action failed twice, a step makes no progress, yo
 license: FSL-1.1-MIT
 metadata:
   priority: p0
+  audience: node
   keywords: stuck, still failing, same error, again and again, no progress, going in circles, loop, looping, keeps failing, timed out, timeout, hangs, frozen, nothing happens, retry, retries, gave up, blocked
   source: Ensemble. The capture, match and smallest recovery order follows ECC agent-introspection-debugging (MIT, see THIRD_PARTY_NOTICES).
 ---

@@ -4,6 +4,7 @@ description: Use when you create or change a routine, a watcher, or any work tha
 license: FSL-1.1-MIT
 metadata:
   priority: p1
+  audience: node
   keywords: routine, routines, every day, every morning, every week, daily, weekly, monthly, schedule, scheduled, recurring, remind me, watcher, watch for, monitor, notify me when, automatically, each time, cron
   tools: node_routines, hub_create_routine, hub_create_watcher
   source: Ensemble. A checkable goal with a boundary, a retry limit and a person on the last switch follow ECC loop-design-check (MIT, see THIRD_PARTY_NOTICES).

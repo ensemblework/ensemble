@@ -39,9 +39,12 @@ export { EXCALIDRAW_SOURCE, pageText, toExcalidrawFile, type ExcalidrawFile, typ
 export {
   SIZE_PER_STROKE_WIDTH,
   classifyStroke,
+  darkInk,
   distanceToSegment,
   frameBounds,
   framePoints,
+  inkColor,
+  inkOnNodes,
   inkToSvg,
   markFit,
   placeStroke,

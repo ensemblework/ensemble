@@ -626,7 +626,7 @@ export function EditorsSection({ settings, patch }: Partial<Props> = {}) {
         <SettingRow
           title="Let editors find my skills"
           description="Editors load the skills that fit the task at hand."
-          info="Editors connected to Ensemble get two tools: one finds your learned and library skills that fit what the agent is about to do and loads the best one or two, the other loads one by name. Through the Ensemble CLI they read the copy kept on your computer, so finding a skill does not ask Ensemble. Off, editors in this space get neither tool."
+          info="Editors connected to Ensemble get two tools: one finds your learned and library skills that fit what the agent is about to do and loads the best one or two, the other loads one by name. Through the Ensemble CLI they read the copy kept on your computer, so finding a skill does not ask Ensemble. Off, editors in this space get neither tool, and no other tool lists, reads or searches your skills for them."
         >
           <Toggle checked={settings.skills.findInEditors} onChange={(value) => patch({ skills: { findInEditors: value } })} label="Let editors find my skills" />
         </SettingRow>

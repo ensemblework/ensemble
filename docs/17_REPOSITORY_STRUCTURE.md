@@ -79,10 +79,12 @@ ensemble/
 ├── .agents/skills/        Coding agents' UI/UX skills (Copilot cloud, Codex); sources pinned in skills-lock.json,
 │                          restore with `npx skills install`, refresh with `npx skills update`
 ├── .github/               workflows/ (ci, deploy, desktop, cli-release), actions/vercel-deploy,
-│                          agents/, skills/ (block-diagrams, ensemble-context), copilot-instructions.md
+│                          agents/, copilot-instructions.md
 ├── data/import/           Git-ignored local import drop zone
 ├── eval/node/             Ensemble Node task suite, harness and results (docs/42)
-├── skills/                Ensemble's bundled skills: <name>/SKILL.md, embedded by packages/prompts (docs/04 §2.1)
+├── market-research/       Competitor, positioning and open-source research notes (not product docs;
+│                          start at market-research/README.md)
+├── skills/                Ensemble's own skills: <name>/SKILL.md and references/, built by packages/prompts (docs/04 §2.1)
 ├── private/               Git-ignored operator runbooks; never publish secrets
 ├── release.json           Canonical version for every surface
 ├── AGENTS.md              Instructions for coding agents (CLAUDE.md and .github/copilot-instructions.md point here)

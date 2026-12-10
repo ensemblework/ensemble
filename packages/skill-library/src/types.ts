@@ -23,8 +23,11 @@ export type CatalogSkill = {
   name: string;
   description: string;
   category: string;
-  /** `path` is the skill's folder in `repo`; `.` is the repository root. `commit` is the reviewed one `ref` pointed at. */
-  source: { repo: string; path: string; ref: string; commit?: string };
+  /**
+   * `path` is the skill's folder in `repo`; `.` is the repository root. `commit` is the reviewed one `ref` pointed at;
+   * `earlier`, the commits this entry was pinned to before, oldest first (a skill added at one is offered `commit`).
+   */
+  source: { repo: string; path: string; ref: string; commit?: string; earlier?: string[] };
   /** SPDX expression; null when the source states none. */
   license: string | null;
   popularity?: { stars: number; installs: number };

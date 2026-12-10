@@ -20,6 +20,7 @@ import { importedNoteView, NOTE_SELECT, peopleNames } from "../../routes/meeting
 import { titlesMatch } from "../../services/tasks.js";
 import { defineTool, inTransaction, toolOk, type ToolContext } from "../types.js";
 import { DateField, dayRange, localWhen } from "./calendar.js";
+import { isBlankLine } from "@ensemble/shared-types/page-blocks";
 
 type Db = ToolContext["prisma"] | Prisma.TransactionClient;
 
@@ -386,7 +387,7 @@ export const meetingTools = [
           await tx.meetingSession.update({ where: { id: current.id }, data: { artifactId: event.id, personIds } });
         }
         // Append adds blocks after the person's own, so their mentions, cards and Ensemble answers stay as they are.
-        const existing = meetingContent(current)?.content.filter((node) => node.type !== "paragraph" || node.content?.length) ?? [];
+        const existing = meetingContent(current)?.content.filter((node) => !isBlankLine(node)) ?? [];
         const change = input.notes === undefined
           ? {}
           : input.mode === "replace"

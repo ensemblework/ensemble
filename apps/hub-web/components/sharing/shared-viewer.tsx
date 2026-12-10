@@ -366,7 +366,7 @@ function Body({ share, link = false, gone = false }: { share: Pick<OpenedShare, 
     case "task":
       return <TaskPage taskId={share.resourceId} variant="page" shared={{ role, link, gone }} />;
     case "diagram":
-      return <DiagramEditor id={share.resourceId} shared={{ role }} />;
+      return <DiagramEditor id={share.resourceId} shared={{ role, link }} />;
     case "plot_space":
       return <PlotWorkspace shared={{ spaceId: share.resourceId, role }} />;
     case "plot":

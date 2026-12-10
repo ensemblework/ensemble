@@ -1,5 +1,6 @@
 import { Fragment, Mark, Slice, type Node } from "prosemirror-model";
 import { AttrStep, Mapping, ReplaceStep, Transform, type Step } from "prosemirror-transform";
+import { INK_ATTRS } from "@ensemble/shared-types/page-blocks";
 // The same file is apps/hub-web/components/editor/page-diff.ts with the imports from @tiptap/pm;
 // that app's page-diff.test.ts fails when the two differ below this line.
 // ---
@@ -116,23 +117,58 @@ function replaceNodes(tr: Transform, from: number, to: number, nodes: Node[]): v
   tr.step(new ReplaceStep(from, to, new Slice(Fragment.from(nodes), 0, 0)));
 }
 
+function attrSteps(tr: Transform, a: Node, b: Node, pos: number): void {
+  for (const name of new Set([...Object.keys(a.attrs), ...Object.keys(b.attrs)])) {
+    if (!same(a.attrs[name], b.attrs[name])) tr.step(new AttrStep(pos, name, b.attrs[name]));
+  }
+}
+
 /** `a` (at `pos` in the original document) becomes `b`. Works from the end so earlier positions hold. */
 function diffNode(tr: Transform, a: Node, b: Node, pos: number): void {
   if (a === b || a.eq(b)) return;
+  // Two leaves of a kind (an image, a rule, an equation) whose attributes changed keep their place.
+  if (a.type === b.type && Mark.sameSet(a.marks, b.marks) && a.isLeaf && b.isLeaf && !a.isText) {
+    attrSteps(tr, a, b, pos);
+    return;
+  }
   if (a.type !== b.type || !Mark.sameSet(a.marks, b.marks) || a.isLeaf || b.isLeaf) {
     replaceNodes(tr, pos, pos + a.nodeSize, [b]);
     return;
   }
   diffContent(tr, a, b, pos + 1);
-  for (const name of new Set([...Object.keys(a.attrs), ...Object.keys(b.attrs)])) {
-    if (!same(a.attrs[name], b.attrs[name])) tr.step(new AttrStep(pos, name, b.attrs[name]));
-  }
+  attrSteps(tr, a, b, pos);
+}
+
+const INK = new Set<string>(INK_ATTRS);
+const BLOCK_ID = INK_ATTRS[0];
+
+/**
+ * A block as JSON without its block id and writing space, at any depth: a page written before ids (or
+ * by a writer that drops them) lines up with its named copy block for block, so naming it is a few
+ * attribute steps, never one step replacing the page under someone's typing.
+ */
+function inklessKey(node: Node): string {
+  const strip = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(strip);
+    if (!value || typeof value !== "object") return value;
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (key === "attrs" && item && typeof item === "object") {
+        out.attrs = Object.fromEntries(Object.entries(item).filter(([name]) => !INK.has(name)));
+      } else out[key] = strip(item);
+    }
+    return out;
+  };
+  return JSON.stringify(strip(node.toJSON()));
 }
 
 /** Pairs blocks of two changed stretches that are likely the same block, in order. */
 function pairBlocks(a: Node[], b: Node[]): Array<[number, number]> {
   if (a.length * b.length > 10_000) return [];
   const score = (x: Node, y: Node) => {
+    // The same block by its id beats any likeness of text: typing on both sides stays in it.
+    const id = x.attrs[BLOCK_ID];
+    if (typeof id === "string" && id === y.attrs[BLOCK_ID]) return x.type === y.type ? 1000 : 0;
     if (x.type !== y.type) return 0;
     const left = x.textContent;
     const right = y.textContent;
@@ -188,8 +224,11 @@ function diffContent(tr: Transform, a: Node, b: Node, start: number): void {
   b.forEach((child) => right.push(child));
   const offsets: number[] = [start];
   for (const child of left) offsets.push(offsets.at(-1)! + child.nodeSize);
-  const keys = (list: Node[]) => list.map((child) => JSON.stringify(child.toJSON()));
-  for (const [aFrom, aTo, bFrom, bTo] of hunks(keys(left), keys(right)).reverse()) {
+  const { changed, matched } = lineUp(left, right);
+  // Blocks that line up but differ in their ink attributes get those first: attribute steps move
+  // nothing, so the offsets below still hold.
+  for (const [i, j] of matched) if (!left[i]!.eq(right[j]!)) diffNode(tr, left[i]!, right[j]!, offsets[i]!);
+  for (const [aFrom, aTo, bFrom, bTo] of changed.reverse()) {
     const pairs = pairBlocks(left.slice(aFrom, aTo), right.slice(bFrom, bTo));
     // Between and around the pairs, blocks are replaced outright; paired blocks are compared inside.
     let nextA = aTo;
@@ -206,9 +245,127 @@ function diffContent(tr: Transform, a: Node, b: Node, start: number): void {
   }
 }
 
+/**
+ * Two lists of blocks lined up: the changed stretches, and the blocks that match outside them. A block both
+ * sides name lines up by its id, so two identical neighbours (empty lines) stay apart when a writer keeps
+ * ids; others line up by their content without ink attributes, so naming a page is never a change.
+ */
+function lineUp(left: readonly Node[], right: readonly Node[]): { changed: Hunk[]; matched: Array<[number, number]> } {
+  const ids = (list: readonly Node[]) => new Set(list.map((child) => child.attrs[BLOCK_ID]).filter((id): id is string => typeof id === "string"));
+  const leftIds = ids(left);
+  const shared = new Set([...ids(right)].filter((id) => leftIds.has(id)));
+  const keys = (list: readonly Node[]) => list.map((child) => (shared.has(child.attrs[BLOCK_ID]) ? `${child.attrs[BLOCK_ID]}\u0000${inklessKey(child)}` : inklessKey(child)));
+  const changed = hunks(keys(left), keys(right));
+  const matched: Array<[number, number]> = [];
+  let i = 0;
+  let j = 0;
+  for (const [aFrom, aTo, bFrom, bTo] of [...changed, [left.length, left.length, right.length, right.length] as Hunk]) {
+    for (; i < aFrom && j < bFrom; i += 1, j += 1) matched.push([i, j]);
+    i = aTo;
+    j = bTo;
+  }
+  return { changed, matched };
+}
+
+/** Whether `a` and `b` are the same block but for their own ink attributes. */
+function inkOnly(a: Node, b: Node): boolean {
+  if (a.type !== b.type || !Mark.sameSet(a.marks, b.marks) || !a.content.eq(b.content)) return false;
+  for (const name of new Set([...Object.keys(a.attrs), ...Object.keys(b.attrs)])) if (!INK.has(name) && !same(a.attrs[name], b.attrs[name])) return false;
+  return true;
+}
+
+/**
+ * A run of attribute steps, applied with one new list of top-level blocks (the steps on top-level blocks) and
+ * the rest one by one: applying them all one by one rebuilds the list for each, and naming a page saved before
+ * ids is one such step per block. Attribute steps move nothing, so they commute on distinct nodes. Null when
+ * one does not apply.
+ */
+export function applyAttrRun(doc: Node, steps: readonly Step[]): Node | null {
+  const at = new Map<number, number>();
+  doc.forEach((_child, offset, index) => at.set(offset, index));
+  const top = new Map<number, Record<string, unknown>>();
+  const nested: AttrStep[] = [];
+  for (const step of steps) {
+    if (!(step instanceof AttrStep)) return null;
+    const index = at.get(step.pos);
+    if (index === undefined) nested.push(step);
+    else top.set(index, { ...top.get(index), [step.attr]: step.value });
+  }
+  let next = doc;
+  if (top.size) {
+    const children: Node[] = [];
+    doc.forEach((child) => children.push(child));
+    for (const [index, attrs] of top) {
+      const child = children[index]!;
+      if (Object.keys(attrs).some((name) => !Object.prototype.hasOwnProperty.call(child.attrs, name))) return null;
+      children[index] = child.type.create({ ...child.attrs, ...attrs }, child.content, child.marks);
+    }
+    next = doc.copy(Fragment.fromArray(children));
+  }
+  for (const step of nested) {
+    const result = step.apply(next);
+    if (!result.doc) return null;
+    next = result.doc;
+  }
+  return next;
+}
+
+/** How many steps from `start` are attribute steps, the run `applyAttrRun` takes. */
+export function attrRun(steps: readonly Step[], start = 0): number {
+  let end = start;
+  while (end < steps.length && steps[end] instanceof AttrStep) end += 1;
+  return end - start;
+}
+
+/**
+ * `steps` applied in order, each run of attribute steps in one pass. The document after each step is not
+ * kept; null when a step does not apply. A run `applyAttrRun` refuses (an attribute this schema does not
+ * know, from a newer editor) goes step by step, as the plugin's own path would take it.
+ */
+export function applySteps(doc: Node, steps: readonly Step[]): Node | null {
+  let next: Node | null = doc;
+  for (let index = 0; index < steps.length && next; ) {
+    const run = attrRun(steps, index);
+    if (run > 1) {
+      const slice = steps.slice(index, index + run);
+      next = applyAttrRun(next, slice) ?? slice.reduce<Node | null>((at, step) => (at ? step.apply(at).doc : null), next);
+      index += run;
+    } else {
+      next = steps[index]!.apply(next).doc;
+      index += 1;
+    }
+  }
+  return next;
+}
+
 /** Steps that turn `from` into `to`, each as small as it can be. Empty when they are the same. */
 export function diffSteps(from: Node, to: Node): Step[] {
   if (from.eq(to)) return [];
+  // Top-level blocks that differ only in their ink attributes (a page named since, or a writer that drops
+  // them) first, as one pass (`applyAttrRun`): on a long page these are most of the steps.
+  const ink: Step[] = [];
+  const left: Node[] = [];
+  const right: Node[] = [];
+  const offsets: number[] = [];
+  from.forEach((child, offset) => {
+    left.push(child);
+    offsets.push(offset);
+  });
+  to.forEach((child) => right.push(child));
+  for (const [i, j] of lineUp(left, right).matched) {
+    const [a, b] = [left[i]!, right[j]!];
+    if (a === b || a.eq(b) || !inkOnly(a, b)) continue;
+    for (const name of new Set([...Object.keys(a.attrs), ...Object.keys(b.attrs)])) {
+      if (!same(a.attrs[name], b.attrs[name])) ink.push(new AttrStep(offsets[i]!, name, b.attrs[name]));
+    }
+  }
+  const start = ink.length ? applyAttrRun(from, ink) : from;
+  if (!start) return diffRest(from, to);
+  if (start.eq(to)) return ink;
+  return [...ink, ...diffRest(start, to)];
+}
+
+function diffRest(from: Node, to: Node): Step[] {
   const tr = new Transform(from);
   try {
     diffContent(tr, from, to, 0);

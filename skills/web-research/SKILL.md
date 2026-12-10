@@ -4,7 +4,7 @@ description: Use when a coding task needs facts from the web (a library's curren
 license: FSL-1.1-MIT
 metadata:
   priority: p1
-  audience: coding-agents
+  audience: agent
   keywords: search the web, look up, latest version, release notes, changelog, docs for, documentation, error message, stack overflow, compare, which library, deprecated, breaking change, cite, sources
   source: Ensemble. Search, then read the primary source, then cite: the Node research skill's method for any coding agent.
 ---

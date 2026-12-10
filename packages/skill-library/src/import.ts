@@ -5,6 +5,7 @@
  * commit lookup per repository, its tree only when it moved) and a line diff for the update review.
  */
 import type { SkillFile, SkillSource, SkillUpstream } from "@ensemble/shared-types";
+import { reviewedCommit } from "./catalog.js";
 import type { CatalogSkill } from "./types.js";
 import { discoverSkills, keepPreferred, manifestPaths, matchesFilter, nameKey, skillFiles, skillGroupings, type DiscoveredSkill, type TreeEntry } from "./discover.js";
 import { skillFlags, type SkillFlag } from "./flags.js";
@@ -157,7 +158,7 @@ async function inParallel<T, R>(items: readonly T[], work: (item: T) => Promise<
   return out;
 }
 
-/** The input for a catalog skill: its folder at the commit the catalog pins, following its ref for updates. */
+/** The input for a catalog skill: its folder at the commit the catalog pins (its updates follow the pin: `reviewedCommit`). */
 export function catalogInput(skill: CatalogSkill): GithubInput {
   return { kind: "github", repo: skill.source.repo, ref: skill.source.ref, ...(skill.source.commit ? { commit: skill.source.commit } : {}), ...(skill.source.path !== "." ? { path: skill.source.path } : {}), skills: [] };
 }
@@ -516,11 +517,13 @@ const MOVED = "This skill moved or was removed upstream.";
 
 /**
  * The newest text of a library skill from GitHub, for the update review: the same folder (and file, for
- * a single-file skill) at the head of its ref. Another skill is never offered in its place.
+ * a single-file skill) at the head of its ref, or for a skill added from the catalog at the commit Ensemble
+ * reviewed (`reviewedCommit`). Another skill is never offered in its place.
  */
 export async function readLatest(source: GithubSource, options: ReadOptions): Promise<SkillCandidate> {
   const file = singleFileOf(source);
-  const input: GithubInput = { kind: "github", repo: source.repo, ref: source.ref, ...(source.path !== "." ? { path: source.path } : {}), ...(file ? { file } : {}), skills: [] };
+  const reviewed = reviewedCommit(source);
+  const input: GithubInput = { kind: "github", repo: source.repo, ref: source.ref, ...(reviewed ? { commit: reviewed } : {}), ...(source.path !== "." ? { path: source.path } : {}), ...(file ? { file } : {}), skills: [] };
   let read: SourceRead;
   try {
     read = await readSkillSource(input, { ...options, ...(source.catalogId ? { catalogId: source.catalogId } : {}) });
@@ -550,30 +553,41 @@ export type UpstreamCheck =
 /**
  * Whether GitHub skills changed upstream: one commit lookup per repository and ref, and a tree listing
  * only when that commit is not the newest one already seen (`upstream`, else the skill's own commit).
+ * A skill added from the catalog is checked against the commit Ensemble reviewed for it instead
+ * (`reviewedCommit`), with no lookup, so its update is always reviewed text.
  * A folder skill is compared by its folder's tree id, a root or single-file skill by its file's blob id,
  * the same rule as `updateAvailable`. Record `upstream` for the rows marked `record`, changed or not,
  * so the next check of an unchanged skill costs no tree listing.
  */
 export async function checkUpstream(skills: ReadonlyArray<{ id: string; source: SkillSource | null | undefined; upstream?: SkillUpstream | null }>, options: ReadOptions): Promise<UpstreamCheck[]> {
   const gh: GithubOptions = { fetch: options.fetch, ...(options.token ? { token: options.token } : {}), ...(options.signal ? { signal: options.signal } : {}), ...(options.api ? { api: options.api } : {}), ...(options.raw ? { raw: options.raw } : {}) };
-  const groups = new Map<string, Array<{ id: string; source: GithubSource; upstream: SkillUpstream | null }>>();
+  const groups = new Map<string, { reviewed: string | undefined; rows: Array<{ id: string; source: GithubSource; upstream: SkillUpstream | null }> }>();
   for (const skill of skills) {
     if (skill.source?.kind !== "github") continue;
-    const key = `${skill.source.repo.toLowerCase()}#${skill.source.ref}`;
-    groups.set(key, [...(groups.get(key) ?? []), { id: skill.id, source: skill.source, upstream: skill.upstream ?? null }]);
+    const reviewed = reviewedCommit(skill.source);
+    const key = reviewed ? `${skill.source.repo.toLowerCase()}@${reviewed}` : `${skill.source.repo.toLowerCase()}#${skill.source.ref}`;
+    const group = groups.get(key) ?? { reviewed, rows: [] };
+    group.rows.push({ id: skill.id, source: skill.source, upstream: skill.upstream ?? null });
+    groups.set(key, group);
   }
   const out: UpstreamCheck[] = [];
-  for (const rows of groups.values()) {
+  for (const { reviewed, rows } of groups.values()) {
     const { repo, ref } = rows[0]!.source;
     try {
-      const commit = await resolveCommit(repo, ref, gh);
+      const commit = reviewed ?? (await resolveCommit(repo, ref, gh));
       const checkedAt = new Date().toISOString();
       const known = (row: (typeof rows)[number]) => row.upstream?.commit ?? row.source.commit;
       for (const row of rows.filter((one) => known(one) === commit)) {
         const upstream = row.upstream ?? { commit, ...(row.source.treeSha ? { treeSha: row.source.treeSha } : {}), checkedAt };
         out.push({ id: row.id, commit, changed: updateAvailable(row.source, upstream), record: false, upstream });
       }
-      const moved = rows.filter((row) => known(row) !== commit);
+      // Back at the commit it holds (a newer one seen before is not the reviewed one, or the ref moved back): its own ids, no tree listing.
+      for (const row of rows.filter((one) => known(one) !== commit && one.source.commit === commit)) {
+        const own = row.source.treeSha ? undefined : skillFileOf(row.source)?.sha;
+        const upstream: SkillUpstream = { commit, ...(row.source.treeSha ? { treeSha: row.source.treeSha } : {}), ...(own ? { blobSha: own } : {}), checkedAt };
+        out.push({ id: row.id, commit, changed: false, record: true, upstream });
+      }
+      const moved = rows.filter((row) => known(row) !== commit && row.source.commit !== commit);
       if (!moved.length) continue;
       const tree = await repoTree(repo, commit, "", gh);
       const byPath = new Map(tree.map((entry) => [entry.path, entry]));

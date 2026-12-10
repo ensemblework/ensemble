@@ -213,8 +213,9 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent);
 }
 /* A pale swatch (yellow on a light panel) gets a firmer ring. */
-.ink-dot[data-light] {
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 40%, transparent);
+/* A colour close to the row's own background (black in a dark row, a pale highlighter in a light one). */
+.ink-dot[data-faint] {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 45%, transparent);
 }
 .ink-swatch[aria-checked="true"] .ink-dot {
   box-shadow:
@@ -260,7 +261,9 @@
 .ink-done-icon {
   display: none;
 }
-@container ink-dock (max-width: 660px) {
+/* The full row (tools, five colours, widths, undo, redo, finger, Done) is about 790 px: narrower than that,
+   the colours and widths fold into one button with a popover. */
+@container ink-dock (max-width: 820px) {
   .ink-inline-style {
     display: none;
   }
@@ -319,7 +322,8 @@
 
 .ink-selection-bar {
   position: fixed;
-  z-index: 75;
+  /* Over a host's own full-window layer, such as a diagram's canvas only (z-index 80). */
+  z-index: 85;
   animation-duration: 140ms;
 }
 @media (hover: hover) {

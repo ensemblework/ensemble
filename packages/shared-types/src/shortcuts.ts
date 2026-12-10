@@ -285,6 +285,15 @@ export const SHORTCUTS: readonly ShortcutBinding[] = [
     other: { key: "n", alt: true, shift: true },
   },
   {
+    id: "diagram-draw",
+    label: "Draw on the diagram, or go back to selecting",
+    group: "Diagrams",
+    scope: "diagrams",
+    whileTyping: false,
+    mac: { key: "d", alt: true, shift: true },
+    other: { key: "d", alt: true, shift: true },
+  },
+  {
     id: "diagram-focus",
     label: "Canvas only",
     group: "Diagrams",

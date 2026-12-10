@@ -16,6 +16,7 @@
   },
   "files": [
     "dist/ensemble.mjs",
+    "share/skills",
     "README.md",
     "LICENSE.md"
   ],
