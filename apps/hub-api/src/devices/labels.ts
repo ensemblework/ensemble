@@ -84,6 +84,17 @@ export function deviceVerifiesRuns(capabilities: unknown): boolean {
   return typeof value === "number" && value >= 1;
 }
 
+/**
+ * Whether a computer's runtime takes the skills a run names as references it finds in its copy of the owner's skills
+ * (`capabilities.skillRefs` 1 or more, workspace/run-skills.ts): only then does a claim carry no skill text, and a task
+ * run's claim its linked skills (`skills`). An older computer gets the texts in a Code tab turn's packet, as before.
+ */
+export function deviceTakesSkillRefs(capabilities: unknown): boolean {
+  if (!capabilities || typeof capabilities !== "object" || Array.isArray(capabilities)) return false;
+  const value = (capabilities as { skillRefs?: unknown }).skillRefs;
+  return typeof value === "number" && value >= 1;
+}
+
 export function rejectPathLabels(capabilities: unknown): string | null {
   if (!capabilities || typeof capabilities !== "object" || Array.isArray(capabilities)) return null;
   const record = capabilities as { folders?: unknown; folderLabels?: unknown };

@@ -43,7 +43,7 @@ import {
 } from "./constants.js";
 import { finishDeviceJob, type DeviceResult } from "./finish.js";
 import { teamTaskStarted } from "../roles/team-assign.js";
-import { deviceVerifiesRuns, folderLabels, rejectPathLabels } from "./labels.js";
+import { deviceTakesSkillRefs, deviceVerifiesRuns, folderLabels, rejectPathLabels } from "./labels.js";
 import { acceptanceChecksFor } from "../workspace/acceptance-checks.js";
 import { parseCompletion } from "../workspace/completion.js";
 import { createDevicePairing } from "./pairing.js";
@@ -67,13 +67,13 @@ import { claimedLinks, forkOf } from "../workspace/sessions.js";
 import { folderPath, refusedPath } from "../workspace/folder-read.js";
 import { storeAnswer } from "./file-relay.js";
 import { endUnconfirmedStops } from "./settle.js";
-import { CloudRunState, cloudEnded, cloudStatusLabel, computerStartsCloudRuns, isCodeEngine, PageDocument } from "@ensemble/shared-types";
+import { CloudRunState, cloudEnded, cloudStatusLabel, computerStartsCloudRuns, hasModule, isCodeEngine, PageDocument } from "@ensemble/shared-types";
 import { cloudClaim, cloudRequestOf } from "../cloud/request.js";
 import { cloudDeviceRoutes } from "../cloud/routes.js";
 import { nodeProjectBrief, projectBrief } from "../workspace/agent-projects.js";
 import { codeTurnResultFrom, profileInstructionsOf } from "../workspace/code-turn.js";
 import { runContextFrom } from "../workspace/run-context.js";
-import { packetSource } from "../workspace/turn-packet.js";
+import { ownerSkills, packetSource } from "../workspace/turn-packet.js";
 import { teamSpecOf } from "../roles/orchestration.js";
 import { answerTeamTool, claimTeam, isTeamTool } from "../roles/team-run.js";
 import { activeConfig } from "../workspace/session-choice/config.js";
@@ -490,7 +490,7 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
         where: { ...runsOn(device), status: "queued" },
         orderBy: { sequence: "asc" },
         take: 200,
-        include: { task: { select: { id: true, title: true, description: true, notes: true, projectId: true, repoId: true, sourceKind: true, sourceUrl: true, page: { select: { content: true } } } } },
+        include: { task: { select: { id: true, title: true, description: true, notes: true, projectId: true, repoId: true, skillIds: true, sourceKind: true, sourceUrl: true, page: { select: { content: true } } } } },
       });
     for (const next of candidates) {
       // A cloud run (docs/43) goes only to a computer that starts them: an older one would run it here instead.
@@ -538,7 +538,11 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
         .catch(() => "");
       // The page is the task's main content (a repo link, the steps, what done means): the computer needs it.
       const page = await pageAgentText(prisma, next.userId, next.task.page?.content ?? null, next.task.notes, 6000, 9500);
-      const owner = await prisma.user.findUnique({ where: { id: next.userId }, select: { moduleSet: true } });
+      const owner = await prisma.user.findUnique({ where: { id: next.userId }, select: { moduleSet: true, ownerId: true } });
+      // The skills a run names go as references to a computer that finds them in its copy of the owner's skills, which holds
+      // the spaces its account owns; a shared space's skills, and any skill for an older computer, go with their text.
+      const skillRefs = deviceTakesSkillRefs(device.capabilities);
+      const byReference = skillRefs && (next.userId === device.userId || owner?.ownerId === device.userId);
       // What Ensemble knows around the task (its meeting, project, people, related and earlier work); the run asks for more with ensemble_context.
       const known = briefed ? await workContext({ db: prisma, userId: next.userId, modules: owner?.moduleSet ?? null }, { kind: "task", id: next.taskId }, { budget: 5000, moreTool: "ensemble_context" }).catch(() => null) : null;
       // The page goes first and is at most 16,000 characters, so the cut below never splits it: older
@@ -568,10 +572,16 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
             : null;
       const related = ownAgent ? await factsOf(prisma, next.userId, next.taskId, next.instructions, { space: next.userId, runner: next.runnerAccountId }).catch(() => null) : null;
       // A cloud turn's agent starts in its own cloud from the task alone (cloud/computer/run.ts): no packet.
-      const codePacket = codeTurn && !cloudRequest ? await packetSource(prisma, next.userId, next).catch(() => null) : null;
+      const codePacket = codeTurn && !cloudRequest ? await packetSource(prisma, next.userId, next, { refs: byReference }).catch(() => null) : null;
       // An assigned run: the commands its task's or its node's plan step's acceptance criteria name, run again on the computer when the agent says it is done.
       const acceptance = next.kind === "code" && runContext.chat !== true && !cloudRequest ? await acceptanceChecksFor(prisma, { userId: next.userId, jobId: next.id, parts: [next.task.description, next.task.notes, page] }).catch(() => null) : null;
       const choiceConfig = runSettings ? await activeConfig(app.log) : null;
+      // A task run's linked skills, for a computer that points its agent to them (workspace/run-skills.ts): never a node's run,
+      // which works from its own packet, nor a cloud run, which gets their text in `cloud`.
+      const linkedSkills =
+        skillRefs && !codeTurn && !nodeJob && !cloudRequest && runContext.chat !== true
+          ? { space: next.userId, skills: hasModule(owner?.moduleSet, "skills") ? await ownerSkills(prisma, next.userId, next.task.skillIds.slice(0, 12), { refs: byReference, take: 6 }).catch(() => []) : [] }
+          : null;
       const description = [
         page ? `${PAGE_HEADING}\n${page}` : "",
         next.task.description,
@@ -643,6 +653,8 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
         ...(runContext.newSession === true ? { newSession: true } : {}),
         // A turn of the Code tab's agent (codeAgent 1): the message continues the agent's own session, in the folder Code has open there.
         ...(codeTurn ? { chat: true, surface: "code", ...(codeTurn.codeFolder ? { codeFolder: codeTurn.codeFolder } : {}) } : {}),
+        // A task run's linked skills (by reference, or with their text for a shared space) and the space they are for (capabilities.skillRefs).
+        ...(linkedSkills ? { skills: linkedSkills } : {}),
         // Its packet's facts as they are now, its run profile's instructions, and a fork's new session (workspace/code-turn.ts).
         ...(codePacket ? { packet: codePacket } : {}),
         ...(codeTurn && profileInstructionsOf(next.context) ? { profileInstructions: profileInstructionsOf(next.context) } : {}),
@@ -653,7 +665,7 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
         // Older computers ignore it and finish as before; the web then keeps its old rule for their runs.
         ...(acceptance ? { acceptance } : {}),
         // A cloud run: the computer starts it in the agent's own cloud and follows it there (cloud/computer/run.ts).
-        ...(cloudRequest ? { cloud: await cloudClaim(prisma, { ...next, task: { repoId: next.task.repoId } }) } : {}),
+        ...(cloudRequest ? { cloud: await cloudClaim(prisma, { ...next, task: { repoId: next.task.repoId } }, { skills: skillRefs }) } : {}),
       };
     }
     return reply.code(204).send();

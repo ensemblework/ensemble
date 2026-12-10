@@ -114,9 +114,9 @@ export const SECTIONS = {
   },
   "code/11-skills": {
     folder: "code",
-    text: "Skills for this work (read the file before you start that kind of work):\n{{skills}}\n{{find}}",
-    vars: ["find","skills"],
-    sha256: "12348bd3ae82f606beae5d45c62214744e148dbc0c5b99fcd537f089f6d8728a",
+    text: "Skills for this work (read the file before you start that kind of work):\n{{skills}}\n{{more}}",
+    vars: ["more","skills"],
+    sha256: "931a59f35b16a55b95bdaa3d918fd137d91b865ecc5495153bdabee49bb669f4",
   },
   "code/12-project": {
     folder: "code",

@@ -7,7 +7,7 @@ import { createHttpHarness } from "../test/http.js";
 const h = await createHttpHarness();
 const user = await h.asUser();
 const { NEW_SKILL_BODY } = await import("./skills.js");
-const { taskSkills } = await import("../workspace/agent.js");
+const { ownerSkills } = await import("../workspace/turn-packet.js");
 const { keepRunContext } = await import("../workspace/run-context.js");
 after(() => h.close());
 
@@ -79,7 +79,7 @@ test("a skill turned off is not given to a task's runs; a run marks the skills i
   const on = await create("Review checklist");
   const off = await create("Old checklist");
   await h.prisma.skill.update({ where: { id: off.id }, data: { enabled: false } });
-  const given = await taskSkills(h.prisma, user.id, [on.id, off.id]);
+  const given = await ownerSkills(h.prisma, user.id, [on.id, off.id], { refs: false, take: 6 });
   assert.deepEqual(given.map((row) => row.id), [on.id]);
 
   const task = await h.prisma.task.create({ data: { userId: user.id, title: "Ship it", createdBy: "me" } });

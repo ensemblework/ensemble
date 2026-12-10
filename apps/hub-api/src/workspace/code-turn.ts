@@ -11,13 +11,13 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { CompletionSchema, parseCompletion, saveCompletion, type Completion } from "./completion.js";
 import { steerPrompt } from "./engine-watch.js";
-import { ownerSkillsHere, recordLabel, skillBlock, skillLines, skillReadsOf, type NamedSkill, type PointedSkill } from "./run-skills.js";
+import { namedSkill, ownerSkillsHere, recordLabel, skillBlock, skillLines, skillReadsOf, type PointedSkill } from "./run-skills.js";
 import { pruneSkillLeftovers } from "./skill-leftovers.js";
 import { buildHandoff, HandoffRecord, renderHandoff, saveHandoff, writeHandoffFile, type HandoffReason } from "./handoff-record.js";
 import { ownWords } from "./mentioned.js";
 import { continuesSessionOf, handoffReasonOf, sessionOperation, type SessionOperation } from "./sessions.js";
 import { isCodeAgentTurn, steerOf } from "./trust.js";
-import { acceptanceOf, buildPacket, packetRecordOf, packetSource, packetSummary, PacketSummarySchema, parsePacketSource, type Criterion, type Delivered, type OwnerSkill, type PacketRecord, type PacketSource } from "./turn-packet.js";
+import { acceptanceOf, buildPacket, packetRecordOf, packetSource, packetSummary, PacketSummarySchema, parsePacketSource, type Criterion, type Delivered, type PacketRecord, type PacketSource } from "./turn-packet.js";
 import type { JobContext } from "./tools.js";
 import { contextPart, keepRunContext, RUN_SKILLS, type RunSkill } from "./run-context.js";
 import { childRoleOf, isTeamLeadTurn, teamPacket, teamSnapshotOf, teamStepOf, teamWaitingOf, teamWakeOf, waitingLines } from "../roles/orchestration.js";
@@ -81,16 +81,6 @@ export type CodeTurn = {
   reads: string[];
 };
 
-/** A skill the thread or its role names, as the computer finds it: by its id and text (workspace/run-skills.ts). */
-const namedSkill = (skill: OwnerSkill): NamedSkill => ({
-  id: skill.id,
-  slug: skill.slug,
-  name: skill.name,
-  description: skill.description,
-  ...(skill.kind ? { kind: skill.kind } : {}),
-  ...(skill.body !== undefined ? { body: skill.body } : {}),
-  ...(skill.manualOnly ? { manualOnly: true } : {}),
-});
 
 export type CodeTurnInput = {
   /** How the packet names the owner. */

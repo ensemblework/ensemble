@@ -52,6 +52,11 @@ const BLOCK_SKILLS = 40;
 const WHEN_CHARS = 240;
 /** The work text the finder ranks for, at most (find-skill's own limit). */
 const WORK_CHARS = 2000;
+/**
+ * How long a run waits for the copy's sync when a skill it needs is missing or older there: a sync also fetches library
+ * skills' files from GitHub, so past this the run takes the one text from Ensemble's body route instead.
+ */
+export const SYNC_WAIT_MS = 4000;
 /** A kept text nothing has pointed to for this long goes when the runtime starts (`pruneRunSkills`). */
 const KEPT_DAYS = 30;
 
@@ -72,6 +77,18 @@ export const recordLabel = (skill: Pick<PointedSkill, "slug" | "run">): string =
  * its text when an older server's claim or this computer's own database gave it.
  */
 export type NamedSkill = { id: string; slug?: string; name: string; description: string; kind?: "learned" | "library"; sha256?: string; body?: string; manualOnly?: boolean };
+
+/** A skill a packet or claim gives (turn-packet.ts `OwnerSkill`) as the computer finds it: by its id, and its text or its hash. */
+export const namedSkill = (skill: { id: string; slug: string; name: string; description: string; kind?: "learned" | "library"; body?: string; sha256?: string; manualOnly?: boolean }): NamedSkill => ({
+  id: skill.id,
+  slug: skill.slug,
+  name: skill.name,
+  description: skill.description,
+  ...(skill.kind ? { kind: skill.kind } : {}),
+  ...(skill.body !== undefined ? { body: skill.body } : {}),
+  ...(skill.sha256 ? { sha256: skill.sha256 } : {}),
+  ...(skill.manualOnly ? { manualOnly: true } : {}),
+});
 
 const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -145,7 +162,23 @@ export type HereOptions = {
   sync?: () => Promise<boolean>;
   /** One skill's text from Ensemble by its id (the device's body route); null when it cannot be had. */
   body?: (id: string) => Promise<string | null>;
+  /** How long to wait for the sync (`SYNC_WAIT_MS`). */
+  syncWaitMs?: number;
 };
+
+/** The sync, waited for at most `ms`: false when it cannot run, true once it ran or the wait is over (the copy is read again). */
+async function syncFor(sync: () => Promise<boolean>, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  // Not unref'd: the turn is waiting on it, and it is cleared as soon as the sync ends.
+  const waited = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(true), ms);
+  });
+  try {
+    return await Promise.race([sync().catch(() => false), waited]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 type Found = { space: LocalSpace; skill: LocalSkill; path: string };
 
@@ -188,8 +221,8 @@ export async function ownerSkillsHere(named: readonly NamedSkill[], options: Her
   let index = await read();
   const usable = async (found: Found | null) => (found && (await exists(found.path)) ? found : null);
   let found = await Promise.all(wanted.map(async (skill) => usable(lookup(index, skill))));
-  // A skill the run carries no text of, missing or older here: one sync, then the copy again.
-  if (found.some((row, at) => !row && wanted[at]!.body === undefined) && (await (options.sync ?? syncDeviceSkillsNow)().catch(() => false))) {
+  // A skill the run carries no text of, missing or older here: one sync (waited for a few seconds at most), then the copy again.
+  if (found.some((row, at) => !row && wanted[at]!.body === undefined) && (await syncFor(options.sync ?? syncDeviceSkillsNow, options.syncWaitMs ?? SYNC_WAIT_MS))) {
     index = await read();
     found = await Promise.all(wanted.map(async (skill, at) => found[at] ?? usable(lookup(index, skill))));
   }

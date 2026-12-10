@@ -107,6 +107,12 @@ test("a skill the run names is pointed to in the copy by id and text, synced onc
   assert.equal(shared!.run.source, "library");
   const [again] = await ownerSkillsHere([{ id: "s-shared", slug: "shared", name: "Shared", description: "", body: "## Shared\n\nFrom a space shared with the person.\n" }], options);
   assert.equal(again!.path, shared!.path);
+  // A sync that takes long (a library skill's files from GitHub) is not waited for: the one text comes from Ensemble.
+  const slow = { ...options, sync: () => new Promise<boolean>(() => undefined), syncWaitMs: 50 };
+  const started = Date.now();
+  const [quick] = await ownerSkillsHere([{ id: "s-shared", slug: "shared", name: "Shared", description: "" }], slow);
+  assert.ok(Date.now() - started < 2000, "the turn does not wait for the whole sync");
+  assert.equal(quick!.path, shared!.path);
   // A long name is kept on the run at the length a paired computer sends of it.
   const [named] = await ownerSkillsHere([{ id: "s-long", name: "n".repeat(180), description: "", body: "Long." }], options);
   assert.equal(named!.run.name.length, 100);
