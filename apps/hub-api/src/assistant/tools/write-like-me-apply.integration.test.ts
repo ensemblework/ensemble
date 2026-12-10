@@ -292,7 +292,7 @@ async function heldCall(space: string, prepared: unknown, call: Record<string, u
 
 test("only the person presses Apply on writing in their hand, and only on a call still waiting or one an Apply failed", async () => {
   const { user, space, pageId } = await person();
-  const press = (who: HttpUser, ids: { conversationId: string; callId: string }, prepared: unknown) =>
+  const press = (who: Pick<HttpUser, "inject">, ids: { conversationId: string; callId: string }, prepared: unknown) =>
     who.inject({ method: "POST", url: "/api/assistant/apply", payload: { name: tool.name, ...ids, input: prepared } });
 
   const key = await h.asToken(user, "full");
@@ -346,7 +346,7 @@ test("a Node card asking to write in the owner's hand is approved by the owner, 
     rootMessageId: null,
     botDepth: 0,
   });
-  const decide = (who: HttpUser) => who.inject({ method: "POST", url: `/api/node/approvals/${message.id}`, payload: { decision: "approve" } });
+  const decide = (who: Pick<HttpUser, "inject">) => who.inject({ method: "POST", url: `/api/node/approvals/${message.id}`, payload: { decision: "approve" } });
   const byKey = await decide(await h.asToken(user, "full"));
   assert.equal(byKey.statusCode, 403, byKey.body);
   assert.equal((await ink(space, pageId)).length, 0);

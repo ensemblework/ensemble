@@ -303,7 +303,7 @@ export const writeLikeMeTool = defineTool({
           "agent",
         )
       : null;
-    const written = await writeElementsTx(tx, { space: ctx.userId, account, pageId, documentId: made.document.id, targetKind: target.kind, elements: drawn.elements });
+    const written = await writeElementsTx(tx, { space: ctx.userId, account, pageId, documentId: made.document.id, targetKind: target.kind, elements: drawn.elements, agentInk: true });
     await recordInkUndo(tx, { userId: ctx.userId, label: `Wrote in your hand on “${target.title}”`, actor: "agent", subject: "page", pageId, change, written: written.result });
     // The page edit and its ink are one change, under one label; the batch's other writes keep theirs.
     relabelUndoSince(labels, `Wrote in your hand on “${target.title}”`);
