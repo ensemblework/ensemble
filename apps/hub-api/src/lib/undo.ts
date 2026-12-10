@@ -185,7 +185,7 @@ export class UndoConflict extends Error {
 
 type Db = Prisma.TransactionClient | PrismaClient;
 
-type Group = { patches: UndoPatch[]; labels: string[]; label?: string };
+type Group = { patches: UndoPatch[]; labels: string[] };
 
 const groups = new AsyncLocalStorage<Group>();
 const lastIds = new WeakMap<object, string>();
@@ -460,13 +460,19 @@ export async function recordInkUndo(
   return writeEntry(db, { userId: input.userId, label: input.label, kind: "create", actor: input.actor, subject: input.subject, href: input.href, patches: [patch] });
 }
 
+/** Where the open group's labels stand now (-1 outside a group), for `relabelUndoSince`. */
+export function undoLabelsMark(): number {
+  return groups.getStore()?.labels.length ?? -1;
+}
+
 /**
- * Names the open group's entry: one label for a change made of several writes (a page edit and its ink) instead of
- * each write's own. No-op outside a group.
+ * One label for what was recorded since `mark` (a page edit and its ink, written as one change) instead of each
+ * write's own; labels the batch's other writes recorded before it stay. No-op outside a group.
  */
-export function undoGroupLabel(label: string): void {
+export function relabelUndoSince(mark: number, label: string): void {
   const group = groups.getStore();
-  if (group) group.label = label;
+  if (!group || mark < 0 || mark > group.labels.length) return;
+  group.labels.splice(mark, group.labels.length - mark, label);
 }
 
 /** Several writes inside one transaction become one stack entry. */
@@ -478,7 +484,7 @@ export async function withUndoGroup<T>(db: Prisma.TransactionClient, meta: { use
   if (!group.patches.length) return { result, undoEntryId: null };
   // One label per thing done: a page edit and its ink recorded under one label read once.
   const labels = [...new Set(group.labels)];
-  const label = group.label ?? (labels.length === 1 ? labels[0]! : labels.join("; "));
+  const label = labels.length === 1 ? labels[0]! : labels.join("; ");
   const undoEntryId = await writeEntry(db, {
     userId: meta.userId,
     label,

@@ -15,7 +15,7 @@ import { BLOCK_ID_ATTR, SPACE_ATTR, blockIdsOf, isBlockId, spaceHeight } from "@
 import { pageLines } from "../../drawings/read.js";
 import { INK_PAGE_BYTES, INK_SPACE_BYTES, documentForTargetTx, documentOf, documentPages, findTarget, spaceInkBytes, writeElementsTx, type Target } from "../../drawings/store.js";
 import { takeHourly } from "../../drawings/transcribe.js";
-import { recordInkUndo, undoGroupLabel } from "../../lib/undo.js";
+import { recordInkUndo, relabelUndoSince, undoLabelsMark } from "../../lib/undo.js";
 import { sseHub } from "../../lib/sse.js";
 import { writePageContent } from "../../pages/store.js";
 import { defineTool, toolOk, type ToolContext } from "../types.js";
@@ -36,6 +36,9 @@ export const WRITES_PER_HOUR = 60;
 export const TYPED_LINES_MAX = 40;
 export const TYPED_CHARS_MAX = MAX_MARKDOWN;
 const PREPARED = "Set by Ensemble when it prepares the call; leave out.";
+
+/** A refusal the person reads as it is (at Apply too, where an unmarked error would be "Something went wrong"). */
+const refusal = (message: string, statusCode = 409) => Object.assign(new Error(message), { statusCode });
 
 const input = z.object({
   route: z.enum(["page", "task"]).describe("page: a page by its id; task: a task's page by the task's id"),
@@ -75,19 +78,19 @@ async function handOf(ctx: ToolContext, db: Db, options: { hold?: boolean } = {}
     ? (await db.$queryRaw<unknown[]>`SELECT 1 FROM users WHERE id = ${account} AND handwriting_ai_at IS NOT NULL FOR SHARE`).length > 0
     : Boolean((await db.user.findUnique({ where: { id: account }, select: { handwritingAiAt: true } }))?.handwritingAiAt);
   if (!consented) {
-    throw new Error("The person has not let Ensemble's AI read and learn their handwriting (Settings › Account), so nothing can be written in their hand.");
+    throw refusal("The person has not let Ensemble's AI read and learn their handwriting (Settings › Account), so nothing can be written in their hand.", 403);
   }
   const row = await db.drawingStyleProfile.findUnique({ where: { userId: account }, select: { profile: true, version: true } });
   const checked = row ? validateStyleProfile(row.profile) : null;
   if (!row || !checked?.ok || !Object.keys(checked.profile.glyphs).length) {
-    throw new Error("The person has not taught Ensemble their handwriting yet (Settings › Handwriting), so nothing can be written in their hand.");
+    throw refusal("The person has not taught Ensemble their handwriting yet (Settings › Handwriting), so nothing can be written in their hand.");
   }
   return { profile: checked.profile, version: row.version };
 }
 
 function specOf(content: unknown, items: unknown[]): InkSpec {
   const checked = validateInkSpec({ items }, { kind: "page", ids: new Set(blockIdsOf(content as PageDocument)) });
-  if (!checked.ok) throw new Error(`The ink spec was refused: ${checked.reason}`);
+  if (!checked.ok) throw refusal(`The ink spec was refused: ${checked.reason}`, 400);
   return checked.spec;
 }
 
@@ -261,7 +264,7 @@ export const writeLikeMeTool = defineTool({
   async run(ctx, value) {
     // Apply only: in Apply's transaction (its undo group holds the space's row first), with what prepare set.
     const tx = ctx.tx;
-    if (!tx || value.seed === undefined || !value.change || !value.digest) throw new Error("Writing in the person's hand runs only from the Apply of a prepared call.");
+    if (!tx || value.seed === undefined || !value.change || !value.digest) throw refusal("Writing in the person's hand runs only from the Apply of a prepared call.");
     const change = value.change;
     const account = accountOf(ctx);
     const target = await targetOf(ctx, tx, value);
@@ -275,7 +278,7 @@ export const writeLikeMeTool = defineTool({
     const stored = await tx.taskPage.findUniqueOrThrow({ where: { id: target.id! }, select: { content: true } });
     const spec = specOf(stored.content, value.items);
     const drawn = await render(tx, ctx.userId, target, stored.content, spec, hand.profile, { seed: value.seed, change });
-    if (digestOf(hand.version, spec, drawn) !== value.digest) throw new Error("The page or your handwriting changed since the preview. Ask again.");
+    if (digestOf(hand.version, spec, drawn) !== value.digest) throw refusal("The page or your handwriting changed since the preview. Ask again.");
     // Written once: a second Apply of this change finds its strokes, its spaces or its typed paragraphs there.
     const ids = drawn.elements.map((element) => element.id);
     const [already] = await tx.$queryRaw<Array<{ hit: number }>>`
@@ -284,9 +287,9 @@ export const writeLikeMeTool = defineTool({
       LIMIT 1`;
     const onPage = new Set(blockIdsOf(stored.content as PageDocument));
     const added = [...drawn.spaces.map((space) => space.id), ...drawn.typed.flatMap((item) => typedLines(item.text).map((_, line) => typedId(change, item.item, line)))];
-    if (already || added.some((id) => onPage.has(id))) throw new Error("This was already written. Ask again to write it once more.");
+    if (already || added.some((id) => onPage.has(id))) throw refusal("This was already written. Ask again to write it once more.");
 
-    undoGroupLabel(`Wrote in your hand on “${target.title}”`);
+    const labels = undoLabelsMark();
     const saved = added.length
       ? await writePageContent(
           tx,
@@ -294,7 +297,7 @@ export const writeLikeMeTool = defineTool({
           { pageId: target.id! },
           (current) => {
             const placed = placeWriting(current.content as PageDocument, spec, drawn, change);
-            if (!placed) throw new Error("The page changed while it was written on. Ask again.");
+            if (!placed) throw refusal("The page changed while it was written on. Ask again.");
             return { content: placed };
           },
           "agent",
@@ -302,6 +305,8 @@ export const writeLikeMeTool = defineTool({
       : null;
     const written = await writeElementsTx(tx, { space: ctx.userId, account, pageId, documentId: made.document.id, targetKind: target.kind, elements: drawn.elements });
     await recordInkUndo(tx, { userId: ctx.userId, label: `Wrote in your hand on “${target.title}”`, actor: "agent", subject: "page", pageId, change, written: written.result });
+    // The page edit and its ink are one change, under one label; the batch's other writes keep theirs.
+    relabelUndoSince(labels, `Wrote in your hand on “${target.title}”`);
     // After Apply's transaction commits: the drawing's notice, and the page's when its text changed.
     const after = async (db: ToolContext["prisma"]) => {
       await written.after(db);

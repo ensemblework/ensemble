@@ -25,6 +25,10 @@ const { defineTool, toolOk } = await import("../types.js");
 const { readPage, findTarget, documentOf, documentPages } = await import("../../drawings/store.js");
 const { collabHub } = await import("../../routes/collab.js");
 const { TYPED_CHARS_MAX, TYPED_LINES_MAX } = await import("./write-like-me.js");
+const { NOT_APPROVED } = await import("../../node/approvals.js");
+const { postMessage } = await import("../../node/store.js");
+const { nodeWithoutTools } = await import("../../node/brain.js");
+const { writePageContent } = await import("../../pages/store.js");
 after(() => h.close());
 
 const MODULES = "diagrams,drawings,skills";
@@ -273,4 +277,114 @@ test("a full change of 1,000 strokes is prepared and applied well inside Apply's
   const strokes = (await ink(space, pageId)).length;
   assert.ok(strokes >= 900 && strokes <= 1_000, `${strokes} strokes`);
   assert.ok(took < 30_000, `${took} ms`);
+});
+
+// ---------------------------------------------------------------- the review's follow-up
+
+/** A held call saved in a conversation, in `state`, as the assistant (or a Node card's decline) leaves it. */
+async function heldCall(space: string, prepared: unknown, call: Record<string, unknown> = {}) {
+  const conversationId = randomUUID();
+  const callId = randomUUID();
+  await h.prisma.assistantConversation.create({ data: { id: conversationId, userId: space } });
+  await h.prisma.assistantMessage.create({ data: { userId: space, conversationId, role: "assistant", toolCalls: [{ id: callId, name: tool.name, input: prepared, state: "awaiting_approval", isWrite: true, ...call }] as never } });
+  return { conversationId, callId };
+}
+
+test("only the person presses Apply on writing in their hand, and only on a call still waiting or one an Apply failed", async () => {
+  const { user, space, pageId } = await person();
+  const press = (who: HttpUser, ids: { conversationId: string; callId: string }, prepared: unknown) =>
+    who.inject({ method: "POST", url: "/api/assistant/apply", payload: { name: tool.name, ...ids, input: prepared } });
+
+  const key = await h.asToken(user, "full");
+  const waiting = await prepare(space, input(pageId, [hello]));
+  const byKey = await press(key, await heldCall(space, waiting), waiting);
+  assert.equal(byKey.statusCode, 403, "a key never presses it");
+
+  const declined = await prepare(space, input(pageId, [underline]));
+  const no = await press(user, await heldCall(space, declined, { state: "failed", error: NOT_APPROVED, summary: NOT_APPROVED }), declined);
+  assert.equal(no.statusCode, 409, no.body);
+  const unprepared = { route: "page", id: pageId, items: [hello] };
+  const broken = await press(user, await heldCall(space, unprepared, { state: "failed", error: "The ink spec was refused." }), unprepared);
+  assert.equal(broken.statusCode, 409, "its preparation or preview failed");
+  assert.equal((await ink(space, pageId)).length, 0);
+
+  // An Apply refused at the time (consent off) says why, writes nothing and leaves the call waiting; pressed again
+  // once it would work, it writes.
+  const retried = await prepare(space, input(pageId, [hello]));
+  const ids = await heldCall(space, retried);
+  await h.prisma.user.update({ where: { id: space }, data: { handwritingAiAt: null } });
+  const refused = await press(user, ids, retried);
+  assert.equal(refused.statusCode, 403, refused.body);
+  assert.match(refused.body, /not let Ensemble's AI read and learn their handwriting/);
+  await h.prisma.user.update({ where: { id: space }, data: { handwritingAiAt: new Date() } });
+  const again = await press(user, ids, retried);
+  assert.equal(again.statusCode, 200, again.body);
+  assert.ok((await ink(space, pageId)).length > 0);
+
+  // A call a partly failed batch marked failed (`applyFailed`, as Apply records it) may be pressed again.
+  const partial = await prepare(space, input(pageId, [underline]));
+  const marked = await press(user, await heldCall(space, partial, { state: "failed", error: "Not attempted: an earlier change in this Apply failed.", applyFailed: true }), partial);
+  assert.equal(marked.statusCode, 200, marked.body);
+});
+
+test("a Node card asking to write in the owner's hand is approved by the owner, never by a key", async () => {
+  const { user, space, pageId } = await person();
+  const made = await user.inject({ method: "POST", url: "/api/node/nodes", payload: { templateId: "assistant" } });
+  assert.equal(made.statusCode, 201, made.body);
+  const { node, room } = made.json() as { node: { id: string }; room: { id: string } };
+  const prepared = await prepare(space, input(pageId, [hello]));
+  const { conversationId, callId } = await heldCall(space, prepared);
+  const { message } = await postMessage(h.prisma, {
+    roomId: room.id,
+    userId: space,
+    authorKind: "node",
+    authorNodeId: node.id,
+    kind: "approval",
+    body: "Write “hello” in your hand?",
+    data: { type: "tools", status: "pending", conversationId, calls: [{ callId, name: tool.name, summary: "Write “hello” in your hand", input: prepared }] },
+    visibleTo: [space],
+    rootMessageId: null,
+    botDepth: 0,
+  });
+  const decide = (who: HttpUser) => who.inject({ method: "POST", url: `/api/node/approvals/${message.id}`, payload: { decision: "approve" } });
+  const byKey = await decide(await h.asToken(user, "full"));
+  assert.equal(byKey.statusCode, 403, byKey.body);
+  assert.equal((await ink(space, pageId)).length, 0);
+  const byOwner = await decide(user);
+  assert.equal(byOwner.statusCode, 200, byOwner.body);
+  assert.equal((byOwner.json() as { message: { data: { status: string } } }).message.data.status, "applied", byOwner.body);
+  assert.ok((await ink(space, pageId)).length > 0);
+});
+
+test("a Node turn someone else started never offers writing in the owner's hand", () => {
+  assert.ok(nodeWithoutTools({ webTools: true, fromNonOwner: true }).includes(tool.name));
+  assert.ok(!nodeWithoutTools({ webTools: true, fromNonOwner: false }).includes(tool.name));
+});
+
+test("in a batch, the write takes one label for itself and the batch's other writes keep theirs", async () => {
+  const { space, pageId } = await person();
+  const other = await h.prisma.taskPage.create({ data: { userId: space, title: "Other", content: { type: "doc", content: [p("Old", "o1")] } } });
+  const prepared = await prepare(space, input(pageId, [hello]));
+  const done = await h.prisma.$transaction(
+    (tx) =>
+      withUndoGroup(tx, { userId: space, actor: "agent", subject: tool.name }, async () => {
+        await writePageContent(tx, space, { pageId: other.id }, () => ({ content: { type: "doc", content: [p("New", "o1")] } as never }), "agent");
+        return tool.run({ ...ctxOf(space), tx }, prepared as never);
+      }),
+    { timeout: 30_000 },
+  );
+  const entry = await h.prisma.undoEntry.findUniqueOrThrow({ where: { id: done.undoEntryId! } });
+  assert.match(entry.label, /“Other”/, "the other page's edit keeps its label");
+  assert.match(entry.label, /Wrote in your hand on “Plan”/);
+  assert.equal(entry.label.match(/“Plan”/g)?.length, 1, "this write's page edit and ink read once");
+});
+
+test("writing done in the person's hand reads back as what was written, never as their handwriting or a blank space", async () => {
+  const { space, pageId } = await person();
+  await apply(space, await prepare(space, input(pageId, [hello])));
+  const read = drawingTools.find((entry) => entry.name === "hub_get_drawing")!;
+  const view = await read.run(ctxOf(space), read.input.parse({ kind: "page", id: pageId }) as never);
+  assert.match(view.summary + JSON.stringify(view.data ?? {}), /written by Ensemble in your hand: “hello”/);
+  const strokes = (await ink(space, pageId)) as Array<{ customData?: { ensemble?: { text?: string } } }>;
+  assert.equal(strokes.filter((stroke) => stroke.customData?.ensemble?.text).length, 1, "kept once, on the first stroke");
 });
