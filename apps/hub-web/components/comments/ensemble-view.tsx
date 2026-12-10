@@ -46,10 +46,12 @@ export function EnsembleView({ node, deleteNode, editor, getPos }: NodeViewProps
   const [live, setLive] = useState<EnsembleLive | undefined>(() => (threadId ? readEnsemble(threadId) : undefined));
   const [open, setOpen] = useState(true);
   const [copied, setCopied] = useState(false);
+  // A public link cannot read comments, where the reply is kept: it asks nothing and shows no card (below).
+  const onLink = Boolean(currentLink());
   const comments = useQuery({
     queryKey: ["comments", pageKind, pageId],
     queryFn: () => api.comments(pageKind, pageId),
-    enabled: Boolean(pageId && threadId),
+    enabled: Boolean(pageId && threadId) && !onLink,
   });
   const saved = comments.data?.comments.find((row) => row.id === threadId);
 
@@ -86,7 +88,7 @@ export function EnsembleView({ node, deleteNode, editor, getPos }: NodeViewProps
 
   // A public link or a page that cannot be edited shows the reply as it is: no controls (Retry, Insert and Delete
   // would do nothing there).
-  const still = Boolean(currentLink()) || !editor.isEditable;
+  const still = onLink || !editor.isEditable;
   const heading = (
     <>
       <AgentActivityMark kind={!streaming ? null : live.text || calls.length ? "weave" : "exchange"} rest />
@@ -97,6 +99,8 @@ export function EnsembleView({ node, deleteNode, editor, getPos }: NodeViewProps
     </>
   );
 
+  // On a link there is nothing to show: the reply's words are in comments, which a link does not open.
+  if (onLink && !text) return <NodeViewWrapper className="ensemble-reply" style={{ display: "none" }} aria-hidden="true" />;
   return (
     <NodeViewWrapper className="ensemble-reply" data-streaming={streaming || undefined} data-still={still ? "" : undefined}>
       <div className="ensemble-reply-rule" contentEditable={false} />

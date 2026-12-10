@@ -227,6 +227,38 @@ test("reflow asks the host once per stroke and re-renders the frame only when a 
   assert.equal(store.lostElements("p").length, 2);
 });
 
+test("reflow with `only` asks the host about the strokes that may have moved and keeps the others' places", () => {
+  const blocks = new Map([["b1", { x: 0, y: 100 }], ["b2", { x: 0, y: 300 }]]);
+  const asked: string[] = [];
+  const twoBlocks = host({
+    anchorFor: ({ bounds }) => ({ kind: "block", id: bounds.minY >= 300 ? "b2" : "b1" }),
+    frameFor: (anchor) => {
+      if (anchor.kind !== "block") return null;
+      asked.push(anchor.id);
+      const block = blocks.get(anchor.id);
+      return block ? { ...block, w: 600 } : null;
+    },
+  });
+  const store = new InkStore();
+  store.attach("p", twoBlocks);
+  const drawn = [stroke([[40, 120], [80, 130]]), stroke([[40, 320], [90, 330]], "a1")];
+  const anchored = drawn.map((element) => store.anchored(twoBlocks, element, own(element)));
+  store.commit("p", anchored, { input: "pen" });
+  const [first, second] = anchored.map((element) => store.placement("p", element)!);
+  let renders = 0;
+  store.subscribeFrame("p", () => (renders += 1));
+
+  // The second block moved down; the host says only its strokes may have moved.
+  blocks.set("b2", { x: 0, y: 340 });
+  asked.length = 0;
+  store.reflow("p", (anchor) => anchor.kind === "block" && anchor.id === "b2");
+  assert.deepEqual(asked, ["b2"], "only the stroke on the moved block is asked about");
+  assert.equal(renders, 1);
+  assert.equal(store.placement("p", anchored[0]!), first, "the other keeps its place");
+  assert.equal(store.placement("p", anchored[1]!)!.y, second!.y + 40);
+  assert.deepEqual(asked, ["b2"], "and the frame's render asks nothing more");
+});
+
 test("node ink scales with the node, and moving it keeps its on-screen size", () => {
   const node = { x: 100, y: 50, w: 200, h: 80 };
   const store = new InkStore();

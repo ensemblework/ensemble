@@ -138,6 +138,16 @@ describe("where a mark is now", () => {
     assert.deepEqual(textPlace(page({ id: "a", text: "Feed the cat " }, { id: "c", text: "and then" }), feed, null, origin), { frame: { x: 50, y: 0, w: 30, h: LINE }, moved: undefined });
   });
 
+  it("stays in its own line while its words there keep some context, though a copy of the line nearby keeps more", () => {
+    // "Ship the beta, Friday" with "beta" marked, a copy of the line below, then the original's end edited.
+    const beta = anchor({ quote: "beta", prefix: "Ship the ", suffix: ", Friday", start: 9, end: 13, w: 40 });
+    const place = textPlace(page({ id: "a", text: "Ship the beta, Monday" }, { id: "b", text: "Ship the beta, Friday" }), beta, null, origin);
+    assert.deepEqual(place, { frame: { x: 90, y: 0, w: 40, h: LINE }, moved: undefined });
+    // Its words bare in its own line: the copy with context wins (a split leaves a bare copy behind).
+    const bare = textPlace(page({ id: "a", text: "Our beta" }, { id: "b", text: "Ship the beta, Friday" }), beta, null, origin);
+    assert.deepEqual(bare.moved, { block: "b", start: 9, end: 13 });
+  });
+
   it("does not hop to the start or end of the next line when its words, which began or ended their block, are edited away", () => {
     // "Budget review" edited to "Cost review", with "Budget is tight" below.
     const budget = anchor({ quote: "Budget", prefix: "", suffix: " review", start: 0, end: 6, w: 60 });

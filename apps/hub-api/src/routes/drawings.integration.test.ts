@@ -13,7 +13,7 @@ import { createHttpHarness, type HttpUser } from "../test/http.js";
 
 const h = await createHttpHarness();
 const { sseHub, delivers } = await import("../lib/sse.js");
-const { INK_PAGE_BYTES, INK_SPACE_BYTES, createWhiteboard, forgetSpaceInkBytes, sweepLostInk, sweepTombstones } = await import("../drawings/store.js");
+const { INK_PAGE_BYTES, INK_SPACE_BYTES, createWhiteboard, forgetSpaceInkBytes, markLostInk, sweepLostInk, sweepTombstones } = await import("../drawings/store.js");
 const { exportAccountData, deleteAccountData } = await import("../lib/account-data.js");
 const { diagramTools } = await import("../assistant/tools/diagrams.js");
 after(() => h.close());
@@ -815,4 +815,30 @@ test("a public link reads only the ink on the page: lost ink is left out, and co
   assert.deepEqual(Object.fromEntries(changes.elements.map((element) => [element.id, element.isDeleted])), { here: false, gone: true }, "a lost row reaches a visitor as a tombstone");
   const own = (await mira.inject({ method: "GET", url: `${url}/elements?since=0` })).json() as { elements: StoredElement[] };
   assert.equal(own.elements.find((element) => element.id === "gone")?.isDeleted, false, "the owner's changes carry it as it is");
+});
+
+test("a mark lost and found again moves to a new seq, so a link reader's catch-up brings it back", async () => {
+  const mira = await person();
+  const pageId = await note(mira, "Back on a link");
+  const { url } = await pageInk(mira, "page", pageId);
+  await write(mira, url, [stroke("mark", 1, 5, "a0", { customData: { ensemble: { anchor: { kind: "block", id: "b1" }, w: 700, at: { x: 5, y: 5 } } } })]);
+  const made = await mira.inject({ method: "POST", url: "/api/links", payload: { kind: "page", resourceId: pageId, role: "view" } });
+  const token = made.json().link.token as string;
+  const visitor = (request: InjectOptions) => h.app.inject({ ...request, headers: { "x-ensemble-link": token, "x-ensemble-visitor": "visitor-back-789" } });
+  const since = async (seq: number) => (await visitor({ method: "GET", url: `${url}/elements?since=${seq}` })).json() as { seq: number; elements: StoredElement[] };
+  const start = (await since(0)).seq;
+  const target = { kind: "page" as const, id: pageId };
+  // The block goes: the mark is lost, and a visitor catching up gets it as a tombstone.
+  assert.deepEqual(await markLostInk(h.prisma, { space: mira.id, target, ids: [] }), { lost: 1, found: 0 });
+  const gone = await since(start);
+  assert.ok(gone.seq > start, "the page's seq moved");
+  assert.deepEqual(gone.elements.map((element) => [element.id, element.isDeleted]), [["mark", true]]);
+  // The block comes back (an undo): the visitor's next catch-up brings the mark.
+  assert.deepEqual(await markLostInk(h.prisma, { space: mira.id, target, ids: ["b1"] }), { lost: 0, found: 1 });
+  const back = await since(gone.seq);
+  assert.ok(back.seq > gone.seq);
+  assert.deepEqual(back.elements.map((element) => [element.id, element.isDeleted]), [["mark", false]]);
+  // Nothing changed: no new seq.
+  await markLostInk(h.prisma, { space: mira.id, target, ids: ["b1"] });
+  assert.equal((await since(back.seq)).elements.length, 0);
 });

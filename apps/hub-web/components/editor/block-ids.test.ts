@@ -5,6 +5,7 @@ import { Editor, getSchema } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { history, undo } from "@tiptap/pm/history";
 import { Slice } from "@tiptap/pm/model";
+import { NodeSelection } from "@tiptap/pm/state";
 import { BLOCK_TYPES, BlockIds } from "./block-ids";
 import { editorExtensions } from "./extensions";
 import { turnBlockInto } from "./editor-commands";
@@ -363,6 +364,28 @@ test("a deleted block's id does not pass to the block that takes its place with 
     assert.notEqual(ids(editor)[0], "gone");
   } finally {
     editor.destroy();
+  }
+});
+
+test("deleted blocks' ids do not pass to an unnamed line below: several lines at once, or a block picked and deleted", () => {
+  const two = make(p("One", { blockId: "one" }), p("Two", { blockId: "two" }), p("Alpha beta gamma"));
+  try {
+    two.view.dispatch(two.state.tr.delete(0, two.state.doc.child(0).nodeSize + two.state.doc.child(1).nodeSize));
+    const [left] = ids(two);
+    assert.deepEqual(texts(two), ["Alpha beta gamma"]);
+    assert.ok(left && left !== "one" && left !== "two", `the line gets an id of its own, not ${left}`);
+  } finally {
+    two.destroy();
+  }
+  const picked = make(p("Picked", { blockId: "picked" }), p("Unnamed line"));
+  try {
+    picked.view.dispatch(picked.state.tr.setSelection(NodeSelection.create(picked.state.doc, 0)));
+    picked.commands.deleteSelection();
+    const [next] = ids(picked);
+    assert.deepEqual(texts(picked), ["Unnamed line"]);
+    assert.ok(next && next !== "picked", `the line gets an id of its own, not ${next}`);
+  } finally {
+    picked.destroy();
   }
 });
 
