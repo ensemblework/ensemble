@@ -18,7 +18,7 @@ import { lockUserTransaction } from "./user-lock.js";
 import { actorFor, currentScope, isVisitor, nodeActingIn, type RequestScope } from "../sharing/context.js";
 import { syncFileText } from "../files/visibility.js";
 import { tidyUndoLabel } from "./undo-label.js";
-import { judgePageInk } from "../drawings/store.js";
+import { flipChangeInk, judgePageInk } from "../drawings/store.js";
 import { actingAccount, assigneeOf, taskAssignmentChanged } from "../services/task-assignee.js";
 import { notifySkillsChanged } from "../skills/notify.js";
 import { returningRole, RoleRoomError } from "../roles/store.js";
@@ -50,7 +50,9 @@ export type UndoModel =
   | "run"
   | "reminder"
   | "document"
-  | "watcher";
+  | "watcher"
+  /** An agent change's ink on one drawing page (`${pageId}|${changeId}`): undo erases it, redo puts it back. */
+  | "drawingInk";
 
 export type UndoKind = "create" | "update" | "delete" | "batch";
 
@@ -102,6 +104,7 @@ const JSON_NULLABLE: Record<UndoModel, readonly string[]> = {
   reminder: ["titleContent"],
   document: ["parseError", "enrichmentError"],
   watcher: [],
+  drawingInk: [],
 };
 
 const DELEGATE: Record<UndoModel, string> = {
@@ -132,6 +135,7 @@ const DELEGATE: Record<UndoModel, string> = {
   reminder: "reminder",
   document: "document",
   watcher: "watcher",
+  drawingInk: "drawingElement",
 };
 
 const TRASHABLE = new Set<UndoModel>([
@@ -225,6 +229,7 @@ export function sameValue(left: unknown, right: unknown): boolean {
 }
 
 function versionOf(row: Record<string, unknown> | null | undefined): string | null {
+  if (typeof row?.inkVersions === "string") return row.inkVersions;
   const value = row?.updatedAt;
   if (value instanceof Date) return value.toISOString();
   if (typeof value === "string" && value) return new Date(value).toISOString();
@@ -419,6 +424,33 @@ export async function recordUndoBatch(
   return writeEntry(db, { userId: input.userId, label: input.label, kind: input.kind, actor: input.actor, subject: input.subject, href: input.href, patches });
 }
 
+/**
+ * An agent change's ink on one drawing page, written in this transaction (`writeElementsTx`): undo erases those
+ * elements and redo puts them back, unless someone changed one since. Grouped with the change's other writes (the
+ * page edit that made its writing spaces) when inside `withUndoGroup`.
+ */
+export async function recordInkUndo(
+  db: Prisma.TransactionClient,
+  input: { userId: string; label: string; actor?: Actor; subject: string; href?: string; pageId: string; change: string; versions: ReadonlyArray<readonly [string, number]> },
+): Promise<string> {
+  const ids = input.versions.map(([id]) => id);
+  const byId = new Map(input.versions);
+  const patch: UndoPatch = {
+    model: "drawingInk",
+    id: `${input.pageId}|${input.change}`,
+    kind: "create",
+    fields: { elements: { before: null, after: ids } },
+    version: inkVersionsOf(ids, (id) => byId.get(id)!),
+  };
+  const group = groups.getStore();
+  if (group) {
+    group.patches.push(patch);
+    group.labels.push(input.label);
+    return "grouped";
+  }
+  return writeEntry(db, { userId: input.userId, label: input.label, kind: "create", actor: input.actor, subject: input.subject, href: input.href, patches: [patch] });
+}
+
 /** Several writes inside one transaction become one stack entry. */
 export async function withUndoGroup<T>(db: Prisma.TransactionClient, meta: { userId: string; actor?: Actor; subject: string; href?: string }, fn: () => Promise<T>): Promise<{ result: T; undoEntryId: string | null }> {
   if (groups.getStore()) return { result: await fn(), undoEntryId: null };
@@ -449,7 +481,30 @@ function readPatches(entry: { ops: unknown; forward: unknown }): UndoPatch[] {
   return [];
 }
 
+/** An ink patch's page, and its elements in the order they were recorded. */
+function inkOf(patch: UndoPatch): { pageId: string; ids: string[] } {
+  const ids = patch.fields.elements?.after;
+  return { pageId: patch.id.split("|")[0]!, ids: Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [] };
+}
+
+const inkVersionsOf = (ids: readonly string[], version: (id: string) => number) => JSON.stringify(ids.map((id) => [id, version(id)]));
+
+/**
+ * The state of an agent change's ink, as a row: each element's version (a person who moved, recoloured or erased one
+ * changed it), and whether all of them are erased. Null when one is gone for good (swept).
+ */
+async function inkRow(db: Db, patch: UndoPatch): Promise<Record<string, unknown> | null> {
+  const { pageId, ids } = inkOf(patch);
+  // Under the page's lock, as every element write is (drawings/store.ts).
+  await db.$queryRaw`SELECT id FROM drawing_pages WHERE id = ${pageId} FOR UPDATE`;
+  const rows = await db.drawingElement.findMany({ where: { pageId, elementId: { in: ids } }, select: { elementId: true, version: true, isDeleted: true } });
+  if (!ids.length || rows.length !== ids.length) return null;
+  const byId = new Map(rows.map((row) => [row.elementId, row]));
+  return { inkVersions: inkVersionsOf(ids, (id) => byId.get(id)!.version), deletedAt: rows.every((row) => row.isDeleted) ? "erased" : null };
+}
+
 async function loadRow(db: Db, patch: UndoPatch): Promise<Record<string, unknown> | null> {
+  if (patch.model === "drawingInk") return inkRow(db, patch);
   // A page open for live editing is written back from memory (pages/collab.ts) under this lock.
   if (patch.model === "taskPage") await db.$queryRaw`SELECT id FROM task_pages WHERE id = ${patch.id} FOR UPDATE`;
   return delegate(db, patch.model).findFirst({ where: { id: patch.id } });
@@ -458,6 +513,12 @@ async function loadRow(db: Db, patch: UndoPatch): Promise<Record<string, unknown
 function mismatch(patch: UndoPatch, row: Record<string, unknown> | null, direction: "undo" | "redo"): string | null {
   if (patch.kind === "create" && patch.model === "contextSuppression") return direction === "undo" ? (row ? null : "missing") : row ? "exists" : null;
   if (!row) return "missing";
+  if (patch.model === "drawingInk") {
+    // Any stroke changed since by someone else (moved, recoloured, erased) holds the change where it is.
+    const erased = row.deletedAt != null;
+    if (direction === "undo") return erased ? "deletedAt" : patch.version && row.inkVersions !== patch.version ? "version" : null;
+    return !erased ? "deletedAt" : patch.undoVersion && row.inkVersions !== patch.undoVersion ? "version" : null;
+  }
   if (patch.kind === "create" && patch.model === "watcher") {
     const status = String(row.status ?? "");
     if (direction === "undo" && status !== "active") return "status";
@@ -484,8 +545,13 @@ function mismatch(patch: UndoPatch, row: Record<string, unknown> | null, directi
 /** Records whose `content` is a page body with ink anchored to its blocks. */
 const INK_RECORDS: Partial<Record<string, "page" | "project" | "meeting">> = { taskPage: "page", project: "project", meetingSession: "meeting" };
 
-async function applyPatch(db: Db, userId: string, patch: UndoPatch, direction: "undo" | "redo"): Promise<void> {
+async function applyPatch(db: Db, userId: string, patch: UndoPatch, direction: "undo" | "redo", later: Array<(db: PrismaClient) => Promise<void>>): Promise<void> {
   const now = new Date();
+  if (patch.model === "drawingInk") {
+    const { ids, pageId } = inkOf(patch);
+    later.push(await flipChangeInk(db as Prisma.TransactionClient, { account: await actingAccount(db, userId), pageId, ids, erase: direction === "undo" }));
+    return;
+  }
   const rowDelegate = delegate(db, patch.model);
   if (patch.kind === "create") {
     if (patch.model === "watcher") {
@@ -599,6 +665,8 @@ async function runEntry(db: PrismaClient, userId: string, entryId: string | unde
     throw new UndoConflict(entry.label);
   }
   const ordered = direction === "undo" ? [...patches].reverse() : patches;
+  // Work for after the commit: telling open drawings that ink changed.
+  const later: Array<(db: PrismaClient) => Promise<void>> = [];
   try {
     await db.$transaction(async (tx) => {
       for (const patch of ordered) {
@@ -606,7 +674,7 @@ async function runEntry(db: PrismaClient, userId: string, entryId: string | unde
         const why = mismatch(patch, row, direction);
         if (why) throw new UndoConflict(entry.label);
       }
-      for (const patch of ordered) await applyPatch(tx, userId, patch, direction);
+      for (const patch of ordered) await applyPatch(tx, userId, patch, direction, later);
       const stamped = patches.map((patch) => ({ ...patch }));
       for (const patch of stamped) {
         const fresh = await loadRow(tx, patch);
@@ -629,6 +697,7 @@ async function runEntry(db: PrismaClient, userId: string, entryId: string | unde
     if (error instanceof UndoConflict) throw error;
     throw new UndoConflict(entry.label);
   }
+  for (const job of later) await job(db).catch(() => undefined);
   await flipStoredCalls(db, userId, entry.id, direction);
   // A skill, or the settings with find-skill's switch, changed: the computers' copies follow (skills/notify.ts).
   if (patches.some((patch) => patch.model === "skill" || (patch.model === "preference" && patch.fields.value))) notifySkillsChanged(userId);

@@ -89,6 +89,37 @@ export function blockIdsOf(doc: PageDocument | null | undefined): string[] {
   return ids;
 }
 
+/** A writing space to add to a page: a paragraph `id`, `space` column widths tall, after the block `after`. */
+export type WritingSpaceInsert = { after: string; id: string; space: number };
+
+/**
+ * The page with writing spaces added (an agent's handwriting: `renderInkSpec`'s `spaces`), each after the top-level
+ * block that holds the block `after`, or right after a space added before it in the same list, so a chain keeps its
+ * order. Null, and nothing added, when a block is not on the page, an id is taken or not a block id, or a height is
+ * not a space's.
+ */
+export function insertWritingSpaces(doc: PageDocument, inserts: readonly WritingSpaceInsert[]): PageDocument | null {
+  const top = [...(doc.content ?? [])];
+  const topOf = new Map<string, number>();
+  top.forEach((node, index) => {
+    for (const id of blockIdsOf({ type: "doc", content: [node] } as PageDocument)) topOf.set(id, index);
+  });
+  const added = top.map(() => [] as PageNode[]);
+  const placed = new Map<string, number>();
+  for (const insert of inserts) {
+    const height = spaceHeight(insert.space);
+    if (!isBlockId(insert.id) || topOf.has(insert.id) || placed.has(insert.id) || height === null) return null;
+    const chained = placed.get(insert.after);
+    const bucket = chained ?? topOf.get(insert.after);
+    if (bucket === undefined) return null;
+    const list = added[bucket]!;
+    const at = chained === undefined ? list.length : list.findIndex((node) => node.attrs?.[BLOCK_ID_ATTR] === insert.after) + 1;
+    list.splice(at, 0, { type: "paragraph", attrs: { [BLOCK_ID_ATTR]: insert.id, [SPACE_ATTR]: height } });
+    placed.set(insert.id, bucket);
+  }
+  return { ...doc, content: top.flatMap((node, index) => [node, ...added[index]!]) };
+}
+
 /** Whether two id lists hold the same ids, in any order. */
 export function sameBlockIds(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;

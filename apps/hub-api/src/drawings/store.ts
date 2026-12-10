@@ -8,6 +8,7 @@ import {
   keysBetween,
   pageText,
   toTombstone,
+  touch,
   wins,
   type Anchor,
   type PageSettings,
@@ -467,25 +468,22 @@ function sizeOf(element: StoredElement): number {
   return jsonBytes(element);
 }
 
-/**
- * The element write: under the page's row lock, each element is upserted only when it wins the merge (`wins`
- * from @ensemble/drawing, and the same condition in the statement). New elements past the page limit (`pageLimit`) are
- * refused; edits and deletes of elements on the page always go through. `seq` rises by one when anything was
- * written, and the rows written carry it.
- */
-export async function writeElements(
-  db: PrismaClient,
-  input: {
-    space: string;
-    account: string;
-    pageId: string;
-    documentId: string;
-    targetKind: TargetKind;
-    elements: StoredElement[];
-    refused: Refusal[];
-    lastInput?: "pen" | "pointer";
-  },
-): Promise<WriteResult> {
+type WriteInput = {
+  space: string;
+  account: string;
+  pageId: string;
+  documentId: string;
+  targetKind: TargetKind;
+  elements: StoredElement[];
+  refused: Refusal[];
+  lastInput?: "pen" | "pointer";
+};
+
+type Prepared = { candidates: StoredElement[]; refused: Refusal[]; spaceBefore: number };
+type Written = { result: WriteResult; written: number };
+
+/** Before the page lock: elements the target refuses, pictures not stored yet, and the space's ink so far. */
+async function prepareWrite(db: Db, input: WriteInput): Promise<Prepared> {
   const refused = [...input.refused];
   const fitting = input.elements.filter((element) => {
     const refusal = refusalForTarget(input.targetKind, element);
@@ -511,177 +509,233 @@ export async function writeElements(
 
   // The space's total is cached: concurrent writes on other pages can pass the cap by a batch each (a soft cap).
   const spaceBefore = await spaceInkBytes(db, input.space);
-  const result = await db.$transaction(
-    async (tx) => {
-      const [locked] = await tx.$queryRaw<Array<{ seq: number; element_count: number; approx_bytes: number; archived_at: Date | null }>>`
-        SELECT seq, element_count, approx_bytes, archived_at FROM drawing_pages WHERE id = ${input.pageId} AND user_id = ${input.space} FOR UPDATE`;
-      if (!locked) throw new DrawingError(404, NOT_FOUND);
-      if (locked.archived_at) throw new DrawingError(404, "This page was archived.", "archived");
-      let pageBytes = locked.approx_bytes;
-      let spaceTotal = spaceBefore;
-      let written = 0;
-      const ids = candidates.map((element) => element.id);
-      const current = ids.length
-        ? await tx.$queryRaw<CurrentRow[]>`
-            SELECT element_id, version, version_nonce, is_deleted, size, data->>'type' AS type FROM drawing_elements
-            WHERE page_id = ${input.pageId} AND element_id = ANY(${ids}::text[])`
-        : [];
-      const byId = new Map(current.map((row) => [row.element_id, row]));
-      const accepted: string[] = [];
-      const losers: string[] = [];
-      const winners: StoredElement[] = [];
-      let live = locked.element_count;
-      for (const element of candidates) {
+  return { candidates, refused, spaceBefore };
+}
+
+/** The write itself, under the page's row lock, in `tx`. */
+async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prepared: Prepared): Promise<Written> {
+  const { candidates, refused, spaceBefore } = prepared;
+  const [locked] = await tx.$queryRaw<Array<{ seq: number; element_count: number; approx_bytes: number; archived_at: Date | null }>>`
+    SELECT seq, element_count, approx_bytes, archived_at FROM drawing_pages WHERE id = ${input.pageId} AND user_id = ${input.space} FOR UPDATE`;
+  if (!locked) throw new DrawingError(404, NOT_FOUND);
+  if (locked.archived_at) throw new DrawingError(404, "This page was archived.", "archived");
+  let pageBytes = locked.approx_bytes;
+  let spaceTotal = spaceBefore;
+  let written = 0;
+  const ids = candidates.map((element) => element.id);
+  const current = ids.length
+    ? await tx.$queryRaw<CurrentRow[]>`
+        SELECT element_id, version, version_nonce, is_deleted, size, data->>'type' AS type FROM drawing_elements
+        WHERE page_id = ${input.pageId} AND element_id = ANY(${ids}::text[])`
+    : [];
+  const byId = new Map(current.map((row) => [row.element_id, row]));
+  const accepted: string[] = [];
+  const losers: string[] = [];
+  const winners: StoredElement[] = [];
+  let live = locked.element_count;
+  for (const element of candidates) {
+    const row = byId.get(element.id);
+    const stored = row ? { id: row.element_id, version: row.version, versionNonce: row.version_nonce } : null;
+    if (stored && stored.version === element.version && stored.versionNonce === element.versionNonce) {
+      accepted.push(element.id);
+      continue;
+    }
+    // A delete of a mark the page never had (drawn and erased before it was sent): nothing exists to delete
+    // anywhere, so it is accepted without writing a row.
+    if (element.isDeleted && !row) {
+      accepted.push(element.id);
+      continue;
+    }
+    if (!wins(element, stored)) {
+      losers.push(element.id);
+      continue;
+    }
+    // A change that leaps far past the stored version (0 for an id the page does not have) would leave everyone
+    // else unable to change it, or, for a delete, unable to bring it back.
+    if (element.version - (row?.version ?? 0) > VERSION_JUMP_MAX) {
+      refused.push({ id: element.id, code: "version", reason: "This change skips too many versions of the mark." });
+      continue;
+    }
+    const becomesLive = !element.isDeleted && (!row || row.is_deleted);
+    if (becomesLive && live >= pageLimit(input.targetKind)) {
+      refused.push({ id: element.id, code: "budget", reason: `This page is full: it holds ${pageLimit(input.targetKind).toLocaleString("en-US")} marks. Erase some to add more.` });
+      continue;
+    }
+    // Bytes: a live change that grows the page past its size or the space past its total is refused; shrinking,
+    // and erasing a stored mark (its tombstone replaces its row, and the sweep removes it), go through.
+    const growth = sizeOf(element) - (row?.size ?? 0);
+    if (!element.isDeleted && growth > 0 && pageBytes + growth > INK_PAGE_BYTES) {
+      refused.push({ id: element.id, code: "budget", reason: "This page holds as much ink as it can. Erase some to add more." });
+      continue;
+    }
+    if (!element.isDeleted && growth > 0 && spaceTotal + growth > INK_SPACE_BYTES) {
+      refused.push({ id: element.id, code: "budget", reason: "This space holds as much ink as it can. Erase some to add more." });
+      continue;
+    }
+    pageBytes += growth;
+    spaceTotal += growth;
+    if (becomesLive) live += 1;
+    else if (element.isDeleted && row && !row.is_deleted) live -= 1;
+    winners.push(element);
+  }
+
+  let seq = locked.seq;
+  let wrote = false;
+  if (winners.length) {
+    const next = locked.seq + 1;
+    const records = winners.map((element) => ({
+      element_id: element.id,
+      version: element.version,
+      version_nonce: element.versionNonce,
+      z_index: element.index ?? null,
+      is_deleted: element.isDeleted === true,
+      data: element,
+      size: sizeOf(element),
+    }));
+    // An edited element is judged again on the target's next write, so it no longer counts as lost. `created_by`
+    // is set when the element is first stored and never changed: whose handwriting it is (drawings/consent.ts).
+    const upserted = await tx.$queryRaw<Array<{ element_id: string }>>`
+      INSERT INTO drawing_elements (page_id, element_id, user_id, version, version_nonce, z_index, is_deleted, data, size, seq, created_by, updated_by, updated_at)
+      SELECT ${input.pageId}, x.element_id, ${input.space}, x.version, x.version_nonce, x.z_index, x.is_deleted, x.data, x.size, ${next}, ${input.account}, ${input.account}, (NOW() AT TIME ZONE 'UTC')
+      FROM jsonb_to_recordset(${JSON.stringify(records)}::jsonb)
+        AS x(element_id text, version int, version_nonce int, z_index text, is_deleted boolean, data jsonb, size int)
+      ON CONFLICT (page_id, element_id) DO UPDATE SET
+        version = EXCLUDED.version, version_nonce = EXCLUDED.version_nonce, z_index = EXCLUDED.z_index,
+        is_deleted = EXCLUDED.is_deleted, data = EXCLUDED.data, size = EXCLUDED.size, seq = EXCLUDED.seq,
+        created_by = COALESCE(drawing_elements.created_by, drawing_elements.updated_by), updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at, anchor_lost_at = NULL
+      WHERE EXCLUDED.version > drawing_elements.version
+         OR (EXCLUDED.version = drawing_elements.version AND EXCLUDED.version_nonce < drawing_elements.version_nonce)
+      RETURNING element_id`;
+    const done = new Set(upserted.map((row) => row.element_id));
+    for (const element of winners) {
+      if (done.has(element.id)) accepted.push(element.id);
+      else losers.push(element.id);
+    }
+    if (done.size) {
+      wrote = true;
+      seq = next;
+      let bytes = 0;
+      let liveDelta = 0;
+      let textChanged = false;
+      for (const element of winners) {
+        if (!done.has(element.id)) continue;
         const row = byId.get(element.id);
-        const stored = row ? { id: row.element_id, version: row.version, versionNonce: row.version_nonce } : null;
-        if (stored && stored.version === element.version && stored.versionNonce === element.versionNonce) {
-          accepted.push(element.id);
-          continue;
-        }
-        // A delete of a mark the page never had (drawn and erased before it was sent): nothing exists to delete
-        // anywhere, so it is accepted without writing a row.
-        if (element.isDeleted && !row) {
-          accepted.push(element.id);
-          continue;
-        }
-        if (!wins(element, stored)) {
-          losers.push(element.id);
-          continue;
-        }
-        // A change that leaps far past the stored version (0 for an id the page does not have) would leave everyone
-        // else unable to change it, or, for a delete, unable to bring it back.
-        if (element.version - (row?.version ?? 0) > VERSION_JUMP_MAX) {
-          refused.push({ id: element.id, code: "version", reason: "This change skips too many versions of the mark." });
-          continue;
-        }
-        const becomesLive = !element.isDeleted && (!row || row.is_deleted);
-        if (becomesLive && live >= pageLimit(input.targetKind)) {
-          refused.push({ id: element.id, code: "budget", reason: `This page is full: it holds ${pageLimit(input.targetKind).toLocaleString("en-US")} marks. Erase some to add more.` });
-          continue;
-        }
-        // Bytes: a live change that grows the page past its size or the space past its total is refused; shrinking,
-        // and erasing a stored mark (its tombstone replaces its row, and the sweep removes it), go through.
-        const growth = sizeOf(element) - (row?.size ?? 0);
-        if (!element.isDeleted && growth > 0 && pageBytes + growth > INK_PAGE_BYTES) {
-          refused.push({ id: element.id, code: "budget", reason: "This page holds as much ink as it can. Erase some to add more." });
-          continue;
-        }
-        if (!element.isDeleted && growth > 0 && spaceTotal + growth > INK_SPACE_BYTES) {
-          refused.push({ id: element.id, code: "budget", reason: "This space holds as much ink as it can. Erase some to add more." });
-          continue;
-        }
-        pageBytes += growth;
-        spaceTotal += growth;
-        if (becomesLive) live += 1;
-        else if (element.isDeleted && row && !row.is_deleted) live -= 1;
-        winners.push(element);
+        bytes += sizeOf(element) - (row?.size ?? 0);
+        if (!element.isDeleted && (!row || row.is_deleted)) liveDelta += 1;
+        if (element.isDeleted && row && !row.is_deleted) liveDelta -= 1;
+        if (element.type === "text" || row?.type === "text") textChanged = true;
       }
-
-      let seq = locked.seq;
-      let wrote = false;
-      if (winners.length) {
-        const next = locked.seq + 1;
-        const records = winners.map((element) => ({
-          element_id: element.id,
-          version: element.version,
-          version_nonce: element.versionNonce,
-          z_index: element.index ?? null,
-          is_deleted: element.isDeleted === true,
-          data: element,
-          size: sizeOf(element),
-        }));
-        // An edited element is judged again on the target's next write, so it no longer counts as lost. `created_by`
-        // is set when the element is first stored and never changed: whose handwriting it is (drawings/consent.ts).
-        const upserted = await tx.$queryRaw<Array<{ element_id: string }>>`
-          INSERT INTO drawing_elements (page_id, element_id, user_id, version, version_nonce, z_index, is_deleted, data, size, seq, created_by, updated_by, updated_at)
-          SELECT ${input.pageId}, x.element_id, ${input.space}, x.version, x.version_nonce, x.z_index, x.is_deleted, x.data, x.size, ${next}, ${input.account}, ${input.account}, (NOW() AT TIME ZONE 'UTC')
-          FROM jsonb_to_recordset(${JSON.stringify(records)}::jsonb)
-            AS x(element_id text, version int, version_nonce int, z_index text, is_deleted boolean, data jsonb, size int)
-          ON CONFLICT (page_id, element_id) DO UPDATE SET
-            version = EXCLUDED.version, version_nonce = EXCLUDED.version_nonce, z_index = EXCLUDED.z_index,
-            is_deleted = EXCLUDED.is_deleted, data = EXCLUDED.data, size = EXCLUDED.size, seq = EXCLUDED.seq,
-            created_by = COALESCE(drawing_elements.created_by, drawing_elements.updated_by), updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at, anchor_lost_at = NULL
-          WHERE EXCLUDED.version > drawing_elements.version
-             OR (EXCLUDED.version = drawing_elements.version AND EXCLUDED.version_nonce < drawing_elements.version_nonce)
-          RETURNING element_id`;
-        const done = new Set(upserted.map((row) => row.element_id));
-        for (const element of winners) {
-          if (done.has(element.id)) accepted.push(element.id);
-          else losers.push(element.id);
-        }
-        if (done.size) {
-          wrote = true;
-          seq = next;
-          let bytes = 0;
-          let liveDelta = 0;
-          let textChanged = false;
-          for (const element of winners) {
-            if (!done.has(element.id)) continue;
-            const row = byId.get(element.id);
-            bytes += sizeOf(element) - (row?.size ?? 0);
-            if (!element.isDeleted && (!row || row.is_deleted)) liveDelta += 1;
-            if (element.isDeleted && row && !row.is_deleted) liveDelta -= 1;
-            if (element.type === "text" || row?.type === "text") textChanged = true;
-          }
-          let searchText: string | undefined;
-          if (textChanged) {
-            // Only the fields reading order needs: at most SEARCH_TEXTS_MAX texts and about SEARCH_TEXT_CHARS characters.
-            const texts = await tx.$queryRaw<StoredRow[]>`
-              SELECT data FROM (
-                SELECT jsonb_build_object('id', element_id, 'type', 'text', 'isDeleted', false, 'x', data->'x', 'y', data->'y',
-                    'text', to_jsonb(left(data->>'text', ${SEARCH_TEXT_CHARS}::int)), 'originalText', to_jsonb(left(data->>'originalText', ${SEARCH_TEXT_CHARS}::int)),
-                    'customData', jsonb_build_object('ensemble', jsonb_build_object('at', data #> '{customData,ensemble,at}'))) AS data,
-                  SUM(length(left(COALESCE(data->>'originalText', data->>'text', ''), ${SEARCH_TEXT_CHARS}::int)))
-                    OVER (ORDER BY z_index COLLATE "C" NULLS LAST, element_id COLLATE "C") AS through,
-                  length(left(COALESCE(data->>'originalText', data->>'text', ''), ${SEARCH_TEXT_CHARS}::int)) AS own
-                FROM drawing_elements WHERE page_id = ${input.pageId} AND NOT is_deleted AND data->>'type' = 'text'
-              ) texts
-              WHERE through - own < ${SEARCH_TEXT_CHARS}::int
-              ORDER BY through
-              LIMIT ${SEARCH_TEXTS_MAX}::int`;
-            searchText = pageText(texts.map((row) => row.data as unknown as StoredElement)).slice(0, SEARCH_TEXT_CHARS);
-          }
-          await tx.drawingPage.update({
-            where: { id: input.pageId },
-            data: {
-              seq: next,
-              elementCount: { increment: liveDelta },
-              approxBytes: { increment: bytes },
-              updatedBy: input.account,
-              ...(searchText !== undefined ? { searchText } : {}),
-              ...(input.lastInput ? { lastInput: input.lastInput } : {}),
-            },
-          });
-          written = bytes;
-        }
+      let searchText: string | undefined;
+      if (textChanged) {
+        // Only the fields reading order needs: at most SEARCH_TEXTS_MAX texts and about SEARCH_TEXT_CHARS characters.
+        const texts = await tx.$queryRaw<StoredRow[]>`
+          SELECT data FROM (
+            SELECT jsonb_build_object('id', element_id, 'type', 'text', 'isDeleted', false, 'x', data->'x', 'y', data->'y',
+                'text', to_jsonb(left(data->>'text', ${SEARCH_TEXT_CHARS}::int)), 'originalText', to_jsonb(left(data->>'originalText', ${SEARCH_TEXT_CHARS}::int)),
+                'customData', jsonb_build_object('ensemble', jsonb_build_object('at', data #> '{customData,ensemble,at}'))) AS data,
+              SUM(length(left(COALESCE(data->>'originalText', data->>'text', ''), ${SEARCH_TEXT_CHARS}::int)))
+                OVER (ORDER BY z_index COLLATE "C" NULLS LAST, element_id COLLATE "C") AS through,
+              length(left(COALESCE(data->>'originalText', data->>'text', ''), ${SEARCH_TEXT_CHARS}::int)) AS own
+            FROM drawing_elements WHERE page_id = ${input.pageId} AND NOT is_deleted AND data->>'type' = 'text'
+          ) texts
+          WHERE through - own < ${SEARCH_TEXT_CHARS}::int
+          ORDER BY through
+          LIMIT ${SEARCH_TEXTS_MAX}::int`;
+        searchText = pageText(texts.map((row) => row.data as unknown as StoredElement)).slice(0, SEARCH_TEXT_CHARS);
       }
+      await tx.drawingPage.update({
+        where: { id: input.pageId },
+        data: {
+          seq: next,
+          elementCount: { increment: liveDelta },
+          approxBytes: { increment: bytes },
+          updatedBy: input.account,
+          ...(searchText !== undefined ? { searchText } : {}),
+          ...(input.lastInput ? { lastInput: input.lastInput } : {}),
+        },
+      });
+      written = bytes;
+    }
+  }
 
-      const superseded = losers.length
-        ? (
-            await tx.$queryRaw<StoredRow[]>`
-              SELECT data FROM drawing_elements WHERE page_id = ${input.pageId} AND element_id = ANY(${losers}::text[])`
-          ).map((row) => row.data as unknown as StoredElement)
-        : [];
-      const refusedIds = [...new Set(refused.map((row) => row.id).filter(Boolean))];
-      const kept = refusedIds.length
-        ? (
-            await tx.$queryRaw<StoredRow[]>`
-              SELECT data FROM drawing_elements WHERE page_id = ${input.pageId} AND element_id = ANY(${refusedIds}::text[])`
-          ).map((row) => row.data as unknown as StoredElement)
-        : [];
-      return { result: { seq, accepted, superseded, refused, kept, wrote }, written };
-    },
-    { timeout: 30_000 },
-  );
-  if (result.result.wrote) {
-    addSpaceBytes(input.space, result.written);
+  const superseded = losers.length
+    ? (
+        await tx.$queryRaw<StoredRow[]>`
+          SELECT data FROM drawing_elements WHERE page_id = ${input.pageId} AND element_id = ANY(${losers}::text[])`
+      ).map((row) => row.data as unknown as StoredElement)
+    : [];
+  const refusedIds = [...new Set(refused.map((row) => row.id).filter(Boolean))];
+  const kept = refusedIds.length
+    ? (
+        await tx.$queryRaw<StoredRow[]>`
+          SELECT data FROM drawing_elements WHERE page_id = ${input.pageId} AND element_id = ANY(${refusedIds}::text[])`
+      ).map((row) => row.data as unknown as StoredElement)
+    : [];
+  return { result: { seq, accepted, superseded, refused, kept, wrote }, written };
+}
+
+/** After the write commits: the space's cached total, the document's last writer, and readings of changed strokes. */
+async function afterWrite(db: Db, input: WriteInput, done: Written): Promise<void> {
+  if (done.result.wrote) {
+    addSpaceBytes(input.space, done.written);
     // After the commit and outside the page lock: a purge deletes the document before its pages, so the write
     // must not take the document's row while it holds a page's.
     await db.drawingDocument.updateMany({ where: { id: input.documentId }, data: { updatedBy: input.account, updatedAt: new Date() } });
     // Handwriting read from strokes this write changed or erased is read again when next asked (drawings/transcribe.ts).
-    if (result.result.accepted.length) await db.drawingTranscription.deleteMany({ where: { pageId: input.pageId, elementIds: { hasSome: result.result.accepted } } });
+    if (done.result.accepted.length) await db.drawingTranscription.deleteMany({ where: { pageId: input.pageId, elementIds: { hasSome: done.result.accepted } } });
   }
-  return result.result;
+}
+
+/**
+ * The element write: under the page's row lock, each element is upserted only when it wins the merge (`wins`
+ * from @ensemble/drawing, and the same condition in the statement). New elements past the page limit (`pageLimit`) are
+ * refused; edits and deletes of elements on the page always go through. `seq` rises by one when anything was
+ * written, and the rows written carry it.
+ */
+export async function writeElements(db: PrismaClient, input: WriteInput): Promise<WriteResult> {
+  const prepared = await prepareWrite(db, input);
+  const done = await db.$transaction((tx) => writeLocked(tx, input, prepared), { timeout: 30_000 });
+  await afterWrite(db, input, done);
+  return done.result;
+}
+
+/**
+ * The same write inside a caller's transaction (an Apply that edits a page and writes its ink as one change). The
+ * caller runs `after` once its transaction commits, and publishes the change.
+ */
+export async function writeElementsTx(tx: Prisma.TransactionClient, input: WriteInput): Promise<{ result: WriteResult; after: (db: PrismaClient) => Promise<void> }> {
+  const prepared = await prepareWrite(tx, input);
+  const done = await writeLocked(tx, input, prepared);
+  return { result: done.result, after: (db) => afterWrite(db, input, done) };
+}
+
+/**
+ * An agent change's ink erased (`erase`, for Undo) or put back (Redo), as an ordinary write in the caller's
+ * transaction: each element's version rises, so open drawings and later merges see the change. A write that is
+ * refused (a page that filled up since) throws, so the undo rolls back. Answers the work for after the commit.
+ */
+export async function flipChangeInk(
+  tx: Prisma.TransactionClient,
+  input: { account: string; pageId: string; ids: readonly string[]; erase: boolean },
+): Promise<(db: PrismaClient) => Promise<void>> {
+  const page = await tx.drawingPage.findUnique({ where: { id: input.pageId }, select: { userId: true, documentId: true, document: { select: { targetKind: true } } } });
+  if (!page) throw new DrawingError(404, NOT_FOUND);
+  const rows = await tx.$queryRaw<StoredRow[]>`SELECT data FROM drawing_elements WHERE page_id = ${input.pageId} AND element_id = ANY(${[...input.ids]}::text[])`;
+  const elements = rows.map((row) => touch(row.data as unknown as StoredElement, { isDeleted: input.erase }) as StoredElement);
+  const { result, after } = await writeElementsTx(tx, {
+    space: page.userId,
+    account: input.account,
+    pageId: input.pageId,
+    documentId: page.documentId,
+    targetKind: page.document.targetKind as TargetKind,
+    elements,
+    refused: [],
+  });
+  if (result.accepted.length !== input.ids.length) throw new DrawingError(409, result.refused[0]?.reason ?? "The ink changed while it was undone.", "conflict");
+  return async (db) => {
+    await after(db);
+    await publishPageChange(db, input.pageId, result.seq);
+  };
 }
 
 const ANCHOR_KIND = Prisma.sql`e.data #>> '{customData,ensemble,anchor,kind}'`;

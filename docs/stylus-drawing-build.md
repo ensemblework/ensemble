@@ -136,6 +136,12 @@ As built (W7, `apps/hub-api/src/drawings/read.ts`, `view.ts`, `transcribe.ts`, `
 - In diagrams the agent writes the block-diagram DSL it already writes, styled from the profile: blocks and real edges (an `edge` is a DSL edge drawn in a hand style, so it stays connected when blocks move), with handwritten labels and notes as node-anchored ink.
 - The spec has a schema with limits in `@ensemble/drawing` (W8): a capped number of items, capped text per item, ids that must exist on the target. A spec that fails it is refused whole.
 - `renderInkSpec(spec, profile)` in `@ensemble/drawing` produces the elements; they pass `validateElement`, are marked `by: "agent"`, and appear only after the person confirms.
+- **As built (W8, one undoable change).** The pieces an Apply uses to write an agent's ink as one change:
+  - `writeElementsTx(tx, …)` (`drawings/store.ts`) is the element write inside the caller's transaction. `writeElements` is now a thin wrapper around it with the same behaviour. The caller runs the returned `after(db)` once it commits.
+  - `insertWritingSpaces(doc, inserts)` (`@ensemble/shared-types/page-blocks`) adds the writing spaces. Each goes after the top-level block holding `after`, and a chain stays in order. A missing block, a taken or bad id, or a height that is not a space's adds nothing. The page edit is recorded as the usual `taskPage` `content` patch.
+  - `recordInkUndo(tx, { pageId, change, versions })` (`lib/undo.ts`) records a `drawingInk` patch (`${pageId}|${change}`) in the same undo group. Undo erases the change's elements and Redo puts them back, each as an ordinary write (`flipChangeInk`): versions rise, the data is kept whole, and open drawings are told after the commit.
+  - Any of the change's strokes that someone moved, recoloured or erased since holds the whole entry as a conflict, as for any other undo. So does a page that filled up before Redo.
+  - Undoing the page edit also re-judges the page's ink, as before.
 
 **The style profile**, one per account (personal even in a shared space), only with the setting on:
 
