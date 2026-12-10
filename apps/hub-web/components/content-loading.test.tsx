@@ -118,7 +118,7 @@ test("Today pins stay in a horizontally scrollable row and long titles truncate 
 
 test("a skill can be deleted in place without confirmation, to Trash with Undo, while a failed delete keeps it editable", async () => {
   const original = globalThis.fetch;
-  const skills = ["First", "Second"].map((name, index) => ({ id: `s${index}`, name, body: "Instructions", enabled: true, version: 1, versions: [], evidence: [], confidence: 1, provenance: "declared" }));
+  const skills = ["First", "Second"].map((name, index) => ({ id: `s${index}`, name, body: "Instructions", enabled: true, version: 1, versions: [], provenance: "declared" }));
   let saved = [...skills];
   let fail = true;
   const deletes: string[] = [];

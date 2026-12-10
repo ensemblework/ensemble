@@ -27,7 +27,7 @@ function skill(over: Partial<SkillRecord> = {}): SkillRecord {
   return {
     id: "b1", slug: "systematic-debugging", name: "systematic-debugging", description: "Find the root cause first.", version: 1,
     body: "---\nname: systematic-debugging\ndescription: Find the root cause first.\nlicense: MIT\n---\n\n# Systematic debugging\n\nRun `scripts/find-polluter.sh`.",
-    enabled: true, provenance: "library", kind: "library", confidence: 0.5, acceptanceRate: null, minedFrom: 0, evidence: [], lastUsedAt: null,
+    enabled: true, provenance: "library", kind: "library", minedFrom: 0, lastUsedAt: null,
     source: {
       kind: "github", repo: "obra/superpowers", ref: "main", commit: OLD, path: "skills/systematic-debugging", url: "https://github.com/obra/superpowers",
       files: [

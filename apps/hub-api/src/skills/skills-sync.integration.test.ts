@@ -134,8 +134,8 @@ test("a 304 is one read of the spaces: the stored hash and each space's revision
 
   // What the manifest does not hold leaves the tag alone.
   const before = await revision();
-  await db.skill.updateMany({ where: { userId: mira.id }, data: { lastUsedAt: new Date(), acceptedCount: { increment: 1 } } });
-  await db.skill.update({ where: { id: learned.id }, data: { proposedChanges: { body: "Fridays." }, proposedAt: new Date() } });
+  await db.skill.updateMany({ where: { userId: mira.id }, data: { lastUsedAt: new Date(), minedFrom: { increment: 1 } } });
+  await db.skill.update({ where: { id: learned.id }, data: { upstream: { commit: "e".repeat(40), checkedAt: new Date().toISOString() }, fetchedAt: new Date() } });
   assert.equal(await revision(), before);
   assert.equal(await tag(), first);
   assert.equal((await key.get("/api/bridge/skills/manifest", { "if-none-match": `"${first}"` })).statusCode, 304);
@@ -228,6 +228,15 @@ test("the skills triggers: the migration makes them, and after-db-push.sql makes
   const moved = await revision();
   await db.skill.update({ where: { id: learned.id }, data: { description: "Back." } });
   assert.equal(await revision(), moved + 1, "run twice, the triggers work once");
+});
+
+test("before-db-push.sql drops exactly what the unused-columns migration drops, and runs on a database that no longer has them", async () => {
+  const { readFileSync } = await import("node:fs");
+  const before = readFileSync(new URL("../../prisma/before-db-push.sql", import.meta.url), "utf8");
+  const migration = readFileSync(new URL("../../prisma/migrations/20261224100000_skills_unused_columns/migration.sql", import.meta.url), "utf8");
+  const dropped = (sql: string) => [...sql.matchAll(/DROP (?:TABLE|COLUMN) IF EXISTS "(\w+)"/g)].map((match) => match[1]).sort();
+  assert.deepEqual(dropped(before), dropped(migration));
+  for (const sql of before.split(/;\n/).map((part) => part.replace(/^(?:--[^\n]*\n|\n)+/, "").trim()).filter(Boolean)) await db.$executeRawUnsafe(sql);
 });
 
 test("the database's manual-only rule never says false where manualOnlyIn says true, and is unsure only when a front matter names a key", async () => {

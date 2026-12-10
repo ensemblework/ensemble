@@ -15,7 +15,7 @@ pnpm db:migrate
 pnpm dev
 ```
 
-- The `ensemble_pg` volume persists data. `pnpm db:migrate` (`apps/hub-api/scripts/migrate-deploy.mjs`) runs `prisma migrate deploy`; a database made with `pnpm db:push` is aligned in place and its migrations recorded, without deleting rows. A push makes no triggers, so `pnpm db:push` and that alignment both then run `apps/hub-api/prisma/after-db-push.sql`, which makes the triggers the migrations make (today the skills ones) and checks the schema first. **Never run `prisma migrate reset`.**
+- The `ensemble_pg` volume persists data. `pnpm db:migrate` (`apps/hub-api/scripts/migrate-deploy.mjs`) runs `prisma migrate deploy`; a database made with `pnpm db:push` is aligned in place and its migrations recorded, without deleting rows. Before a push, `pnpm db:push` and that alignment run `apps/hub-api/prisma/before-db-push.sql`, which drops the table and columns a migration retired (as that migration does), so no push has to accept data loss for them; any other difference still stops it. A push makes no triggers, so both then run `apps/hub-api/prisma/after-db-push.sql`, which makes the triggers the migrations make (today the skills ones) and checks the schema first. **Never run `prisma migrate reset`.**
 - `scripts/dev.mjs` starts web :3000, API :4000 and agent :5055. `scripts/agent-dev.sh` creates `apps/agent-runtime/.venv` on first use. Run **one** agent runtime; `pnpm dev:agent` starts only that component. Port 5055 avoids macOS's use of 5000.
 - If startup fails, run `pnpm run doctor` to check this repository’s environment. `pnpm doctor` invokes pnpm’s own command instead.
 
