@@ -794,10 +794,7 @@ export type SkillRecord = {
   provenance: string;
   /** `library`: added from a source (docs/04 §9); `learned`: every other skill. */
   kind: SkillKind;
-  confidence: number;
-  acceptanceRate: number | null;
   minedFrom: number;
-  evidence: string[];
   /** When a run was last given this skill (hub-api `keepRunContext`); null: never. */
   lastUsedAt?: string | null;
   /** A library skill's source (repository, commit, folder and files); null for learned skills. */
@@ -816,7 +813,7 @@ export type SkillRecord = {
 };
 
 /** A skill in `GET /api/skills?view=list`: no body or versions. */
-export type SkillSummary = Pick<SkillRecord, "id" | "slug" | "name" | "description" | "version" | "enabled" | "provenance" | "kind" | "confidence" | "minedFrom" | "license" | "fetchedAt" | "upstream" | "edited"> & {
+export type SkillSummary = Pick<SkillRecord, "id" | "slug" | "name" | "description" | "version" | "enabled" | "provenance" | "kind" | "minedFrom" | "license" | "fetchedAt" | "upstream" | "edited"> & {
   lastUsedAt: string | null;
   createdAt: string;
   updatedAt: string;

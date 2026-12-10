@@ -21,7 +21,7 @@ import { assertFileRoom, checkDatasetBytes, HostedLimitError } from "../lib/host
 import { maxFileBytes } from "../files/store.js";
 import { storeOriginal } from "../files/originals.js";
 import { storedTableBytes, writeTable, type StoredTable } from "../plots/store.js";
-import { isTransferTable, quoteIdent, remapIds, shapeOf, type TableShape, type TransferTable } from "./schema.js";
+import { isTransferTable, quoteIdent, remapIds, RETIRED_TRANSFER_TABLES, shapeOf, type TableShape, type TransferTable } from "./schema.js";
 
 export type TransferRow = Record<string, unknown>;
 export type TransferBatch = { table: string; rows: TransferRow[] };
@@ -358,10 +358,14 @@ async function importRow(tx: Tx, table: TransferTable, shape: TableShape, column
 export async function importBatch(db: PrismaClient, accountId: string, batch: TransferBatch[]): Promise<TransferResult> {
   const result: TransferResult = { counts: {}, ids: {}, patches: [], notes: [] };
   const known = new Map<string, string>();
-  for (const part of batch) if (!isTransferTable(part.table)) throw Object.assign(new Error(`${part.table} is not moved between computers and accounts.`), { statusCode: 400 });
+  for (const part of batch) if (!isTransferTable(part.table) && !RETIRED_TRANSFER_TABLES.has(part.table)) throw Object.assign(new Error(`${part.table} is not moved between computers and accounts.`), { statusCode: 400 });
   await db.$transaction(
     async (tx) => {
       for (const part of batch) {
+        if (RETIRED_TRANSFER_TABLES.has(part.table)) {
+          count(result, part.table).skipped += part.rows.length;
+          continue;
+        }
         const table = part.table as TransferTable;
         const shape = shapeOf(table);
         const columns = await columnsOf(tx, table);

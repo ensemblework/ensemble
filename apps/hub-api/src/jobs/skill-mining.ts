@@ -377,7 +377,6 @@ export async function applyMinedSkills(tx: Prisma.TransactionClient, userId: str
           body: nextBody,
           version: { increment: 1 },
           minedFrom: { increment: plan.tasks.length + plan.deliverables.length },
-          evidence: [...new Set([...existing.evidence, ...plan.tasks, ...plan.deliverables])].slice(-200),
         },
       });
       await tx.skillVersion.create({ data: { skillId: next.id, version: next.version, body: nextBody, note: "Learned from completed work" } });
@@ -390,7 +389,6 @@ export async function applyMinedSkills(tx: Prisma.TransactionClient, userId: str
           ...draft,
           provenance: "mined",
           minedFrom: plan.tasks.length + plan.deliverables.length,
-          evidence: [...plan.tasks, ...plan.deliverables],
           versions: { create: { version: 1, body: draft.body, note: "Learned from completed work" } },
         },
       });

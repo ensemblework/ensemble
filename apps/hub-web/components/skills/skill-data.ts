@@ -33,7 +33,7 @@ export function summaryOf(skill: SkillRecord | SkillSummary, row?: SkillSummary)
   if (!("body" in skill)) return skill;
   return {
     id: skill.id, slug: skill.slug, name: skill.name, description: skill.description, version: skill.version, enabled: skill.enabled,
-    provenance: skill.provenance, kind: skill.kind, confidence: skill.confidence, minedFrom: skill.minedFrom, license: skill.license,
+    provenance: skill.provenance, kind: skill.kind, minedFrom: skill.minedFrom, license: skill.license,
     fetchedAt: skill.fetchedAt, upstream: skill.upstream, edited: skill.edited, lastUsedAt: skill.lastUsedAt ?? null,
     createdAt: skill.createdAt ?? row?.createdAt ?? "", updatedAt: skill.updatedAt ?? row?.updatedAt ?? "",
     source: skill.source, fileCount: skill.source?.kind === "github" ? skill.source.files.length : 0, catalogName: row?.catalogName ?? null,

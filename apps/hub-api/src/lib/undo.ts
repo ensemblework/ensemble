@@ -93,7 +93,7 @@ const JSON_NULLABLE: Record<UndoModel, readonly string[]> = {
   project: [],
   deliverable: [],
   person: [],
-  skill: ["proposedChanges"],
+  skill: [],
   agentRole: [],
   meetingNote: ["extraction"],
   meetingSession: ["content"],

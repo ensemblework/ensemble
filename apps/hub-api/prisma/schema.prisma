@@ -1442,20 +1442,10 @@ model Skill {
   scope           Json            @default("{}")
   version         Int             @default(1)
   body            String
-  evidence        String[]        @default([])
-  confidence      Float           @default(0.5)
   enabled         Boolean         @default(true)
   provenance      SkillProvenance @default(bootstrap)
-  styleProfile    Json            @default("{}") @map("style_profile")
   minedFrom       Int             @default(0) @map("mined_from")
-  acceptanceRate  Float?          @map("acceptance_rate")
-  acceptedCount   Int             @default(0) @map("accepted_count")
-  editedCount     Int             @default(0) @map("edited_count")
-  rejectedCount   Int             @default(0) @map("rejected_count")
   lastUsedAt      DateTime?       @map("last_used_at")
-  proposedBody    String?         @map("proposed_body")
-  proposedChanges Json?           @map("proposed_changes")
-  proposedAt      DateTime?       @map("proposed_at")
   /// Where a library skill's text came from (packages/shared-types skills.ts SkillSource). Null for learned skills.
   source          Json?
   /// SPDX expression, or null when the source states none.
@@ -1474,28 +1464,10 @@ model Skill {
   updatedAt       DateTime        @updatedAt @map("updated_at")
   deletedAt       DateTime?       @map("deleted_at")
   versions        SkillVersion[]
-  feedback        SkillFeedback[]
 
   @@unique([userId, slug])
   @@index([userId, enabled])
   @@map("skills")
-}
-
-model SkillFeedback {
-  id         String   @id @default(uuid())
-  userId     String   @map("user_id")
-  skillId    String   @map("skill_id")
-  kind       String
-  runId      String?  @map("run_id")
-  approvalId String?  @map("approval_id")
-  original   Json?
-  edited     Json?
-  reason     String?
-  folded     Boolean  @default(false)
-  createdAt  DateTime @default(now()) @map("created_at")
-  skill      Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
-
-  @@map("skill_feedback")
 }
 
 /// A space's skills revision: moved at commit by a trigger whenever a skill of the space changes what its skills manifest lists (migration 20261223100000). The manifest's ETag.
@@ -1512,7 +1484,6 @@ model SkillVersion {
   skillId   String   @map("skill_id")
   version   Int
   body      String
-  evidence  String[] @default([])
   note      String?
   /// The library source this version's body came from (SkillSource). Null for learned skills.
   source    Json?

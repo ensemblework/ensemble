@@ -310,7 +310,7 @@ export async function listSkills(db: Db, userId: string, query: { q?: string; li
     },
     orderBy: { name: "asc" },
     take: query.limit,
-    select: { id: true, slug: true, name: true, description: true, version: true, enabled: true, provenance: true, confidence: true, source: true, license: true },
+    select: { id: true, slug: true, name: true, description: true, version: true, enabled: true, provenance: true, source: true, license: true },
   });
   return {
     skills: skills.map(({ source, license, ...skill }) => ({

@@ -134,8 +134,8 @@ test("a 304 is one read of the spaces: the stored hash and each space's revision
 
   // What the manifest does not hold leaves the tag alone.
   const before = await revision();
-  await db.skill.updateMany({ where: { userId: mira.id }, data: { lastUsedAt: new Date(), acceptedCount: { increment: 1 } } });
-  await db.skill.update({ where: { id: learned.id }, data: { proposedChanges: { body: "Fridays." }, proposedAt: new Date() } });
+  await db.skill.updateMany({ where: { userId: mira.id }, data: { lastUsedAt: new Date(), minedFrom: { increment: 1 } } });
+  await db.skill.update({ where: { id: learned.id }, data: { upstream: { commit: "e".repeat(40), checkedAt: new Date().toISOString() }, fetchedAt: new Date() } });
   assert.equal(await revision(), before);
   assert.equal(await tag(), first);
   assert.equal((await key.get("/api/bridge/skills/manifest", { "if-none-match": `"${first}"` })).statusCode, 304);

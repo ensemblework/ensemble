@@ -78,7 +78,6 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
             description: body.description,
             body: skillBody,
             provenance: "declared",
-            confidence: 0.5,
             versions: { create: { version: 1, body: skillBody, note: "created" } },
           },
           include: { versions: { orderBy: { version: "desc" }, take: KEEP_VERSIONS } },
