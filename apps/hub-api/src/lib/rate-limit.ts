@@ -297,6 +297,11 @@ export const rateLimiter = new MemoryRateLimiter();
  */
 export function linkRateLimit(limiter: MemoryRateLimiter, request: FastifyRequest, env: NodeJS.ProcessEnv = process.env): RateLimitHit | null {
   const write = request.method !== "GET" && request.method !== "HEAD";
+  // Ink reads on a link cost a page snapshot each: a bucket of their own, smaller than the link's other reads.
+  if (!write && request.url.startsWith("/api/drawings/")) {
+    const wait = limiter.take(`link:drawings:${clientAddress(request)}`, intEnv(env, "ENSEMBLE_RATE_LINK_DRAWING_READ_LIMIT", 240), 60_000);
+    if (wait !== null) return { error: "Too many requests on this link. Wait a moment and try again.", retryAfterSeconds: Math.max(1, Math.ceil(wait / 1000)) };
+  }
   const limit = write ? intEnv(env, "ENSEMBLE_RATE_LINK_WRITE_LIMIT", 120) : intEnv(env, "ENSEMBLE_RATE_LINK_READ_LIMIT", 900);
   const wait = limiter.take(`link:${write ? "write" : "read"}:${clientAddress(request)}`, limit, 60_000);
   if (wait === null) return null;

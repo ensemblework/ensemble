@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Refusal, StoredElement } from "@ensemble/drawing";
-import { api, currentLink } from "../api";
+import { api, currentLink, currentShare } from "../api";
 import { drawApi, type DrawApi, type DrawingChangedNotice, type DrawingRouteKind } from "../api-draw";
 import { DRAWING_CHANGED_EVENT, LIVE_REOPENED_EVENT } from "../events";
 import { useLeaveGuard } from "../leave-guard";
@@ -56,11 +56,13 @@ const empty = () => EMPTY;
  * stroke. Unmounting sends what waits in the background; it is already in the outbox.
  */
 export function useDrawingSync(kind: DrawingRouteKind | null, id: string | null, options: DrawingSyncOptions = {}) {
-  // A public link has no account and no shell: its ink is read only, keyed by the link.
+  // A public link and a single shared item have no shell to ask (the API refuses it there): their ink is keyed by
+  // the link or the share. A link only reads it.
   const link = currentLink();
-  const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000, enabled: !link });
+  const share = currentShare();
+  const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000, enabled: !link && !share });
   const account = shell.data?.user.id;
-  const scope = link ? `link:${link}` : account ? `${account}:${shell.data?.space?.id ?? account}` : null;
+  const scope = link ? `link:${link}` : share ? `share:${share}` : account ? `${account}:${shell.data?.space?.id ?? account}` : null;
   const handlers = useRef(options);
   handlers.current = options;
   const pageIndex = options.pageIndex ?? 0;

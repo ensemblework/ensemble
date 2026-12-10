@@ -797,3 +797,22 @@ test("a public link reads its own page's, task's and meeting's ink, read only, a
   assert.equal((await anon(meetingToken, { method: "GET", url: meetingInk.url })).json().elements[0].id, "mk1");
   assert.equal((await anon(meetingToken, { method: "POST", url: `${meetingInk.url}/elements`, payload: { clientId: "v", elements: [stroke("mk2")] } })).statusCode, 403);
 });
+
+test("a public link reads only the ink on the page: lost ink is left out, and comes as a tombstone in its changes", async () => {
+  const mira = await person();
+  const pageId = await note(mira, "Lost on a link");
+  const { url, document } = await pageInk(mira, "page", pageId);
+  await write(mira, url, [stroke("here", 1, 5, "a0"), stroke("gone", 1, 6, "a1")]);
+  await h.prisma.drawingElement.updateMany({ where: { pageId: document.pages[0]!.id, elementId: "gone" }, data: { anchorLostAt: new Date() } });
+  const made = await mira.inject({ method: "POST", url: "/api/links", payload: { kind: "page", resourceId: pageId, role: "view" } });
+  assert.equal(made.statusCode, 201, made.body);
+  const token = made.json().link.token as string;
+  const visitor = (request: InjectOptions) => h.app.inject({ ...request, headers: { "x-ensemble-link": token, "x-ensemble-visitor": "visitor-lost-456" } });
+  const ids = (body: { elements: StoredElement[] }) => body.elements.map((element) => element.id).sort();
+  assert.deepEqual(ids((await mira.inject({ method: "GET", url })).json()), ["gone", "here"], "the owner reads both; the page hides the lost one and offers Show");
+  assert.deepEqual(ids((await visitor({ method: "GET", url })).json()), ["here"], "a visitor reads only the ink on the page");
+  const changes = (await visitor({ method: "GET", url: `${url}/elements?since=0` })).json() as { elements: StoredElement[] };
+  assert.deepEqual(Object.fromEntries(changes.elements.map((element) => [element.id, element.isDeleted])), { here: false, gone: true }, "a lost row reaches a visitor as a tombstone");
+  const own = (await mira.inject({ method: "GET", url: `${url}/elements?since=0` })).json() as { elements: StoredElement[] };
+  assert.equal(own.elements.find((element) => element.id === "gone")?.isDeleted, false, "the owner's changes carry it as it is");
+});

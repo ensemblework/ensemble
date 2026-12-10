@@ -7,6 +7,7 @@ import { appendLedger } from "../lib/ledger.js";
 import { sseHub } from "../lib/sse.js";
 import { SHARE_KINDS } from "./context.js";
 import { SHARING_CAPS } from "@ensemble/shared-types";
+import { hasModule } from "@ensemble/shared-types/modules";
 import { saveSettings } from "../lib/settings.js";
 import { VIEW_ONLY_KINDS } from "./policy.js";
 import { presenceIn, updatePresence, type PresenceRole } from "./presence.js";
@@ -392,6 +393,8 @@ export async function sharingRoutes(app: FastifyInstance): Promise<void> {
       role: access.role,
       owner: { name: owner.name, initials: initialsOf(owner.name, ""), avatar: owner.avatar },
       you: access.visitor,
+      // The item view has no shell: whether the owner's space has drawings, so its ink shows (read only) or not.
+      drawings: hasModule(request.modules, "drawings"),
     };
   });
 
@@ -408,7 +411,7 @@ export async function sharingRoutes(app: FastifyInstance): Promise<void> {
         title: true,
         role: true,
         openedAt: true,
-        space: { select: { id: true, name: true, email: true, spaceName: true, ownerId: true } },
+        space: { select: { id: true, name: true, email: true, spaceName: true, ownerId: true, moduleSet: true } },
       },
     });
     if (!share || !(SHARE_KINDS as readonly string[]).includes(share.kind)) {
@@ -428,6 +431,8 @@ export async function sharingRoutes(app: FastifyInstance): Promise<void> {
       role: VIEW_ONLY_KINDS.has(share.kind as (typeof SHARE_KINDS)[number]) ? "view" : share.role === "edit" ? "edit" : "view",
       spaceId: share.space.id,
       owner: { id: owner.id, name: displayName(owner.name, owner.email), initials: initialsOf(owner.name, owner.email), avatar: owner.avatar ?? null },
+      // The shared item's space, not the recipient's: whether its ink shows (and can be drawn on an edit share).
+      drawings: hasModule(share.space.moduleSet, "drawings"),
     };
   });
 }

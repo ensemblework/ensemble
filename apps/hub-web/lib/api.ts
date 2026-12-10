@@ -2870,7 +2870,7 @@ export type SharingOverview = {
   items: Array<{ id: string; kind: ShareKind; title: string; excerpt?: string; role: ItemRole; spaceId: string; resourceId: string; createdAt: string; person: SharingPerson }>;
   withMe: SharedWithMe;
 };
-export type OpenedShare = { id: string; kind: ShareKind; resourceId: string; title: string; role: ItemRole; spaceId: string; owner: SharingPerson };
+export type OpenedShare = { id: string; kind: ShareKind; resourceId: string; title: string; role: ItemRole; spaceId: string; owner: SharingPerson; drawings?: boolean };
 export type PresenceEntry = {
   accountId: string;
   tabId: string;
@@ -2906,6 +2906,8 @@ export type OpenedLink = {
   role: ItemRole;
   owner: { name: string; initials: string; avatar: string | null };
   you: { id: string; name: string; emoji: string | null; color: string; signedIn: boolean };
+  /** Whether the owner's space has drawings, so the item's ink shows. */
+  drawings?: boolean;
 };
 /** The address someone opens: /p/<token>. */
 export function publicLinkUrl(token: string): string {

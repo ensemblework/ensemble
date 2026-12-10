@@ -406,13 +406,17 @@ export async function copyInk(
 
 type StoredRow = { data: Prisma.JsonValue };
 
-/** A page's live elements in z-order and the `seq` they reflect, read as one snapshot. Lost ink is included: the host hides it. */
-export async function readPage(db: PrismaClient, pageId: string) {
+/**
+ * A page's live elements in z-order and the `seq` they reflect, read as one snapshot. Lost ink is included (the
+ * host hides it and offers Show), except with `found` (a public link, which reads only the ink on the page).
+ */
+export async function readPage(db: PrismaClient, pageId: string, options: { found?: boolean } = {}) {
+  const lost = options.found ? Prisma.sql`AND anchor_lost_at IS NULL` : Prisma.empty;
   return db.$transaction(
     async (tx) => {
       const page = await tx.drawingPage.findUniqueOrThrow({ where: { id: pageId } });
       const rows = await tx.$queryRaw<StoredRow[]>`
-        SELECT data FROM drawing_elements WHERE page_id = ${pageId} AND NOT is_deleted
+        SELECT data FROM drawing_elements WHERE page_id = ${pageId} AND NOT is_deleted ${lost}
         ORDER BY z_index COLLATE "C" NULLS LAST, element_id COLLATE "C"`;
       return { page, elements: rows.map((row) => row.data as unknown as StoredElement) };
     },
@@ -423,9 +427,9 @@ export async function readPage(db: PrismaClient, pageId: string) {
 /**
  * Every row written after `since`, tombstones included, for a client that missed notices or was offline. Null
  * when the page cannot answer from rows (tombstones after `since` were swept, or there are more than
- * `CATCH_UP_MAX`): the client reads the page again.
+ * `CATCH_UP_MAX`): the client reads the page again. With `found`, a lost row comes as a tombstone.
  */
-export async function changesSince(db: PrismaClient, pageId: string, since: number) {
+export async function changesSince(db: PrismaClient, pageId: string, since: number, options: { found?: boolean } = {}) {
   return db.$transaction(
     async (tx) => {
       const page = await tx.drawingPage.findUniqueOrThrow({ where: { id: pageId }, select: { seq: true, sweptThroughSeq: true } });
@@ -434,11 +438,16 @@ export async function changesSince(db: PrismaClient, pageId: string, since: numb
       const [size] = await tx.$queryRaw<Array<{ count: number; bytes: number }>>`
         SELECT COUNT(*)::int AS count, COALESCE(SUM(size), 0)::bigint::float8 AS bytes FROM drawing_elements WHERE page_id = ${pageId} AND seq > ${since}`;
       if (!size || size.count > CATCH_UP_MAX || size.bytes > CATCH_UP_BYTES) return null;
-      const rows = await tx.$queryRaw<StoredRow[]>`
-        SELECT data FROM drawing_elements WHERE page_id = ${pageId} AND seq > ${since}
+      const rows = await tx.$queryRaw<Array<StoredRow & { lost: boolean }>>`
+        SELECT data, anchor_lost_at IS NOT NULL AS lost FROM drawing_elements WHERE page_id = ${pageId} AND seq > ${since}
         ORDER BY seq, element_id COLLATE "C" LIMIT ${CATCH_UP_MAX + 1}`;
       if (rows.length > CATCH_UP_MAX) return null;
-      return { seq: page.seq, elements: rows.map((row) => row.data as unknown as StoredElement) };
+      const element = (row: StoredRow & { lost: boolean }) => {
+        const data = row.data as unknown as StoredElement;
+        // A visitor gets the row's tombstone, never the lost ink itself.
+        return options.found && row.lost ? (toTombstone(data) as StoredElement) : data;
+      };
+      return { seq: page.seq, elements: rows.map(element) };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
