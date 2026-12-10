@@ -111,8 +111,8 @@ async function madePlan(prisma: FastifyInstance["prisma"], nodeId: string, turnI
 
 /** The assistant tools a node turn does without: its session tools replace them, scoped to the node's own sessions. */
 export const NODE_REPLACED_TOOLS = ["hub_assign_to_agent", "hub_list_agent_sessions"] as const;
-/** Writing in the owner's own hand: only when the owner asks, so never on a turn someone else started. */
-export const OWNER_ASKS_ONLY = ["hub_write_like_me"] as const;
+/** Writing or drawing in the owner's own hand: only when the owner asks, so never on a turn someone else started. */
+export const OWNER_ASKS_ONLY = ["hub_write_like_me", "hub_draw_like_me"] as const;
 /** What a turn leaves out of Ensemble's tools: the node's own replacements, web tools off, and the owner's hand on others' turns. */
 export function nodeWithoutTools(options: { webTools: boolean; fromNonOwner: boolean }): string[] {
   return [...NODE_REPLACED_TOOLS, ...(options.webTools ? [] : ENSEMBLE_WEB_TOOLS), ...(options.fromNonOwner ? OWNER_ASKS_ONLY : [])];

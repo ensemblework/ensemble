@@ -4,7 +4,7 @@ import type { DiagramHabits } from "@ensemble/drawing";
 import { hasModule } from "@ensemble/shared-types/modules";
 import { defineTool, type ToolContext } from "../types.js";
 import { diagnosticsOf, diagramTools } from "./diagrams.js";
-import { handOf } from "./write-like-me.js";
+import { handOf, refusal } from "./write-like-me.js";
 
 // "Draw this like me" (docs/stylus-drawing-build.md D6): a block diagram created the way the person draws, from the
 // diagram habits in their style profile. The habits are the ones the person set on Settings › Handwriting (learning
@@ -22,13 +22,13 @@ type Input = { title: string; text: string; links?: unknown[]; habits?: string }
 /** The diagram text as it was sent, refused unless it parses clean: patching rewrites what the parser skipped. */
 function checkedText(text: string): string {
   const report = diagnosticsOf(text);
-  if (!report.ok) throw new Error(`That diagram text has problems: ${report.diagnostics.map((item) => `line ${item.line}: ${item.message}`).join("; ")}. Fix it with hub_validate_diagram first.`);
+  if (!report.ok) throw refusal(`That diagram text has problems: ${report.diagnostics.map((item) => `line ${item.line}: ${item.message}`).join("; ")}. Fix it with hub_validate_diagram first.`, 400);
   return text;
 }
 
 /** Both modules on: drawing (the profile) and diagrams (what is made). */
 function checkModules(ctx: ToolContext): void {
-  if (!hasModule(ctx.modules ?? null, "diagrams")) throw new Error("Diagrams are turned off in this space.");
+  if (!hasModule(ctx.modules ?? null, "diagrams")) throw refusal("Diagrams are turned off in this space.", 403);
 }
 
 /** The habits the person set that diagram text can carry: direction and edge curve. */
@@ -91,10 +91,10 @@ export const drawLikeMeTool = defineTool({
   async run(ctx, raw) {
     const value = raw as Input;
     // Apply only, with the habits its preview showed: the person confirmed those, not whatever is set now.
-    if (!ctx.tx || !value.habits) throw new Error("Drawing a diagram the way the person draws runs only from the Apply of a prepared call.");
+    if (!ctx.tx || !value.habits) throw refusal("Drawing a diagram the way the person draws runs only from the Apply of a prepared call.");
     checkModules(ctx);
     const { profile } = await handOf(ctx, ctx.tx, { glyphs: false, hold: true });
-    if (described(profile.diagram) !== value.habits) throw new Error("How you draw diagrams changed since the preview. Ask again.");
+    if (described(profile.diagram) !== value.habits) throw refusal("How you draw diagrams changed since the preview. Ask again.");
     const made = await create.run(ctx, create.input.parse({ title: value.title, links: value.links, text: styledText(checkedText(value.text), profile.diagram) }));
     // The person writes labels by hand: the agent adds the diagram's notes in their hand next.
     return handLabels(profile.diagram) ? { ...made, summary: `${made.summary} The person writes diagram labels by hand: add its notes with hub_write_like_me (route diagram), under their blocks.` } : made;
