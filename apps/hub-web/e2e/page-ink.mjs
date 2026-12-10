@@ -249,7 +249,10 @@ try {
     await page.waitForTimeout(500);
     const words = await wordBox(page, "the north", true);
     const mark = await boxOfStroke(page, 0);
-    assert.ok(mark.x <= words.x + 4 && mark.x + mark.width >= words.x + words.w - 4 && Math.abs(mark.y + mark.height / 2 - (words.y + words.h / 2)) < 12, `${what}: the loop still holds the words`);
+    // A loop keeps its proportions, so words spread wider than when drawn are centred in it, not spanned.
+    const dx = mark.x + mark.width / 2 - (words.x + words.w / 2);
+    const dy = mark.y + mark.height / 2 - (words.y + words.h / 2);
+    assert.ok(Math.abs(dx) < 6 && Math.abs(dy) < 12, `${what}: the loop is on the words (off by ${Math.round(dx)}, ${Math.round(dy)})`);
   };
   await page.evaluate(() => (document.documentElement.style.letterSpacing = "2px"));
   await onWords("the page's letter spacing changed");
