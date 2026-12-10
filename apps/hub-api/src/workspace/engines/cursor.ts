@@ -55,9 +55,17 @@ export function cursorCall(toolCall: ToolCall): { tool: string; input: Record<st
     const path = toolCall.content?.find((part) => part.type === "diff" && part.path)?.path ?? toolCall.locations?.[0]?.path ?? quoted ?? title.replace(/^(Write|Edit|Delete)\s+/, "");
     return { tool: "Write", input: { file_path: path } };
   }
-  if (toolCall.kind === "read" || toolCall.kind === "search") {
+  if (toolCall.kind === "read") {
     const path = toolCall.locations?.[0]?.path ?? quoted;
     return { tool: "Read", input: path ? { file_path: path } : {} };
+  }
+  // A search reads each folder it names (none: the working folder). Cursor quotes a grep's pattern ("Grep `x` in ~/src"),
+  // so a quoted word is a folder only when the title is not a grep, and a glob's pattern is judged for where it looks.
+  if (toolCall.kind === "search") {
+    const located = (toolCall.locations ?? []).map((one) => one.path).filter((path): path is string => Boolean(path));
+    if (/^glob\b/i.test(title) && quoted) return { tool: "Glob", input: { ...(located.length ? { paths: located } : {}), pattern: quoted } };
+    const paths = located.length ? located : quoted && !/^grep\b/i.test(title) ? [quoted] : [];
+    return { tool: "Grep", input: paths.length ? { paths } : {} };
   }
   if (toolCall.kind === "fetch") return { tool: "WebFetch", input: { url: typeof toolCall.rawInput?.url === "string" ? toolCall.rawInput.url : title } };
   // MCP tools are titled "<server>: <tool>".

@@ -71,10 +71,17 @@ export function copilotCalls(toolCall: ToolCall, announced?: string | null): Eng
       const paths = [...new Set([...locations, ...[str(raw.fileName), str(raw.path)].filter((path): path is string => Boolean(path))])];
       return paths.length ? paths.map((path) => ({ tool: "Write", input: { file_path: path } })) : [{ tool: "Write", input: {} }];
     }
-    case "read":
-    case "search": {
+    case "read": {
       const paths = [...new Set([...locations, ...[str(raw.path)].filter((path): path is string => Boolean(path))])];
       return paths.length ? paths.map((path) => ({ tool: "Read", input: { file_path: path } })) : [{ tool: "Read", input: {} }];
+    }
+    // Copilot's grep and glob both take `pattern` and `paths`: a search of each folder (none: the working folder), a
+    // glob's pattern judged for where it looks only when the call names itself a glob (a grep's pattern is a regex).
+    case "search": {
+      const named = [raw.path, ...(Array.isArray(raw.paths) ? raw.paths : [raw.paths])].map(str);
+      const paths = [...new Set([...locations, ...named.filter((path): path is string => Boolean(path))])];
+      const glob = /\bglob\b/i.test(`${announced ?? ""} ${toolCall.title ?? ""}`) ? str(raw.pattern) : null;
+      return [{ tool: glob ? "Glob" : "Grep", input: { ...(paths.length ? { paths } : {}), ...(glob ? { pattern: glob } : {}) } }];
     }
     case "fetch":
       return [{ tool: "WebFetch", input: { url: str(raw.url) ?? toolCall.title ?? "" } }];
@@ -111,7 +118,7 @@ export async function answerCopilot(
     verdict = await judge(ctx, call);
     if (verdict.decision !== "allow") {
       const reason = verdict.message ?? "Not allowed in this run.";
-      refusals.push({ tool: call.tool === "Bash" ? `the command \`${String(call.input.command ?? "").slice(0, 200)}\`` : `${call.tool} ${String(call.input.file_path ?? call.input.url ?? "")}`.trim(), reason });
+      refusals.push({ tool: call.tool === "Bash" ? `the command \`${String(call.input.command ?? "").slice(0, 200)}\`` : `${call.tool} ${String(call.input.file_path ?? call.input.url ?? [call.input.paths].flat()[0] ?? call.input.pattern ?? "")}`.trim(), reason });
       await ctx.event("tool", { name: call.tool, ok: false, summary: reason, engine: "copilot" });
       break;
     }

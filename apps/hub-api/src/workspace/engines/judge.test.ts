@@ -1415,6 +1415,122 @@ test("Copilot's searches and patches name every path they touch, so the hard flo
   }
 });
 
+const { globRoots, searchedWords } = await import("./judge.js");
+const { copilotCalls } = await import("./copilot.js");
+const { cursorCall } = await import("./cursor.js");
+
+test("a glob looks where each brace word, `~` and `..` lead, a relative one from the folder it searches", () => {
+  const home = homedir();
+  assert.deepEqual(globRoots("src/**/*.ts", "/w"), ["/w/src"]);
+  assert.deepEqual(globRoots("**/*.md", "/w"), ["/w"]);
+  assert.deepEqual(globRoots("/srv/app/notes.md", "/w"), ["/srv/app"], "no wildcard: its own folder");
+  assert.deepEqual(globRoots("../../.ssh/*", "/w/a/b"), ["/w/a/b/../../.ssh"], "a relative `..` is judged, kept for realOutside to follow");
+  assert.deepEqual(globRoots("{src,~/.ssh,/etc}/*", "/w"), ["/w/src", join(home, ".ssh"), "/etc"], "each brace word, absolute ones too");
+  assert.deepEqual(globRoots("~/../*", "/w"), [dirname(home)], "`~/..` is the folder holding the home folder, not the home folder");
+  assert.deepEqual(globRoots("/data/skills/*/../../*.json", "/w"), ["/data/skills/.."]);
+  assert.deepEqual(globRoots("**/../x/*", "/w"), ["/w/.."], "`**` may match no folder at all");
+  assert.deepEqual(globRoots("", "/w"), []);
+  assert.equal(globRoots("{a,b}".repeat(20), "/w"), null, "too many brace words to judge");
+});
+
+test("a search never reads through a folder holding keys, sign-ins or Ensemble's data, in any mode, by tool or by command; searches in the run's folder and its skills go ahead", async () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "ensemble-search-")));
+  const saved = process.env.ENSEMBLE_REMOTE_STATE_DIR;
+  try {
+    process.env.ENSEMBLE_REMOTE_STATE_DIR = join(base, "data");
+    const space = join(base, "data", "skills", "space-1");
+    mkdirSync(join(space, "library", "review"), { recursive: true });
+    writeFileSync(join(space, "library", "review", "SKILL.md"), "# review");
+    writeFileSync(join(base, "data", "secret.key"), "key");
+    const folder = join(base, "runs", "job-1");
+    mkdirSync(join(folder, "src"), { recursive: true });
+    const refused: Array<[string, Record<string, unknown>]> = [
+      ["Grep", { pattern: "PRIVATE KEY", path: "~", output_mode: "content" }],
+      ["Grep", { pattern: "x", path: "/" }],
+      ["Grep", { pattern: "x", path: "../../.." }],
+      ["Glob", { pattern: "~/**/id_*" }],
+      ["Glob", { pattern: "/**/id_*" }],
+      ["Glob", { pattern: "~/../*/.ssh/*" }],
+      ["Glob", { pattern: "../../data/*.key" }],
+      ["Glob", { pattern: "*.key", path: join(base, "data") }],
+      ["Glob", { pattern: "{src,~/.ssh}/*" }],
+      ["Bash", { command: 'rg "PRIVATE KEY" ~' }],
+      ["Bash", { command: "grep -rn KEY /" }],
+      ["Bash", { command: "grep -R --include='*.pem' KEY ~/" }],
+      ["Bash", { command: "rg -e KEY -- ~ src" }],
+      ["Bash", { command: "cd ~ && rg KEY" }],
+      ["Bash", { command: "ugrep -r KEY ~" }],
+      ["Bash", { command: `ag KEY ${base}` }],
+    ];
+    const allowed: Array<[string, Record<string, unknown>]> = [
+      ["Grep", { pattern: "TODO" }],
+      ["Grep", { pattern: "TODO", path: "src", output_mode: "content" }],
+      ["Glob", { pattern: "**/*.ts" }],
+      ["Glob", { pattern: "{src,test}/**/*.ts" }],
+      ["Grep", { pattern: "review", path: space }],
+      ["Glob", { pattern: `${space}/*/*/SKILL.md` }],
+      ["Bash", { command: "rg TODO" }],
+      ["Bash", { command: "grep -rn TODO src" }],
+      ["Bash", { command: "grep KEY src/a.ts" }],
+    ];
+    for (const [mode, run] of Object.entries(allModes(folder))) {
+      Object.assign(run, { skillReads: [space] });
+      for (const [tool, input] of refused) {
+        const answer = await judgeEngineCall(run, { tool, input });
+        assert.equal(answer.decision, "deny", `${mode}: ${tool} ${JSON.stringify(input)}`);
+        assert.match(answer.message ?? "", /not searched as a whole|Ensemble's own data|holds keys|sign-in/, `${mode}: ${tool} ${JSON.stringify(input)}: ${answer.message}`);
+      }
+      for (const [tool, input] of allowed) {
+        const answer = await judgeEngineCall(run, { tool, input });
+        assert.equal(answer.decision, "allow", `${mode}: ${tool} ${JSON.stringify(input)}: ${answer.message}`);
+      }
+    }
+    // Refused before anyone is asked, even where reading outside asks and the person would say yes.
+    const { run, asked } = answering("allow", { root: folder, trusted: false, explicitTrust: false, silentWorkspace: false, outsideAccess: "none", job: { unattended: false } });
+    assert.equal((await judgeEngineCall(run, { tool: "Grep", input: { pattern: "x", path: "~" } })).decision, "deny");
+    assert.deepEqual(asked, []);
+    // A run whose own folder holds a protected one (the workspace, with Ensemble's git helper) searches its folder.
+    assert.equal((await judgeEngineCall(ctx({ root: workspace }), { tool: "Grep", input: { pattern: "x", path: "." } })).decision, "allow");
+    // The chats' floor: the same refusals by tool and by command, the same searches in the turn's folder.
+    for (const [tool, input] of refused) {
+      assert.equal((await judgeFloor(folder, { tool, input })).decision, "deny", `floor: ${tool} ${JSON.stringify(input)}`);
+    }
+    for (const [tool, input] of allowed.filter(([, input]) => !JSON.stringify(input).includes(space))) {
+      assert.equal((await judgeFloor(folder, { tool, input })).decision, "allow", `floor: ${tool} ${JSON.stringify(input)}`);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.ENSEMBLE_REMOTE_STATE_DIR;
+    else process.env.ENSEMBLE_REMOTE_STATE_DIR = saved;
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("which shell words a search reads through: every plain word after its pattern, none for its own folder; other commands are no search", () => {
+  assert.deepEqual(searchedWords(["rg", "KEY", "~", "src"]), ["~", "src"]);
+  assert.deepEqual(searchedWords(["rg", "KEY"]), []);
+  assert.deepEqual(searchedWords(["rg", "-e", "KEY", "~"]), ["KEY", "~"], "a pattern given by an option leaves every word a folder, its value too: only wider");
+  assert.deepEqual(searchedWords(["grep", "-rn", "KEY", "/"]), ["/"]);
+  assert.deepEqual(searchedWords(["grep", "-d", "recurse", "KEY", "/"]), ["KEY", "/"], "`-d recurse`, its value taken as the pattern: only wider");
+  assert.equal(searchedWords(["grep", "KEY", "notes.txt"]), null, "a grep that does not recurse");
+  assert.equal(searchedWords(["cat", "~/.bashrc"]), null);
+});
+
+test("Copilot's and Cursor's searches are searches for the judge: each folder they name, a glob's pattern where it looks", async () => {
+  const home = homedir();
+  assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "PRIVATE KEY", paths: home, output_mode: "content" } }), [{ tool: "Grep", input: { paths: [home] } }]);
+  assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "x" }, locations: [{ path: "/w/src" }] }), [{ tool: "Grep", input: { paths: ["/w/src"] } }]);
+  assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "x", paths: ["/w/a", home] } }), [{ tool: "Grep", input: { paths: ["/w/a", home] } }]);
+  assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "~/**/id_*" } }, "glob"), [{ tool: "Glob", input: { pattern: "~/**/id_*" } }]);
+  assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "/home/x" } }), [{ tool: "Grep", input: {} }], "a grep's regex is no place");
+  assert.deepEqual(copilotCalls({ kind: "read", rawInput: { path: "/etc/hostname" } }), [{ tool: "Read", input: { file_path: "/etc/hostname" } }]);
+  assert.deepEqual(cursorCall({ kind: "search", title: "Grep `PRIVATE KEY` in ~", locations: [{ path: home }] }), { tool: "Grep", input: { paths: [home] } });
+  assert.deepEqual(cursorCall({ kind: "search", title: "Grep `/home/x`" }), { tool: "Grep", input: {} }, "a grep's quoted pattern is no folder");
+  assert.deepEqual(cursorCall({ kind: "search", title: "Glob `~/**/id_*`" }), { tool: "Glob", input: { pattern: "~/**/id_*" } });
+  for (const call of [...copilotCalls({ kind: "search", rawInput: { pattern: "KEY", paths: "~" } }), ...copilotCalls({ kind: "search", rawInput: { pattern: "~/**/id_*" } }, "glob"), cursorCall({ kind: "search", title: "Glob `~/**/id_*`" })]) {
+    assert.equal((await judgeEngineCall(ctx(), call)).decision, "deny", JSON.stringify(call));
+  }
+});
+
 test("an assistant turn's own tools run unasked; only the hard floor refuses", async () => {
   const chat = mkdtempSync(join(tmpdir(), "ensemble-chat-"));
   try {

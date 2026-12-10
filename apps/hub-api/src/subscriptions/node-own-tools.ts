@@ -48,7 +48,7 @@ import { publicWebAddress } from "../device-tools/http.js";
 import { loadSettings } from "../remote/store.js";
 import { expandHome, harmlessPath, inTemp, isNeverProgram, NETWORK_DEVICE, outsideRefusal, reachesOut, shellPath, within, workspaceRoot } from "../workspace/guard.js";
 import { gitWrites } from "../workspace/git-read.js";
-import { globRoot, HARMLESS, judgeFloor, pathsOf, type EngineAnswer, type EngineCall } from "../workspace/engines/judge.js";
+import { GLOB_TOO_WIDE, HARMLESS, judgeFloor, pathsOf, searchRoots, type EngineAnswer, type EngineCall } from "../workspace/engines/judge.js";
 import { atEachPlace, parseShell } from "../workspace/shell-parse.js";
 import { gitReadSafeAt, outsideArgs, realOutside, segmentReadsOnly } from "../workspace/tools.js";
 import type { AgentMcpServer } from "./agent-mcp.js";
@@ -510,8 +510,10 @@ export function nodeOwnJudge(input: NodeJudgeInput): OwnJudge {
       return ALLOW;
     }
     if (SEARCHES.has(call.tool)) {
-      const glob = call.tool === "Glob" ? globRoot(given.pattern) : null;
-      for (const path of [...pathsOf(given), ...(glob ? [glob] : [])]) {
+      const named = pathsOf(given);
+      const globbed = call.tool === "Glob" ? searchRoots(input.folder, named, given.pattern) : [];
+      if (!globbed) return deny(GLOB_TOO_WIDE);
+      for (const path of [...named, ...globbed]) {
         const outside = await beyond(at(input.folder, path));
         if (outside) return outside;
       }
