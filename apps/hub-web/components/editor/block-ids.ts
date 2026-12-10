@@ -98,18 +98,46 @@ function following(tr: Transaction, transactions: readonly Transaction[], state:
   return tr;
 }
 
-/** A Markdown shortcut's characters, which the shortcut takes out as it turns the line into a block. */
-const SHORTCUT = /^(#{1,6}|>|[-*+]|\d+[.)]|\[[ xX]?\])$/;
+/** The first line in a block (itself, when it is one) and where its content starts. */
+function firstLine(node: PMNode, pos: number): { line: PMNode; at: number } {
+  if (node.isTextblock) return { line: node, at: pos + 1 };
+  let found: { line: PMNode; at: number } | null = null;
+  node.descendants((child, offset) => {
+    if (found) return false;
+    if (child.isTextblock) found = { line: child, at: pos + 1 + offset + 1 };
+    return !found;
+  });
+  return found ?? { line: node, at: pos + 1 };
+}
 
 /**
- * Whether a block's words went to the new one: either holds the other's text, or both are empty lines (a
- * shortcut's characters count as none: the shortcut takes them, and Backspace right after puts them back).
+ * Whether a block's content came through the change, read from the change's steps and not from the words: the
+ * start of its first line is never deleted across, or a step that deletes across it puts the same line back
+ * (Turn into a toggle and back re-creates the line inside the new block). Wrapping, lifting, a block type
+ * changed and a Markdown shortcut taking its characters all keep it; deleting the block does not, whatever
+ * the block that takes its place says.
  */
-function survives(before: string, after: string): boolean {
-  const was = SHORTCUT.test(before.trim()) ? "" : before;
-  const now = SHORTCUT.test(after.trim()) ? "" : after;
-  if (!was || !now) return !was && !now;
-  return now.includes(was) || was.includes(now);
+function survives(transactions: readonly Transaction[], old: PMNode, pos: number): boolean {
+  const block = old.nodeAt(pos);
+  if (!block) return false;
+  const { line, at } = firstLine(block, pos);
+  let mapped = at;
+  for (const tr of transactions) {
+    for (const step of tr.steps) {
+      const result = step.getMap().mapResult(mapped, 1);
+      if (result.deletedAcross) {
+        const slice = (step as { slice?: Slice }).slice;
+        let back = false;
+        slice?.content.descendants((child) => {
+          if (child.type === line.type && child.content.eq(line.content)) back = true;
+          return !back;
+        });
+        if (!back) return false;
+      }
+      mapped = result.pos;
+    }
+  }
+  return true;
 }
 
 /**
@@ -140,8 +168,8 @@ function carriedIds(transactions: readonly Transaction[], old: PMNode, doc: PMNo
     if (index >= doc.childCount || taken.has(index)) continue;
     const node = doc.child(index);
     if (!Object.prototype.hasOwnProperty.call(node.attrs, BLOCK_ID_ATTR) || isBlockId(node.attrs[BLOCK_ID_ATTR])) continue;
-    // Only a block its words went to: a deleted block's id never passes to an empty line or a neighbour.
-    if (!survives(old.nodeAt(pos)?.textContent ?? "", node.textContent)) continue;
+    // Only a block whose content came through: a deleted block's id never passes to the line in its place.
+    if (!survives(transactions, old, pos)) continue;
     taken.add(index);
     carried.push({ pos: $pos.posAtIndex(index, 0), id });
   }

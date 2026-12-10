@@ -365,3 +365,23 @@ test("a deleted block's id does not pass to the block that takes its place with 
     editor.destroy();
   }
 });
+
+test("a deleted block's id does not pass to an unnamed line below it, whatever that line says", () => {
+  // An unnamed line is one from a page saved before ids, or a phone's that has not been named yet.
+  const cases: Array<[string, string]> = [
+    ["Yes, ship it", "Yes"],
+    ["Budget", "Budget review on Friday"],
+    ["", ""],
+  ];
+  for (const [gone, next] of cases) {
+    const editor = make(p(gone, { blockId: "gone" }), p(next), p("Kept", { blockId: "kept" }));
+    try {
+      editor.view.dispatch(editor.state.tr.delete(0, editor.state.doc.child(0).nodeSize));
+      assert.deepEqual(texts(editor), [next, "Kept"], `${JSON.stringify(gone)} deleted`);
+      const [id] = ids(editor);
+      assert.ok(id && id !== "gone", `${JSON.stringify(gone)} deleted: ${JSON.stringify(next)} gets an id of its own, not ${id}`);
+    } finally {
+      editor.destroy();
+    }
+  }
+});
