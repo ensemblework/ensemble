@@ -208,7 +208,7 @@ Choose the agent for the work and the computer's available permissions. All supp
 | Fast mode | Supported Claude Code and Codex models |
 | Browser and capture | Through the computer's Ensemble tools, subject to the run mode |
 | OS sandbox | A beta, off by default ([24 §1](24_DESKTOP_SANDBOXING.md#1-the-os-sandbox-is-in-beta)); when on, agent- and platform-dependent: see each agent's section |
-| Personal skills | The agent's own supported skill locations and trusted project configuration |
+| Skills | Your skills and Ensemble's, pointed to by path in every run's Skills block ([04 §2.3](04_MODULE_SKILL_FORGE.md#23-the-skills-block-pointers-not-copies)); the agent's own skill folders and a trusted project's configuration as the agent loads them |
 | Cloud runs | Codex, GitHub Copilot, Cursor and Claude Code, in the agent's own cloud ([43](43_CLOUD_RUNS.md)) |
 
 ### 10.2 A node's brain

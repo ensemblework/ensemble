@@ -110,7 +110,7 @@ apps/hub-web/
 apps/hub-api/src/
 ├── app.ts, index.ts          HTTP app factory (used by tests) and server entry
 ├── routes/                   REST + SSE, one module per area
-├── assistant/                Hub action layer: loop, registry, tools/, playbooks in skills/*.md (docs/11)
+├── assistant/                Hub action layer: loop, registry, tools/; its guides come from skills/ensemble/references (docs/11)
 ├── bridge/                   Context Bridge resolution and briefs (docs/CONTEXT_BRIDGE.md)
 ├── connectors/               Google, Microsoft, GitHub, Slack, Linear; OAuth, tokens, ingest, triage, sync,
 │                             people sync; mcp/ (remote MCP client); items/ (connected items, docs/31);

@@ -1,5 +1,5 @@
 /**
- * Clean-up of the skill folders older releases wrote into run folders (docs/04 §9.4): a Code tab turn once copied
+ * Clean-up of the skill folders older releases wrote into run folders (docs/04 §2.3): a Code tab turn once copied
  * Ensemble's skills and the thread's into the agent's skill folder there (`.claude/skills/ensemble-planning`,
  * `.github/skills/owner-…`, `library-…`), kept a record of them in `.ensemble/skills.json` and kept them out of git
  * with lines in `.git/info/exclude`. Agents are now pointed to the skills where they are (workspace/run-skills.ts), so

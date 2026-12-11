@@ -1,5 +1,5 @@
 /**
- * The skill folders older releases wrote into run folders (docs/04 §9.4) go, and nothing else: fixtures shaped like the
+ * The skill folders older releases wrote into run folders (docs/04 §2.3) go, and nothing else: fixtures shaped like the
  * leftovers found on people's computers (`.claude/skills` and `.github/skills` sets with an `.ensemble/skills.json`
  * record and `.git/info/exclude` lines), with folders the person changed, committed, made themselves or reached by a link.
  */

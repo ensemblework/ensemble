@@ -1,5 +1,5 @@
 /**
- * The skills a run is pointed to on this computer (docs/04 §9.4): Ensemble's from this install's share/skills (or the
+ * The skills a run is pointed to on this computer (docs/04 §2.3): Ensemble's from this install's share/skills (or the
  * compiled module's text kept in <data>/run-skills), the owner's from the copy in <data>/skills by id and text, synced
  * once when one is missing or older there, else kept by its text's hash; the Skills block's order and limits; and the run
  * MCP's ensemble_find_skill and ensemble_load_skill answered from those files.
