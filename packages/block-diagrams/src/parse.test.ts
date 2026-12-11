@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { errorCount, parseDiagram } from "./parse.js";
+import { errorCount, parseDiagram, parseSource } from "./parse.js";
 
 test("parses a canonical diagram with no diagnostics", () => {
   const parsed = parseDiagram(`title Login flow
@@ -118,4 +118,11 @@ test("an unclosed quote full of backslashes reads in linear time", () => {
   assert.ok(parsed.diagnostics.length >= 0);
   const curve = parseDiagram(`node a "A"\nnode b "B"\nedge a > b : "${"\\\\".repeat(40)} curve elbow\n`);
   assert.ok(curve.model.edges.e1, "the line still reads");
+});
+
+test("the source says which blocks name their shape; a plain block or one an edge made does not", () => {
+  const parsed = parseSource('node a "Start" shape cylinder\nnode b "Next"\nnode c "Ask" type diamond\nedge a > d');
+  assert.deepEqual([...parsed.shaped].sort(), ["a", "c"]);
+  assert.equal(parsed.model.nodes.b?.shape, "rectangle");
+  assert.deepEqual([...parseSource("graph LR\nA --> B").shaped], [], "Mermaid text: none");
 });

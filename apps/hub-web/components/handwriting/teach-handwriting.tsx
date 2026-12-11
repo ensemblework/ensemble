@@ -209,16 +209,19 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
       const attempt = view.learning?.attempt;
       const since = asked.current;
       asked.current = null;
+      // The same pass also learns from the diagrams the person made: said with the notes' outcome.
+      const fromDiagrams = view.learning?.diagrams;
+      const diagrams = Boolean(fromDiagrams && fromDiagrams.at >= since && fromDiagrams.changed.length);
       if (!attempt || attempt.at < since) toast("Ensemble could not learn from your notes just now. Try again in a minute.", { tone: "error" });
-      else if (attempt?.status === "learned") {
-        toast("Learned from your notes", { tone: "ok" });
-        // Boxes being written in keep their ink; the next save is told the handwriting changed.
-        if (!dirtyNow.current) void onReload();
-      } else if (attempt?.status === "retry") toast(`Your handwriting could not be read: ${attempt.why ?? "no model answered"}`, { tone: "error" });
+      else if (attempt.status === "learned") toast(diagrams ? "Learned from your notes and your diagrams" : "Learned from your notes", { tone: "ok" });
+      else if (attempt.status === "retry") toast(`Your handwriting could not be read: ${attempt.why ?? "no model answered"}`, { tone: "error" });
+      else if (diagrams) toast("Learned how you draw diagrams. Nothing new in your notes yet.", { tone: "ok" });
       else toast("Nothing new to learn from yet. Write in your notes and try again.", { tone: "ok" });
+      // Boxes being written in keep their ink; the next save is told the handwriting changed.
+      if ((attempt?.status === "learned" || diagrams) && !dirtyNow.current) void onReload();
     }
     wasRunning.current = running;
-  }, [running, view.learning?.attempt, toast, onReload]);
+  }, [running, view.learning?.attempt, view.learning?.diagrams, toast, onReload]);
 
   const askDelete = async () => {
     const yes = await confirmAction({
@@ -274,6 +277,7 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
           profile={view.profile}
           version={version}
           allowed={allowed}
+          learning={view.learning?.diagrams}
           onSaved={(next) => {
             client.setQueryData(DRAWING_STYLE_QUERY, next);
             setVersion(next.version);

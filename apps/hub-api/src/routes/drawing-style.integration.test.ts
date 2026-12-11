@@ -46,7 +46,7 @@ function taught(color = "#1971c2"): StyleProfile {
 
 test("a person saves, reads, replaces and deletes their handwriting", async () => {
   const mira = await person();
-  assert.deepEqual((await mira.inject({ method: "GET", url: URL })).json(), { profile: null, version: 0, glyphCount: 0, updatedAt: null, learning: { last: null, after: null, learned: [], attempt: null, running: false } });
+  assert.deepEqual((await mira.inject({ method: "GET", url: URL })).json(), { profile: null, version: 0, glyphCount: 0, updatedAt: null, learning: { last: null, after: null, learned: [], attempt: null, running: false, diagrams: null } });
 
   const first = await mira.inject({ method: "PUT", url: URL, payload: { profile: taught(), version: 0 } });
   assert.equal(first.statusCode, 200, first.body);
@@ -54,7 +54,7 @@ test("a person saves, reads, replaces and deletes their handwriting", async () =
   assert.equal(saved.version, 1);
   assert.equal(saved.glyphCount, 2);
   assert.deepEqual(saved.profile, taught());
-  assert.deepEqual((await mira.inject({ method: "GET", url: URL })).json(), { ...saved, learning: { last: null, after: null, learned: [], attempt: null, running: false } }, "a read adds what learning did");
+  assert.deepEqual((await mira.inject({ method: "GET", url: URL })).json(), { ...saved, learning: { last: null, after: null, learned: [], attempt: null, running: false, diagrams: null } }, "a read adds what learning did");
 
   // What was saved draws: "lol" in the taught hand.
   const out = renderInkSpec({ items: [{ kind: "write", text: "lol", at: { after: "b1" } }] }, saved.profile!, { seed: 1, change: "c1" });

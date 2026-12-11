@@ -24,6 +24,7 @@ import {
 import { accountIdOf } from "../lib/auth.js";
 import { WHITEBOARD_LIVE_EDITORS, holdsPlace } from "../drawings/whiteboard-live.js";
 import { declareModule } from "../lib/module-gate.js";
+import { writerOf } from "../diagrams/authorship.js";
 
 // Ink on a target (docs/stylus-drawing-build.md, "Data model and routes"). Every route names its target by kind
 // and id, so a single shared item binds the routes of its own ink (`SHARE_RULES` in sharing/policy.ts), and
@@ -118,6 +119,8 @@ export async function drawingRoutes(app: FastifyInstance): Promise<void> {
         elements: batch.elements,
         refused: batch.refused,
         lastInput: body.lastInput,
+        // A key's or the assistant's ink is an agent's, never the person's handwriting.
+        byAgent: writerOf(request) === "agent",
       });
       if (result.wrote) publishInkChange(request.userId, target, { documentId: document.id, pageId: page.id, seq: result.seq, clientId: body.clientId });
       // `wrote`: whether `seq` is this batch's own; when false it is just the page's current seq.

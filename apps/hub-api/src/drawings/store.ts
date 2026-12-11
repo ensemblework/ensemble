@@ -530,6 +530,12 @@ const storedMarks = (row: CurrentRow | undefined): AgentMarks =>
 
 const sameMarks = (a: AgentMarks, b: AgentMarks) => AGENT_MARKS.every((key) => (a[key] ?? null) === (b[key] ?? null));
 
+/** `element` with `by: "agent"` (new ink an agent's request wrote). */
+function markedByAgent(element: StoredElement): StoredElement {
+  const ensemble = "customData" in element ? element.customData?.ensemble : undefined;
+  return { ...element, customData: { ...("customData" in element ? element.customData : {}), ensemble: { ...ensemble, by: "agent" } } } as StoredElement;
+}
+
 /** A tombstone that keeps the marks of the agent ink it erased, so putting that ink back (Undo) keeps it Ensemble's. */
 function withMarks(element: StoredElement, row: CurrentRow | undefined): StoredElement {
   const marks = storedMarks(row);
@@ -553,6 +559,11 @@ type WriteInput = {
   lastInput?: "pen" | "pointer";
   /** Ensemble writing its own ink (an Apply, an Undo of it): the only write that may set `AGENT_MARKS`. Said by the caller. */
   agentInk?: boolean;
+  /**
+   * The request is an agent's (a key, the assistant: `writerOf`), not the person's: its new ink is marked
+   * `by: "agent"`, so it is never read or learned as the person's handwriting.
+   */
+  byAgent?: boolean;
 };
 
 type Prepared = { candidates: StoredElement[]; refused: Refusal[]; spaceBefore: number };
@@ -612,14 +623,17 @@ async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prep
   const losers: string[] = [];
   const winners: StoredElement[] = [];
   let live = locked.element_count;
-  for (const element of candidates) {
-    const row = byId.get(element.id);
+  for (const sent of candidates) {
+    const row = byId.get(sent.id);
+    // New ink from an agent's request is marked as an agent's (and an agent's edit of it keeps that mark even when
+    // its own copy lacks it); what it may carry is then that mark, and only that.
+    const element = input.byAgent && !sent.isDeleted && (!row || (row.agent_by === "agent" && !agentMarks(sent).by)) ? markedByAgent(sent) : sent;
     const stored = row ? { id: row.element_id, version: row.version, versionNonce: row.version_nonce } : null;
     if (stored && stored.version === element.version && stored.versionNonce === element.versionNonce) {
       accepted.push(element.id);
       continue;
     }
-    if (!input.agentInk && !element.isDeleted && !sameMarks(agentMarks(element), storedMarks(row))) {
+    if (!input.agentInk && !element.isDeleted && !sameMarks(agentMarks(element), row ? storedMarks(row) : input.byAgent ? { by: "agent" } : {})) {
       refused.push({ id: element.id, code: "custom_data", reason: "Only Ensemble marks ink as its own writing." });
       continue;
     }
