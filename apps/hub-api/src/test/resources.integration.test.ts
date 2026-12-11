@@ -972,7 +972,7 @@ test("OAuth-only sessions remain real shell accounts, and unverified hosted brow
   process.env.NODE_ENV = "production";
   try {
     const shell = await check(oauth, "GET", "/api/shell", 200, "happy-path");
-    assert.deepEqual(shell.user, { id: oauth.id, email: oauth.email, name: "HTTP test user", avatar: null, emailVerified: false, hasPassword: false });
+    assert.deepEqual(shell.user, { id: oauth.id, email: oauth.email, name: "HTTP test user", avatar: null, emailVerified: false, hasPassword: false, handwritingAi: false });
     assert.equal(shell.verificationRequired, true);
     assert.equal(shell.hostCode, false, "hosted, not the operator: no /api/code calls");
     assert.equal(shell.via, "session");
