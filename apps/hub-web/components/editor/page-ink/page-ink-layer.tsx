@@ -604,7 +604,10 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
         const before = placed.current.get(element.id);
         const box = own ? boxIn(now, own.dom) : null;
         if (own && box && before && before.block === anchor.block && !touched(now.dirty, own)) {
-          const shifted = before.frame && before.frame !== "hidden" ? { ...before.frame, x: before.frame.x + box.x - before.box.x, y: before.frame.y + box.y - before.box.y } : before.frame;
+          const dx = box.x - before.box.x;
+          const dy = box.y - before.box.y;
+          const move = (frame: AnchorFrame): AnchorFrame => ({ ...frame, x: frame.x + dx, y: frame.y + dy });
+          const shifted: InkAnchorFrame = !before.frame || before.frame === "hidden" ? before.frame : Array.isArray(before.frame) ? before.frame.map(move) : move(before.frame as AnchorFrame);
           placed.current.set(element.id, { block: anchor.block, box, frame: shifted });
           return shifted;
         }

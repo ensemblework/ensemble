@@ -1,4 +1,4 @@
-import { type AnchorFrame, type Placement, anchorElement, freeElement, isTombstone, pointsBounds, strokeShape } from "@ensemble/drawing";
+import { type AnchorFrame, type Placement, anchorElement, framesOf, freeElement, isTombstone, pointsBounds, strokeShape } from "@ensemble/drawing";
 import {
   type Bounds,
   type FreedrawElement,
@@ -12,7 +12,7 @@ import {
   isHighlighter,
   ordered,
 } from "./element";
-import { framePoints, frameBounds, placeStroke, rescaleStroke, samePlace } from "./geometry";
+import { framePoints, framePolylines, frameBounds, placeStroke, rescaleStroke, samePlace } from "./geometry";
 import { InkHistory, type InkChange, changeOf, same } from "./history";
 import { type InkMode, PenSense, penRemembered, rememberPen } from "./input";
 import { DEFAULT_STYLES, type DrawingTool, type InkScheme, type InkTool, type ToolStyle } from "./theme";
@@ -37,12 +37,19 @@ export type InkStrokeShape = {
  * but is out of sight (inside a closed toggle), so its ink is neither drawn nor lost; or null when it is
  * gone, so the ink is lost.
  */
-export type InkAnchorFrame = AnchorFrame | "hidden" | null;
+/** Where an anchor is now: one frame, one per line for a mark whose words now wrap otherwise, hidden, or gone. */
+export type InkAnchorFrame = AnchorFrame | readonly AnchorFrame[] | "hidden" | null;
+
+function sameBox(a: AnchorFrame, b: AnchorFrame): boolean {
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
 
 function sameFrame(a: InkAnchorFrame | undefined, b: InkAnchorFrame): boolean {
   if (a === undefined) return false;
   if (!a || !b || a === "hidden" || b === "hidden") return a === b;
-  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+  const listA = framesOf(a);
+  const listB = framesOf(b);
+  return listA.length === listB.length && listA.every((frame, index) => sameBox(frame, listB[index]!));
 }
 
 /** What a mounted `InkLayer.Frame` tells the store. Built by the frame from its props and DOM. */
@@ -469,6 +476,12 @@ export class InkStore {
     return placement ? framePoints(element, placement) : null;
   }
 
+  /** The stroke's centre line at each copy (a mark drawn once per line of its words): the eraser and lasso test all. */
+  polylines(frameId: string, element: FreedrawElement): Array<Array<[number, number]>> | null {
+    const placement = this.placement(frameId, element);
+    return placement ? framePolylines(element, placement) : null;
+  }
+
   // ---------------------------------------------------------------- edits
 
   /**
@@ -763,8 +776,10 @@ export class InkStore {
     const sized = rescaleStroke(element, place.scaleX, place.scaleY);
     const origin = { x: place.x, y: place.y };
     const anchor = host?.anchorFor?.({ bounds, points: centre, highlighter: isHighlighter(element), shape: strokeShape(centre) }) ?? null;
-    const frame = anchor ? host?.frameFor?.(anchor, sized) : null;
-    if (anchor && frame && frame !== "hidden") return anchorElement(sized, anchor, frame, origin);
+    const found = anchor ? host?.frameFor?.(anchor, sized) : null;
+    // A mark is anchored to its words' first line when they span other lines than when drawn.
+    const frame = found && found !== "hidden" ? framesOf(found)[0] : undefined;
+    if (anchor && frame) return anchorElement(sized, anchor, frame, origin);
     if (!ensembleData(element)?.anchor && origin.x === element.x && origin.y === element.y && sized === element) return element;
     return freeElement(sized, origin);
   }

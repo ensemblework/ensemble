@@ -31,7 +31,16 @@ Object.defineProperty(window.Range.prototype, "getClientRects", {
     if (block.hasAttribute("data-shut")) return [];
     const start = offsetIn(block, this.startContainer, this.startOffset);
     const end = offsetIn(block, this.endContainer, this.endOffset);
-    return [rect(start * CHAR, Number(block.getAttribute("data-y")), (end - start) * CHAR, LINE)];
+    const top = Number(block.getAttribute("data-y"));
+    // A block with `data-wrap` breaks its lines every that many characters.
+    const wrap = Number(block.getAttribute("data-wrap") ?? 0);
+    if (!wrap) return [rect(start * CHAR, top, (end - start) * CHAR, LINE)];
+    const rects: DOMRect[] = [];
+    for (let from = start; from < end; from = (Math.floor(from / wrap) + 1) * wrap) {
+      const to = Math.min(end, (Math.floor(from / wrap) + 1) * wrap);
+      rects.push(rect((from % wrap) * CHAR, top + Math.floor(from / wrap) * LINE, (to - from) * CHAR, LINE));
+    }
+    return rects;
   },
 });
 Object.defineProperty(window.Element.prototype, "getClientRects", {
@@ -44,12 +53,13 @@ Object.defineProperty(window.Element.prototype, "getClientRects", {
 });
 const origin = rect(0, 0, 600, 1000);
 
-function page(...rows: Array<{ id: string; text: string; html?: string; shut?: boolean }>): PageBlock[] {
+function page(...rows: Array<{ id: string; text: string; html?: string; shut?: boolean; wrap?: number }>): PageBlock[] {
   document.body.innerHTML = "";
   return rows.map((row, index) => {
     const dom = document.createElement("p");
     dom.setAttribute("data-y", String(index * 30));
     if (row.shut) dom.setAttribute("data-shut", "");
+    if (row.wrap) dom.setAttribute("data-wrap", String(row.wrap));
     if (row.html) dom.innerHTML = row.html;
     else dom.textContent = row.text;
     document.body.append(dom);
@@ -77,9 +87,13 @@ describe("finding a mark's words again", () => {
 });
 
 describe("where a mark is now", () => {
-  it("is the words' box in its block, or the first line's when they span other lines", () => {
+  it("is the words' box in its block, or one box per line when they span other lines than when drawn", () => {
     const blocks = page({ id: "a", text: "Hello world again" }, { id: "b", text: "Next" });
     assert.deepEqual(textPlace(blocks, anchor({}), null, origin), { frame: { x: 60, y: 0, w: 50, h: LINE }, moved: undefined });
+    // "world again", drawn on one line, now wraps after "world ": the mark is drawn on each line.
+    const wrapped = page({ id: "a", text: "Hello world again", wrap: 12 });
+    const two = anchor({ quote: "world again", suffix: "", start: 6, end: 17, w: 110 });
+    assert.deepEqual(textPlace(wrapped, two, null, origin).frame, [{ x: 60, y: 0, w: 60, h: LINE }, { x: 0, y: LINE, w: 50, h: LINE }]);
   });
 
   it("follows the words into the next block after a split, and says so to re-anchor", () => {

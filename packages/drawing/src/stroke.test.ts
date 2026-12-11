@@ -6,7 +6,9 @@ import { newFreedraw } from "./factory.js";
 import {
   classifyStroke,
   distanceToSegment,
+  frameBounds,
   framePoints,
+  framePolylines,
   darkInk,
   inkColor,
   inkOnNodes,
@@ -15,6 +17,7 @@ import {
   placeStroke,
   polylineWithin,
   rescaleStroke,
+  samePlace,
   strokeOptions,
   strokeRadius,
   strokeShape,
@@ -259,6 +262,34 @@ test("placeStroke: a circle around words keeps its proportions, an underline str
   assert.equal(lost.state, "lost");
   assert.deepEqual([lost.x, lost.y], [100, 62]);
   assert.equal(placeStroke(newFreedraw({ x: 3, y: 4, points: [[0, 0], [1, 1]] }), () => null).state, "free");
+});
+
+test("a mark whose words now wrap is drawn once per line, each copy fitted to its line", () => {
+  const words = { x: 100, y: 40, w: 80, h: 20 };
+  const anchor = { kind: "text" as const, block: "b1", quote: "two words", start: 0, end: 9, lines: 1, w: 80, h: 20 };
+  const ring = anchorElement(newFreedraw({ x: 95, y: 35, points: oval(45, 15, 45, 14).map((p) => [p.x, p.y] as const), pressures: [] }), anchor, words, { x: 95, y: 35 });
+  const line = anchorElement(newFreedraw({ x: 100, y: 62, points: straight(0, 0, 80, 1).map((p) => [p.x, p.y] as const), pressures: [] }), anchor, words, { x: 100, y: 62 });
+  // "two" ends the first line, "words" starts the next.
+  const lines = [{ x: 400, y: 40, w: 30, h: 20 }, { x: 0, y: 70, w: 50, h: 20 }];
+  const underlined = placeStroke(line, () => lines);
+  assert.equal(underlined.state, "anchored");
+  assert.deepEqual([underlined.x, underlined.scaleX], [400, 30 / 80], "the first copy fits the first line");
+  assert.deepEqual(underlined.copies, [{ x: 0, y: 70 + 22, scaleX: 50 / 80, scaleY: 1 }], "and one more on the next line, fitted to it");
+  const ringed = placeStroke(ring, () => lines);
+  assert.equal(ringed.copies?.length, 1);
+  for (const copy of [ringed, ...(ringed.copies ?? [])]) assert.equal(copy.scaleX, copy.scaleY, "each loop keeps its proportions");
+  // Its box takes in every copy, and the eraser and lasso see every copy's centre line.
+  const box = frameBounds(line, underlined);
+  assert.ok(box.minX < 1 && box.maxX > 429 && box.minY < 63 && box.maxY > 91);
+  const polylines = framePolylines(line, underlined);
+  assert.equal(polylines.length, 2);
+  assert.ok(polylineWithin(polylines[1]!, 25, 92, 2), "the second copy is where the second line is");
+  assert.ok(!samePlace(underlined, { ...underlined, copies: [] }), "copies are part of where a mark is");
+  // An SVG export draws each copy.
+  const svg = inkToSvg([line], { frameFor: () => lines }).markup;
+  assert.equal(svg.match(/<path /g)?.length, 2);
+  // One frame: one copy, as before.
+  assert.equal(placeStroke(line, () => words).copies, undefined);
 });
 
 test("rescaleStroke keeps a stroke's on-screen size when it is re-anchored at scale 1", () => {

@@ -1,6 +1,6 @@
 import { getStroke, type StrokeOptions } from "perfect-freehand";
 
-import { type AnchorFrame, type Placement, placeElement } from "./anchor.js";
+import { type AnchorFrame, type AnchorFrames, type PlaceCopy, type Placement, framesOf, placeElement } from "./anchor.js";
 import type { Anchor, FreedrawElement, StoredElement } from "./types.js";
 
 /**
@@ -115,7 +115,7 @@ export function pointsBounds(points: readonly (readonly [number, number])[]): Ex
 }
 
 /** Where a stroke is drawn: its origin and scale in the host's coordinates (a `Placement` from `placeStroke`). */
-export type StrokePlace = Pick<Placement, "x" | "y" | "scaleX" | "scaleY">;
+export type StrokePlace = Pick<Placement, "x" | "y" | "scaleX" | "scaleY" | "copies">;
 
 function centre(points: readonly (readonly [number, number])[]): [number, number] {
   const box = pointsBounds(points);
@@ -168,21 +168,44 @@ export function polylineWithin(points: readonly (readonly [number, number])[], c
  * proportions, taking the smaller of the two scales and centred in the words' box; an underline, a
  * strike-through, or a highlight stretches with the words. Lost ink is placed at its last absolute position.
  */
-export function placeStroke(element: FreedrawElement, frameFor: (anchor: Anchor) => AnchorFrame | null | undefined): Placement {
+export function placeStroke(element: FreedrawElement, frameFor: (anchor: Anchor) => AnchorFrames | null | undefined): Placement {
   const placement = placeElement(element, frameFor);
   const anchor = element.customData?.ensemble?.anchor;
   if (placement.state !== "anchored" || anchor?.kind !== "text" || markFit(element) !== "keep") return placement;
-  const frame = frameFor(anchor);
-  if (!frame || placement.scaleX === placement.scaleY) return placement;
-  const scale = Math.min(placement.scaleX, placement.scaleY);
-  const w = frame.w ?? anchor.w;
-  const h = frame.h ?? anchor.h;
-  return { ...placement, scaleX: scale, scaleY: scale, x: frame.x + (w - anchor.w * scale) / 2 + element.x * scale, y: frame.y + (h - anchor.h * scale) / 2 + element.y * scale };
+  const frames = framesOf(frameFor(anchor));
+  // Each copy of a loop keeps its proportions in its own line's box.
+  const keep = (frame: AnchorFrame, place: PlaceCopy): PlaceCopy => {
+    if (place.scaleX === place.scaleY) return place;
+    const scale = Math.min(place.scaleX, place.scaleY);
+    const w = frame.w ?? anchor.w;
+    const h = frame.h ?? anchor.h;
+    return { scaleX: scale, scaleY: scale, x: frame.x + (w - anchor.w * scale) / 2 + element.x * scale, y: frame.y + (h - anchor.h * scale) / 2 + element.y * scale };
+  };
+  const places = [placement, ...(placement.copies ?? [])];
+  if (!frames.length || frames.length !== places.length) return placement;
+  const [first, ...rest] = frames.map((frame, index) => keep(frame, places[index]!));
+  return { ...first!, state: placement.state, ...(rest.length ? { copies: rest } : {}) };
+}
+
+function sameCopy(a: PlaceCopy, b: PlaceCopy): boolean {
+  return a.x === b.x && a.y === b.y && a.scaleX === b.scaleX && a.scaleY === b.scaleY;
 }
 
 export function samePlace(a: StrokePlace | null | undefined, b: StrokePlace | null | undefined): boolean {
   if (!a || !b) return a === b;
-  return a.x === b.x && a.y === b.y && a.scaleX === b.scaleX && a.scaleY === b.scaleY;
+  const copiesA = a.copies ?? [];
+  const copiesB = b.copies ?? [];
+  return sameCopy(a, b) && copiesA.length === copiesB.length && copiesA.every((copy, index) => sameCopy(copy, copiesB[index]!));
+}
+
+/** Every copy of a placement, the first first: one for most strokes, one per line for a mark whose words wrap. */
+export function placeCopies(place: StrokePlace): readonly PlaceCopy[] {
+  return place.copies?.length ? [place, ...place.copies] : [place];
+}
+
+/** The stroke's centre line at each of its copies (`framePoints` per copy): the eraser and lasso test them all. */
+export function framePolylines(element: Pick<FreedrawElement, "x" | "y" | "angle" | "points">, place: StrokePlace): Array<Array<[number, number]>> {
+  return placeCopies(place).map((copy) => framePoints(element, copy));
 }
 
 /** The stroke's centre line in the host's coordinates: rotated, scaled, and moved to `place`. */
@@ -205,11 +228,22 @@ export function framePoints(element: Pick<FreedrawElement, "x" | "y" | "angle" |
   });
 }
 
-/** Box of the inked area in the host's coordinates, padded by the widest the stroke can draw. */
+/** Box of the inked area in the host's coordinates (all its copies), padded by the widest the stroke can draw. */
 export function frameBounds(element: Pick<FreedrawElement, "x" | "y" | "angle" | "points" | "strokeWidth">, place?: StrokePlace): Extent {
-  const box = pointsBounds(framePoints(element, place));
-  const pad = strokeRadius(element.strokeWidth) * Math.max(Math.abs(place?.scaleX ?? 1), Math.abs(place?.scaleY ?? 1));
-  return { minX: box.minX - pad, minY: box.minY - pad, maxX: box.maxX + pad, maxY: box.maxY + pad };
+  const copies = place ? placeCopies(place) : [undefined];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const copy of copies) {
+    const box = pointsBounds(framePoints(element, copy));
+    const pad = strokeRadius(element.strokeWidth) * Math.max(Math.abs(copy?.scaleX ?? 1), Math.abs(copy?.scaleY ?? 1));
+    minX = Math.min(minX, box.minX - pad);
+    minY = Math.min(minY, box.minY - pad);
+    maxX = Math.max(maxX, box.maxX + pad);
+    maxY = Math.max(maxY, box.maxY + pad);
+  }
+  return { minX, minY, maxX, maxY };
 }
 
 /**
@@ -383,7 +417,7 @@ export type InkSvgOptions = {
    * Where each anchor is now (a diagram's node boxes, say): anchored ink is placed on it with `placeStroke`,
    * and ink whose anchor is gone is left out, as the ink layer hides it.
    */
-  frameFor?: (anchor: Anchor) => AnchorFrame | null | undefined;
+  frameFor?: (anchor: Anchor) => AnchorFrames | null | undefined;
   /** Space around the strokes, in the strokes' units. Default 8. */
   padding?: number;
   /** Shown colour for a stroke colour (a dark theme maps it). Default: the stored colour. */
@@ -427,8 +461,11 @@ export function inkToSvg(elements: readonly StoredElement[], options: InkSvgOpti
     if (box.maxY > maxY) maxY = box.maxY;
     const color = safeColor(options.color ? options.color(element.strokeColor, element) : element.strokeColor);
     const opacity = Number.isFinite(element.opacity) && element.opacity < 100 ? ` fill-opacity="${round(Math.max(0, element.opacity) / 100)}"` : "";
-    const transform = strokeTransform(element, { x: Number(round(place.x)), y: Number(round(place.y)), scaleX: Number(round(place.scaleX)), scaleY: Number(round(place.scaleY)) });
-    paths.push(`<path d="${options.path ? options.path(element) : strokeSvgPath(element)}" transform="${transform}" fill="${color}"${opacity}/>`);
+    const d = options.path ? options.path(element) : strokeSvgPath(element);
+    for (const copy of placeCopies(place)) {
+      const transform = strokeTransform(element, { x: Number(round(copy.x)), y: Number(round(copy.y)), scaleX: Number(round(copy.scaleX)), scaleY: Number(round(copy.scaleY)) });
+      paths.push(`<path d="${d}" transform="${transform}" fill="${color}"${opacity}/>`);
+    }
   }
   if (!paths.length) return { svg: '<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0"/>', markup: "", bounds: null };
   const bounds = { minX: minX - padding, minY: minY - padding, maxX: maxX + padding, maxY: maxY + padding };

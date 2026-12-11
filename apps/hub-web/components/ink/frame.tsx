@@ -3,7 +3,7 @@
 import { type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Bounds, type FreedrawElement, type InkAnchor, type InkElement, type Point, isFreedraw, isHighlighter } from "./element";
 import { useHubScheme, useInkContext } from "./context";
-import { type Placement, intersects, padBounds, unionBounds } from "./geometry";
+import { type Placement, type StrokePlace, intersects, padBounds, unionBounds } from "./geometry";
 import type { FrameSnapshot, InkAnchorFrame, InkChangeMeta, InkFrameHost, InkStrokeShape } from "./store";
 import { strokeSvgPath, strokeTransform } from "@ensemble/drawing";
 import { type InkScheme, displayColor } from "./theme";
@@ -131,15 +131,23 @@ function clientToSvg(svg: SVGSVGElement | null, x: number, y: number): Point {
 type StrokeProps = { element: FreedrawElement; placement: Placement; scheme: InkScheme; offset: Point | null };
 
 const InkStroke = memo(function InkStroke({ element, placement, scheme, offset }: StrokeProps) {
-  const transform = strokeTransform(element, placement);
+  const d = pathOf(element);
+  const fill = displayColor(element.strokeColor, scheme, isHighlighter(element));
+  const fillOpacity = element.opacity < 100 ? element.opacity / 100 : undefined;
+  const at = (place: StrokePlace) => {
+    const transform = strokeTransform(element, place);
+    return offset ? `translate(${offset.x} ${offset.y}) ${transform}` : transform;
+  };
+  const stroke = <path d={d} transform={at(placement)} fill={fill} fillOpacity={fillOpacity} data-ink-id={element.id} />;
+  if (!placement.copies?.length) return stroke;
+  // A mark whose words now wrap is drawn once more on each further line (`data-ink-copy`, not counted as a stroke).
   return (
-    <path
-      d={pathOf(element)}
-      transform={offset ? `translate(${offset.x} ${offset.y}) ${transform}` : transform}
-      fill={displayColor(element.strokeColor, scheme, isHighlighter(element))}
-      fillOpacity={element.opacity < 100 ? element.opacity / 100 : undefined}
-      data-ink-id={element.id}
-    />
+    <>
+      {stroke}
+      {placement.copies.map((copy, index) => (
+        <path key={index} d={d} transform={at(copy)} fill={fill} fillOpacity={fillOpacity} data-ink-copy={element.id} />
+      ))}
+    </>
   );
 });
 

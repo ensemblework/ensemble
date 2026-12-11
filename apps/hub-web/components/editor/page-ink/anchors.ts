@@ -246,14 +246,15 @@ export function searchOrder(blocks: readonly PageBlock[], anchor: TextAnchor, at
 }
 
 export type TextPlace = {
-  frame: AnchorFrame | "hidden" | null;
+  /** The words' box, or one box per line when they span other lines than when drawn (the mark is drawn on each). */
+  frame: AnchorFrame | AnchorFrame[] | "hidden" | null;
   /** The words were found in another block than the anchor names (a split or a join): the mark moves there. */
   moved?: { block: string; start: number; end: number };
 };
 
 /**
  * The box a mark's words are in now: their union box when they span as many lines as when drawn, otherwise
- * the first line's box (build doc D1). The mark's own block keeps it while its words there have any of their
+ * one box per line, and the mark is drawn on each (build doc D1). The mark's own block keeps it while its words there have any of their
  * context, so an edit beside them never sends the mark to a copy of the line nearby. Only when the own block
  * has the words bare, or not at all, do the other blocks in the search order count, the most context first:
  * after a split the words follow their context into the new block even when a copy stays behind, and the own
@@ -289,7 +290,8 @@ export function textPlace(
       continue;
     }
     const moved = block.id && block.id !== anchor.block ? { block: block.id, start, end: start + anchor.quote.length } : undefined;
-    if (lines.length !== anchor.lines) return { frame: lines[0]!, moved };
+    // Wrapped otherwise than when drawn: the mark is drawn once per line, each copy fitted to its line.
+    if (lines.length !== anchor.lines) return { frame: lines.length === 1 ? lines[0]! : lines, moved };
     const left = Math.min(...lines.map((line) => line.x));
     const right = Math.max(...lines.map((line) => line.x + line.w));
     const last = lines[lines.length - 1]!;

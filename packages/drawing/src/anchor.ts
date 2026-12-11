@@ -8,13 +8,30 @@ import type { Anchor, BlockAnchor, DrawingElement, EnsembleData, NodeAnchor, Poi
  * - block: the block's top-left, and `w` the column width now;
  * - node: the node's position and size;
  * - text: the box the host fits the mark to (the marked words' union box when they span as many lines as
- *   when drawn, otherwise the first line's box).
+ *   when drawn; otherwise one box per line, and the mark is drawn once on each).
  */
 export interface AnchorFrame {
   x: number;
   y: number;
   w?: number;
   h?: number;
+}
+
+/** What a host answers for an anchor: one frame, or one per line for a mark whose words now wrap otherwise. */
+export type AnchorFrames = AnchorFrame | readonly AnchorFrame[];
+
+/** The frames in an answer, first first; none for no answer. */
+export function framesOf(found: AnchorFrames | null | undefined): readonly AnchorFrame[] {
+  if (!found) return [];
+  return Array.isArray(found) ? (found as readonly AnchorFrame[]) : [found as AnchorFrame];
+}
+
+/** Where one copy of an element is drawn: its origin in host coordinates and the scale for its points and size. */
+export interface PlaceCopy {
+  x: number;
+  y: number;
+  scaleX: number;
+  scaleY: number;
 }
 
 export type PlacementState = "free" | "anchored" | "lost";
@@ -30,6 +47,8 @@ export interface Placement {
   scaleX: number;
   scaleY: number;
   state: PlacementState;
+  /** A mark whose words now wrap otherwise than when drawn: the same stroke again on each further line. */
+  copies?: readonly PlaceCopy[];
 }
 
 /** An axis-aligned box in one coordinate space. */
@@ -68,29 +87,34 @@ function ratio(now: number | undefined, then: number | undefined): number {
  * Places an element in the host's coordinates. `frameFor` returns where the anchor is now, or nothing when
  * it is gone. Block ink scales uniformly with the column (`frame.w` over the width it was drawn at); node ink
  * scales with the node; a text mark stretches to the box the host found the words in (a host that wants a
- * circle to keep its proportions takes the smaller of the two scales).
+ * circle to keep its proportions takes the smaller of the two scales). Given one frame per line (a mark whose
+ * words now wrap otherwise), the element is placed on the first and drawn again on each other (`copies`).
  */
 export function placeElement(
   element: Pick<DrawingElement, "x" | "y" | "customData">,
-  frameFor: (anchor: Anchor) => AnchorFrame | null | undefined,
+  frameFor: (anchor: Anchor) => AnchorFrames | null | undefined,
 ): Placement {
   const data = element.customData?.ensemble;
   const anchor = data?.anchor;
   if (!anchor) return { x: element.x, y: element.y, scaleX: 1, scaleY: 1, state: "free" };
-  const frame = frameFor(anchor);
-  if (!frame) {
+  const frames = framesOf(frameFor(anchor));
+  if (!frames.length) {
     const at = data?.at ?? { x: element.x, y: element.y };
     return { x: at.x, y: at.y, scaleX: 1, scaleY: 1, state: "lost" };
   }
-  let scaleX: number;
-  let scaleY: number;
-  if (anchor.kind === "block") {
-    scaleX = scaleY = ratio(frame.w, data?.w);
-  } else {
-    scaleX = ratio(frame.w, anchor.w);
-    scaleY = ratio(frame.h, anchor.h);
-  }
-  return { x: frame.x + element.x * scaleX, y: frame.y + element.y * scaleY, scaleX, scaleY, state: "anchored" };
+  const place = (frame: AnchorFrame): PlaceCopy => {
+    let scaleX: number;
+    let scaleY: number;
+    if (anchor.kind === "block") {
+      scaleX = scaleY = ratio(frame.w, data?.w);
+    } else {
+      scaleX = ratio(frame.w, anchor.w);
+      scaleY = ratio(frame.h, anchor.h);
+    }
+    return { x: frame.x + element.x * scaleX, y: frame.y + element.y * scaleY, scaleX, scaleY };
+  };
+  const [first, ...rest] = frames.map(place);
+  return { ...first!, state: "anchored", ...(rest.length ? { copies: rest } : {}) };
 }
 
 function withEnsemble<T extends DrawingElement>(element: T, data: EnsembleData | undefined): T {

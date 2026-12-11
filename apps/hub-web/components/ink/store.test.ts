@@ -259,6 +259,28 @@ test("reflow with `only` asks the host about the strokes that may have moved and
   assert.deepEqual(asked, ["b2"], "and the frame's render asks nothing more");
 });
 
+test("a mark whose words now wrap is placed once per line, and its box and centre lines take in every copy", () => {
+  const words = { x: 100, y: 40, w: 80, h: 20 };
+  let wrapped = false;
+  const textHost = host({
+    anchorFor: () => ({ kind: "text", block: "b1", quote: "two words", start: 0, end: 9, lines: 1, w: 80, h: 20 }),
+    frameFor: () => (wrapped ? [{ x: 400, y: 40, w: 30, h: 20 }, { x: 0, y: 70, w: 50, h: 20 }] : words),
+  });
+  const store = new InkStore();
+  store.attach("p", textHost);
+  const drawn = stroke([[100, 62], [180, 62]]);
+  const mark = store.anchored(textHost, drawn, own(drawn));
+  store.commit("p", [mark], { input: "pen" });
+  assert.equal(store.placement("p", mark)!.copies, undefined, "on one line: one copy");
+  wrapped = true;
+  store.reflow("p");
+  const placement = store.placement("p", mark)!;
+  assert.equal(placement.copies?.length, 1, "wrapped: one more on the next line");
+  assert.equal(store.polylines("p", mark)?.length, 2, "the eraser and lasso see both");
+  const bounds = store.bounds("p", mark)!;
+  assert.ok(bounds.minX < 5 && bounds.maxX > 425, "its box spans both lines' copies");
+});
+
 test("node ink scales with the node, and moving it keeps its on-screen size", () => {
   const node = { x: 100, y: 50, w: 200, h: 80 };
   const store = new InkStore();

@@ -242,6 +242,22 @@ try {
     const mark = await boxOfStroke(page, 0);
     assert.ok(mark.x <= words.x + 4 && mark.x + mark.width >= words.x + words.w - 4, `${name}: the loop still holds the words`);
     assert.ok(Math.abs(mark.y + mark.height / 2 - (words.y + words.h / 2)) < 12, `${name}: on their line`);
+    // Where the words wrap otherwise than when drawn, the loop is drawn again on each further line.
+    const fragments = await page.evaluate(() => {
+      const walker = document.createTreeWalker(document.querySelector(".ProseMirror"), NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = node.textContent.indexOf("the north,");
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + "the north,".length);
+        const tops = [...new Set([...range.getClientRects()].filter((rect) => rect.width > 1).map((rect) => Math.round(rect.top)))];
+        return tops.length;
+      }
+      return 0;
+    });
+    const copies = await page.locator(".ink-frame path[data-ink-copy]").count();
+    assert.equal(copies, fragments - 1, `${name}: ${fragments} line(s) of words, ${copies} more cop(ies) of the loop`);
   }
 
   // ── Words that move with no edit and no resize take their marks: type settings, a web font arriving ──
