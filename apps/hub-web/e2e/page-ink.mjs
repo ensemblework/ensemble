@@ -471,22 +471,15 @@ try {
   await until(async () => (await serverInk("page", seedsId)).length === 2, "the margin note is saved");
   const note = (await serverInk("page", seedsId)).find((element) => element.customData.ensemble.anchor.kind === "block");
   assert.deepEqual([note.customData.ensemble.anchor.id, note.customData.ensemble.anchor.line?.quote], [toggleId, "Water the beans on Friday."], "it keeps the toggle's body line");
-  // A pointer rests on the trigger before it clicks: the block controls slide over from the body line the
-  // pen last hovered (their `left` eases for 120 ms), and a press and lift inside that slide lift on the grip.
-  const fold = async () => {
-    const trigger = folded.page.locator(".toggle-block-trigger");
-    await trigger.hover();
-    await folded.page.waitForTimeout(250);
-    await trigger.click();
-  };
-  await fold();
+  // Straight after the pen beside the body line: the block controls it moved there don't take this click.
+  await folded.page.locator(".toggle-block-trigger").click();
   await folded.page.waitForTimeout(800);
   assert.equal(await strokes(folded.page), 0, "closed: neither the mark nor the margin note is drawn, on the word above or anywhere");
   assert.equal(await folded.page.locator(".page-ink-status").count(), 0, "and not lost");
   await folded.page.waitForTimeout(1200);
   const kept = (await marksOn("page", seedsId))[0];
   assert.deepEqual(kept.customData.ensemble.anchor, markIn.customData.ensemble.anchor, "and nothing re-anchored it");
-  await fold();
+  await folded.page.locator(".toggle-block-trigger").click();
   await until(async () => (await strokes(folded.page)) === 2, "open again: the mark and the note are back");
   const back = await wordBox(folded.page, "beans", false, 1);
   const shown = await boxOfStroke(folded.page, 0);
