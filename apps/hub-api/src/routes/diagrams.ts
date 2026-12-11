@@ -8,7 +8,7 @@ import { declareModule } from "../lib/module-gate.js";
 import { sseHub } from "../lib/sse.js";
 import { copyInk, judgeDiagramInk, readPage } from "../drawings/store.js";
 import { authorOf, madeAfter } from "../diagrams/authorship.js";
-import { startOf } from "../diagrams/started-from.js";
+import { startOf, startingText } from "../diagrams/started-from.js";
 import { inkOnNodes, strokeSvgPath, type FreedrawElement } from "@ensemble/drawing";
 import { hasModule } from "@ensemble/shared-types";
 import { accountIdOf } from "../lib/auth.js";
@@ -308,7 +308,10 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
           ...(normalized
             ? { source: normalized.source, document: normalized.model as unknown as Prisma.InputJsonValue, ...madeAfter(current, authorOf(request)) }
             : {}),
-          ...(normalized && body.imported ? { startedFrom: "mermaid", startedWith: normalized.source } : {}),
+          // The start the import replaces stays a start: undoing the import, or restoring past it, brings back given text.
+          ...(normalized && body.imported
+            ? { startedFrom: "mermaid", startedWith: normalized.source, startedBefore: current.startedBefore ?? current.startedWith ?? startingText(current.startedFrom) }
+            : {}),
           version: { increment: 1 },
         },
       });
@@ -397,6 +400,7 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
           madeByAccount: current.madeByAccount,
           startedFrom: current.startedFrom,
           startedWith: current.source,
+          copiedFrom: current.id,
         },
       });
       // The diagram's ink comes along, anchored to the same node ids (docs/stylus-drawing-build.md), unless the space's ink is full.

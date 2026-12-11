@@ -95,6 +95,11 @@ export interface EnsembleData {
   text?: string;
   /** Whiteboard text-ink attachment: the stroke shares an innermost group with exactly one text element. */
   attached?: true;
+  /**
+   * Set by Ensemble when an agent recoloured or re-widthed ink it did not write: still the writer's hand (read as
+   * theirs), but its colour and width are not learned as their pen's.
+   */
+  restyled?: "agent";
 }
 
 export interface CustomData {

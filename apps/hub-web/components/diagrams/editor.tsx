@@ -268,6 +268,8 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
   const printed = useRef("");
   /** Mermaid text was pasted in and converted since the last save: the next save says so, so it is where the diagram starts. */
   const imported = useRef(false);
+  /** The text that import made, so undo and redo carry the flag: stepping back past it is not an import any more. */
+  const importedText = useRef<string | null>(null);
   const dirtyRef = useRef(false);
   const codeRef = useRef<DiagramCodeHandle>(null);
   const parseTimer = useRef<number | null>(null);
@@ -343,6 +345,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
   const adopt = (source: string, nextVersion: number) => {
     epoch.current += 1;
     imported.current = false;
+    importedText.current = null;
     const parsed = parseDiagram(source);
     printed.current = source;
     textRef.current = source;
@@ -523,6 +526,8 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
       parseTimer.current = null;
     }
     restoring.current = true;
+    // The import goes with the text it made: undone, the next save is not one; redone, it is again.
+    if (importedText.current !== null) imported.current = source === importedText.current;
     const parsed = parseDiagram(source);
     const current = modelRef.current;
     printed.current = source;
@@ -565,6 +570,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     if (looksLikeMermaid(value) && errorCount(parsed.diagnostics) === 0) {
       const converted = printDiagram(parsed.model);
       imported.current = true;
+      importedText.current = converted;
       printed.current = converted;
       textRef.current = converted;
       setText(converted);

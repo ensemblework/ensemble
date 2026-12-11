@@ -509,7 +509,9 @@ type CurrentRow = {
   agent_by: string | null;
   agent_change: string | null;
   agent_text: string | null;
-  /** The stored element's look (`LOOK`) and anchor, read only for an agent's write (`reshaped`). */
+  /** `restyled: "agent"`: an agent recoloured or re-widthed ink it did not write (`restyled`). */
+  agent_restyled: string | null;
+  /** The stored element's hand and pen (`HAND`, `PEN`) and anchor, read only for an agent's write. */
   look: Record<string, unknown> | null;
   anchor: unknown;
 };
@@ -548,27 +550,50 @@ function sameJson(a: unknown, b: unknown): boolean {
 }
 
 /**
- * What learning reads of a stroke as the person's hand (drawings/style-learning.ts: its points, pressures, pen colour
- * and width), and its turn, with the value an element without it has. Moving it (`x`, `y`) is not in it.
+ * A stroke's hand: its points and pressures, and whether the pressures are real (drawings/style-learning.ts reads
+ * them as the person's writing), with the value a stroke without them has. Moving it (`x`, `y`) is not in it.
  */
-const LOOK = { points: [], pressures: [], simulatePressure: false, strokeColor: null, strokeWidth: null, angle: 0 } as const satisfies Record<string, unknown>;
-const LOOK_KEYS = Object.keys(LOOK) as Array<keyof typeof LOOK>;
+const HAND = { points: [], pressures: [], simulatePressure: false } as const satisfies Record<string, unknown>;
+/** A stroke's pen, which learning reads as the person's colour, palette and width. */
+const PEN = { strokeColor: null, strokeWidth: null } as const satisfies Record<string, unknown>;
 
-/**
- * Whether an agent's write changes what an element it did not write looks like or where it is anchored: new points,
- * pressures, colour, width or turn, a new anchor, or bringing an erased stroke back (its tombstone keeps none of
- * that to compare with, so any ink could come back). Such a stroke is no longer the person's hand.
- */
-function reshaped(sent: StoredElement, row: CurrentRow): boolean {
+function differs(fields: Record<string, unknown>, sent: StoredElement, row: CurrentRow): boolean {
   const own = sent as unknown as Record<string, unknown>;
-  const anchor = "customData" in sent ? ((sent.customData?.ensemble as { anchor?: unknown } | undefined)?.anchor ?? null) : null;
-  if (!sameJson(anchor, row.anchor)) return true;
-  return LOOK_KEYS.some((key) => !sameJson(own[key] ?? LOOK[key], row.look?.[key] ?? LOOK[key]));
+  return Object.entries(fields).some(([key, empty]) => !sameJson(own[key] ?? empty, row.look?.[key] ?? empty));
 }
 
-/** A tombstone that keeps the marks of the agent ink it erased, so putting that ink back (Undo) keeps it Ensemble's. */
+/** Freedraw, the only ink read or learned as a person's hand: an agent's write stamps nothing else. */
+const isStroke = (type: unknown) => type === "freedraw";
+
+/**
+ * Whether an agent's write changes the hand of a stroke it did not write: new points or pressures, a new anchor, or
+ * bringing an erased stroke back (its tombstone keeps none of that to compare with, so any ink could come back).
+ * Such a stroke is no longer the person's hand (`by: "agent"`).
+ */
+function rehanded(sent: StoredElement, row: CurrentRow): boolean {
+  const anchor = "customData" in sent ? ((sent.customData?.ensemble as { anchor?: unknown } | undefined)?.anchor ?? null) : null;
+  return !sameJson(anchor, row.anchor) || differs(HAND, sent, row);
+}
+
+/**
+ * `element` with Ensemble's `restyled` mark as the server decides it, whatever the request sent: on when an agent
+ * recoloured or re-widthed a stroke it did not write (still the person's hand, but not their pen), kept once set,
+ * and off on anything else (a copy of a restyled stroke is a new stroke of the person's).
+ */
+function withRestyled(element: StoredElement, on: boolean): StoredElement {
+  const ensemble = "customData" in element ? (element.customData?.ensemble as Record<string, unknown> | undefined) : undefined;
+  if (on === (ensemble?.restyled === "agent")) return element;
+  if (on) return { ...element, customData: { ...("customData" in element ? element.customData : {}), ensemble: { ...ensemble, restyled: "agent" } } } as StoredElement;
+  const { restyled: _restyled, ...rest } = ensemble ?? {};
+  return { ...element, customData: { ...("customData" in element ? element.customData : {}), ensemble: rest } } as StoredElement;
+}
+
+/**
+ * A tombstone that keeps the marks of the agent ink it erased (and a stroke's `restyled`), so putting that ink back
+ * (Undo) keeps it as it was.
+ */
 function withMarks(element: StoredElement, row: CurrentRow | undefined): StoredElement {
-  const marks = storedMarks(row);
+  const marks: Record<string, string> = { ...storedMarks(row), ...(row?.agent_restyled ? { restyled: row.agent_restyled } : {}) };
   if (!element.isDeleted || !Object.keys(marks).length || "customData" in element) return element;
   return { ...element, customData: { ensemble: marks } } as StoredElement;
 }
@@ -591,8 +616,9 @@ type WriteInput = {
   agentInk?: boolean;
   /**
    * The request is an agent's (a key, the assistant: `writerOf`), not the person's: its new ink is marked
-   * `by: "agent"`, and so is a stroke of the person's it redraws, re-presses, recolours, re-widths, turns or re-anchors
-   * (`reshaped`), so neither is ever read or learned as the person's handwriting.
+   * `by: "agent"`, and so is a stroke of the person's it redraws, re-presses, re-anchors or brings back (`rehanded`), so
+   * neither is ever read or learned as the person's handwriting. One it only recolours or re-widths is `restyled`:
+   * still read as the person's, but not learned as their pen's colour or width.
    */
   byAgent?: boolean;
 };
@@ -645,10 +671,9 @@ async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prep
     ? await tx.$queryRaw<CurrentRow[]>`
         SELECT element_id, version, version_nonce, is_deleted, size, data->>'type' AS type,
           data->'customData'->'ensemble'->>'by' AS agent_by, data->'customData'->'ensemble'->>'change' AS agent_change,
-          data->'customData'->'ensemble'->>'text' AS agent_text,
+          data->'customData'->'ensemble'->>'text' AS agent_text, data->'customData'->'ensemble'->>'restyled' AS agent_restyled,
           CASE WHEN ${input.byAgent === true} THEN jsonb_build_object('points', data->'points', 'pressures', data->'pressures',
-            'simulatePressure', data->'simulatePressure', 'strokeColor', data->'strokeColor', 'strokeWidth', data->'strokeWidth',
-            'angle', data->'angle') END AS look,
+            'simulatePressure', data->'simulatePressure', 'strokeColor', data->'strokeColor', 'strokeWidth', data->'strokeWidth') END AS look,
           CASE WHEN ${input.byAgent === true} THEN data->'customData'->'ensemble'->'anchor' END AS anchor
         FROM drawing_elements
         WHERE page_id = ${input.pageId} AND element_id = ANY(${ids}::text[])`
@@ -662,9 +687,14 @@ async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prep
     const row = byId.get(sent.id);
     // New ink from an agent's request is marked as an agent's (and an agent's edit of it keeps that mark even when
     // its own copy lacks it); what it may carry is then that mark, and only that. So is a stroke of someone else's
-    // the request redraws, re-anchors or brings back changed: its look is the agent's now, not the person's hand.
-    const rewritten = Boolean(input.byAgent && !sent.isDeleted && row && row.agent_by !== "agent" && reshaped(sent, row));
-    const element = input.byAgent && !sent.isDeleted && (!row || rewritten || (row.agent_by === "agent" && !agentMarks(sent).by)) ? markedByAgent(sent) : sent;
+    // the request redraws, re-presses, re-anchors or brings back: its hand is the agent's now, not the person's.
+    const theirs = Boolean(input.byAgent && !sent.isDeleted && row && row.agent_by !== "agent" && isStroke(row.type) && isStroke(sent.type));
+    const rewritten = theirs && rehanded(sent, row!);
+    const marked = input.byAgent && !sent.isDeleted && (!row || rewritten || (row.agent_by === "agent" && !agentMarks(sent).by)) ? markedByAgent(sent) : sent;
+    // A stroke of the person's an agent recoloured or re-widthed stays their hand (read as theirs), but its colour
+    // and width are no longer learned as their pen's (`restyled`, set only here).
+    const restyled = !rewritten && isStroke(sent.type) && row?.agent_by !== "agent" && (row?.agent_restyled === "agent" || (theirs && differs(PEN, sent, row!)));
+    const element = sent.isDeleted ? marked : withRestyled(marked, restyled);
     const stored = row ? { id: row.element_id, version: row.version, versionNonce: row.version_nonce } : null;
     if (stored && stored.version === element.version && stored.versionNonce === element.versionNonce) {
       accepted.push(element.id);

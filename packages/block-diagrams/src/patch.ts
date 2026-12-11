@@ -116,8 +116,9 @@ function patch(source: string, parsed: SourceParse, next: DiagramModel, everyRef
   const statements = parsed.statements;
   const of = (kind: SourceStatement["kind"]) => statements.filter((item) => item.kind === kind);
   const declaring = (kind: SourceStatement["kind"], id: string) => statements.filter((item) => item.kind === kind && item.ids.includes(id));
-  // A block whose line named no shape (or a new one) stays plain: `shape rectangle` would read as the person's choice.
-  const plain = (id: string) => !parsed.shaped.has(id);
+  // A block the text already had, whose line named no shape, stays plain: `shape rectangle` would read as a choice
+  // the person never made. A block added on the canvas names its shape, rectangle too: they picked it there.
+  const plain = (id: string) => Boolean(before.nodes[id]) && !parsed.shaped.has(id);
   const lastOf = (list: SourceStatement[]) => list[list.length - 1];
 
   // Title, direction and the diagram's curve.

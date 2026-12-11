@@ -112,11 +112,11 @@ test("a block the canvas adds as `block` keeps its layout row inside the layout 
   assert.match(text, /^# todo: ask Jonah about the retry budget$/m);
 });
 
-test("a canvas edit keeps plain blocks plain: shape rectangle is written only where the text named it", () => {
+test("a canvas edit keeps plain blocks plain, and names the shape of a block added there", () => {
   const plain = `node a "Alpha"\nnode b "Beta" shape rectangle\nnode c "Gamma" shape rounded\n\nedge a > b\n`;
-  // A new rectangle, a renamed plain block, and a recoloured named one.
+  // A new rectangle (picked on the canvas, so named), a renamed plain block, and a recoloured named one.
   const added = edit(plain, (model) => addBlock(model, "rectangle", { x: 300, y: 40 }, "Delta"));
-  assert.match(added, /^node block "Delta"$/m, "a new plain block names no shape");
+  assert.match(added, /^node block "Delta" shape rectangle$/m, "a block added on the canvas names its shape, rectangle too");
   const renamed = edit(plain, (model) => renameItem(model, "a", "First"));
   assert.match(renamed, /^node a "First"$/m);
   const coloured = edit(plain, (model) => setColor(model, ["b"], "blue"));

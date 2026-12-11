@@ -45,7 +45,7 @@ function fontWords(font: TextStyle | undefined): string {
 
 /**
  * A block's line. `plain`: the block's text leaves its shape to the default (a canvas edit of a block whose line named
- * no shape, or a new block), so a rectangle is not written as if the person had chosen it.
+ * no shape), so a rectangle is not written as if the person had chosen it.
  */
 export function printNode(id: string, node: DiagramNode, pad: string, plain = false): string {
   const parts = [`${pad}node ${id} ${quote(node.label)}${plain && node.shape === "rectangle" ? "" : ` shape ${node.shape}`}`];
