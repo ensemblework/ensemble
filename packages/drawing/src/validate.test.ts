@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { ALL_TYPES, arrow, freedraw, image, line, rectangle, text } from "./fixtures.js";
-import { BATCH_MAX_ELEMENTS, BATCH_MAX_BYTES, COORD_LIMIT, POINTS_MAX, TEXT_MAX, TOMBSTONE_VERSION_MAX, VERSION_MAX } from "./limits.js";
+import { BATCH_MAX_ELEMENTS, BATCH_MAX_BYTES, COORD_LIMIT, POINTS_MAX, QUOTE_CONTEXT_MAX, QUOTE_MAX, TEXT_MAX, TOMBSTONE_VERSION_MAX, VERSION_MAX } from "./limits.js";
 import { BatchError, isSafeLink, isStorableString, jsonBytes, sanitizeForSave, validateBatch, validateElement, type RefusalCode } from "./validate.js";
 
 function refused(input: unknown, code: RefusalCode): void {
@@ -177,6 +177,23 @@ describe("validateElement: customData", () => {
     refused(anchored({ kind: "block", id: "b", w: 3 }), "custom_data");
     refused(anchored({ kind: "block", id: "bad id" }), "id");
     refused(freedraw("i", { customData: { ensemble: { at: { x: Number.NaN, y: 0 } } } }), "bounds");
+  });
+
+  it("keeps a block anchor's line, bounded and checked as a text anchor's quote and context are", () => {
+    const line = { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16 };
+    const anchored = (anchor: unknown) => freedraw("i", { customData: { ensemble: { anchor, w: 720 } } as never });
+    accepted(anchored({ kind: "block", id: "b", line }));
+    // Prefix and suffix are optional, and so is the line: old clients send plain block anchors.
+    accepted(anchored({ kind: "block", id: "b", line: { quote: "Only line", start: 0 } }));
+    accepted(anchored({ kind: "block", id: "b" }));
+    refused(anchored({ kind: "block", id: "b", line: "Book the venue" }), "custom_data");
+    refused(anchored({ kind: "block", id: "b", line: { ...line, w: 3 } }), "custom_data");
+    refused(anchored({ kind: "block", id: "b", line: { ...line, quote: "" } }), "custom_data");
+    refused(anchored({ kind: "block", id: "b", line: { ...line, quote: "x".repeat(QUOTE_MAX + 1) } }), "custom_data");
+    refused(anchored({ kind: "block", id: "b", line: { ...line, prefix: "x".repeat(QUOTE_CONTEXT_MAX + 1) } }), "custom_data");
+    refused(anchored({ kind: "block", id: "b", line: { ...line, suffix: "\u0000" } }), "custom_data");
+    refused(anchored({ kind: "block", id: "b", line: { ...line, start: -1 } }), "bounds");
+    refused(anchored({ kind: "block", id: "b", line: { quote: "Book" } }), "bounds");
   });
 
   it("fits a full CJK text anchor in 4 KB, and refuses customData over it", () => {

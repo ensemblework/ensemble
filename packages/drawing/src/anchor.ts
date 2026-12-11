@@ -139,7 +139,8 @@ export function anchorElement<T extends DrawingElement>(element: T, anchor: Anch
   const extra: Pick<EnsembleData, "w"> = {};
   if (anchor.kind === "node") stored = { kind: "node", id: anchor.id, w: frame.w ?? anchor.w, h: frame.h ?? anchor.h } satisfies NodeAnchor;
   else if (anchor.kind === "block") {
-    stored = { kind: "block", id: anchor.id } satisfies BlockAnchor;
+    // A block anchor keeps the line it sits beside, when it has one.
+    stored = { kind: "block", id: anchor.id, ...(anchor.line ? { line: { ...anchor.line } } : {}) } satisfies BlockAnchor;
     if (frame.w !== undefined && frame.w > 0) extra.w = frame.w;
   } else stored = { ...anchor } satisfies TextAnchor;
   const next = withEnsemble(element, { ...rest, ...extra, anchor: stored, at: { x: absolute.x, y: absolute.y } });

@@ -13,7 +13,7 @@ import { currentLink } from "@/lib/api";
 import type { DrawingRouteKind } from "@/lib/api-draw";
 import { SAVE_LABELS, canvasKey } from "@/lib/draw/sync";
 import { useDrawingSync } from "@/lib/draw/use-drawing";
-import { blockText, boxOf, keyOf, pageBlocks, textAnchorFor, textPlace, wordsNear, type Box, type PageBlock } from "./anchors";
+import { blockText, boxOf, findLine, keyOf, lineAt, pageBlocks, textAnchorFor, textPlace, wordsNear, type Box, type PageBlock } from "./anchors";
 import { drawKey, setDrawMode, useDrawMode } from "./draw-mode";
 import { lowerInkUndoBase, releaseInkUndo, setInkUndo } from "./ink-undo";
 import { type Dirty, LayoutPasses, touched } from "./layout-pass";
@@ -500,6 +500,12 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
     };
   }, [editor, body, host?.loaded, reflow, frameId, passes, mayHaveMoved]);
 
+  // A block's text, read once per layout pass.
+  const readIn = (now: Pass) => (dom: Element) => {
+    let read = now.texts.get(dom);
+    if (!read) now.texts.set(dom, (read = blockText(dom)));
+    return read;
+  };
   const boxIn = (now: Pass, element: Element) => {
     if (!now.boxes.has(element)) now.boxes.set(element, boxOf(element, now.origin));
     return now.boxes.get(element) ?? null;
@@ -586,8 +592,12 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
       }
       const { bounds } = stroke;
       const key = blockAnchorFor({ x: bounds.minX, y: bounds.minY, w: bounds.maxX - bounds.minX, h: bounds.maxY - bounds.minY }, boxes);
+      // Beside a line inside a block of several (a list item, a quote's line), the ink keeps that line too, read
+      // before naming the block (naming can redraw its element).
+      const chosen = key ? tops.find((block) => keyOf(block) === key) : undefined;
+      const line = chosen ? lineAt(chosen.dom, (bounds.minY + bounds.maxY) / 2, now.origin, readIn(now)) : null;
       const id = key ? named(key, blocks) : null;
-      return id ? { kind: "block", id } : null;
+      return id ? { kind: "block", id, ...(line ? { line } : {}) } : null;
     },
     [measure, named, growSpace, passes],
   );
@@ -611,11 +621,7 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
           placed.current.set(element.id, { block: anchor.block, box, frame: shifted });
           return shifted;
         }
-        const place = textPlace(now.blocks, anchor, element.customData?.ensemble?.at ?? null, now.origin, (dom) => {
-          let read = now.texts.get(dom);
-          if (!read) now.texts.set(dom, (read = blockText(dom)));
-          return read;
-        });
+        const place = textPlace(now.blocks, anchor, element.customData?.ensemble?.at ?? null, now.origin, readIn(now));
         // Only this person's own changes move a mark and save it: others' steps come with their own moves.
         if (place.moved && editable && (now.dirty.local || !now.dirty.remote) && !moves.current.has(element.id)) {
           if (!moves.current.size) queueMicrotask(flushMoves);
@@ -635,13 +641,22 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
       const drawnWidth = element.customData?.ensemble?.w;
       const scale = drawnWidth && drawnWidth > 0 ? now.column / drawnWidth : 1;
       const points = pointsBox(element);
+      // Ink beside a line inside the block follows that line; a line with no layout (in a closed toggle) hides it.
+      // A line no longer there leaves the ink at the block's top-left: not lost, and never on another line's words.
+      let top = box.y;
+      const line = anchor.line ? findLine(block.dom, anchor.line, readIn(now)) : null;
+      if (line) {
+        const lineBox = boxIn(now, line.dom);
+        if (!lineBox) return "hidden";
+        top = lineBox.y;
+      }
       // Ink beside a closed toggle's body is shut with it; ink beside its summary stays.
-      if (block.node.type.name === "toggleBlock" && block.node.attrs.collapsed) {
+      if (!line && block.node.type.name === "toggleBlock" && block.node.attrs.collapsed) {
         const summary = block.dom.querySelector(".toggle-block-content > :first-child") ?? block.dom.firstElementChild;
         const shown = summary ? boxIn(now, summary) : null;
         if (shown && box.y + (element.y + points.minY) * scale > shown.y + shown.h + 4) return "hidden";
       }
-      const frame: AnchorFrame = { x: box.x, y: box.y, w: now.column };
+      const frame: AnchorFrame = { x: box.x, y: top, w: now.column };
       // Margin ink stays where it can be seen: inside the host's area, cut to its scroller (an iPad's narrow
       // window with the sidebar open, a peek, a phone keep it at the edge rather than off-screen).
       if (now.area) {

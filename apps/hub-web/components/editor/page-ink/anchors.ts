@@ -1,6 +1,6 @@
 import type { Node as PMNode } from "@tiptap/pm/model";
 import type { EditorView } from "@tiptap/pm/view";
-import { QUOTE_CONTEXT_MAX, QUOTE_MAX, type AnchorFrame, type StrokeClass, type TextAnchor, type WordBox } from "@ensemble/drawing";
+import { QUOTE_CONTEXT_MAX, QUOTE_MAX, type AnchorFrame, type BlockLine, type StrokeClass, type TextAnchor, type WordBox } from "@ensemble/drawing";
 import { BLOCK_ID_ATTR, isBlockId } from "@ensemble/shared-types/page-blocks";
 
 /**
@@ -298,4 +298,67 @@ export function textPlace(
     return { frame: { x: left, y: lines[0]!.y, w: right - left, h: last.y + last.h - lines[0]!.y }, moved };
   }
   return { frame: shut ? "hidden" : null };
+}
+
+// ---------------------------------------------------------------- lines inside a block
+
+/** A line inside a block: its element, where its words start in the block's text, and its words. */
+export type BlockLineAt = { dom: Element; start: number; text: string };
+
+const LINE_SELECTOR = "p, h1, h2, h3, h4, h5, h6";
+
+/**
+ * The lines inside a block that holds more than one (a list's items, a quote's or a toggle's lines): its innermost
+ * paragraphs and headings with words, in order. Empty for a block of one line (a paragraph, a heading, a code
+ * block), whose ink hangs on the block itself.
+ */
+export function linesOf(block: Element, read: (element: Element) => { text: string; runs: TextRun[] } = blockText): BlockLineAt[] {
+  const all = read(block);
+  const lines: BlockLineAt[] = [];
+  for (const dom of Array.from(block.querySelectorAll(LINE_SELECTOR))) {
+    if (dom.querySelector(LINE_SELECTOR)) continue;
+    const first = all.runs.find((run) => dom.contains(run.node));
+    // An empty line has no words to find it by again.
+    if (!first) continue;
+    lines.push({ dom, start: first.start, text: read(dom).text });
+  }
+  return lines.length > 1 ? lines : [];
+}
+
+/** The line inside a block nearest a stroke's middle (by its box's top and bottom), as a block anchor keeps it. */
+export function lineAt(block: Element, middle: number, origin: DOMRect, read: (element: Element) => { text: string; runs: TextRun[] } = blockText): BlockLine | null {
+  const lines = linesOf(block, read);
+  let best: { line: BlockLineAt; gap: number } | null = null;
+  for (const line of lines) {
+    const box = boxOf(line.dom, origin);
+    if (!box) continue;
+    const gap = middle < box.y ? box.y - middle : middle > box.y + box.h ? middle - box.y - box.h : 0;
+    if (!best || gap < best.gap) best = { line, gap };
+  }
+  if (!best) return null;
+  const { text } = read(block);
+  const { start } = best.line;
+  const end = start + best.line.text.length;
+  return { quote: best.line.text.slice(0, QUOTE_MAX), prefix: text.slice(Math.max(0, start - CONTEXT), start), suffix: text.slice(end, end + CONTEXT), start };
+}
+
+/**
+ * The line a block anchor keeps, found again: a line of the block whose words are the line's (whole, never part
+ * of another line) with at least one side of its context (the words before or after it), the most context first,
+ * then the nearest to where it began. Null otherwise: the ink then stays at the block's top-left rather than move
+ * onto another line that only has the same words.
+ */
+export function findLine(block: Element, line: BlockLine, read: (element: Element) => { text: string; runs: TextRun[] } = blockText): BlockLineAt | null {
+  const { text } = read(block);
+  const candidates = linesOf(block, read).filter((candidate) => candidate.text.slice(0, QUOTE_MAX) === line.quote);
+  let best: { line: BlockLineAt; rank: number } | null = null;
+  for (const candidate of candidates) {
+    const end = candidate.start + candidate.text.length;
+    const before = line.prefix !== undefined && (line.prefix ? text.slice(0, candidate.start).endsWith(line.prefix) : candidate.start === 0);
+    const after = line.suffix !== undefined && (line.suffix ? text.startsWith(line.suffix, end) : end === text.length);
+    const rank = Number(before) + Number(after);
+    if (!best || rank > best.rank || (rank === best.rank && Math.abs(candidate.start - line.start) < Math.abs(best.line.start - line.start))) best = { line: candidate, rank };
+  }
+  if (!best || best.rank === 0) return null;
+  return best.line;
 }

@@ -2,7 +2,7 @@ import "../../ui-test-dom.js";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { TextAnchor } from "@ensemble/drawing";
-import { blockText, findQuote, textAnchorFor, textPlace, wordsNear, type PageBlock } from "./anchors";
+import { blockText, findLine, findQuote, lineAt, linesOf, textAnchorFor, textPlace, wordsNear, type PageBlock } from "./anchors";
 
 /*
  * jsdom has no layout. A stub one: each block is a line 20px tall at its `data-y`, and each character is
@@ -204,5 +204,58 @@ describe("a new mark", () => {
     const made = textAnchorFor(words, { kind: "mark", shape: "loop", words: [2] }, blocks);
     assert.equal(made?.block, "#1");
     assert.equal(made?.quote, "yet");
+  });
+});
+
+describe("ink beside a line inside a block", () => {
+  /** A list block, each item a line 20 px tall. */
+  function list(...items: string[]): HTMLElement {
+    document.body.innerHTML = "";
+    const ul = document.createElement("ul");
+    ul.setAttribute("data-y", "0");
+    items.forEach((text, index) => {
+      const li = document.createElement("li");
+      const p = document.createElement("p");
+      p.setAttribute("data-y", String(index * LINE));
+      p.textContent = text;
+      li.append(p);
+      ul.append(li);
+    });
+    document.body.append(ul);
+    return ul;
+  }
+
+  it("lists a block's lines with where each starts in its text; a block of one line has none", () => {
+    const lines = linesOf(list("Send the invites", "Book the venue", "Order food"));
+    assert.deepEqual(lines.map((line) => [line.text, line.start]), [["Send the invites", 0], ["Book the venue", 16], ["Order food", 30]]);
+    assert.deepEqual(linesOf(page({ id: "a", text: "One paragraph" })[0]!.dom), []);
+    assert.deepEqual(linesOf(list("Only item")), [], "one line: the ink hangs on the block");
+  });
+
+  it("keeps the line nearest a stroke, with the words around it", () => {
+    assert.deepEqual(lineAt(list("Send the invites", "Book the venue", "Order food"), 25, origin), { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16 });
+  });
+
+  it("finds the line again after lines above it come and go, and only that line", () => {
+    const kept = { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16 };
+    const moved = findLine(list("Draft the agenda", "Send the invites", "Book the venue", "Order food"), kept);
+    assert.equal(moved?.dom.textContent, "Book the venue");
+    assert.equal(moved?.start, 32);
+    // Its words edited: no line is it, and the ink stays at the block's top-left.
+    assert.equal(findLine(list("Send the invites", "Book a bigger venue", "Order food"), kept), null);
+    // Part of a longer line is not the line.
+    assert.equal(findLine(list("Send the invites", "Book the venue and the band", "Order food"), kept), null);
+  });
+
+  it("does not move onto another line with the same words unless its context says which", () => {
+    const yes = { quote: "Yes", prefix: "Ship it?", suffix: "Next week", start: 8 };
+    const both = list("Ship it?", "Yes", "Next week", "Maybe?", "Yes");
+    assert.equal(findLine(both, yes)?.start, 8, "the copy with its context");
+    // Its own line deleted: the other "Yes" has none of its context, so the ink stays at the block's top-left.
+    assert.equal(findLine(list("Ship it?", "Next week", "Maybe?", "Yes", "Later", "Yes"), yes), null);
+    // Even the only other line with those words, with none of its context, is another line.
+    assert.equal(findLine(list("Maybe?", "Yes", "Done"), yes), null);
+    // One side of its context is enough: a line added below it.
+    assert.equal(findLine(list("Ship it?", "Yes", "Add a date"), yes)?.start, 8);
   });
 });

@@ -61,6 +61,14 @@ describe("anchorElement and freeElement", () => {
     assert.equal(drawn.x, 250, "the input is not changed");
   });
 
+  it("keeps the line a block anchor sits beside, and stays valid", () => {
+    const line = { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16 };
+    const anchored = anchorElement(freedraw("i"), { kind: "block", id: "list1", line }, { x: 40, y: 220, w: 680 }, { x: 760, y: 224 });
+    assert.deepEqual(anchorOf(anchored), { kind: "block", id: "list1", line });
+    assert.deepEqual([anchored.x, anchored.y], [720, 4], "measured from the line's top");
+    assert.ok(validateElement(anchored).ok);
+  });
+
   it("records a node's size when ink is attached", () => {
     const anchored = anchorElement(freedraw("i"), { kind: "node", id: "n1", w: 1, h: 1 }, { x: 0, y: 0, w: 160, h: 80 }, { x: 20, y: 30 });
     assert.deepEqual(anchorOf(anchored), { kind: "node", id: "n1", w: 160, h: 80 });

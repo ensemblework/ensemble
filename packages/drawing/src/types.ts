@@ -54,13 +54,28 @@ export interface TextAnchor {
 }
 
 /**
+ * A line inside a block (a list item, a line of a quote or of a toggle's body), found again as a text anchor's
+ * words are: `quote` is the line's words, `prefix` / `suffix` the words before and after it in the block, and
+ * `start` where the line began in the block's text when it was drawn (a hint).
+ */
+export interface BlockLine {
+  quote: string;
+  prefix?: string;
+  suffix?: string;
+  start: number;
+}
+
+/**
  * Other ink in a page (handwriting in a writing space, margin notes, drawings beside a paragraph): an
  * offset from the block's top-left. `customData.ensemble.w` is the column width when it was drawn, and the
- * ink scales uniformly with the column.
+ * ink scales uniformly with the column. With `line`, ink beside one line inside the block: an offset from
+ * that line's top (the block's left), so it follows the line when lines above it come and go. A client that
+ * does not know `line` places the ink from the block's top-left, as the page does when the line is gone.
  */
 export interface BlockAnchor {
   kind: "block";
   id: string;
+  line?: BlockLine;
 }
 
 /** Ink inside a diagram block: an offset from the node's position; `w`, `h` are its size when attached. */

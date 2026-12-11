@@ -14,6 +14,9 @@
  * - a task's page and a task peek take a pen; a mark in a closed toggle is hidden, never moved onto the same word
  *   outside it; typing beside 2,500 strokes at 4× slower CPU costs at most twice a page without ink;
  * - marks settle on their words while another tab types before them, at 4× slower CPU, with no resize;
+ * - a loop whose words wrap is drawn on each line; marks follow their words when type settings or fonts change;
+ * - ink beside a list item follows it, and stays at the list's top, not lost, when its words are edited away;
+ *   a margin note beside a toggle's body line hides with it;
  * - every window closed gives its place back (an account has three open places).
  * Screenshots in light and dark at desktop, iPad and phone widths go to SHOTS.
  *
@@ -462,20 +465,75 @@ try {
   await until(async () => (await marksOn("page", seedsId)).length === 1, "the mark in the toggle is saved");
   const markIn = (await marksOn("page", seedsId))[0];
   assert.equal(markIn.customData.ensemble.anchor.block, toggleId, "it hangs on the toggle");
-  await folded.page.locator(".toggle-block-trigger").click();
+  // And a note in the margin beside the toggle's body line: it keeps that line.
+  const foldedColumn = await folded.page.locator(".block-editor-body").boundingBox();
+  await pen(folded.cdp, line(foldedColumn.x + foldedColumn.width + 30, inner.y, foldedColumn.x + foldedColumn.width + 30, inner.y + inner.h, 10));
+  await until(async () => (await serverInk("page", seedsId)).length === 2, "the margin note is saved");
+  const note = (await serverInk("page", seedsId)).find((element) => element.customData.ensemble.anchor.kind === "block");
+  assert.deepEqual([note.customData.ensemble.anchor.id, note.customData.ensemble.anchor.line?.quote], [toggleId, "Water the beans on Friday."], "it keeps the toggle's body line");
+  // A pointer rests on the trigger before it clicks: the block controls slide over from the body line the
+  // pen last hovered (their `left` eases for 120 ms), and a press and lift inside that slide lift on the grip.
+  const fold = async () => {
+    const trigger = folded.page.locator(".toggle-block-trigger");
+    await trigger.hover();
+    await folded.page.waitForTimeout(250);
+    await trigger.click();
+  };
+  await fold();
   await folded.page.waitForTimeout(800);
-  assert.equal(await strokes(folded.page), 0, "closed: the mark is not drawn, on the word above or anywhere");
+  assert.equal(await strokes(folded.page), 0, "closed: neither the mark nor the margin note is drawn, on the word above or anywhere");
   assert.equal(await folded.page.locator(".page-ink-status").count(), 0, "and not lost");
   await folded.page.waitForTimeout(1200);
   const kept = (await marksOn("page", seedsId))[0];
   assert.deepEqual(kept.customData.ensemble.anchor, markIn.customData.ensemble.anchor, "and nothing re-anchored it");
-  await folded.page.locator(".toggle-block-trigger").click();
-  await until(async () => (await strokes(folded.page)) === 1, "open again: the mark is back");
+  await fold();
+  await until(async () => (await strokes(folded.page)) === 2, "open again: the mark and the note are back");
   const back = await wordBox(folded.page, "beans", false, 1);
   const shown = await boxOfStroke(folded.page, 0);
   assert.ok(Math.abs(shown.y + shown.height / 2 - (back.y + back.h / 2)) < 12 && shown.x <= back.x + 4, "on its own words");
   assert.deepEqual(folded.errors, [], folded.errors.join("\n"));
   await closeView(folded);
+
+  // ── Ink beside a list item follows it; its words edited away, it stays at the list's top, not lost ──
+  const errands = await call(session, "/api/pages", "POST", { title: "Errands" });
+  assert.equal(errands.status, 201, errands.text);
+  const errandsId = errands.body.page.id;
+  const item = (words) => ({ type: "listItem", content: [{ type: "paragraph", content: text(words) }] });
+  assert.equal((await call(session, `/api/pages/${errandsId}`, "PUT", { revision: 1, content: { type: "doc", content: [{ type: "bulletList", content: [item("Send the invites"), item("Book the venue"), item("Order food")] }] } })).status, 200);
+  const listed = await open({ path: `/pages/${errandsId}`, touch: true });
+  await listed.page.locator('.ProseMirror[contenteditable="true"]').waitFor();
+  const venueAt = await wordBox(listed.page, "Book the venue");
+  const listColumn = await listed.page.locator(".block-editor-body").boundingBox();
+  await pen(listed.cdp, line(listColumn.x + listColumn.width + 30, venueAt.y, listColumn.x + listColumn.width + 30, venueAt.y + venueAt.h, 10));
+  await until(async () => (await serverInk("page", errandsId)).length === 1, "the note beside the item is saved");
+  const beside = (await serverInk("page", errandsId))[0].customData.ensemble.anchor;
+  assert.equal(beside.kind, "block");
+  assert.deepEqual(beside.line && [beside.line.quote, beside.line.prefix, beside.line.suffix], ["Book the venue", "Send the invites", "Order food"], "it keeps its item");
+  const noteBox = async () => boxOfStroke(listed.page, 0);
+  const noteAt = await noteBox();
+  assert.ok(Math.abs(noteAt.y + noteAt.height / 2 - (venueAt.y + venueAt.h / 2)) < 12, "beside its item");
+  // An item added above it: the note moves down with its item.
+  const firstItem = await wordBox(listed.page, "Send the invites");
+  await listed.page.mouse.click(firstItem.x + firstItem.w - 2, firstItem.y + firstItem.h / 2);
+  await listed.page.keyboard.press("End");
+  await listed.page.keyboard.press("Enter");
+  await listed.page.keyboard.type("Draft the agenda");
+  await listed.page.waitForTimeout(600);
+  const venueNow = await wordBox(listed.page, "Book the venue");
+  const noteMoved = await noteBox();
+  assert.ok(venueNow.y > venueAt.y + 10, "the item moved down");
+  assert.ok(Math.abs(noteMoved.y + noteMoved.height / 2 - (venueNow.y + venueNow.h / 2)) < 12, `the note moved with it (${Math.round(noteMoved.y)} beside ${Math.round(venueNow.y)})`);
+  // The item's words edited away: the note stays on the page at the list's top, and is not lost.
+  await listed.page.mouse.click(venueNow.x + venueNow.w - 2, venueNow.y + venueNow.h / 2);
+  await listed.page.keyboard.press("End");
+  await listed.page.keyboard.type(" and the band");
+  await listed.page.waitForTimeout(600);
+  const fallen = await noteBox();
+  assert.equal(await strokes(listed.page), 1, "still drawn");
+  assert.equal(await listed.page.locator(".page-ink-status").count(), 0, "and not lost");
+  assert.ok(fallen.y < noteMoved.y - 10, "at the list's top rather than beside another item");
+  assert.deepEqual(listed.errors, [], listed.errors.join("\n"));
+  await closeView(listed);
 
   // ── Marks settle on their words while someone else types before them, at 4x slower CPU and with no resize ──
   const settled = await call(session, "/api/pages", "POST", { title: "Settle" });
