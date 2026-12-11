@@ -237,6 +237,21 @@ test("a body that changed while copying keeps the manifest from being saved, so 
   assert.deepEqual(world.state.calls.body, ["s2"]);
 });
 
+test("a body that starts with a BOM is copied as it is, BOM included, and matches its hash", async () => {
+  const root = await tempRoot();
+  const world = fakeWorld();
+  const body = `\uFEFF${DIGEST_BODY}`;
+  world.put("space-1", [{ entry: learnedEntry("s2", "weekly-digest", body), body }]);
+  const first = await syncSkills(options(root, world.fetcher));
+  assert.equal(first.status, "updated", first.error);
+  assert.equal(first.error, undefined);
+  const copied = await readFile(join(root, "space-1/learned/weekly-digest/SKILL.md"));
+  assert.deepEqual([...copied.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+  assert.equal(sha256(copied.toString("utf8")), sha256(body));
+  world.reset();
+  assert.equal((await syncSkills(options(root, world.fetcher))).status, "unchanged", "the next sync is one 304");
+});
+
 test("a SKILL.md removed by hand is fetched again", async () => {
   const root = await tempRoot();
   const world = fakeWorld();

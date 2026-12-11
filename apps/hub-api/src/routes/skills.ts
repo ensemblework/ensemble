@@ -1,12 +1,8 @@
-import { keysFor } from "../sharing/context.js";
-import { requireVerifiedUser } from "../lib/hosted-access.js";
-import { loadSettings } from "../lib/settings.js";
-import { complete } from "../lib/runtime.js";
 /**
  * Skills (docs/04). A skill is a name, a description and a Markdown body of instructions: learned
  * (written by the person or learned from their work) or library (added from a source, `skills/library.ts`).
  * Every body change is a new version; retrieval only ever reads the current
- * one, and the last three are kept for rollback.
+ * one, and the last three are kept for rollback. Deleting a skill puts it in Trash, with Undo.
  */
 import { z } from "zod";
 import type { FastifyInstance } from "fastify";
@@ -14,6 +10,8 @@ import { SKILL_BODY_MAX, skillKind } from "@ensemble/shared-types";
 import { appendLedger } from "../lib/ledger.js";
 import { declareModule } from "../lib/module-gate.js";
 import { guardedSave, saveBase } from "../lib/save-conflict.js";
+import { lastUndoId } from "../lib/undo.js";
+import { softDelete } from "../services/records.js";
 import type { Prisma } from "@prisma/client";
 import { addLibrarySkills, guestName, isFetchedNote, LIBRARY_ITEMS_MAX, LIBRARY_REQUEST_BYTES_MAX, LIBRARY_UPDATE_BYTES_MAX, LibraryError, recordUpstream, replaceLibrarySkill, skillSummary, SUMMARY_SELECT, updateLibrarySkill } from "../skills/library.js";
 import { nextSlug, slugify, slugStem } from "../skills/slugs.js";
@@ -27,7 +25,7 @@ const NAME_MAX = 200;
 const DESCRIPTION_MAX = 2000;
 
 /** A skill as the API sends it: the row, its kind (`learned` or `library`), and its versions when read. */
-const withKind = <T extends { provenance: string }>(skill: T) => ({ ...skill, kind: skillKind(skill.provenance) });
+const withKind = <T extends { provenance: string }>(skill: T) => ({ ...skill, kind: skillKind(skill) });
 
 /** A new skill's body: the two questions a person answers, nothing else (no front matter, no hidden rules). */
 export const NEW_SKILL_BODY = ["## When to use", "", "", "## How I like it done", "", ""].join("\n");
@@ -37,16 +35,6 @@ export const NEW_SKILL_BODY = ["## When to use", "", "", "## How I like it done"
 async function editNote(prisma: FastifyInstance["prisma"], userId: string): Promise<string> {
   const guest = await guestName(prisma, userId);
   return guest ? `edited by ${guest}` : "edited";
-}
-
-/** Machine-checkable rules live in frontmatter as `rules:` bullet lines. */
-function rulesFrom(body: string): Array<{ kind: string; value: string }> {
-  const rules: Array<{ kind: string; value: string }> = [];
-  for (const line of body.split("\n")) {
-    const match = line.match(/^\s*-\s*(must-include|must-not-include|max-words|min-words):\s*(.+)$/i);
-    if (match) rules.push({ kind: match[1]!.toLowerCase(), value: match[2]!.trim() });
-  }
-  return rules;
 }
 
 export async function skillRoutes(app: FastifyInstance): Promise<void> {
@@ -90,7 +78,6 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
             description: body.description,
             body: skillBody,
             provenance: "declared",
-            confidence: 0.5,
             versions: { create: { version: 1, body: skillBody, note: "created" } },
           },
           include: { versions: { orderBy: { version: "desc" }, take: KEEP_VERSIONS } },
@@ -127,7 +114,7 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
       if (!saveBase(request) && body.expectedVersion !== undefined && body.expectedVersion !== current.version) throw Object.assign(new Error("The skill changed. Read it again before editing."), { statusCode: 409 });
       bodyChanged = changed.body !== undefined && changed.body !== current.body;
       // A library skill a person edits says so; its version keeps the source the text came from, with manualOnly as the new text says.
-      const library = current.provenance === "library";
+      const library = skillKind(current) === "library";
       const source = bodyChanged && library ? sourceAfterEdit(current.source, current.body, changed.body!) : null;
       const next = await tx.skill.update({
         where: { id },
@@ -166,8 +153,8 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
       const target = await tx.skillVersion.findFirst({ where: { skillId: id, version } });
       if (!target) return null;
       // A library version brings back the source it came from; a version Ensemble fetched is not an edit.
-      const source = skill.provenance === "library" && target.source ? { source: target.source as Prisma.InputJsonValue } : {};
-      const library = skill.provenance === "library" ? { ...source, edited: !isFetchedNote(target.note) } : {};
+      const source = skillKind(skill) === "library" && target.source ? { source: target.source as Prisma.InputJsonValue } : {};
+      const library = skillKind(skill) === "library" ? { ...source, edited: !isFetchedNote(target.note) } : {};
       const next = await tx.skill.update({ where: { id }, data: { body: target.body, version: skill.version + 1, ...library } });
       await tx.skillVersion.create({ data: { skillId: id, version: next.version, body: target.body, note: `restored v${version}`, ...source } });
       await trimVersions(tx, id);
@@ -215,52 +202,17 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
     return { skill: await recordUpstream(prisma, { spaceId: request.userId }, id, upstream) };
   });
 
-  app.post("/api/skills/:id/test", async (request, reply) => {
-    await requireVerifiedUser(keysFor(request.userId));
-    const { id } = request.params as { id: string };
-    const { prompt } = z.object({ prompt: z.string().trim().max(20_000).default("Show an example using this skill.") }).parse(request.body ?? {});
-    const skill = await prisma.skill.findFirst({ where: { id, userId: request.userId, deletedAt: null } });
-    if (!skill) return reply.code(404).send({ error: "Skill not found." });
-    const settings = await loadSettings(prisma, request.userId);
-    const result = await complete({ userId: request.userId, settings, tier: "easy", purpose: "Test skill", system: `Follow this skill to produce a sample. You have no tools and must not claim to have taken actions.\n\n${skill.body}`, prompt });
-    return { title: skill.name, body: result.text };
-  });
-
-  app.post("/api/skills/:id/score", async (request, reply) => {
-    const { id } = request.params as { id: string };
-    const { draft } = z.object({ draft: z.string().min(1) }).parse(request.body);
-    const skill = await prisma.skill.findFirst({ where: { id, userId: request.userId, deletedAt: null } });
-    if (!skill) return reply.code(404).send({ error: "Skill not found." });
-    const words = draft.trim().split(/\s+/).filter(Boolean).length;
-    const lower = draft.toLowerCase();
-    const results = rulesFrom(skill.body).map((rule) => {
-      switch (rule.kind) {
-        case "must-include":
-          return { rule: `${rule.kind}: ${rule.value}`, pass: lower.includes(rule.value.toLowerCase()) };
-        case "must-not-include":
-          return { rule: `${rule.kind}: ${rule.value}`, pass: !lower.includes(rule.value.toLowerCase()) };
-        case "max-words":
-          return { rule: `${rule.kind}: ${rule.value}`, pass: words <= Number(rule.value) };
-        case "min-words":
-          return { rule: `${rule.kind}: ${rule.value}`, pass: words >= Number(rule.value) };
-        default:
-          return { rule: rule.kind, pass: true };
-      }
-    });
-    const passed = results.filter((row) => row.pass).length;
-    return {
-      words,
-      results,
-      score: results.length ? passed / results.length : null,
-      note: results.length ? undefined : "This skill has no machine-checkable rules yet. Add `rules:` lines to its frontmatter.",
-    };
-  });
-
+  /** To Trash, with Undo: `GET /api/deleted` lists it and `POST /api/deleted/restore` brings it back. */
   app.delete("/api/skills/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
-    const result = await prisma.skill.deleteMany({ where: { id, userId: request.userId } });
-    if (!result.count) return reply.code(404).send({ error: "Skill not found." });
+    const skill = await prisma.skill.findFirst({ where: { id, userId: request.userId, deletedAt: null }, select: { id: true } });
+    if (!skill) return reply.code(404).send({ error: "Skill not found." });
+    const undoEntryId = await prisma.$transaction(async (tx) => {
+      await softDelete(tx, request.userId, "skill", id, "me");
+      return lastUndoId(tx) ?? null;
+    });
+    await appendLedger({ userId: request.userId, actor: "me", action: "skill.delete", payload: { id } });
     notifySkillsChanged(request.userId);
-    return reply.code(204).send();
+    return { undoEntryId };
   });
 }

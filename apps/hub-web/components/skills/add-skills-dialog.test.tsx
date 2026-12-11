@@ -10,7 +10,7 @@ import { AddSkillsDialog } from "./add-skills-dialog.js";
 import { addBatches, filterCatalog, freeSlug, readFailure } from "./add-skills.js";
 import { LibraryDetail } from "./library-detail.js";
 import { useSkill } from "./skill-data.js";
-import { SAVE_DELAY_MS } from "./skill-library.js";
+import { SAVE_DELAY_MS } from "./learned-skills.js";
 import { fakeGithub, json, repoOf, skillServer, stubFetch, type ApiCall, type FakeGithub } from "./test-github.js";
 import { CATALOG, SkillImportError } from "@ensemble/skill-library";
 
@@ -33,7 +33,7 @@ const SOLO = repoOf("solo/one", { "SKILL.md": md("one", "Use when there is one s
 const EMPTY = repoOf("acme/empty", { "README.md": "Nothing here.\n" });
 
 function skill(over: Partial<SkillSummary>): SkillSummary {
-  return { id: "x", slug: "x", name: "x", description: "", version: 1, enabled: true, provenance: "library", kind: "library", confidence: 0.5, minedFrom: 0, lastUsedAt: null, createdAt: "2026-12-01T09:00:00Z", updatedAt: "2026-12-01T09:00:00Z", source: null, fileCount: 0, catalogName: null, license: null, fetchedAt: null, upstream: null, edited: false, ...over };
+  return { id: "x", slug: "x", name: "x", description: "", version: 1, enabled: true, provenance: "library", kind: "library", minedFrom: 0, lastUsedAt: null, createdAt: "2026-12-01T09:00:00Z", updatedAt: "2026-12-01T09:00:00Z", source: null, fileCount: 0, catalogName: null, license: null, fetchedAt: null, upstream: null, edited: false, ...over };
 }
 const gammaSource = { kind: "github" as const, repo: "acme/skills", ref: "main", commit: ACME.commit, path: "skills/gamma", url: "https://github.com/acme/skills", files: [] };
 const LIBRARY = [
@@ -318,10 +318,10 @@ test("Replace yours sends the version on screen; a source already in the library
 
 test("after Replace yours, the next edit of the open skill is compared with the new text: no conflict about the person's own change", async () => {
   const review = repoOf("other/skills", { "skills/code-review/SKILL.md": md("code-review", "Use when reviewing code.") });
-  const server = skillServer({ ...LIBRARY[1]!, body: md("code-review", "Mine."), acceptanceRate: null, evidence: [], versions: [{ id: "v4", version: 4, note: "added", createdAt: "2026-12-01T09:00:00Z", body: md("code-review", "Mine.") }] } as SkillRecord);
+  const server = skillServer({ ...LIBRARY[1]!, body: md("code-review", "Mine."), versions: [{ id: "v4", version: 4, note: "added", createdAt: "2026-12-01T09:00:00Z", body: md("code-review", "Mine.") }] } as SkillRecord);
   function Open() {
     const skill = useSkill("c1").data?.skill;
-    return skill ? <LibraryDetail key={skill.id} skill={skill} name="Code review" onReview={() => {}} onRemoved={() => {}} /> : null;
+    return skill ? <LibraryDetail key={skill.id} skill={skill} name="Code review" onReview={() => {}} onRemoved={() => {}} onRestored={() => {}} /> : null;
   }
   const view = await mount(fakeGithub([review]), { input: "other/skills" }, {
     beside: <Open />,

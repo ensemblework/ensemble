@@ -1,7 +1,8 @@
 "use client";
 
-import { useQuery, type QueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useToast } from "@/components/toast";
 import { ApiError, api, type SkillRecord, type SkillSummary } from "@/lib/api";
 
 /**
@@ -32,7 +33,7 @@ export function summaryOf(skill: SkillRecord | SkillSummary, row?: SkillSummary)
   if (!("body" in skill)) return skill;
   return {
     id: skill.id, slug: skill.slug, name: skill.name, description: skill.description, version: skill.version, enabled: skill.enabled,
-    provenance: skill.provenance, kind: skill.kind, confidence: skill.confidence, minedFrom: skill.minedFrom, license: skill.license,
+    provenance: skill.provenance, kind: skill.kind, minedFrom: skill.minedFrom, license: skill.license,
     fetchedAt: skill.fetchedAt, upstream: skill.upstream, edited: skill.edited, lastUsedAt: skill.lastUsedAt ?? null,
     createdAt: skill.createdAt ?? row?.createdAt ?? "", updatedAt: skill.updatedAt ?? row?.updatedAt ?? "",
     source: skill.source, fileCount: skill.source?.kind === "github" ? skill.source.files.length : 0, catalogName: row?.catalogName ?? null,
@@ -87,6 +88,50 @@ export function removeSkill(client: QueryClient, id: string): void {
   client.setQueryData<ListData>(SKILL_LIST_KEY, (list) => list && { skills: list.skills.filter((row) => row.id !== id) });
   client.removeQueries({ queryKey: skillKey(id), exact: true });
   for (const key of [["entities"], ["graph"], ["roles"]]) void client.invalidateQueries({ queryKey: key });
+}
+
+/**
+ * Deleting a skill puts it in Trash, as roles go (`DELETE /api/skills/:id`): it leaves the list at once and the
+ * notice (`text`) offers Undo of that delete's own entry, which brings it back and opens it (`onRestored`). An
+ * answer without an entry offers no Undo: Trash still has the skill.
+ */
+export function useTrashSkill(onDeleted: (id: string) => void, onRestored: (id: string) => void) {
+  const client = useQueryClient();
+  const toast = useToast();
+  return useMutation({
+    mutationFn: (input: { id: string; text: string }) => api.deleteSkill(input.id),
+    onSuccess: (result, { id, text }) => {
+      removeSkill(client, id);
+      onDeleted(id);
+      const entry = result?.undoEntryId;
+      const undo = (entryId: string) =>
+        api.undo(entryId).then(
+          () => Promise.all([SKILL_LIST_KEY, ["entities"], ["graph"], ["roles"]].map((queryKey) => client.invalidateQueries({ queryKey }))).then(() => onRestored(id)),
+          (error: Error) => toast(error.message, { tone: "error" }),
+        );
+      toast(text, entry ? { action: { label: "Undo", run: () => void undo(entry) } } : undefined);
+    },
+    onError: (error) => toast((error as Error).message, { tone: "error" }),
+  });
+}
+
+/**
+ * `fn`, run only while the component that made it is on screen: an Undo pressed in a notice after the person
+ * left the tab or the page opens nothing.
+ */
+export function useWhileShown<T extends unknown[]>(fn: (...args: T) => void): (...args: T) => void {
+  const shown = useRef(false);
+  const latest = useRef(fn);
+  latest.current = fn;
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
+  return useCallback((...args: T) => {
+    if (shown.current) latest.current(...args);
+  }, []);
 }
 
 const TEXT_SEARCH_MIN = 3;

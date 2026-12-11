@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/core";
-import type { Transaction } from "@tiptap/pm/state";
+import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { anchorElement, blockAnchorFor, classifyStroke, touch, type AnchorFrame, type StoredElement, type TextAnchor } from "@ensemble/drawing";
 import { BLOCK_ID_ATTR, SPACE_ATTR, SPACE_MAX, SPACE_MIN, newBlockId, spaceHeight } from "@ensemble/shared-types/page-blocks";
 import type { PageMention } from "@ensemble/shared-types";
@@ -17,6 +17,7 @@ import { blockText, boxOf, keyOf, pageBlocks, textAnchorFor, textPlace, wordsNea
 import { drawKey, setDrawMode, useDrawMode } from "./draw-mode";
 import { lowerInkUndoBase, releaseInkUndo, setInkUndo } from "./ink-undo";
 import { type Dirty, LayoutPasses, touched } from "./layout-pass";
+import { remoteCaretsKey } from "../remote-carets";
 import type { PageInkSlots, PageRef, TapRoutes } from "./page-ink";
 
 /**
@@ -97,8 +98,10 @@ function PageSaveState({ slots }: { slots: PageInkSlots }) {
       const room = Math.max(0, Math.ceil(dock.right - save.getBoundingClientRect().left) + 8);
       const fits = dock.width - room >= ROW_MIN;
       area.style.setProperty("--page-ink-save-room", `${fits ? room : 0}px`);
-      const status = save.querySelector('[role="status"]');
-      const next: SaveCopy | null = fits ? null : { text: status?.textContent ?? "", error: Boolean(status?.classList.contains("text-danger")), retry: save.querySelector("button") };
+      // The marked element is the status itself (a project page) or holds it (PageContent).
+      const status = save.matches('[role="status"]') ? save : save.querySelector('[role="status"]');
+      const text = status ? [...status.childNodes].filter((node) => !(node instanceof HTMLButtonElement)).map((node) => node.textContent ?? "").join("").trim() : "";
+      const next: SaveCopy | null = fits ? null : { text, error: Boolean(status?.classList.contains("text-danger")), retry: save.querySelector("button") };
       setCopy((before) => (before && next && before.text === next.text && before.error === next.error && before.retry === next.retry ? before : next));
     };
     measure();
@@ -113,10 +116,18 @@ function PageSaveState({ slots }: { slots: PageInkSlots }) {
       area.style.removeProperty("--page-ink-save-room");
     };
   }, [slots, shown]);
+  // Just under the row's bottom edge, measured: the row's height changes with its layout.
+  const dock = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const row = slots.dock.querySelector(".ink-row");
+    const own = dock.current;
+    if (!row || !own) return;
+    own.style.setProperty("--page-ink-save-gap", `${Math.round(row.getBoundingClientRect().bottom - own.getBoundingClientRect().top + 4)}px`);
+  });
   if (!copy || !copy.text) return null;
   // The page's own status line, under the row, is what assistive technology reads; this copy is for the eye.
   return createPortal(
-    <div className="page-ink-save-dock" aria-hidden="true">
+    <div ref={dock} className="page-ink-save-dock" aria-hidden="true">
       <div className="page-ink-save" data-error={copy.error ? "" : undefined}>
         <span>{copy.text}</span>
         {copy.retry ? (
@@ -376,6 +387,33 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
   // Placing ink outside the frame's own pass (a stroke ending, Show, a stroke arriving) reads what changed and leaves it.
   const measure = useCallback(() => passes.read(), [passes]);
 
+  // The blocks laid out anew since the frame's last pass: edited, or moved or resized on screen. Ink on the others
+  // keeps its place without a question (`reflow`'s `only`); a new column, a new visible area or a change that
+  // touched every block (an attribute step, a resize) re-places it all.
+  const lastLayout = useRef<{ column: number; area: Box | null; boxes: Map<string, Box> } | null>(null);
+  const mayHaveMoved = useCallback((now: Pass): ((anchor: InkAnchor) => boolean) | undefined => {
+    const last = lastLayout.current;
+    const boxes = new Map<string, Box>();
+    const changed = new Set<string>();
+    for (const block of now.blocks) {
+      if (block.index < 0 || !block.id) continue;
+      const box = boxOf(block.dom, now.origin);
+      if (!box) continue;
+      boxes.set(block.id, box);
+      const before = last?.boxes.get(block.id);
+      if (!before || before.x !== box.x || before.y !== box.y || before.w !== box.w || before.h !== box.h || touched(now.dirty, block)) changed.add(block.id);
+    }
+    const area = now.area;
+    const sameArea = last && (last.area === area || (last.area && area && last.area.x === area.x && last.area.y === area.y && last.area.w === area.w && last.area.h === area.h));
+    const all = !last || now.dirty.full || last.column !== now.column || !sameArea;
+    lastLayout.current = { column: now.column, area, boxes };
+    if (all) return undefined;
+    return (anchor) => {
+      const id = anchor.kind === "block" ? anchor.id : anchor.kind === "text" ? anchor.block : null;
+      return id === null || changed.has(id) || !boxes.has(id);
+    };
+  }, []);
+
   // What changed since the last layout pass (`layout-pass.ts`): re-placing every mark on every keystroke would
   // cost a text search per mark. Marks in blocks no change touched move with their block's box instead (`frameFor`).
   const frame = useRef(0);
@@ -386,9 +424,10 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
       if (frame.current) return;
       frame.current = requestAnimationFrame(() => {
         frame.current = 0;
-        // The frame's own pass takes what changed; ink is re-placed at once and drawn again only when a stroke moved.
-        passes.take();
-        reflow(frameId);
+        // The frame's own pass takes what changed; only ink on blocks it touched or moved is re-placed, at once,
+        // and drawn again only when a stroke moved.
+        const now = passes.take();
+        reflow(frameId, now ? mayHaveMoved(now) : undefined);
       });
     };
     const onTransaction = ({ transaction }: { transaction: Transaction }) => {
@@ -398,6 +437,15 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
       if (!transaction.getMeta("collab$") && !transaction.getMeta(INK_HOST) && !transaction.getMeta("preventUpdate")) releaseInkUndo(editor);
       schedule();
     };
+    // Others' carets are zero-width inline boxes, but a line can wrap at them: the blocks they leave and enter are
+    // laid out anew without an edit.
+    const caretRanges = (state: EditorState) => remoteCaretsKey.getState(state)?.find().map((caret): [number, number] => [caret.from, caret.to]) ?? [];
+    const onCarets = ({ transaction, nextState }: { transaction: Transaction; nextState: EditorState }) => {
+      if (transaction.docChanged || !transaction.getMeta(remoteCaretsKey)) return;
+      passes.touch([...caretRanges(editor.state), ...caretRanges(nextState)]);
+      schedule();
+    };
+    editor.on("beforeTransaction", onCarets);
     editor.on("transaction", onTransaction);
     const observer =
       typeof ResizeObserver === "undefined"
@@ -410,11 +458,12 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
     observer?.observe(editor.view.dom);
     return () => {
       editor.off("transaction", onTransaction);
+      editor.off("beforeTransaction", onCarets);
       observer?.disconnect();
       cancelAnimationFrame(frame.current);
       frame.current = 0;
     };
-  }, [editor, body, host?.loaded, reflow, frameId, passes]);
+  }, [editor, body, host?.loaded, reflow, frameId, passes, mayHaveMoved]);
 
   const boxIn = (now: Pass, element: Element) => {
     if (!now.boxes.has(element)) now.boxes.set(element, boxOf(element, now.origin));

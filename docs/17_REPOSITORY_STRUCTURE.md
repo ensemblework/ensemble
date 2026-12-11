@@ -51,8 +51,7 @@ ensemble/
 │   ├── context-bridge/    MCP server for editors and agents (stdio + loopback HTTP); hub-api also serves it at /mcp
 │   ├── cli/               The `ensemble` CLI (npm name ensemblework): runner + MCP
 │   ├── desktop/           Tauri 2 desktop app (static Hub export + local hub-api sidecar)
-│   ├── quick-capture/     Tauri tray app with a global capture shortcut (built with cargo, not a pnpm package)
-│   └── skill-forge/       Python package stub (pyproject.toml + empty ensemble_forge/)
+│   └── quick-capture/     Tauri tray app with a global capture shortcut (built with cargo, not a pnpm package)
 ├── packages/
 │   ├── brand/             Woven Chorus artwork, motion controller, CLI identity (docs/BRAND.md)
 │   ├── shared-types/      Zod domain types, settings, modules, plots, connectors, files, shortcuts
@@ -147,15 +146,18 @@ apps/agent-runtime/ensemble_agent/
 ├── main.py                   FastAPI app: health, chat/tools (+ stream), search, complete, models, credentials, plots
 ├── models.py                 Provider adapters (Gemini, OpenAI, Anthropic, Copilot, Mistral, OpenRouter, Ollama)
 ├── credentials.py, vault.py  Per-user encrypted keys; included.py, hosted_access.py, redact.py beside them
-├── orchestrator/, workers/   Planner, executor and task-type plans; not used by workspace assignment
+├── orchestrator/             Planner, executor and task-type plans; not used by workspace assignment
 ├── tools/, audit/            Tool catalog and guarded writes; ledger writer
 └── plots/                    Matplotlib parse/run worker
 apps/agent-runtime/tests/     pytest suite
 
-apps/landing/                 app/ (home, four topic pages, /download, /privacy, /terms, robots, sitemap; fonts/ holds the
-                              JetBrains Mono box-drawing and symbol glyphs Google's Latin subset lacks, with their OFL), lib/
-                              (site, topics, download.ts install data), public/ (install.sh, install.ps1, llms.txt,
-                              IndexNow key), scripts/indexnow.mjs, vercel.json (script headers, ensemblework.app redirects)
+apps/landing/                 app/ (home with its own home.css, four topic pages, /download, /privacy, /terms, robots, sitemap;
+                              fonts/ holds the JetBrains Mono box-drawing and symbol glyphs Google's Latin subset lacks, with
+                              their OFL), components/home/ (the home page's interactive parts: the meeting-to-review loop, the
+                              product tour with a page visitors can draw on, the role switcher), lib/ (site, topics, download.ts
+                              install data), public/ (install.sh, install.ps1, llms.txt, IndexNow key, apps/ logos copied from
+                              hub-web's connector brands), scripts/indexnow.mjs, vercel.json (script headers, ensemblework.app
+                              redirects)
                               Privacy/terms own the hosted Google-data and Limited Use disclosures linked by the Google connector.
                               lib/site.ts owns the contact addresses used by the footer, legal pages and Organization metadata.
 apps/context-bridge/          src/ (MCP server; exports ./server, ./hub, ./config), clients/ (editor configs), test/, scripts/

@@ -1,5 +1,6 @@
 "use client";
 
+import { skillKind } from "@ensemble/shared-types";
 import { Plus } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -8,7 +9,7 @@ import { PageToolbar, Tabs } from "@/components/ui";
 import { LearnedTab } from "@/components/skills/learned-tab";
 import { LibraryTab } from "@/components/skills/library-tab";
 import { useSkillList } from "@/components/skills/skill-data";
-import { NewSkillButton } from "@/components/skills/skill-library";
+import { NewSkillButton } from "@/components/skills/learned-skills";
 import { RolesAction, RolesTab, useRolesTab } from "@/components/skills/roles/roles-tab";
 import { SkillsPageProvider, SkillsSearchProvider, skillsHref, type ListStatus, type SkillsPageState, type SkillsTab } from "@/components/skills/skills-page";
 
@@ -31,8 +32,8 @@ export default function SkillsPage() {
   const [add, setAdd] = useState<AddRequest | null>(null);
 
   const all = list.data?.skills;
-  const learned = useMemo(() => all?.filter((skill) => skill.provenance !== "library"), [all]);
-  const library = useMemo(() => all?.filter((skill) => skill.provenance === "library"), [all]);
+  const learned = useMemo(() => all?.filter((skill) => skillKind(skill) === "learned"), [all]);
+  const library = useMemo(() => all?.filter((skill) => skillKind(skill) === "library"), [all]);
   const { isLoading, isSuccess, error, refetch } = list;
   const status = useMemo<ListStatus>(() => ({ isLoading, isSuccess, error, refetch }), [isLoading, isSuccess, error, refetch]);
 

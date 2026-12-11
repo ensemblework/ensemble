@@ -116,9 +116,9 @@ test("Today pins stay in a horizontally scrollable row and long titles truncate 
   } finally { await act(async () => root.unmount()); host.remove(); style.remove(); client.clear(); }
 });
 
-test("a skill can be deleted in place without confirmation, while a failed delete keeps it editable", async () => {
+test("a skill can be deleted in place without confirmation, to Trash with Undo, while a failed delete keeps it editable", async () => {
   const original = globalThis.fetch;
-  const skills = ["First", "Second"].map((name, index) => ({ id: `s${index}`, name, body: "Instructions", enabled: true, version: 1, versions: [], evidence: [], confidence: 1, provenance: "declared" }));
+  const skills = ["First", "Second"].map((name, index) => ({ id: `s${index}`, name, body: "Instructions", enabled: true, version: 1, versions: [], provenance: "declared" }));
   let saved = [...skills];
   let fail = true;
   const deletes: string[] = [];
@@ -131,7 +131,7 @@ test("a skill can be deleted in place without confirmation, while a failed delet
       deletes.push(path);
       if (fail) return json({ error: "Could not delete the skill. Try again." }, 500);
       saved = saved.filter(skill => path !== `/api/skills/${skill.id}`);
-      return new Response(null, { status: 204 });
+      return json({ undoEntryId: "u1" });
     }
     return json({ shares: [] });
   };
@@ -141,8 +141,8 @@ test("a skill can be deleted in place without confirmation, while a failed delet
   const replaced: string[] = [];
   try {
     await act(async () => root.render(<AppRouterContext.Provider value={{ ...router, replace: (href: string) => replaced.push(href) } as never}><SearchParamsContext.Provider value={new URLSearchParams("skill=s0")}><QueryClientProvider client={client}><ToastProvider><SkillsPage /></ToastProvider></QueryClientProvider></SearchParamsContext.Provider></AppRouterContext.Provider>));
-    await waitFor(() => Boolean(host.querySelector('[aria-label="Delete First permanently"]')));
-    const remove = () => host.querySelector<HTMLButtonElement>('[aria-label="Delete First permanently"]')!;
+    await waitFor(() => Boolean(host.querySelector('[aria-label="Delete First"]')));
+    const remove = () => host.querySelector<HTMLButtonElement>('[aria-label="Delete First"]')!;
     await act(async () => remove().click());
     await waitFor(() => Boolean(host.querySelector('[role="status"]')));
     assert.match(host.textContent ?? "", /Could not delete the skill/);
@@ -151,10 +151,12 @@ test("a skill can be deleted in place without confirmation, while a failed delet
     assert.equal(document.querySelector('[role="dialog"]'), null);
     fail = false;
     await act(async () => remove().click());
-    await waitFor(() => !host.querySelector('[aria-label="Delete First permanently"]'));
+    await waitFor(() => !host.querySelector('[aria-label="Delete First"]'));
     assert.deepEqual(deletes, ["/api/skills/s0", "/api/skills/s0"]);
     assert.deepEqual(replaced, ["/skills"]);
-    assert.ok(host.querySelector('[aria-label="Delete Second permanently"]'));
+    assert.ok(host.querySelector('[aria-label="Delete Second"]'));
+    assert.match(host.textContent ?? "", /Deleted First\./);
+    assert.ok([...host.querySelectorAll("button")].some((button) => button.textContent === "Undo"), "the notice offers Undo");
     assert.equal(document.querySelector('[role="dialog"]'), null);
   } finally { await act(async () => root.unmount()); host.remove(); client.clear(); globalThis.fetch = original; }
 });

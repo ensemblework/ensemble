@@ -794,10 +794,7 @@ export type SkillRecord = {
   provenance: string;
   /** `library`: added from a source (docs/04 §9); `learned`: every other skill. */
   kind: SkillKind;
-  confidence: number;
-  acceptanceRate: number | null;
   minedFrom: number;
-  evidence: string[];
   /** When a run was last given this skill (hub-api `keepRunContext`); null: never. */
   lastUsedAt?: string | null;
   /** A library skill's source (repository, commit, folder and files); null for learned skills. */
@@ -816,7 +813,7 @@ export type SkillRecord = {
 };
 
 /** A skill in `GET /api/skills?view=list`: no body or versions. */
-export type SkillSummary = Pick<SkillRecord, "id" | "slug" | "name" | "description" | "version" | "enabled" | "provenance" | "kind" | "confidence" | "minedFrom" | "license" | "fetchedAt" | "upstream" | "edited"> & {
+export type SkillSummary = Pick<SkillRecord, "id" | "slug" | "name" | "description" | "version" | "enabled" | "provenance" | "kind" | "minedFrom" | "license" | "fetchedAt" | "upstream" | "edited"> & {
   lastUsedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -2149,7 +2146,6 @@ export const api = bindClient({
   /** Skills whose name, description or text has the words (`/api/context/search`: enabled skills, ranked, at most 30). */
   searchSkills: (q: string, signal?: AbortSignal) => request<{ terms: string[]; hits: Array<{ kind: string; id: string; why: string[] }> }>(`/api/context/search?${new URLSearchParams({ q, kinds: "skill", limit: "50" })}`, { signal }),
   morningBrief: () => get<{ routine: Routine | null; enabled: boolean; brief: string | null }>("/api/brief/today"),
-  testSkill: (id: string, prompt?: string) => post<{ title: string; body: string }>(`/api/skills/${id}/test`, { prompt }),
   createSkill: (name: string) => post<{ skill: SkillRecord }>("/api/skills", { name }),
   patchSkill: (id: string, data: Record<string, unknown>) => patch<{ skill: SkillRecord }>(`/api/skills/${id}`, data),
   /**
@@ -2158,7 +2154,8 @@ export const api = bindClient({
    * when the person opens another skill or page while it is on its way.
    */
   saveSkillBody: (id: string, body: string, base: Pick<SkillRecord, "body">) => request<{ skill: SkillRecord }>(`/api/skills/${id}`, { method: "PATCH", json: { body }, base: { body: base.body }, surviveNavigation: true }),
-  deleteSkill: (id: string) => del<void>(`/api/skills/${id}`),
+  /** To Trash; `undoEntryId` undoes it (`POST /api/undo`), and Trash restores it. */
+  deleteSkill: (id: string) => del<{ undoEntryId?: string | null } | undefined>(`/api/skills/${id}`),
   /** `expectedVersion`: the version on screen; the API refuses (409) when the skill changed since. */
   restoreSkill: (id: string, version: number, expectedVersion?: number) => post<{ skill: SkillRecord }>(`/api/skills/${id}/restore`, { version, ...(expectedVersion ? { expectedVersion } : {}) }),
   /**
@@ -2210,11 +2207,6 @@ export const api = bindClient({
       // No fetch while the document is torn down.
     }
   },
-  scoreSkill: (id: string, draft: string) =>
-    post<{ words: number; score: number | null; results: Array<{ rule: string; pass: boolean }>; note?: string }>(
-      `/api/skills/${id}/score`,
-      { draft },
-    ),
 
   // runs & workspace
   runs: (take = 20, skip = 0) => get<{ runs: RunSummary[]; total: number }>(`/api/runs${qs({ take, ...(skip ? { skip } : {}) })}`),

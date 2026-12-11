@@ -18,7 +18,7 @@ const PAGES = [
   ["Code", "Code", "/code"],
   ["Workspace", "Workspace", "/workspace"],
   ["Runs", "Recent runs", "/runs"],
-  ["Skills", "Skill library", "/skills"],
+  ["Skills", "Skills", "/skills"],
   ["Needs me", "Needs me", "/needs-me"],
   ["Meeting notes", "Meeting notes", "/meetings"],
   ["Weekly recap", "Weekly recap", "/recap"],

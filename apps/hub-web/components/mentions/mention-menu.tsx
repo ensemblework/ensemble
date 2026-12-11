@@ -2,7 +2,7 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource react */
 
-import type { PageMention } from "@ensemble/shared-types";
+import { skillKind, type PageMention } from "@ensemble/shared-types";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject, type SyntheticEvent, useContext } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -54,7 +54,7 @@ export function useMentionMenu<T extends Field = HTMLTextAreaElement>(options: {
     if (!learnedOnly) return entities.entities;
     // Until the kinds are known no skill is offered, so a library skill never flashes in.
     const list = skillKinds.data?.skills;
-    const learned = list ? new Set(list.filter((skill) => skill.kind !== "library").map((skill) => skill.id)) : null;
+    const learned = list ? new Set(list.filter((skill) => skillKind(skill) === "learned").map((skill) => skill.id)) : null;
     return entities.entities.filter((entity) => entity.kind !== "skill" || Boolean(learned?.has(entity.id)));
   }, [learnedOnly, entities.entities, skillKinds.data]);
   const diagrams = useModuleState("diagrams");

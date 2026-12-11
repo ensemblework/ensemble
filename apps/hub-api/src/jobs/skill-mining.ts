@@ -20,12 +20,13 @@ import {
   isSubscriptionProvider,
   SKILL_LEARNING_MIN_ITEMS,
   SKILL_LEARNING_WAIT_DAYS,
+  skillKind,
   SUBSCRIPTION_INFO,
   type AutomationTier,
   type Settings,
 } from "@ensemble/shared-types";
 import { complete } from "../lib/runtime.js";
-import { isLearned, LEARNED_ONLY } from "../lib/skill-kinds.js";
+import { LEARNED_ONLY } from "../lib/skill-kinds.js";
 import { nextSlug, slugStem } from "../skills/slugs.js";
 import { RuntimeError } from "../lib/runtime-error.js";
 import { loadSettings } from "../lib/settings.js";
@@ -358,7 +359,7 @@ export async function applyMinedSkills(tx: Prisma.TransactionClient, userId: str
     // A skill the person put in Trash stays there: its draft is dropped, never brought back under another slug.
     if (existing?.deletedAt) continue;
     // A library skill's slug is never the miner's: the draft becomes a learned skill of its own.
-    if (existing && !isLearned(existing)) {
+    if (existing && skillKind(existing) !== "learned") {
       const taken = await tx.skill.findMany({ where: { userId, slug: { startsWith: slugStem(draft.slug) } }, select: { slug: true } });
       draft = { ...draft, slug: nextSlug(draft.slug, taken.map((row) => row.slug)) };
       existing = null;
@@ -376,7 +377,6 @@ export async function applyMinedSkills(tx: Prisma.TransactionClient, userId: str
           body: nextBody,
           version: { increment: 1 },
           minedFrom: { increment: plan.tasks.length + plan.deliverables.length },
-          evidence: [...new Set([...existing.evidence, ...plan.tasks, ...plan.deliverables])].slice(-200),
         },
       });
       await tx.skillVersion.create({ data: { skillId: next.id, version: next.version, body: nextBody, note: "Learned from completed work" } });
@@ -389,7 +389,6 @@ export async function applyMinedSkills(tx: Prisma.TransactionClient, userId: str
           ...draft,
           provenance: "mined",
           minedFrom: plan.tasks.length + plan.deliverables.length,
-          evidence: [...plan.tasks, ...plan.deliverables],
           versions: { create: { version: 1, body: draft.body, note: "Learned from completed work" } },
         },
       });

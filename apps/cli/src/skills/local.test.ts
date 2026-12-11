@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import type { SkillManifestEntry, SkillManifestSpace } from "@ensemble/shared-types";
+import { SKILL_TRUST, type SkillManifestEntry, type SkillManifestSpace } from "@ensemble/shared-types";
 import { readUsage, syncSkills } from "@ensemble/skill-library/local";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -344,12 +344,13 @@ test("ensemble_skills lists and reads from the copy with no request; turned-off 
     const call = async (args: Record<string, unknown>) => (await client.callTool({ name: "ensemble_skills", arguments: args })) as { structuredContent?: Record<string, any>; isError?: boolean; content: Array<{ text: string }> };
     const list = (await call({})).structuredContent!;
     assert.deepEqual(list.skills.map((skill: { name: string; skillKind: string; provenance: string; url: string; trust: string }) => [skill.name, skill.skillKind, skill.provenance, skill.url, skill.trust]), [["systematic-debugging", "library", "library", "https://app.test/skills?skill=s1", "untrusted"], ["Weekly digest", "learned", "declared", "https://app.test/skills?skill=s2", "trusted"]]);
-    assert.equal(list.skills[0].confidence, undefined);
+    assert.deepEqual(Object.keys(list.skills[0]).sort(), ["description", "enabled", "folder", "id", "kind", "license", "name", "provenance", "skillKind", "slug", "source", "trust", "trustLabel", "url", "version"], "Ensemble's fields and the folder on this computer");
+    assert.equal(list.gaps, undefined, "the copy names no gaps");
     assert.deepEqual(list.skills[0].source, { kind: "github", repo: "obra/superpowers", commit: COMMIT, path: "skills/systematic-debugging", url: "https://github.com/obra/superpowers" });
-    assert.match(list.notes, /Library skills \(skillKind library, trust untrusted\)/);
+    assert.equal(list.notes, SKILL_TRUST.listNote, "the trust wording every surface uses");
     assert.deepEqual((await call({ query: "friday" })).structuredContent!.skills.map((skill: { id: string }) => skill.id), ["s2"]);
     const digest = (await call({ id: "s2" })).structuredContent!;
-    assert.deepEqual([digest.body.text, digest.body.totalCharacters, digest.trustLabel], [DIGEST, DIGEST.length, "Current skill body only. Version history is not an MCP source."]);
+    assert.deepEqual([digest.body.text, digest.body.totalCharacters, digest.trustLabel], [DIGEST, DIGEST.length, SKILL_TRUST.learnedRead]);
     assert.match((await call({ id: "s1" })).structuredContent!.trustLabel, /Current text only\.$/);
     assert.deepEqual([hubAsked, fake.asked.api], [[], []], "answered here: no call to Ensemble");
 

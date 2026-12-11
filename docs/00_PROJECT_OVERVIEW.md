@@ -103,7 +103,7 @@ What each part of Ensemble does today, and its limits.
 | Web navigation | Resizable shelf, paired Pages and board shortcuts (and Whiteboard under them with the `drawings` module), pinnable All tools, a profile-gated Agents shortcut and the Nodes tab | Pins stay in this browser; the packaged desktop shell keeps its own layout | [Hub](02_MODULE_INTERACTION_HUB_UI.md#customize-the-web-shelf) |
 | Nodes tab | Ensemble Node inside the Hub, below Agents: chats with deep links (`/nodes/r/<room>`), Node settings in Settings › Nodes, shared Routines, links to Ensemble records and the Hub's light or dark mode; one frame kept alive across these surfaces | Hosted web and the desktop app with an account: not local-only nor in a space shared with you; Node is live in one window at a time, here or on its own site | [02](02_MODULE_INTERACTION_HUB_UI.md#the-nodes-tab) |
 | Search and navigation | Compact search, Jump to, shortcuts, phone navigation | Bounded, access-scoped results | [02](02_MODULE_INTERACTION_HUB_UI.md) |
-| Landing site | Product pages, downloads and hosted policies with a support contact | Public, no sign-in | [ensemblework.com](https://ensemblework.com) |
+| Landing site | Home page with an interactive walk from a meeting note to a reviewed agent change, a product tour (a page visitors can draw on), Ensemble Node, connected apps, roles and trust; topic pages, downloads and hosted policies with a support contact | Public, no sign-in; the home page says only what this table says works | [ensemblework.com](https://ensemblework.com) |
 | Testing | Isolated live Hub/API and `ensemble-test` CLI, open signup, fast checks and `testing` → `main` promotion | Test CLI uses only the test backend with separate state/updates; no testing native, landing or Node website | [36](36_WEB_TESTING.md) |
 
 ### Planning and writing
@@ -135,7 +135,7 @@ What each part of Ensemble does today, and its limits.
 | Diagrams | Source language, layout, visual editing that changes only the statements it touched (comments and order stay), one undo history for text and canvas, several lines between two blocks, loops, labels that wrap and slide along their line, Mermaid import, SVG export | Editing needs a 1024 × 640 CSS-pixel window; smaller windows get a read-only preview | [21](21_BLOCK_DIAGRAMS_DSL.md) |
 | Plots | Datasets, figure specs, code, exports; browser runtime on the web, server/native worker elsewhere | Uploads up to 20 MB | [20](20_PLOTS_DESIGN.md) |
 | Whiteboard | Excalidraw boards in a space: list with thumbnails, rename, archive, shared background, pictures, pen first on a stylus, fonts served by Ensemble; up to five people draw at once and see each other's cursors and strokes in progress | A preview: only spaces with the `drawings` module; one page per board; a sixth person watches read-only | [stylus plan](stylus-drawing-feature-plan.md#whiteboard) |
-| Handwriting | Settings › Handwriting: letters, numbers, punctuation and common words written with a pen in boxes become the account's style profile, with a preview in the person's own hand; save, discard, delete | A preview: only spaces with the `drawings` module, and saving needs the "read and learn my handwriting" switch (off deletes it). Agents do not write with it yet | [stylus build D6](stylus-drawing-build.md#d6-ai-reading-drawings-and-drawing-like-the-person) |
+| Handwriting | Settings › Handwriting: letters, numbers, punctuation and common words written with a pen in boxes become the account's style profile, with a preview in the person's own hand; save, discard, delete | A preview: only spaces with the `drawings` module, and saving needs the "read and learn my handwriting" switch (off deletes it). The assistant writes in the taught hand only when asked, after Apply (`hub_write_like_me`) | [stylus build D6](stylus-drawing-build.md#d6-ai-reading-drawings-and-drawing-like-the-person) |
 
 ### Agents, skills and settings
 
@@ -240,7 +240,7 @@ Details: [05](05_MODULE_TASK_ORCHESTRATOR.md), [06](06_MODULE_WORKSPACE_AND_SURF
 | --- | --- |
 | Recurring workflows | Fixed product schedules only |
 | Semantic retrieval | Vector fields are unused; retrieval is ranked word search plus links between saved records ([03 §5](03_MODULE_CONTEXT_ENGINE.md#5-shared-retrieval-and-briefs)) |
-| Skill Forge mining | `apps/skill-forge` is a stub; no bulk mining of past work |
+| Skill learning | Learned only from completed work as it moves to Trash ([04 §4](04_MODULE_SKILL_FORGE.md#4-completed-work-learning)); older work is not mined |
 | Audio, video, scans | Ensemble performs no OCR or transcription; the selected model or agent reads the attached original within its own format support ([38](38_AGENT_READABLE_FILES.md)) |
 | File redesign | Format-specific edits only |
 | Record and settings control | Registered operations and allowlisted settings only; no SQL, secret or permission changes |
@@ -271,7 +271,7 @@ The repository’s current license is [FSL-1.1-MIT](../LICENSE.md).
 | `Task`, `TaskPage`, `PageBoard`, `BoardLabel`, `PageRevision`, `PageTemplate` | Work and its documents, page-board/column membership, board-specific overview tiles, each board's labels (items keep the names), nesting, revisions, private templates |
 | `Person`, `PersonIdentity`, `Project`, `Repo`, `Deliverable`, project links | Saved context; external identities are separate from display names |
 | `Artifact`, `ArtifactChunk`, `Extraction`, `ContextSuppression` | Saved source content, extracted metadata, deletion suppressions. Vector/tsvector columns are unused |
-| `Skill`, `SkillVersion`, `SkillFeedback`, `AgentRole` | Current personal instruction (authoritative), versions, feedback; agent roles (instructions, skills, agent and model) |
+| `Skill`, `SkillVersion`, `AgentRole` | Current personal instruction (authoritative), versions; agent roles (instructions, skills, agent and model) |
 | `WorkspaceJob`, `Run`, `RunStep`, `Approval`, `AgentDecision`, `SessionHandoff` | Assignment, attempts, evidence, exact continuations; a Code tab turn's packet and completion states on its `Run`, and the handoff record a new agent session starts from; a team role's child thread names its lead's thread (`Task.parentTaskId`) and its runs the lead's turn that sent them (`WorkspaceJob.parentJobId`); a lead's thread started by assigning a board task names that task (`Task.forTaskId`) and the lead's turn whose settle it last reported to it (`Task.teamSettledJobId`) |
 | `AssistantConversation`, `AssistantMessage`, `AssistantWorkflow` | Chat, tool proposals and receipts, dependent-write checkpoints |
 | `AssistantRoutine` | Scheduled assistant work, instruction, cadence, latest status and conversation; nullable `builtInKey` is unique per owner |

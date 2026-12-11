@@ -11,6 +11,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyRequest } from "fastify";
 import { EDITOR_SKILLS_OFF, hasModule, parseModules, serializeModules, skillKind, SkillSource, type SkillManifest, type SkillManifestEntry, type SkillManifestSpace } from "@ensemble/shared-types";
 import { SETTINGS_KEY } from "../lib/settings.js";
+import { NO_PURPOSE_SQL } from "../lib/skill-purpose.js";
 import { spaceLabel } from "../spaces/store.js";
 import { crossSpaceAccount, defaultSpaceOf } from "../bridge/spaces.js";
 import { hubOrigin, hubUrl } from "../bridge/text.js";
@@ -165,7 +166,7 @@ export async function manifestRows(db: Db, spaceIds: readonly string[]): Promise
            manual_only AS "manualOnly", ${UNKNOWN_MANUAL_HEAD} AS head
     FROM skills
     WHERE user_id IN (${Prisma.join([...spaceIds])}) AND deleted_at IS NULL AND enabled = true
-      AND COALESCE(scope->>'purpose', '') = ''
+      AND ${NO_PURPOSE_SQL}
     ORDER BY user_id, slug`);
 }
 
@@ -205,10 +206,15 @@ export function tagMatches(header: string | string[] | undefined, tag: string): 
   });
 }
 
-/** One enabled skill's body in these spaces, with its hash; null when it is not one. */
-export async function skillBody(db: Pick<PrismaClient, "skill">, spaceIds: readonly string[], id: string): Promise<{ body: string; sha256: string } | null> {
-  const skill = await db.skill.findFirst({ where: { id, userId: { in: [...spaceIds] }, deletedAt: null, enabled: true }, select: { body: true, scope: true } });
-  const purpose = skill?.scope && typeof skill.scope === "object" ? (skill.scope as { purpose?: unknown }).purpose : null;
-  if (!skill || (typeof purpose === "string" && purpose)) return null;
-  return { body: skill.body, sha256: createHash("sha256").update(skill.body, "utf8").digest("hex") };
+/**
+ * One enabled skill's body in these spaces, with its hash; null when it is not one. Read as its UTF-8 bytes: the
+ * desktop's database (PGlite) drops a text value's leading BOM on read, and the stored hash the manifest lists counts it.
+ */
+export async function skillBody(db: Pick<PrismaClient, "$queryRaw">, spaceIds: readonly string[], id: string): Promise<{ body: string; sha256: string } | null> {
+  if (!spaceIds.length) return null;
+  const [row] = await db.$queryRaw<Array<{ bytes: Uint8Array }>>(Prisma.sql`
+    SELECT convert_to(body, 'UTF8') AS bytes FROM skills
+    WHERE id = ${id} AND user_id IN (${Prisma.join([...spaceIds])}) AND deleted_at IS NULL AND enabled = true AND ${NO_PURPOSE_SQL}`);
+  if (!row) return null;
+  return { body: new TextDecoder("utf-8", { ignoreBOM: true }).decode(row.bytes), sha256: createHash("sha256").update(row.bytes).digest("hex") };
 }

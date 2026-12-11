@@ -357,7 +357,10 @@ export const JobSpec = z
     acceptance: z.array(z.unknown()).max(20).optional(),
     /**
      * A run in the coding agent's own cloud (protocol 10, `capabilities.cloudRuns`, docs/43): which cloud, its Codex
-     * environment, starting branch, pull request choice and the task's GitHub repository. Read with `parseCloudSpec`.
+     * environment, starting branch, pull request choice and the task's GitHub repository. Read with `cloudSpecOf`
+     * (cloud/computer/run.ts). Its `CloudSpec` is strict, so a computer refuses a claim whose `cloud` it cannot read
+     * (`CLOUD_UNREADABLE`, remote/accept.ts): a new top-level key here goes only to computers whose capabilities say
+     * they read it, behind a capability gate (as `skills` waits for `capabilities.skillRefs`: cloud/request.ts `cloudClaim`).
      */
     cloud: z.unknown().optional(),
   })

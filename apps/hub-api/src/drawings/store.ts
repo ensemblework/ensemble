@@ -888,15 +888,45 @@ export async function markLostInk(db: Db, input: { space: string; target: { kind
     WHERE d.user_id = ${input.space} AND d.target_kind = ${input.target.kind} AND d.target_id = ${input.target.id}
     ORDER BY p.id FOR UPDATE OF p`;
   const kinds = input.target.kind === "diagram" ? ["node"] : ["text", "block"];
-  const rows = await db.$queryRaw<Array<{ lost: boolean }>>`
+  const rows = await db.$queryRaw<Array<{ lost: boolean; page: string; element: string }>>`
     UPDATE drawing_elements e
     SET anchor_lost_at = CASE WHEN ${ANCHOR_ID} = ANY(${[...input.ids]}::text[]) THEN NULL ELSE COALESCE(e.anchor_lost_at, (NOW() AT TIME ZONE 'UTC')) END
     FROM drawing_pages p JOIN drawing_documents d ON d.id = p.document_id
     WHERE e.page_id = p.id AND d.user_id = ${input.space} AND d.target_kind = ${input.target.kind} AND d.target_id = ${input.target.id}
       AND NOT e.is_deleted AND ${ANCHOR_KIND} = ANY(${kinds}::text[])
       AND ((${ANCHOR_ID} = ANY(${[...input.ids]}::text[])) = (e.anchor_lost_at IS NOT NULL))
-    RETURNING e.anchor_lost_at IS NOT NULL AS lost`;
+    RETURNING e.anchor_lost_at IS NOT NULL AS lost, e.page_id AS page, e.element_id AS element`;
+  // Rows whose lost state changed move to a new seq, so readers' catch-ups bring them: a public link leaves lost
+  // ink out of its reads and sends it as a tombstone, and must see a mark come back when its block does.
+  const byPage = new Map<string, string[]>();
+  for (const row of rows) byPage.set(row.page, [...(byPage.get(row.page) ?? []), row.element]);
+  for (const [page, elements] of byPage) {
+    const [bumped] = await db.$queryRaw<Array<{ seq: number }>>`UPDATE drawing_pages SET seq = seq + 1 WHERE id = ${page} RETURNING seq`;
+    if (!bumped) continue;
+    await db.$executeRaw`UPDATE drawing_elements SET seq = ${bumped.seq} WHERE page_id = ${page} AND element_id = ANY(${elements}::text[])`;
+    noticeOnceCommitted(page, bumped.seq);
+  }
   return { lost: rows.filter((row) => row.lost).length, found: rows.filter((row) => !row.lost).length };
+}
+
+/**
+ * `drawing.changed` for a page whose seq a write moved inside a transaction that is not ours to watch (the
+ * record's own write judges its ink): sent once the page shows that seq, so a reader that fetches on the notice
+ * sees the change. Given up after two seconds (the write was rolled back).
+ */
+function noticeOnceCommitted(pageId: string, seq: number): void {
+  let tries = 0;
+  const check = async () => {
+    const { prisma } = await import("../lib/prisma.js");
+    const page = await prisma.drawingPage.findUnique({ where: { id: pageId }, select: { seq: true } }).catch(() => null);
+    if (page && page.seq >= seq) {
+      await publishPageChange(prisma, pageId, page.seq).catch(() => undefined);
+      return;
+    }
+    tries += 1;
+    if (tries < 20) setTimeout(() => void check(), 100).unref?.();
+  };
+  setTimeout(() => void check(), 0).unref?.();
 }
 
 /** A page-editor record and the block ids its stored content holds now, at any depth. */

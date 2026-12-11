@@ -130,7 +130,6 @@ export const resourceRouteCoverage: Readonly<Record<string, readonly RouteCheck[
   "POST /api/skills": ["happy-path", "invalid-input"],
   "PATCH /api/skills/:id": ["happy-path", "isolation", "unknown-id", "invalid-input"],
   "POST /api/skills/:id/restore": ["happy-path", "isolation", "unknown-id", "invalid-input"],
-  "POST /api/skills/:id/score": ["happy-path", "isolation", "unknown-id", "invalid-input"],
   "POST /api/skills/library": ["happy-path", "invalid-input"],
   "POST /api/skills/:id/update": ["happy-path", "isolation", "unknown-id", "invalid-input"],
   "POST /api/skills/:id/replace": ["happy-path", "isolation", "unknown-id", "invalid-input"],
@@ -413,7 +412,6 @@ export const testingReportRouteCoverage: Readonly<Record<string, readonly RouteC
   "GET /api/routines": ["happy-path", "isolation"],
   "PATCH /api/routines/:id": ["happy-path", "isolation", "invalid-input"],
   "DELETE /api/routines/:id": ["happy-path", "isolation", "unknown-id"],
-  "POST /api/skills/:id/test": ["unknown-id", "invalid-input", "hosted-verification"],
 };
 
 export const pageVersionRouteCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {

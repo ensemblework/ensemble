@@ -2,8 +2,8 @@
 
 import { memo, useCallback } from "react";
 import type { SkillSummary } from "@/lib/api";
-import { useSkill, useTextMatches } from "./skill-data";
-import { SkillList, SkillPane, useSkillOrder } from "./skill-library";
+import { useSkill, useTextMatches, useWhileShown } from "./skill-data";
+import { SkillList, SkillPane, useSkillOrder } from "./learned-skills";
 import { ListSearch, SplitView, useOpenFirst, useSkillsPage, type ListStatus } from "./skills-page";
 
 /** Skills written by the person or learned from their work: the list and the open skill. */
@@ -15,13 +15,14 @@ export const LearnedTab = memo(function LearnedTab({ status, skills }: { status:
   const open = useSkill(listedId).data?.skill;
   const textMatches = useTextMatches(query, open);
   const deleted = useCallback((id: string) => { if (id === selectedId) select(null); }, [selectedId, select]);
+  const restored = useWhileShown((id: string) => select(id));
   return (
     <SplitView
       backLabel="All skills"
       list={
         <>
           <ListSearch placeholder="Search skills" />
-          <SkillList query={status} skills={ordered} selectedId={openId} search={query} textMatches={textMatches} onDeleted={deleted} />
+          <SkillList query={status} skills={ordered} selectedId={openId} search={query} textMatches={textMatches} onDeleted={deleted} onRestored={restored} />
         </>
       }
       detail={<SkillPane loaded={status.isSuccess} id={listedId} requested={selectedId} />}

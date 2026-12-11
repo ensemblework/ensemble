@@ -253,10 +253,11 @@ export type TextPlace = {
 
 /**
  * The box a mark's words are in now: their union box when they span as many lines as when drawn, otherwise
- * the first line's box (build doc D1). Every block in the search order is asked, and the words with the most
- * of their context win wherever they are; the mark's own block wins a tie, and its bare words come last of
- * all, so after a split the words follow their context into the new block even when a copy stays behind.
- * Words whose own block is shut (a closed toggle) are hidden, not lost.
+ * the first line's box (build doc D1). The mark's own block keeps it while its words there have any of their
+ * context, so an edit beside them never sends the mark to a copy of the line nearby. Only when the own block
+ * has the words bare, or not at all, do the other blocks in the search order count, the most context first:
+ * after a split the words follow their context into the new block even when a copy stays behind, and the own
+ * block's bare words come last of all. Words whose own block is shut (a closed toggle) are hidden, not lost.
  */
 export function textPlace(
   blocks: readonly PageBlock[],
@@ -270,10 +271,12 @@ export function textPlace(
   const found = searchOrder(blocks, anchor, at, origin).flatMap((block, order) => {
     const { text, runs } = read(block.dom);
     const match = quoteMatch(text, anchor, block === own);
-    return match ? [{ block, runs, start: match.at, rank: match.rank, order }] : [];
+    // Own words with context first, then other blocks' (which always have some), then the own block's bare words.
+    const tier = block !== own ? 1 : match && match.rank >= 2 ? 0 : 2;
+    return match ? [{ block, runs, start: match.at, rank: match.rank, order, tier }] : [];
   });
-  // The most context first; the search order (the mark's own block first) breaks ties.
-  found.sort((a, b) => b.rank - a.rank || a.order - b.order);
+  // Within a tier the most context first; the search order breaks ties.
+  found.sort((a, b) => a.tier - b.tier || b.rank - a.rank || a.order - b.order);
   let shut = false;
   for (const { block, runs, start } of found) {
     const range = rangeFor(block.dom, runs, start, start + anchor.quote.length);

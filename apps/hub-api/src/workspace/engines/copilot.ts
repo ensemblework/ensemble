@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
+import { isEnsembleTool } from "../../subscriptions/agent-mcp.js";
 import { copilotBinary, copilotEnv, copilotSandboxMissing, copilotSavedSignIn } from "../../subscriptions/copilot.js";
 import { GuardError } from "../guard.js";
 import { appendLive, touchLive } from "../live-log.js";
@@ -31,6 +32,8 @@ import { engineStarted, EngineTransientError, hookScriptPath, SIGNED_OUT, UNREAC
 import { windowTier } from "./observed.js";
 import { RpcConnection } from "./rpc.js";
 import { copilotUpdateAgent, SUB_AGENT, SubAgentLog } from "./sub-agents.js";
+import { namesPlace } from "./search-words.js";
+import { braceExpand } from "../shell-parse.js";
 import { EngineTrace } from "./trace.js";
 
 type ToolCall = { toolCallId?: string; title?: string; kind?: string; locations?: Array<{ path?: string }>; rawInput?: unknown };
@@ -39,6 +42,15 @@ type ConfigOption = { id?: string; currentValue?: string; options?: Array<{ valu
 
 const str = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value : null);
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
+
+/** The input fields only Copilot's grep takes (its glob takes `pattern` and `path` alone). */
+const GREP_FIELDS = ["output_mode", "glob", "type", "-i", "-n", "-A", "-B", "-C", "head_limit", "multiline"];
+
+/** Whether any brace word of a pattern names a place; one with too many to expand might. */
+function namesAnyPlace(pattern: string): boolean {
+  const words = braceExpand(pattern);
+  return words === null || words.some(namesPlace);
+}
 
 /** At most this many follow-up messages after refusals, so a run cannot loop on a refused call. */
 export const REFUSAL_FOLLOW_UPS = 6;
@@ -71,16 +83,29 @@ export function copilotCalls(toolCall: ToolCall, announced?: string | null): Eng
       const paths = [...new Set([...locations, ...[str(raw.fileName), str(raw.path)].filter((path): path is string => Boolean(path))])];
       return paths.length ? paths.map((path) => ({ tool: "Write", input: { file_path: path } })) : [{ tool: "Write", input: {} }];
     }
-    case "read":
-    case "search": {
+    case "read": {
       const paths = [...new Set([...locations, ...[str(raw.path)].filter((path): path is string => Boolean(path))])];
       return paths.length ? paths.map((path) => ({ tool: "Read", input: { file_path: path } })) : [{ tool: "Read", input: {} }];
+    }
+    // Copilot's grep and glob both take `pattern` and `paths`: a search of each folder (none: the working folder), a
+    // glob's pattern judged for where it looks only when the call names itself a glob (a grep's pattern is a regex).
+    case "search": {
+      const named = [raw.path, ...(Array.isArray(raw.paths) ? raw.paths : [raw.paths])].map(str);
+      const paths = [...new Set([...locations, ...named.filter((path): path is string => Boolean(path))])];
+      // A grep says so by its own fields (`output_mode`, `-n`, `head_limit`…): its pattern is a regex, never a place. Else
+      // failing closed: a call titled a glob, or one whose pattern names a place in any of its brace words (absolute, from
+      // `~`, with `..`), is judged for where it looks.
+      const pattern = str(raw.pattern);
+      const grep = GREP_FIELDS.some((field) => field in raw);
+      const glob = pattern && !grep && (/\bglob\b/i.test(`${announced ?? ""} ${toolCall.title ?? ""}`) || namesAnyPlace(pattern)) ? pattern : null;
+      return [{ tool: glob ? "Glob" : "Grep", input: { ...(paths.length ? { paths } : {}), ...(glob ? { pattern: glob } : {}) } }];
     }
     case "fetch":
       return [{ tool: "WebFetch", input: { url: str(raw.url) ?? toolCall.title ?? "" } }];
     default: {
       const name = str(announced) ?? str(toolCall.title) ?? "tool";
-      if (name.startsWith("ensemble-")) return [{ tool: `mcp__ensemble__${name.slice("ensemble-".length)}`, input: raw }];
+      // Ensemble's only with a plain tool name: a server of the person's called ensemble-x is its own (subscriptions/agent-mcp.ts).
+      if (isEnsembleTool(name) && name.startsWith("ensemble-")) return [{ tool: `mcp__ensemble__${name.slice("ensemble-".length)}`, input: raw }];
       const dash = name.indexOf("-");
       return [{ tool: dash > 0 ? `mcp__${name.slice(0, dash)}__${name.slice(dash + 1)}` : name, input: raw }];
     }
@@ -111,7 +136,7 @@ export async function answerCopilot(
     verdict = await judge(ctx, call);
     if (verdict.decision !== "allow") {
       const reason = verdict.message ?? "Not allowed in this run.";
-      refusals.push({ tool: call.tool === "Bash" ? `the command \`${String(call.input.command ?? "").slice(0, 200)}\`` : `${call.tool} ${String(call.input.file_path ?? call.input.url ?? "")}`.trim(), reason });
+      refusals.push({ tool: call.tool === "Bash" ? `the command \`${String(call.input.command ?? "").slice(0, 200)}\`` : `${call.tool} ${String(call.input.file_path ?? call.input.url ?? [call.input.paths].flat()[0] ?? call.input.pattern ?? "")}`.trim(), reason });
       await ctx.event("tool", { name: call.tool, ok: false, summary: reason, engine: "copilot" });
       break;
     }

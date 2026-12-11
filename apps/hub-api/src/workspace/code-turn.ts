@@ -103,7 +103,7 @@ export type CodeTurnInput = {
 };
 
 /** Everything the turn sends with the owner's message, and how its session starts. Writes the handoff record. */
-export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "userId" | "root" | "secretEnv" | "accessMode">, input: CodeTurnInput): Promise<CodeTurn> {
+export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "userId" | "root" | "secretEnv" | "accessMode" | "project">, input: CodeTurnInput): Promise<CodeTurn> {
   const { prisma, job } = ctx;
   const skipped = (message: string) => (error: unknown) => {
     input.warn?.(error, message);
@@ -159,10 +159,11 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
   const waiting = !leads ? [] : jobOrigin(job.context) === "web" ? teamWaitingOf(job.context) : await import("../roles/team-run.js").then(({ waitingRoles }) => waitingRoles(prisma, ctx.userId, job.taskId)).catch(skipped("could not read the team's waiting roles"));
   const built = buildPacket({
     owner: input.owner,
-    root: ctx.root,
     rules: input.rules,
     source,
     profile: profileInstructionsOf(job.context),
+    // The folder's AGENTS.md has this project's brief, and the rules say so (agent.ts bringProject, engineRules).
+    projectInFolder: Boolean(source.project && ctx.project?.id === source.project.id),
     skills: skillLines(skills).map((line, at) => ({ name: recordLabel(skills[at]!), line })),
     acceptance: turnCriteria(job.instructions, source.acceptance),
     timezone: source.timezone ?? input.timezone,

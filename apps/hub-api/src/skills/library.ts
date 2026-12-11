@@ -7,12 +7,13 @@
  */
 import { Prisma, type Actor, type PrismaClient, type Skill } from "@prisma/client";
 import { z } from "zod";
-import { SKILL_BODY_MAX, SkillSource, SkillUpstream, skillKind, type SkillSource as SkillSourceValue } from "@ensemble/shared-types";
+import { LIBRARY_PROVENANCE, SKILL_BODY_MAX, SkillSource, SkillUpstream, skillKind, type SkillSource as SkillSourceValue } from "@ensemble/shared-types";
 import { parseSkillMd } from "@ensemble/skill-library/skill-md";
 import { spdxId } from "@ensemble/skill-library/license";
 import { catalogSkill, reviewedCommit } from "@ensemble/skill-library/catalog";
 import { skillFileOf } from "@ensemble/skill-library/upstream";
 import { appendLedger } from "../lib/ledger.js";
+import { LIBRARY_ONLY } from "../lib/skill-kinds.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
 import { actorFor } from "../sharing/context.js";
 import { notifySkillsChanged } from "./notify.js";
@@ -132,7 +133,7 @@ function readSkill(item: LibraryItem): { name: string; slugBase: string; descrip
  * SKILL.md, or the one file it was read from), which `updateAvailable` and `checkUpstream` compare;
  * `fileCount` counts them all. `catalogName` is the catalog's name for a skill added from it.
  */
-export function skillSummary(skill: Pick<Skill, "id" | "slug" | "name" | "description" | "version" | "enabled" | "provenance" | "confidence" | "minedFrom" | "lastUsedAt" | "createdAt" | "updatedAt" | "source" | "license" | "fetchedAt" | "upstream" | "edited">) {
+export function skillSummary(skill: Pick<Skill, "id" | "slug" | "name" | "description" | "version" | "enabled" | "provenance" | "minedFrom" | "lastUsedAt" | "createdAt" | "updatedAt" | "source" | "license" | "fetchedAt" | "upstream" | "edited">) {
   const source = storedSource(skill.source);
   const own = source?.kind === "github" ? skillFileOf(source) : undefined;
   const shown = source?.kind === "github" ? { ...source, files: own ? [own] : [] } : source;
@@ -145,7 +146,6 @@ export function skillSummary(skill: Pick<Skill, "id" | "slug" | "name" | "descri
     enabled: skill.enabled,
     provenance: skill.provenance,
     kind: skillKind(skill.provenance),
-    confidence: skill.confidence,
     minedFrom: skill.minedFrom,
     lastUsedAt: skill.lastUsedAt,
     createdAt: skill.createdAt,
@@ -169,7 +169,6 @@ export const SUMMARY_SELECT = {
   version: true,
   enabled: true,
   provenance: true,
-  confidence: true,
   minedFrom: true,
   lastUsedAt: true,
   createdAt: true,
@@ -214,12 +213,16 @@ export async function addLibrarySkills(prisma: Db, who: LibraryActor, items: unk
     try {
       const created = await prisma.$transaction(async (tx) => {
         await lockUserTransaction(tx, who.spaceId);
-        const library = await tx.skill.findMany({ where: { userId: who.spaceId, provenance: "library", deletedAt: null }, select: { id: true, name: true, source: true } });
+        // Trash too, newest deleted first: a source whose copy is in Trash brings that copy back.
+        const library = await tx.skill.findMany({ where: { userId: who.spaceId, ...LIBRARY_ONLY }, orderBy: { deletedAt: { sort: "desc", nulls: "first" } }, select: { id: true, name: true, source: true, body: true, version: true, deletedAt: true } });
         const known = new Map<string, { id: string; name: string }>();
+        const trashed = new Map<string, (typeof library)[number]>();
         for (const row of library) {
           const source = storedSource(row.source);
           const key = source ? sameSource(source) : null;
-          if (key) known.set(key, { id: row.id, name: row.name });
+          if (!key) continue;
+          if (!row.deletedAt) known.set(key, { id: row.id, name: row.name });
+          else if (!trashed.has(key)) trashed.set(key, row);
         }
         const taken = new Set((await tx.skill.findMany({ where: { userId: who.spaceId }, select: { slug: true } })).map((row) => row.slug));
         const made: Array<{ index: number; skill: Skill }> = [];
@@ -229,6 +232,34 @@ export async function addLibrarySkills(prisma: Db, who: LibraryActor, items: unk
           const existing = key ? known.get(key) : undefined;
           if (existing) {
             same.push({ index, ...existing });
+            continue;
+          }
+          const back = key ? trashed.get(key) : undefined;
+          if (back && key) {
+            // Out of Trash with its id (its roles get it again) and this text, never a second copy beside it.
+            trashed.delete(key);
+            const changed = back.body !== item.body || JSON.stringify(back.source) !== JSON.stringify(item.source);
+            const skill = await tx.skill.update({
+              where: { id: back.id },
+              data: {
+                deletedAt: null,
+                enabled: true,
+                name: read.name,
+                description: read.description,
+                license: read.license,
+                source: item.source as Prisma.InputJsonValue,
+                fetchedAt: now,
+                upstream: Prisma.DbNull,
+                edited: false,
+                ...(changed ? { body: item.body, version: back.version + 1 } : {}),
+              },
+            });
+            if (changed) {
+              await tx.skillVersion.create({ data: { skillId: back.id, version: skill.version, body: item.body, note: `Added from ${sourceLabel(item.source)}`, source: item.source as Prisma.InputJsonValue } });
+              await trimVersions(tx, back.id);
+            }
+            known.set(key, { id: skill.id, name: skill.name });
+            made.push({ index, skill });
             continue;
           }
           const slug = nextSlug(read.slugBase, [...taken].filter((one) => one.startsWith(slugStem(read.slugBase))));
@@ -241,9 +272,8 @@ export async function addLibrarySkills(prisma: Db, who: LibraryActor, items: unk
               name: read.name,
               description: read.description,
               body: item.body,
-              provenance: "library",
+              provenance: LIBRARY_PROVENANCE,
               enabled: true,
-              confidence: 0.5,
               source: item.source as Prisma.InputJsonValue,
               license: read.license,
               fetchedAt: now,
@@ -294,7 +324,7 @@ export async function updateLibrarySkill(prisma: Db, who: LibraryActor, id: stri
     await tx.$queryRaw`SELECT id FROM skills WHERE id = ${id} AND user_id = ${who.spaceId} FOR UPDATE`;
     const current = await tx.skill.findFirst({ where: { id, userId: who.spaceId, deletedAt: null } });
     if (!current) throw new LibraryError("Skill not found.", 404);
-    if (current.provenance !== "library") throw new LibraryError("Only a skill added from a source can be updated from it.", 400);
+    if (skillKind(current) !== "library") throw new LibraryError("Only a skill added from a source can be updated from it.", 400);
     if (current.version !== update.expectedVersion) throw new LibraryError("The skill changed. Read it again before updating.", 409);
     // An update comes from where the skill came from: never another repository, folder or address.
     const stored = storedSource(current.source);
@@ -343,10 +373,10 @@ export async function replaceLibrarySkill(prisma: Db, who: LibraryActor, id: str
     await tx.$queryRaw`SELECT id FROM skills WHERE id = ${id} AND user_id = ${who.spaceId} FOR UPDATE`;
     const current = await tx.skill.findFirst({ where: { id, userId: who.spaceId, deletedAt: null } });
     if (!current) throw new LibraryError("Skill not found.", 404);
-    if (current.provenance !== "library") throw new LibraryError("Only a skill added from a source can be replaced with another.", 400);
+    if (skillKind(current) !== "library") throw new LibraryError("Only a skill added from a source can be replaced with another.", 400);
     if (current.version !== update.expectedVersion) throw new LibraryError("The skill changed. Read it again before replacing it.", 409);
     if (key) {
-      const others = await tx.skill.findMany({ where: { userId: who.spaceId, provenance: "library", deletedAt: null, id: { not: id } }, select: { id: true, source: true } });
+      const others = await tx.skill.findMany({ where: { userId: who.spaceId, ...LIBRARY_ONLY, deletedAt: null, id: { not: id } }, select: { id: true, source: true } });
       const taken = others.find((row) => {
         const source = storedSource(row.source);
         return source !== null && sameSource(source) === key;
@@ -385,7 +415,7 @@ export async function recordUpstream(prisma: Db, who: Pick<LibraryActor, "spaceI
   const upstream = SkillUpstream.parse(input);
   const current = await prisma.skill.findFirst({ where: { id, userId: who.spaceId, deletedAt: null }, select: SUMMARY_SELECT });
   if (!current) throw new LibraryError("Skill not found.", 404);
-  if (current.provenance !== "library") throw new LibraryError("Only a skill added from a source has an upstream.", 400);
+  if (skillKind(current) !== "library") throw new LibraryError("Only a skill added from a source has an upstream.", 400);
   const source = SkillSource.safeParse(current.source);
   const reviewed = source.success ? reviewedCommit(source.data) : undefined;
   if (reviewed !== undefined && upstream.commit !== reviewed) return skillSummary(current);

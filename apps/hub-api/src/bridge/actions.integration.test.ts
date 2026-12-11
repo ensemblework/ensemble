@@ -1,3 +1,4 @@
+import { MCP_TEXT } from "@ensemble/shared-types";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
@@ -54,8 +55,10 @@ test("a read-only key lists and runs the reads, and is refused every change", as
   const { key } = await keyFor();
   const listed = await key.inject({ method: "GET", url: "/api/bridge/actions?groups=pages" });
   assert.equal(listed.statusCode, 200, listed.body);
-  const actions = listed.json<{ canWrite: boolean; actions: Array<{ name: string; allowed: boolean; write: boolean; inputSchema?: unknown }> }>();
+  const actions = listed.json<{ canWrite: boolean; notes: string; actions: Array<{ name: string; allowed: boolean; write: boolean; inputSchema?: unknown }> }>();
   assert.equal(actions.canWrite, false);
+  // The sentences every Ensemble MCP surface shares (@ensemble/shared-types mcp-text).
+  for (const line of [MCP_TEXT.changes, MCP_TEXT.readFirst, MCP_TEXT.data]) assert.ok(actions.notes.includes(line), line);
   assert.ok(actions.actions.every((row) => row.allowed === !row.write));
   assert.ok(actions.actions.every((row) => !row.inputSchema), "schemas only when asked");
   const described = await key.inject({ method: "GET", url: "/api/bridge/actions?names=hub_create_page" });

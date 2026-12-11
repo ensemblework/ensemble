@@ -118,4 +118,4 @@ There is no BullMQ scheduler or mail-to-task pipeline. Local schedules need the 
 
 ### 8. Code not on this path
 
-The Python `orchestrator/`, `workers/`, `tools/`, `policy.py` and `audit/ledger.py` in `apps/agent-runtime/ensemble_agent` are used only by their tests; assigning a task never runs them. `apps/hub-api/src/workspace/executor.ts` is not imported. Trace the HTTP or assignment entry point before documenting a capability.
+The Python `orchestrator/`, `tools/`, `policy.py` and `audit/ledger.py` in `apps/agent-runtime/ensemble_agent` are used only by their tests; assigning a task never runs them. `apps/hub-api/src/workspace/executor.ts` is not imported. Trace the HTTP or assignment entry point before documenting a capability.

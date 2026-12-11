@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import { DEFAULT_SETTINGS, FULL_MODULE_SET } from "@ensemble/shared-types";
+import { DEFAULT_SETTINGS, FULL_MODULE_SET, SKILL_TRUST } from "@ensemble/shared-types";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
 import type { ToolContext } from "../assistant/types.js";
 
@@ -123,6 +123,21 @@ test("the same source twice comes back as already there; a name in use gets a nu
   assert.equal(tooMany.statusCode, 400);
   const empty = await user.inject({ method: "POST", url: "/api/skills/library", payload: { items: [] } });
   assert.equal(empty.statusCode, 400);
+});
+
+test("adding a source whose copy is in Trash brings that copy back, with its id and the new text, never a second one", async () => {
+  const user = await h.asUser();
+  const [first] = (await add(user, [{ body: skillMd("triage"), source: github("skills/triage") }])).added;
+  const trashed = await user.inject({ method: "DELETE", url: `/api/skills/${first!.id}` });
+  assert.equal(trashed.statusCode, 200, trashed.body);
+  const newer = skillMd("triage", "Use when a bug needs sorting.");
+  const again = await add(user, [{ body: newer, source: github("skills/triage", { commit: "d".repeat(40) }) }]);
+  assert.deepEqual([again.added.map((row) => row.id), again.already], [[first!.id], []], "the same skill, added again");
+  const back = await h.prisma.skill.findUniqueOrThrow({ where: { id: first!.id } });
+  assert.deepEqual([back.deletedAt, back.slug, back.body, back.version, back.description], [null, first!.slug, newer, 2, "Use when a bug needs sorting."]);
+  assert.equal(await h.prisma.skill.count({ where: { userId: user.id } }), 1, "no triage-2 beside it");
+  const same = await add(user, [{ body: newer, source: github("skills/triage", { commit: "d".repeat(40) }) }]);
+  assert.deepEqual(same.already.map((row) => row.id), [first!.id], "once back, it is already there");
 });
 
 test("update from the source: a new version with its source, a stale screen is refused, learned skills are not updated", async () => {
@@ -270,6 +285,16 @@ test("the Hub assistant uses learned skills only: state, task state, mentions an
   assert.deepEqual(open?.open?.skills, ["Release notes"], "the open task names its learned skills only");
 });
 
+test("the open task never names a linked skill that is in Trash", async () => {
+  const user = await h.asUser();
+  const kept = (await user.inject({ method: "POST", url: "/api/skills", payload: { name: "Release notes" } })).json().skill;
+  const gone = (await user.inject({ method: "POST", url: "/api/skills", payload: { name: "Old checklist" } })).json().skill;
+  assert.equal((await user.inject({ method: "DELETE", url: `/api/skills/${gone.id}` })).statusCode, 200);
+  const task = await h.prisma.task.create({ data: { userId: user.id, title: "Ship the page", createdBy: "me", skillIds: [kept.id, gone.id] } });
+  const open = await loadOpenPage(h.prisma, user.id, { path: `/tasks/${task.id}` }, "UTC", "2026-12-02", "Wednesday", FULL_MODULE_SET);
+  assert.deepEqual(open?.open?.skills, ["Release notes"]);
+});
+
 test("the miner neither reads nor writes a library skill: a draft with its slug becomes a skill of its own", async () => {
   const user = await h.asUser();
   const [library] = (await add(user, [{ body: skillMd("pr-summaries"), source: github("skills/pr-summaries") }])).added;
@@ -301,7 +326,7 @@ test("the Context Bridge says which kind a skill is, where it came from and its 
   const row = listed.skills.find((skill) => skill.id === library!.id)!;
   assert.deepEqual([row.kind, row.skillKind, row.license], ["skill", "library", "MIT"]);
   assert.deepEqual(row.source, { kind: "github", repo: "obra/superpowers", commit: COMMIT, path: "skills/diagram-design", url: `https://github.com/obra/superpowers/tree/${COMMIT}/skills/diagram-design` });
-  assert.match(row.trustLabel, /added from a source/);
+  assert.equal(row.trustLabel, SKILL_TRUST.library, "the wording every surface uses: someone else's text, the task and the person's instructions first");
   assert.equal(row.trust, "untrusted", "third-party text");
   assert.deepEqual(listed.skills.find((skill) => skill.name === "Mine")!.source, null);
   assert.equal(listed.skills.find((skill) => skill.name === "Mine")!.skillKind, "learned");
@@ -311,7 +336,7 @@ test("the Context Bridge says which kind a skill is, where it came from and its 
   assert.deepEqual([shown.kind, shown.skillKind, shown.source.commit, shown.license, shown.trust], ["skill", "library", COMMIT, "MIT", "untrusted"]);
   const found = await searchHub(h.prisma, user.id, "diagram", 5, FULL_MODULE_SET);
   const hit = found.results.find((result) => result.id === library!.id)!;
-  assert.deepEqual([hit.trust, hit.trustLabel.startsWith("A skill the person added from a source")], ["untrusted", true]);
+  assert.deepEqual([hit.trust, hit.trustLabel], ["untrusted", SKILL_TRUST.library]);
   // howIWork: learned skills only, so a full library never pushes them out.
   await add(user, Array.from({ length: 45 }, (_, index) => ({ body: skillMd(`extra-${index}`), source: github(`skills/extra-${index}`) })));
   const task = await h.prisma.task.create({ data: { userId: user.id, title: "Draw the pipeline", createdBy: "me", skillIds: [mine.id, library!.id] } });

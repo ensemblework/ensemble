@@ -381,15 +381,24 @@ export class InkStore {
    * that lays out again on every keystroke (the page editor) re-renders nothing while nothing moved. Unlike
    * `relayout`, which leaves the questions to the frame's next render, it asks the host's `frameFor` at once,
    * so call it once the host's layout can be read (in an animation frame, after the change is on screen).
+   * `only` names what may have moved (strokes on the blocks a change touched or moved): the others keep their
+   * places without a question to the host. A stroke with no place yet is always placed.
    */
-  reflow(frameId: string): void {
+  reflow(frameId: string, only?: (anchor: InkAnchor, element: FreedrawElement) => boolean): void {
     const record = this.frames.get(frameId);
     if (!record) return;
     record.layout += 1;
     let moved = false;
     for (const element of record.elements.values()) {
-      if (!isFreedraw(element) || element.isDeleted || !ensembleData(element)?.anchor) continue;
+      if (!isFreedraw(element) || element.isDeleted) continue;
+      const anchor = ensembleData(element)?.anchor;
+      if (!anchor) continue;
       const before = this.placements.get(element);
+      // Not among what the host says may have moved: it stays where it is, without a question to the host.
+      if (before && only && !only(anchor, element)) {
+        before.layout = record.layout;
+        continue;
+      }
       const placement = before?.placement;
       const lost = before?.lost;
       const after = this.resolve(frameId, element);

@@ -124,14 +124,33 @@ test("the orchestrator carries the default pipeline and ends its turn after hand
   assert.deepEqual(CATALOG.roles.filter((role) => role.leads).map((role) => role.id), ["orchestrator"], "the orchestrator is the one lead role");
 });
 
-test("roles the lead hands work to put their instructions before any skill and carry no skill that delegates", () => {
+test("roles the lead hands work to carry no skill that delegates; the rules above their skills are code/15-role's, said once", () => {
   const delegating = ["requesting-code-review", "open-code-review-delegate", "delegate-research", "dispatching-parallel-agents", "subagent-driven-development", "iterate-pr", "finishing-a-development-branch"];
   for (const id of delegating) assert.ok(catalogSkill(id), `${id} stays in the catalog`);
   for (const role of CATALOG.roles.filter((item) => !item.leads)) {
-    assert.match(role.instructions, /^These instructions come before any skill: do not start sub-agents, do not install software or MCP servers, and do not push, merge or release unless this role's instructions allow it and the person approved\.$/m, role.id);
+    assert.doesNotMatch(role.instructions, /come before any skill|sub-agents/, role.id);
     for (const id of delegating) assert.ok(!role.skills.includes(id), `${role.id}: ${id}`);
   }
-  assert.ok(catalogRole("orchestrator")!.skills.includes("delegate-research"));
+  // The lead delegates with ensemble_delegate: no skill that teaches its agent's own sub-agents.
+  const lead = catalogRole("orchestrator")!.skills;
+  assert.ok(lead.includes("delegate-research"));
+  for (const id of ["dispatching-parallel-agents", "subagent-driven-development"]) assert.ok(!lead.includes(id), id);
+});
+
+test("template roles carry one skill per job: one review pair, one TDD loop, one commit and one PR skill; none that fights Ensemble's worktrees", () => {
+  const all = CATALOG.roles.flatMap((role) => role.skills.map((id) => [role.id, id] as const));
+  const used = new Set(all.map(([, id]) => id));
+  for (const [kept, dropped] of [["tdd", "test-driven-development"], ["git-commit", "commit"], ["pr", "pr-writer"]] as const) {
+    assert.ok(used.has(kept) && !used.has(dropped), `${kept}, not ${dropped}`);
+    assert.ok(catalogSkill(dropped), `${dropped} stays in the catalog`);
+  }
+  assert.deepEqual(catalogRole("reviewer")!.skills, ["code-review", "code-review-and-quality"], "the two most installed reviews");
+  assert.ok(!used.has("using-git-worktrees"), "Ensemble makes the worktrees");
+  assert.ok(!catalogRole("builder")!.skills.includes("vercel-react-best-practices"), "the Builder is not React only");
+  for (const role of CATALOG.roles) {
+    const pick = (category: string) => role.skills.filter((id) => catalogSkill(id)!.category === category);
+    assert.ok(pick("code-review").length + pick("pr-review").length <= 2, role.id);
+  }
 });
 
 test("the orchestrator hands the work off and starts a fresh builder after three rounds", () => {
