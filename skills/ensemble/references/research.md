@@ -2,7 +2,7 @@
 name: research
 title: Web research and facts
 when: look something up on the live web: facts, news, prices, stock quotes, specs, reviews and comparisons, with the sources cited
-tools: hub_web_search, hub_read_web_page, hub_stock_quote, hub_check_links, hub_deep_research, hub_search_papers, hub_paper_code, hub_related_papers, hub_search_work
+tools: hub_web_search, hub_read_web_page, hub_stock_quote, hub_check_links, hub_deep_research
 match: \b(look (it |this |that )?up|search the web|on the web|online|news|latest|newest|research|comparisons?|reviews?|specs|sources?|cite|citations?|release date|(?<!\b(?:in|out of)\s)stocks?|stock (price|quote)s?|share prices?|tickers?|links?|urls?)\b
 include: research
 ---
