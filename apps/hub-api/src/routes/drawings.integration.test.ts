@@ -817,6 +817,91 @@ test("a public link reads only the ink on the page: lost ink is left out, and co
   assert.equal(own.elements.find((element) => element.id === "gone")?.isDeleted, false, "the owner's changes carry it as it is");
 });
 
+test("a lost-ink notice goes out once the record's write commits, and never for one rolled back", async () => {
+  const mira = await person();
+  const pageId = await note(mira, "Told after the commit");
+  const { url, document } = await pageInk(mira, "page", pageId);
+  await write(mira, url, [stroke("mark", 1, 5, "a0", { customData: { ensemble: { anchor: { kind: "block", id: "b1" }, w: 700, at: { x: 5, y: 5 } } } })]);
+  const target = { kind: "page" as const, id: pageId };
+  const frames: unknown[] = [];
+  const stop = sseHub.onFrame(({ userId, frame }) => {
+    if (userId === mira.id && frame.event === "drawing.changed") frames.push(frame.data);
+  });
+  try {
+    // Inside the record's write: nothing is said until it commits.
+    await h.prisma.$transaction(async (tx) => {
+      await markLostInk(tx, { space: mira.id, target, ids: [] });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(frames.length, 0, "not before the commit");
+    });
+    assert.equal(frames.length, 1, "once it has committed");
+    // A write that rolls back says nothing, and leaves the mark as it was.
+    await assert.rejects(h.prisma.$transaction(async (tx) => {
+      await markLostInk(tx, { space: mira.id, target, ids: ["b1"] });
+      throw new Error("rolled back");
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(frames.length, 1);
+    assert.ok((await h.prisma.drawingElement.findFirstOrThrow({ where: { pageId: document.pages[0]!.id, elementId: "mark" } })).anchorLostAt, "still lost");
+    // Through an extended client (its transaction keeps its extensions and holds the notice the same way).
+    const extended = h.prisma.$extends({});
+    await extended.$transaction(async (tx) => {
+      await markLostInk(tx as never, { space: mira.id, target, ids: ["b1"] });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(frames.length, 1, "not before an extended client's commit");
+    });
+    assert.equal(frames.length, 2, "once it has committed");
+  } finally {
+    stop();
+  }
+});
+
+test("after-commit work that fails is logged and never fails the write; work with no commit to wait for warns", async () => {
+  const { afterCommit } = await import("../lib/prisma.js");
+  const warned: unknown[][] = [];
+  const realWarn = console.warn;
+  const env = process.env.NODE_ENV;
+  console.warn = (...args: unknown[]) => void warned.push(args);
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+  try {
+    // Work that throws, in a transaction: the transaction stands and the failure is logged.
+    assert.equal(await h.prisma.$transaction(async (tx) => {
+      afterCommit(tx, () => {
+        throw new Error("work broke");
+      });
+      return 7;
+    }), 7);
+    assert.ok(warned.some(([first, error]) => first === "After-commit work failed:" && (error as Error).message === "work broke"));
+    // Outside a transaction a throw, even a synchronous one, does not escape, and is logged.
+    assert.doesNotThrow(() => afterCommit(h.prisma, () => {
+      throw new Error("sync broke");
+    }));
+    await tick();
+    assert.ok(warned.some(([first, error]) => first === "After-commit work failed:" && (error as Error).message === "sync broke"));
+    // A transaction the shared client never opened, or one already over, is an error in tests...
+    process.env.NODE_ENV = "test";
+    assert.throws(() => afterCommit({} as never, () => undefined), /did not open/);
+    let over: object | null = null;
+    await h.prisma.$transaction(async (tx) => {
+      over = tx;
+    });
+    assert.throws(() => afterCommit(over as never, () => undefined), /already over/);
+    // ...and a warning elsewhere, with the work run at once.
+    process.env.NODE_ENV = "development";
+    let ran = false;
+    afterCommit({} as never, () => {
+      ran = true;
+    });
+    await tick();
+    assert.ok(ran);
+    assert.ok(warned.some(([first]) => /did not open/.test(String(first))));
+  } finally {
+    console.warn = realWarn;
+    if (env === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = env;
+  }
+});
+
 test("a mark lost and found again moves to a new seq, so a link reader's catch-up brings it back", async () => {
   const mira = await person();
   const pageId = await note(mira, "Back on a link");

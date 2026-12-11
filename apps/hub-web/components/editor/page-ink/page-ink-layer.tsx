@@ -391,7 +391,15 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
   // keeps its place without a question (`reflow`'s `only`); a new column, a new visible area or a change that
   // touched every block (an attribute step, a resize) re-places it all.
   const lastLayout = useRef<{ column: number; area: Box | null; boxes: Map<string, Box> } | null>(null);
-  const mayHaveMoved = useCallback((now: Pass): ((anchor: InkAnchor) => boolean) | undefined => {
+  // Marks last placed in another block than the one they name (a split moved their words): until their move is
+  // written, the block they name says nothing about where they are, so they are always placed again.
+  const unsettled = useRef(new Set<string>());
+  // Strokes deleted (erased, or gone with their page) leave the set.
+  useEffect(() => {
+    const live = new Set((host?.elements ?? []).filter((element) => !element.isDeleted).map((element) => element.id));
+    for (const id of unsettled.current) if (!live.has(id)) unsettled.current.delete(id);
+  }, [host?.elements]);
+  const mayHaveMoved = useCallback((now: Pass): ((anchor: InkAnchor, element: FreedrawElement) => boolean) | undefined => {
     const last = lastLayout.current;
     const boxes = new Map<string, Box>();
     const changed = new Set<string>();
@@ -408,9 +416,9 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
     const all = !last || now.dirty.full || last.column !== now.column || !sameArea;
     lastLayout.current = { column: now.column, area, boxes };
     if (all) return undefined;
-    return (anchor) => {
+    return (anchor, element) => {
       const id = anchor.kind === "block" ? anchor.id : anchor.kind === "text" ? anchor.block : null;
-      return id === null || changed.has(id) || !boxes.has(id);
+      return id === null || changed.has(id) || !boxes.has(id) || unsettled.current.has(element.id);
     };
   }, []);
 
@@ -456,9 +464,36 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
           });
     observer?.observe(body);
     observer?.observe(editor.view.dom);
+    // Words also move without an edit or a resize: a web font arriving (font-display: swap), or the page's type
+    // settings changing (text size, theme). Both re-place all the ink. Other writes to the root's style (an accent,
+    // a panel drag that leaves the column alone, this layer's own scroll padding) change no type and move nothing;
+    // what changes the column's geometry the ResizeObserver above sees.
+    const relaid = () => {
+      passes.noteResize();
+      schedule();
+    };
+    const typography = () => {
+      const style = getComputedStyle(editor.view.dom);
+      return [style.fontFamily, style.fontSize, style.letterSpacing, style.wordSpacing, style.lineHeight].join("|");
+    };
+    let typed = typography();
+    const fonts = typeof document !== "undefined" ? document.fonts : undefined;
+    fonts?.addEventListener?.("loadingdone", relaid);
+    const settings =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver(() => {
+            const now = typography();
+            if (now === typed) return;
+            typed = now;
+            relaid();
+          });
+    settings?.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "data-theme", "data-page-width"] });
     return () => {
       editor.off("transaction", onTransaction);
       editor.off("beforeTransaction", onCarets);
+      fonts?.removeEventListener?.("loadingdone", relaid);
+      settings?.disconnect();
       observer?.disconnect();
       cancelAnimationFrame(frame.current);
       frame.current = 0;
@@ -585,6 +620,8 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
         }
         if (own && box && !place.moved) placed.current.set(element.id, { block: anchor.block, box, frame: place.frame });
         else placed.current.delete(element.id);
+        if (place.moved) unsettled.current.add(element.id);
+        else unsettled.current.delete(element.id);
         return place.frame;
       }
       if (anchor.kind !== "block") return null;

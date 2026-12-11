@@ -693,7 +693,7 @@ select:focus-visible {
 /* The "Page content" row's save state stays in view: where the row fits beside it, the dock keeps that end clear
    (`--page-ink-save-room`, set by the page's ink layer); where it does not, a copy shows under the row. */
 .ink-dock.page-ink-dock { box-sizing: border-box; padding-right: var(--page-ink-save-room, 0px); }
-.page-ink-save-dock { position: sticky; top: 74px; z-index: 30; display: flex; justify-content: flex-end; height: 0; overflow: visible; pointer-events: none; }
+.page-ink-save-dock { position: sticky; top: 74px; z-index: 30; display: flex; align-items: flex-start; justify-content: flex-end; height: 0; overflow: visible; pointer-events: none; }
 .page-ink-save { display: flex; align-items: center; gap: 8px; margin-top: var(--page-ink-save-gap, -6px); padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: color-mix(in srgb, var(--panel) 96%, transparent); color: var(--muted); font-size: 11px; line-height: 16px; pointer-events: auto; }
 .page-ink-save[data-error] { color: var(--danger); }
 .page-ink-save > button { font-weight: 600; color: inherit; text-decoration: underline; }
