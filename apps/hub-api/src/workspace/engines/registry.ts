@@ -47,7 +47,7 @@ export function runMcpInstructions(kind: "task" | "chat" | "code"): string {
     kind === "task"
       ? "Your brief has the work and what Ensemble knows around it: ensemble_context and ensemble_search find more before you ask the person."
       : "This server is the person's Ensemble.";
-  // A Code tab turn's packet already says that records and apps are information (constitution/01-authority).
+  // A Code tab turn's packet already says that records and apps are information (code/05-authority).
   return [lead, ...mcpSharedLines({ changes: kind !== "chat", apps: true, data: kind !== "code", skill: true, webApp: true })].join(" ");
 }
 

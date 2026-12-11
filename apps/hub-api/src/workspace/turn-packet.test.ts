@@ -113,7 +113,12 @@ test("the first turn gets the whole packet; a later turn gets the message and on
   assert.match(first.prompt, /Today is 2026-10-29 \(Europe\/London\)/);
   assert.ok(first.prompt.endsWith("The message from Mira:\n\nPlease make the export keep the column order."));
   assert.equal(first.record.items.sent, 4);
-  assert.ok(first.record.sections.some((section) => section.name === "constitution/01-authority" && section.chars > 0));
+  assert.ok(first.record.sections.some((section) => section.name === "code/05-authority" && section.chars > 0));
+  // The Code packet's own authority and every-part lines: none of a node's words or the tone line (the shared ones keep them).
+  assert.ok(!first.record.sections.some((section) => section.name.startsWith("constitution/01") || section.name.startsWith("constitution/13")));
+  assert.doesNotMatch(first.prompt, /remember|charter|other nodes|helper|Keep replies short and natural/);
+  assert.match(first.prompt, /Answer every part of the request[^\n]*without em dashes or double hyphens/);
+  assert.match(first.prompt, /standing instructions \(their run profile\)/);
   assert.match(first.record.version, /^[0-9a-f]{16}$/);
   assert.equal(first.record.base, first.record.version);
 

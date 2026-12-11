@@ -22,7 +22,7 @@ import { EXTRACTED_TEXT_TO_MODELS } from "../files/extracted-text-policy.js";
 import { GITHUB_AUTH_HINT, githubApiToken, githubCloneAuth } from "../lib/git-auth.js";
 import { parseClone } from "./clone.js";
 import { flagPlanted, type PlantedHit } from "./planted.js";
-import { blockedReason, checkGit, checkProgram, expandHome, gitCommand, gitHardening, globRefusal, GuardError, harmlessPath, holdsProtected, inTemp, isRemoteProgram, jailPath, knownWorkspace, outsideRefusal, parseCommand, relativeTo, shellPath, within, workspaceFolders } from "./guard.js";
+import { ASKPASS_OFF_LIMITS, blockedReason, checkGit, checkProgram, expandHome, gitCommand, gitHardening, globRefusal, GuardError, harmlessPath, holdsProtected, inAskpass, inTemp, isRemoteProgram, jailPath, knownWorkspace, outsideRefusal, parseCommand, relativeTo, shellPath, within, workspaceFolders } from "./guard.js";
 import { gitParts, gitReadsOnly } from "./git-read.js";
 import { discoverRepository, gitDirNamed, repositorySafe } from "./git-config.js";
 import { expandWord, firstGlobComponent, globRegex, hasGlob, programArgv, UNSEEN, withValues, type ShellSegment, type Values } from "./shell-parse.js";
@@ -1100,6 +1100,8 @@ export function floorRefusal(full: string, write: boolean, root?: string): Promi
 async function floorVerdict(full: string, write: boolean, root: string | undefined, listings: Listings | undefined): Promise<string | null> {
   const judge = async (path: string) => {
     const real = await realOutside(path);
+    // Names in the root pass, but never a change to Ensemble's git helper (a root that is the workspace holds it).
+    if (write && inAskpass(real)) return `${real}: ${ASKPASS_OFF_LIMITS}`;
     if ((root !== undefined && within(root, real)) || harmlessPath(real)) return null;
     const floor = outsideRefusal(real, write);
     return floor ? `${real}: ${floor}` : null;

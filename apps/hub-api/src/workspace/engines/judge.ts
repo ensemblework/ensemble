@@ -13,13 +13,13 @@
  * needs the person becomes a Needs me card, answerable from the app, the web,
  * the phone or `ensemble needs`.
  */
-import { lstat, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { checkGit, expandHome, GuardError, harmlessPath, isNeverProgram, isRemoteProgram, NETWORK_DEVICE, OTHER_ENVIRONMENTS, outsideRefusal, protectedPaths, shellPath, showsEnvironments, within } from "../guard.js";
+import { ASKPASS_OFF_LIMITS, checkGit, expandHome, GuardError, harmlessPath, inAskpass, isNeverProgram, isRemoteProgram, NETWORK_DEVICE, OTHER_ENVIRONMENTS, outsideRefusal, protectedPaths, shellPath, showsEnvironments, within } from "../guard.js";
 import { gitSubcommand } from "../clone.js";
 import { atEachPlace, braceExpand, everyValue, knownValues, MAX_COMMAND, parseShell } from "../shell-parse.js";
-import { searchedWords } from "./search-words.js";
+import { followedWords, searchedWords } from "./search-words.js";
 import {
   allowOrRefuse,
   askPerson,
@@ -494,7 +494,7 @@ async function judgeShell(ctx: JobContext, command: string, withdrawn: AbortSign
     const segment = valuedSegment(each, values);
     // A search through folders (`rg KEY ~`, `grep -r KEY /`) reads every file under them, as the Grep tool does (`searchHolds`):
     // refused in every mode, whatever sandbox the agent has (only Claude Code's closes keys and Ensemble's data to its commands).
-    const searchRefusal = await shellSearchRefusal(segment, ctx.root, realRoot, held, readable);
+    const searchRefusal = (await shellSearchRefusal(segment, ctx.root, realRoot, held, readable)) ?? (await followRefusal(segment, realRoot, held, roots, readable));
     if (searchRefusal) return searchRefusal;
     // A program the command's own values name (`"${a[0]}" …`) is a file the shell opens; a glob word, with the shell's
     // glob options set, is held to what it could reach.
@@ -514,6 +514,7 @@ async function judgeShell(ctx: JobContext, command: string, withdrawn: AbortSign
     const script = writes ? skillScript(each, roots) : null;
     for (const path of segment.argv.length ? outsideArgs(ctx.root, segment.argv, segment.cwd) : []) {
       const real = await realOutside(path);
+      if (writes && inAskpass(real)) return { decision: "deny", message: ASKPASS_OFF_LIMITS };
       if (!within(realRoot, real)) mark(path, writes && !(script !== null && real === script));
     }
     // A `name=value` argument's file (`dd if=~/.ssh/id_rsa`): `dd of=` is a write like any other; the rest only meet the hard floor.
@@ -540,6 +541,7 @@ async function judgeShell(ctx: JobContext, command: string, withdrawn: AbortSign
         scratch.push(full);
         continue;
       }
+      if (redirect.write && inAskpass(real)) return { decision: "deny", message: ASKPASS_OFF_LIMITS };
       if (redirect.write) writesIn.push(real);
       if (!within(realRoot, real)) mark(full, redirect.write);
     }
@@ -563,6 +565,8 @@ async function judgeShell(ctx: JobContext, command: string, withdrawn: AbortSign
     const writes = !(await floorReads(each, known));
     const segment = valuedSegment(each, values);
     for (const arg of [...plainArgs(segment.argv), ...attachedValues(segment.argv)]) {
+      // Even in the run's folder (one that is the workspace), a command that writes never names Ensemble's git helper.
+      if (writes && inAskpass(await realOutside(shellPath(segment.cwd, arg)))) return { decision: "deny", message: ASKPASS_OFF_LIMITS };
       // Home paths and absolute paths in the run's folder are `outsideArgs`' (and not paths at all where a program takes text or a pattern).
       if (arg.startsWith("~") || (inside && (isAbsolute(arg) || /[*?[]/.test(arg)))) continue;
       const full = isAbsolute(arg) ? arg : `${segment.cwd}${sep}${arg}`;
@@ -736,7 +740,7 @@ async function floorJudged(root: string, call: EngineCall, options: { neverProgr
       const reach = optionGlobRefusal(each, writes);
       if (reach) return { decision: "deny", message: reach };
       // A search through folders (`rg KEY ~`) reads every file under them, as the Grep tool does (`searchHolds`).
-      const searchRefusal = await shellSearchRefusal(segment, root, realRoot, held);
+      const searchRefusal = (await shellSearchRefusal(segment, root, realRoot, held)) ?? (await followRefusal(segment, realRoot, held, []));
       if (searchRefusal) return searchRefusal;
       // Every path a program names (its plain arguments too, in each folder it may run in) and every redirect.
       const named = segment.argv.length
@@ -798,6 +802,50 @@ async function searchHolds(real: string, realRoot: string, readable: (path: stri
 }
 
 const GLOB_WORD = /[*?[]/;
+
+/** At most this many entries are looked at under a folder for a link a search would follow out of it. */
+const LINK_LOOK = 10_000;
+
+/**
+ * Why a search that follows links (`followedWords`: `rg -L`, `grep -R`, `find -L`) is refused. From a folder outside the
+ * run's (and the skill folders it may read, `allowed`), where its links lead cannot be told. In the run's folder, a link
+ * under it (among the first `LINK_LOOK` entries, `.git` aside) that leads into, or to a folder holding, one the run may
+ * not read (`searchHolds`) is followed there. Null: it may.
+ */
+async function followRefusal(segment: Pick<ShellSegment, "argv" | "cwd">, realRoot: string, held: readonly string[], allowed: readonly string[], readable?: (path: string) => Promise<boolean>): Promise<EngineAnswer | null> {
+  const words = followedWords(segment.argv);
+  if (!words) return null;
+  for (const folder of words.length ? words.map((word) => shellPath(segment.cwd, word)) : [segment.cwd]) {
+    const real = await realOutside(folder);
+    if (!within(realRoot, real) && !allowed.some((one) => within(one, real))) {
+      return { decision: "deny", message: `${folder} is outside the run's folder and this search follows links (-L, -R, --follow), so where it reads cannot be told. Search without following links, or inside the run's folder.` };
+    }
+    const link = await linkOut(real, realRoot, held, readable);
+    if (link) return { decision: "deny", message: `${link} is a link to a folder that holds keys, sign-ins or Ensemble's own data, and this search follows links. Search without following links (drop -L, -R or --follow).` };
+  }
+  return null;
+}
+
+/** The first link under `start` (breadth first, at most `LINK_LOOK` entries, `.git` aside) that leads out of the run's folder into, or to a folder holding, one the run may not read. */
+async function linkOut(start: string, realRoot: string, held: readonly string[], readable?: (path: string) => Promise<boolean>): Promise<string | null> {
+  let budget = LINK_LOOK;
+  const queue = [start];
+  while (queue.length && budget > 0) {
+    const folder = queue.shift()!;
+    const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if ((budget -= 1) < 0) break;
+      const path = join(folder, entry.name);
+      if (entry.isSymbolicLink()) {
+        const target = await realpath(path).catch(() => null);
+        if (!target || within(realRoot, target)) continue;
+        const into = held.some((one) => within(one, target)) && !(readable && (await readable(target)));
+        if (into || (await searchHolds(target, realRoot, readable, held))) return path;
+      } else if (entry.isDirectory() && entry.name !== ".git") queue.push(path);
+    }
+  }
+  return null;
+}
 
 /** At most this many folders outside the run's for one shell search, each judged by its real path; past it, too wide. */
 export const MAX_COMMAND_SEARCH_PLACES = 32;
@@ -891,6 +939,8 @@ export async function judgeEngineCall(ctx: JobContext, call: EngineCall): Promis
     for (const { full, real } of paths) {
       if (within(realRoot, real)) {
         if (write && [full, relative(realRoot, real)].some((path) => path.split(/[\\/]/).includes(".git"))) return { decision: "deny", message: "Files inside .git are off limits. Use git commands instead." };
+        // A run whose folder is the workspace never changes Ensemble's git helper there.
+        if (write && inAskpass(real)) return { decision: "deny", message: ASKPASS_OFF_LIMITS };
         continue;
       }
       const verdict = await outside(ctx, full, write, { withdrawn: call.signal });
