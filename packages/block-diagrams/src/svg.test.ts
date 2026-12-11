@@ -34,3 +34,15 @@ layout a 0 0 120 60`);
   assert.equal(renderDiagramSvg(model, { overlay: () => ({ markup: "", bounds: null }) }), renderDiagramSvg(model));
   assert.equal(renderDiagramSvg(model, { overlay: () => null }), renderDiagramSvg(model));
 });
+
+test("blockBoxes marks each block and text box with its id and box, and only then", async () => {
+  const { model } = parseDiagram(`node a "A"
+text t "Note"
+layout
+  a 10 20 120 60
+  t 200 20 80 30`);
+  const marked = renderDiagramSvg(model, { blockBoxes: true });
+  assert.match(marked, /<g [^>]*data-block="a" data-box="10 20 120 60">/);
+  assert.match(marked, /<text [^>]*data-block="t" data-box="200 20 80 30">/);
+  assert.doesNotMatch(renderDiagramSvg(model), /data-block/);
+});
