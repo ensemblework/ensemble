@@ -12,9 +12,11 @@ import type { InkMode } from "@/components/ink/input";
 import { PEN_COLORS, PEN_WIDTHS, displayColor } from "@/components/ink/theme";
 import { markUnsaved } from "@/components/settings/unsaved";
 import { confirmHandwritingOff, handwritingOffNote } from "./consent";
+import { DiagramHabitsCard } from "./diagram-habits";
 import { useToast } from "@/components/toast";
 import { SectionCard, SettingRow, SkeletonRows, Toggle, cx } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
+import { setHandwritingAi } from "@/lib/handwriting-consent";
 import { DRAWING_STYLE_QUERY, type DrawingStyleView, type LearningView, drawingStyleApi } from "@/lib/api-draw-style";
 import {
   GUIDE,
@@ -116,9 +118,8 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
   const me = useQuery({ queryKey: ["me"], queryFn: api.me, staleTime: 30_000 });
   const allowed = me.data?.user.handwritingAi === true;
   const consent = useMutation({
-    mutationFn: ({ on }: { on: boolean; lost: { saved: boolean; unsaved: boolean } }) => api.updateMe({ handwritingAi: on }),
-    onSuccess: async (result, { on, lost }) => {
-      client.setQueryData<Awaited<ReturnType<typeof api.me>>>(["me"], (old) => (old ? { ...old, user: { ...old.user, ...result.user } } : old));
+    mutationFn: ({ on }: { on: boolean; lost: { saved: boolean; unsaved: boolean } }) => setHandwritingAi(client, on),
+    onSuccess: async (_result, { on, lost }) => {
       if (!on) {
         toast(handwritingOffNote(lost), { tone: "ok" });
         await onReload();
@@ -208,16 +209,19 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
       const attempt = view.learning?.attempt;
       const since = asked.current;
       asked.current = null;
+      // The same pass also learns from the diagrams the person made: said with the notes' outcome.
+      const fromDiagrams = view.learning?.diagrams;
+      const diagrams = Boolean(fromDiagrams && fromDiagrams.at >= since && fromDiagrams.changed.length);
       if (!attempt || attempt.at < since) toast("Ensemble could not learn from your notes just now. Try again in a minute.", { tone: "error" });
-      else if (attempt?.status === "learned") {
-        toast("Learned from your notes", { tone: "ok" });
-        // Boxes being written in keep their ink; the next save is told the handwriting changed.
-        if (!dirtyNow.current) void onReload();
-      } else if (attempt?.status === "retry") toast(`Your handwriting could not be read: ${attempt.why ?? "no model answered"}`, { tone: "error" });
+      else if (attempt.status === "learned") toast(diagrams ? "Learned from your notes and your diagrams" : "Learned from your notes", { tone: "ok" });
+      else if (attempt.status === "retry") toast(`Your handwriting could not be read: ${attempt.why ?? "no model answered"}`, { tone: "error" });
+      else if (diagrams) toast("Learned how you draw diagrams. Nothing new in your notes yet.", { tone: "ok" });
       else toast("Nothing new to learn from yet. Write in your notes and try again.", { tone: "ok" });
+      // Boxes being written in keep their ink; the next save is told the handwriting changed.
+      if ((attempt?.status === "learned" || diagrams) && !dirtyNow.current) void onReload();
     }
     wasRunning.current = running;
-  }, [running, view.learning?.attempt, toast, onReload]);
+  }, [running, view.learning?.attempt, view.learning?.diagrams, toast, onReload]);
 
   const askDelete = async () => {
     const yes = await confirmAction({
@@ -268,6 +272,17 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
             ))}
           </InkLayer.Surface>
         </div>
+
+        <DiagramHabitsCard
+          profile={view.profile}
+          version={version}
+          allowed={allowed}
+          learning={view.learning?.diagrams}
+          onSaved={(next) => {
+            client.setQueryData(DRAWING_STYLE_QUERY, next);
+            setVersion(next.version);
+          }}
+        />
 
         {saved ? (
           <SectionCard

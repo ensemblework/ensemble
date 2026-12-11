@@ -33,6 +33,7 @@ import {
   type AssistantToolCall,
   type PageMention,
   type Settings,
+  PICTURE_MAX,
   pickRunProfile,
 } from "@ensemble/shared-types";
 import { appendLedger } from "../lib/ledger.js";
@@ -187,6 +188,13 @@ export interface AssistantTurnArgs {
   code?: CodeSession;
   /** Connected-app tools the person switched off for this conversation (tool-policy.ts). */
   toolsOff?: readonly string[];
+  /** What the person picked where they asked: "Write this like me" or "Draw this like me" (`likeMeOf`). */
+  asks?: LikeMePick;
+  /**
+   * The person's own typed words for this turn (`typedWords`: no quoted lines), the only words that can ask for their
+   * handwriting. None (a routine, a workflow, another person's turn): nothing is asked in words.
+   */
+  askText?: string;
   /**
    * An Ensemble Node turn (node/brain.ts): the node's own identity, charter and room. Replaces the
    * person's persona for this turn. Not a permission change.
@@ -670,6 +678,8 @@ async function drive(
     timezone: zone,
     mentions: args.mentions?.length ? args.mentions.map((mention) => (mention.kind === "date" ? `${mention.label} (${mention.id})` : refLink(mention))).join("; ") : undefined,
     reference: args.referenceContext,
+    // The person's pick is theirs, not page information: its own line, and only when its tool is offered this turn.
+    ...(args.asks && tools.some((tool) => tool.name === LIKE_ME_TOOL[args.asks!]) ? { pick: LIKE_ME_NOTE[args.asks] } : {}),
     // A node turn has Node's own skills: a guide that includes one brings its tools, not that text twice.
     playbooks: shownPlaybooks(active.values(), args.nodeInstructions !== undefined).map((playbook) => ({ title: playbook.title, text: playbookText(playbook, routeWords) })),
     ...(skills && skillsAgain ? { skills } : {}),
@@ -1699,6 +1709,7 @@ async function runTool(
         },
       };
     }
+    const picture = await pictureOf(ctx, tool, input);
     const call: AssistantToolCall = {
       id: requested.id,
       name: tool.name,
@@ -1707,6 +1718,7 @@ async function runTool(
       input: input as Record<string, unknown>,
       state: "awaiting_approval",
       isWrite: true,
+      ...(picture ? { picture } : {}),
       ...where,
     };
     const created = tool.name === "hub_create_tasks";
@@ -1797,6 +1809,21 @@ async function withClosest(base: ToolContext, tool: AnyHubTool, input: unknown, 
   const fields = refFields(tool.input);
   const closest = fields.length ? await inScope(base, tool, input, (db, userId, given) => missingRefs(db, userId, given, fields)).catch(() => null) : null;
   return closest ? `${message} ${closest}` : message;
+}
+
+/**
+ * A held call's picture, when its tool draws one: SVG markup of Ensemble's own (the card shows it as an image, so
+ * nothing in it runs), within `PICTURE_MAX`. A picture that fails or is too large is left out; the text preview
+ * stands alone.
+ */
+async function pictureOf(ctx: ToolContext, tool: AnyHubTool, input: unknown): Promise<string | null> {
+  if (!tool.picture) return null;
+  try {
+    const svg = (await tool.picture(ctx, input as never))?.replace(/^<\?xml[^>]*\?>\s*/, "");
+    return svg && svg.startsWith("<svg") && svg.length <= PICTURE_MAX ? svg : null;
+  } catch {
+    return null;
+  }
 }
 
 async function renderPreview(ctx: ToolContext, tool: AnyHubTool, input: unknown, known: ReadonlyMap<string, AssistantRef>): Promise<string> {
@@ -1990,6 +2017,47 @@ const NUDGE =
   "Do it now: call the tools you need, then answer from what they return. " +
   "If you genuinely cannot act, say plainly what is missing.";
 
+export type LikeMePick = "write" | "draw";
+
+/**
+ * Words that ask, in so many words, for the person's own handwriting or for a diagram drawn the way they draw. Only
+ * explicit asks: "customers like me", "my style guide", "my hand" or "handwriting recognition" ask for nothing.
+ */
+const WRITE_WORDS = /\b(?:in my (?:own )?hand(?:writing)?|handwritten|write (?:it|this|that|them) like me|(?:like|the way|how) i write)\b/i;
+const DRAW_WORDS = /\b(?:draw (?:it|this|that|them) like me|(?:like|the way|how) i draw|in my (?:own )?drawing style)\b/i;
+
+/** A line someone else wrote that a message quotes: `> …`, and where it is from (lib/assistant-attach.ts). */
+const QUOTED_LINE = /^\s*(?:>.*|From “.*”\s*|\[Attached: “.*”\]\s*)$/;
+
+/**
+ * The person's own words in a message: what they typed (`typed`, when the message ends with it), without the lines it
+ * quotes from an email, a comment or a page, which are someone else's words.
+ */
+export function typedWords(message: string, typed?: string | null): string {
+  const own = typeof typed === "string" && message.endsWith(typed) ? typed : message;
+  return own
+    .split(/\r?\n/)
+    .filter((line) => !QUOTED_LINE.test(line))
+    .join("\n");
+}
+
+/**
+ * Whether the person asked for writing or drawing in their own hand this turn: picked where they ask, or in their own
+ * typed words (`typedWords`). The tools' descriptions say "only when asked"; this is the check that holds them to it.
+ */
+export function likeMeOf(pick: LikeMePick | undefined, words: string): { write: boolean; draw: boolean } {
+  return { write: pick === "write" || WRITE_WORDS.test(words), draw: pick === "draw" || DRAW_WORDS.test(words) };
+}
+
+/** The tool each pick is for. */
+const LIKE_ME_TOOL: Record<LikeMePick, string> = { write: "hub_write_like_me", draw: "hub_draw_like_me" };
+
+/** What the model is told when the person picked one. */
+const LIKE_ME_NOTE: Record<LikeMePick, string> = {
+  write: "The person picked “Write this like me” for this message: write what they ask for in their own handwriting with hub_write_like_me.",
+  draw: "The person picked “Draw this like me” for this message: make the diagram they ask for with hub_draw_like_me.",
+};
+
 function toolContext(args: AssistantTurnArgs): ToolContext {
   return {
     app: args.app,
@@ -2003,6 +2071,8 @@ function toolContext(args: AssistantTurnArgs): ToolContext {
     modules: args.modules,
     ...(args.code ? { code: args.code } : {}),
     ...(args.toolsOff?.length ? { toolsOff: args.toolsOff } : {}),
+    // Only what the entry point says the person typed: a turn with none (a routine, a workflow) asks for nothing.
+    likeMe: likeMeOf(args.asks, args.askText ?? ""),
     // A node's turn may research at length; the Hub chat's searches are counted (graph.ts, hub_web_search).
     ...(args.agentPersona === undefined && args.nodeInstructions === undefined ? { turn: { webSearches: 0, webSearchLimit: webSearchLimit(args.message) } } : {}),
     ...(isSubscriptionProvider(args.provider) ? { ownPlan: true } : {}),

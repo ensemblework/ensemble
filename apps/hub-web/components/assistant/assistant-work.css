@@ -111,6 +111,18 @@ button.tool-main[aria-expanded="true"] .tool-chevron { transform: rotate(90deg);
 .tool-field-key { flex-shrink: 0; color: var(--faint); }
 .tool-field-key::after { content: ":"; }
 .tool-field-value { min-width: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+/* What the person picked for a message, on their bubble (assistant-dock.tsx). */
+.assistant-asks-chip { align-self: flex-end; display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 11.5px; color: var(--muted); }
+
+/* The composer's "Like me" choice (like-me.tsx): tinted while a pick goes with the next message. */
+.like-me-pick[data-picked] { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
+
+/* A held write's picture (held-picture.tsx): Ensemble's drawing of what Apply will do, bounded beside the text. */
+.held-picture { margin: 6px 0 2px; }
+.held-picture img { display: block; max-width: 100%; max-height: 220px; width: auto; height: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+/* Drawn light (dark ink on white); in the dark theme it turns dark, with its colours kept, as the page's own ink is. */
+[data-theme="dark"] .held-picture img { filter: invert(93%) hue-rotate(180deg); }
+.tool-picture { margin-left: 29px; }
 .tool-details { padding: 2px 0 6px; color: var(--muted); }
 .tool-details[hidden] { display: none; }
 .tool-details-text { margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }

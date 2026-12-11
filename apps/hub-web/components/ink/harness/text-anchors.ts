@@ -108,10 +108,11 @@ function findQuote(text: string, anchor: TextAnchor): number {
 
 /**
  * The box the marked words are in now: their union box when they span as many lines as when drawn,
- * otherwise the first line's box. The words are looked for in their block, then in the blocks beside it (a
- * paragraph split by Enter or joined by Backspace). Null when they are gone.
+ * otherwise one box per line, and the mark is drawn on each (as the page host does). The words are looked
+ * for in their block, then in the blocks beside it (a paragraph split by Enter or joined by Backspace). Null
+ * when they are gone.
  */
-export function textFrame(column: HTMLElement, anchor: TextAnchor): AnchorFrame | null {
+export function textFrame(column: HTMLElement, anchor: TextAnchor): AnchorFrame | AnchorFrame[] | null {
   if (!anchor.quote) return null;
   const blocks = Array.from(column.querySelectorAll<HTMLElement>("[data-block-id]"));
   const at = blocks.findIndex((block) => block.dataset.blockId === anchor.block);
@@ -123,7 +124,7 @@ export function textFrame(column: HTMLElement, anchor: TextAnchor): AnchorFrame 
     const range = rangeFor(block, start, start + anchor.quote.length);
     const lines = range ? lineBoxes(range, column.getBoundingClientRect()) : [];
     if (!lines.length) continue;
-    if (lines.length !== anchor.lines) return lines[0]!;
+    if (lines.length !== anchor.lines) return lines.length === 1 ? lines[0]! : lines;
     const left = Math.min(...lines.map((line) => line.x));
     const right = Math.max(...lines.map((line) => line.x + line.w));
     const last = lines[lines.length - 1]!;

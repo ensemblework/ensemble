@@ -435,7 +435,10 @@ export function TaskPage({
               <TaskExportMenu taskId={taskId} extra={exportBackItems(source, pageNow)} />
               {shared ? null : <ShareButton compact target={{ kind: "task", resourceId: taskId, title: record.title }} />}
             </>
-          ) : null}
+          ) : (
+            // The side peek draws too: a pen works there, and Draw lets a mouse or a finger.
+            <DrawButton page={{ kind: "task", id: taskId }} editable={canEdit} />
+          )}
           {shared || !canEdit ? null : (
             <Popover align="right" trigger={(open, toggle) => <button type="button" className="icon-btn" aria-label="More task actions" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></button>}>
               {close => <>
@@ -444,7 +447,7 @@ export function TaskPage({
                 {!record.description ? <MenuItem onClick={() => { close(); setEditingDescription(true); }}>Add description</MenuItem> : null}
                 <MenuItem disabled={convert.isPending} onClick={() => { close(); convert.mutate(); }}><FileText size={13} />Convert to page</MenuItem>
                 <div className="px-2 py-1"><PageBoardPicker kind="task" id={taskId} /></div>
-                <div className="px-2 py-1" onClick={close}><MakeDiagramButton text={taskDiagramPrompt(taskId, record.title)} /></div>
+                <MakeDiagramButton prompt={(tool) => taskDiagramPrompt(taskId, record.title, tool)} subject={`the task “${record.title}”`} onPick={close} />
                 <MenuItem disabled={remove.isPending} onClick={() => { close(); remove.mutate(); }}><Trash2 size={13} />Move to Trash</MenuItem>
               </>}
             </Popover>

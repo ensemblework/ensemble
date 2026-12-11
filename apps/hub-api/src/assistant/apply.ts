@@ -128,6 +128,12 @@ export async function applyHeldCalls(
           { timeout: 30_000, maxWait: 10_000 },
         ),
       );
+      // Committed: each write's own after-work (a drawing's notice), then the result without it.
+      for (const result of grouped.result) {
+        if (!result.after) continue;
+        await result.after(app.prisma).catch((error: unknown) => app.log.warn({ err: error }, "A write's after-commit work failed"));
+        delete result.after;
+      }
       grouped.result.forEach((result, position) => {
         outcomes[hub[position]!.index] = { ok: true, result, undoEntryId: grouped.undoEntryId, ...(space ? { space } : {}) };
         // Committed: a changed skill reaches the computers' copies (skills/notify.ts).

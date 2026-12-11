@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { env } from "../config.js";
 import { envDevTools } from "../lib/dev-tools.js";
-import { requireBrowserSession } from "../bridge/auth.js";
+import { isBrowserOrPhone, requireBrowserSession } from "../bridge/auth.js";
 import { mirrorAccount, spaceIds } from "../spaces/store.js";
 import { endSession, hashPassword, newApiToken, readCookie, SESSION_COOKIE, sha256, startSession, verifyPassword, accountIdOf, settingsUserOf } from "../lib/auth.js";
 import { currentSignupPolicy, INVITE_ONLY, signupMode, signupPermitted } from "../lib/signup.js";
@@ -233,10 +233,11 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         handwritingAi: z.boolean().optional(),
       })
       .parse(request.body);
-    // Consent is the person's own: a key or a node cannot switch it on for them. On the desktop the local token
-    // (`desktop`) is also the context bridge's and the CLI runner's: there the computer's own user is the line,
-    // as for every other desktop setting (docs/stylus-drawing-build.md, D6).
-    if (body.handwritingAi !== undefined && request.authVia !== "session" && request.authVia !== "bypass" && request.authVia !== "desktop") {
+    // Consent is the person's own: a key or a node cannot switch it on for them. The person's phone (its `mobile`
+    // key) is the person, where Settings › Handwriting is on the Pencil. On the desktop the local token (`desktop`)
+    // is also the context bridge's and the CLI runner's: there the computer's own user is the line, as for every
+    // other desktop setting (docs/stylus-drawing-build.md, D6).
+    if (body.handwritingAi !== undefined && !isBrowserOrPhone(request)) {
       throw Object.assign(new Error("Change this setting on the Ensemble page you are signed in to."), { statusCode: 403 });
     }
     const user = await prisma.user.findUniqueOrThrow({ where: { id: accountIdOf(request) } });

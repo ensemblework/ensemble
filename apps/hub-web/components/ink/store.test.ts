@@ -3,7 +3,7 @@ import test from "node:test";
 import { type DrawingElement, type FreedrawElement, type InkAnchor, type InkElement, bump, createFreedraw, ensembleData, incomingWins, indexAbove } from "./element";
 import { sanitizeForSave, toTombstone, validateElement } from "@ensemble/drawing";
 import { fractionInside, framePoints, pointInPolygon } from "./geometry";
-import { MAX_POINTS, StrokeGesture } from "./gestures";
+import { EraseGesture, MAX_POINTS, StrokeGesture } from "./gestures";
 import { type InkAnchorFrame, type InkChangeMeta, type InkFrameHost, type InkStrokeShape, InkStore } from "./store";
 
 /** Where a freshly drawn stroke is: its own position, unscaled. */
@@ -225,6 +225,185 @@ test("reflow asks the host once per stroke and re-renders the frame only when a 
   store.reflow("p");
   assert.equal(renders, 2, "gone: told, and the ink is lost");
   assert.equal(store.lostElements("p").length, 2);
+});
+
+test("reflow with `only` asks the host about the strokes that may have moved and keeps the others' places", () => {
+  const blocks = new Map([["b1", { x: 0, y: 100 }], ["b2", { x: 0, y: 300 }]]);
+  const asked: string[] = [];
+  const twoBlocks = host({
+    anchorFor: ({ bounds }) => ({ kind: "block", id: bounds.minY >= 300 ? "b2" : "b1" }),
+    frameFor: (anchor) => {
+      if (anchor.kind !== "block") return null;
+      asked.push(anchor.id);
+      const block = blocks.get(anchor.id);
+      return block ? { ...block, w: 600 } : null;
+    },
+  });
+  const store = new InkStore();
+  store.attach("p", twoBlocks);
+  const drawn = [stroke([[40, 120], [80, 130]]), stroke([[40, 320], [90, 330]], "a1")];
+  const anchored = drawn.map((element) => store.anchored(twoBlocks, element, own(element)));
+  store.commit("p", anchored, { input: "pen" });
+  const [first, second] = anchored.map((element) => store.placement("p", element)!);
+  let renders = 0;
+  store.subscribeFrame("p", () => (renders += 1));
+
+  // The second block moved down; the host says only its strokes may have moved.
+  blocks.set("b2", { x: 0, y: 340 });
+  asked.length = 0;
+  store.reflow("p", (anchor) => anchor.kind === "block" && anchor.id === "b2");
+  assert.deepEqual(asked, ["b2"], "only the stroke on the moved block is asked about");
+  assert.equal(renders, 1);
+  assert.equal(store.placement("p", anchored[0]!), first, "the other keeps its place");
+  assert.equal(store.placement("p", anchored[1]!)!.y, second!.y + 40);
+  assert.deepEqual(asked, ["b2"], "and the frame's render asks nothing more");
+});
+
+test("a mark whose words now wrap is placed once per line, and its box and centre lines take in every copy", () => {
+  const words = { x: 100, y: 40, w: 80, h: 20 };
+  let wrapped = false;
+  const textHost = host({
+    anchorFor: () => ({ kind: "text", block: "b1", quote: "two words", start: 0, end: 9, lines: 1, w: 80, h: 20 }),
+    frameFor: () => (wrapped ? [{ x: 400, y: 40, w: 30, h: 20 }, { x: 0, y: 70, w: 50, h: 20 }] : words),
+  });
+  const store = new InkStore();
+  store.attach("p", textHost);
+  const drawn = stroke([[100, 62], [180, 62]]);
+  const mark = store.anchored(textHost, drawn, own(drawn));
+  store.commit("p", [mark], { input: "pen" });
+  assert.equal(store.placement("p", mark)!.copies, undefined, "on one line: one copy");
+  wrapped = true;
+  store.reflow("p");
+  const placement = store.placement("p", mark)!;
+  assert.equal(placement.copies?.length, 1, "wrapped: one more on the next line");
+  assert.equal(store.polylines("p", mark)?.length, 2, "the eraser and lasso see both");
+  const bounds = store.bounds("p", mark)!;
+  assert.ok(bounds.minX < 5 && bounds.maxX > 425, "its box spans both lines' copies");
+});
+
+/** A text host whose mark's words are on one line until `wrap()`, then on two. */
+function wrappingHost(lines: Array<{ x: number; y: number; w: number; h: number }>, seen: InkStrokeShape[] = []) {
+  const anchor = { kind: "text", block: "b1", quote: "two words", start: 0, end: 9, lines: 1, w: 80, h: 20 } as const;
+  let wrapped = false;
+  const textHost = host({
+    anchorFor: (shape) => {
+      seen.push(shape);
+      return anchor;
+    },
+    frameFor: () => (wrapped ? lines : { x: 100, y: 40, w: 80, h: 20 }),
+  });
+  return { anchor, textHost, wrap: () => (wrapped = true) };
+}
+
+test("ink beside a line follows the line when only the line moves inside its block", () => {
+  const line = { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16, dy: 20 };
+  const frame = { x: 0, y: 100, w: 600, line: 120 };
+  const listHost = host({ anchorFor: () => ({ kind: "block", id: "list", line }), frameFor: () => ({ ...frame }) });
+  const store = new InkStore();
+  store.attach("p", listHost);
+  const drawn = stroke([[640, 122], [640, 138]]);
+  const note = store.anchored(listHost, drawn, own(drawn));
+  store.commit("p", [note], { input: "pen" });
+  assert.equal(store.placement("p", note)!.y, 122);
+  // An item added above it: the list's box is where it was, its line 30 lower.
+  frame.line = 150;
+  store.reflow("p");
+  assert.equal(store.placement("p", note)!.y, 152, "the note goes down with its line");
+});
+
+test("undo and redo of a mark drawn while its words wrap bring every copy back", () => {
+  const { textHost, wrap } = wrappingHost([{ x: 400, y: 40, w: 40, h: 20 }, { x: 0, y: 70, w: 50, h: 20 }]);
+  const store = new InkStore();
+  store.attach("p", textHost);
+  const drawn = stroke([[100, 62], [180, 62]]);
+  const mark = store.anchored(textHost, drawn, own(drawn));
+  wrap();
+  store.commit("p", [mark], { input: "pen" });
+  assert.equal(store.placement("p", mark)!.copies?.length, 1);
+  store.undo();
+  assert.equal(store.elements("p").length, 0);
+  store.redo();
+  const back = store.elements("p")[0] as FreedrawElement;
+  assert.equal(store.placement("p", back)!.copies?.length, 1, "drawn on both lines again");
+});
+
+test("a wrapped mark moved by the arrow keys keeps every copy: the host sees them all, and the same words keep its anchor", () => {
+  const seen: InkStrokeShape[] = [];
+  const { anchor, textHost, wrap } = wrappingHost([{ x: 400, y: 40, w: 40, h: 20 }, { x: 0, y: 70, w: 50, h: 20 }], seen);
+  const store = new InkStore();
+  store.attach("p", textHost);
+  const drawn = stroke([[100, 62], [180, 62]]);
+  const mark = store.anchored(textHost, drawn, own(drawn));
+  store.commit("p", [mark], { input: "pen" });
+  wrap();
+  store.reflow("p");
+  const before = store.placement("p", mark)!;
+  assert.equal(before.copies?.length, 1);
+  store.select("p", [mark.id]);
+  store.nudgeSelection(0, 2);
+  assert.equal(seen.at(-1)?.copies?.length, 1, "the host is shown the copy on the next line too");
+  const moved = store.element("p", mark.id) as FreedrawElement;
+  assert.deepEqual(ensembleData(moved)?.anchor, anchor, "over the same words: the anchor as drawn");
+  const after = store.placement("p", moved)!;
+  assert.equal(after.copies?.length, 1, "still drawn on both lines");
+  assert.deepEqual([after.x, after.y, after.copies![0]!.x, after.copies![0]!.y], [before.x, before.y + 2, before.copies![0]!.x, before.copies![0]!.y + 2]);
+});
+
+test("a mark moved onto the same words elsewhere in its block takes them, not its old words with an offset", () => {
+  // "the cat and the dog": the first "the" at 0, the second at 120.
+  const first = { kind: "text", block: "b1", quote: "the", prefix: "", suffix: " cat and the dog", start: 0, end: 3, lines: 1, w: 30, h: 20 } as const;
+  const second = { kind: "text", block: "b1", quote: "the", prefix: "the cat and ", suffix: " dog", start: 12, end: 15, lines: 1, w: 30, h: 20 } as const;
+  const textHost = host({
+    anchorFor: ({ bounds }) => (bounds.minX < 100 ? first : second),
+    frameFor: (anchor) => (anchor.kind === "text" && anchor.start === 12 ? { x: 120, y: 40, w: 30, h: 20 } : { x: 0, y: 40, w: 30, h: 20 }),
+  });
+  const store = new InkStore();
+  store.attach("p", textHost);
+  const drawn = stroke([[0, 62], [30, 62]]);
+  const mark = store.anchored(textHost, drawn, own(drawn));
+  store.commit("p", [mark], { input: "pen" });
+  store.select("p", [mark.id]);
+  // A nudge over the same "the": the anchor as drawn.
+  store.nudgeSelection(0, 1);
+  assert.equal((ensembleData(store.element("p", mark.id)!)?.anchor as { start: number }).start, 0);
+  // Dragged onto the second "the": anchored to it, at no offset from it.
+  store.setDrag({ x: 120, y: 0 });
+  store.commitDrag("pen");
+  const moved = store.element("p", mark.id) as FreedrawElement;
+  assert.equal((ensembleData(moved)?.anchor as { start: number }).start, 12);
+  assert.equal(moved.x, 0, "measured from the second \"the\"");
+  assert.deepEqual(framePoints(moved, store.placement("p", moved)!)[0], [120, 63]);
+});
+
+test("a host is told which strokes are being anchored in the same step", () => {
+  const seen: InkStrokeShape[] = [];
+  const blockHost = host({ anchorFor: (shape) => (seen.push(shape), { kind: "block", id: "b1" }), frameFor: () => ({ x: 0, y: 0, w: 600 }) });
+  const store = new InkStore();
+  store.attach("p", blockHost);
+  const a = stroke([[10, 10], [20, 20]], "a0");
+  const b = stroke([[10, 40], [20, 50]], "a1");
+  store.commit("p", [store.anchored(blockHost, a, own(a)), store.anchored(blockHost, b, own(b))], { input: "pen" });
+  assert.deepEqual(seen.map((shape) => shape.moving), [[a.id], [b.id]], "a new stroke: itself");
+  store.select("p", [a.id, b.id]);
+  store.nudgeSelection(0, 5);
+  assert.deepEqual(seen.slice(2).map((shape) => [...(shape.moving ?? [])].sort()), [[a.id, b.id].sort(), [a.id, b.id].sort()], "a move: every stroke it carries");
+});
+
+test("the eraser reaches each copy of a mark as thick as that copy is drawn", () => {
+  // The second line is eight times the words' width when drawn: its copy is stretched eight times.
+  const { textHost, wrap } = wrappingHost([{ x: 400, y: 40, w: 40, h: 20 }, { x: 0, y: 70, w: 640, h: 20 }]);
+  const store = new InkStore();
+  store.attach("p", textHost);
+  const drawn = { ...stroke([[100, 62], [180, 62]]), strokeWidth: 2 };
+  const mark = store.anchored(textHost, drawn, own(drawn));
+  store.commit("p", [mark], { input: "pen" });
+  wrap();
+  store.reflow("p");
+  const second = store.placement("p", mark)!.copies![0]!;
+  // Past the eraser's own radius plus the first copy's thickness, within the second copy's.
+  const below = second.y + 16;
+  new EraseGesture(store, "p", textHost, "pen", { clientX: 300, clientY: below, pressure: 0.5 });
+  assert.ok(store.frameSnapshot("p").hidden.has(mark.id), "erased by touching the thick copy's edge");
 });
 
 test("node ink scales with the node, and moving it keeps its on-screen size", () => {

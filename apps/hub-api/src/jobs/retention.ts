@@ -13,7 +13,7 @@ import { purgeDeletedStandalonePages } from "../pages/store.js";
 import { NOT_THREAD, purgeThreads } from "../workspace/thread-bin.js";
 import { AI_ACTIVITY_RETENTION_DAYS, deleteOldAiActivity } from "../lib/ai-activity.js";
 import { LOST_INK_DAYS, TOMBSTONE_DAYS, sweepLostInk, sweepTombstones } from "../drawings/store.js";
-import { isLearning, learnHandwritingStyle, learningDue, queueLearning } from "../drawings/style-learning.js";
+import { isLearning, learnDrawingStyle, learningDue, queueLearning } from "../drawings/style-learning.js";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -88,7 +88,7 @@ export async function runRetention(
   try {
     if (!isLearning(userId) && (await learningDue(app.prisma, userId, now))) {
       // The pass's time is when it starts (it may wait its turn), unless a test fixed `now`.
-      void queueLearning(userId, () => learnHandwritingStyle(app.prisma, userId, { at: options.now ?? new Date() })).catch((error: unknown) =>
+      void queueLearning(userId, () => learnDrawingStyle(app.prisma, userId, { at: options.now ?? new Date() })).catch((error: unknown) =>
         app.log?.warn({ err: error, userId }, "Learning handwriting failed; it tries again tomorrow"),
       );
     }

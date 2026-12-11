@@ -114,7 +114,7 @@ test("Chat with Claude Code: the next message resumes the same session, with Ens
     const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { resume: string | null; first: string; last: string });
     assert.equal(calls.length, 2, `${log}: ${JSON.stringify(calls)}`);
     assert.equal(calls[0]!.resume, null);
-    assert.match(calls[0]!.first, /^You're chatting with the person in Ensemble's terminal chat/);
+    assert.match(calls[0]!.first, /^How this run works \(Ensemble checks every tool call/);
     assert.equal(calls[0]!.last, "hello there");
     assert.equal(calls[1]!.resume, "chat-session-1", "the second message resumes the first one's session");
     assert.equal(calls[1]!.first, "and again", "the session has the rules: the next message is just the message");

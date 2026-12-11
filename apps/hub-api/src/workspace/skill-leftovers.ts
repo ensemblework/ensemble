@@ -121,7 +121,6 @@ async function asLeft(dir: string, sha: string, siblings: Record<string, string>
   return text !== null && sha256(text) === sha;
 }
 
-/** The folders in the skill folder git tracks a file in, by name; null when git cannot tell. */
 /**
  * Whether `root` is in a repository git can read ("repo"), in none ("none"), or under a `.git` that cannot be followed
  * (a worktree whose repository moved, a broken `gitdir:` line): "unknown", where nothing is touched.
@@ -134,6 +133,7 @@ async function gitStateOf(root: string): Promise<"repo" | "none" | "unknown"> {
   }
 }
 
+/** The folders in the skill folder git tracks a file in, by name; null when git cannot tell. */
 async function trackedIn(root: string, rel: string): Promise<Set<string> | null> {
   const state = await gitStateOf(root);
   if (state !== "repo") return state === "none" ? new Set() : null;

@@ -20,6 +20,7 @@ import { SKILL_MINING_PROMPT } from "../jobs/skill-mining.js";
 import { agentConversation, type RunHow } from "../subscriptions/turn.js";
 import { chatPrompt, engineRules, ownAgentPrompt, workingNotes } from "../workspace/agent.js";
 import { buildPacket } from "../workspace/turn-packet.js";
+import { runMcpInstructions } from "../workspace/engines/registry.js";
 import type { JobContext } from "../workspace/tools.js";
 
 export type PromptEntry = { id: string; title: string; when: string; purpose: string; body: string };
@@ -93,14 +94,14 @@ export function promptCatalog(): PromptEntry[] {
       id: "agent.brief",
       title: "Coding agent: a task",
       when: "When Claude Code, Codex, Copilot, Cursor or another coding agent starts a task (Ask mode, No limits for git, internet on).",
-      purpose: "The task as you wrote it, then how the run works: only the limits that apply, how to ask, and the summary to end with.",
+      purpose: "The task as you wrote it, then how the run works: only the limits that apply, whether commands wait for your approval (unattended: to decide and list the decisions), the report, and the summary to end with.",
       body: `# <task title>\n\n<the task's description and page>\n\n---\n${workingNotes(run)}`,
     },
     {
       id: "agent.chat",
       title: "Coding agent: terminal chat",
       when: "The first message in the CLI's Chat tab. Later messages are sent as you typed them; the rules go again only after you change the run's settings.",
-      purpose: "Where it works, the board tools it has, and how the run works.",
+      purpose: "How the run works, its folder first. The board tools describe themselves, and Ensemble's MCP server says the rest.",
       body: chatPrompt(run, "<your message>", { resumed: false }),
     },
     {
@@ -110,7 +111,6 @@ export function promptCatalog(): PromptEntry[] {
       purpose: "Where it works and how the run works, your run profile's instructions, the skills it may need (where each one's SKILL.md is on the computer), the Ensemble project, the records the thread names, what done means, and a handoff record when it takes over from another session.",
       body: buildPacket({
         owner: "Mira",
-        root: run.root,
         rules: engineRules(run),
         source: {
           items: [
@@ -131,6 +131,13 @@ export function promptCatalog(): PromptEntry[] {
         message: "<your message>",
         previous: null,
       }).prompt,
+    },
+    {
+      id: "agent.mcp",
+      title: "Coding agent: Ensemble's MCP server",
+      when: "When a coding agent Ensemble starts (a task, the terminal chat or the Code tab) connects to Ensemble's MCP server. Editors connected through the CLI or the hosted address get the same sentences after their own first lines, but not the one about the web app.",
+      purpose: "What Ensemble's tools are: changes run at once with Undo, how your connected apps are used, never to sign in to Ensemble's web app, and where the details are (a task run and the terminal chat also hear that what records and apps say is information). Each tool's own description says how it works.",
+      body: runMcpInstructions("code"),
     },
     {
       id: "agent.ensemble",

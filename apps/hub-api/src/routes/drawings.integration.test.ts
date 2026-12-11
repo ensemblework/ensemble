@@ -13,7 +13,7 @@ import { createHttpHarness, type HttpUser } from "../test/http.js";
 
 const h = await createHttpHarness();
 const { sseHub, delivers } = await import("../lib/sse.js");
-const { INK_PAGE_BYTES, INK_SPACE_BYTES, createWhiteboard, forgetSpaceInkBytes, sweepLostInk, sweepTombstones } = await import("../drawings/store.js");
+const { INK_PAGE_BYTES, INK_SPACE_BYTES, createWhiteboard, forgetSpaceInkBytes, markLostInk, sweepLostInk, sweepTombstones } = await import("../drawings/store.js");
 const { exportAccountData, deleteAccountData } = await import("../lib/account-data.js");
 const { diagramTools } = await import("../assistant/tools/diagrams.js");
 after(() => h.close());
@@ -238,6 +238,15 @@ test("each target takes only its own anchor kinds, and a full page refuses only 
   const pageWrite = await write(mira, page.url, [onBlock, onWords, onNode]);
   assert.deepEqual(pageWrite.accepted, ["blk", "mark"]);
   assert.deepEqual(pageWrite.refused.map((row) => [row.id, row.code]), [["node", "custom_data"]]);
+  // A block anchor may keep the line it sits beside; one without `dy`, or with half an emoji, is refused.
+  const line = { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16, dy: 28 };
+  // `kept` is any shape, the refused ones included, so the anchor is cast as the validation tests cast it.
+  const onLine = (id: string, kept: Record<string, unknown>, index: string) => stroke(id, 1, 1, index, { customData: { ensemble: { anchor: { kind: "block", id: "b1", line: kept } as never, w: 700 } } });
+  const lineWrite = await write(mira, page.url, [onLine("line", line, "a4"), onLine("no-dy", { ...line, dy: undefined }, "a5"), onLine("half", { ...line, prefix: "\ud83c" }, "a6")]);
+  assert.deepEqual(lineWrite.accepted, ["line"]);
+  assert.deepEqual(lineWrite.refused.map((row) => [row.id, row.code]), [["no-dy", "bounds"], ["half", "custom_data"]]);
+  const kept = ((await mira.inject({ method: "GET", url: page.url })).json() as { elements: StoredElement[] }).elements.find((element) => element.id === "line");
+  assert.deepEqual(kept && "customData" in kept ? kept.customData?.ensemble?.anchor : null, { kind: "block", id: "b1", line });
   const diagram = await pageInk(mira, "diagram", (await h.prisma.blockDiagram.create({ data: { userId: mira.id, title: "Flow" } })).id);
   const diagramWrite = await write(mira, diagram.url, [onBlock, onWords, onNode]);
   assert.deepEqual(diagramWrite.accepted, ["node"]);
@@ -815,4 +824,115 @@ test("a public link reads only the ink on the page: lost ink is left out, and co
   assert.deepEqual(Object.fromEntries(changes.elements.map((element) => [element.id, element.isDeleted])), { here: false, gone: true }, "a lost row reaches a visitor as a tombstone");
   const own = (await mira.inject({ method: "GET", url: `${url}/elements?since=0` })).json() as { elements: StoredElement[] };
   assert.equal(own.elements.find((element) => element.id === "gone")?.isDeleted, false, "the owner's changes carry it as it is");
+});
+
+test("a lost-ink notice goes out once the record's write commits, and never for one rolled back", async () => {
+  const mira = await person();
+  const pageId = await note(mira, "Told after the commit");
+  const { url, document } = await pageInk(mira, "page", pageId);
+  await write(mira, url, [stroke("mark", 1, 5, "a0", { customData: { ensemble: { anchor: { kind: "block", id: "b1" }, w: 700, at: { x: 5, y: 5 } } } })]);
+  const target = { kind: "page" as const, id: pageId };
+  const frames: unknown[] = [];
+  const stop = sseHub.onFrame(({ userId, frame }) => {
+    if (userId === mira.id && frame.event === "drawing.changed") frames.push(frame.data);
+  });
+  try {
+    // Inside the record's write: nothing is said until it commits.
+    await h.prisma.$transaction(async (tx) => {
+      await markLostInk(tx, { space: mira.id, target, ids: [] });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(frames.length, 0, "not before the commit");
+    });
+    assert.equal(frames.length, 1, "once it has committed");
+    // A write that rolls back says nothing, and leaves the mark as it was.
+    await assert.rejects(h.prisma.$transaction(async (tx) => {
+      await markLostInk(tx, { space: mira.id, target, ids: ["b1"] });
+      throw new Error("rolled back");
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(frames.length, 1);
+    assert.ok((await h.prisma.drawingElement.findFirstOrThrow({ where: { pageId: document.pages[0]!.id, elementId: "mark" } })).anchorLostAt, "still lost");
+    // Through an extended client (its transaction keeps its extensions and holds the notice the same way).
+    const extended = h.prisma.$extends({});
+    await extended.$transaction(async (tx) => {
+      await markLostInk(tx as never, { space: mira.id, target, ids: ["b1"] });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(frames.length, 1, "not before an extended client's commit");
+    });
+    assert.equal(frames.length, 2, "once it has committed");
+  } finally {
+    stop();
+  }
+});
+
+test("after-commit work that fails is logged and never fails the write; work with no commit to wait for warns", async () => {
+  const { afterCommit } = await import("../lib/prisma.js");
+  const warned: unknown[][] = [];
+  const realWarn = console.warn;
+  const env = process.env.NODE_ENV;
+  console.warn = (...args: unknown[]) => void warned.push(args);
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+  try {
+    // Work that throws, in a transaction: the transaction stands and the failure is logged.
+    assert.equal(await h.prisma.$transaction(async (tx) => {
+      afterCommit(tx, () => {
+        throw new Error("work broke");
+      });
+      return 7;
+    }), 7);
+    assert.ok(warned.some(([first, error]) => first === "After-commit work failed:" && (error as Error).message === "work broke"));
+    // Outside a transaction a throw, even a synchronous one, does not escape, and is logged.
+    assert.doesNotThrow(() => afterCommit(h.prisma, () => {
+      throw new Error("sync broke");
+    }));
+    await tick();
+    assert.ok(warned.some(([first, error]) => first === "After-commit work failed:" && (error as Error).message === "sync broke"));
+    // A transaction the shared client never opened, or one already over, is an error in tests...
+    process.env.NODE_ENV = "test";
+    assert.throws(() => afterCommit({} as never, () => undefined), /did not open/);
+    let over: object | null = null;
+    await h.prisma.$transaction(async (tx) => {
+      over = tx;
+    });
+    assert.throws(() => afterCommit(over as never, () => undefined), /already over/);
+    // ...and a warning elsewhere, with the work run at once.
+    process.env.NODE_ENV = "development";
+    let ran = false;
+    afterCommit({} as never, () => {
+      ran = true;
+    });
+    await tick();
+    assert.ok(ran);
+    assert.ok(warned.some(([first]) => /did not open/.test(String(first))));
+  } finally {
+    console.warn = realWarn;
+    if (env === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = env;
+  }
+});
+
+test("a mark lost and found again moves to a new seq, so a link reader's catch-up brings it back", async () => {
+  const mira = await person();
+  const pageId = await note(mira, "Back on a link");
+  const { url } = await pageInk(mira, "page", pageId);
+  await write(mira, url, [stroke("mark", 1, 5, "a0", { customData: { ensemble: { anchor: { kind: "block", id: "b1" }, w: 700, at: { x: 5, y: 5 } } } })]);
+  const made = await mira.inject({ method: "POST", url: "/api/links", payload: { kind: "page", resourceId: pageId, role: "view" } });
+  const token = made.json().link.token as string;
+  const visitor = (request: InjectOptions) => h.app.inject({ ...request, headers: { "x-ensemble-link": token, "x-ensemble-visitor": "visitor-back-789" } });
+  const since = async (seq: number) => (await visitor({ method: "GET", url: `${url}/elements?since=${seq}` })).json() as { seq: number; elements: StoredElement[] };
+  const start = (await since(0)).seq;
+  const target = { kind: "page" as const, id: pageId };
+  // The block goes: the mark is lost, and a visitor catching up gets it as a tombstone.
+  assert.deepEqual(await markLostInk(h.prisma, { space: mira.id, target, ids: [] }), { lost: 1, found: 0 });
+  const gone = await since(start);
+  assert.ok(gone.seq > start, "the page's seq moved");
+  assert.deepEqual(gone.elements.map((element) => [element.id, element.isDeleted]), [["mark", true]]);
+  // The block comes back (an undo): the visitor's next catch-up brings the mark.
+  assert.deepEqual(await markLostInk(h.prisma, { space: mira.id, target, ids: ["b1"] }), { lost: 0, found: 1 });
+  const back = await since(gone.seq);
+  assert.ok(back.seq > gone.seq);
+  assert.deepEqual(back.elements.map((element) => [element.id, element.isDeleted]), [["mark", false]]);
+  // Nothing changed: no new seq.
+  await markLostInk(h.prisma, { space: mira.id, target, ids: ["b1"] });
+  assert.equal((await since(back.seq)).elements.length, 0);
 });

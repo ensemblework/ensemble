@@ -12,7 +12,12 @@
  * - with drawings off no ink code downloads; the first stroke moves nothing; ⌘Z after a stroke takes the stroke
  *   back first; margin ink stays on screen in a narrower window;
  * - a task's page and a task peek take a pen; a mark in a closed toggle is hidden, never moved onto the same word
- *   outside it; typing beside 2,500 strokes at 4× slower CPU costs at most twice a page without ink.
+ *   outside it; typing beside 2,500 strokes at 4× slower CPU costs at most twice a page without ink;
+ * - marks settle on their words while another tab types before them, at 4× slower CPU, with no resize;
+ * - a loop whose words wrap is drawn on each line; marks follow their words when type settings or fonts change;
+ * - ink beside a list item follows it, and stays at the list's top, not lost, when its words are edited away;
+ *   a margin note beside a toggle's body line hides with it;
+ * - every window closed gives its place back (an account has three open places).
  * Screenshots in light and dark at desktop, iPad and phone widths go to SHOTS.
  *
  *   HUB_API=… HUB_WEB=… SHOTS=… ENABLE_DRAWINGS="<command taking an email>" node apps/hub-web/e2e/page-ink.mjs
@@ -46,6 +51,9 @@ const signup = await fetch(`${API}/api/auth/signup`, { method: "POST", headers: 
 if (!signup.ok) throw new Error(await signup.text());
 const session = sessionOf(signup);
 assert.equal((await call(session, "/api/onboarding", "POST", { role: "engineer", templateId: "branch-desk" })).status, 200);
+// The guided tour opens over every window once it has started (on Today, which a pen tap below opens): this
+// person has seen it, as color-themes.mjs does.
+assert.equal((await call(session, "/api/preferences/ui.onboarding-tour", "PUT", { value: { v: 1, status: "completed", step: "finish", updatedAt: Date.now() } })).status, 200);
 
 const text = (value) => [{ type: "text", text: value }];
 const created = await call(session, "/api/pages", "POST", { title: "Launch notes" });
@@ -145,6 +153,16 @@ async function wordBox(page, word, firstLine = false, nth = 0) {
     throw new Error(`no "${word}"`);
   }, { word, firstLine, nth });
 }
+/**
+ * Closes a window and gives back its place: an account has three open places at once, and a closed browser
+ * context keeps its lease for minutes (lib/active-places.ts), so later windows would be asked where to continue.
+ */
+async function closeView(view, who = session) {
+  const place = await view.page.evaluate(() => JSON.parse(sessionStorage.getItem("ensemble.active-place") ?? "null")).catch(() => null);
+  await view.context.close();
+  if (place?.id) await call(who, "/api/auth/places/release", "POST", { id: place.id, seq: 2_147_483_647, surface: "hub" });
+}
+
 const strokes = (page) => page.locator(".ink-frame path[data-ink-id]").count();
 const boxOfStroke = (page, index) => page.locator(".ink-frame path[data-ink-id]").nth(index).boundingBox();
 const toolRow = (page) => page.locator('[role="toolbar"][aria-label="Drawing tools"]');
@@ -178,14 +196,14 @@ try {
   const withoutModule = await body(off.page);
   await off.page.waitForTimeout(1500);
   assert.equal(await off.inkLoaded(), false, "with drawings off the page downloads none of the ink layer");
-  await off.context.close();
+  await closeView(off);
   if (process.env.ENABLE_DRAWINGS) execFileSync("bash", ["-c", `${process.env.ENABLE_DRAWINGS} ${email}`], { stdio: "inherit" });
   const on = await open();
   await on.page.locator("[data-page-draw]").waitFor();
   await on.page.locator(".page-ink-surface").waitFor({ state: "attached" });
   assert.equal(await on.inkLoaded(), true, "with drawings on it loads the ink layer");
   assert.ok(withoutModule.equals(await body(on.page)), "the page body is pixel for pixel the same with drawings on");
-  await on.context.close();
+  await closeView(on);
 
   // ── A pen writes with no mode switch ──
   const tab = await open({ touch: true });
@@ -227,7 +245,48 @@ try {
     const mark = await boxOfStroke(page, 0);
     assert.ok(mark.x <= words.x + 4 && mark.x + mark.width >= words.x + words.w - 4, `${name}: the loop still holds the words`);
     assert.ok(Math.abs(mark.y + mark.height / 2 - (words.y + words.h / 2)) < 12, `${name}: on their line`);
+    // Where the words wrap otherwise than when drawn, the loop is drawn again on each further line.
+    const fragments = await page.evaluate(() => {
+      const walker = document.createTreeWalker(document.querySelector(".ProseMirror"), NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = node.textContent.indexOf("the north,");
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + "the north,".length);
+        const tops = [...new Set([...range.getClientRects()].filter((rect) => rect.width > 1).map((rect) => Math.round(rect.top)))];
+        return tops.length;
+      }
+      return 0;
+    });
+    const copies = await page.locator(".ink-frame path[data-ink-copy]").count();
+    assert.equal(copies, fragments - 1, `${name}: ${fragments} line(s) of words, ${copies} more cop(ies) of the loop`);
   }
+
+  // ── Words that move with no edit and no resize take their marks: type settings, a web font arriving ──
+  const onWords = async (what) => {
+    await page.waitForTimeout(500);
+    const words = await wordBox(page, "the north", true);
+    const mark = await boxOfStroke(page, 0);
+    // A loop keeps its proportions, so words spread wider than when drawn are centred in it, not spanned.
+    const dx = mark.x + mark.width / 2 - (words.x + words.w / 2);
+    const dy = mark.y + mark.height / 2 - (words.y + words.h / 2);
+    assert.ok(Math.abs(dx) < 6 && Math.abs(dy) < 12, `${what}: the loop is on the words (off by ${Math.round(dx)}, ${Math.round(dy)})`);
+  };
+  await page.evaluate(() => (document.documentElement.style.letterSpacing = "2px"));
+  await onWords("the page's letter spacing changed");
+  // A font arriving moves words without touching the page's settings: the editor's own spacing stands in for it.
+  await page.evaluate(() => {
+    document.documentElement.style.letterSpacing = "";
+    document.querySelector(".ProseMirror").style.letterSpacing = "3px";
+    document.fonts.dispatchEvent(new Event("loadingdone"));
+  });
+  await onWords("a font arrived");
+  await page.evaluate(() => {
+    document.querySelector(".ProseMirror").style.letterSpacing = "";
+    document.fonts.dispatchEvent(new Event("loadingdone"));
+  });
+  await onWords("back as it was");
 
   // ── Through a paragraph split ──
   const before = await wordBox(page, "the north");
@@ -246,7 +305,7 @@ try {
   const hiring = await wordBox(page, "Hiring");
   await pen(cdp, line(hiring.x, hiring.y + hiring.h + 2, hiring.x + hiring.w, hiring.y + hiring.h + 2, 20));
   await until(async () => (await strokes(second.page)) === 4, "a new stroke reaches the second tab");
-  await second.context.close();
+  await closeView(second);
 
   // ── A save without ids (the assistant, an old editor, the phone) keeps the ink anchored ──
   const saved = await stored();
@@ -265,6 +324,8 @@ try {
   const third = await wordBox(page, "Hiring");
   await page.mouse.click(third.x + 4, third.y + third.h / 2);
   await until(() => page.evaluate(() => getSelection()?.anchorNode?.parentElement?.closest(".ProseMirror > p")?.textContent?.startsWith("Hiring")), "the caret is in the third paragraph");
+  // And the editor's own selection is there too (at 4x slower CPU the DOM caret can be ahead of it).
+  await until(() => page.evaluate(() => document.querySelector(".ProseMirror").editor?.state.selection.$from.parent.textContent.startsWith("Hiring")), "the editor's selection is in the third paragraph");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Backspace");
   try {
@@ -336,7 +397,7 @@ try {
   await pen(cdp, [[link.x + 6, link.y + link.height / 2], [link.x + 7, link.y + link.height / 2]]);
   await page.waitForURL(/\/today/);
   assert.deepEqual(tab.errors, [], tab.errors.join("\n"));
-  await tab.context.close();
+  await closeView(tab);
 
   // ── A project page and meeting notes take a pen the same way ──
   const project = await call(session, "/api/projects", "POST", { name: "Field trial" });
@@ -364,10 +425,23 @@ try {
     const had = (await marksOn(kind, id)).length;
     const box = await wordBox(view.page, word);
     await pen(view.cdp, ellipse(box.x + box.w / 2, box.y + box.h / 2, box.w / 2 + 10, box.h / 2 + 6));
-    await until(async () => (await marksOn(kind, id)).length > had, `${name}: the mark is saved`);
+    await until(async () => (await marksOn(kind, id)).length > had, `${name}: the mark is saved`).catch(async (error) => {
+      await view.page.screenshot({ path: join(SHOTS, `failed-${name}.png`) });
+      const seen = await view.page.evaluate(() => ({ surface: Boolean(document.querySelector(".page-ink-surface")), gate: document.body.innerText.includes("Choose where to continue"), row: Boolean(document.querySelector(".ink-row")) }));
+      throw new Error(`${error.message}: ${JSON.stringify(seen)}; page errors: ${view.errors.join(" | ")}`);
+    });
+    if (name === "peek") assert.equal(await view.page.locator("[data-page-draw]").count(), 1, "the task peek has the Draw control");
+    if (name === "project") {
+      // The project page's own save label ("Saving…", "Saved", "Not saved" with Retry) stays clear of the row.
+      await view.page.mouse.click(box.x + box.w + 120, box.y + box.h / 2);
+      await view.page.keyboard.press("End");
+      await view.page.keyboard.type(" Soon.");
+      await view.page.locator(".project-save").getByText(/Saving|Saved/).waitFor();
+      assert.ok(await saveInView(view.page), "project: the tool row leaves the save label in view");
+    }
     await view.page.screenshot({ path: join(SHOTS, `light-desktop-${name}.png`) });
     assert.deepEqual(view.errors, [], view.errors.join("\n"));
-    await view.context.close();
+    await closeView(view);
   }
 
   // ── A mark in a closed toggle is hidden, not moved onto the same word outside it ──
@@ -391,20 +465,202 @@ try {
   await until(async () => (await marksOn("page", seedsId)).length === 1, "the mark in the toggle is saved");
   const markIn = (await marksOn("page", seedsId))[0];
   assert.equal(markIn.customData.ensemble.anchor.block, toggleId, "it hangs on the toggle");
+  // And a note in the margin beside the toggle's body line: it keeps that line.
+  const foldedColumn = await folded.page.locator(".block-editor-body").boundingBox();
+  await pen(folded.cdp, line(foldedColumn.x + foldedColumn.width + 30, inner.y, foldedColumn.x + foldedColumn.width + 30, inner.y + inner.h, 10));
+  await until(async () => (await serverInk("page", seedsId)).length === 2, "the margin note is saved");
+  const note = (await serverInk("page", seedsId)).find((element) => element.customData.ensemble.anchor.kind === "block");
+  assert.deepEqual([note.customData.ensemble.anchor.id, note.customData.ensemble.anchor.line?.quote], [toggleId, "Water the beans on Friday."], "it keeps the toggle's body line");
+  // Straight after the pen beside the body line: the block controls it moved there don't take this click.
   await folded.page.locator(".toggle-block-trigger").click();
   await folded.page.waitForTimeout(800);
-  assert.equal(await strokes(folded.page), 0, "closed: the mark is not drawn, on the word above or anywhere");
+  assert.equal(await strokes(folded.page), 0, "closed: neither the mark nor the margin note is drawn, on the word above or anywhere");
   assert.equal(await folded.page.locator(".page-ink-status").count(), 0, "and not lost");
   await folded.page.waitForTimeout(1200);
   const kept = (await marksOn("page", seedsId))[0];
   assert.deepEqual(kept.customData.ensemble.anchor, markIn.customData.ensemble.anchor, "and nothing re-anchored it");
   await folded.page.locator(".toggle-block-trigger").click();
-  await until(async () => (await strokes(folded.page)) === 1, "open again: the mark is back");
+  await until(async () => (await strokes(folded.page)) === 2, "open again: the mark and the note are back");
   const back = await wordBox(folded.page, "beans", false, 1);
   const shown = await boxOfStroke(folded.page, 0);
   assert.ok(Math.abs(shown.y + shown.height / 2 - (back.y + back.h / 2)) < 12 && shown.x <= back.x + 4, "on its own words");
   assert.deepEqual(folded.errors, [], folded.errors.join("\n"));
-  await folded.context.close();
+  await closeView(folded);
+
+  // ── Ink beside a list item follows it, stays beside it when its words are edited, and stays where it was drawn when its item goes ──
+  const errands = await call(session, "/api/pages", "POST", { title: "Errands" });
+  assert.equal(errands.status, 201, errands.text);
+  const errandsId = errands.body.page.id;
+  const item = (words) => ({ type: "listItem", content: [{ type: "paragraph", content: text(words) }] });
+  const listOf = (...words) => ({ type: "doc", content: [{ type: "bulletList", content: words.map(item) }] });
+  assert.equal((await call(session, `/api/pages/${errandsId}`, "PUT", { revision: 1, content: listOf("Send the invites", "Book the venue", "Order food") })).status, 200);
+  const listed = await open({ path: `/pages/${errandsId}`, touch: true });
+  await listed.page.locator('.ProseMirror[contenteditable="true"]').waitFor();
+  const venueAt = await wordBox(listed.page, "Book the venue");
+  const listColumn = await listed.page.locator(".block-editor-body").boundingBox();
+  const listMargin = listColumn.x + listColumn.width + 30;
+  await pen(listed.cdp, line(listMargin, venueAt.y, listMargin, venueAt.y + venueAt.h, 10));
+  await until(async () => (await serverInk("page", errandsId)).length === 1, "the note beside the item is saved");
+  const beside = (await serverInk("page", errandsId))[0].customData.ensemble.anchor;
+  assert.equal(beside.kind, "block");
+  assert.deepEqual(beside.line && [beside.line.quote, beside.line.prefix, beside.line.suffix], ["Book the venue", "Send the invites", "Order food"], "it keeps its item and the items beside it");
+  assert.ok(Math.abs(beside.line.dy - (venueAt.y - (await wordBox(listed.page, "Send the invites")).y)) < 6, `and how far its item is below the list's top (${beside.line.dy})`);
+  const noteBox = async (index = 0) => boxOfStroke(listed.page, index);
+  const besideItem = (note, words) => Math.abs(note.y + note.height / 2 - (words.y + words.h / 2)) < 12;
+  assert.ok(besideItem(await noteBox(), venueAt), "beside its item");
+  // An item added above it: the note moves down with its item.
+  const firstItem = await wordBox(listed.page, "Send the invites");
+  await listed.page.mouse.click(firstItem.x + firstItem.w - 2, firstItem.y + firstItem.h / 2);
+  await listed.page.keyboard.press("End");
+  await listed.page.keyboard.press("Enter");
+  await listed.page.keyboard.type("Draft the agenda");
+  await listed.page.waitForTimeout(600);
+  const venueNow = await wordBox(listed.page, "Book the venue");
+  const noteMoved = await noteBox();
+  assert.ok(venueNow.y > venueAt.y + 10, "the item moved down");
+  assert.ok(besideItem(noteMoved, venueNow), `the note moved with it (${Math.round(noteMoved.y)} beside ${Math.round(venueNow.y)})`);
+  // Found by its words and the item below only: once the typing pauses, it keeps its line again as it reads now.
+  await until(async () => (await serverInk("page", errandsId))[0].customData.ensemble.anchor.line?.prefix === "Draft the agenda", "the note's line is kept again after the edit", 15_000);
+  assert.ok(besideItem(await noteBox(), await wordBox(listed.page, "Book the venue")), "and it stays where it is");
+  // A second note beside the last item; then that item's words edited: both its neighbours are as they were, so
+  // the note stays beside it, and so does the first note.
+  const foodAt = await wordBox(listed.page, "Order food");
+  await pen(listed.cdp, line(listMargin, foodAt.y, listMargin, foodAt.y + foodAt.h, 10));
+  await until(async () => (await serverInk("page", errandsId)).length === 2, "the second note is saved");
+  const secondNote = (await serverInk("page", errandsId)).find((element) => element.customData.ensemble.anchor.line?.quote !== "Book the venue");
+  assert.equal(secondNote?.customData.ensemble.anchor.line?.quote, "Order food", "written apart beside the next item: that item's line, not the note above's");
+  await listed.page.mouse.click(foodAt.x + foodAt.w - 2, foodAt.y + foodAt.h / 2);
+  await listed.page.keyboard.press("End");
+  await listed.page.keyboard.type(" and drinks");
+  await listed.page.waitForTimeout(600);
+  const foodNow = await wordBox(listed.page, "Order food and drinks");
+  assert.ok(besideItem(await noteBox(1), foodNow), "the note stays beside its edited item");
+  assert.ok(besideItem(await noteBox(0), await wordBox(listed.page, "Book the venue")), "and the first note beside its own");
+  assert.equal(await strokes(listed.page), 2);
+  assert.equal(await listed.page.locator(".page-ink-status").count(), 0, "nothing lost");
+  assert.deepEqual(listed.errors, [], listed.errors.join("\n"));
+  await closeView(listed);
+
+  // ── Notes written apart beside three neighbouring items keep their own items when one is inserted between them ──
+  const chores = await call(session, "/api/pages", "POST", { title: "Chores" });
+  assert.equal(chores.status, 201, chores.text);
+  const choresId = chores.body.page.id;
+  assert.equal((await call(session, `/api/pages/${choresId}`, "PUT", { revision: 1, content: listOf("Sweep", "Mop", "Dust", "Iron") })).status, 200);
+  const chore = await open({ path: `/pages/${choresId}`, touch: true });
+  await chore.page.locator('.ProseMirror[contenteditable="true"]').waitFor();
+  const choreMargin = (await chore.page.locator(".block-editor-body").boundingBox()).x + (await chore.page.locator(".block-editor-body").boundingBox()).width + 30;
+  for (const [index, word] of ["Sweep", "Mop", "Dust"].entries()) {
+    const at = await wordBox(chore.page, word);
+    await pen(chore.cdp, line(choreMargin, at.y, choreMargin, at.y + at.h, 10));
+    await until(async () => (await serverInk("page", choresId)).length === index + 1, `the note beside ${word} is saved`);
+    // A moment between them, as between separate notes.
+    await chore.page.waitForTimeout(1_700);
+  }
+  const choreNotes = await serverInk("page", choresId);
+  assert.deepEqual(choreNotes.map((element) => element.customData.ensemble.anchor.line?.quote).sort(), ["Dust", "Mop", "Sweep"], "each note keeps its own item");
+  const mop = await wordBox(chore.page, "Mop");
+  await chore.page.mouse.click(mop.x + mop.w - 2, mop.y + mop.h / 2);
+  await chore.page.keyboard.press("End");
+  await chore.page.keyboard.press("Enter");
+  await chore.page.keyboard.type("Vacuum");
+  await chore.page.waitForTimeout(600);
+  for (const [index, word] of ["Sweep", "Mop", "Dust"].entries()) {
+    const at = await wordBox(chore.page, word);
+    const drawn = await boxOfStroke(chore.page, index);
+    assert.ok(Math.abs(drawn.y + drawn.height / 2 - (at.y + at.h / 2)) < 12, `the note beside ${word} is beside it after Vacuum is added (${Math.round(drawn.y)} beside ${Math.round(at.y)})`);
+  }
+  assert.deepEqual(chore.errors, [], chore.errors.join("\n"));
+  await closeView(chore);
+
+  // ── A note written over two items stays one note beside its first; its item deleted, it stays where it was drawn ──
+  const packing = await call(session, "/api/pages", "POST", { title: "Packing" });
+  assert.equal(packing.status, 201, packing.text);
+  const packingId = packing.body.page.id;
+  assert.equal((await call(session, `/api/pages/${packingId}`, "PUT", { revision: 1, content: listOf("Tent", "Stove", "Water", "Map") })).status, 200);
+  const packer = await open({ path: `/pages/${packingId}`, touch: true });
+  await packer.page.locator('.ProseMirror[contenteditable="true"]').waitFor();
+  const tent = await wordBox(packer.page, "Tent");
+  const stove = await wordBox(packer.page, "Stove");
+  const packColumn = await packer.page.locator(".block-editor-body").boundingBox();
+  const packMargin = packColumn.x + packColumn.width + 30;
+  // Two lines of handwriting in one go: two strokes beside "Tent", then one just below them, beside "Stove".
+  await pen(packer.cdp, line(packMargin, tent.y + 2, packMargin + 20, tent.y + tent.h - 2, 10));
+  await pen(packer.cdp, line(packMargin + 26, tent.y + 2, packMargin + 46, tent.y + tent.h - 2, 10));
+  await pen(packer.cdp, line(packMargin, stove.y + 2, packMargin + 40, stove.y + stove.h - 2, 10));
+  await until(async () => (await serverInk("page", packingId)).length === 3, "the two-line note is saved");
+  assert.deepEqual((await serverInk("page", packingId)).map((element) => element.customData.ensemble.anchor.line?.quote), ["Tent", "Tent", "Tent"], "every stroke of it keeps the note's first item");
+  const [topBefore, lowBefore] = [await boxOfStroke(packer.page, 0), await boxOfStroke(packer.page, 2)];
+  // An item inserted between its lines: the note stays whole, beside "Tent".
+  await packer.page.mouse.click(tent.x + tent.w - 2, tent.y + tent.h / 2);
+  await packer.page.keyboard.press("End");
+  await packer.page.keyboard.press("Enter");
+  await packer.page.keyboard.type("Rope");
+  await packer.page.waitForTimeout(600);
+  const [topAfter, lowAfter] = [await boxOfStroke(packer.page, 0), await boxOfStroke(packer.page, 2)];
+  // Measured against "Tent" itself: typing can scroll the page.
+  const tentAfter = await wordBox(packer.page, "Tent");
+  const apart = { beside: Math.round(topAfter.y - tentAfter.y - (topBefore.y - tent.y)), lines: Math.round(lowAfter.y - topAfter.y - (lowBefore.y - topBefore.y)) };
+  assert.ok(Math.abs(apart.beside) < 3 && Math.abs(apart.lines) < 3, `the note stays beside "Tent" and is not pulled apart (${JSON.stringify(apart)})`);
+  // "Water" with its own note, then "Water" deleted: no line is it any more, so the note stays where it was drawn
+  // in the list, drawn and not lost.
+  const water = await wordBox(packer.page, "Water");
+  await pen(packer.cdp, line(packMargin, water.y + 2, packMargin, water.y + water.h - 2, 10));
+  await until(async () => (await serverInk("page", packingId)).length === 4, "the note beside Water is saved");
+  const waterNote = await boxOfStroke(packer.page, 3);
+  await packer.page.mouse.click(water.x + water.w - 2, water.y + water.h / 2);
+  await packer.page.keyboard.press("End");
+  await packer.page.keyboard.press("Shift+Home");
+  await packer.page.keyboard.press("Backspace");
+  await packer.page.keyboard.press("Backspace");
+  await packer.page.waitForTimeout(600);
+  assert.equal(await packer.page.locator(".ProseMirror li").count(), 4, "Water's item is gone");
+  const stayed = await boxOfStroke(packer.page, 3);
+  assert.equal(await strokes(packer.page), 4, "still drawn");
+  assert.equal(await packer.page.locator(".page-ink-status").count(), 0, "and not lost");
+  assert.ok(Math.abs(stayed.y - waterNote.y) < 3, `where it was drawn in the list (${Math.round(stayed.y)}, was ${Math.round(waterNote.y)})`);
+  assert.deepEqual(packer.errors, [], packer.errors.join("\n"));
+  await closeView(packer);
+
+  // ── Marks settle on their words while someone else types before them, at 4x slower CPU and with no resize ──
+  const settled = await call(session, "/api/pages", "POST", { title: "Settle" });
+  assert.equal(settled.status, 201, settled.text);
+  const settleId = settled.body.page.id;
+  const settleContent = {
+    type: "doc",
+    content: [
+      { type: "paragraph", content: text("Plans for alpha moved again this week, and bravo waits on the vendor while the team reviews the charlie draft for the board.") },
+      { type: "paragraph", content: text("After that, delta ships with the new pricing, and echo follows once the pilot sites report back on the first month.") },
+    ],
+  };
+  assert.equal((await call(session, `/api/pages/${settleId}`, "PUT", { revision: 1, content: settleContent })).status, 200);
+  const marked = ["alpha", "bravo", "charlie", "delta", "echo"];
+  const writer = await open({ path: `/pages/${settleId}`, touch: true });
+  await writer.page.locator('.ProseMirror[contenteditable="true"]').waitFor();
+  for (const word of marked) {
+    const at = await wordBox(writer.page, word);
+    await pen(writer.cdp, ellipse(at.x + at.w / 2, at.y + at.h / 2, at.w / 2 + 10, at.h / 2 + 6));
+  }
+  await until(async () => (await marksOn("page", settleId)).length === marked.length, "five marks saved");
+  const typist = await open({ path: `/pages/${settleId}` });
+  await typist.page.locator('.ProseMirror[contenteditable="true"]').waitFor();
+  await writer.cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  for (const [word, typed] of [["Plans", "Update: the schedule changed again, so "], ["After", "Then "]]) {
+    const at = await wordBox(typist.page, word);
+    await typist.page.mouse.click(at.x + 1, at.y + at.h / 2);
+    await typist.page.keyboard.press("Home");
+    await typist.page.keyboard.type(typed, { delay: 40 });
+  }
+  await writer.page.waitForTimeout(2500);
+  for (const [index, word] of marked.entries()) {
+    const at = await wordBox(writer.page, word);
+    const mark = await boxOfStroke(writer.page, index);
+    const on = mark.x <= at.x + 4 && mark.x + mark.width >= at.x + at.w - 4 && Math.abs(mark.y + mark.height / 2 - (at.y + at.h / 2)) < 12;
+    assert.ok(on, `2.5 s after the other tab stopped typing, the mark on "${word}" is on its words (mark ${Math.round(mark.x)},${Math.round(mark.y)}; words ${Math.round(at.x)},${Math.round(at.y)})`);
+  }
+  await writer.cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  assert.deepEqual(writer.errors, [], writer.errors.join("\n"));
+  await closeView(typist);
+  await closeView(writer);
 
   // ── Many strokes: typing costs about what it costs on a page without ink, at 4× slower CPU ──
   const rows = Array.from({ length: 40 }, (_, i) => ({ type: "paragraph", content: text(`Row ${i + 1}: plant the beans after the last frost and water them twice a week until they flower.`) }));
@@ -457,7 +713,7 @@ try {
     const cost = (await busy()) - from;
     await view.cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     assert.deepEqual(view.errors, [], view.errors.join("\n"));
-    await view.context.close();
+    await closeView(view);
     return cost;
   }
   // Twice each, alternating, and the better of each: one run of either page can be slowed by the machine.
@@ -470,6 +726,40 @@ try {
   const inked = Math.min(...runs.inked);
   console.log("typing at 4× CPU", { runs: Object.fromEntries(Object.entries(runs).map(([key, list]) => [key, list.map((cost) => Math.round(cost * 1000))])), withoutInk: `${Math.round(bare * 1000)} ms`, [`with ${MANY} strokes`]: `${Math.round(inked * 1000)} ms`, ratio: Math.round((inked / bare) * 100) / 100 });
   assert.ok(inked <= bare * 2, `typing beside ${MANY} strokes costs ${Math.round((inked / bare) * 100) / 100}× a page without ink`);
+  // The same beside a list of 50 items, every note keeping its item's line: each keystroke in the list finds them again.
+  const items = Array.from({ length: 50 }, (_, i) => `Row ${i + 1}: plant the beans and water them twice a week.`);
+  const listPages = [];
+  for (const title of ["Garden list", "Garden list, inked"]) {
+    const made = await call(session, "/api/pages", "POST", { title });
+    assert.equal(made.status, 201, made.text);
+    assert.equal((await call(session, `/api/pages/${made.body.page.id}`, "PUT", { revision: 1, content: listOf(...items) })).status, 200);
+    listPages.push(made.body.page.id);
+  }
+  const [bareListId, inkedListId] = listPages;
+  const listBlock = (await call(session, `/api/pages/${inkedListId}`)).body.content.content[0].attrs.blockId;
+  const listDoc = await call(session, `/api/drawings/page/${inkedListId}`, "POST", {});
+  assert.ok(listDoc.status < 300, listDoc.text);
+  const listInkPage = listDoc.body.document.pages[0].id;
+  const starts = items.map((_, i) => items.slice(0, i).join("").length);
+  const notes = Array.from({ length: MANY }, (_, i) => {
+    const at = i % items.length;
+    const kept = { quote: items[at], prefix: at ? items[at - 1].slice(-32) : "", suffix: at < items.length - 1 ? items[at + 1].slice(0, 32) : "", start: starts[at], dy: at * 28 };
+    return { ...blockStroke, id: `listed-${i}`, version: 1, versionNonce: i + 1, index: null, seed: i + 1, x: blockStroke.x + (i % 7) * 30, y: at * 28 + 2, customData: { ...blockStroke.customData, ensemble: { ...blockStroke.customData.ensemble, anchor: { kind: "block", id: listBlock, line: kept } } } };
+  });
+  for (let i = 0; i < MANY; i += 500) {
+    const wrote = await call(session, `/api/drawings/page/${inkedListId}/pages/${listInkPage}/elements`, "POST", { elements: notes.slice(i, i + 500), clientId: "e2e-many" });
+    assert.equal(wrote.status, 200, wrote.text);
+    assert.equal(wrote.body.refused.length, 0, JSON.stringify(wrote.body.refused[0]));
+  }
+  const listRuns = { bare: [], inked: [] };
+  for (let round = 0; round < 2; round += 1) {
+    listRuns.bare.push(await typingCost(bareListId, 0));
+    listRuns.inked.push(await typingCost(inkedListId, MANY));
+  }
+  const bareList = Math.min(...listRuns.bare);
+  const inkedList = Math.min(...listRuns.inked);
+  console.log("typing in a list at 4× CPU", { runs: Object.fromEntries(Object.entries(listRuns).map(([key, list]) => [key, list.map((cost) => Math.round(cost * 1000))])), withoutInk: `${Math.round(bareList * 1000)} ms`, [`with ${MANY} notes on its lines`]: `${Math.round(inkedList * 1000)} ms`, ratio: Math.round((inkedList / bareList) * 100) / 100 });
+  assert.ok(inkedList <= bareList * 2, `typing in a list beside ${MANY} notes costs ${Math.round((inkedList / bareList) * 100) / 100}× a list without ink`);
 
   // ── A public link shows the ink, read only: no tool row, no Draw, and a pen writes nothing ──
   for (const [kind, id, word] of [["page", pageId, "the north"], ["meeting", meetingId, "north site"]]) {
@@ -508,7 +798,7 @@ try {
       const ask = await wordBox(owner.page, "Ask");
       await pen(owner.cdp, scribble(ask.x, ask.y + ask.h + 44, 60));
       await until(async () => (await strokes(visitor)) === saved + 1, "the visitor sees the owner's new ink live");
-      await owner.context.close();
+      await closeView(owner);
     }
     assert.deepEqual(errors, [], errors.join("\n"));
     await context.close();
@@ -520,6 +810,7 @@ try {
   assert.ok(friendSignup.ok, await friendSignup.clone().text());
   const friend = sessionOf(friendSignup);
   assert.equal((await call(friend, "/api/onboarding", "POST", { role: "engineer", templateId: "branch-desk" })).status, 200);
+  assert.equal((await call(friend, "/api/preferences/ui.onboarding-tour", "PUT", { value: { v: 1, status: "completed", step: "finish", updatedAt: Date.now() } })).status, 200);
   const friendId = (await call(friend, "/api/auth/me")).body.user.id;
   const shared = await call(session, "/api/sharing/items", "POST", { kind: "page", resourceId: pageId, personId: friendId, role: "edit" });
   assert.equal(shared.status, 201, shared.text);
@@ -549,7 +840,7 @@ try {
     await pen(cdp, scribble(ask.x + 300, ask.y + ask.h + 60, 70));
     await until(async () => (await serverInk("page", pageId)).length === before + 1, "the recipient's stroke is saved on the owner's page");
     assert.deepEqual(errors, [], errors.join("\n"));
-    await context.close();
+    await closeView({ context, page: recipient }, friend);
   }
 
   // ── Screenshots: light and dark, desktop, iPad and phone ──
@@ -575,7 +866,7 @@ try {
       }
       await shot.page.waitForTimeout(400);
       await shot.page.screenshot({ path: join(SHOTS, `${theme}-${name}.png`), fullPage: true });
-      await shot.context.close();
+      await closeView(shot);
     }
   }
   console.log("page ink ok", { pageId, shots: SHOTS });

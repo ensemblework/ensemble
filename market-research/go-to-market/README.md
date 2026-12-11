@@ -86,4 +86,5 @@ These targets are illustrative and meant to be adjusted after each monthly revie
 ## Related research
 - Who each profession is and what they need: `../professions/`
 - What companies need before they'll pay: `../selling-to-companies/selling-to-startups-and-companies.md`
+- Paid advertising on a $50 monthly budget: `../advertising/README.md`
 - Competitors: `../02-competitor-landscape.md`, `../07-all-apps-by-category.md`

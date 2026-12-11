@@ -421,6 +421,8 @@ export interface SourceParse extends ParseResult {
   groupSpans: Record<string, GroupSpan>;
   /** Edges that follow the diagram's `curve` because their line names none. */
   inherited: Set<string>;
+  /** Blocks whose line names a shape (the rest are rectangles because the text says nothing). */
+  shaped: Set<string>;
 }
 
 interface Context {
@@ -434,6 +436,8 @@ interface Context {
   lineStarts: number[];
   /** Edges that did not name a curve, so they follow the diagram default once the file is fully read. */
   inheritedEdges: Set<string>;
+  /** Blocks whose line names a shape. */
+  shapedNodes: Set<string>;
   statements: SourceStatement[];
   current: SourceStatement | null;
   groupSpans: Record<string, GroupSpan>;
@@ -753,6 +757,7 @@ function defineNode(ctx: Context, body: string, line: number, explicit: boolean)
     return;
   }
   const shaped = applyShape(ctx, props.shapeRaw, line, id);
+  if (props.shapeRaw) ctx.shapedNodes.add(id);
   let color: string | null = null;
   if (props.colorRaw) {
     color = resolveColor(props.colorRaw);
@@ -1202,7 +1207,7 @@ export function parseDiagram(text: string): ParseResult {
 /** `parseDiagram`, plus which line declared what. Mermaid text has no statements. */
 export function parseSource(text: string): SourceParse {
   const source = text.replace(/^\uFEFF/, "");
-  if (looksLikeMermaid(source)) return { ...importMermaid(source), statements: [], groupSpans: {}, inherited: new Set() };
+  if (looksLikeMermaid(source)) return { ...importMermaid(source), statements: [], groupSpans: {}, inherited: new Set(), shaped: new Set() };
   const ctx: Context = {
     model: emptyModel(),
     diagnostics: [],
@@ -1213,6 +1218,7 @@ export function parseSource(text: string): SourceParse {
     source,
     lineStarts: lineStartsOf(source),
     inheritedEdges: new Set(),
+    shapedNodes: new Set(),
     statements: [],
     current: null,
     groupSpans: {},
@@ -1236,7 +1242,7 @@ export function parseSource(text: string): SourceParse {
     const edge = ctx.model.edges[id];
     if (edge) edge.curve = ctx.model.meta.curve;
   }
-  return { model: ctx.model, diagnostics: ctx.diagnostics, statements: ctx.statements, groupSpans: ctx.groupSpans, inherited: ctx.inheritedEdges };
+  return { model: ctx.model, diagnostics: ctx.diagnostics, statements: ctx.statements, groupSpans: ctx.groupSpans, inherited: ctx.inheritedEdges, shaped: ctx.shapedNodes };
 }
 
 function levenshtein(a: string, b: string): number {

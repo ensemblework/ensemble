@@ -1,3 +1,5 @@
+import { AGENT, madeAfter } from "../../diagrams/authorship.js";
+import { startOf } from "../../diagrams/started-from.js";
 import { z } from "zod";
 import { judgeDiagramInk } from "../../drawings/store.js";
 import { applyDiagramEdits, explainDiagram, looksLikeMermaid, parseDiagram, patchDiagram, withoutOverlappingLayout, type DiagramModel, type DiagramOp } from "@ensemble/block-diagrams";
@@ -15,7 +17,7 @@ function missing(id: string): Error {
   return Object.assign(new Error("That diagram is not on your account."), { statusCode: 404 });
 }
 
-function diagnosticsOf(text: string) {
+export function diagnosticsOf(text: string) {
   const parsed = parseDiagram(text);
   const diagnostics = parsed.diagnostics.map((item) => ({
     line: item.line,
@@ -165,6 +167,8 @@ export const diagramTools = [
             title: input.title.trim().slice(0, 200),
             source,
             document: laid.model as object,
+            ...madeAfter(null, AGENT, true),
+            ...startOf(input.text, source),
           },
         });
         for (const link of input.links ?? []) {
@@ -236,6 +240,7 @@ export const diagramTools = [
             title: laid.model.meta.title.trim().slice(0, 200) || current.title,
             source,
             document: laid.model as object,
+            ...madeAfter(current, AGENT),
             version: { increment: 1 },
           },
         });
@@ -319,6 +324,7 @@ export const diagramTools = [
             title: edited.model.meta.title.trim().slice(0, 200) || current.title,
             source: edited.source,
             document: edited.model as object,
+            ...madeAfter(current, AGENT),
             version: { increment: 1 },
           },
         });

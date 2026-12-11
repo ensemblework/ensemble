@@ -22,6 +22,12 @@ export interface CodeSession {
 export interface ToolContext {
   app: FastifyInstance;
   prisma: PrismaClient;
+  /**
+   * Whether the person asked for this turn's writing or drawing in their own hand: they picked "Write this like me"
+   * or "Draw this like me" where they ask, or said so in their own words (`likeMeOf`). The handwriting tools refuse
+   * without it.
+   */
+  likeMe?: { write: boolean; draw: boolean };
   /** Set when several tool writes must share one undo entry. */
   tx?: Prisma.TransactionClient;
   userId: string;
@@ -102,6 +108,11 @@ export interface ToolResult {
   href?: string;
   undoEntryId?: string;
   invalidate?: string[];
+  /**
+   * Work for after the write commits (telling open drawings their ink changed): Apply runs it once its transaction has
+   * committed, and a tool that ran in a transaction of its own runs it itself. Never stored or sent.
+   */
+  after?: (db: PrismaClient) => Promise<void>;
 }
 
 /** Set on tools that act in a connected app. Gating reads it; tools without it are Hub tools. */
@@ -132,6 +143,17 @@ export interface AnyHubTool {
   outsideTransaction?: boolean;
   /** Waits for Apply even when the person lets the assistant write without asking (settings changes). */
   alwaysHold?: boolean;
+  /**
+   * Applies only as its saved proposal: Apply runs the input its held call stored (conversation and call id, input
+   * equal), never one a client sends, and it is never a workflow step or a bridge action. For writing in the person's
+   * own hand, which nothing may forge.
+   */
+  asProposed?: boolean;
+  /**
+   * Offered only when it could run (`toolsForTurn`): "handwriting", the acting person's consent and a taught hand;
+   * "style", their consent and a style profile (diagram habits need no glyphs).
+   */
+  needs?: "handwriting" | "style";
   /** Never waits for Apply: it only adds what its owner asked for (a node saving a file to Files). Write checks still apply. */
   immediate?: boolean;
   /**
@@ -148,6 +170,11 @@ export interface AnyHubTool {
   /** Turns a filter into the exact records before preview, so Apply changes only what the person was shown. */
   prepare?: (ctx: ToolContext, input: unknown) => Promise<unknown>;
   preview?: (ctx: ToolContext, input: unknown) => Promise<string> | string;
+  /**
+   * A small picture of what a held call will do, beside its text preview: SVG markup Ensemble draws itself (never
+   * the model's), at most `PICTURE_MAX` characters. Null when there is nothing to show. Its alt text is the preview.
+   */
+  picture?: (ctx: ToolContext, input: unknown) => Promise<string | null>;
   run: (ctx: ToolContext, input: unknown) => Promise<ToolResult>;
   /**
    * Set on tools that take a `space` (node/spaces.ts): resolves the space this call acts in and
@@ -167,11 +194,14 @@ export function defineTool<I extends z.ZodTypeAny>(tool: {
   app?: AppToolMeta;
   outsideTransaction?: boolean;
   alwaysHold?: boolean;
+  asProposed?: boolean;
+  needs?: "handwriting" | "style";
   immediate?: boolean;
   parallelSafe?: boolean;
   readOnly?: boolean;
   prepare?: (ctx: ToolContext, input: z.infer<I>) => Promise<z.infer<I>>;
   preview?: (ctx: ToolContext, input: z.infer<I>) => Promise<string> | string;
+  picture?: (ctx: ToolContext, input: z.infer<I>) => Promise<string | null>;
   run: (ctx: ToolContext, input: z.infer<I>) => Promise<ToolResult>;
 }): AnyHubTool {
   return tool as AnyHubTool;

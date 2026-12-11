@@ -1,4 +1,4 @@
-import { type AnchorFrame, type Placement, anchorElement, freeElement, isTombstone, pointsBounds, strokeShape } from "@ensemble/drawing";
+import { type AnchorFrame, type Placement, type StrokePlace, anchorElement, framesOf, freeElement, isTombstone, pointsBounds, strokeShape } from "@ensemble/drawing";
 import {
   type Bounds,
   type FreedrawElement,
@@ -12,7 +12,7 @@ import {
   isHighlighter,
   ordered,
 } from "./element";
-import { framePoints, frameBounds, placeStroke, rescaleStroke, samePlace } from "./geometry";
+import { framePoints, framePolylines, frameBounds, placeStroke, rescaleStroke, samePlace } from "./geometry";
 import { InkHistory, type InkChange, changeOf, same } from "./history";
 import { type InkMode, PenSense, penRemembered, rememberPen } from "./input";
 import { DEFAULT_STYLES, type DrawingTool, type InkScheme, type InkTool, type ToolStyle } from "./theme";
@@ -29,7 +29,16 @@ export type InkStrokeShape = {
   highlighter: boolean;
   /** Its shape alone (`strokeShape`): a loop, an underline-like line, or other ink such as writing. */
   shape: "loop" | "line" | "other";
+  /** A mark drawn once per line of its words (`Placement.copies`): the centre line of each further copy. */
+  copies?: ReadonlyArray<readonly Point[]>;
+  /** The strokes anchored in this same step (this one, or every stroke a move carries): not yet where they are going. */
+  moving?: readonly string[];
 };
+
+/** A placement moved by an offset, every copy with it. */
+function shiftPlace<T extends StrokePlace>(place: T, dx: number, dy: number): T {
+  return { ...place, x: place.x + dx, y: place.y + dy, ...(place.copies ? { copies: place.copies.map((copy) => ({ ...copy, x: copy.x + dx, y: copy.y + dy })) } : {}) };
+}
 
 /**
  * What `frameFor` answers: where the anchor is now (`AnchorFrame` from `@ensemble/drawing`: a block's
@@ -37,12 +46,22 @@ export type InkStrokeShape = {
  * but is out of sight (inside a closed toggle), so its ink is neither drawn nor lost; or null when it is
  * gone, so the ink is lost.
  */
-export type InkAnchorFrame = AnchorFrame | "hidden" | null;
+/** Where an anchor is now: one frame, one per line for a mark whose words now wrap otherwise, hidden, or gone. */
+export type InkAnchorFrame = AnchorFrame | readonly AnchorFrame[] | "hidden" | null;
+
+function sameBox(a: AnchorFrame, b: AnchorFrame): boolean {
+  // `line`: a block's line moves inside it (an item added above) while the block's own box stays.
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h && a.line === b.line;
+}
 
 function sameFrame(a: InkAnchorFrame | undefined, b: InkAnchorFrame): boolean {
   if (a === undefined) return false;
   if (!a || !b || a === "hidden" || b === "hidden") return a === b;
-  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+  // One frame each, as nearly every stroke has: no lists made to compare them.
+  if (!Array.isArray(a) && !Array.isArray(b)) return sameBox(a as AnchorFrame, b as AnchorFrame);
+  const listA = framesOf(a);
+  const listB = framesOf(b);
+  return listA.length === listB.length && listA.every((frame, index) => sameBox(frame, listB[index]!));
 }
 
 /** What a mounted `InkLayer.Frame` tells the store. Built by the frame from its props and DOM. */
@@ -381,15 +400,24 @@ export class InkStore {
    * that lays out again on every keystroke (the page editor) re-renders nothing while nothing moved. Unlike
    * `relayout`, which leaves the questions to the frame's next render, it asks the host's `frameFor` at once,
    * so call it once the host's layout can be read (in an animation frame, after the change is on screen).
+   * `only` names what may have moved (strokes on the blocks a change touched or moved): the others keep their
+   * places without a question to the host. A stroke with no place yet is always placed.
    */
-  reflow(frameId: string): void {
+  reflow(frameId: string, only?: (anchor: InkAnchor, element: FreedrawElement) => boolean): void {
     const record = this.frames.get(frameId);
     if (!record) return;
     record.layout += 1;
     let moved = false;
     for (const element of record.elements.values()) {
-      if (!isFreedraw(element) || element.isDeleted || !ensembleData(element)?.anchor) continue;
+      if (!isFreedraw(element) || element.isDeleted) continue;
+      const anchor = ensembleData(element)?.anchor;
+      if (!anchor) continue;
       const before = this.placements.get(element);
+      // Not among what the host says may have moved: it stays where it is, without a question to the host.
+      if (before && only && !only(anchor, element)) {
+        before.layout = record.layout;
+        continue;
+      }
       const placement = before?.placement;
       const lost = before?.lost;
       const after = this.resolve(frameId, element);
@@ -458,6 +486,12 @@ export class InkStore {
   points(frameId: string, element: FreedrawElement): Array<[number, number]> | null {
     const placement = this.placement(frameId, element);
     return placement ? framePoints(element, placement) : null;
+  }
+
+  /** The stroke's centre line at each copy (a mark drawn once per line of its words): the eraser and lasso test all. */
+  polylines(frameId: string, element: FreedrawElement): Array<Array<[number, number]>> | null {
+    const placement = this.placement(frameId, element);
+    return placement ? framePolylines(element, placement) : null;
   }
 
   // ---------------------------------------------------------------- edits
@@ -687,9 +721,8 @@ export class InkStore {
     const moved = this.selectedElements().flatMap((element) => {
       const placement = this.placement(selection.frameId, element);
       if (!placement) return [];
-      const shifted = { ...placement, x: placement.x + offset.x, y: placement.y + offset.y };
       // The whole re-anchored element is the change: a move to free ink drops its customData.
-      return [bump(this.anchored(host, element, shifted))];
+      return [bump(this.anchored(host, element, shiftPlace(placement, offset.x, offset.y), { from: placement, moving: selection.ids }))];
     });
     this.commit(selection.frameId, moved, { input });
   }
@@ -700,12 +733,13 @@ export class InkStore {
    */
   moveElements(frameId: string, moves: ReadonlyArray<{ id: string; dx: number; dy: number }>, input: InkChangeMeta["input"] = "pointer"): void {
     const host = this.host(frameId);
+    const moving = moves.map((move) => move.id);
     const moved = moves.flatMap(({ id, dx, dy }) => {
       const element = this.element(frameId, id);
       if (!element || !isFreedraw(element) || (dx === 0 && dy === 0)) return [];
       const placement = this.placement(frameId, element);
       if (!placement) return [];
-      return [bump(this.anchored(host, element, { ...placement, x: placement.x + dx, y: placement.y + dy }))];
+      return [bump(this.anchored(host, element, shiftPlace(placement, dx, dy), { from: placement, moving }))];
     });
     if (moved.length) this.commit(frameId, moved, { input });
   }
@@ -746,17 +780,41 @@ export class InkStore {
   /**
    * The element anchored to what the host says it now marks or sits beside (`anchorFor`), keeping where it
    * is drawn (`place`) and the size it has on screen; free ink when the host has no anchor for it. Writes
-   * `customData.ensemble.at` (and a block anchor's column width) through `anchorElement`.
+   * `customData.ensemble.at` (and a block anchor's column width) through `anchorElement`. A mark drawn once per
+   * line goes by every copy (`InkStrokeShape.copies`). Moved from `from` and still over the same words where they
+   * were (a nudge), a mark keeps its anchor as drawn and only moves within it. `moving`: the strokes anchored in the
+   * same step (default: this one), which the host leaves out of what is already there.
    */
-  anchored(host: InkFrameHost | null, element: FreedrawElement, place: Pick<Placement, "x" | "y" | "scaleX" | "scaleY">): FreedrawElement {
-    const centre = framePoints(element, place).map(([x, y]) => ({ x, y }));
+  anchored(host: InkFrameHost | null, element: FreedrawElement, place: StrokePlace, options: { from?: StrokePlace; moving?: readonly string[] } = {}): FreedrawElement {
+    const { from } = options;
+    const [centre = [], ...copies] = framePolylines(element, place).map((line) => line.map(([x, y]) => ({ x, y })));
     const bounds = pointsBounds(centre.map((p) => [p.x, p.y] as const));
     const sized = rescaleStroke(element, place.scaleX, place.scaleY);
     const origin = { x: place.x, y: place.y };
-    const anchor = host?.anchorFor?.({ bounds, points: centre, highlighter: isHighlighter(element), shape: strokeShape(centre) }) ?? null;
-    const frame = anchor ? host?.frameFor?.(anchor, sized) : null;
-    if (anchor && frame && frame !== "hidden") return anchorElement(sized, anchor, frame, origin);
-    if (!ensembleData(element)?.anchor && origin.x === element.x && origin.y === element.y && sized === element) return element;
+    const moving = options.moving ?? [element.id];
+    const anchor = host?.anchorFor?.({ bounds, points: centre, highlighter: isHighlighter(element), shape: strokeShape(centre), moving, ...(copies.length ? { copies } : {}) }) ?? null;
+    const before = ensembleData(element)?.anchor;
+    // The same words where they were: the same occurrence of them in their block, not another "the" further along.
+    const sameWords =
+      anchor?.kind === "text" &&
+      before?.kind === "text" &&
+      anchor.block === before.block &&
+      anchor.quote === before.quote &&
+      (anchor.start === before.start || (anchor.prefix === before.prefix && anchor.suffix === before.suffix));
+    if (from && sameWords && from.scaleX && from.scaleY) {
+      const data = ensembleData(element);
+      return {
+        ...element,
+        x: element.x + (place.x - from.x) / from.scaleX,
+        y: element.y + (place.y - from.y) / from.scaleY,
+        customData: { ...element.customData, ensemble: { ...data, at: origin } },
+      };
+    }
+    const found = anchor ? host?.frameFor?.(anchor, sized) : null;
+    // Stored against the first frame: the first copy's box for a mark drawn once per line.
+    const frame = found && found !== "hidden" ? framesOf(found)[0] : undefined;
+    if (anchor && frame) return anchorElement(sized, anchor, frame, origin);
+    if (!before && origin.x === element.x && origin.y === element.y && sized === element) return element;
     return freeElement(sized, origin);
   }
 

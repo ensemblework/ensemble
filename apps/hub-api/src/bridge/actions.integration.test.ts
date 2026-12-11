@@ -1,3 +1,4 @@
+import { MCP_TEXT } from "@ensemble/shared-types";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
@@ -24,7 +25,9 @@ async function keyFor(grants: { canWrite?: boolean; canUseApps?: boolean } = {})
 const act = (key: Key, name: string, input: Record<string, unknown> = {}) => key.inject({ method: "POST", url: `/api/bridge/act/${name}`, payload: { input } });
 
 /** What stays with the person in Ensemble: off the list, whatever a key's grants. */
-const KEPT = ["hub_update_settings", "hub_choose_model", "hub_edit_layout", "hub_stop_activity", "hub_assign_to_agent", "hub_run_workflow", "hub_create_watcher", "hub_cancel_watcher", "hub_edit_file"];
+/** Writing in the person's own hand: only the assistant offers it, held for the person to confirm in Ensemble. */
+const HAND = ["hub_write_like_me", "hub_draw_like_me"];
+const KEPT = [...HAND, "hub_update_settings", "hub_choose_model", "hub_edit_layout", "hub_stop_activity", "hub_assign_to_agent", "hub_run_workflow", "hub_create_watcher", "hub_cancel_watcher", "hub_edit_file"];
 
 test("every allowlisted action is a tool the assistant has; settings, layouts, runs, agents, workflows, watchers and file edits are not on the list", () => {
   for (const name of Object.keys(BRIDGE_ACTIONS)) assert.ok(getTool(name), name);
@@ -34,12 +37,28 @@ test("every allowlisted action is a tool the assistant has; settings, layouts, r
   }
 });
 
+test("writing in the person's own hand is never a bridge action, whatever the key may do", async () => {
+  for (const name of Object.keys(BRIDGE_ACTIONS)) assert.ok(!getTool(name)?.asProposed, `${name} applies only as its proposal`);
+  for (const name of HAND) {
+    assert.ok(getTool(name)?.asProposed, name);
+    assert.equal(BRIDGE_ACTIONS[name], undefined, name);
+  }
+  const { key } = await keyFor({ canWrite: true });
+  for (const name of HAND) {
+    const refused = await act(key, name, { route: "page", id: "x", items: [] });
+    assert.equal(refused.statusCode, 404, refused.body);
+    assert.match(refused.json<{ error: string }>().error, /writes in the person's own hand/);
+  }
+});
+
 test("a read-only key lists and runs the reads, and is refused every change", async () => {
   const { key } = await keyFor();
   const listed = await key.inject({ method: "GET", url: "/api/bridge/actions?groups=pages" });
   assert.equal(listed.statusCode, 200, listed.body);
-  const actions = listed.json<{ canWrite: boolean; actions: Array<{ name: string; allowed: boolean; write: boolean; inputSchema?: unknown }> }>();
+  const actions = listed.json<{ canWrite: boolean; notes: string; actions: Array<{ name: string; allowed: boolean; write: boolean; inputSchema?: unknown }> }>();
   assert.equal(actions.canWrite, false);
+  // The sentences every Ensemble MCP surface shares (@ensemble/shared-types mcp-text).
+  for (const line of [MCP_TEXT.changes, MCP_TEXT.readFirst, MCP_TEXT.data]) assert.ok(actions.notes.includes(line), line);
   assert.ok(actions.actions.every((row) => row.allowed === !row.write));
   assert.ok(actions.actions.every((row) => !row.inputSchema), "schemas only when asked");
   const described = await key.inject({ method: "GET", url: "/api/bridge/actions?names=hub_create_page" });

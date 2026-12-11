@@ -15,7 +15,7 @@ export type AssistantAttachment = { text: string; source: AttachSource };
  * `context`: facts sent with the message as its reference (never shown in the chat). `tier`: the tier
  * for this one message. `fresh`: ask in a new chat rather than the open one.
  */
-export type AttachRequest = { attachment?: AssistantAttachment; mention?: PageMention; prompt?: string; send?: boolean; context?: string; tier?: "easy" | "medium" | "high" | "max"; fresh?: boolean };
+export type AttachRequest = { attachment?: AssistantAttachment; mention?: PageMention; prompt?: string; send?: boolean; context?: string; tier?: "easy" | "medium" | "high" | "max"; fresh?: boolean; asks?: "write" | "draw" };
 
 export const ATTACH_EVENT = "ensemble:assistant-attach";
 const MAX_TEXT = 6000;

@@ -310,7 +310,7 @@ export async function listSkills(db: Db, userId: string, query: { q?: string; li
     },
     orderBy: { name: "asc" },
     take: query.limit,
-    select: { id: true, slug: true, name: true, description: true, version: true, enabled: true, provenance: true, confidence: true, source: true, license: true },
+    select: { id: true, slug: true, name: true, description: true, version: true, enabled: true, provenance: true, source: true, license: true },
   });
   return {
     skills: skills.map(({ source, license, ...skill }) => ({
@@ -1087,7 +1087,7 @@ const HIT_LABEL: Partial<Record<SearchKind, string>> = {
 
 function hitTrust(hit: SearchHit): { trust: "untrusted" | "hub" | "trusted"; trustLabel: string } {
   if (hit.kind === "skill" && hit.librarySkill) return { trust: "untrusted", trustLabel: LIBRARY_TRUST };
-  if (hit.kind === "skill") return { trust: "trusted", trustLabel: "One of your current skills." };
+  if (hit.kind === "skill") return { trust: "trusted", trustLabel: SKILL_TRUST.learned };
   if (hit.kind === "artifact") return trustForIngested(hit.artifactKind ?? "app item", hit.authoredByMe ?? false);
   if (hit.untrusted) return trustForIngested(hit.kind === "meeting" ? "meeting note" : hit.kind);
   return { trust: "hub", trustLabel: HIT_LABEL[hit.kind] ?? "Stored in your Ensemble Hub." };
@@ -1181,7 +1181,7 @@ async function briefSkills(db: Db, userId: string, work: { task: { title: string
       load: { tool: "ensemble_load_skill" as const, id },
       url: hubUrl(`/skills?skill=${id}`),
       trust: "trusted" as const,
-      trustLabel: "A skill you approved about how you work. Not third-party content.",
+      trustLabel: SKILL_TRUST.learned,
     };
   });
 }

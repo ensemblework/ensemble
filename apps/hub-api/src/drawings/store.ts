@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   BatchError,
@@ -22,6 +23,7 @@ import {
 } from "@ensemble/drawing";
 import { allIds, type DiagramModel } from "@ensemble/block-diagrams";
 import { hasModule } from "@ensemble/shared-types";
+import { afterCommit } from "../lib/prisma.js";
 import { sseHub } from "../lib/sse.js";
 
 // The drawing store (docs/stylus-drawing-build.md, "Data model and routes"): one document per target that has
@@ -303,6 +305,23 @@ async function addPages(tx: Prisma.TransactionClient, document: DocumentRow, acc
 }
 
 /**
+ * `documentForTarget` inside a caller's transaction (an Apply that writes ink): the document of a page, task,
+ * project, meeting or diagram, made with its one page if missing. A race with another maker waits for it and takes
+ * its document (`ON CONFLICT DO NOTHING`), never aborting the caller's transaction. Not for files or whiteboards.
+ */
+export async function documentForTargetTx(tx: Prisma.TransactionClient, input: { space: string; account: string; target: Target }) {
+  const { space, account, target } = input;
+  if (target.kind === "whiteboard" || target.kind === "file" || !target.id) throw new DrawingError(409, "Write something on this page before drawing on it.", "no_page");
+  const made = await tx.$executeRaw`
+    INSERT INTO drawing_documents (id, user_id, target_kind, target_id, created_by, updated_by, created_at, updated_at)
+    VALUES (${randomUUID()}, ${space}, ${target.kind}, ${target.id}, ${account}, ${account}, (NOW() AT TIME ZONE 'UTC'), (NOW() AT TIME ZONE 'UTC'))
+    ON CONFLICT (user_id, target_kind, target_id) DO NOTHING`;
+  const document = await tx.drawingDocument.findFirstOrThrow({ where: { userId: space, targetKind: target.kind, targetId: target.id } });
+  if (made) await addPages(tx, document, account, [null]);
+  return { document, pages: await documentPages(tx, document.id), created: made > 0 };
+}
+
+/**
  * The target's drawing document, made on first use with its pages: one for most targets, one per source page
  * for a file (`pages`, sizes in page coordinates). Two tabs making it at once get the same document. A file's
  * document gains the pages it lacks when a longer `pages` arrives. A whiteboard is made by `createWhiteboard`.
@@ -479,7 +498,105 @@ export type WriteResult = {
   wrote: boolean;
 };
 
-type CurrentRow = { element_id: string; version: number; version_nonce: number; is_deleted: boolean; size: number; type: string | null };
+type CurrentRow = {
+  element_id: string;
+  version: number;
+  version_nonce: number;
+  is_deleted: boolean;
+  size: number;
+  type: string | null;
+  /** Ensemble's own marks on the stored element (a tombstone keeps them): see `AGENT_MARKS`. */
+  agent_by: string | null;
+  agent_change: string | null;
+  agent_text: string | null;
+  /** `restyled: "agent"`: an agent recoloured or re-widthed ink it did not write (`restyled`). */
+  agent_restyled: string | null;
+  /** The stored element's hand and pen (`HAND`, `PEN`) and anchor, read only for an agent's write. */
+  look: Record<string, unknown> | null;
+  anchor: unknown;
+};
+
+/**
+ * What only Ensemble writes on ink: `by: "agent"`, the agent change's id, and the text it wrote in the person's hand
+ * (`customData.ensemble`). A request carries them only as the stored element has them (a move or recolour of real
+ * agent ink), never on new ink and never changed, so no writer can make a stroke read as Ensemble's own.
+ */
+const AGENT_MARKS = ["by", "change", "text"] as const;
+type AgentMarks = Partial<Record<(typeof AGENT_MARKS)[number], string>>;
+
+function agentMarks(element: StoredElement): AgentMarks {
+  const ensemble = "customData" in element ? (element.customData?.ensemble as Record<string, unknown> | undefined) : undefined;
+  const marks: AgentMarks = {};
+  for (const key of AGENT_MARKS) if (typeof ensemble?.[key] === "string") marks[key] = ensemble[key] as string;
+  return marks;
+}
+
+const storedMarks = (row: CurrentRow | undefined): AgentMarks =>
+  row ? Object.fromEntries(AGENT_MARKS.flatMap((key) => (row[`agent_${key}`] === null ? [] : [[key, row[`agent_${key}`]!]]))) : {};
+
+const sameMarks = (a: AgentMarks, b: AgentMarks) => AGENT_MARKS.every((key) => (a[key] ?? null) === (b[key] ?? null));
+
+/** `element` with `by: "agent"` (new ink an agent's request wrote). */
+function markedByAgent(element: StoredElement): StoredElement {
+  const ensemble = "customData" in element ? element.customData?.ensemble : undefined;
+  return { ...element, customData: { ...("customData" in element ? element.customData : {}), ensemble: { ...ensemble, by: "agent" } } } as StoredElement;
+}
+
+/** The same JSON value, whatever the order of an object's keys (Postgres reorders them). */
+function sameJson(a: unknown, b: unknown): boolean {
+  const canon = (value: unknown): unknown =>
+    Array.isArray(value) ? value.map(canon) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([x], [y]) => x.localeCompare(y)).map(([key, item]) => [key, canon(item)])) : (value ?? null);
+  return JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+}
+
+/**
+ * A stroke's hand: its points and pressures, and whether the pressures are real (drawings/style-learning.ts reads
+ * them as the person's writing), with the value a stroke without them has. Moving it (`x`, `y`) is not in it.
+ */
+const HAND = { points: [], pressures: [], simulatePressure: false } as const satisfies Record<string, unknown>;
+/** A stroke's pen, which learning reads as the person's colour, palette and width. */
+const PEN = { strokeColor: null, strokeWidth: null } as const satisfies Record<string, unknown>;
+
+function differs(fields: Record<string, unknown>, sent: StoredElement, row: CurrentRow): boolean {
+  const own = sent as unknown as Record<string, unknown>;
+  return Object.entries(fields).some(([key, empty]) => !sameJson(own[key] ?? empty, row.look?.[key] ?? empty));
+}
+
+/** Freedraw, the only ink read or learned as a person's hand: an agent's write stamps nothing else. */
+const isStroke = (type: unknown) => type === "freedraw";
+
+/**
+ * Whether an agent's write changes the hand of a stroke it did not write: new points or pressures, a new anchor, or
+ * bringing an erased stroke back (its tombstone keeps none of that to compare with, so any ink could come back).
+ * Such a stroke is no longer the person's hand (`by: "agent"`).
+ */
+function rehanded(sent: StoredElement, row: CurrentRow): boolean {
+  const anchor = "customData" in sent ? ((sent.customData?.ensemble as { anchor?: unknown } | undefined)?.anchor ?? null) : null;
+  return !sameJson(anchor, row.anchor) || differs(HAND, sent, row);
+}
+
+/**
+ * `element` with Ensemble's `restyled` mark as the server decides it, whatever the request sent: on when an agent
+ * recoloured or re-widthed a stroke it did not write (still the person's hand, but not their pen), kept once set,
+ * and off on anything else (a copy of a restyled stroke is a new stroke of the person's).
+ */
+function withRestyled(element: StoredElement, on: boolean): StoredElement {
+  const ensemble = "customData" in element ? (element.customData?.ensemble as Record<string, unknown> | undefined) : undefined;
+  if (on === (ensemble?.restyled === "agent")) return element;
+  if (on) return { ...element, customData: { ...("customData" in element ? element.customData : {}), ensemble: { ...ensemble, restyled: "agent" } } } as StoredElement;
+  const { restyled: _restyled, ...rest } = ensemble ?? {};
+  return { ...element, customData: { ...("customData" in element ? element.customData : {}), ensemble: rest } } as StoredElement;
+}
+
+/**
+ * A tombstone that keeps the marks of the agent ink it erased (and a stroke's `restyled`), so putting that ink back
+ * (Undo) keeps it as it was.
+ */
+function withMarks(element: StoredElement, row: CurrentRow | undefined): StoredElement {
+  const marks: Record<string, string> = { ...storedMarks(row), ...(row?.agent_restyled ? { restyled: row.agent_restyled } : {}) };
+  if (!element.isDeleted || !Object.keys(marks).length || "customData" in element) return element;
+  return { ...element, customData: { ensemble: marks } } as StoredElement;
+}
 
 /** Bytes of an element as UTF-8 JSON, the unit of every size cap. */
 function sizeOf(element: StoredElement): number {
@@ -495,6 +612,15 @@ type WriteInput = {
   elements: StoredElement[];
   refused: Refusal[];
   lastInput?: "pen" | "pointer";
+  /** Ensemble writing its own ink (an Apply, an Undo of it): the only write that may set `AGENT_MARKS`. Said by the caller. */
+  agentInk?: boolean;
+  /**
+   * The request is an agent's (a key, the assistant: `writerOf`), not the person's: its new ink is marked
+   * `by: "agent"`, and so is a stroke of the person's it redraws, re-presses, re-anchors or brings back (`rehanded`), so
+   * neither is ever read or learned as the person's handwriting. One it only recolours or re-widths is `restyled`:
+   * still read as the person's, but not learned as their pen's colour or width.
+   */
+  byAgent?: boolean;
 };
 
 type Prepared = { candidates: StoredElement[]; refused: Refusal[]; spaceBefore: number };
@@ -543,7 +669,13 @@ async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prep
   const ids = candidates.map((element) => element.id);
   const current = ids.length
     ? await tx.$queryRaw<CurrentRow[]>`
-        SELECT element_id, version, version_nonce, is_deleted, size, data->>'type' AS type FROM drawing_elements
+        SELECT element_id, version, version_nonce, is_deleted, size, data->>'type' AS type,
+          data->'customData'->'ensemble'->>'by' AS agent_by, data->'customData'->'ensemble'->>'change' AS agent_change,
+          data->'customData'->'ensemble'->>'text' AS agent_text, data->'customData'->'ensemble'->>'restyled' AS agent_restyled,
+          CASE WHEN ${input.byAgent === true} THEN jsonb_build_object('points', data->'points', 'pressures', data->'pressures',
+            'simulatePressure', data->'simulatePressure', 'strokeColor', data->'strokeColor', 'strokeWidth', data->'strokeWidth') END AS look,
+          CASE WHEN ${input.byAgent === true} THEN data->'customData'->'ensemble'->'anchor' END AS anchor
+        FROM drawing_elements
         WHERE page_id = ${input.pageId} AND element_id = ANY(${ids}::text[])`
     : [];
   const byId = new Map(current.map((row) => [row.element_id, row]));
@@ -551,11 +683,26 @@ async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prep
   const losers: string[] = [];
   const winners: StoredElement[] = [];
   let live = locked.element_count;
-  for (const element of candidates) {
-    const row = byId.get(element.id);
+  for (const sent of candidates) {
+    const row = byId.get(sent.id);
+    // New ink from an agent's request is marked as an agent's (and an agent's edit of it keeps that mark even when
+    // its own copy lacks it); what it may carry is then that mark, and only that. So is a stroke of someone else's
+    // the request redraws, re-presses, re-anchors or brings back: its hand is the agent's now, not the person's.
+    const theirs = Boolean(input.byAgent && !sent.isDeleted && row && row.agent_by !== "agent" && isStroke(row.type) && isStroke(sent.type));
+    const rewritten = theirs && rehanded(sent, row!);
+    const marked = input.byAgent && !sent.isDeleted && (!row || rewritten || (row.agent_by === "agent" && !agentMarks(sent).by)) ? markedByAgent(sent) : sent;
+    // A stroke of the person's an agent recoloured or re-widthed stays their hand (read as theirs), but its colour
+    // and width are no longer learned as their pen's (`restyled`, set only here).
+    const restyled = !rewritten && isStroke(sent.type) && row?.agent_by !== "agent" && (row?.agent_restyled === "agent" || (theirs && differs(PEN, sent, row!)));
+    const element = sent.isDeleted ? marked : withRestyled(marked, restyled);
     const stored = row ? { id: row.element_id, version: row.version, versionNonce: row.version_nonce } : null;
     if (stored && stored.version === element.version && stored.versionNonce === element.versionNonce) {
       accepted.push(element.id);
+      continue;
+    }
+    const expected = row ? (rewritten ? { ...storedMarks(row), by: "agent" } : storedMarks(row)) : input.byAgent ? { by: "agent" } : {};
+    if (!input.agentInk && !element.isDeleted && !sameMarks(agentMarks(element), expected)) {
+      refused.push({ id: element.id, code: "custom_data", reason: "Only Ensemble marks ink as its own writing." });
       continue;
     }
     // A delete of a mark the page never had (drawn and erased before it was sent): nothing exists to delete
@@ -601,15 +748,18 @@ async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prep
   let wrote = false;
   if (winners.length) {
     const next = locked.seq + 1;
-    const records = winners.map((element) => ({
-      element_id: element.id,
-      version: element.version,
-      version_nonce: element.versionNonce,
-      z_index: element.index ?? null,
-      is_deleted: element.isDeleted === true,
-      data: element,
-      size: sizeOf(element),
-    }));
+    const records = winners.map((element) => {
+      const data = withMarks(element, byId.get(element.id));
+      return {
+        element_id: element.id,
+        version: element.version,
+        version_nonce: element.versionNonce,
+        z_index: element.index ?? null,
+        is_deleted: element.isDeleted === true,
+        data,
+        size: sizeOf(data),
+      };
+    });
     // An edited element is judged again on the target's next write, so it no longer counts as lost. `created_by`
     // is set when the element is first stored and never changed: whose handwriting it is (drawings/consent.ts).
     const upserted = await tx.$queryRaw<Array<{ element_id: string }>>`
@@ -638,7 +788,7 @@ async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prep
       for (const element of winners) {
         if (!done.has(element.id)) continue;
         const row = byId.get(element.id);
-        bytes += sizeOf(element) - (row?.size ?? 0);
+        bytes += sizeOf(withMarks(element, row)) - (row?.size ?? 0);
         if (!element.isDeleted && (!row || row.is_deleted)) liveDelta += 1;
         if (element.isDeleted && row && !row.is_deleted) liveDelta -= 1;
         if (element.type === "text" || row?.type === "text") textChanged = true;
@@ -725,7 +875,7 @@ export async function writeElements(db: PrismaClient, input: WriteInput): Promis
  */
 export function writeElementsTx(
   tx: Prisma.TransactionClient,
-  input: Omit<WriteInput, "refused"> & { refused?: Refusal[] },
+  input: Omit<WriteInput, "refused" | "agentInk"> & { refused?: Refusal[]; agentInk: boolean },
 ): Promise<{ result: WriteResult; after: (db: PrismaClient) => Promise<void> }> {
   let batch: ReturnType<typeof validateBatch>;
   try {
@@ -778,6 +928,8 @@ export async function flipChangeInk(
     targetKind: page.document.targetKind as TargetKind,
     elements,
     refused: [],
+    // Ensemble's own ink, erased or put back whole: its marks are kept as they were.
+    agentInk: true,
   });
   if (result.accepted.length !== input.ids.length) throw new DrawingError(409, result.refused[0]?.reason ?? "The ink changed while it was undone.", "conflict");
   const kind = page.document.targetKind;
@@ -804,14 +956,26 @@ export async function markLostInk(db: Db, input: { space: string; target: { kind
     WHERE d.user_id = ${input.space} AND d.target_kind = ${input.target.kind} AND d.target_id = ${input.target.id}
     ORDER BY p.id FOR UPDATE OF p`;
   const kinds = input.target.kind === "diagram" ? ["node"] : ["text", "block"];
-  const rows = await db.$queryRaw<Array<{ lost: boolean }>>`
+  const rows = await db.$queryRaw<Array<{ lost: boolean; page: string; element: string }>>`
     UPDATE drawing_elements e
     SET anchor_lost_at = CASE WHEN ${ANCHOR_ID} = ANY(${[...input.ids]}::text[]) THEN NULL ELSE COALESCE(e.anchor_lost_at, (NOW() AT TIME ZONE 'UTC')) END
     FROM drawing_pages p JOIN drawing_documents d ON d.id = p.document_id
     WHERE e.page_id = p.id AND d.user_id = ${input.space} AND d.target_kind = ${input.target.kind} AND d.target_id = ${input.target.id}
       AND NOT e.is_deleted AND ${ANCHOR_KIND} = ANY(${kinds}::text[])
       AND ((${ANCHOR_ID} = ANY(${[...input.ids]}::text[])) = (e.anchor_lost_at IS NOT NULL))
-    RETURNING e.anchor_lost_at IS NOT NULL AS lost`;
+    RETURNING e.anchor_lost_at IS NOT NULL AS lost, e.page_id AS page, e.element_id AS element`;
+  // Rows whose lost state changed move to a new seq, so readers' catch-ups bring them: a public link leaves lost
+  // ink out of its reads and sends it as a tombstone, and must see a mark come back when its block does.
+  const byPage = new Map<string, string[]>();
+  for (const row of rows) byPage.set(row.page, [...(byPage.get(row.page) ?? []), row.element]);
+  for (const [page, elements] of byPage) {
+    const [bumped] = await db.$queryRaw<Array<{ seq: number }>>`UPDATE drawing_pages SET seq = seq + 1 WHERE id = ${page} RETURNING seq`;
+    if (!bumped) continue;
+    await db.$executeRaw`UPDATE drawing_elements SET seq = ${bumped.seq} WHERE page_id = ${page} AND element_id = ANY(${elements}::text[])`;
+    // Told once the record's write commits (and never if it rolls back), so a reader that fetches finds it. It
+    // goes before anything the caller does after its own transaction (an ink write's `after()`).
+    afterCommit(db, (client) => publishPageChange(client, page, bumped.seq));
+  }
   return { lost: rows.filter((row) => row.lost).length, found: rows.filter((row) => !row.lost).length };
 }
 

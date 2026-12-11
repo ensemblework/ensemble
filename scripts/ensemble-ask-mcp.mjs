@@ -31,8 +31,9 @@
  * A desktop tool's screenshot comes back as an `ensemble-image:` line of its answer (hub-api
  * src/desktop/control/images.ts), which `contentOf` turns into an image for the agent.
  *
- * Its `initialize` answer carries `instructions` (`instructionsFor`): Ensemble is reached through
- * these tools and the brief, never by signing in to Ensemble's web app in a browser.
+ * Its `initialize` answer carries `instructions` (`instructionsFor`): for a run, the text every Ensemble MCP
+ * server shares (ENSEMBLE_INSTRUCTIONS, from hub-api workspace/engines/registry.ts `runMcpInstructions`); for an
+ * assistant turn, its own line. Either way Ensemble is reached through these tools, never by signing in to its web app.
  *
  * In both it offers the person's connected apps (Notion, GitHub, Gmail, Slack…): ensemble_apps lists
  * them and their tools, ensemble_app_call uses one with the person's own connection, answered by
@@ -90,7 +91,7 @@ const CHAT_TOOLS = [
   },
   {
     name: "ensemble_create_task",
-    description: "Create a task (a todo) on the person's Ensemble board, for them. Use it when they ask you to make a task, a todo or a reminder.",
+    description: "Create a task (a todo) on the person's Ensemble board, for them, only when they ask you to make a task, a todo or a reminder.",
     inputSchema: {
       type: "object",
       properties: {
@@ -248,7 +249,7 @@ const REPORT_TOOL = {
       checks: {
         type: "array",
         maxItems: 50,
-        description: "Each check you ran, with its verdict. A verification passes only when every check passed.",
+        description: "Each check you ran, with its verdict: one you did not run is skipped, or left out. Give each one its rerun, so Ensemble can run it again: a check without one stays unverified. A verification passes only when every check passed.",
         items: {
           type: "object",
           properties: {
@@ -355,7 +356,7 @@ const TEAM_TOOLS = [
   {
     name: "ensemble_delegate",
     description:
-      "Hand one step to a role of your team. Ensemble starts the role's own agent thread on this computer, with the role's agent, model and skills, in this folder or in its own git worktree. Give a self-contained task (the goal, the files, the constraints, what it may change, how to show it is done): the role does not see this thread. Returns the thread's id. Then end your turn: Ensemble wakes you with the role's report; never poll.",
+      "Hand one step to a role of your team. Ensemble starts the role's own agent thread on this computer, with the role's agent, model and skills, in this folder or in its own git worktree. Give a self-contained task (the goal, the files, the constraints, what it may change, how to show it is done): the role does not see this thread. Returns the thread's id. Then end your turn: Ensemble wakes you with the roles' reports once every role at work has finished; never poll, wait or sleep for them.",
     inputSchema: {
       type: "object",
       properties: {
@@ -370,7 +371,7 @@ const TEAM_TOOLS = [
   {
     name: "ensemble_message_role",
     description:
-      "Send a follow-up to one of your team's threads; it goes on in that role's own session: review findings for the builder that made the change, an answer to its question, the next round. Then end your turn: Ensemble wakes you with its report.",
+      "Send a follow-up to one of your team's threads; it goes on in that role's own session: review findings for the builder that made the change, an answer to its question, the next round. As after ensemble_delegate, Ensemble wakes you with its report.",
     inputSchema: {
       type: "object",
       properties: {
@@ -408,11 +409,8 @@ const TEAM_TOOLS = [
 export function instructionsFor(env = process.env) {
   const never = "You already act in Ensemble through this server: never open Ensemble's web app (app.ensemblework.com, test.ensemblework.com or a board, task or page link) in a browser to sign in or to read the person's work, and never ask the person to sign in to it.";
   if (env.ENSEMBLE_ASSISTANT_TURN) return `This server's tools are the person's Ensemble: their tasks, boards, pages, files and settings, in the space this chat works in. ${never}`;
-  const apps = "The apps the person connected to Ensemble (Notion, GitHub, Gmail, Slack and others) are reached through ensemble_apps and ensemble_app_call with their own connections: use those rather than asking for app keys or signing in to the app.";
-  const team = env.ENSEMBLE_TEAM === "1" ? " You lead a team in this thread: ensemble_delegate hands a step to a role, ensemble_message_role sends one of its threads a follow-up, ensemble_team lists them and keeps your plan. After you delegate, end your turn: Ensemble wakes you with the roles' reports." : "";
-  if (env.ENSEMBLE_CHAT === "1" && env.ENSEMBLE_CODE_AGENT === "1") return `You are the agent in the person's Ensemble Code tab. Their Ensemble is reached through this server: ensemble_actions and ensemble_act change their records (tasks, pages, boards, diagrams, plots, projects, people, meeting notes, comments) at once, with Ensemble's Undo; ensemble_search and ensemble_context read them; ensemble_create_task makes a card only when the person asks for one. When you change code or check something, end with report_result: Ensemble runs each check's rerun again in this folder after you finish.${team} ${apps} ${never}`;
-  if (env.ENSEMBLE_CHAT === "1") return `The person's Ensemble board is reached through ensemble_list_tasks, ensemble_create_task and ensemble_search; ensemble_context opens any ensemble:// record and what it links to. ${apps} ${never}`;
-  return `Ensemble gave you the work in your brief, with what it knows around the task (its meeting, project, people, related and earlier work). For more, call ensemble_context (your task, or any ensemble:// handle from the brief) and ensemble_search before asking the person; ask the person with ask_person, report with report_result and attach_evidence. When the task asks you to change Ensemble itself (pages, boards, diagrams, plots, the task's fields), use ensemble_actions and ensemble_act. ${apps} ${never}`;
+  // A run's: the text every Ensemble MCP server shares, which Ensemble gives it (hub-api workspace/engines/registry.ts runMcpInstructions).
+  return env.ENSEMBLE_INSTRUCTIONS ?? "";
 }
 
 export function toolsFor(env = process.env) {

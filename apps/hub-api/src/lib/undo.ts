@@ -93,7 +93,7 @@ const JSON_NULLABLE: Record<UndoModel, readonly string[]> = {
   project: [],
   deliverable: [],
   person: [],
-  skill: ["proposedChanges"],
+  skill: [],
   agentRole: [],
   meetingNote: ["extraction"],
   meetingSession: ["content"],
@@ -458,6 +458,21 @@ export async function recordInkUndo(
     return "grouped";
   }
   return writeEntry(db, { userId: input.userId, label: input.label, kind: "create", actor: input.actor, subject: input.subject, href: input.href, patches: [patch] });
+}
+
+/** Where the open group's labels stand now (-1 outside a group), for `relabelUndoSince`. */
+export function undoLabelsMark(): number {
+  return groups.getStore()?.labels.length ?? -1;
+}
+
+/**
+ * One label for what was recorded since `mark` (a page edit and its ink, written as one change) instead of each
+ * write's own; labels the batch's other writes recorded before it stay. No-op outside a group.
+ */
+export function relabelUndoSince(mark: number, label: string): void {
+  const group = groups.getStore();
+  if (!group || mark < 0 || mark > group.labels.length) return;
+  group.labels.splice(mark, group.labels.length - mark, label);
 }
 
 /** Several writes inside one transaction become one stack entry. */

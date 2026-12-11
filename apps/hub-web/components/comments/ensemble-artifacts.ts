@@ -15,6 +15,9 @@ export function retargetEnsembleReply(editor: Editor, from: string, to: string):
   });
 }
 
+/** Tools whose result is a diagram or plot the page shows under the reply, as a mention of it. */
+export const ARTIFACT_TOOLS: ReadonlySet<string> = new Set(["hub_create_diagram", "hub_create_plot", "hub_draw_like_me"]);
+
 export function attachEnsembleArtifacts(editor: Editor, threadId: string, calls: AssistantToolCallRecord[]): void {
   if (!editor.isEditable) return;
   editor.commands.command(({ tr }) => {
@@ -25,7 +28,8 @@ export function attachEnsembleArtifacts(editor: Editor, threadId: string, calls:
       const attached: string[] = Array.isArray(node.attrs.attachedCalls) ? node.attrs.attachedCalls.filter((id: unknown): id is string => typeof id === "string") : [];
       const artifacts = calls.flatMap((call) => {
         if (call.state !== "ok" || attached.includes(call.id)) return [];
-        if (call.name !== "hub_create_diagram" && call.name !== "hub_create_plot") return [];
+        // A diagram drawn the way the person draws lands the same way, once its Apply made it.
+        if (!ARTIFACT_TOOLS.has(call.name)) return [];
         const match = call.href?.match(/^\/(diagrams|plots)\/([0-9a-f-]{36})$/i);
         if (!match) return [];
         return [{ callId: call.id, kind: match[1] === "diagrams" ? "diagram" : "plot", id: match[2]!, label: typeof call.input?.title === "string" ? call.input.title : "Untitled" }];

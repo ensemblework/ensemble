@@ -46,7 +46,7 @@ function taught(color = "#1971c2"): StyleProfile {
 
 test("a person saves, reads, replaces and deletes their handwriting", async () => {
   const mira = await person();
-  assert.deepEqual((await mira.inject({ method: "GET", url: URL })).json(), { profile: null, version: 0, glyphCount: 0, updatedAt: null, learning: { last: null, after: null, learned: [], attempt: null, running: false } });
+  assert.deepEqual((await mira.inject({ method: "GET", url: URL })).json(), { profile: null, version: 0, glyphCount: 0, updatedAt: null, learning: { last: null, after: null, learned: [], attempt: null, running: false, diagrams: null } });
 
   const first = await mira.inject({ method: "PUT", url: URL, payload: { profile: taught(), version: 0 } });
   assert.equal(first.statusCode, 200, first.body);
@@ -54,7 +54,7 @@ test("a person saves, reads, replaces and deletes their handwriting", async () =
   assert.equal(saved.version, 1);
   assert.equal(saved.glyphCount, 2);
   assert.deepEqual(saved.profile, taught());
-  assert.deepEqual((await mira.inject({ method: "GET", url: URL })).json(), { ...saved, learning: { last: null, after: null, learned: [], attempt: null, running: false } }, "a read adds what learning did");
+  assert.deepEqual((await mira.inject({ method: "GET", url: URL })).json(), { ...saved, learning: { last: null, after: null, learned: [], attempt: null, running: false, diagrams: null } }, "a read adds what learning did");
 
   // What was saved draws: "lol" in the taught hand.
   const out = renderInkSpec({ items: [{ kind: "write", text: "lol", at: { after: "b1" } }] }, saved.profile!, { seed: 1, change: "c1" });
@@ -183,11 +183,11 @@ test("turning the setting off while a save is in flight never leaves handwriting
   }
 });
 
-test("only a signed-in page or the person's phone changes the handwriting", async () => {
+test("only a signed-in page or the person's phone reads or changes the handwriting", async () => {
   const mira = await person();
   await mira.inject({ method: "PUT", url: URL, payload: { profile: taught(), version: 0 } });
   const key = await h.asToken(mira, "full");
-  assert.equal((await key.inject({ method: "GET", url: URL })).statusCode, 200, "a key may read it");
+  assert.equal((await key.inject({ method: "GET", url: URL })).statusCode, 403, "a key may not even read it: the hand is read as it is written");
   assert.equal((await key.inject({ method: "PUT", url: URL, payload: { profile: taught("#e03131"), version: 1 } })).statusCode, 403);
   assert.equal((await key.inject({ method: "DELETE", url: URL })).statusCode, 403);
   const phone = await h.asToken(mira, "mobile");

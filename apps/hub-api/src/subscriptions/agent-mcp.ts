@@ -89,8 +89,10 @@ export function withRunServerName(text: string, name: string): string {
 
 /**
  * How Ensemble's tools are named: lower-case words joined by single underscores (hub_list_tasks). A server of the
- * person's whose name only starts like Ensemble's (`ensemble__x`, `ensemble_x`, `ensemble_run__x`, `ensemble_run/x`,
- * `ensemble_run: x`) gives its tools names with more in them, so they are never taken for Ensemble's.
+ * person's whose name only starts like Ensemble's gives its tools names with more in them where the agent separates the
+ * server from the tool with `__`, `-`, `:` or `/` (`ensemble__x`, Copilot's `ensemble_x-tool`, `ensemble_run__x`,
+ * `ensemble_run/x`, `ensemble_run: x`), so those are not taken for Ensemble's. An agent that joins them with a single
+ * underscore (OpenCode's `ensemble_x_tool`) cannot be told apart by name alone (#564).
  */
 export const ENSEMBLE_TOOL_NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 

@@ -137,6 +137,8 @@ test("ink reads on a public link have a bucket of their own, smaller than the li
   const env = { ENSEMBLE_RATE_LINK_DRAWING_READ_LIMIT: "3", ENSEMBLE_RATE_LINK_READ_LIMIT: "100" } as NodeJS.ProcessEnv;
   const read = (url: string) => linkRateLimit(limiter, { ...request({ method: "GET" }), url } as FastifyRequest, env);
   for (let n = 0; n < 3; n += 1) assert.equal(read("/api/drawings/page/p1/pages/d1"), null);
-  assert.ok(read("/api/drawings/page/p1/pages/d1/elements?since=4"), "the fourth ink read in a minute waits");
+  assert.ok(read("/api/drawings/page/p1"), "the fourth whole read in a minute waits");
   assert.equal(read("/api/pages/p1"), null, "the page itself still reads");
+  // Live catch-ups follow every change someone writes: they count with the link's other reads, not here.
+  for (let n = 0; n < 20; n += 1) assert.equal(read(`/api/drawings/page/p1/pages/d1/elements?since=${n}`), null);
 });

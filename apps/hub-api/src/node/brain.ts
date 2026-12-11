@@ -11,7 +11,7 @@ import { fileQuoteContext } from "./file-workspace.js";
 import type { FastifyInstance } from "fastify";
 import type { NodeAgent, NodeMessage, NodeRoom, NodeRoomMember, NodeTurn, PrismaClient } from "@prisma/client";
 import { asksForIds, INCLUDED_PROVIDER, isSubscriptionProvider, pickRunProfile, type AssistantToolCall } from "@ensemble/shared-types";
-import { ownCallTrace, runAssistantTurn, type AssistantTurnResult, type ClaimState, type TurnSteering, type VerifyState } from "../assistant/agent.js";
+import { ownCallTrace, runAssistantTurn, typedWords, type AssistantTurnResult, type ClaimState, type TurnSteering, type VerifyState } from "../assistant/agent.js";
 import { getTool } from "../assistant/registry.js";
 import { pauseQuestion } from "../assistant/runaway.js";
 import { env } from "../config.js";
@@ -111,6 +111,12 @@ async function madePlan(prisma: FastifyInstance["prisma"], nodeId: string, turnI
 
 /** The assistant tools a node turn does without: its session tools replace them, scoped to the node's own sessions. */
 export const NODE_REPLACED_TOOLS = ["hub_assign_to_agent", "hub_list_agent_sessions"] as const;
+/** Writing or drawing in the owner's own hand: only when the owner asks, so never on a turn someone else started. */
+export const OWNER_ASKS_ONLY = ["hub_write_like_me", "hub_draw_like_me"] as const;
+/** What a turn leaves out of Ensemble's tools: the node's own replacements, web tools off, and the owner's hand on others' turns. */
+export function nodeWithoutTools(options: { webTools: boolean; fromNonOwner: boolean }): string[] {
+  return [...NODE_REPLACED_TOOLS, ...(options.webTools ? [] : ENSEMBLE_WEB_TOOLS), ...(options.fromNonOwner ? OWNER_ASKS_ONLY : [])];
+}
 
 /** Pages are a node's everyday records, like tasks: their tools are shown whatever the guides, so a page needs no hub_how_to first. */
 export const NODE_CORE_TOOLS = ["hub_list_pages", "hub_read_page", "hub_create_page", "hub_update_page"] as const;
@@ -767,6 +773,8 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       userId: spaceId,
       conversationId: conversationId!,
       message: transcript,
+      // Writing in the owner's hand needs the owner's own words to ask for it, never the room's transcript.
+      askText: fromNonOwner ? "" : typedWords(ownerWords),
       activity,
       // Only where the owner's own words started it: a draft for someone else or a room-bound turn keeps the packet's routing.
       // A question turn routes no guides and keeps only a few reads of Ensemble's tools (node/question-tier.ts).
@@ -785,7 +793,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       ...(given ? { nodeInstructions: given } : { agentPersona: roomBound!.text }),
       instructionsRef: given?.log ?? assembled,
       extraRefs: given?.refs ?? roomBound!.rooms,
-      withoutTools: webTools ? NODE_REPLACED_TOOLS : [...NODE_REPLACED_TOOLS, ...ENSEMBLE_WEB_TOOLS],
+      withoutTools: nodeWithoutTools({ webTools: Boolean(webTools), fromNonOwner }),
       spaces: gateway,
       // The node's own versions of Hub tools (hub_save_file with a path) take a space like the rest.
       extraTools: (isSubscriptionProvider(pick.provider) ? extraTools : tiered).map((tool) => (tool.name.startsWith("hub_") ? gateway.wrap([tool])[0]! : tool)),

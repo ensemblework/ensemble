@@ -7,6 +7,8 @@ import { Check, Copy, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AgentActivityMark } from "../motion/agent-activity-mark";
 import { MarkdownText } from "../markdown-text";
+import { HeldPicture } from "../assistant/held-picture";
+import { likeMeFromPrompt } from "../assistant/like-me";
 import { API, api, currentLink, responseErrorMessage, type AssistantToolCallRecord } from "@/lib/api";
 import { isSilentCancellation } from "@/lib/fetch-cancel";
 import { includedRefusal } from "@/lib/included";
@@ -14,7 +16,7 @@ import { readSse } from "@/lib/sse";
 import { beginPageEnsemble, publishEnsemble, readEnsemble, subscribeEnsemble, type EnsembleLive } from "./ensemble-bus";
 import { formatEntityText, type PageDocument, type PageMention } from "@ensemble/shared-types";
 import { callRefs } from "@/lib/assistant-refs";
-import { attachEnsembleArtifacts, retargetEnsembleReply } from "./ensemble-artifacts";
+import { ARTIFACT_TOOLS, attachEnsembleArtifacts, retargetEnsembleReply } from "./ensemble-artifacts";
 import { markdownFragment } from "../editor/clipboard";
 import { Selection } from "@tiptap/pm/state";
 import { useToast } from "../toast";
@@ -46,10 +48,12 @@ export function EnsembleView({ node, deleteNode, editor, getPos }: NodeViewProps
   const [live, setLive] = useState<EnsembleLive | undefined>(() => (threadId ? readEnsemble(threadId) : undefined));
   const [open, setOpen] = useState(true);
   const [copied, setCopied] = useState(false);
+  // A public link cannot read comments, where the reply is kept: it asks nothing and shows no card (below).
+  const onLink = Boolean(currentLink());
   const comments = useQuery({
     queryKey: ["comments", pageKind, pageId],
     queryFn: () => api.comments(pageKind, pageId),
-    enabled: Boolean(pageId && threadId),
+    enabled: Boolean(pageId && threadId) && !onLink,
   });
   const saved = comments.data?.comments.find((row) => row.id === threadId);
 
@@ -86,7 +90,7 @@ export function EnsembleView({ node, deleteNode, editor, getPos }: NodeViewProps
 
   // A public link or a page that cannot be edited shows the reply as it is: no controls (Retry, Insert and Delete
   // would do nothing there).
-  const still = Boolean(currentLink()) || !editor.isEditable;
+  const still = onLink || !editor.isEditable;
   const heading = (
     <>
       <AgentActivityMark kind={!streaming ? null : live.text || calls.length ? "weave" : "exchange"} rest />
@@ -97,6 +101,8 @@ export function EnsembleView({ node, deleteNode, editor, getPos }: NodeViewProps
     </>
   );
 
+  // On a link there is nothing to show: the reply's words are in comments, which a link does not open.
+  if (onLink && !text) return <NodeViewWrapper className="ensemble-reply" style={{ display: "none" }} aria-hidden="true" />;
   return (
     <NodeViewWrapper className="ensemble-reply" data-streaming={streaming || undefined} data-still={still ? "" : undefined}>
       <div className="ensemble-reply-rule" contentEditable={false} />
@@ -121,7 +127,7 @@ export function EnsembleView({ node, deleteNode, editor, getPos }: NodeViewProps
                 {live?.error || saved?.error}
               </div>
             ) : null}
-            {still ? null : calls.filter((call) => call.isWrite && !(call.state === "ok" && ["hub_create_plot", "hub_create_diagram"].includes(call.name))).map((call) => (
+            {still ? null : calls.filter((call) => call.isWrite && !(call.state === "ok" && ARTIFACT_TOOLS.has(call.name))).map((call) => (
               <InlineToolCall key={call.id} call={call} conversationId={conversationId} threadId={threadId} />
             ))}
             {still ? null : <div className="flex flex-wrap gap-1">
@@ -184,10 +190,14 @@ function InlineToolCall({ call, conversationId, threadId }: { call: AssistantToo
     },
     onError: (error: Error) => toast(error.message, { tone: "error" }),
   });
+  const text = formatEntityText(call.error || call.summary || call.name, call.refs ?? [], { plain: true });
   return (
-    <div className="flex items-center gap-2 rounded-md border border-line px-2 py-1 text-[12px]">
-      <span className={call.state === "failed" ? "text-danger" : "text-muted"}>{formatEntityText(call.error || call.summary || call.name, call.refs ?? [], { plain: true })}</span>
-      {call.state === "awaiting_approval" ? <button type="button" className="btn ml-auto" disabled={apply.isPending} onClick={() => apply.mutate()}>Apply</button> : call.state === "ok" ? <span className="ml-auto text-muted">Done</span> : null}
+    <div className="rounded-md border border-line px-2 py-1 text-[12px]">
+      <div className="flex items-center gap-2">
+        <span className={call.state === "failed" ? "text-danger" : "text-muted"}>{text}</span>
+        {call.state === "awaiting_approval" ? <button type="button" className="btn ml-auto" disabled={apply.isPending} onClick={() => apply.mutate()}>Apply</button> : call.state === "ok" ? <span className="ml-auto text-muted">Done</span> : null}
+      </div>
+      {call.state === "awaiting_approval" && call.picture ? <HeldPicture svg={call.picture} tool={call.name} /> : null}
     </div>
   );
 }
@@ -219,7 +229,8 @@ export async function streamEnsemble(input: {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify({ prompt: input.prompt, parentId: input.parentId, quote: input.quote, content: input.content, mentions: input.mentions }),
+      // "@ensemble Write this like me: …" (the `@` menu's choice) asks for it explicitly, as the chat's picker does.
+      body: JSON.stringify({ prompt: input.prompt, parentId: input.parentId, quote: input.quote, content: input.content, mentions: input.mentions, asks: likeMeFromPrompt(input.prompt) }),
       signal: controller.signal,
     });
     if (!response.ok) {

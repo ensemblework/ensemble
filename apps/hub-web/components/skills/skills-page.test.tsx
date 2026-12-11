@@ -22,8 +22,8 @@ const COMMIT = "22f0b463e7a5e579904dd6211a520321035526f7";
 
 function skill(over: Partial<SkillRecord>): SkillRecord {
   return {
-    id: "s", slug: "s", name: "S", description: "", version: 1, body: "Body", enabled: true, provenance: "declared", confidence: 0.5,
-    acceptanceRate: null, minedFrom: 0, evidence: [], lastUsedAt: null, versions: [], source: null, license: null, fetchedAt: null, upstream: null, edited: false, ...over,
+    id: "s", slug: "s", name: "S", description: "", version: 1, body: "Body", enabled: true, provenance: "declared",
+    minedFrom: 0, lastUsedAt: null, versions: [], source: null, license: null, fetchedAt: null, upstream: null, edited: false, ...over,
     kind: (over.provenance ?? "declared") === "library" ? "library" : "learned",
   };
 }

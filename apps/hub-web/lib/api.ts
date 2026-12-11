@@ -794,10 +794,7 @@ export type SkillRecord = {
   provenance: string;
   /** `library`: added from a source (docs/04 §9); `learned`: every other skill. */
   kind: SkillKind;
-  confidence: number;
-  acceptanceRate: number | null;
   minedFrom: number;
-  evidence: string[];
   /** When a run was last given this skill (hub-api `keepRunContext`); null: never. */
   lastUsedAt?: string | null;
   /** A library skill's source (repository, commit, folder and files); null for learned skills. */
@@ -816,7 +813,7 @@ export type SkillRecord = {
 };
 
 /** A skill in `GET /api/skills?view=list`: no body or versions. */
-export type SkillSummary = Pick<SkillRecord, "id" | "slug" | "name" | "description" | "version" | "enabled" | "provenance" | "kind" | "confidence" | "minedFrom" | "license" | "fetchedAt" | "upstream" | "edited"> & {
+export type SkillSummary = Pick<SkillRecord, "id" | "slug" | "name" | "description" | "version" | "enabled" | "provenance" | "kind" | "minedFrom" | "license" | "fetchedAt" | "upstream" | "edited"> & {
   lastUsedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -1599,12 +1596,16 @@ export type AssistantToolCallRecord = {
   undoEntryId?: string | null;
   /** Records the result names: ids for links, titles to show instead. */
   refs?: AssistantRef[];
+  /** A held write's picture of what it will do (SVG Ensemble drew), shown beside `summary`, its alt text. */
+  picture?: string;
 };
 
 export type AssistantMessageRecord = {
   id: string;
   role: "user" | "assistant" | string;
   content: string;
+  /** On the person's own messages: what they picked for it ("Write this like me", "Draw this like me"). */
+  asks?: "write" | "draw" | null;
   /**
    * On the person's own messages: the mentions it named, with their exact labels. On replies: the
    * records the reply names by id (`AssistantRef`s, read with `savedRefs`). Older messages have none.
@@ -2658,7 +2659,7 @@ export const api = bindClient({
   diagrams: () => get<{ diagrams: DiagramSummary[] }>("/api/diagrams"),
   diagram: (id: string) => get<{ diagram: DiagramDetail }>(`/api/diagrams/${encodeURIComponent(id)}`),
   createDiagram: (source?: string) => post<{ diagram: DiagramDetail }>("/api/diagrams", source ? { source } : {}),
-  updateDiagram: (id: string, body: { source?: string; title?: string; version: number }) =>
+  updateDiagram: (id: string, body: { source?: string; title?: string; version: number; imported?: "mermaid" }) =>
     patch<{ diagram: DiagramDetail }>(`/api/diagrams/${id}`, body),
   deleteDiagram: (id: string) => del<void>(`/api/diagrams/${id}`),
   pageVersions: (kind: "page" | "task", id: string) => get<{ revision: number; updatedAt: string | null; title?: string; versions: Array<{ id: string; revision: number; title: string; createdAt: string; author: string }> }>(`/api/page-versions?kind=${kind}&id=${encodeURIComponent(id)}`),

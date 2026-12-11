@@ -66,12 +66,20 @@ export interface PenHabits {
   wobble: number;
 }
 
+/** Diagram habits a person can set themselves; a set one is never replaced by what is learned from their diagrams. */
+export const DIAGRAM_HABITS = ["shapes", "colors", "edge", "direction", "labels"] as const;
+export type DiagramHabit = (typeof DIAGRAM_HABITS)[number];
+
 export interface DiagramHabits {
   shapes: string[];
   colors: string[];
   edge: "straight" | "curved" | "elbow";
   direction: "down" | "right" | "up" | "left";
   labels: "typed" | "handwritten";
+  /** The habits the person set on Settings › Handwriting (the rest are defaults, or learned from their diagrams). */
+  set?: DiagramHabit[];
+  /** The habits learned from diagrams the person made themselves; one also in `set` is the person's. */
+  learned?: DiagramHabit[];
 }
 
 export interface StyleProfile {
@@ -412,6 +420,8 @@ export function validateStyleProfile(input: unknown): StyleProfileResult {
         edge: oneOf(diagram.edge, "diagram.edge", ["straight", "curved", "elbow"] as const),
         direction: oneOf(diagram.direction, "diagram.direction", ["down", "right", "up", "left"] as const),
         labels: oneOf(diagram.labels, "diagram.labels", ["typed", "handwritten"] as const),
+        ...(diagram.set === undefined ? {} : { set: [...new Set(list(diagram.set, "diagram.set", DIAGRAM_HABITS.length, (item, path) => oneOf(item, path, DIAGRAM_HABITS)))] }),
+        ...(diagram.learned === undefined ? {} : { learned: [...new Set(list(diagram.learned, "diagram.learned", DIAGRAM_HABITS.length, (item, path) => oneOf(item, path, DIAGRAM_HABITS)))] }),
       },
       glyphs,
     };

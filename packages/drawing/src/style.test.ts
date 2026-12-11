@@ -159,3 +159,16 @@ test("a stored glyph stays inside what a Teach box can hold, and its keys never 
   assert.equal(Object.getPrototypeOf(clean.profile.glyphs), null, "the glyph map has no prototype");
   assert.equal((clean.profile.glyphs as Record<string, unknown>).toString, undefined);
 });
+
+test("diagram habits the person set are kept, once each, and only habits there are", () => {
+  const base = defaultStyleProfile();
+  const set = validateStyleProfile({ ...base, diagram: { ...base.diagram, direction: "right", set: ["direction", "edge", "direction"] } });
+  assert.ok(set.ok);
+  assert.deepEqual(set.ok && set.profile.diagram.set, ["direction", "edge"]);
+  assert.equal(validateStyleProfile({ ...base, diagram: { ...base.diagram, set: ["colour"] } }).ok, false);
+  const plain = validateStyleProfile(base);
+  assert.ok(plain.ok && plain.profile.diagram.set === undefined, "nothing set: no list");
+  const learned = validateStyleProfile({ ...base, diagram: { ...base.diagram, learned: ["shapes", "edge", "shapes"] } });
+  assert.deepEqual(learned.ok && learned.profile.diagram.learned, ["shapes", "edge"], "habits learned from diagrams, once each");
+  assert.equal(validateStyleProfile({ ...base, diagram: { ...base.diagram, learned: ["slant"] } }).ok, false);
+});

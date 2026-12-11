@@ -89,14 +89,14 @@ test("the first turn gets the whole packet; the next turn in the session only th
   const one = await prepareCodeTurn(ctx(first), { ...base, resume: null });
   assert.equal(one.operation, "fresh");
   assert.equal(one.record.mode, "full");
-  assert.match(one.prompt, /You're the coding agent in Mira's Ensemble Code tab/);
+  assert.match(one.prompt, /^- Whose word decides, highest first: Ensemble's hard floor; Mira's current request/);
   assert.match(one.prompt, /From Mira's Ensemble, around this work[\s\S]*Fix the CSV export \(task/);
   assert.match(one.prompt, /- AC-1: The header row stays first/, "the task's own acceptance criteria");
   await ran(first, one, "session-1");
   const run = await db.run.findUniqueOrThrow({ where: { id: first.runId! } });
   assert.equal(run.promptVersion, one.record.version);
   assert.ok(run.contextPackId, "a Code tab turn keeps the context pack too");
-  assert.ok(packetRecordOf(run.packet)?.sections.some((section) => section.name === "code/00-agent" && section.chars > 0), "section sizes are kept with the version");
+  assert.ok(packetRecordOf(run.packet)?.sections.some((section) => section.name === "code/02-rules" && section.chars > 0), "section sizes are kept with the version");
 
   await db.task.update({ where: { id: board.id }, data: { title: "Fix the CSV and XLSX export" } });
   const second = await turn({ continueFrom: first.id, instructions: "Now the XLSX one too." });
@@ -104,7 +104,7 @@ test("the first turn gets the whole packet; the next turn in the session only th
   assert.equal(two.operation, "resume");
   assert.equal(two.record.mode, "delta");
   assert.match(two.prompt, /Since your last turn[\s\S]*- Changed: Fix the CSV and XLSX export \(task/);
-  assert.doesNotMatch(two.prompt, /How this run works|You're the coding agent|Today is|AC-1/, "nothing that did not change");
+  assert.doesNotMatch(two.prompt, /How this run works|Whose word decides|Today is|AC-1/, "nothing that did not change");
   assert.ok(two.prompt.endsWith("The message from Mira:\n\nNow the XLSX one too."));
   await ran(second, two, "session-1");
   assert.equal((await db.run.findUniqueOrThrow({ where: { id: second.runId! } })).promptVersion, two.record.version);

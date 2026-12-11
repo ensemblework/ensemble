@@ -16,6 +16,7 @@ You draw by writing Ensemble diagram text and saving it with the diagram tools; 
 - Read: `hub_list_diagrams`; `hub_get_diagram` (one diagram's text); `hub_explain_diagram` (a plain reading, for anyone who asks what a diagram says); `hub_validate_diagram` (diagnostics, saves nothing); `hub_get_drawing` with `kind: "diagram"` (the pen ink on a diagram, block by block, with the drawings module).
 - Facts: `hub_diagram_context` (a task, project, deliverable or page: title, notes, page text, deliverables, tasks, meeting notes, linked repo ids); `hub_read_page`; `hub_repo_overview` (a repository summary from a saved link: never clone or browse GitHub yourself) and `hub_repo_read_file` for one file.
 - Write: `hub_create_diagram` (`title`, `text`, and `links` to the task, deliverable, project, repo or page it came from); `hub_edit_diagram` (small edits that keep ids, locks and layout); `hub_update_diagram` (the whole text, or one unique find and replace).
+- `hub_draw_like_me` (with the `drawings` module): only when the person asks for a diagram drawn like theirs ("like I draw", "in my style"). The same input as `hub_create_diagram`, drawn with the habits they set on Settings › Handwriting or that Ensemble learned from diagrams they made themselves (layout, edges, the shape of plain blocks); a set habit wins. Notes in their handwriting under blocks: `hub_write_like_me` with `route: "diagram"`.
 
 ## Where the blocks come from
 

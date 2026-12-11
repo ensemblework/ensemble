@@ -1,5 +1,5 @@
 import { type FreedrawElement, type Point, bump, createFreedraw, indexAbove, isFreedraw } from "./element";
-import { boundsOf, containsPoint, fractionInside, intersects, padBounds } from "./geometry";
+import { boundsOf, containsPoint, fractionInside, intersects, padBounds, placeCopies } from "./geometry";
 import type { InkFrameHost, InkStore } from "./store";
 import { polylineWithin, strokeRadius, strokeSvgPath } from "@ensemble/drawing";
 import { type DrawingTool, HIGHLIGHTER_OPACITY, HIGHLIGHTER_PRESSURE, type ToolStyle, displayColor } from "./theme";
@@ -225,9 +225,14 @@ export class EraseGesture implements Gesture {
       const bounds = this.store.bounds(this.frameId, element);
       const placement = this.store.placement(this.frameId, element);
       if (!bounds || !placement || !containsPoint(padBounds(bounds, this.radius), point.x, point.y)) continue;
-      const reach = this.radius + strokeRadius(element.strokeWidth) * 0.6 * Math.max(Math.abs(placement.scaleX), Math.abs(placement.scaleY));
-      const points = this.store.points(this.frameId, element);
-      if (points && polylineWithin(points, point.x, point.y, reach)) this.hits.add(element.id);
+      // A mark drawn once per line of its words is erased by touching any copy, each as thick as it is drawn.
+      const lines = this.store.polylines(this.frameId, element);
+      const copies = placeCopies(placement);
+      const reach = (index: number) => {
+        const copy = copies[index] ?? placement;
+        return this.radius + strokeRadius(element.strokeWidth) * 0.6 * Math.max(Math.abs(copy.scaleX), Math.abs(copy.scaleY));
+      };
+      if (lines?.some((points, index) => polylineWithin(points, point.x, point.y, reach(index)))) this.hits.add(element.id);
     }
     if (this.hits.size !== before) this.store.hide(this.frameId, this.hits);
   }
@@ -325,8 +330,9 @@ export class LassoGesture implements Gesture {
       if (!isFreedraw(element)) continue;
       const bounds = this.store.bounds(this.frameId, element);
       if (!bounds || !intersects(bounds, area)) continue;
-      const points = this.store.points(this.frameId, element);
-      if (points && fractionInside(points, this.polygon) >= LASSO_SHARE) ids.push(element.id);
+      // Any copy of a mark drawn once per line of its words, enough inside the lasso, takes it.
+      const lines = this.store.polylines(this.frameId, element);
+      if (lines?.some((points) => fractionInside(points, this.polygon) >= LASSO_SHARE)) ids.push(element.id);
     }
     this.store.select(this.frameId, ids);
   }
