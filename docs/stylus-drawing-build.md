@@ -107,6 +107,7 @@ All three get ink. Deliverables have no page editor (only a `notes` string) and 
 - Only pages near the screen mount a frame and its sync, plus pages drawn on in this visit or with unsent marks (so undo and retries reach them; a deck keeps those slides' frames off-screen while another slide shows); with nothing to draw (view-only), only pages that already have ink do. The tool row's room above the viewer opens when the first pen stroke on a page ends, never under the pen. Returning to the page costs one read of the file's drawing, not one per kept page. An undo or redo that changes a page out of view names it. Every page's sync shares one read of the file's drawing, and page sizes are read only for the first stroke. A frame that is not being drawn on holds no compositing layer.
 - The pen's width is chosen on screen (`screenWidth`), so a phone photo and a PDF get the same stroke. Save state and refusals show in a status line above the preview and a toast.
 - Not annotated: Word, spreadsheets, audio, video, archives, code and text files, SVG, HEIC, TIFF, and anything the preview cannot show.
+- The phone app annotates on tablets (ensemble-app, `src/dom/file-annotate`; the plan's A4): on an iPad, a PDF or a raster picture opens from Files with Annotate, pdf.js draws the pages in a DOM component, and each page gets a bounded frame and its own sync, with the same drawing document, pages and sizes as the web through the phone's key. Slides are annotated on the web only.
 - No AI on annotation.
 
 ## D6. AI: reading drawings, and drawing like the person
