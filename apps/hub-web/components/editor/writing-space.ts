@@ -1,4 +1,5 @@
 import { Extension, type Editor } from "@tiptap/core";
+import { keydownHandler } from "@tiptap/pm/keymap";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
@@ -248,6 +249,10 @@ function deleteForward(state: EditorState, dispatch: ((tr: Transaction) => void)
 const MAC = typeof navigator !== "undefined" && /Mac|iP(hone|[oa]d)/.test(navigator.platform);
 const BACKWARD_KEYS = ["Backspace", "Mod-Backspace", "Shift-Backspace", ...(MAC ? ["Ctrl-h", "Alt-Backspace"] : [])];
 const FORWARD_KEYS = ["Delete", "Mod-Delete", ...(MAC ? ["Ctrl-d", "Ctrl-Alt-Backspace", "Alt-Delete", "Alt-d"] : [])];
+const deletingKeys = keydownHandler(
+  Object.fromEntries([...BACKWARD_KEYS.map((key) => [key, deleteBackward] as const), ...FORWARD_KEYS.map((key) => [key, deleteForward] as const)]),
+);
+const isDeletingKey = (event: KeyboardEvent) => event.key === "Backspace" || event.key === "Delete" || (MAC && event.ctrlKey && (event.key === "h" || event.key === "d"));
 
 /** A deletion the browser is about to make itself (`beforeinput`), as document positions. */
 function targetRange(view: EditorView, event: InputEvent): { from: number; to: number } | null {
@@ -292,12 +297,6 @@ export const WritingSpace = Extension.create<WritingSpaceOptions>({
         },
     };
   },
-  addKeyboardShortcuts() {
-    const shortcuts: Record<string, () => boolean> = {};
-    for (const key of BACKWARD_KEYS) shortcuts[key] = () => deleteBackward(this.editor.state, this.editor.view.dispatch);
-    for (const key of FORWARD_KEYS) shortcuts[key] = () => deleteForward(this.editor.state, this.editor.view.dispatch);
-    return shortcuts;
-  },
   addProseMirrorPlugins() {
     const editor = this.editor;
     return [
@@ -305,15 +304,21 @@ export const WritingSpace = Extension.create<WritingSpaceOptions>({
         key: WRITING_SPACE_KEY,
         view: (view) => ({ destroy: mountRegion(view.dom.ownerDocument) }),
         props: {
-          // Any Backspace or Delete while a space is selected alone, whatever the modifiers: as Remove space,
-          // before block selection takes the selected block whole.
+          // The deleting keys, here with their event rather than in a keymap (whose bindings get none): a held key
+          // (`repeat`) never removes a selected space, as the person did not press it again; any Backspace or
+          // Delete while a space is selected alone, whatever the modifiers, removes it as Remove space does, before
+          // block selection takes the selected block whole; the rest are guarded as a deletion beside a space.
           handleKeyDown(view, event) {
-            if (event.key !== "Backspace" && event.key !== "Delete") return false;
+            if (!isDeletingKey(event)) return false;
             const space = selectedSpace(view.state);
-            const tr = space === null ? null : removeSpace(view.state, space);
-            if (!tr) return false;
-            view.dispatch(tr);
-            return true;
+            if (event.repeat && space !== null) return true;
+            if (space !== null && (event.key === "Backspace" || event.key === "Delete")) {
+              const tr = removeSpace(view.state, space);
+              if (!tr) return false;
+              view.dispatch(tr);
+              return true;
+            }
+            return deletingKeys(view, event);
           },
           handleDOMEvents: {
             // The browser's own deletions (a key the keymap left alone, or one pressed before the editor saw
@@ -333,6 +338,8 @@ export const WritingSpace = Extension.create<WritingSpaceOptions>({
             beforeinput(view, event) {
               const input = event as InputEvent;
               if (!input.inputType.startsWith("delete") || !view.editable) return false;
+              // An IME's composition (its own text deleted as it goes) is the keyboard's business, never guarded.
+              if (view.composing || input.isComposing) return false;
               const selection = view.dom.ownerDocument.getSelection();
               if (selection && !selection.isCollapsed) return false;
               const range = targetRange(view, input);

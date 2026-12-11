@@ -387,3 +387,45 @@ test("the browser's deletion of a blank line below an empty space leaves the car
     editor.destroy();
   }
 });
+
+test("a held deleting key never removes a selected space: the person lets go and presses again", () => {
+  const editor = make([p("Above", { blockId: "a" }), space(), p("Below", { blockId: "c" })]);
+  try {
+    const at = editor.state.doc.child(0).nodeSize;
+    // Held Backspace from the line below: the first press selects the space, the repeats do nothing more.
+    editor.commands.setTextSelection(at + editor.state.doc.child(1).nodeSize + 1);
+    keyDown(editor, "Backspace");
+    assert.equal(selectedSpacePos(editor), at);
+    for (let i = 0; i < 3; i += 1) assert.equal(keyDown(editor, "Backspace", { repeat: true }), true, "a repeat is swallowed");
+    assert.deepEqual(spaces(editor), [null, 0.5, null]);
+    assert.deepEqual(texts(editor), ["Above", "", "Below"], "and nothing above it goes either");
+    // In the page editor too, before block selection's own Delete.
+    keyDown(editor, "Delete", { repeat: true });
+    assert.deepEqual(spaces(editor), [null, 0.5, null]);
+    // Let go and press again: it goes.
+    keyDown(editor, "Backspace");
+    assert.deepEqual(texts(editor), ["Above", "Below"]);
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("an IME's composition is never guarded: its own deletions are the keyboard's", () => {
+  const editor = make([p("Above", { blockId: "a" }), space(), p("Below", { blockId: "c" })]);
+  try {
+    const at = editor.state.doc.child(0).nodeSize;
+    const from = editor.view.domAtPos(at - 1);
+    const to = editor.view.domAtPos(at + 1);
+    let prevented = false;
+    const event = { inputType: "deleteCompositionText", isComposing: true, getTargetRanges: () => [{ startContainer: from.node, startOffset: from.offset, endContainer: to.node, endOffset: to.offset }], preventDefault: () => (prevented = true) };
+    const handled = editor.view.someProp("handleDOMEvents", (handlers) => handlers.beforeinput?.(editor.view, event as unknown as InputEvent));
+    assert.ok(!handled && !prevented, "left to the keyboard");
+    assert.equal(selectedSpacePos(editor), null);
+    // The same deletion outside a composition is guarded.
+    const plain = { ...event, inputType: "deleteContentBackward", isComposing: false };
+    assert.ok(editor.view.someProp("handleDOMEvents", (handlers) => handlers.beforeinput?.(editor.view, plain as unknown as InputEvent)));
+    assert.equal(selectedSpacePos(editor), at);
+  } finally {
+    editor.destroy();
+  }
+});
