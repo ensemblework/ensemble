@@ -63,7 +63,7 @@ test("a mobile key opens a file's drawing with its page sizes, writes and reads 
     assert.equal((moved.json() as { seq: number }).seq, answer.seq + 1);
     // Read whole, and only what is new; the other pages stay empty.
     const read = (await phone.inject({ method: "GET", url })).json() as { elements: StoredElement[] };
-    assert.deepEqual(read.elements.map((element) => [element.id, element.x]), [["p3-ink", 90]]);
+    assert.deepEqual(read.elements.map((element) => [element.id, "x" in element ? element.x : null]), [["p3-ink", 90]]);
     const since = (await phone.inject({ method: "GET", url: `${url}/elements?since=${answer.seq}` })).json() as { elements: StoredElement[] };
     assert.deepEqual(since.elements.map((element) => [element.id, element.version]), [["p3-ink", 2]]);
     const firstPage = (await phone.inject({ method: "GET", url: `${base}/pages/${document.pages[0]!.id}` })).json() as { elements: StoredElement[] };
