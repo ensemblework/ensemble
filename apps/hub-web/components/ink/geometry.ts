@@ -1,7 +1,7 @@
 import { type Placement, type StrokePlace, pointsBounds } from "@ensemble/drawing";
 import type { Bounds, Point } from "./element";
 
-export { framePoints, frameBounds, placeStroke, rescaleStroke, samePlace } from "@ensemble/drawing";
+export { framePoints, framePolylines, frameBounds, placeCopies, placeStroke, rescaleStroke, samePlace } from "@ensemble/drawing";
 export type { Placement, StrokePlace };
 
 /** Box of absolute points, unpadded. */

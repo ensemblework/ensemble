@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { ALL_TYPES, arrow, freedraw, image, line, rectangle, text } from "./fixtures.js";
-import { BATCH_MAX_ELEMENTS, BATCH_MAX_BYTES, COORD_LIMIT, POINTS_MAX, TEXT_MAX, TOMBSTONE_VERSION_MAX, VERSION_MAX } from "./limits.js";
-import { BatchError, isSafeLink, isStorableString, jsonBytes, sanitizeForSave, validateBatch, validateElement, type RefusalCode } from "./validate.js";
+import { BATCH_MAX_ELEMENTS, BATCH_MAX_BYTES, COORD_LIMIT, POINTS_MAX, QUOTE_CONTEXT_MAX, QUOTE_MAX, TEXT_MAX, TOMBSTONE_VERSION_MAX, VERSION_MAX } from "./limits.js";
+import { BatchError, isSafeLink, isStorableString, jsonBytes, sanitizeForSave, storableSlice, validateBatch, validateElement, type RefusalCode } from "./validate.js";
 
 function refused(input: unknown, code: RefusalCode): void {
   const result = validateElement(input);
@@ -177,6 +177,46 @@ describe("validateElement: customData", () => {
     refused(anchored({ kind: "block", id: "b", w: 3 }), "custom_data");
     refused(anchored({ kind: "block", id: "bad id" }), "id");
     refused(freedraw("i", { customData: { ensemble: { at: { x: Number.NaN, y: 0 } } } }), "bounds");
+  });
+
+  it("keeps a block anchor's line, bounded and checked as a text anchor's quote and context are", () => {
+    const line = { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16, dy: 28 };
+    const anchored = (anchor: unknown) => freedraw("i", { customData: { ensemble: { anchor, w: 720 } } as never });
+    accepted(anchored({ kind: "block", id: "b", line }));
+    // Prefix and suffix are optional, and so is the line: old clients send plain block anchors.
+    accepted(anchored({ kind: "block", id: "b", line: { quote: "Only line", start: 0, dy: 0 } }));
+    accepted(anchored({ kind: "block", id: "b", line: { ...line, prefix: "", dy: -4.5 } }));
+    accepted(anchored({ kind: "block", id: "b" }));
+    refused(anchored({ kind: "block", id: "b", line: "Book the venue" }), "custom_data");
+    refused(anchored({ kind: "block", id: "b", line: { ...line, w: 3 } }), "custom_data");
+    refused(anchored({ kind: "block", id: "b", line: { ...line, quote: "" } }), "custom_data");
+    refused(anchored({ kind: "block", id: "b", line: { ...line, quote: "x".repeat(QUOTE_MAX + 1) } }), "custom_data");
+    refused(anchored({ kind: "block", id: "b", line: { ...line, prefix: "x".repeat(QUOTE_CONTEXT_MAX + 1) } }), "custom_data");
+    refused(anchored({ kind: "block", id: "b", line: { ...line, suffix: "\u0000" } }), "custom_data");
+    // Half an emoji left by a cut is refused; `storableSlice` makes the cut whole.
+    refused(anchored({ kind: "block", id: "b", line: { ...line, prefix: "\ud83c" } }), "custom_data");
+    refused(anchored({ kind: "block", id: "b", line: { ...line, start: -1 } }), "bounds");
+    refused(anchored({ kind: "block", id: "b", line: { quote: "Book", dy: 0 } }), "bounds");
+    // `dy`: how far below the block's top the line was, a finite number in the coordinate range.
+    refused(anchored({ kind: "block", id: "b", line: { quote: "Book", start: 0 } }), "bounds");
+    refused(anchored({ kind: "block", id: "b", line: { ...line, dy: Number.NaN } }), "bounds");
+    refused(anchored({ kind: "block", id: "b", line: { ...line, dy: COORD_LIMIT + 1 } }), "bounds");
+    refused(anchored({ kind: "block", id: "b", line: { ...line, dy: "28" } }), "bounds");
+  });
+
+  it("fits a CJK line at its limits in 4 KB", () => {
+    const cjk = (count: number) => "\u6587".repeat(count);
+    const line = { quote: cjk(QUOTE_MAX), prefix: cjk(QUOTE_CONTEXT_MAX), suffix: cjk(QUOTE_CONTEXT_MAX), start: 123_456, dy: -98_765.4321 };
+    accepted(freedraw("i", { customData: { ensemble: { anchor: { kind: "block", id: "b".repeat(64), line }, at: { x: -123_456.789, y: 98_765.4321 }, w: 720, role: "highlighter", by: "agent", change: "c".repeat(100) } } as never }));
+  });
+
+  it("cuts text without leaving half a character", () => {
+    const party = "A\u{1F389}B";
+    assert.equal(storableSlice(party, 0, 2), "A", "a cut after the first half drops it");
+    assert.equal(storableSlice(party, 2), "B", "a cut before the second half drops it");
+    assert.equal(storableSlice(party, 0, 3), party.slice(0, 3), "a whole pair stays");
+    assert.equal(storableSlice(party, 1, 3), "\u{1F389}");
+    for (let start = 0; start <= party.length; start += 1) for (let end = start; end <= party.length; end += 1) assert.ok(isStorableString(storableSlice(party, start, end)), `${start}-${end}`);
   });
 
   it("fits a full CJK text anchor in 4 KB, and refuses customData over it", () => {

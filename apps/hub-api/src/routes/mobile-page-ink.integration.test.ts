@@ -88,6 +88,22 @@ test("a mobile key opens, writes, reads and catches up on the ink of a page, a t
   }
 });
 
+test("a note beside a list item keeps its line through the phone's key, and a plain block anchor still saves", async () => {
+  const mira = await person();
+  const phone = await h.asToken(mira, "mobile");
+  const [[, page]] = (await records(mira, phone)) as [[string, string]];
+  const opened = (await phone.inject({ method: "POST", url: `/api/drawings/page/${page}`, payload: {} })).json() as { document: Doc };
+  const url = `/api/drawings/page/${page}/pages/${opened.document.pages[0]!.id}`;
+  const line = { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16, dy: 28 };
+  const beside = newFreedraw({ ...onBlock("beside"), customData: { ensemble: { anchor: { kind: "block", id: "Blk0Lecture1", line }, w: 640, at: { x: 4, y: 8 } } } });
+  const wrote = await phone.inject({ method: "POST", url: `${url}/elements`, payload: { clientId: "phone", elements: [beside, onBlock("plain")] } });
+  assert.equal(wrote.statusCode, 200, wrote.body);
+  assert.deepEqual((wrote.json() as { accepted: string[] }).accepted.sort(), ["beside", "plain"]);
+  const read = (await mira.inject({ method: "GET", url })).json() as { elements: StoredElement[] };
+  const kept = read.elements.find((element) => element.id === "beside");
+  assert.deepEqual(kept && "customData" in kept ? kept.customData?.ensemble?.anchor : null, { kind: "block", id: "Blk0Lecture1", line });
+});
+
 test("the phone's key reads a meeting's notes and saves them from the version it loaded; a save over a newer one is refused", async () => {
   const mira = await person();
   const phone = await h.asToken(mira, "mobile");

@@ -238,6 +238,15 @@ test("each target takes only its own anchor kinds, and a full page refuses only 
   const pageWrite = await write(mira, page.url, [onBlock, onWords, onNode]);
   assert.deepEqual(pageWrite.accepted, ["blk", "mark"]);
   assert.deepEqual(pageWrite.refused.map((row) => [row.id, row.code]), [["node", "custom_data"]]);
+  // A block anchor may keep the line it sits beside; one without `dy`, or with half an emoji, is refused.
+  const line = { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16, dy: 28 };
+  // `kept` is any shape, the refused ones included, so the anchor is cast as the validation tests cast it.
+  const onLine = (id: string, kept: Record<string, unknown>, index: string) => stroke(id, 1, 1, index, { customData: { ensemble: { anchor: { kind: "block", id: "b1", line: kept } as never, w: 700 } } });
+  const lineWrite = await write(mira, page.url, [onLine("line", line, "a4"), onLine("no-dy", { ...line, dy: undefined }, "a5"), onLine("half", { ...line, prefix: "\ud83c" }, "a6")]);
+  assert.deepEqual(lineWrite.accepted, ["line"]);
+  assert.deepEqual(lineWrite.refused.map((row) => [row.id, row.code]), [["no-dy", "bounds"], ["half", "custom_data"]]);
+  const kept = ((await mira.inject({ method: "GET", url: page.url })).json() as { elements: StoredElement[] }).elements.find((element) => element.id === "line");
+  assert.deepEqual(kept && "customData" in kept ? kept.customData?.ensemble?.anchor : null, { kind: "block", id: "b1", line });
   const diagram = await pageInk(mira, "diagram", (await h.prisma.blockDiagram.create({ data: { userId: mira.id, title: "Flow" } })).id);
   const diagramWrite = await write(mira, diagram.url, [onBlock, onWords, onNode]);
   assert.deepEqual(diagramWrite.accepted, ["node"]);

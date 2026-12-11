@@ -1,20 +1,41 @@
-import type { Anchor, BlockAnchor, DrawingElement, EnsembleData, NodeAnchor, Point, StoredElement, TextAnchor } from "./types.js";
+import { QUOTE_MAX } from "./limits.js";
+import type { Anchor, AnchorLine, BlockAnchor, DrawingElement, EnsembleData, NodeAnchor, Point, StoredElement, TextAnchor } from "./types.js";
+import { storableSlice } from "./validate.js";
 
 // Anchored ink stores geometry relative to what it is anchored to, so adding a paragraph above or dragging
 // a block rewrites no stroke. These helpers turn stored geometry into the host's coordinates and back.
 
 /**
  * Where an anchor is now, in the host's coordinates:
- * - block: the block's top-left, and `w` the column width now;
+ * - block: the block's top-left, and `w` the column width now; `line`, the top of the line a block anchor
+ *   keeps (`BlockAnchor.line`), when the host found it;
  * - node: the node's position and size;
  * - text: the box the host fits the mark to (the marked words' union box when they span as many lines as
- *   when drawn, otherwise the first line's box).
+ *   when drawn; otherwise one box per line, and the mark is drawn once on each).
  */
 export interface AnchorFrame {
   x: number;
   y: number;
   w?: number;
   h?: number;
+  line?: number;
+}
+
+/** What a host answers for an anchor: one frame, or one per line for a mark whose words now wrap otherwise. */
+export type AnchorFrames = AnchorFrame | readonly AnchorFrame[];
+
+/** The frames in an answer, first first; none for no answer. */
+export function framesOf(found: AnchorFrames | null | undefined): readonly AnchorFrame[] {
+  if (!found) return [];
+  return Array.isArray(found) ? (found as readonly AnchorFrame[]) : [found as AnchorFrame];
+}
+
+/** Where one copy of an element is drawn: its origin in host coordinates and the scale for its points and size. */
+export interface PlaceCopy {
+  x: number;
+  y: number;
+  scaleX: number;
+  scaleY: number;
 }
 
 export type PlacementState = "free" | "anchored" | "lost";
@@ -30,6 +51,8 @@ export interface Placement {
   scaleX: number;
   scaleY: number;
   state: PlacementState;
+  /** A mark whose words now wrap otherwise than when drawn: the same stroke again on each further line. */
+  copies?: readonly PlaceCopy[];
 }
 
 /** An axis-aligned box in one coordinate space. */
@@ -68,29 +91,39 @@ function ratio(now: number | undefined, then: number | undefined): number {
  * Places an element in the host's coordinates. `frameFor` returns where the anchor is now, or nothing when
  * it is gone. Block ink scales uniformly with the column (`frame.w` over the width it was drawn at); node ink
  * scales with the node; a text mark stretches to the box the host found the words in (a host that wants a
- * circle to keep its proportions takes the smaller of the two scales).
+ * circle to keep its proportions takes the smaller of the two scales). Given one frame per line (a mark whose
+ * words now wrap otherwise), the element is placed on the first and drawn again on each other (`copies`).
+ * Block ink beside a line (`line` on the anchor and on the frame) is measured from `line.dy` above the line's
+ * top now; without the frame's `line` it is measured from the block's top, where it was drawn.
  */
 export function placeElement(
   element: Pick<DrawingElement, "x" | "y" | "customData">,
-  frameFor: (anchor: Anchor) => AnchorFrame | null | undefined,
+  frameFor: (anchor: Anchor) => AnchorFrames | null | undefined,
 ): Placement {
   const data = element.customData?.ensemble;
   const anchor = data?.anchor;
   if (!anchor) return { x: element.x, y: element.y, scaleX: 1, scaleY: 1, state: "free" };
-  const frame = frameFor(anchor);
-  if (!frame) {
+  const frames = framesOf(frameFor(anchor));
+  if (!frames.length) {
     const at = data?.at ?? { x: element.x, y: element.y };
     return { x: at.x, y: at.y, scaleX: 1, scaleY: 1, state: "lost" };
   }
-  let scaleX: number;
-  let scaleY: number;
-  if (anchor.kind === "block") {
-    scaleX = scaleY = ratio(frame.w, data?.w);
-  } else {
-    scaleX = ratio(frame.w, anchor.w);
-    scaleY = ratio(frame.h, anchor.h);
-  }
-  return { x: frame.x + element.x * scaleX, y: frame.y + element.y * scaleY, scaleX, scaleY, state: "anchored" };
+  const place = (frame: AnchorFrame): PlaceCopy => {
+    let scaleX: number;
+    let scaleY: number;
+    let top = frame.y;
+    if (anchor.kind === "block") {
+      scaleX = scaleY = ratio(frame.w, data?.w);
+      // Beside a line the host found: the ink keeps its distance from that line, wherever the line is now.
+      if (anchor.line && frame.line !== undefined && Number.isFinite(anchor.line.dy)) top = frame.line - anchor.line.dy * scaleY;
+    } else {
+      scaleX = ratio(frame.w, anchor.w);
+      scaleY = ratio(frame.h, anchor.h);
+    }
+    return { x: frame.x + element.x * scaleX, y: top + element.y * scaleY, scaleX, scaleY };
+  };
+  const [first, ...rest] = frames.map(place);
+  return { ...first!, state: "anchored", ...(rest.length ? { copies: rest } : {}) };
 }
 
 function withEnsemble<T extends DrawingElement>(element: T, data: EnsembleData | undefined): T {
@@ -106,8 +139,10 @@ function withEnsemble<T extends DrawingElement>(element: T, data: EnsembleData |
 /**
  * Anchors an element drawn at `absolute` (host coordinates) to `anchor`, which is at `frame` now. Returns a
  * copy with geometry relative to the frame and `customData.ensemble.anchor` and `at` set; a block anchor also
- * records the column width (`frame.w`) as `w`, and a node anchor the node's size. A text anchor is stored as
- * given: its `w`, `h` are the words' box the caller measured. The caller bumps the version (see `touch`).
+ * records the column width (`frame.w`) as `w`, and a node anchor the node's size; its x and y are measured from
+ * the block's top-left (`frame.x`, `frame.y`) even when it keeps a line, whose `dy` the caller measured now. A
+ * text anchor is stored as given: its `w`, `h` are the words' box the caller measured. The caller bumps the
+ * version (see `touch`).
  */
 export function anchorElement<T extends DrawingElement>(element: T, anchor: Anchor, frame: AnchorFrame, absolute: { x: number; y: number }): T {
   const { anchor: _old, w: _width, ...rest } = element.customData?.ensemble ?? {};
@@ -115,7 +150,8 @@ export function anchorElement<T extends DrawingElement>(element: T, anchor: Anch
   const extra: Pick<EnsembleData, "w"> = {};
   if (anchor.kind === "node") stored = { kind: "node", id: anchor.id, w: frame.w ?? anchor.w, h: frame.h ?? anchor.h } satisfies NodeAnchor;
   else if (anchor.kind === "block") {
-    stored = { kind: "block", id: anchor.id } satisfies BlockAnchor;
+    // A block anchor keeps the line it sits beside, when it has one.
+    stored = { kind: "block", id: anchor.id, ...(anchor.line ? { line: { ...anchor.line } } : {}) } satisfies BlockAnchor;
     if (frame.w !== undefined && frame.w > 0) extra.w = frame.w;
   } else stored = { ...anchor } satisfies TextAnchor;
   const next = withEnsemble(element, { ...rest, ...extra, anchor: stored, at: { x: absolute.x, y: absolute.y } });
@@ -207,6 +243,42 @@ export function nodeAnchorFor(box: Box, nodes: readonly Rect[]): Rect | null {
     const inside = box.x >= node.x && box.y >= node.y && box.x + box.w <= node.x + node.w && box.y + box.h <= node.y + node.h;
     if (inside && (!best || node.w * node.h < best.w * best.h)) best = node;
   }
+  return best;
+}
+
+/** A line of a block as a host reads it: its words, and where they begin in the block's text. */
+export interface BlockLineText {
+  text: string;
+  start: number;
+}
+
+/**
+ * The line a block anchor keeps (`BlockAnchor.line`), found again among a block's `lines`, top to bottom: its index,
+ * or -1. The page and the server's reader both use it. A side agrees when the line beside it still reads as kept
+ * (the line before ends with `prefix`, the line after starts with `suffix`; no line there for ""). A line with the
+ * kept words and a side that agrees is it, the more sides the better; failing that, a line whose words were edited
+ * is it when both sides agree, since the line between the same two lines is that line. Among equals, the nearest to
+ * where it began. Otherwise -1: the ink stays where it was drawn in the block rather than move onto another line
+ * that only has the same words.
+ */
+export function findLineIndex(lines: readonly BlockLineText[], line: Pick<AnchorLine, "quote" | "prefix" | "suffix" | "start">): number {
+  const agrees = (kept: string | undefined, beside: BlockLineText | undefined, side: "before" | "after") => {
+    if (kept === undefined) return false;
+    if (!beside) return kept === "";
+    return kept !== "" && (side === "before" ? beside.text.endsWith(kept) : beside.text.startsWith(kept));
+  };
+  let best = -1;
+  let bestRank = 0;
+  lines.forEach((candidate, index) => {
+    const sides = Number(agrees(line.prefix, lines[index - 1], "before")) + Number(agrees(line.suffix, lines[index + 1], "after"));
+    const same = storableSlice(candidate.text, 0, QUOTE_MAX) === line.quote;
+    const rank = same ? (sides ? 2 + sides : 0) : sides === 2 ? 1 : 0;
+    if (!rank) return;
+    if (rank > bestRank || (rank === bestRank && Math.abs(candidate.start - line.start) < Math.abs(lines[best]!.start - line.start))) {
+      best = index;
+      bestRank = rank;
+    }
+  });
   return best;
 }
 
