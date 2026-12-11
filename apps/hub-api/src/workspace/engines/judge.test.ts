@@ -1656,7 +1656,8 @@ test("a run or turn whose folder is the workspace never changes Ensemble's git h
     assert.equal((await judgeFloor(workspace, call)).decision, "deny", `floor: ${JSON.stringify(call)}`);
   }
   // Ensemble's own tools open no path there either; the rest of the workspace stays the run's.
-  await assert.rejects(jailPath(workspace, ".askpass/git-askpass.sh"), /git sign-in helper/);
+  // (Refused as Ensemble's helper, or, where the workspace does not exist yet, as leading out of it.)
+  await assert.rejects(jailPath(workspace, ".askpass/git-askpass.sh"), /git sign-in helper|leads outside the allowed folder/);
   assert.equal((await judgeEngineCall(run, { tool: "Write", input: { file_path: join(workspace, "runs", "notes.md") } })).decision, "allow");
 });
 
