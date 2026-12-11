@@ -18,7 +18,6 @@ export const TRANSFER_TABLES = [
   "metric_baselines",
   "skills",
   "skill_versions",
-  "skill_feedback",
   "agent_roles",
   "people",
   "person_identities",
@@ -69,6 +68,9 @@ export const TRANSFER_TABLES = [
 ] as const;
 
 export type TransferTable = (typeof TRANSFER_TABLES)[number];
+
+/** Tables an older computer may still send that an account no longer keeps: their rows are skipped, not refused. */
+export const RETIRED_TRANSFER_TABLES: ReadonlySet<string> = new Set(["skill_feedback"]);
 
 const TABLES = new Set<string>(TRANSFER_TABLES);
 export function isTransferTable(name: string): name is TransferTable {

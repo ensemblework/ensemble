@@ -207,7 +207,7 @@ function DiagramsPreview() {
 function SkillsPreview() {
   return (
     <div>
-      <Head title="Skill library" description="Review the agent's guidelines and reuse them on the next job." />
+      <Head title="Skills" description="Review the agent's guidelines and reuse them on the next job." />
       <div className="grid grid-cols-[240px_minmax(0,1fr)] gap-4">
         <div>
           <div className="mb-2 flex items-center gap-2 rounded-md bg-panel px-2 py-1.5 text-[13px] text-faint">

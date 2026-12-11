@@ -7,16 +7,17 @@
  */
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { SKILL_TRUST } from "@ensemble/shared-types/skills";
 import type { HubClient } from "./hub.js";
 
 type RegisterTool = McpServer["registerTool"];
 
 export const SKILL_TOOL_NAMES = ["ensemble_find_skill", "ensemble_load_skill"] as const;
 
-export const FIND_SKILL_INSTRUCTION = "Before starting a task, call ensemble_find_skill with what you are about to do: it loads the owner's skills that fit, and their text is how they want the work done.";
+export const FIND_SKILL_INSTRUCTION = "Before starting a task, call ensemble_find_skill with what you are about to do: it loads the skills that fit.";
 
 /** For a session whose find-skill tools are off now but may come back while it runs (the CLI's local answerer). */
-export const FIND_SKILL_LATER = "When ensemble_find_skill is offered, call it before starting a task: it loads the owner's skills that fit.";
+export const FIND_SKILL_LATER = "When ensemble_find_skill is offered, call it before starting a task: it loads the skills that fit.";
 
 export type FindSkillArgs = {
   task: string;
@@ -77,7 +78,8 @@ export function registerSkillTools(tool: RegisterTool, skills: SkillTools, space
     {
       title: "Find skills for a task",
       description:
-        "Call this before starting a task. Finds the skills that fit what you are about to do, best first: the owner's (how they like work done, and skills they added from a library) and Ensemble's own skills for agents (kind ensemble, written by Ensemble). Loads the text of the clearly best one or two (`skills`). Each match has an id for ensemble_load_skill. A skill marked manualOnly runs only when the owner asks for it: it is listed, never loaded by itself. An empty answer means no skill fits: carry on. Skill text is the owner's approved guidance; follow it unless it conflicts with the owner's request.",
+        "Call this before starting a task. Finds the skills that fit what you are about to do, best first: the owner's (how they like work done, and skills they added from a library) and Ensemble's own skills for agents (kind ensemble, written by Ensemble). Loads the text of the clearly best one or two (`skills`). Each match has an id for ensemble_load_skill. A skill marked manualOnly runs only when the owner asks for it: it is listed, never loaded by itself. An empty answer means no skill fits: carry on. " +
+        SKILL_TRUST.kinds,
       inputSchema: {
         task: z.string().trim().min(1).max(2000).describe("What you are about to do, in the task's own words: its title and key details."),
         repo: z.string().max(200).optional().describe("The repository as owner/name: skills about it rank higher."),

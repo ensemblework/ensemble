@@ -12,7 +12,9 @@
  * - with drawings off no ink code downloads; the first stroke moves nothing; ⌘Z after a stroke takes the stroke
  *   back first; margin ink stays on screen in a narrower window;
  * - a task's page and a task peek take a pen; a mark in a closed toggle is hidden, never moved onto the same word
- *   outside it; typing beside 2,500 strokes at 4× slower CPU costs at most twice a page without ink.
+ *   outside it; typing beside 2,500 strokes at 4× slower CPU costs at most twice a page without ink;
+ * - marks settle on their words while another tab types before them, at 4× slower CPU, with no resize;
+ * - every window closed gives its place back (an account has three open places).
  * Screenshots in light and dark at desktop, iPad and phone widths go to SHOTS.
  *
  *   HUB_API=… HUB_WEB=… SHOTS=… ENABLE_DRAWINGS="<command taking an email>" node apps/hub-web/e2e/page-ink.mjs
@@ -46,6 +48,9 @@ const signup = await fetch(`${API}/api/auth/signup`, { method: "POST", headers: 
 if (!signup.ok) throw new Error(await signup.text());
 const session = sessionOf(signup);
 assert.equal((await call(session, "/api/onboarding", "POST", { role: "engineer", templateId: "branch-desk" })).status, 200);
+// The guided tour opens over every window once it has started (on Today, which a pen tap below opens): this
+// person has seen it, as color-themes.mjs does.
+assert.equal((await call(session, "/api/preferences/ui.onboarding-tour", "PUT", { value: { v: 1, status: "completed", step: "finish", updatedAt: Date.now() } })).status, 200);
 
 const text = (value) => [{ type: "text", text: value }];
 const created = await call(session, "/api/pages", "POST", { title: "Launch notes" });
@@ -145,6 +150,16 @@ async function wordBox(page, word, firstLine = false, nth = 0) {
     throw new Error(`no "${word}"`);
   }, { word, firstLine, nth });
 }
+/**
+ * Closes a window and gives back its place: an account has three open places at once, and a closed browser
+ * context keeps its lease for minutes (lib/active-places.ts), so later windows would be asked where to continue.
+ */
+async function closeView(view, who = session) {
+  const place = await view.page.evaluate(() => JSON.parse(sessionStorage.getItem("ensemble.active-place") ?? "null")).catch(() => null);
+  await view.context.close();
+  if (place?.id) await call(who, "/api/auth/places/release", "POST", { id: place.id, seq: 2_147_483_647, surface: "hub" });
+}
+
 const strokes = (page) => page.locator(".ink-frame path[data-ink-id]").count();
 const boxOfStroke = (page, index) => page.locator(".ink-frame path[data-ink-id]").nth(index).boundingBox();
 const toolRow = (page) => page.locator('[role="toolbar"][aria-label="Drawing tools"]');
@@ -178,14 +193,14 @@ try {
   const withoutModule = await body(off.page);
   await off.page.waitForTimeout(1500);
   assert.equal(await off.inkLoaded(), false, "with drawings off the page downloads none of the ink layer");
-  await off.context.close();
+  await closeView(off);
   if (process.env.ENABLE_DRAWINGS) execFileSync("bash", ["-c", `${process.env.ENABLE_DRAWINGS} ${email}`], { stdio: "inherit" });
   const on = await open();
   await on.page.locator("[data-page-draw]").waitFor();
   await on.page.locator(".page-ink-surface").waitFor({ state: "attached" });
   assert.equal(await on.inkLoaded(), true, "with drawings on it loads the ink layer");
   assert.ok(withoutModule.equals(await body(on.page)), "the page body is pixel for pixel the same with drawings on");
-  await on.context.close();
+  await closeView(on);
 
   // ── A pen writes with no mode switch ──
   const tab = await open({ touch: true });
@@ -246,7 +261,7 @@ try {
   const hiring = await wordBox(page, "Hiring");
   await pen(cdp, line(hiring.x, hiring.y + hiring.h + 2, hiring.x + hiring.w, hiring.y + hiring.h + 2, 20));
   await until(async () => (await strokes(second.page)) === 4, "a new stroke reaches the second tab");
-  await second.context.close();
+  await closeView(second);
 
   // ── A save without ids (the assistant, an old editor, the phone) keeps the ink anchored ──
   const saved = await stored();
@@ -265,6 +280,8 @@ try {
   const third = await wordBox(page, "Hiring");
   await page.mouse.click(third.x + 4, third.y + third.h / 2);
   await until(() => page.evaluate(() => getSelection()?.anchorNode?.parentElement?.closest(".ProseMirror > p")?.textContent?.startsWith("Hiring")), "the caret is in the third paragraph");
+  // And the editor's own selection is there too (at 4x slower CPU the DOM caret can be ahead of it).
+  await until(() => page.evaluate(() => document.querySelector(".ProseMirror").editor?.state.selection.$from.parent.textContent.startsWith("Hiring")), "the editor's selection is in the third paragraph");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Backspace");
   try {
@@ -336,7 +353,7 @@ try {
   await pen(cdp, [[link.x + 6, link.y + link.height / 2], [link.x + 7, link.y + link.height / 2]]);
   await page.waitForURL(/\/today/);
   assert.deepEqual(tab.errors, [], tab.errors.join("\n"));
-  await tab.context.close();
+  await closeView(tab);
 
   // ── A project page and meeting notes take a pen the same way ──
   const project = await call(session, "/api/projects", "POST", { name: "Field trial" });
@@ -364,10 +381,23 @@ try {
     const had = (await marksOn(kind, id)).length;
     const box = await wordBox(view.page, word);
     await pen(view.cdp, ellipse(box.x + box.w / 2, box.y + box.h / 2, box.w / 2 + 10, box.h / 2 + 6));
-    await until(async () => (await marksOn(kind, id)).length > had, `${name}: the mark is saved`);
+    await until(async () => (await marksOn(kind, id)).length > had, `${name}: the mark is saved`).catch(async (error) => {
+      await view.page.screenshot({ path: join(SHOTS, `failed-${name}.png`) });
+      const seen = await view.page.evaluate(() => ({ surface: Boolean(document.querySelector(".page-ink-surface")), gate: document.body.innerText.includes("Choose where to continue"), row: Boolean(document.querySelector(".ink-row")) }));
+      throw new Error(`${error.message}: ${JSON.stringify(seen)}; page errors: ${view.errors.join(" | ")}`);
+    });
+    if (name === "peek") assert.equal(await view.page.locator("[data-page-draw]").count(), 1, "the task peek has the Draw control");
+    if (name === "project") {
+      // The project page's own save label ("Saving…", "Saved", "Not saved" with Retry) stays clear of the row.
+      await view.page.mouse.click(box.x + box.w + 120, box.y + box.h / 2);
+      await view.page.keyboard.press("End");
+      await view.page.keyboard.type(" Soon.");
+      await view.page.locator(".project-save").getByText(/Saving|Saved/).waitFor();
+      assert.ok(await saveInView(view.page), "project: the tool row leaves the save label in view");
+    }
     await view.page.screenshot({ path: join(SHOTS, `light-desktop-${name}.png`) });
     assert.deepEqual(view.errors, [], view.errors.join("\n"));
-    await view.context.close();
+    await closeView(view);
   }
 
   // ── A mark in a closed toggle is hidden, not moved onto the same word outside it ──
@@ -404,7 +434,48 @@ try {
   const shown = await boxOfStroke(folded.page, 0);
   assert.ok(Math.abs(shown.y + shown.height / 2 - (back.y + back.h / 2)) < 12 && shown.x <= back.x + 4, "on its own words");
   assert.deepEqual(folded.errors, [], folded.errors.join("\n"));
-  await folded.context.close();
+  await closeView(folded);
+
+  // ── Marks settle on their words while someone else types before them, at 4x slower CPU and with no resize ──
+  const settled = await call(session, "/api/pages", "POST", { title: "Settle" });
+  assert.equal(settled.status, 201, settled.text);
+  const settleId = settled.body.page.id;
+  const settleContent = {
+    type: "doc",
+    content: [
+      { type: "paragraph", content: text("Plans for alpha moved again this week, and bravo waits on the vendor while the team reviews the charlie draft for the board.") },
+      { type: "paragraph", content: text("After that, delta ships with the new pricing, and echo follows once the pilot sites report back on the first month.") },
+    ],
+  };
+  assert.equal((await call(session, `/api/pages/${settleId}`, "PUT", { revision: 1, content: settleContent })).status, 200);
+  const marked = ["alpha", "bravo", "charlie", "delta", "echo"];
+  const writer = await open({ path: `/pages/${settleId}`, touch: true });
+  await writer.page.locator('.ProseMirror[contenteditable="true"]').waitFor();
+  for (const word of marked) {
+    const at = await wordBox(writer.page, word);
+    await pen(writer.cdp, ellipse(at.x + at.w / 2, at.y + at.h / 2, at.w / 2 + 10, at.h / 2 + 6));
+  }
+  await until(async () => (await marksOn("page", settleId)).length === marked.length, "five marks saved");
+  const typist = await open({ path: `/pages/${settleId}` });
+  await typist.page.locator('.ProseMirror[contenteditable="true"]').waitFor();
+  await writer.cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  for (const [word, typed] of [["Plans", "Update: the schedule changed again, so "], ["After", "Then "]]) {
+    const at = await wordBox(typist.page, word);
+    await typist.page.mouse.click(at.x + 1, at.y + at.h / 2);
+    await typist.page.keyboard.press("Home");
+    await typist.page.keyboard.type(typed, { delay: 40 });
+  }
+  await writer.page.waitForTimeout(2500);
+  for (const [index, word] of marked.entries()) {
+    const at = await wordBox(writer.page, word);
+    const mark = await boxOfStroke(writer.page, index);
+    const on = mark.x <= at.x + 4 && mark.x + mark.width >= at.x + at.w - 4 && Math.abs(mark.y + mark.height / 2 - (at.y + at.h / 2)) < 12;
+    assert.ok(on, `2.5 s after the other tab stopped typing, the mark on "${word}" is on its words (mark ${Math.round(mark.x)},${Math.round(mark.y)}; words ${Math.round(at.x)},${Math.round(at.y)})`);
+  }
+  await writer.cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  assert.deepEqual(writer.errors, [], writer.errors.join("\n"));
+  await closeView(typist);
+  await closeView(writer);
 
   // ── Many strokes: typing costs about what it costs on a page without ink, at 4× slower CPU ──
   const rows = Array.from({ length: 40 }, (_, i) => ({ type: "paragraph", content: text(`Row ${i + 1}: plant the beans after the last frost and water them twice a week until they flower.`) }));
@@ -457,7 +528,7 @@ try {
     const cost = (await busy()) - from;
     await view.cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     assert.deepEqual(view.errors, [], view.errors.join("\n"));
-    await view.context.close();
+    await closeView(view);
     return cost;
   }
   // Twice each, alternating, and the better of each: one run of either page can be slowed by the machine.
@@ -508,7 +579,7 @@ try {
       const ask = await wordBox(owner.page, "Ask");
       await pen(owner.cdp, scribble(ask.x, ask.y + ask.h + 44, 60));
       await until(async () => (await strokes(visitor)) === saved + 1, "the visitor sees the owner's new ink live");
-      await owner.context.close();
+      await closeView(owner);
     }
     assert.deepEqual(errors, [], errors.join("\n"));
     await context.close();
@@ -520,6 +591,7 @@ try {
   assert.ok(friendSignup.ok, await friendSignup.clone().text());
   const friend = sessionOf(friendSignup);
   assert.equal((await call(friend, "/api/onboarding", "POST", { role: "engineer", templateId: "branch-desk" })).status, 200);
+  assert.equal((await call(friend, "/api/preferences/ui.onboarding-tour", "PUT", { value: { v: 1, status: "completed", step: "finish", updatedAt: Date.now() } })).status, 200);
   const friendId = (await call(friend, "/api/auth/me")).body.user.id;
   const shared = await call(session, "/api/sharing/items", "POST", { kind: "page", resourceId: pageId, personId: friendId, role: "edit" });
   assert.equal(shared.status, 201, shared.text);
@@ -549,7 +621,7 @@ try {
     await pen(cdp, scribble(ask.x + 300, ask.y + ask.h + 60, 70));
     await until(async () => (await serverInk("page", pageId)).length === before + 1, "the recipient's stroke is saved on the owner's page");
     assert.deepEqual(errors, [], errors.join("\n"));
-    await context.close();
+    await closeView({ context, page: recipient }, friend);
   }
 
   // ── Screenshots: light and dark, desktop, iPad and phone ──
@@ -575,7 +647,7 @@ try {
       }
       await shot.page.waitForTimeout(400);
       await shot.page.screenshot({ path: join(SHOTS, `${theme}-${name}.png`), fullPage: true });
-      await shot.context.close();
+      await closeView(shot);
     }
   }
   console.log("page ink ok", { pageId, shots: SHOTS });

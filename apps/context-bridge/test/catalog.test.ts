@@ -66,6 +66,21 @@ test("catalog reuses core tools, removes catch-alls, and publishes complete anno
   }
 });
 
+test("a catalog key hears of changes and Undo only when it may make them, Ensemble's before the connected apps'", async () => {
+  const reader = await fixture(false);
+  const writer = await fixture(true);
+  try {
+    const read = reader.client.getInstructions() ?? "";
+    assert.doesNotMatch(read, /Changes in Ensemble run at once|Undo/, "a read-only key is told of no changes");
+    const write = writer.client.getInstructions() ?? "";
+    assert.match(write, /Changes in Ensemble run at once, with no confirmation step, and Ensemble's Undo has each one\.[\s\S]*Changes made in connected apps are not in Ensemble's Undo\./);
+    assert.doesNotMatch(write, /web app/, "an editor is never told to keep off Ensemble's web app");
+  } finally {
+    await reader.close();
+    await writer.close();
+  }
+});
+
 test("each operation is bound to its action, with real schemas and no arbitrary action dispatch", async () => {
   const f = await fixture();
   try {

@@ -118,7 +118,7 @@ test("a Code tab thread: the packet, checks run again, the message alone in the 
     const [a, b, c] = calls as [Record<string, unknown>, Record<string, unknown>, Record<string, unknown>];
     assert.equal(a.resume, null);
     assert.equal(a.maxTurns, false, "no turn limit of Ensemble's own");
-    assert.match(String(a.first), /^You're the coding agent in .* Ensemble Code tab/);
+    assert.match(String(a.first), /^- Whose word decides, highest first:/);
     assert.match(String(a.tools), /report_result,attach_evidence/);
     assert.doesNotMatch(String(a.tools), /refused/);
     assert.equal(b.resume, "code-session-1");

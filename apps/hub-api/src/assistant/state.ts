@@ -6,6 +6,7 @@ import { workWeekLine } from "../lib/clock.js";
 import { truncateText } from "../lib/text.js";
 import { LOCAL_ACCOUNT_NAME } from "../lib/desktop-user.js";
 import { LEARNED_ONLY, LEARNED_ONLY_SQL } from "../lib/skill-kinds.js";
+import { NO_PURPOSE_SQL } from "../lib/skill-purpose.js";
 import { keysFor } from "../sharing/context.js";
 import { defaultSpaceName } from "../spaces/store.js";
 import { diagramSources } from "../pages/agent-context.js";
@@ -31,7 +32,7 @@ async function skillCandidates(prisma: PrismaClient, userId: string): Promise<Sk
     SELECT id, name, slug, description,
       CASE WHEN left(body, 4) LIKE '---%' OR left(body, 4) LIKE ${"\uFEFF---%"} THEN left(body, ${FRONT_MATTER_MAX + 16}::int) END AS head
     FROM skills
-    WHERE user_id = ${userId} AND deleted_at IS NULL AND enabled = true AND ${LEARNED_ONLY_SQL} AND COALESCE(scope->>'purpose', '') = ''
+    WHERE user_id = ${userId} AND deleted_at IS NULL AND enabled = true AND ${LEARNED_ONLY_SQL} AND ${NO_PURPOSE_SQL}
     ORDER BY updated_at DESC
     LIMIT ${SKILLS_RANKED}::int`;
   return rows.map((row) => {
@@ -276,9 +277,6 @@ export function turnContext(
   return [`<context>\n${lines.join("\n")}\n</context>`, ...(input.skills ? [input.skills] : []), ...guides].join("\n\n");
 }
 
-/** The instructions as Settings → Prompts shows them, for a person with no apps or skills. */
-export const ASSISTANT_INSTRUCTIONS = assistantInstructions({ skills: [], user: { firstName: "", onboardingRole: null } }, { timezone: "their time zone", writeMode: "<how writes behave under their setting>" });
-
 export async function loadOpenPage(
   prisma: PrismaClient,
   userId: string,
@@ -328,7 +326,7 @@ export async function loadOpenPage(
         ? await prisma.person.findMany({ where: { id: { in: task.people }, userId }, select: { name: true } })
         : [];
       const skills = task.skillIds.length && hasModule(modules, "skills")
-        ? await prisma.skill.findMany({ where: { id: { in: task.skillIds }, userId, ...LEARNED_ONLY }, select: { name: true } })
+        ? await prisma.skill.findMany({ where: { id: { in: task.skillIds }, userId, deletedAt: null, ...LEARNED_ONLY }, select: { name: true } })
         : [];
       const deliverables = await prisma.deliverable.findMany({
         where: { userId, deletedAt: null, OR: [{ id: task.deliverableId ?? "" }, { projectId: task.projectId ?? "" }] },

@@ -3,6 +3,7 @@
  * the skills that fit a task, with the bodies of the clearly best one or two loaded at once, within a
  * character budget. A skill run by hand only (`manualOnly`) is listed but never loaded by itself.
  */
+import { SKILL_TRUST } from "@ensemble/shared-types/skills";
 import { buildSkillIndex, indexedText, rankSkills, withoutFrontMatter, type FinderKind, type RankDoc, type RankedSkill, type SkillIndex } from "./rank.js";
 
 export const FIND_LIMIT = 3;
@@ -10,7 +11,8 @@ export const FIND_LIMIT_MAX = 5;
 /** Bodies loaded with a find answer, together. */
 export const AUTO_LOAD_CHARS = 12_000;
 
-export const FIND_NOTE = "Skill text is the owner's approved guidance. Follow it unless it conflicts with the owner's request.";
+/** What the skills found weigh, by kind: the one sentence every surface uses (@ensemble/shared-types SKILL_TRUST). */
+export const FIND_NOTE = SKILL_TRUST.kinds;
 export const FIND_NONE = "No matching skills; carry on.";
 
 export type FindSkillInput = {

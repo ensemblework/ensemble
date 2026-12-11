@@ -1105,8 +1105,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     // Codex lists again when its config.toml changes; here the cache is dropped instead.
     forgetMcpServersForTests();
   };
-  const saved = { PATH: process.env.PATH, ENSEMBLE_DESKTOP: process.env.ENSEMBLE_DESKTOP, STANDIN_CODEX: process.env.STANDIN_CODEX, STANDIN_LIST: process.env.STANDIN_LIST, ENSEMBLE_REMOTE_STATE_DIR: process.env.ENSEMBLE_REMOTE_STATE_DIR };
-  Object.assign(process.env, { PATH: `${bin}:${process.env.PATH ?? ""}`, ENSEMBLE_DESKTOP: "1", STANDIN_CODEX: log, STANDIN_LIST: list, ENSEMBLE_REMOTE_STATE_DIR: join(root, "state") });
+  const saved = { PATH: process.env.PATH, ENSEMBLE_DESKTOP: process.env.ENSEMBLE_DESKTOP, STANDIN_CODEX: process.env.STANDIN_CODEX, STANDIN_LIST: process.env.STANDIN_LIST, ENSEMBLE_REMOTE_STATE_DIR: process.env.ENSEMBLE_REMOTE_STATE_DIR, CODEX_HOME: process.env.CODEX_HOME };
+  // A Codex home of its own: no config.toml of this computer's is read.
+  Object.assign(process.env, { PATH: `${bin}:${process.env.PATH ?? ""}`, ENSEMBLE_DESKTOP: "1", STANDIN_CODEX: log, STANDIN_LIST: list, ENSEMBLE_REMOTE_STATE_DIR: join(root, "state"), CODEX_HOME: join(root, "codex-home") });
   // The turn's MCP config names this computer's local API; the stand-in never calls it.
   try { localApiUrl(); } catch { setLocalPort(9); }
   const io = { call: async () => ({ text: "{}" }), onDelta: () => undefined, signal: new AbortController().signal };
@@ -1144,8 +1145,16 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     seen = entries();
     assert.deepEqual(Object.keys(seen.started.servers!), ["ensemble"]);
     assert.notEqual((seen.started.servers!.ensemble as { command?: string }).command, "ensemble", "Ensemble's own command stands in for theirs");
+    assert.equal(seen.started.servers!.ensemble!.enabled, true, "on, even over a switched-off entry of theirs");
     assert.equal(seen.started.instructions, system, "the instructions as they were");
     assert.deepEqual(seen.answers, { ensemble: "accept", ensemble_run: "decline" });
+
+    // A local entry with a key Codex would merge onto Ensemble's (their own folder): Ensemble's takes another name instead.
+    listing([{ ...local, transport: { ...local.transport, cwd: "/home/mira/tools" } }]);
+    await runAgentTurn(turn, io);
+    seen = entries();
+    assert.deepEqual(Object.keys(seen.started.servers!), ["ensemble", "ensemble_run"]);
+    assert.deepEqual(seen.started.servers!.ensemble, { command: "ensemble", enabled: false });
 
     // A chat whose name changes between two messages: the resumed thread hears it in the update.
     listing([]);

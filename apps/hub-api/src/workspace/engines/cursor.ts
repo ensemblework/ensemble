@@ -55,11 +55,20 @@ export function cursorCall(toolCall: ToolCall): { tool: string; input: Record<st
     const path = toolCall.content?.find((part) => part.type === "diff" && part.path)?.path ?? toolCall.locations?.[0]?.path ?? quoted ?? title.replace(/^(Write|Edit|Delete)\s+/, "");
     return { tool: "Write", input: { file_path: path } };
   }
-  if (toolCall.kind === "read" || toolCall.kind === "search") {
+  if (toolCall.kind === "read") {
     const path = toolCall.locations?.[0]?.path ?? quoted;
     return { tool: "Read", input: path ? { file_path: path } : {} };
   }
-  if (toolCall.kind === "fetch") return { tool: "WebFetch", input: { url: typeof toolCall.rawInput?.url === "string" ? toolCall.rawInput.url : title } };
+  // The only search Cursor asks about is its web search (`web_search_<id>`, "Web search: <words>", from its ACP layer's
+  // `requestWebPermission`): judged as one, so it is refused with the run's internet off. Cursor runs its grep and glob
+  // without asking; a search it might send otherwise is a search of each folder it names.
+  if (toolCall.kind === "search") {
+    if (/^web_search_/.test(toolCall.toolCallId ?? "") || /^Web search: /.test(title)) return { tool: "WebSearch", input: { query: title.replace(/^Web search: /, "") } };
+    const paths = (toolCall.locations ?? []).map((one) => one.path).filter((path): path is string => Boolean(path));
+    return { tool: "Grep", input: paths.length ? { paths } : {} };
+  }
+  // Its web fetch is titled "Fetch <address>".
+  if (toolCall.kind === "fetch") return { tool: "WebFetch", input: { url: typeof toolCall.rawInput?.url === "string" ? toolCall.rawInput.url : title.replace(/^Fetch /, "") } };
   // MCP tools are titled "<server>: <tool>".
   const mcp = /^([^:]+):\s*(.+)$/.exec(title);
   if (mcp) return { tool: `mcp__${mcp[1]!.trim()}__${mcp[2]!.trim()}`, input: {} };

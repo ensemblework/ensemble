@@ -435,7 +435,10 @@ export function TaskPage({
               <TaskExportMenu taskId={taskId} extra={exportBackItems(source, pageNow)} />
               {shared ? null : <ShareButton compact target={{ kind: "task", resourceId: taskId, title: record.title }} />}
             </>
-          ) : null}
+          ) : (
+            // The side peek draws too: a pen works there, and Draw lets a mouse or a finger.
+            <DrawButton page={{ kind: "task", id: taskId }} editable={canEdit} />
+          )}
           {shared || !canEdit ? null : (
             <Popover align="right" trigger={(open, toggle) => <button type="button" className="icon-btn" aria-label="More task actions" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></button>}>
               {close => <>

@@ -8,7 +8,7 @@ const OG_IMAGE = {
   width: 1200,
   height: 630,
   type: "image/png",
-  alt: "Ensemble: you and your agent, in the same key",
+  alt: "Ensemble: write it down once, and every agent you run will know it",
 };
 
 /** Title, description, canonical address and share card for one page. `title` is the whole <title>. */

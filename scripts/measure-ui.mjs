@@ -180,7 +180,7 @@ const routes = [
   ["/needs-me", "Ensemble approvals"],
   ["/runs", "Recent runs"],
   ["/context", "People"],
-  ["/skills", "Skill library"],
+  ["/skills", "New skill"],
   ["/workspace", "Workspace"],
   ["/code", "Code"],
   ["/metrics", "Metrics"],

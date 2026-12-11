@@ -151,14 +151,16 @@ test("ask_person marks the recommended option and returns the person's answer as
 });
 
 test("the run's ensemble MCP server offers the person's board only in Chat, the run's report, evidence and Ensemble actions in a task run, and their connected apps and secrets by reference in both", () => {
-  assert.deepEqual(toolsFor({}).map((tool) => tool.name), ["ask_person", "report_result", "attach_evidence", "ensemble_context", "ensemble_search", "ensemble_actions", "ensemble_act", "ensemble_apps", "ensemble_app_call", "secret_http"]);
-  assert.deepEqual(toolsFor({ ENSEMBLE_CHAT: "1" }).map((tool) => tool.name), ["ask_person", "ensemble_list_tasks", "ensemble_create_task", "ensemble_search", "ensemble_context", "ensemble_apps", "ensemble_app_call", "secret_http"]);
+  assert.deepEqual(toolsFor({}).map((tool) => tool.name), ["ask_person", "report_result", "attach_evidence", "ensemble_context", "ensemble_search", "ensemble_actions", "ensemble_act", "ensemble_apps", "ensemble_app_call", "ensemble_find_skill", "ensemble_load_skill", "secret_http"]);
+  assert.deepEqual(toolsFor({ ENSEMBLE_CHAT: "1" }).map((tool) => tool.name), ["ask_person", "ensemble_list_tasks", "ensemble_create_task", "ensemble_search", "ensemble_context", "ensemble_apps", "ensemble_app_call", "ensemble_find_skill", "ensemble_load_skill", "secret_http"]);
 });
 
 test("the Code tab's agent has Ensemble's actions, the ranked search and its report as well as the board", () => {
   const tools = toolsFor({ ENSEMBLE_CHAT: "1", ENSEMBLE_CODE_AGENT: "1" });
-  assert.deepEqual(tools.map((tool) => tool.name), ["ask_person", "ensemble_list_tasks", "ensemble_create_task", "report_result", "attach_evidence", "ensemble_context", "ensemble_search", "ensemble_actions", "ensemble_act", "ensemble_apps", "ensemble_app_call", "secret_http"]);
-  assert.match(instructionsFor({ ENSEMBLE_CHAT: "1", ENSEMBLE_CODE_AGENT: "1" }), /end with report_result: Ensemble runs each check's rerun again/);
+  assert.deepEqual(tools.map((tool) => tool.name), ["ask_person", "ensemble_list_tasks", "ensemble_create_task", "report_result", "attach_evidence", "ensemble_context", "ensemble_search", "ensemble_actions", "ensemble_act", "ensemble_apps", "ensemble_app_call", "ensemble_find_skill", "ensemble_load_skill", "secret_http"]);
+  // Its instructions are the text Ensemble gives the run (hub-api runMcpInstructions): no persona or copy of its own.
+  assert.equal(instructionsFor({ ENSEMBLE_CHAT: "1", ENSEMBLE_CODE_AGENT: "1", ENSEMBLE_INSTRUCTIONS: "Given by Ensemble." }), "Given by Ensemble.");
+  assert.equal(instructionsFor({ ENSEMBLE_CHAT: "1", ENSEMBLE_CODE_AGENT: "1" }), "");
   // Outside Chat the flag means nothing: a task run keeps its own tools.
   assert.deepEqual(toolsFor({ ENSEMBLE_CODE_AGENT: "1" }).map((tool) => tool.name), toolsFor({}).map((tool) => tool.name));
 });
@@ -167,7 +169,11 @@ test("a team's lead also has the run tools that hand work to its roles; no other
   const lead = { ENSEMBLE_CHAT: "1", ENSEMBLE_CODE_AGENT: "1", ENSEMBLE_TEAM: "1" };
   assert.deepEqual(toolsFor(lead).map((tool) => tool.name).slice(-3), ["ensemble_delegate", "ensemble_message_role", "ensemble_team"]);
   assert.deepEqual(toolsFor(lead).find((tool) => tool.name === "ensemble_delegate")?.inputSchema.required, ["role", "task"]);
-  assert.match(instructionsFor(lead), /end your turn: Ensemble wakes you with the roles' reports/);
+  // Ending the turn once a step is handed off is said once, by ensemble_delegate.
+  const described = (name: string) => toolsFor(lead).find((tool) => tool.name === name)?.description ?? "";
+  assert.match(described("ensemble_delegate"), /Then end your turn: Ensemble wakes you with the roles' reports once every role at work has finished; never poll/);
+  assert.doesNotMatch(described("ensemble_message_role"), /end your turn|never poll/);
+  assert.equal(instructionsFor(lead), "");
   for (const env of [{}, { ENSEMBLE_CHAT: "1" }, { ENSEMBLE_CHAT: "1", ENSEMBLE_CODE_AGENT: "1" }, { ENSEMBLE_TEAM: "1" }]) {
     assert.ok(!toolsFor(env).some((tool) => tool.name.startsWith("ensemble_delegate")), JSON.stringify(env));
   }
@@ -221,4 +227,11 @@ test("a question the agent cancels hangs up on Ensemble (which withdraws the car
     server.closeAllConnections();
     server.close();
   }
+});
+
+test("an assistant turn's run MCP keeps its own instructions, word for word (they reach Node turns)", () => {
+  assert.equal(
+    instructionsFor({ ENSEMBLE_ASSISTANT_TURN: "credential", ENSEMBLE_INSTRUCTIONS: "Not this." }),
+    "This server's tools are the person's Ensemble: their tasks, boards, pages, files and settings, in the space this chat works in. You already act in Ensemble through this server: never open Ensemble's web app (app.ensemblework.com, test.ensemblework.com or a board, task or page link) in a browser to sign in or to read the person's work, and never ask the person to sign in to it.",
+  );
 });

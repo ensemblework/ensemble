@@ -480,7 +480,7 @@ test("retention warns a day ahead, uses High, writes skills before Trash, preser
   );
 });
 
-test("skill preferences are isolated and previews validate ownership and verification before calling models", async () => {
+test("skill preferences are isolated and an empty name is refused", async () => {
   const a = await owner(),
     b = await owner();
   const mine = await a.inject({ method: "POST", url: "/api/skills", payload: { name: "Class notes", body: "Start with classes." } });
@@ -508,44 +508,6 @@ test("skill preferences are isolated and previews validate ownership and verific
     ).statusCode,
     400,
   );
-  assert.equal(
-    (
-      await a.inject({
-        method: "POST",
-        url: `/api/skills/${theirs.json().skill.id}/test`,
-        payload: {},
-      })
-    ).statusCode,
-    404,
-  );
-  assert.equal(
-    (
-      await a.inject({
-        method: "POST",
-        url: `/api/skills/${mine.json().skill.id}/test`,
-        payload: { prompt: false },
-      })
-    ).statusCode,
-    400,
-  );
-  const unverified = await h.asUser();
-  const previousMode = process.env.NODE_ENV;
-  process.env.NODE_ENV = "production";
-  try {
-    assert.equal(
-      (
-        await unverified.inject({
-          method: "POST",
-          url: `/api/skills/${mine.json().skill.id}/test`,
-          payload: {},
-        })
-      ).statusCode,
-      403,
-    );
-  } finally {
-    if (previousMode === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = previousMode;
-  }
 });
 
 test("one unanswered question starts only one extra task and waits for the queue to drain", async () => {

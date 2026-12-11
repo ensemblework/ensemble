@@ -5,6 +5,7 @@
  * added stays as a chip to retry; that state lives here, by role, so it outlasts the editor.
  */
 import { useSyncExternalStore } from "react";
+import { skillKind } from "@ensemble/shared-types";
 import type { CatalogSkill } from "@ensemble/skill-library";
 import type { SkillSummary } from "./api";
 
@@ -83,7 +84,7 @@ function inTurn<T>(roleId: string, work: () => Promise<T>): Promise<T> {
 export function libraryIdFor(skill: Pick<CatalogSkill, "id" | "source">, library: readonly LibraryRef[]): string | null {
   const folder = (path: string) => path.replace(/^\.?\/?/, "").replace(/\/?SKILL\.md$/i, "").replace(/\/$/, "");
   for (const row of library) {
-    if (row.provenance !== "library" || row.source?.kind !== "github") continue;
+    if (skillKind(row) !== "library" || row.source?.kind !== "github") continue;
     if (row.source.catalogId === skill.id) return row.id;
     if (row.source.repo.toLowerCase() === skill.source.repo.toLowerCase() && folder(row.source.path) === folder(skill.source.path)) return row.id;
   }

@@ -11,7 +11,7 @@ import { addedFlagCounts, diffHunks, fileChanges, flagsByLine, newLinesNote } fr
 import { LineCounts, UpdateReviewDialog } from "./update-review.js";
 import { LibraryDetail } from "./library-detail.js";
 import { useSkill } from "./skill-data.js";
-import { SAVE_DELAY_MS } from "./skill-library.js";
+import { SAVE_DELAY_MS } from "./learned-skills.js";
 import { fakeGithub, json, repoOf, skillServer, stubFetch } from "./test-github.js";
 
 (globalThis as { React?: typeof React }).React = React;
@@ -72,7 +72,7 @@ test("the header leaves out a side that is zero", async () => {
 function skill(over: Partial<SkillRecord>, commit: string): SkillRecord {
   return {
     id: "w1", slug: "writing-plans", name: "writing-plans", description: "Use when writing a plan.", version: 2, body: OLD_TEXT, enabled: true, provenance: "library", kind: "library",
-    confidence: 0.5, acceptanceRate: null, minedFrom: 0, evidence: [], lastUsedAt: null, versions: [], license: "MIT", fetchedAt: "2026-12-01T09:00:00Z", edited: false,
+    minedFrom: 0, lastUsedAt: null, versions: [], license: "MIT", fetchedAt: "2026-12-01T09:00:00Z", edited: false,
     source: { kind: "github", repo: "obra/superpowers", ref: "main", commit: "4f2b8c10d9e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4", path: "skills/writing-plans", url: "https://github.com/obra/superpowers", files: [] },
     upstream: { commit, checkedAt: "2026-12-02T10:00:00Z" },
     ...over,
@@ -157,7 +157,7 @@ test("after Update, the next edit of SKILL.md is compared with the new text: no 
     if (!skill) return null;
     return (
       <>
-        <LibraryDetail key={skill.id} skill={skill} name="Writing plans" onReview={() => {}} onRemoved={() => {}} />
+        <LibraryDetail key={skill.id} skill={skill} name="Writing plans" onReview={() => {}} onRemoved={() => {}} onRestored={() => {}} />
         {reviewing ? <UpdateReviewDialog skill={skill} name="Writing plans" open onClose={() => setReviewing(false)} /> : null}
       </>
     );

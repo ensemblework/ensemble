@@ -45,7 +45,7 @@ import { announce, answerOwnWeb, type Announced } from "./own-web.js";
 import { RpcConnection } from "../workspace/engines/rpc.js";
 import { hookScriptPath, localApiUrl } from "../workspace/engines/registry.js";
 import { openBridge, type OwnAnswer, type OwnAsk, type OwnJudge, type OwnToolEvent, type ToolAnswer, type ToolSpec } from "./bridge.js";
-import { codexMcpServers, codexRunServerName, copilotMcpServers, cursorMcpServerNames, cursorWithoutOwnMcp, othersHome, RUN_SERVER, runServerName, withRunServerName, type AgentMcpServer } from "./agent-mcp.js";
+import { codexMcpServers, codexRunServerName, copilotMcpServers, cursorMcpServerNames, cursorWithoutOwnMcp, isEnsembleTool, othersHome, RUN_SERVER, runServerName, withRunServerName, type AgentMcpServer } from "./agent-mcp.js";
 import { agentBinary, agentEnv, codexEnv, refreshAgent } from "./detect.js";
 import { copilotEnv, copilotHasSession } from "./copilot.js";
 import { acpReply } from "./acp-output.js";
@@ -458,7 +458,7 @@ const runCodex: Driver = async ({ spec, io, bin, folder, mcp, files, session, ju
   const turnDone = new Promise<{ status: string; error?: string }>((resolve) => (finished = resolve));
   // With its own tools, the paths each file change touches, for its approval (own-tools.ts).
   const changes = new Map<string, string[]>();
-  const tools = new OwnToolLog("codex", io.onOwnTool, verdicts);
+  const tools = new OwnToolLog("codex", io.onOwnTool, verdicts, ours);
   server.onRequest = (method, params) => (judge ? answerCodexOwnTools(judge, method, params, changes, ours) : answerCodexTurn(method, params, ours));
   server.onNotification = (method, params) => {
     if (method === "item/started" || method === "item/completed") {
@@ -538,7 +538,8 @@ const runCodex: Driver = async ({ spec, io, bin, folder, mcp, files, session, ju
         // could judge. Only a chat with all of its own tools keeps them (runTurn passes none).
         mcp_servers: {
           ...Object.fromEntries((servers ?? []).filter((server) => server.name !== ours).map((server) => [server.name, { ...server.transport, enabled: false }])),
-          [ours]: { command: mcp.command, args: mcp.args, env: mcp.env, tool_timeout_sec: TOOL_TIMEOUT_MS / 1000 },
+          // `enabled`: on, even merged into a switched-off entry of the person's with its name (agent-mcp.ts codexRunServerName).
+          [ours]: { command: mcp.command, args: mcp.args, env: mcp.env, tool_timeout_sec: TOOL_TIMEOUT_MS / 1000, enabled: true },
         },
         // Codex's own web search runs at OpenAI, not in the sandbox: the person's plan reads the web.
         ...(spec.ownWeb || spec.ownTools ? { web_search: "live" } : {}),
@@ -678,8 +679,9 @@ export function answerCursorTurn(method: string, params: Record<string, unknown>
   if (method === "session/request_permission") {
     const options = (Array.isArray(params.options) ? params.options : []) as Array<{ optionId: string; kind?: string }>;
     const title = String((params.toolCall as { title?: string } | undefined)?.title ?? "");
-    // MCP tools are titled "<server>: <tool>".
-    const ours = title.startsWith(`${server}:`) && /^\s*\S/.test(title.slice(server.length + 1));
+    // MCP tools are titled "<server>: <tool>": Ensemble's only with a plain tool name, so a server of the person's called
+    // `<server>: x` is not one of them (agent-mcp.ts isEnsembleTool).
+    const ours = isEnsembleTool(title, server);
     const wanted = ours ? "allow_once" : "reject_once";
     const option = options.find((item) => item.kind === wanted) ?? options.find((item) => item.optionId === (ours ? "allow-once" : "reject-once"));
     return option ? { outcome: { outcome: "selected", optionId: option.optionId } } : { outcome: { outcome: "cancelled" } };
@@ -726,7 +728,7 @@ const runCursor: Driver = async ({ spec, io, bin, folder, mcp, files, session, j
   let overflow = false;
   /** The message this turn sent to the agent, which the session holds however the turn then ends. */
   let sent = 0;
-  const tools = new OwnToolLog("cursor-agent", io.onOwnTool, verdicts);
+  const tools = new OwnToolLog("cursor-agent", io.onOwnTool, verdicts, server);
   // Its own web search and page reading, when the turn turns them on, each call checked (own-web.ts); every other tool of its own is refused.
   const announced: Announced = new Map();
   rpc.onRequest = async (method, params) => (judge ? answerAcpOwnTools(judge, method, params, server) : ((spec.ownWeb ? await answerOwnWeb("cursor-agent", method, params, announced) : null) ?? answerCursorTurn(method, params, server)));
@@ -982,7 +984,8 @@ const runCopilot: Driver = async ({ spec, io, bin, folder, own, mcp, files, sess
 export function answerAcpTurn(method: string, params: Record<string, unknown>): unknown {
   if (method === "session/request_permission") {
     const options = (Array.isArray(params.options) ? params.options : []) as Array<{ optionId: string; kind?: string }>;
-    const ours = acpCalls((params.toolCall ?? {}) as Parameters<typeof acpCalls>[0]).every((call) => call.tool.startsWith("mcp__ensemble__"));
+    // Ensemble's only with a plain tool name: a server of the person's called ensemble__x is not (agent-mcp.ts isEnsembleTool).
+    const ours = acpCalls((params.toolCall ?? {}) as Parameters<typeof acpCalls>[0]).every((call) => isEnsembleTool(call.tool));
     const optionId = pickOption(options, ours);
     return optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } };
   }

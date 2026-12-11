@@ -128,9 +128,6 @@ async function main(): Promise<void> {
     description: "Short replies, lead with the number, no filler greeting.",
     body: "Write like a colleague who already has the thread open.\nLead with the answer or the number.\nOne short paragraph, then a link or a next step.\nDo not open with \"I hope this email finds you well.\"",
     provenance: "declared",
-    acceptanceRate: 0.8,
-    acceptedCount: 8,
-    editedCount: 2,
   });
   const prSkill = await upsertSkill({
     slug: "pr-description",
@@ -138,9 +135,6 @@ async function main(): Promise<void> {
     description: "What changed, why, and how to test. No changelog dump.",
     body: "Title is imperative and specific.\nBody has three parts: what changed, why, how to test.\nMention the risk if a public API moved.\nDo not paste the whole diff into the description.",
     provenance: "mined",
-    acceptanceRate: 0.7,
-    acceptedCount: 5,
-    editedCount: 2,
     minedFrom: 14,
   });
   await upsertSkill({
@@ -155,8 +149,7 @@ async function main(): Promise<void> {
     name: "ADR writing",
     description: "Context, decision, consequences. One page.",
     body: "Start with the problem in two sentences.\nList the options you actually considered.\nState the decision, then the consequences and what you are not doing.",
-    provenance: "provisional",
-    proposedBody: "Keep the one-page limit.\nAdd a \"revisit when\" line so a future reader knows the decision is not permanent.",
+    provenance: "declared",
   });
 
   const reply = await task({
@@ -502,15 +495,11 @@ async function upsertSkill(data: {
   description: string;
   body: string;
   provenance: "bootstrap" | "provisional" | "mined" | "declared";
-  acceptanceRate?: number;
-  acceptedCount?: number;
-  editedCount?: number;
   minedFrom?: number;
-  proposedBody?: string;
 }) {
   return prisma.skill.upsert({
     where: { userId_slug: { userId: USER, slug: data.slug } },
-    create: { userId: USER, ...data, evidence: ["seed"], confidence: 0.75, enabled: true },
+    create: { userId: USER, ...data, enabled: true },
     update: { ...data, deletedAt: null, enabled: true },
   });
 }

@@ -10,7 +10,7 @@ import { catalogSkill } from "@ensemble/skill-library/catalog";
 import SkillsPage from "@/app/(hub)/skills/page";
 import type { SkillRecord, SkillSummary } from "@/lib/api";
 import { ToastProvider } from "../toast.js";
-import { SAVE_DELAY_MS } from "./skill-library.js";
+import { SAVE_DELAY_MS } from "./learned-skills.js";
 import { summaryOf } from "./skill-data.js";
 import { skillFolderHref, skillsHref } from "./skills-page.js";
 import { json, stubFetch, type ApiCall } from "./test-github.js";
@@ -22,8 +22,8 @@ const COMMIT = "22f0b463e7a5e579904dd6211a520321035526f7";
 
 function skill(over: Partial<SkillRecord>): SkillRecord {
   return {
-    id: "s", slug: "s", name: "S", description: "", version: 1, body: "Body", enabled: true, provenance: "declared", confidence: 0.5,
-    acceptanceRate: null, minedFrom: 0, evidence: [], lastUsedAt: null, versions: [], source: null, license: null, fetchedAt: null, upstream: null, edited: false, ...over,
+    id: "s", slug: "s", name: "S", description: "", version: 1, body: "Body", enabled: true, provenance: "declared",
+    minedFrom: 0, lastUsedAt: null, versions: [], source: null, license: null, fetchedAt: null, upstream: null, edited: false, ...over,
     kind: (over.provenance ?? "declared") === "library" ? "library" : "learned",
   };
 }

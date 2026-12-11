@@ -20,7 +20,7 @@ import { workContext } from "../context/graph/packet.js";
 import { graphKind, type ItemRef } from "../context/graph/refs.js";
 import { CODE_THREAD_PREFIX } from "../lib/node-tasks.js";
 import { loadSettings } from "../lib/settings.js";
-import { hasModule } from "@ensemble/shared-types";
+import { hasModule, skillKind } from "@ensemble/shared-types";
 import { FIND_MORE } from "./skill-text.js";
 import { purposeOf } from "../lib/skill-purpose.js";
 import { projectBrief } from "./agent-projects.js";
@@ -312,7 +312,7 @@ const SKILL_BODY_CHARS = 40_000;
 
 /** A skill's text for the packet, at most 40,000 characters; a library skill cut there says so and where the whole text is. */
 function skillBody(skill: { provenance: string; body: string; source: Prisma.JsonValue | null }): string {
-  if (skill.body.length <= SKILL_BODY_CHARS || skill.provenance !== "library") return clip(skill.body, SKILL_BODY_CHARS);
+  if (skill.body.length <= SKILL_BODY_CHARS || skillKind(skill) !== "library") return clip(skill.body, SKILL_BODY_CHARS);
   const parsed = SkillSource.safeParse(skill.source);
   const where = parsed.success && parsed.data.kind !== "text" ? ` The whole skill: ${parsed.data.url}` : "";
   const note = `\n\n(This skill is cut at ${SKILL_BODY_CHARS.toLocaleString("en-US")} of its ${skill.body.length.toLocaleString("en-US")} characters.${where})\n`;
@@ -321,7 +321,7 @@ function skillBody(skill: { provenance: string; body: string; source: Prisma.Jso
 
 /** A library skill's kind, licence and source (GitHub: repository, commit and folder) for its packet entry. */
 function librarySource(skill: { provenance: string; source: Prisma.JsonValue | null; license: string | null }): Pick<OwnerSkill, "kind" | "license" | "source" | "manualOnly"> {
-  if (skill.provenance !== "library") return {};
+  if (skillKind(skill) !== "library") return {};
   const parsed = SkillSource.safeParse(skill.source);
   const github = parsed.success && parsed.data.kind === "github" ? parsed.data : null;
   const source = github ? { repo: github.repo, commit: github.commit, path: github.path } : undefined;
@@ -447,12 +447,16 @@ export { FIND_MORE, SKILLS_COME_AFTER } from "./skill-text.js";
 
 export type PacketInput = {
   owner: string;
-  root: string;
-  /** The run's rules, one "- …" line each (`engineRules`). */
+  /** The run's rules, one "- …" line each (`engineRules`); the first says the folder. */
   rules: string[];
   source: PacketSource;
   /** The owner's run profile instructions for these runs, if any. */
   profile: string | null;
+  /**
+   * The project's brief is in the run folder's AGENTS.md (workspace/agent-projects.ts `syncProjectFiles`), which the
+   * run's rules point to: the packet does not paste it again.
+   */
+  projectInFolder?: boolean;
   /** The Skills block for this turn: the path of each skill's SKILL.md on this computer (workspace/run-skills.ts). */
   skills: PacketSkills | null;
   acceptance: Criterion[];
@@ -479,7 +483,6 @@ export type TeamPacket = { roles: string[]; how: string[] };
 export type BuiltPacket = { prompt: string; record: PacketRecord };
 
 const STABLE: SectionRequest["name"][] = [
-  "code/00-agent",
   "constitution/01-authority",
   "constitution/02-task-flow",
   "constitution/03-acting",
@@ -489,7 +492,6 @@ const STABLE: SectionRequest["name"][] = [
   "constitution/10-sources",
   "constitution/12-records",
   "constitution/13-every-part",
-  "code/01-ensemble",
   "code/02-rules",
   "code/03-report",
   "code/04-done",
@@ -507,14 +509,14 @@ export function buildPacket(input: PacketInput): BuiltPacket {
   const date = todayIn(input.timezone, now);
   const profile = input.profile?.trim() ? clip(input.profile.trim(), 4000) : null;
   const project = input.source.project;
-  const projectText = project ? clip(`${project.name}\n${project.brief}`, PROJECT_CHARS) : null;
+  const projectText = project && !input.projectInFolder ? clip(`${project.name}\n${project.brief}`, PROJECT_CHARS) : null;
   const facts = uniqueKeys(input.source.items);
   const rulesHash = hash(input.rules.join("\n"));
   const listed = input.skills ?? [];
   const skills = listed.map((skill) => skill.line);
   const skillsHash = skills.length ? hash(skills.join("\n")) : null;
   const criteria = input.acceptance.map((row) => `- ${row.id}: ${row.text}`);
-  const vars = { owner: input.owner, root: input.root };
+  const vars = { owner: input.owner };
   const previous = input.previous;
   const team = input.team?.roles.length ? input.team : null;
   const teamHash = team ? hash(JSON.stringify(team)) : null;
@@ -580,7 +582,8 @@ export function buildPacket(input: PacketInput): BuiltPacket {
     }
     const known = project ? previous.items[`project:${project.id}`] : undefined;
     const projectChanged = Boolean(project && known?.h !== project.hash);
-    if (projectChanged) changes.unshift({ line: known ? `- The project “${project!.name}” changed; its brief follows.` : `- New: the Ensemble project “${project!.name}”; its brief follows.`, key: null });
+    const briefAt = input.projectInFolder ? "AGENTS.md has its brief" : "its brief follows";
+    if (projectChanged) changes.unshift({ line: known ? `- The project “${project!.name}” changed; ${briefAt}.` : `- New: the Ensemble project “${project!.name}”; ${briefAt}.`, key: null });
     // Changes past the cap are not delivered: the next turn lists them again.
     for (const change of changes.slice(MAX_CHANGES)) if (change.key) undelivered.add(change.key);
     for (const change of changes.slice(0, MAX_CHANGES)) {

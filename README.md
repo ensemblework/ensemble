@@ -85,11 +85,10 @@ Optional `OPENAI_APPS_CHALLENGE` configures the API's plaintext OpenAI plugin do
 
 ```
 apps/hub-web            Next.js 15 Hub (Today, Board, pages, Files, Code, Plots, Diagrams…)
-apps/landing            static site, support contact and legal pages for ensemblework.com (port 3100)
+apps/landing            static site for ensemblework.com: interactive home page, topic pages, downloads, legal pages (port 3100)
 apps/docs               static documentation for docs.ensemblework.com, generated from docs/
 apps/hub-api            Fastify + Prisma API: data, assistant, scheduler, workspace queue, SSE
 apps/agent-runtime      Python FastAPI: model adapters and plot export (port 5055)
-apps/skill-forge        Python package (stub)
 apps/context-bridge     MCP server for editors and agents; hub-api also serves it at /mcp
 apps/cli                the `ensemble` CLI, runner and `ensemble mcp` (npm name ensemblework)
 apps/quick-capture      Tauri tray app with a global shortcut

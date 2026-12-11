@@ -32,9 +32,11 @@ export type AgentMcpServer = { name: string; source: string; readOnly: boolean; 
 /**
  * The servers, and whether the agent listed them itself (`mcp list --json`), else they were read from its settings file.
  * `names`: every server's name, those switched off too (Codex), which Ensemble's own server must not take. `remote`:
- * those reached by a URL (Codex), into which Codex cannot merge Ensemble's command.
+ * those reached by a URL (Codex), into which Codex cannot merge Ensemble's command. `shaped`: those whose entry has a key
+ * Codex would merge onto Ensemble's that Ensemble's cannot undo (`SHAPING_KEYS`: a folder, environment, start-up time
+ * or tool list of theirs).
  */
-export type AgentMcpListing = { servers: AgentMcpServer[]; listed: boolean; names?: string[]; remote?: string[] };
+export type AgentMcpListing = { servers: AgentMcpServer[]; listed: boolean; names?: string[]; remote?: string[]; shaped?: string[] };
 
 /**
  * What Ensemble's server is called in a turn or a run: `ensemble`, unless a server of the person's own for that agent
@@ -53,12 +55,15 @@ export function runServerName(taken: Iterable<string>): string {
 }
 
 /**
- * Codex: Ensemble's server keeps its name unless the person's `ensemble` is reached by a URL. Codex merges Ensemble's
- * command into a command entry of that name (what `ensemble mcp setup` writes), so Ensemble's server stands in for theirs
- * in the turn as it always has; into a `url` entry it cannot ("url is not supported for stdio"), and the turn failed.
+ * Codex: Ensemble's server keeps its name unless the person's `ensemble` is reached by a URL, or has a key Ensemble's
+ * cannot undo. Codex merges Ensemble's command into a command entry of that name (what `ensemble mcp setup` writes), so
+ * Ensemble's server stands in for theirs in the turn as it always has (`enabled: true` undoes a switched-off one); into a
+ * `url` entry it cannot ("url is not supported for stdio"), and their `cwd`, `env`, `env_vars`, `startup_timeout_sec`,
+ * `enabled_tools` or `disabled_tools` would change Ensemble's server, so it takes another name then.
  */
-export function codexRunServerName(listing: Pick<AgentMcpListing, "names" | "remote"> | null): string {
-  return listing?.remote?.includes(RUN_SERVER) ? runServerName(listing.names ?? []) : RUN_SERVER;
+export function codexRunServerName(listing: Pick<AgentMcpListing, "names" | "remote" | "shaped"> | null): string {
+  const clashes = listing?.remote?.includes(RUN_SERVER) || listing?.shaped?.includes(RUN_SERVER);
+  return clashes ? runServerName(listing?.names ?? []) : RUN_SERVER;
 }
 
 /** How the turn's instructions name Ensemble's server and its tools (subscriptions/turn.ts howYouRun). */
@@ -66,23 +71,53 @@ export function runServerPhrase(name = RUN_SERVER): string {
   return `Ensemble's tools (the "${name}" MCP server, so hub_list_tasks may appear as mcp__${name}__hub_list_tasks)`;
 }
 
+/** The line that says Ensemble's server has another name: a run's rules (workspace/agent.ts), or a turn whose text had no sentence to rename. */
+export function runServerNote(name: string): string {
+  return `Ensemble's MCP server is called ${name} here, as a server of the person's own is called ensemble: its tools may show as mcp__${name}__<tool>.`;
+}
+
 /**
  * A turn's instructions for a server called `name`: that one sentence of Ensemble's (`runServerPhrase`) names it. Nothing
- * else is touched, so the person's own words (and a server of theirs they name) stay as they are.
+ * else is touched, so the person's own words (and a server of theirs they name) stay as they are. The text is built where
+ * the turn starts (Ensemble's server) and renamed here, on the computer: when the two releases word the sentence
+ * differently, or the text has none, `runServerNote` goes at its end instead, so the agent is told either way.
  */
 export function withRunServerName(text: string, name: string): string {
-  return name === RUN_SERVER ? text : text.split(runServerPhrase()).join(runServerPhrase(name));
+  if (name === RUN_SERVER) return text;
+  return text.includes(runServerPhrase()) ? text.split(runServerPhrase()).join(runServerPhrase(name)) : `${text}\n\n${runServerNote(name)}`;
+}
+
+/**
+ * How Ensemble's tools are named: lower-case words joined by single underscores (hub_list_tasks). A server of the
+ * person's whose name only starts like Ensemble's gives its tools names with more in them where the agent separates the
+ * server from the tool with `__`, `-`, `:` or `/` (`ensemble__x`, Copilot's `ensemble_x-tool`, `ensemble_run__x`,
+ * `ensemble_run/x`, `ensemble_run: x`), so those are not taken for Ensemble's. An agent that joins them with a single
+ * underscore (OpenCode's `ensemble_x_tool`) cannot be told apart by name alone (#564).
+ */
+export const ENSEMBLE_TOOL_NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Whether an agent's name for a tool is one of Ensemble's, its server called `server` in the turn: `mcp__<server>__<tool>`
+ * (Claude Code, ACP agents), `<server>-<tool>` (Copilot), `<server>_<tool>` or `<server>: <tool>`, `<server>/<tool>`,
+ * `<server>.<tool>`, the tool part a plain name (`ENSEMBLE_TOOL_NAME`).
+ */
+export function isEnsembleTool(name: string, server = RUN_SERVER): boolean {
+  const match = new RegExp(`^(?:mcp__${escaped(server)}__|${escaped(server)}[-_./:]\\s*)(.+)$`).exec(name);
+  return Boolean(match && ENSEMBLE_TOOL_NAME.test(match[1]!));
 }
 
 /**
  * An MCP call's tool as the run's judges know it when Ensemble's server is called `server`: its tools by their usual
  * `mcp__ensemble__` names, and a server of the person's own called `ensemble` apart from them (`mcp__ensemble (your
- * own)__…`), so its tools are judged like any other server's and never passed as Ensemble's.
+ * own)__…`), so its tools are judged like any other server's and never passed as Ensemble's. The server is what comes
+ * before the last `__`, so `ensemble_run__x` is a server of its own, and only a plain tool name is Ensemble's.
  */
 export function judgedTool(tool: string, server: string): string {
   if (server === RUN_SERVER) return tool;
-  const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
-  if (mcp?.[1] === server) return `mcp__${RUN_SERVER}__${mcp[2]}`;
+  const mcp = /^mcp__(.+)__(.+)$/.exec(tool);
+  if (mcp?.[1] === server && ENSEMBLE_TOOL_NAME.test(mcp[2]!)) return `mcp__${RUN_SERVER}__${mcp[2]}`;
   if (mcp?.[1] === RUN_SERVER) return `mcp__${RUN_SERVER} (your own)__${mcp[2]}`;
   return tool;
 }
@@ -148,44 +183,137 @@ function remembered(key: string, read: () => Promise<AgentMcpListing>, options: 
   return listing;
 }
 
-const TOML_KEY = String.raw`(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([A-Za-z0-9_-]+))`;
+/** Keys of a server's entry that Codex would merge onto Ensemble's own, where Ensemble's cannot undo them. */
+const SHAPING_KEYS = new Set(["cwd", "env", "env_vars", "startup_timeout_sec", "enabled_tools", "disabled_tools"]);
 
-/**
- * The MCP servers a Codex `config.toml` names, for when Codex cannot list them: `[mcp_servers.<name>]` tables (a bare,
- * "quoted" or 'quoted' name), inline tables under `[mcp_servers]`, and dotted keys (`mcp_servers.<name>.url = …`).
- * `remote`: those with a `url`. Not a TOML parser: a name it misses fails the turn as before, never gives access.
- */
-export function codexConfigServers(text: string): { names: string[]; remote: string[] } {
-  const names = new Set<string>();
-  const remote = new Set<string>();
-  const nameOf = (match: RegExpExecArray, at: number) => (match[at] !== undefined ? match[at]!.replace(/\\(.)/g, "$1") : (match[at + 1] ?? match[at + 2]!));
-  /** `<name> = { … }` or `<name>.<key> = …`, where `prefix` comes before the name: one server, and whether it has a url. */
-  const entry = (line: string, prefix: string) => {
-    const match = new RegExp(`^${prefix}${TOML_KEY}\\s*(=|\\.)\\s*(.*)$`).exec(line);
-    if (!match) return;
-    const name = nameOf(match, 1);
-    names.add(name);
-    if ((match[4] === "=" && /^\{.*\burl\s*=/.test(match[5]!)) || (match[4] === "." && /^url\s*=/.test(match[5]!))) remote.add(name);
+/** A TOML key path at the start of `text` (`a."b.c".'d'`) and what follows its `=`, or null when it is not an assignment. */
+function assignment(text: string): { path: string[]; value: string } | null {
+  const path: string[] = [];
+  let at = 0;
+  const space = () => {
+    while (text[at] === " " || text[at] === "\t") at += 1;
   };
-  // undefined: the top level; "": the [mcp_servers] table; a name: that server's table; null: any other table.
-  let table: string | null | undefined;
-  let own = false;
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.replace(/^\s+/, "");
-    const header = /^\[([^\]]*)\]\s*(?:#.*)?$/.exec(line);
-    if (header) {
-      const server = new RegExp(`^\\s*mcp_servers\\s*\\.\\s*${TOML_KEY}\\s*(\\.)?`).exec(header[1]!);
-      table = server ? nameOf(server, 1) : /^\s*mcp_servers\s*$/.test(header[1]!) ? "" : null;
-      if (table) names.add(table);
-      // Only the server's own table says how it is reached, not one under it (`[mcp_servers.x.env]`).
-      own = Boolean(server && server[4] === undefined);
+  for (;;) {
+    space();
+    const quote = text[at];
+    if (quote === '"' || quote === "'") {
+      let segment = "";
+      at += 1;
+      while (at < text.length && text[at] !== quote) {
+        if (quote === '"' && text[at] === "\\" && at + 1 < text.length) at += 1;
+        segment += text[at];
+        at += 1;
+      }
+      if (text[at] !== quote) return null;
+      at += 1;
+      path.push(segment);
+    } else {
+      const bare = /^[A-Za-z0-9_-]+/.exec(text.slice(at));
+      if (!bare) return null;
+      path.push(bare[0]);
+      at += bare[0].length;
+    }
+    space();
+    if (text[at] === ".") {
+      at += 1;
       continue;
     }
-    if (table === undefined) entry(line, String.raw`mcp_servers\s*\.\s*`);
-    else if (table === "") entry(line, "");
-    else if (table && own && /^url\s*=/.test(line)) remote.add(table);
+    if (text[at] !== "=") return null;
+    return { path, value: text.slice(at + 1).trim() };
   }
-  return { names: [...names], remote: [...remote] };
+}
+
+/** The entries of a one-line inline table (`{ a = 1, "b" = { c = 2 } }`): each key path and its value's text. */
+function inlineEntries(text: string): Array<{ path: string[]; value: string }> {
+  if (!text.startsWith("{")) return [];
+  const entries: Array<{ path: string[]; value: string }> = [];
+  let depth = 0;
+  let quote: string | null = null;
+  let from = 1;
+  const take = (to: number) => {
+    const found = assignment(text.slice(from, to));
+    if (found) entries.push(found);
+  };
+  for (let at = 0; at < text.length; at += 1) {
+    const char = text[at]!;
+    if (quote) {
+      if (quote === '"' && char === "\\") at += 1;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") quote = char;
+    else if (char === "{" || char === "[") depth += 1;
+    else if (char === "}" || char === "]") {
+      depth -= 1;
+      if (depth === 0) {
+        take(at);
+        break;
+      }
+    } else if (char === "," && depth === 1) {
+      take(at);
+      from = at + 1;
+    }
+  }
+  return entries;
+}
+
+/**
+ * The MCP servers a Codex `config.toml` names: `[mcp_servers.<name>]` tables and their sub-tables, `[mcp_servers]` with
+ * an inline table or dotted keys per server, and top-level dotted keys or `mcp_servers = { … }`; names bare, "quoted" or
+ * 'quoted'. `remote`: those with a `url`; `shaped`: those with a key Codex would merge onto Ensemble's own server and
+ * Ensemble's cannot undo (`SHAPING_KEYS`); `toolLists`: those with `enabled_tools` or `disabled_tools`, which Codex's own
+ * list does not show. Not a full TOML parser: a server it misses is read as Codex's own listing
+ * says, and with neither the turn fails as before; it never gives access.
+ */
+export function codexConfigServers(text: string): { names: string[]; remote: string[]; shaped: string[]; toolLists: string[] } {
+  const names = new Set<string>();
+  const remote = new Set<string>();
+  const shaped = new Set<string>();
+  const toolLists = new Set<string>();
+  const note = (name: string, key: string | null) => {
+    names.add(name);
+    if (key === "url") remote.add(name);
+    else if (key && SHAPING_KEYS.has(key)) shaped.add(name);
+    if (key === "enabled_tools" || key === "disabled_tools") toolLists.add(name);
+  };
+  /** A server whose value is `value`: an inline table's keys, or nothing more. */
+  const server = (name: string, value: string) => {
+    note(name, null);
+    for (const entry of inlineEntries(value)) note(name, entry.path[0]!);
+  };
+  // "top": the top level; "servers": the [mcp_servers] table; a name: that server's own table; null: any other table.
+  let table: string | null = "top";
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    if (line.startsWith("[")) {
+      const header = /^\[\s*([^[\]]+?)\s*\]\s*(?:#.*)?$/.exec(line);
+      const path = header ? (assignment(`${header[1]} =`)?.path ?? []) : [];
+      if (path[0] !== "mcp_servers") table = null;
+      else if (path.length === 1) table = "servers";
+      else {
+        note(path[1]!, path[2] ?? null);
+        // Only the server's own table says more of it; a sub-table (`[mcp_servers.x.env]`) is that key.
+        table = path.length === 2 ? path[1]! : null;
+      }
+      continue;
+    }
+    const found = assignment(line);
+    if (!found || table === null) continue;
+    const { path, value } = found;
+    if (table === "top") {
+      if (path[0] !== "mcp_servers") continue;
+      if (path.length === 1) for (const entry of inlineEntries(value)) entry.path.length > 1 ? note(entry.path[0]!, entry.path[1]!) : server(entry.path[0]!, entry.value);
+      else if (path.length === 2) server(path[1]!, value);
+      else note(path[1]!, path[2]!);
+    } else if (table === "servers") {
+      if (path.length === 1) server(path[0]!, value);
+      else note(path[0]!, path[1]!);
+    } else {
+      note(table, path[0]!);
+    }
+  }
+  return { names: [...names], remote: [...remote], shaped: [...shaped], toolLists: [...toolLists] };
 }
 
 /** Copilot's MCP servers for a turn in `folder`, enabled ones only; from its own config file when it cannot list them. */
@@ -212,16 +340,20 @@ export async function codexMcpServers(bin: string, folder: string, env: NodeJS.P
   const home = env.CODEX_HOME || join(env.HOME || homedir(), ".codex");
   return remembered(await keyOf("codex", bin, folder, [join(home, "config.toml")]), async () => {
     const found = listed(await printed(bin, ["mcp", "list", "--json"], folder, env));
+    // The list leaves a server's tool lists out: its settings file says those (and everything when Codex cannot list).
+    const config = codexConfigServers(await readFile(join(home, "config.toml"), "utf8").catch(() => ""));
     if (Array.isArray(found)) {
-      const named = found.filter((server): server is { name: string; enabled?: unknown; transport?: { type?: unknown; command?: unknown; url?: unknown } } => typeof (server as { name?: unknown })?.name === "string");
-      const transportOf = ({ transport }: (typeof named)[number]): Pick<AgentMcpServer, "transport"> =>
+      type Listed = { name: string; enabled?: unknown; startup_timeout_sec?: unknown; transport?: { type?: unknown; command?: unknown; url?: unknown; cwd?: unknown; env?: unknown; env_vars?: unknown } };
+      const named = found.filter((server): server is Listed => typeof (server as { name?: unknown })?.name === "string");
+      const transportOf = ({ transport }: Listed): Pick<AgentMcpServer, "transport"> =>
         typeof transport?.command === "string" ? { transport: { command: transport.command } } : typeof transport?.url === "string" ? { transport: { url: transport.url } } : {};
       const servers = named.filter((server) => server.enabled !== false).map((server) => ({ name: server.name, source: "user", readOnly: false, ...transportOf(server) }));
       const remote = named.filter(({ transport }) => typeof transport?.url === "string" || (typeof transport?.type === "string" && transport.type !== "stdio")).map((server) => server.name);
-      return { servers, listed: true, names: named.map((server) => server.name), remote };
+      const set = (value: unknown) => value !== null && value !== undefined && !(Array.isArray(value) && !value.length) && !(typeof value === "object" && !Array.isArray(value) && !Object.keys(value).length);
+      const shaped = named.filter(({ transport, startup_timeout_sec }) => [transport?.cwd, transport?.env, transport?.env_vars, startup_timeout_sec].some(set)).map((server) => server.name);
+      return { servers, listed: true, names: named.map((server) => server.name), remote, shaped: [...new Set([...shaped, ...config.toolLists])] };
     }
-    const { names, remote } = codexConfigServers(await readFile(join(home, "config.toml"), "utf8").catch(() => ""));
-    return { servers: names.map((name) => ({ name, source: "user", readOnly: false })), listed: false, names, remote };
+    return { servers: config.names.map((name) => ({ name, source: "user", readOnly: false })), listed: false, names: config.names, remote: config.remote, shaped: config.shaped };
   }, options);
 }
 

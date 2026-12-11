@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { icons } from "@ensemble/brand/icons";
-import { Figtree, Fraunces, JetBrains_Mono } from "next/font/google";
+import { Caveat, Figtree, Fraunces, JetBrains_Mono } from "next/font/google";
 import localFont from "next/font/local";
 import { JsonLd } from "@/components/json-ld";
 import { organization, website } from "@/lib/schema";
@@ -16,6 +16,8 @@ const display = Fraunces({
   display: "swap",
   variable: "--font-display",
 });
+// Handwriting in the home page's ink demos only, so it is not preloaded on every page.
+const hand = Caveat({ subsets: ["latin"], weight: ["500"], display: "swap", preload: false, variable: "--font-handwriting" });
 // No size-adjusted fallback: it is a local Arial face, and it would draw any glyph JetBrains Mono lacks (box
 // drawing, terminal symbols) at Arial's width, ahead of every face that follows in --font-code.
 const mono = JetBrains_Mono({ subsets: ["latin"], display: "swap", adjustFontFallback: false, variable: "--font-mono" });
@@ -67,7 +69,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${sans.variable} ${display.variable} ${mono.variable} ${monoSymbols.variable}`}>
+    <html lang="en" className={`${sans.variable} ${display.variable} ${mono.variable} ${monoSymbols.variable} ${hand.variable}`}>
       <body>
         {children}
         <JsonLd data={[organization, website]} />
