@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/core";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
-import { anchorElement, blockAnchorFor, classifyStroke, framePoints, placeElement, strokeGroupGap, touch, type AnchorFrame, type AnchorLine, type Extent, type StoredElement, type TextAnchor } from "@ensemble/drawing";
+import { anchorElement, blockAnchorFor, classifyStroke, findLineMatch, framePoints, placeElement, strokeGroupGap, touch, type AnchorFrame, type AnchorLine, type Extent, type LineMatch, type StoredElement, type TextAnchor } from "@ensemble/drawing";
 import { BLOCK_ID_ATTR, SPACE_ATTR, SPACE_MAX, SPACE_MIN, newBlockId, spaceHeight } from "@ensemble/shared-types/page-blocks";
 import type { PageMention } from "@ensemble/shared-types";
 import { InkLayer, defaultInkTap, useInk, useInkSurface, useLostInk, type FreedrawElement, type InkAnchor, type InkElement, type InkMode, type InkStrokeShape } from "../../ink";
@@ -14,7 +14,7 @@ import { currentLink } from "@/lib/api";
 import type { DrawingRouteKind } from "@/lib/api-draw";
 import { SAVE_LABELS, canvasKey } from "@/lib/draw/sync";
 import { useDrawingSync } from "@/lib/draw/use-drawing";
-import { blockText, boxOf, describeLine, findLine, keyOf, linesOf, nearestLine, pageBlocks, sharedLine, textAnchorFor, textPlace, wordsNear, type BlockLineAt, type Box, type PageBlock } from "./anchors";
+import { blockText, boxOf, describeLine, keyOf, linesOf, nearestLine, pageBlocks, sharedLine, textAnchorFor, textPlace, wordsNear, type BlockLineAt, type Box, type PageBlock } from "./anchors";
 import { drawKey, setDrawMode, useDrawMode } from "./draw-mode";
 import { lowerInkUndoBase, releaseInkUndo, setInkUndo } from "./ink-undo";
 import { type Dirty, LayoutPasses, touched } from "./layout-pass";
@@ -284,6 +284,17 @@ function lineKey(block: PageBlock, line: AnchorLine): string {
   return key;
 }
 
+/** How long the person's editing pauses before a note whose line it weakened keeps that line again. */
+const RELINE_MS = 1_500;
+
+/** The element keeping `line` as it reads now; its y moves by `shift` (drawn units) with `line.dy`, so it stays where it is. */
+function relined(element: FreedrawElement, line: AnchorLine, shift: number): FreedrawElement {
+  const data = element.customData?.ensemble;
+  const anchor = data?.anchor;
+  if (anchor?.kind !== "block") return element;
+  return touch({ ...element, y: element.y + shift, customData: { ...element.customData, ensemble: { ...data, anchor: { ...anchor, line } } } });
+}
+
 /** How long after a stroke the next one is still the same burst of writing (one note's strokes share its line). */
 const BURST_MS = 1_500;
 
@@ -396,9 +407,9 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
     area: Box | null;
     boxes: Map<Element, Box | null>;
     texts: Map<Element, ReturnType<typeof blockText>>;
-    /** A block's lines (`linesOf`), and a kept line found among them (`findLine`), once per pass. */
+    /** A block's lines (`linesOf`), and a kept line found among them (`findLineMatch`), once per pass. */
     lines: Map<Element, BlockLineAt[]>;
-    found: Map<string, number>;
+    found: Map<string, LineMatch | null>;
     dirty: Dirty;
   };
   const passes = useMemo(
@@ -561,12 +572,13 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
     if (!lines) now.lines.set(block.dom, (lines = linesOf(block.dom, readIn(now))));
     return lines;
   };
-  const lineIndexIn = (now: Pass, block: PageBlock, line: AnchorLine) => {
+  const lineMatchIn = (now: Pass, block: PageBlock, line: AnchorLine): LineMatch | null => {
     const key = lineKey(block, line);
-    let index = now.found.get(key);
-    if (index === undefined) now.found.set(key, (index = findLine(linesIn(now, block), line)));
-    return index;
+    let match = now.found.get(key);
+    if (match === undefined) now.found.set(key, (match = findLineMatch(linesIn(now, block), line)));
+    return match;
   };
+  const lineIndexIn = (now: Pass, block: PageBlock, line: AnchorLine) => lineMatchIn(now, block, line)?.index ?? -1;
   /** The top of the line a block anchor keeps, now: "hidden" when it has no layout (a closed toggle's body), undefined when no line is it. */
   const lineTopIn = (now: Pass, block: PageBlock, line: AnchorLine): number | "hidden" | undefined => {
     const index = lineIndexIn(now, block, line);
@@ -590,14 +602,57 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
   const notesNow = useRef<{ pass: Pass | null; version: number; byBlock: Map<string, Array<{ id: string; box: Extent; line: number | null }>> }>({ pass: null, version: -1, byBlock: new Map() });
 
   // Marks moved to the block their words went to, written once the layout pass is over.
-  const moves = useRef(new Map<string, { element: FreedrawElement; moved: { block: string; start: number; end: number } }>());
+  const moves = useRef(new Map<string, FreedrawElement>());
   const flushMoves = useCallback(() => {
-    const list = [...moves.current.values()].map(({ element, moved }) => reanchored(element, moved));
+    const list = [...moves.current.values()];
     moves.current.clear();
     if (!list.length) return;
     replace(frameId, list);
     update?.(list, "pointer");
   }, [replace, update, frameId]);
+
+  // Notes whose line the person's own edits left found but less sure (an item added beside it, its words edited),
+  // kept again as the line reads now once the editing pauses: the next edit still finds it, and the note never snaps
+  // back to where it was drawn. Others' edits write nothing.
+  const relinePending = useRef(new Set<string>());
+  const relineTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flushRelines = useRef<() => void>(() => {});
+  flushRelines.current = () => {
+    relineTimer.current = null;
+    const ids = [...relinePending.current];
+    relinePending.current.clear();
+    const now = measure();
+    if (!now || !editable) return;
+    const list: FreedrawElement[] = [];
+    for (const id of ids) {
+      const element = elementsNow.current.byId.get(id);
+      if (!element || element.isDeleted || !isFreedraw(element)) continue;
+      const anchor = element.customData?.ensemble?.anchor;
+      if (anchor?.kind !== "block" || !anchor.line) continue;
+      const block = now.byId.get(anchor.id);
+      const box = block ? boxIn(now, block.dom) : null;
+      if (!block || !box) continue;
+      const match = lineMatchIn(now, block, anchor.line);
+      const lines = linesIn(now, block);
+      const lineBox = match && match.rank < 4 && lines.length > 1 ? boxIn(now, lines[match.index]!.dom) : null;
+      if (!match || !lineBox) continue;
+      const drawnWidth = element.customData?.ensemble?.w;
+      const scale = drawnWidth && drawnWidth > 0 ? now.column / drawnWidth : 1;
+      const fresh = describeLine(lines, match.index, (lineBox.y - box.y) / scale);
+      if (fresh) list.push(relined(element, fresh, fresh.dy - anchor.line.dy));
+    }
+    if (!list.length) return;
+    replace(frameId, list);
+    update?.(list, "pointer");
+  };
+  const relineLater = (id: string) => {
+    relinePending.current.add(id);
+    if (relineTimer.current) clearTimeout(relineTimer.current);
+    relineTimer.current = setTimeout(() => flushRelines.current(), RELINE_MS);
+  };
+  useEffect(() => () => {
+    if (relineTimer.current) clearTimeout(relineTimer.current);
+  }, []);
 
   /**
    * The id of a top-level block the stroke anchors to, naming it now when the page was saved before ids
@@ -666,7 +721,9 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
   const noteLine = (now: Pass, block: PageBlock, lines: readonly BlockLineAt[], bounds: Extent, moving: ReadonlySet<string>): number | null | undefined => {
     const at = performance.now();
     handedOut.current = handedOut.current.filter((given) => at - given.at < BURST_MS);
-    const recent = handedOut.current.filter((given) => given.block === block.id).map((given) => ({ box: given.box, line: given.line, recent: true }));
+    const given = handedOut.current.filter((entry) => entry.block === block.id);
+    // A burst's note is the strokes handed the same line: a second line of writing joins one of two strokes or more.
+    const recent = given.map((entry) => ({ box: entry.box, line: entry.line, recent: true, strokes: given.filter((other) => other.line === entry.line).length }));
     const placed = notesIn(now, block, lines).filter((note) => !moving.has(note.id));
     const heights = [bounds.maxY - bounds.minY, ...recent.map((note) => note.box.maxY - note.box.minY)];
     return sharedLine(bounds, [...recent, ...placed], strokeGroupGap(heights));
@@ -758,7 +815,7 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
         // Only this person's own changes move a mark and save it: others' steps come with their own moves.
         if (place.moved && editable && (now.dirty.local || !now.dirty.remote) && !moves.current.has(element.id)) {
           if (!moves.current.size) queueMicrotask(flushMoves);
-          moves.current.set(element.id, { element, moved: place.moved });
+          moves.current.set(element.id, reanchored(element, place.moved));
         }
         if (own && box && !place.moved) placed.current.set(element.id, { block: anchor.block, box, frame: place.frame });
         else placed.current.delete(element.id);
@@ -779,6 +836,7 @@ function PageInkFrame({ editor, wrapper, placeFreed }: { editor: Editor; wrapper
       // never on another line's words.
       const lineTop = anchor.line ? lineTopIn(now, block, anchor.line) : undefined;
       if (lineTop === "hidden") return "hidden";
+      if (anchor.line && typeof lineTop === "number" && editable && now.dirty.local && (lineMatchIn(now, block, anchor.line)?.rank ?? 4) < 4) relineLater(element.id);
       // Ink beside a closed toggle's body is shut with it; ink beside its summary stays.
       if (lineTop === undefined && block.node.type.name === "toggleBlock" && block.node.attrs.collapsed) {
         const summary = block.dom.querySelector(".toggle-block-content > :first-child") ?? block.dom.firstElementChild;
