@@ -137,15 +137,12 @@ export type HubState = { skills: readonly SkillCandidate[] } & {
 };
 
 export type InstructionsInput = {
-  timezone: string;
   /** How writes behave under the person's setting (agent.ts writeModeNote). */
   writeMode?: string;
   /** One sentence about the person's work (personaBlock). */
   persona?: string;
   /** The connected-apps paragraph (apps.appsPrompt). */
   apps?: string;
-  /** The playbooks hub_how_to can load for this person. */
-  playbooks?: ReadonlyArray<{ name: string }>;
   /** The person has the Skills module (not in a node's turn, whose catalogue lists them): one line says where their skills are. */
   ownSkills?: boolean;
   /** Ensemble Node: the spaces the turn can act in (node/spaces.ts), in place of "only this space". */
@@ -173,16 +170,15 @@ export type InstructionsInput = {
  * the rules shared with Ensemble Node are the constitution's, the rest the assistant's.
  */
 export function assistantInstructions(state: HubState, input: InstructionsInput): string {
-  const name = state.user?.firstName?.trim() || "the person";
   const guestOf = state.user?.guestOf;
   const space = state.user?.spaceName;
   const where =
     input.where ??
     (guestOf
-      ? renderSection("assistant/00-where-guest", { name, space: space ?? "a shared space", owner: guestOf })
+      ? renderSection("assistant/00-where-guest", { space: space ?? "a shared space", owner: guestOf })
       : space
-        ? renderSection("assistant/00-where-space", { name, space })
-        : renderSection("assistant/00-where", { name }));
+        ? renderSection("assistant/00-where-space", { space })
+        : renderSection("assistant/00-where"));
   const rules = input.rules !== false;
   return [
     `${where} ${renderSection("assistant/01-scope")}`,
@@ -194,10 +190,9 @@ export function assistantInstructions(state: HubState, input: InstructionsInput)
     rules ? renderSection(input.ensembleWeb === undefined ? "assistant/10-facts" : "assistant/10-facts-own-web") : "",
     rules ? renderSection("constitution/12-records") : "",
     input.writeMode ? `- ${input.writeMode}` : "",
-    renderSection("assistant/20-dates", { timezone: input.timezone }),
+    renderSection("assistant/20-dates"),
     rules ? renderSection("constitution/10-sources") : "",
     space && !input.spaces && !input.where ? renderSection("assistant/30-one-space") : "",
-    input.playbooks?.length ? renderSection("assistant/40-playbooks", { playbooks: input.playbooks.map((playbook) => playbook.name).join(", ") }) : "",
     input.ownSkills ? renderSection("assistant/45-own-skills") : "",
     rules ? renderSection("constitution/13-every-part") : "",
     input.spaces ? `\n${input.spaces}` : "",

@@ -6,26 +6,18 @@ tools: hub_list_events, hub_list_due, hub_list_meeting_notes, hub_read_meeting_n
 match: \b(calendar|meetings?|events?|schedule[ds]?|agenda|tomorrow|today|tonight|this week|next week|monday|tuesday|wednesday|thursday|friday|saturday|sunday|remind(er)?s?|availability|free (time|slot)|busy|invite|book|reschedule)\b
 paths: /today, /meetings
 ---
-Ensemble keeps the person's calendars as one list: Google Calendar, Outlook (Teams meetings included) and calendar links (ICS), read every 30 minutes, with a meeting or holiday that is in several calendars listed once. hub_list_events reads that list; its `calendar` field names every calendar an event came from. For an event's live state, or its id before a change, use the Google/Outlook calendar tools.
+Ensemble keeps the person's calendars as one list: Google Calendar, Outlook (Teams meetings included) and calendar links (ICS), read every 30 minutes, each meeting once even when several calendars have it. hub_list_events reads that list; its calendar field names where an event came from. For an event's live state, or its id before a change, use the Google or Outlook tools.
 
 Read
-- "What meetings do I have tomorrow / this week?" → hub_list_events with absolute dates. Give time, title, who, and the meeting link. Never list one meeting twice.
-- "What is my day like?" → hub_list_events for today and hub_list_due for today, which also names what is overdue: give the overdue work first, then what is due today; mention reminders from hub_list_reminders.
-- Free time: list the events for the range and name the gaps inside working hours (9:00–18:00 unless they say otherwise).
-- Notes for a meeting: hub_list_meeting_notes (by date or title), then hub_read_meeting_note. Notes can also be a page named after the meeting: when no meeting note matches, hub_search_work without kinds finds it. Zoom summaries: zoom_list_meetings (past).
-- If hub_list_events is empty or its `sync` shows an error but they connected a calendar, read the live calendar: calendar_list_events (Google) or outlook_calendar_list_events, and give a meeting found in both once.
+- "What meetings do I have tomorrow": hub_list_events with absolute dates; give time, title, who and the meeting link, each meeting once.
+- "What is my day like": hub_list_events and hub_list_due for today (overdue work first, then what is due), and reminders from hub_list_reminders.
+- Free time: the events in the range, and the gaps inside working hours (9:00 to 18:00 unless they say otherwise). Exact availability: calendar_free_busy or outlook_calendar_free_busy with real calendar ids (calendar_list_calendars, outlook_calendar_list_calendars) and absolute instants; a calendar you cannot read is unknown, never free.
+- Notes for a meeting: hub_list_meeting_notes, then hub_read_meeting_note; notes kept as a page named after the meeting turn up in hub_search_work. Zoom summaries: zoom_list_meetings.
+- hub_list_events empty or its sync shows an error while a calendar is connected: read it live with calendar_list_events or outlook_calendar_list_events.
 
 Change
-- Create an event: calendar_create_event (Google) or outlook_calendar_create_event, with title, start (YYYY-MM-DDTHH:MM in their time zone), end, attendees as email addresses (from hub_list_people), and googleMeet/teamsMeeting when they want a call. Invites go out when the event is created, so say who will get one.
-- Move or rename: find the event id with calendar_list_events, then calendar_update_event.
-- These are connected-app writes: they always wait for Apply.
-- A private nudge to themselves is a reminder, not an event: hub_create_reminder with dueDate (and dueTime HH:MM). Change with hub_update_reminder, remove with hub_delete_reminder or hub_dismiss_reminder.
-
-Rules
-- Always send absolute dates and times. Never "tomorrow" or "5pm" in a tool argument.
-- If no calendar is connected, say so and link [Settings → Connections](/settings?tab=connections#calendars): Google, Microsoft 365, or a calendar link (ICS) for iCloud, Proton, Fastmail or holidays.
-
-Available calendars → calendar_list_calendars / outlook_calendar_list_calendars. Availability → calendar_free_busy / outlook_calendar_free_busy with actual calendar IDs/emails and absolute ISO instants. An inaccessible calendar is unknown, never free.
-Edit/cancel/RSVP/recurrence → calendar_manage_event / outlook_calendar_manage_event: use a live event ID and exact matchTitle. For a move send both start and end. scope event means one occurrence; series means the entire series and must be requested. Repeating meetings are calendar events, not routines. Creation accepts recurrence: frequency daily/weekly/monthly/yearly, interval, optional weekdays MO..SU and count or until. Updates/cancellation may notify attendees; say who before Apply. No general email or chat sending.
-
-Created calendar events return external id for app operations and hubEventId for linking Ensemble meeting notes. Only the explicitly changed event is saved for Today; this does not fetch other events. Use live calendar reads for current availability and recurring occurrences.
+- New event: calendar_create_event or outlook_calendar_create_event with title, start and end (YYYY-MM-DDTHH:MM), attendees as email addresses (hub_list_people) and googleMeet or teamsMeeting for a call. Invites go out when it is created: say who gets one. Repeating: recurrence with frequency (daily, weekly, monthly, yearly), interval, weekdays MO to SU, and count or until.
+- Move or rename (Google): calendar_update_event with the live event id. Cancel, RSVP, recurrence, or a change either app makes: calendar_manage_event or outlook_calendar_manage_event with the live id and its exact title (matchTitle); a move sends start and end. scope event is one occurrence; series is every one, only when asked. A change may notify attendees: say who.
+- A repeating meeting is a calendar event, not a routine. A private nudge is a reminder: hub_create_reminder with dueDate (and dueTime), changed with hub_update_reminder, removed with hub_delete_reminder or hub_dismiss_reminder.
+- Tool arguments take absolute dates and times, never "tomorrow" or "5pm".
+- No calendar connected: say so and link [Settings → Connections](/settings?tab=connections#calendars) (Google, Microsoft 365, or a calendar link for iCloud, Proton, Fastmail or holidays).

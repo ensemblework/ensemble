@@ -2,7 +2,7 @@ import { z } from "zod";
 import { allPlaybooks, appMap, findPlaybook, playbooksFor, type Playbook } from "../skills/index.js";
 import { defineTool, ToolBlockedError, toolOk, type AnyHubTool } from "../types.js";
 
-const MAP_LINE = "map: where each screen and setting is in the app, with its link";
+const MAP_LINE = "map: what lives where in Ensemble, how to find and change things, and every guide";
 
 type Offer = { description: string; input: z.ZodObject<{ name: z.ZodEnum<[string, ...string[]]> }> };
 

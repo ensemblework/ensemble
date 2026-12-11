@@ -18,7 +18,7 @@ import {
 import { assistantInstructions } from "./state.js";
 
 /** The instructions for a person with no apps or skills. */
-const ASSISTANT_INSTRUCTIONS = assistantInstructions({ skills: [], user: { firstName: "", onboardingRole: null } }, { timezone: "their time zone", writeMode: "<how writes behave under their setting>" });
+const ASSISTANT_INSTRUCTIONS = assistantInstructions({ skills: [], user: { firstName: "", onboardingRole: null } }, { writeMode: "<how writes behave under their setting>" });
 
 const PARTIAL =
   "One, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen, fourteen, fifteen, sixteen, seventeen, eighteen, nineteen, twenty, twenty-one, twenty";
@@ -57,10 +57,9 @@ test("the assistant's instructions answer plain requests directly and carry no f
   assert.equal(source.includes(FORCED_REFUSAL), false);
   assert.equal(source.includes("You act by calling tools."), false);
   assert.equal(ASSISTANT_INSTRUCTIONS.includes(FORCED_REFUSAL), false);
-  const prompt = assistantInstructions({ skills: [] }, { timezone: "UTC", playbooks: [{ name: "tasks" }] });
+  const prompt = assistantInstructions({ skills: [] }, {});
   assert.equal(prompt.includes(FORCED_REFUSAL), false);
   assert.match(prompt, /answer everything else \(writing, maths, explanations\) directly/);
-  assert.match(prompt, /call hub_how_to with its name \(tasks\)/);
   assert.doesNotMatch(prompt, /You act by calling tools/);
 });
 

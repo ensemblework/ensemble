@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
-/** Versions kept per skill, the current one included (docs/04 §5). */
+/** Versions kept per skill, the current one included (docs/04 §1). */
 export const KEEP_VERSIONS = 3;
 
 /** Keeps the newest `KEEP_VERSIONS` versions. */
