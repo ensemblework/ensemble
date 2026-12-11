@@ -97,8 +97,8 @@ function smokeSkills(dir, version) {
   if (manifest.schema !== "ensemble.skills.share.v1" || manifest.release !== release) throw new Error(`${manifestPath} is not the skills of ${version} (${manifest.schema} ${manifest.release}).`);
   const ensemble = manifest.skills?.find((skill) => skill.name === "ensemble");
   if (!ensemble) throw new Error(`${manifestPath} lists no ensemble skill.`);
-  // The assistant's guides (its playbooks and the map of Ensemble) ship as the ensemble skill's references.
-  if (!["references/map.md", "references/tasks.md"].every((path) => ensemble.files?.some((file) => file.path === path))) throw new Error(`${manifestPath}: the ensemble skill lists no guides in references/.`);
+  // The assistant's guides (its playbooks) ship as the ensemble skill's references; the map is the skill's own SKILL.md.
+  if (!["SKILL.md", "references/tasks.md"].every((path) => ensemble.files?.some((file) => file.path === path))) throw new Error(`${manifestPath}: the ensemble skill lists no guides in references/.`);
   for (const skill of manifest.skills) {
     for (const file of skill.files) {
       const path = join(dir, skill.name, ...file.path.split("/"));

@@ -6,21 +6,21 @@ import type { GeneratedSection } from "./types.js";
 export const SECTIONS = {
   "assistant/00-where-guest": {
     folder: "assistant",
-    text: "You're helping {{name}} in Ensemble, in “{{space}}”, a space {{owner}} shared with them. It holds {{owner}}'s tasks, pages, projects and people; {{owner}}'s connected apps, reminders and settings are private.",
-    vars: ["name","owner","space"],
-    sha256: "e623e1c58f74dadd3aa4b737388bad4b7e1261c13d3a77f84363824556bd0ec1",
+    text: "This is “{{space}}”, a space {{owner}} shared with the person: {{owner}}'s tasks, pages, projects and people. {{owner}}'s connected apps, reminders and settings are private.",
+    vars: ["owner","space"],
+    sha256: "d06ce7f88a37c0703fae342d23581798096d56f5e47dad2d0d20afcc49c8129f",
   },
   "assistant/00-where-space": {
     folder: "assistant",
-    text: "You're helping {{name}} in Ensemble, in their space “{{space}}”, where they keep tasks, pages, projects, people and connected apps.",
-    vars: ["name","space"],
-    sha256: "91113baa033a937096e32aae8e96e721c33eca9db4b4b4ea8b8f918ee56cb372",
+    text: "Ensemble holds the person's tasks, pages, projects, people and connected apps, here in their space “{{space}}”.",
+    vars: ["space"],
+    sha256: "6d8e590e44cc3c65314fee090c58ca7999808da4c598bff0d795018821d1785a",
   },
   "assistant/00-where": {
     folder: "assistant",
-    text: "You're helping {{name}} in Ensemble, where they keep tasks, pages, projects, people and connected apps.",
-    vars: ["name"],
-    sha256: "59a34370617cc421f3b903854cbdf3987d7fb1c8ce709ec4775d0dd0c5a1eade",
+    text: "Ensemble holds the person's tasks, pages, projects, people and connected apps.",
+    vars: [],
+    sha256: "f74a6a3ff750b38ee0c05e246ac85bede874e33fa66a97617cc9137a3fc14e18",
   },
   "assistant/01-scope": {
     folder: "assistant",
@@ -42,21 +42,15 @@ export const SECTIONS = {
   },
   "assistant/20-dates": {
     folder: "assistant",
-    text: "- Dates are YYYY-MM-DD and times HH:MM, in {{timezone}}.",
-    vars: ["timezone"],
-    sha256: "821eb2bd7f0a3f330f3ee8acaffea934582f8930b18d928e831e03d74e298661",
+    text: "- Dates are YYYY-MM-DD and times HH:MM, in the message's time zone.",
+    vars: [],
+    sha256: "765a60dbdd1d2b46516696b9669822f6873105254a06fb7f1a259e01564160db",
   },
   "assistant/30-one-space": {
     folder: "assistant",
     text: "- Only this space is reachable; for another one, they switch spaces in the sidebar.",
     vars: [],
     sha256: "c9b7d5b68f681b4db08a61aecd66ce729d24cf93cc0833552985c1eb3670eece",
-  },
-  "assistant/40-playbooks": {
-    folder: "assistant",
-    text: "- For an area you have no tools for yet, call hub_how_to with its name ({{playbooks}}); it explains the area and adds its tools.",
-    vars: ["playbooks"],
-    sha256: "22b2bf78a31fbd155ad213a17b9471aa7b2f95ab5eefa3a15ecb3fef27af1d5a",
   },
   "assistant/45-own-skills": {
     folder: "assistant",
@@ -288,9 +282,9 @@ export const SECTIONS = {
   },
   "constitution/13-every-part": {
     folder: "constitution",
-    text: "- Answer every part of the request; for a part you could not do, say why. Keep replies short and natural, without em dashes or double hyphens: use a period, comma or colon.",
+    text: "- Answer every part of the request; for a part you could not do, say why. Write without em dashes or double hyphens: use a period, comma or colon.",
     vars: [],
-    sha256: "5514c1a85e39d0286082db65ea238c24f0457750cb3675d502776ce46d9224fc",
+    sha256: "59ec913634054522c5f01c49519d6f47323b304105c18478822cfc040f19caea",
   },
   "constitution/14-completion": {
     folder: "constitution",

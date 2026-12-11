@@ -152,8 +152,9 @@ test("diagrams off: no diagram paths, tools, reads, or prompt, while code and re
   const byName = new Map(toolsFor(AREAS).map((tool) => [tool.name, tool]));
   assert.equal(toolAllowedFor(byName.get("hub_create_diagram")!, modules), false);
   assert.equal(toolAllowedFor(byName.get("hub_repo_overview")!, modules), true);
-  const prompt = assistantInstructions(EMPTY_STATE, { timezone: "UTC", playbooks: playbooksFor(modules) });
+  const prompt = assistantInstructions(EMPTY_STATE, {});
   assert.doesNotMatch(prompt, /diagrams|hub_create_diagram|hub_diagram_context/);
+  assert.equal(playbooksFor(modules).some((playbook) => playbook.name === "diagrams"), false, "no diagrams guide without the module");
 });
 
 test("code off with diagrams on: diagrams work, repo reads and themes do not", () => {
@@ -174,8 +175,8 @@ test("code off with diagrams on: diagrams work, repo reads and themes do not", (
   const byName = new Map(toolsFor(AREAS).map((tool) => [tool.name, tool]));
   assert.equal(toolAllowedFor(byName.get("hub_repo_read_file")!, modules), false);
   assert.equal(toolAllowedFor(byName.get("hub_edit_diagram")!, modules), true);
-  const prompt = assistantInstructions(EMPTY_STATE, { timezone: "UTC", playbooks: playbooksFor(modules) });
-  assert.match(prompt, /hub_how_to with its name \(.*diagrams/);
+  const prompt = assistantInstructions(EMPTY_STATE, {});
+  assert.ok(playbooksFor(modules).some((playbook) => playbook.name === "diagrams"));
   assert.doesNotMatch(prompt, /hub_repo_overview/);
 });
 

@@ -1,94 +1,6 @@
----
-name: block-diagrams
-description: Draw and edit Ensemble block diagrams from facts already in the workspace. Use when the person asks for a diagram, flowchart, architecture sketch, pipeline, or a picture of a repo, project, or task.
-license: FSL-1.1-MIT
-metadata:
-  audience: assistant, agent
-  keywords: diagram, diagrams, block diagram, flowchart, architecture, architecture sketch, pipeline, picture of a repo
----
+# The diagram language
 
-# Block diagrams
-
-You draw diagrams by writing Ensemble diagram text and saving it with the diagram tools. The person edits on the canvas. You do not invent boxes.
-
-The language reference is `docs/21_BLOCK_DIAGRAMS_DSL.md`. This skill is how to decide what to draw.
-
-## Tools
-
-Reads:
-
-- `hub_list_diagrams`: diagrams this person already has.
-- `hub_get_diagram`: one diagram’s text, so you can edit it.
-- `hub_validate_diagram`: parse the text and return diagnostics. It does not save.
-- `hub_explain_diagram`: a plain-language reading of one diagram. Use it when they ask what a diagram says, including someone who does not write software.
-- `hub_diagram_context`: the bounded text of a task, project, deliverable, or page: title, notes, page text, deliverables, tasks, meeting notes, and linked repo ids. Call this before drawing from a task, project, deliverable, or page.
-- `hub_repo_overview`: a compact summary of a repository. A saved link is enough. You do not clone, and you do not call GitHub yourself. The server uses an allowed checkout, a cached shallow mirror, or the GitHub API.
-- `hub_repo_read_file`: one file from that same checkout or mirror, when a heading is ambiguous.
-
-Writes (the person presses Apply; until then say “Ready to apply”, not “I created it”):
-
-- `hub_create_diagram`: `title`, `text`, and optional `links` (`task`, `deliverable`, `project`, `repo`, or `page`, each with an id you already have).
-- `hub_edit_diagram`: semantic edits that keep ids, locks, and layout: `add_node`, `remove_node`, `rename_node`, `add_edge`, `remove_edge`, `move_to_group`, `set_node`, `set_curve`, `set_edge`, or one `patch` find/replace. Prefer this when a diagram already exists.
-- `hub_update_diagram`: replace the whole `text`, or a single unique `find` / `replace`. Keep ids.
-- `hub_draw_like_me` (with the `drawings` module): only when the person asks for a diagram drawn like theirs ("like I draw", "in my style"). The same input as `hub_create_diagram`, drawn with the habits they set on Settings › Handwriting or that Ensemble learned from diagrams they made themselves (layout, edges, the shape of plain blocks); a set habit wins. Notes in their handwriting under blocks: `hub_write_like_me` with `route: "diagram"`.
-
-If a name is not in `hub_diagram_context`, a repo overview, a file you read, or the person’s message, it is not in the diagram.
-
-## When to draw
-
-Draw when the person asks for a diagram, a flowchart, an architecture picture, or “show me how X fits together”.
-
-Do not draw when they asked for a task, a deliverable, or a paragraph. Offer a diagram only if the structure is the point of the answer.
-
-One request, one diagram, unless they asked for several or the picture will not fit in 20 blocks.
-
-## Which kind
-
-Pick the kind from the facts, then name blocks after those facts.
-
-| Kind | Use it when | Direction | Typical shapes |
-|---|---|---|---|
-| Flowchart | A person or job moves through steps and a question | down | circle start, rectangle step, diamond question, rounded screen |
-| Architecture | Services and the stores they call | right | server, cylinder, cloud, rounded app |
-| Sequence-style | A few parties and the messages between them, in order | right | actor or rectangle per party; edge labels are the messages |
-| Data pipeline | Records move from a source, through jobs, into a store | right | parallelogram input, server job, cylinder store |
-| ER-ish | A handful of records and how they point at each other | right | rectangle entity, edge label is the relationship |
-| Org | People and who they report to | down | actor |
-| Decision tree | One question splits into outcomes | down | diamond, then a short chain per answer |
-| Repo or module map | The parts of one repository the workspace actually names | right | rectangle module, group per area |
-
-Sequence-style is still boxes and arrows. Do not invent a lifeline syntax. Put the parties in a row and label each arrow with the message.
-
-An ER-ish diagram names entities and relationships. It is not a full schema. Skip columns unless the person listed them.
-
-## Gather facts first
-
-1. If they named a task, project, deliverable, or page, call `hub_diagram_context` with that id. Use the title, description, notes, page text, deliverables, tasks, and meeting notes it returns. Link those ids.
-2. For each repo id in that payload, or when they named a repo (`@` a repository, or “diagram of <owner/name>”), call `hub_list_repos` if you still need the id, then `hub_repo_overview` once. Draw only apps, services, stores, and files the overview names. Read one or two files with `hub_repo_read_file` when a heading is ambiguous. Link the repo id. Do not clone the repo and do not browse GitHub yourself.
-3. If they pasted a tree, a manifest, routes, or a schema, use only the names in that paste.
-4. Read an existing diagram with `hub_get_diagram` before you change it. Refine it with `hub_edit_diagram`.
-5. Call `hub_explain_diagram` when they want the picture described in sentences.
-
-Every block label must appear in that material or in the person’s own words. A box called “Auth service” is allowed only if something you read says so. Prefer fewer true boxes over a plausible architecture.
-
-A well-known system the person names, rather than their own work (the transformer architecture, the OAuth 2.0 authorization code flow, a TCP handshake), is drawn from its standard, textbook design with its standard names. Do not add parts of their own system to it unless they gave them.
-
-If the material is too thin (a repo name and nothing else), draw that one box and say what you could not see. Do not fill the gaps.
-
-## Names, ids, labels
-
-- Quote every label: `node api "API" shape server`.
-- The id is short, stable, and lowercase: `api`, `users-db`, `valid`.
-- The label is what a person reads. It can have spaces.
-- Refer to ids on edges, not to the label text.
-- Never reuse an id. Never rename an id on an edit unless the person asked.
-- Do not use ids `straight`, `curved`, `elbow`, `curve`, `shape`, or `color`.
-
-## Size
-
-Aim for 7 to 20 blocks. Under 7 is fine when the facts are few. Over 20, split into two diagrams or put a cluster in a `group`.
-
-A group is a dashed frame with a label, not a new system. Example: a group `edge` around the web and mobile apps, a group `data` around the databases.
+The rules and examples behind the diagrams skill: every shape, edge and style property, the edit operations, and worked examples. The language itself is specified in Ensemble's `docs/21_BLOCK_DIAGRAMS_DSL.md`.
 
 ## Direction and curves
 
@@ -136,19 +48,7 @@ Colour overrides are rare. `color red` on an error step is enough. Do not paint 
 - Two blocks can have several lines between them, drawn side by side: write a request and its reply as two lines, `edge app > api : "calls"` and `edge api > app : "answers"`, when both are in the source. `edge a > a : "retry"` is a loop.
 - A chain `edge a > b > c` is two edges. Prefer separate lines so each can have a label.
 
-## Self-check
-
-Before `hub_create_diagram` or `hub_update_diagram`:
-
-1. Call `hub_validate_diagram` with the full text.
-2. If `errors` is not 0, fix the lines it names and validate again.
-3. If `warnings` is not 0, fix those too. A warning means a block was invented or a word was skipped.
-4. Save only when `ok` is true.
-5. On create, pass `links` for every id the person pointed at.
-
-Do not call the write twice while it is waiting for Apply.
-
-## Editing an existing diagram
+## Edit operations and styling
 
 1. `hub_list_diagrams` if you do not have the id, then `hub_get_diagram`.
 2. Prefer `hub_edit_diagram`. A locked block cannot be removed or moved. Rename and colour changes keep the lock. Ids and layout lines stay.
@@ -170,6 +70,84 @@ Do not call the write twice while it is waiting for Apply.
 - A second diagram when they asked to edit the one in the list.
 
 ## Worked examples
+
+### A well-known system: the transformer, from its standard design
+
+```udl
+title Transformer (encoder-decoder)
+direction up
+curve elbow
+
+node inputs "Input tokens" shape parallelogram
+node in-embed "Input embedding" shape rectangle
+node in-pos "Positional encoding" shape circle
+group encoder "Encoder × N" {
+  node enc-attn "Multi-head self-attention" shape rectangle
+  node enc-norm1 "Add & norm" shape rectangle
+  node enc-ff "Feed forward" shape rectangle
+  node enc-norm2 "Add & norm" shape rectangle
+}
+node outputs "Output tokens (shifted right)" shape parallelogram
+node out-embed "Output embedding" shape rectangle
+node out-pos "Positional encoding" shape circle
+group decoder "Decoder × N" {
+  node dec-masked "Masked multi-head self-attention" shape rectangle
+  node dec-norm1 "Add & norm" shape rectangle
+  node dec-cross "Multi-head cross-attention" shape rectangle
+  node dec-norm2 "Add & norm" shape rectangle
+  node dec-ff "Feed forward" shape rectangle
+  node dec-norm3 "Add & norm" shape rectangle
+}
+node linear "Linear" shape rectangle
+node softmax "Softmax" shape rectangle
+node probs "Output probabilities" shape document
+
+edge inputs > in-embed
+edge in-pos > in-embed : "added"
+edge in-embed > enc-attn
+edge enc-attn > enc-norm1
+edge in-embed --> enc-norm1 : "residual"
+edge enc-norm1 > enc-ff
+edge enc-ff > enc-norm2
+edge enc-norm2 > dec-cross : "keys, values"
+edge outputs > out-embed
+edge out-pos > out-embed : "added"
+edge out-embed > dec-masked
+edge dec-masked > dec-norm1
+edge dec-norm1 > dec-cross : "queries"
+edge dec-cross > dec-norm2
+edge dec-norm2 > dec-ff
+edge dec-ff > dec-norm3
+edge dec-norm3 > linear
+edge linear > softmax
+edge softmax > probs
+```
+
+### A flowchart from a page that describes an expense policy
+
+```udl
+title Expense approval
+direction down
+
+node start "Expense submitted" shape circle
+node small "Under $500?" shape diamond
+node auto "Auto-approve" shape rectangle
+node manager "Manager review" shape actor
+node approved "Approved?" shape diamond
+node pay "Pay out" shape rounded
+node back "Return with a note" shape rectangle color red
+node done "Done" shape circle
+
+edge start > small
+edge small > auto : "yes"
+edge small > manager : "no"
+edge manager > approved
+edge approved > pay : "yes"
+edge approved > back : "no"
+edge auto > pay
+edge pay > done
+edge back --> start : "resubmit"
+```
 
 ### A task that names three steps
 

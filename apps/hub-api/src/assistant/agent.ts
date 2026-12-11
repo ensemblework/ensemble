@@ -65,7 +65,7 @@ import { NO_REPLY_FAILURE, REPLY_PROMPT, workReply, type OwnCall } from "./empty
 import { appsPrompt, ensureAppAccess, loadAppGrants, toolsForTurn, writeRefusal } from "./apps.js";
 import { loadConnections } from "./connections.js";
 import { isGuestIn } from "../sharing/context.js";
-import { advertisedTools, playbookText, findPlaybook, playbooksFor, routePlaybooks, type Playbook } from "./skills/index.js";
+import { advertisedTools, playbookText, findPlaybook, playbooksFor, routePlaybooks, shownPlaybooks, type Playbook } from "./skills/index.js";
 import { missingRefs, RefLookupError, refFields, resolveRefs } from "./tools/lookup.js";
 import { alignKeys, parseLeniently } from "./forgiving-input.js";
 import { resolveToolCall, unknownToolHint } from "./tool-aliases.js";
@@ -601,7 +601,7 @@ async function drive(
   const routeWords = args.routeBy ?? args.message;
   const active = new Map<string, Playbook>(
     routePlaybooks(
-      { message: routeWords, path: openPage?.path ?? args.page?.path, mentions: args.mentions, apps: connections.connected, customBoard: args.page?.surface?.filters?.customBoard === true },
+      { message: routeWords, path: openPage?.path ?? args.page?.path, mentions: args.mentions, apps: connections.connected, customBoard: args.page?.surface?.filters?.customBoard === true, nodeTurn: args.nodeInstructions !== undefined },
       playbooks,
     ).map((playbook) => [playbook.name, playbook]),
   );
@@ -647,12 +647,10 @@ async function drive(
   // Instructions stay the same from message to message; what this message is about goes in its context.
   const instructions = (ownWeb: boolean) =>
     assistantInstructions(state, {
-      timezone: settings.timezone,
       writeMode: writeModeNote(settings.assistant.writePolicy),
       persona: persona || undefined,
       // A guest's instructions already say the owner's apps are private.
       apps: isGuestIn(userId) ? undefined : appsPrompt(connections, settings),
-      playbooks,
       ...(!nodeTurn && hasModule(args.modules, "skills") ? { ownSkills: true } : {}),
       ...(spaces !== undefined ? { spaces } : {}),
       ...(args.where ? { where: args.where } : {}),
@@ -676,12 +674,14 @@ async function drive(
   const context = turnContext(openPage, {
     today: clock.date,
     weekday: clock.weekday,
-    timezone: settings.timezone,
+    // The zone today's date is in (the request's browser zone, else the saved one), so the date and its label agree.
+    timezone: zone,
     mentions: args.mentions?.length ? args.mentions.map((mention) => (mention.kind === "date" ? `${mention.label} (${mention.id})` : refLink(mention))).join("; ") : undefined,
     reference: args.referenceContext,
     // The person's pick is theirs, not page information: its own line, and only when its tool is offered this turn.
     ...(args.asks && tools.some((tool) => tool.name === LIKE_ME_TOOL[args.asks!]) ? { pick: LIKE_ME_NOTE[args.asks] } : {}),
-    playbooks: [...active.values()].map((playbook) => ({ title: playbook.title, text: playbookText(playbook, routeWords) })),
+    // A node turn has Node's own skills: a guide that includes one brings its tools, not that text twice.
+    playbooks: shownPlaybooks(active.values(), args.nodeInstructions !== undefined).map((playbook) => ({ title: playbook.title, text: playbookText(playbook, routeWords) })),
     ...(skills && skillsAgain ? { skills } : {}),
   });
   const history = prior.messages;

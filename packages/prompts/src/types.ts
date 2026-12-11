@@ -71,7 +71,7 @@ export type GuideRouting = {
   paths: readonly string[];
   /** Mention kinds that preload it. */
   mentions: readonly string[];
-  /** Skills of the registry whose instructions follow its steps (`block-diagrams`). */
+  /** Skills of the registry whose instructions follow its steps (`diagrams`), or one of their references (`diagrams/dsl`). */
   include: readonly string[];
   /** Where its steps start in the reference's text, after the frontmatter (they are that rest, trimmed). */
   bodyFrom: number;

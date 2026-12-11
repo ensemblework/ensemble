@@ -57,6 +57,12 @@ const WITH: Array<[string, string, string, Extra, boolean]> = [
   ["attached file", "Summarise the attached report", "files", { mentions: [{ kind: "file", id: "file-q3", label: "Q3 report.pdf" }] }, false],
   ["attached file", "Summarise the attached report", "files", { mentions: [{ kind: "file", id: "file-q3", label: "Q3 report.pdf" }] }, true],
   ["connected app", "Find last week's email from Acme in Gmail", "apps", { apps: true }, false],
+  // A guide that includes one of Node's skills: the assistant gets its text; a Node turn gets its tools, not the text.
+  ["news", "What are the 3 biggest tech news stories today? Give the source of each.", "research", {}, false],
+  ["news", "What are the 3 biggest tech news stories today? Give the source of each.", "research", {}, true],
+  // "Remember that…" keeps a personal skill in Hub chat; a Node turn keeps it in its own notes, so the guide does not route there.
+  ["remember", "Remember that I prefer bullet summaries", "personal-skills", {}, false],
+  ["remember", "Remember that I prefer bullet summaries", "personal-skills", {}, true],
 ];
 
 const GOOGLE = { provider: "google", account: "mira@fieldnote.example", scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/drive.readonly"], meta: null };

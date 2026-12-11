@@ -35,11 +35,13 @@ test("every skill says who reads it: Ensemble Node's 22, the agents' and the ass
   assert.deepEqual(
     all.filter((skill) => !forNodes.includes(skill)).map((skill) => [skill.name, skill.audience]),
     [
-      ["block-diagrams", ["assistant", "agent"]],
+      ["diagrams", ["assistant", "agent"]],
       ["ensemble", ["assistant", "agent"]],
       ["web-research", ["agent"]],
     ],
   );
+  // Node's own skills the assistant's guides include (their text unchanged).
+  assert.deepEqual(forNodes.filter((skill) => (skill.audience as readonly string[]).includes("assistant")).map((skill) => skill.name), ["research"]);
 });
 
 test("a node's skills: the process skills are p0, and each description says when to use it in under 500 characters", () => {
@@ -108,7 +110,7 @@ test("a skill no node reads is a document: headings, tables and code with -- all
 
 test("the ensemble skill's references with routing frontmatter are the assistant's guides: kept as written, routing compiled", () => {
   const head = "---\nname: ensemble\ndescription: Ensemble's own guides. Use when the assistant works in an area.\nlicense: MIT\nmetadata:\n  audience: assistant, agent\n---\nThe guides.\n";
-  const tasks = "---\nname: tasks\ntitle: Tasks and todos\nwhen: todos \u2014 and tasks\ntools: hub_list_tasks, hub_create_tasks\nmodule: workspace\nmatch: \\b(todo|task)s?\\b\npaths: /board, /tasks\nmentions: task\ninclude: ensemble\n---\nSteps \u2014 with a dash, as evaluated.\n\n\n  \n";
+  const tasks = "---\nname: tasks\ntitle: Tasks and todos\nwhen: todos and tasks\ntools: hub_list_tasks, hub_create_tasks\nmodule: workspace\nmatch: \\b(todo|task)s?\\b\npaths: /board, /tasks\nmentions: task\ninclude: ensemble\n---\nSteps, written as they are.\n\n\n  \n";
   const map = "Map of Ensemble:\n- Today /today.\n";
   const unix = generator("parseSkill", head, "ensemble", [{ file: "tasks.md", source: tasks }, { file: "map.md", source: map }]) as { references: Array<Record<string, unknown>> };
   const windows = generator("parseSkill", head, "ensemble", [{ file: "tasks.md", source: tasks.replace(/\n/g, "\r\n") }, { file: "map.md", source: map.replace(/\n/g, "\r\n") }]);
@@ -117,12 +119,12 @@ test("the ensemble skill's references with routing frontmatter are the assistant
   assert.deepEqual(mac, unix, "lone carriage returns too, as the assistant always read them");
   assert.deepEqual(unix.references.find((ref) => ref.path === "references/map.md"), { path: "references/map.md", text: "Map of Ensemble:\n- Today /today.", file: map }, "a reference that is not a guide follows the copy rules, and ships as it was");
   const guide = unix.references.find((ref) => ref.path === "references/tasks.md")!;
-  assert.equal(guide.text, tasks, "a guide byte for byte, dashes and all");
+  assert.equal(guide.text, tasks, "a guide byte for byte");
   assert.equal(guide.file, tasks);
   assert.deepEqual(guide.guide, {
     name: "tasks",
     title: "Tasks and todos",
-    when: "todos \u2014 and tasks",
+    when: "todos and tasks",
     tools: ["hub_list_tasks", "hub_create_tasks"],
     requires: [],
     appTools: false,
@@ -133,27 +135,38 @@ test("the ensemble skill's references with routing frontmatter are the assistant
     include: ["ensemble"],
     bodyFrom: tasks.indexOf("\n---\n") + 5,
   });
-  assert.equal(tasks.slice((guide.guide as { bodyFrom: number }).bodyFrom).trim(), "Steps \u2014 with a dash, as evaluated.", "its steps, stored once, in its text");
-  // A reference that is not a guide keeps the copy rules; a guide's frontmatter has its own.
+  assert.equal(tasks.slice((guide.guide as { bodyFrom: number }).bodyFrom).trim(), "Steps, written as they are.", "its steps, stored once, in its text");
+  // Every reference keeps the copy rules, a guide too; a guide's frontmatter has its own.
   assert.match(parsed(head, "ensemble", [{ file: "map.md", source: "a \u2014 b" }]), /references\/map\.md has an em dash/);
+  assert.match(parsed(head, "ensemble", [{ file: "tasks.md", source: tasks.replace("Steps,", "Steps \u2014") }]), /references\/tasks\.md has an em dash/);
+  assert.match(parsed(head, "ensemble", [{ file: "tasks.md", source: "---\nname: tasks\ntitle: Tasks\nwhen: todos\n---\n" }]), /has steps after its frontmatter, or includes a skill/);
+  assert.equal(parsed(head, "ensemble", [{ file: "tasks.md", source: "---\nname: tasks\ntitle: Tasks\nwhen: todos\ninclude: ensemble\n---\n" }]), "ok", "a guide that is another skill's text");
   assert.match(parsed(head, "ensemble", [{ file: "tasks.md", source: tasks.replace("mentions:", "colour: blue\nmentions:") }]), /frontmatter has colour/);
   assert.match(parsed(head, "ensemble", [{ file: "tasks.md", source: tasks.replace(/when: .*\n/, "") }]), /needs name, title and when/);
   assert.match(parsed(head, "ensemble", [{ file: "todos.md", source: tasks }]), /named as its file/);
   assert.match(parsed(head, "ensemble", [{ file: "tasks.md", source: tasks.replace(/match: .*\n/, "match: (todo\n") }]), /not a regular expression/);
-  // Another skill has no guides: its references keep the copy rules, frontmatter or not.
+  // Another skill has no guides: a reference with frontmatter there is compiled as text, notes and outer blank lines dropped.
   const other = head.replace("name: ensemble", "name: area");
-  assert.match(parsed(other, "area", [{ file: "tasks.md", source: tasks }]), /references\/tasks\.md has an em dash/);
+  const plain = generator("parseSkill", other, "area", [{ file: "tasks.md", source: tasks }]) as { references: Array<Record<string, unknown>> };
+  assert.equal(plain.references[0]!.guide, undefined);
 });
 
 test("a guide includes only a skill of the registry, and ships byte for byte", () => {
   const dir = join(scratch, "guides");
   mkdirSync(join(dir, "ensemble", "references"), { recursive: true });
   const head = "---\nname: ensemble\ndescription: Ensemble's own guides. Use when the assistant works in an area.\nlicense: MIT\nmetadata:\n  audience: assistant, agent\n---\nThe guides.\n";
-  const guide = "---\nname: pages\ntitle: Pages\nwhen: pages \u2014 notes\ninclude: missing\n---\n\nSteps.\n";
+  const guide = "---\nname: pages\ntitle: Pages\nwhen: pages and notes\ninclude: missing\n---\n\nSteps.\n";
   writeFileSync(join(dir, "ensemble", "SKILL.md"), head);
   writeFileSync(join(dir, "ensemble", "references", "pages.md"), guide);
   const read = `import { readSkills } from ${JSON.stringify(SCRIPT)}; try { readSkills(${JSON.stringify(dir)}); console.log("ok"); } catch (error) { console.log(error.message); }`;
   assert.match(execFileSync(process.execPath, ["--input-type=module", "-e", read], { encoding: "utf8" }), /include names missing, which is not one of these skills/);
+  writeFileSync(join(dir, "ensemble", "references", "pages.md"), guide.replace("include: missing", "include: ensemble/nothing"));
+  assert.match(execFileSync(process.execPath, ["--input-type=module", "-e", read], { encoding: "utf8" }), /include names ensemble\/nothing, which is not one of ensemble's references/);
+  // A guide's text keeps its front matter: another guide is never included, a skill or a plain reference is.
+  writeFileSync(join(dir, "ensemble", "references", "tasks.md"), "---\nname: tasks\ntitle: Tasks\nwhen: todos\n---\n\nSteps.\n");
+  writeFileSync(join(dir, "ensemble", "references", "pages.md"), guide.replace("include: missing", "include: ensemble/tasks"));
+  assert.match(execFileSync(process.execPath, ["--input-type=module", "-e", read], { encoding: "utf8" }), /include names ensemble\/tasks, which is a guide/);
+  rmSync(join(dir, "ensemble", "references", "tasks.md"));
   writeFileSync(join(dir, "ensemble", "references", "pages.md"), guide.replace("include: missing", "include: ensemble"));
   const out = join(scratch, "guides-share");
   const write = `import { readSkills, writeSharedSkills } from ${JSON.stringify(SCRIPT)}; writeSharedSkills(${JSON.stringify(out)}, { release: "1.2.3", skills: readSkills(${JSON.stringify(dir)}) });`;
@@ -167,16 +180,15 @@ test("a guide includes only a skill of the registry, and ships byte for byte", (
 test("the assistant's guides are the ensemble skill's references, each file as written", () => {
   const dir = `${SKILLS_DIR}ensemble/references/`;
   const files = readdirSync(dir).sort();
-  assert.ok(files.length >= 22 && files.includes("map.md"), `${files.length} guides`);
+  assert.ok(files.length >= 22 && !files.includes("map.md"), `${files.length} guides; the map is the skill's own instructions`);
   const references = SKILLS.ensemble.references;
   assert.deepEqual(references.map((ref) => ref.path).sort(), files.map((file) => `references/${file}`));
   for (const ref of references) {
     const file = readFileSync(`${dir}${ref.path.slice("references/".length)}`, "utf8");
     const guide = "guide" in ref ? ref.guide : undefined;
-    // The map follows the copy rules (compiled, then shipped with its newline); every guide is its file.
-    assert.equal(guide ? ref.text : `${ref.text}\n`, file, ref.path);
-    assert.equal(guide !== undefined, ref.path !== "references/map.md", `${ref.path}: a guide unless it is the map`);
-    for (const name of guide?.include ?? []) assert.ok(name in SKILLS, `${ref.path} includes ${name}`);
+    assert.equal(ref.text, file, ref.path);
+    assert.ok(guide, `${ref.path} is a guide`);
+    for (const name of guide.include) assert.ok(name.split("/")[0]! in SKILLS, `${ref.path} includes ${name}`);
   }
 });
 

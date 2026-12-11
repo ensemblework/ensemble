@@ -5,5 +5,8 @@ when: several actions where one creates a record another must use; complete a li
 tools: hub_run_workflow, hub_list_people, hub_list_projects, hub_list_tasks, hub_create_person, hub_create_project, hub_create_tasks, hub_create_page
 match: \b(then (attach|link|create|add|invite)|and (attach|link) (it|them)|workflow|dependent|everything together)\b
 ---
-Read existing targets and sources first. Propose the writes with hub_run_workflow title and ordered steps. Each step has id, tool and input. References are objects, for example {"$ref":"person.person.id"}, never guessed IDs or literal placeholder strings.
-Example: step person uses hub_create_person; step tasks uses hub_create_tasks with people [{"$ref":"person.person.id"}]. A project result is project.project.id; a page is page.id; created tasks are tasks.tasks.0.id. Use references only to earlier steps. Exact result fields come from the named tool. No read tools or nested workflows. One Apply approves the displayed plan; completed steps are checkpointed. A failed step stops the rest. Retry the same Apply to continue without repeating completed work. A running step interrupted before its receipt needs checking, not replay.
+Several writes where one needs a record another creates, proposed as one plan: read the existing targets first, then hub_run_workflow with a title and ordered steps, each with id, tool and input. Point at an earlier step's result with a reference object such as {"$ref":"person.person.id"}, never a guessed id or a placeholder string.
+
+Example: step person runs hub_create_person; step tasks runs hub_create_tasks with people [{"$ref":"person.person.id"}]. A project's id is project.project.id, a page's page.id, the first created task's tasks.tasks.0.id; the exact fields come from each tool's result. References point only at earlier steps; no read tools and no workflow inside a workflow.
+
+One Apply approves the plan shown. Finished steps are kept: a failed step stops the rest, and the same Apply again carries on without repeating them. A step cut off before its receipt is checked, not run again.

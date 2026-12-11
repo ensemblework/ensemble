@@ -46,7 +46,7 @@ Where a change usually needs a doc update:
 | Skills (`routes/skills.ts`, `src/skills`, `components/skills`), Ensemble's own skills (root `skills/`) | [`docs/04`](docs/04_MODULE_SKILL_FORGE.md) |
 | Context Bridge (`apps/context-bridge`, `apps/hub-api/src/bridge`) | [`docs/CONTEXT_BRIDGE.md`](docs/CONTEXT_BRIDGE.md) |
 | Plots (`app/(hub)/plots`, `src/plots`, `ensemble_agent/plots`) | [`docs/20_PLOTS_DESIGN.md`](docs/20_PLOTS_DESIGN.md) |
-| Block diagrams (`packages/block-diagrams`) | [`docs/21`](docs/21_BLOCK_DIAGRAMS_DSL.md), [`docs/21` cheat sheet](docs/21_BLOCK_DIAGRAMS_CHEATSHEET.md), [`docs/22`](docs/22_BLOCK_DIAGRAMS_FOR_AGENTS.md) and `skills/block-diagrams/SKILL.md` (22 and the skill are the same text) |
+| Block diagrams (`packages/block-diagrams`) | [`docs/21`](docs/21_BLOCK_DIAGRAMS_DSL.md), [`docs/21` cheat sheet](docs/21_BLOCK_DIAGRAMS_CHEATSHEET.md), [`docs/22`](docs/22_BLOCK_DIAGRAMS_FOR_AGENTS.md), and the `diagrams` skill (`skills/diagrams/SKILL.md`, `references/dsl.md`) |
 | Drawing (`packages/drawing`, `apps/hub-api/src/drawings`, `routes/drawings.ts`, `apps/hub-web/lib/draw`, `lib/api-draw.ts`) | [`packages/drawing/README.md`](packages/drawing/README.md), [`docs/stylus-drawing-build.md`](docs/stylus-drawing-build.md) (wins where it differs), [`docs/stylus-drawing-feature-plan.md`](docs/stylus-drawing-feature-plan.md#drawings-api-and-sync) |
 | Quick capture (`apps/quick-capture`) | [`docs/20_QUICK_CAPTURE.md`](docs/20_QUICK_CAPTURE.md) |
 | Desktop app (`apps/desktop`, `src/desktop`, `src/transfer`, `scripts/*desktop*`, `scripts/build-mac-dmg.sh`) | [`docs/DESKTOP.md`](docs/DESKTOP.md), [`docs/desktop/MAC_CHECKLIST.md`](docs/desktop/MAC_CHECKLIST.md), [`docs/desktop/WINDOWS_CHECKLIST.md`](docs/desktop/WINDOWS_CHECKLIST.md) |

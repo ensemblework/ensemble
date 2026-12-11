@@ -116,7 +116,7 @@ test("a load reads the one skill it names, never the space's index; a name is th
   const ours = (await hostedLoad(db, "a", "ensemble:web-research")) as { id: string; kind: string; content: string };
   assert.deepEqual([ours.id, ours.kind], ["ensemble:web-research", "ensemble"], "ensemble:<name> is always Ensemble's");
   assert.match(ours.content, /^<skill_content name="web-research" kind="ensemble">/);
-  assert.equal(((await hostedLoad(db, "a", "block-diagrams")) as { id: string }).id, "ensemble:block-diagrams", "Ensemble's by its name when the space has none");
+  assert.equal(((await hostedLoad(db, "a", "diagrams")) as { id: string }).id, "ensemble:diagrams", "Ensemble's by its name when the space has none");
   assert.equal(((await hostedLoad(db, "a", "a2")) as { id: string }).id, "a2");
   assert.equal(await hostedLoad(db, "a", "planning"), null, "a node's own skill is not an agent's");
   assert.ok(asked.every((query) => query.startsWith("load")), asked.join(", "));

@@ -12,7 +12,6 @@ import { DEFAULT_SETTINGS, personaBlock } from "@ensemble/shared-types";
 import { writeModeNote } from "../assistant/agent.js";
 import { appsPrompt } from "../assistant/apps.js";
 import type { AppConnection } from "../assistant/connections.js";
-import { playbooksFor } from "../assistant/skills/index.js";
 import { assistantInstructions, skillsBlock, turnContext } from "../assistant/state.js";
 import { TRIAGE_PROMPT } from "../connectors/triage.js";
 import { MEETING_AI_PROMPT } from "../connectors/meetings/ai.js";
@@ -50,11 +49,9 @@ export function promptCatalog(): PromptEntry[] {
   const state = { skills: [skill], user: { firstName: "Mira", onboardingRole: "engineer", spaceName: "Mira's space" } };
   const instructions = (ownWeb: boolean) =>
     assistantInstructions(state, {
-      timezone: "Europe/London",
       writeMode: writeModeNote(DEFAULT_SETTINGS.assistant.writePolicy),
       persona: personaBlock("engineer"),
       apps: appsPrompt({ connected: [SAMPLE_APP], broken: [], switchedOff: [] }, DEFAULT_SETTINGS),
-      playbooks: playbooksFor(),
       ownSkills: true,
       ...(ownWeb ? { ensembleWeb: "own" as const } : {}),
     });

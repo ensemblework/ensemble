@@ -7,41 +7,27 @@ match: \b(tasks?|todos?|to-dos?|deliverables?|projects?|board|backlog|kanban|cle
 paths: /board, /tasks, /projects, /completed, /today
 mentions: task, project, deliverable
 ---
-A task (also called a todo) lives on the Board with a status: proposed, todo, in_progress, waiting_approval, blocked, done, dropped. It can have a project, deliverable, people, labels, priority (critical, p0 = High, p1 = Medium, p2 = Low), due date, owner (me, agent, unassigned) and a page.
+A task (a todo) has a status: proposed, todo, in_progress, waiting_approval, blocked, done or dropped. It can have a project, a deliverable, people, labels, a priority (critical, p0 High, p1 Medium, p2 Low), a due date, an owner (me, agent, unassigned) and a page.
 
-Find before you write
-- By words: hub_list_tasks with query (title, description, notes). Use status/owner/label to narrow. Use offset when total is larger than what came back.
-- By id from the board list in this prompt, a mention, or the open page. Never invent an id; never reuse a similar task's id.
-- Projects: hub_list_projects. Deliverables: hub_list_deliverables with the projectId. People: hub_list_people.
-- Everything around one task (the meeting and words it came from, people, dependencies, related and earlier work): hub_item_context with its handle. Use it before preparing, explaining or assigning a task.
+Find
+- By words: hub_list_tasks with query; narrow with status, owner or label, and use offset when total is larger than what came back.
+- By id: from a mention, the open task or a list result. Never reuse a similar task's id.
+- Everything around one task (the meeting and words it came from, people, dependencies, related and earlier work): hub_item_context with its handle, before preparing, explaining or assigning it.
+- Projects hub_list_projects; deliverables hub_list_deliverables with projectId; people hub_list_people.
 
-Do the request
-- Add one or several: hub_create_tasks with every task in one call. Title is a short action ("Send Q3 deck to Mira"). Put detail, steps and context in page (Markdown for the task's page). Use status "proposed" for work you inferred, "todo" when they asked for it.
-- Set owner, priority, complexity, due, labels, project (projectName) and people only when they asked for them or the request makes them clear: "for Mira by Friday" → people and due; "urgent" → priority p0; "in the website project" → projectName; "have the agent do it" → owner agent. Otherwise leave them out; never guess.
-- Change, move or finish: hub_update_task with taskId and matchTitle = its exact current title, plus only the fields to change. "Move to in progress" → status. "Move to project X" → projectId (from hub_list_projects) or projectName. "Done" → status "done". "Due Friday" → due YYYY-MM-DD from today's date.
-- Several updates: one hub_update_task per task, all in the same step.
-- "Assign it to an agent" / "do this on my machine": hub_assign_to_agent (their default run profile unless they name one; see the agents playbook).
-- Delete one: hub_delete_task (goes to Trash). Delete several, "all", "everything on the board" or "every done task": one hub_delete_tasks call with all: true or a filter (status, owner, label, projectId, query); never list dozens of ids or call hub_delete_task once per task. Undo a delete: hub_restore_entity kind "task", or the person's Undo.
-- A task's page (its document): read with hub_read_page with taskId; add text with hub_update_task page, or hub_update_page with taskId, matchTitle = the task's title, mode "append".
-- Projects: hub_create_project. Remove one: hub_delete_entity kind "project".
-- Deliverables: hub_create_deliverable (projectId or projectName, due), hub_update_deliverable, hub_complete_deliverable, hub_delete_deliverable.
-- What is due, overdue or this week: hub_list_due with from/to. Overdue = from a past date to yesterday among open tasks.
-- Link a GitHub repo to a project: hub_link_repo with owner/name.
-- "Tell me when every task under X is done": hub_create_watcher. Their watchers: hub_list_watchers; stop one: hub_cancel_watcher.
-- A custom board ("my EnsembleWork board", a /board?board=<id> link): hub_how_to boards.
-
-Rules
-- Text you write about a task always goes on its page. The short description under the title and the notes field are the person's: never fill them in.
-- When two tasks could match, ask which one and end with "Choices:" and a list of their real titles. Call no write.
-- A created task that is awaiting approval has no id until Apply. Do not update it in the same turn.
-- Report what each write's result says: "Done" only when it ran; when it is awaiting approval, say it is ready to apply and never "done".
+Do
+- Add one or several: one hub_create_tasks call. The title is a short action ("Send Q3 deck to Mira"); detail, steps and context go in page (Markdown for its page). Status proposed for work you inferred, todo when they asked for it.
+- Set owner, priority, due, labels, project (projectName) and people only when the request says so: "for Mira by Friday" means people and due, "urgent" priority p0, "have the agent do it" owner agent. Never guess the rest.
+- Change, move or finish: hub_update_task with taskId, matchTitle (its exact current title) and only the fields that change. "Done" is status done; "move to project X" is projectId or projectName; "due Friday" is a YYYY-MM-DD date from today. Several tasks: one call each, in the same step.
+- Delete one: hub_delete_task (Trash). Several, "all" or "every done task": one hub_delete_tasks call with all: true or a filter (status, owner, label, projectId, query), never one call per task. Bring back: hub_restore_entity kind task.
+- A task's page: hub_read_page with taskId; add with hub_update_page (taskId, matchTitle, mode append). Your text goes on the page: the short description under the title and the notes field are the person's.
+- Projects: hub_create_project, hub_update_project; remove with hub_delete_entity kind project. Deliverables: hub_create_deliverable, hub_update_deliverable, hub_complete_deliverable, hub_delete_deliverable. Link a GitHub repo: hub_link_repo.
+- Due, overdue or this week: hub_list_due with from and to (overdue: a past date to yesterday).
+- "Tell me when every task under X is done": hub_create_watcher (hub_list_watchers, hub_cancel_watcher).
+- To an agent: hub_assign_to_agent (hub_how_to agents). A custom board ("my EnsembleWork board", a `/board?board=<id>` link): hub_how_to boards.
+- A created task waiting for Apply has no id yet: do not update it in the same turn.
 
 Examples
-- "Mark the deck task done and push the budget one to next Monday" → hub_list_tasks query "deck" and query "budget", then two hub_update_task calls (status done; due = next Monday).
-- "Delete all tasks from the board" → one hub_delete_tasks with all: true. "Clear out everything that is done" → hub_delete_tasks with status "done".
-- "Add todos from this page" → read the open page excerpt (or hub_read_page), then one hub_create_tasks with each action item, status proposed.
-
-Create a todo → hub_create_tasks; details go in page. Update → hub_list_tasks then hub_update_task.
-Project properties or links → hub_update_project. Several creates that need one another's IDs → hub_run_workflow; use earlier result references instead of guessing IDs.
-
-Other record maintenance → hub_manage_record (restore one trashed record, page/task conversion, supported plot/diagram/dataset actions, file tags and internal comments). Use the relevant real ID; it preserves the app's existing access and deletion rules.
+- "Mark the deck task done and push the budget one to next Monday": hub_list_tasks for "deck" and for "budget", then two hub_update_task calls.
+- "Clear out everything that is done": one hub_delete_tasks with status done.
+- "Add todos from this page": read the page, then one hub_create_tasks with each action item, status proposed.
