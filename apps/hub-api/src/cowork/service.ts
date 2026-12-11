@@ -318,6 +318,7 @@ function sessionJson(row: {
   seriesKey?: string | null;
   startedAt: Date;
   endedAt: Date | null;
+  updatedAt?: Date;
 }, withContent = true) {
   return {
     id: row.id,
@@ -335,6 +336,8 @@ function sessionJson(row: {
     inSeries: Boolean(row.seriesKey),
     startedAt: row.startedAt.toISOString(),
     endedAt: row.endedAt?.toISOString() ?? null,
+    /** When the notes, title or project last changed: a client keeping a draft tells a newer version from its own echo. */
+    updatedAt: row.updatedAt?.toISOString() ?? null,
     href: `/meetings?session=${row.id}`,
   };
 }

@@ -104,6 +104,31 @@ test("a note beside a list item keeps its line through the phone's key, and a pl
   assert.deepEqual(kept && "customData" in kept ? kept.customData?.ensemble?.anchor : null, { kind: "block", id: "Blk0Lecture1", line });
 });
 
+test("the phone's key reads a meeting's notes and saves them from the version it loaded; a save over a newer one is refused", async () => {
+  const mira = await person();
+  const phone = await h.asToken(mira, "mobile");
+  const meeting = await h.prisma.meetingSession.create({ data: { userId: mira.id, title: "Weekly" } });
+  const url = `/api/meetings/sessions/${meeting.id}`;
+  type Session = { session: { title: string; content: unknown; updatedAt: string | null } };
+  const loaded = (await phone.inject({ method: "GET", url })).json() as Session;
+  assert.equal(loaded.session.title, "Weekly");
+  assert.ok(loaded.session.updatedAt, "it says when it last changed");
+  const notes = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Ship on Friday." }] }] };
+  const saved = await phone.inject({ method: "PATCH", url, payload: { content: notes, _base: { content: loaded.session.content } } });
+  assert.equal(saved.statusCode, 200, saved.body);
+  const after = (saved.json() as Session).session;
+  assert.ok(Date.parse(after.updatedAt!) > Date.parse(loaded.session.updatedAt!), "a later version");
+  assert.match(JSON.stringify(after.content), /Ship on Friday\./);
+  // Edited elsewhere since the phone loaded it: the phone's save from the old version is refused, and nothing is written.
+  const stale = await phone.inject({ method: "PATCH", url, payload: { content: { ...notes, content: [] }, _base: { content: loaded.session.content } } });
+  assert.equal(stale.statusCode, 409, stale.body);
+  assert.equal((stale.json() as { code: string }).code, "SAVE_CONFLICT");
+  assert.match(JSON.stringify(((await phone.inject({ method: "GET", url })).json() as Session).session.content), /Ship on Friday\./);
+  // A title changed from the phone.
+  assert.equal((await phone.inject({ method: "PATCH", url, payload: { title: "Weekly sync" } })).statusCode, 200);
+  assert.equal(((await mira.inject({ method: "GET", url })).json() as Session).session.title, "Weekly sync");
+});
+
 test("ink the web draws on a page is read by the phone's key, and the phone's by the web", async () => {
   const mira = await person();
   const phone = await h.asToken(mira, "mobile");
