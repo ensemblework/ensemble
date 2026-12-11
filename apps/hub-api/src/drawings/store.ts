@@ -509,6 +509,9 @@ type CurrentRow = {
   agent_by: string | null;
   agent_change: string | null;
   agent_text: string | null;
+  /** The stored stroke's points and anchor, read only for an agent's write (`reshaped`). */
+  points: unknown;
+  anchor: unknown;
 };
 
 /**
@@ -537,6 +540,24 @@ function markedByAgent(element: StoredElement): StoredElement {
   return { ...element, customData: { ...("customData" in element ? element.customData : {}), ensemble: { ...ensemble, by: "agent" } } } as StoredElement;
 }
 
+/** The same JSON value, whatever the order of an object's keys (Postgres reorders them). */
+function sameJson(a: unknown, b: unknown): boolean {
+  const canon = (value: unknown): unknown =>
+    Array.isArray(value) ? value.map(canon) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([x], [y]) => x.localeCompare(y)).map(([key, item]) => [key, canon(item)])) : (value ?? null);
+  return JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+}
+
+/**
+ * Whether an agent's write changes what a stroke it did not write looks like or where it is anchored: new points, a
+ * new anchor, or bringing an erased stroke back (its tombstone keeps no points to compare with, so any ink could come
+ * back). Such a stroke is no longer the person's hand.
+ */
+function reshaped(sent: StoredElement, row: CurrentRow): boolean {
+  const points = "points" in sent ? sent.points : null;
+  const anchor = "customData" in sent ? ((sent.customData?.ensemble as { anchor?: unknown } | undefined)?.anchor ?? null) : null;
+  return !sameJson(points, row.points) || !sameJson(anchor, row.anchor);
+}
+
 /** A tombstone that keeps the marks of the agent ink it erased, so putting that ink back (Undo) keeps it Ensemble's. */
 function withMarks(element: StoredElement, row: CurrentRow | undefined): StoredElement {
   const marks = storedMarks(row);
@@ -562,7 +583,8 @@ type WriteInput = {
   agentInk?: boolean;
   /**
    * The request is an agent's (a key, the assistant: `writerOf`), not the person's: its new ink is marked
-   * `by: "agent"`, so it is never read or learned as the person's handwriting.
+   * `by: "agent"`, and so is a stroke of the person's it redraws or re-anchors (`reshaped`), so neither is ever read or
+   * learned as the person's handwriting.
    */
   byAgent?: boolean;
 };
@@ -615,7 +637,9 @@ async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prep
     ? await tx.$queryRaw<CurrentRow[]>`
         SELECT element_id, version, version_nonce, is_deleted, size, data->>'type' AS type,
           data->'customData'->'ensemble'->>'by' AS agent_by, data->'customData'->'ensemble'->>'change' AS agent_change,
-          data->'customData'->'ensemble'->>'text' AS agent_text
+          data->'customData'->'ensemble'->>'text' AS agent_text,
+          CASE WHEN ${input.byAgent === true} THEN data->'points' END AS points,
+          CASE WHEN ${input.byAgent === true} THEN data->'customData'->'ensemble'->'anchor' END AS anchor
         FROM drawing_elements
         WHERE page_id = ${input.pageId} AND element_id = ANY(${ids}::text[])`
     : [];
@@ -627,14 +651,17 @@ async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prep
   for (const sent of candidates) {
     const row = byId.get(sent.id);
     // New ink from an agent's request is marked as an agent's (and an agent's edit of it keeps that mark even when
-    // its own copy lacks it); what it may carry is then that mark, and only that.
-    const element = input.byAgent && !sent.isDeleted && (!row || (row.agent_by === "agent" && !agentMarks(sent).by)) ? markedByAgent(sent) : sent;
+    // its own copy lacks it); what it may carry is then that mark, and only that. So is a stroke of someone else's
+    // the request redraws, re-anchors or brings back changed: its look is the agent's now, not the person's hand.
+    const rewritten = Boolean(input.byAgent && !sent.isDeleted && row && row.agent_by !== "agent" && reshaped(sent, row));
+    const element = input.byAgent && !sent.isDeleted && (!row || rewritten || (row.agent_by === "agent" && !agentMarks(sent).by)) ? markedByAgent(sent) : sent;
     const stored = row ? { id: row.element_id, version: row.version, versionNonce: row.version_nonce } : null;
     if (stored && stored.version === element.version && stored.versionNonce === element.versionNonce) {
       accepted.push(element.id);
       continue;
     }
-    if (!input.agentInk && !element.isDeleted && !sameMarks(agentMarks(element), row ? storedMarks(row) : input.byAgent ? { by: "agent" } : {})) {
+    const expected = row ? (rewritten ? { ...storedMarks(row), by: "agent" } : storedMarks(row)) : input.byAgent ? { by: "agent" } : {};
+    if (!input.agentInk && !element.isDeleted && !sameMarks(agentMarks(element), expected)) {
       refused.push({ id: element.id, code: "custom_data", reason: "Only Ensemble marks ink as its own writing." });
       continue;
     }

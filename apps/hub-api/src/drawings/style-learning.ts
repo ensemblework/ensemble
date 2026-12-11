@@ -214,6 +214,9 @@ async function storedProfile(db: PrismaClient, account: string): Promise<{ versi
 
 /** Asked every few seconds while a pass runs: the stored glyphs are hashed as they are, not checked again. */
 export async function learningView(db: PrismaClient, account: string): Promise<LearningView> {
+  // Read before the state: a pass that commits and ends while the state is read must not be reported as finished
+  // with the state from before it. A poll that began during a pass says it is running; the next one is fresh.
+  const running = isLearning(account);
   const [state, row] = await Promise.all([loadState(db, account), db.drawingStyleProfile.findUnique({ where: { userId: account }, select: { profile: true } })]);
   const raw = (row?.profile as { glyphs?: unknown } | null)?.glyphs;
   const glyphs = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, Glyph>) : null;
@@ -222,7 +225,7 @@ export async function learningView(db: PrismaClient, account: string): Promise<L
     after: state.after ?? null,
     learned: ownKeys(glyphs, state.learned),
     attempt: state.attempt ?? null,
-    running: isLearning(account),
+    running,
     diagrams: state.diagrams ?? null,
   };
 }

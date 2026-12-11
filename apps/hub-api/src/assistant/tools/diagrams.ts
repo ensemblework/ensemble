@@ -1,4 +1,5 @@
 import { AGENT, madeAfter } from "../../diagrams/authorship.js";
+import { startedFromOf } from "../../diagrams/started-from.js";
 import { z } from "zod";
 import { judgeDiagramInk } from "../../drawings/store.js";
 import { applyDiagramEdits, explainDiagram, looksLikeMermaid, parseDiagram, patchDiagram, withoutOverlappingLayout, type DiagramModel, type DiagramOp } from "@ensemble/block-diagrams";
@@ -167,6 +168,7 @@ export const diagramTools = [
             source,
             document: laid.model as object,
             ...madeAfter(null, AGENT, true),
+            startedFrom: startedFromOf(input.text),
           },
         });
         for (const link of input.links ?? []) {

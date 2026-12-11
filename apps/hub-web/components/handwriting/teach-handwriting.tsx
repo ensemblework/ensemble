@@ -16,6 +16,7 @@ import { DiagramHabitsCard } from "./diagram-habits";
 import { useToast } from "@/components/toast";
 import { SectionCard, SettingRow, SkeletonRows, Toggle, cx } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
+import { setHandwritingAi } from "@/lib/handwriting-consent";
 import { DRAWING_STYLE_QUERY, type DrawingStyleView, type LearningView, drawingStyleApi } from "@/lib/api-draw-style";
 import {
   GUIDE,
@@ -117,9 +118,8 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
   const me = useQuery({ queryKey: ["me"], queryFn: api.me, staleTime: 30_000 });
   const allowed = me.data?.user.handwritingAi === true;
   const consent = useMutation({
-    mutationFn: ({ on }: { on: boolean; lost: { saved: boolean; unsaved: boolean } }) => api.updateMe({ handwritingAi: on }),
-    onSuccess: async (result, { on, lost }) => {
-      client.setQueryData<Awaited<ReturnType<typeof api.me>>>(["me"], (old) => (old ? { ...old, user: { ...old.user, ...result.user } } : old));
+    mutationFn: ({ on }: { on: boolean; lost: { saved: boolean; unsaved: boolean } }) => setHandwritingAi(client, on),
+    onSuccess: async (_result, { on, lost }) => {
       if (!on) {
         toast(handwritingOffNote(lost), { tone: "ok" });
         await onReload();

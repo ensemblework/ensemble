@@ -314,7 +314,6 @@ export function emptyModel(): DiagramModel {
 }
 
 export const STARTER_SOURCE = `title Untitled diagram
-direction down
 
 node start "Start" shape circle
 node next "Next step" shape rectangle
