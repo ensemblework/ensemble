@@ -59,6 +59,9 @@ export const AssistantRef = z.object({
 });
 export type AssistantRef = z.infer<typeof AssistantRef>;
 
+/** The most characters a held call's picture keeps (`AssistantToolCall.picture`). */
+export const PICTURE_MAX = 96_000;
+
 export const AssistantToolCall = z.object({
   id: z.string(),
   name: z.string(),
@@ -76,6 +79,11 @@ export const AssistantToolCall = z.object({
   refs: z.array(AssistantRef).optional(),
   /** The space the call acted in, when a turn reaches more than one (an Ensemble Node acting for its owner). */
   space: z.object({ id: z.string(), name: z.string() }).optional(),
+  /**
+   * A held write's picture of what it will do (SVG markup Ensemble drew: writing in the person's hand, a diagram),
+   * shown beside `summary`, which is its alt text.
+   */
+  picture: z.string().max(PICTURE_MAX).optional(),
 });
 export type AssistantToolCall = z.infer<typeof AssistantToolCall>;
 

@@ -256,6 +256,8 @@ export async function commentRoutes(app: FastifyInstance): Promise<void> {
           quote: z.string().optional(),
           tier: z.enum(["easy", "medium", "high", "max"]).optional(),
           actAs: ActAs.optional(),
+          /** "Write this like me" or "Draw this like me", picked where the person asked (assistant/agent.ts `likeMeOf`). */
+          asks: z.enum(["write", "draw"]).optional(),
         })
         .parse(request.body);
       await assertCommentPage(app.prisma, request.userId, kind, id);
@@ -347,6 +349,8 @@ export async function commentRoutes(app: FastifyInstance): Promise<void> {
           preamble: `This is an inline page request. For a requested diagram or plot, create the artifact using the appropriate tool; the page attaches it below your answer. New diagrams and plots are authorized immediately, but other writes still follow the configured approval policy. For plots, read the mentioned dataset's actual columns with hub_get_dataset; never invent data.`,
           inlineArtifacts: true,
           ...(sessionKey ? { subscription: { sessionKey, keepDays: ASK_KEEP_DAYS, title: await askSessionTitle(app.prisma, request.userId, { kind, id }), ...(earlier ? { history: earlier } : {}) } } : {}),
+          ...(body.asks ? { asks: body.asks } : {}),
+          askText: body.prompt,
           mentions: await resolveTypedMentions(app.prisma, request.userId, request.modules, body.prompt, [...(body.mentions ?? []), ...(body.content ? documentMentions(body.content) : [])]),
           referenceContext: [
             await commentPageText(app.prisma, request.userId, kind, id, body.content),

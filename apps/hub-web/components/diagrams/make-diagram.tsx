@@ -1,10 +1,11 @@
 "use client";
 
 import { useModuleOn } from "@/lib/use-module";
+import { useLikeMeChoices, type LikeMePick } from "../assistant/like-me";
 
-/** Opens the assistant with a prompt. It does not send the message. */
-export function prefillAssistant(text: string) {
-  window.dispatchEvent(new CustomEvent("ensemble:assistant-prefill", { detail: { text } }));
+/** Opens the assistant with a prompt, and the choice picked with it. It does not send the message. */
+export function prefillAssistant(text: string, asks?: LikeMePick) {
+  window.dispatchEvent(new CustomEvent("ensemble:assistant-prefill", { detail: { text, ...(asks ? { asks } : {}) } }));
 }
 
 /**
@@ -15,12 +16,22 @@ export function prefillAssistant(text: string) {
 export function MakeDiagramButton({ text, label = "Make a diagram", needsCode = false }: { text: string; label?: string; needsCode?: boolean }) {
   const diagramsOn = useModuleOn("diagrams");
   const codeOn = useModuleOn("code");
+  const likeMe = useLikeMeChoices();
   if (!diagramsOn || (needsCode && !codeOn)) return null;
   const prompt = codeOn ? text : withoutRepoReads(text);
+  // One under the other, as a menu's rows are.
   return (
-    <button type="button" className="btn-ghost" onClick={() => prefillAssistant(prompt)}>
-      {label}
-    </button>
+    <div className="flex flex-col items-start">
+      <button type="button" className="btn-ghost" onClick={() => prefillAssistant(prompt)}>
+        {label}
+      </button>
+      {/* The same diagram, drawn the way the person draws (their habits), with "Draw this like me" picked. */}
+      {likeMe.draw ? (
+        <button type="button" className="btn-ghost" onClick={() => prefillAssistant(prompt.replace("then hub_create_diagram", "then hub_draw_like_me"), "draw")}>
+          Draw it like me
+        </button>
+      ) : null}
+    </div>
   );
 }
 

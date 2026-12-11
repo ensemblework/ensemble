@@ -623,7 +623,7 @@ Selection comments keep quote/context anchors and report ambiguous or changed te
 
 While it is typed in the caret's line, `@ensemble` shows as Ensemble's chip, the question is tinted and the line ends with *↵ Ask Ensemble* (an empty one says what it can do); these are editor decorations only (`components/editor/ensemble-ask.ts`), and only where Enter sends a request (a page, task or meeting notes, not a public link).
 
-In the @ menu the row carries Ensemble's mark and an *AI* badge.
+In the @ menu the row carries Ensemble's mark and an *AI* badge. Under it, for someone who turned on "Let Ensemble's AI read and learn my handwriting" and taught it a hand, are **Write this like me** (and **Draw this like me**, with a diagram habit set or learned and diagrams on): each starts the request as "@ensemble Write this like me: …", which asks for writing in their own hand ([stylus build D6](stylus-drawing-build.md#d6-ai-reading-drawings-and-drawing-like-the-person)). A held write that draws (writing in the person's hand, a diagram drawn their way) shows a picture of it under its line, its alt text the line's own words.
 
 Comments never reserve document width or change the focus-mode reading column. Small gutter markers show thread counts; clicking a marker or highlighted text opens one compact, viewport-bounded thread overlay. Long quotes are limited to two lines; the thread scrolls independently. Close or Escape returns to writing.
 

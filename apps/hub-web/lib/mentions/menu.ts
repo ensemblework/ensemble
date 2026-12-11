@@ -70,6 +70,9 @@ export const KIND_LABEL: Record<string, string> = {
 const KIND_ORDER = ["people", "project", "task", "page", "meeting", "deliverable", "file", "diagram", "plot", "dataset", "repo", "skill"];
 
 const ASK_ENSEMBLE: MentionMenuItem = { type: "action", kind: "ensemble", id: "ask-ensemble", label: "Ask Ensemble", detail: "Ask about this page, or create a diagram or plot" };
+/** Asking Ensemble for writing in the person's own hand, or a diagram drawn their way: shown only when they are ready. */
+export const WRITE_LIKE_ME: MentionMenuItem = { type: "action", kind: "ensemble", id: "write-like-me", label: "Write this like me", detail: "Ensemble writes it in your handwriting, for you to confirm" };
+export const DRAW_LIKE_ME: MentionMenuItem = { type: "action", kind: "ensemble", id: "draw-like-me", label: "Draw this like me", detail: "Ensemble draws a diagram the way you draw, for you to confirm" };
 export const NEW_DIAGRAM: MentionMenuItem = { type: "create", kind: "diagram", id: "new-diagram", label: "New diagram", detail: "Start a blank diagram and mention it here" };
 
 const UNSCOPED_LIMIT = 10;
@@ -205,14 +208,15 @@ export function mentionItems(
   entities: EntitySource,
   diagramsOn: () => boolean | null,
   plotsOn: () => boolean | null,
-  options: { editor?: boolean } = {},
+  options: { editor?: boolean; likeMe?: { write: boolean; draw: boolean } } = {},
 ): MentionMenuItem[] {
   const diagrams = diagramsOn() === true;
   const plots = plotsOn() === true;
   const allowed = (kind: string) => (kind !== "diagram" || diagrams) && (kind !== "plot" && kind !== "dataset" ? true : plots);
   const groups = MENTION_GROUPS.filter((group) => allowed(group.kind));
   const needle = query.trim().toLowerCase();
-  if (!needle) return [...(options.editor ? [ASK_ENSEMBLE] : []), ...groups.map(groupItem)];
+  const likeMe = options.editor ? [...(options.likeMe?.write ? [WRITE_LIKE_ME] : []), ...(options.likeMe?.draw && diagrams ? [DRAW_LIKE_ME] : [])] : [];
+  if (!needle) return [...(options.editor ? [ASK_ENSEMBLE] : []), ...likeMe, ...groups.map(groupItem)];
 
   const typed = mentionQuery(query);
   if (typed) return allowed(typed.kind) ? scopedItems(typed.kind, typed.search, entities()) : [];
@@ -227,6 +231,10 @@ export function mentionItems(
   if (options.editor) {
     const quality = Math.min(matchQuality("Ask Ensemble", needle) ?? 9, matchQuality("ensemble", needle) ?? 9);
     if (quality <= 2) ranked.push({ item: ASK_ENSEMBLE, quality, automated: false, tier: -1, kind: 0, index: 0 });
+    for (const item of likeMe) {
+      const fit = Math.min(matchQuality(item.label, needle) ?? 9, matchQuality("handwriting", needle) ?? 9);
+      if (fit <= 2) ranked.push({ item, quality: fit, automated: false, tier: -1, kind: 0, index: 0 });
+    }
   }
   rows.forEach((row, index) => {
     if (!allowed(row.kind)) return;
@@ -257,10 +265,16 @@ export function mentionItems(
   ];
 }
 
+/** What an Ensemble action writes where the person asks: "@ensemble ", with the choice they picked when they picked one. */
+export function actionText(item: MentionMenuItem): string {
+  const id = "id" in item ? item.id : "";
+  return id === "write-like-me" ? "@ensemble Write this like me: " : id === "draw-like-me" ? "@ensemble Draw this like me: " : "@ensemble ";
+}
+
 /** What a plain text box gets when this item is picked, or null when the item does nothing there. */
 export function mentionInsertText(item: MentionMenuItem): string | null {
   if (item.type === "group") return `@${item.prefix}`;
-  if (item.type === "action") return "@ensemble ";
+  if (item.type === "action") return actionText(item);
   if (item.type === "entity" && item.kind in MENTION_PREFIX) return `${mentionToken(item.kind as MentionKind, item.label)} `;
   return null;
 }

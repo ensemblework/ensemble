@@ -773,6 +773,8 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       userId: spaceId,
       conversationId: conversationId!,
       message: transcript,
+      // Writing in the owner's hand needs the owner's own words to ask for it, never the room's transcript.
+      askText: fromNonOwner ? "" : ownerWords,
       activity,
       // Only where the owner's own words started it: a draft for someone else or a room-bound turn keeps the packet's routing.
       // A question turn routes no guides and keeps only a few reads of Ensemble's tools (node/question-tier.ts).

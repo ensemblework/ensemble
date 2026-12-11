@@ -7,6 +7,8 @@ import { Check, Copy, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AgentActivityMark } from "../motion/agent-activity-mark";
 import { MarkdownText } from "../markdown-text";
+import { HeldPicture } from "../assistant/held-picture";
+import { likeMeFromPrompt } from "../assistant/like-me";
 import { API, api, currentLink, responseErrorMessage, type AssistantToolCallRecord } from "@/lib/api";
 import { isSilentCancellation } from "@/lib/fetch-cancel";
 import { includedRefusal } from "@/lib/included";
@@ -188,10 +190,14 @@ function InlineToolCall({ call, conversationId, threadId }: { call: AssistantToo
     },
     onError: (error: Error) => toast(error.message, { tone: "error" }),
   });
+  const text = formatEntityText(call.error || call.summary || call.name, call.refs ?? [], { plain: true });
   return (
-    <div className="flex items-center gap-2 rounded-md border border-line px-2 py-1 text-[12px]">
-      <span className={call.state === "failed" ? "text-danger" : "text-muted"}>{formatEntityText(call.error || call.summary || call.name, call.refs ?? [], { plain: true })}</span>
-      {call.state === "awaiting_approval" ? <button type="button" className="btn ml-auto" disabled={apply.isPending} onClick={() => apply.mutate()}>Apply</button> : call.state === "ok" ? <span className="ml-auto text-muted">Done</span> : null}
+    <div className="rounded-md border border-line px-2 py-1 text-[12px]">
+      <div className="flex items-center gap-2">
+        <span className={call.state === "failed" ? "text-danger" : "text-muted"}>{text}</span>
+        {call.state === "awaiting_approval" ? <button type="button" className="btn ml-auto" disabled={apply.isPending} onClick={() => apply.mutate()}>Apply</button> : call.state === "ok" ? <span className="ml-auto text-muted">Done</span> : null}
+      </div>
+      {call.state === "awaiting_approval" && call.picture ? <HeldPicture svg={call.picture} alt={text} /> : null}
     </div>
   );
 }
@@ -223,7 +229,8 @@ export async function streamEnsemble(input: {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify({ prompt: input.prompt, parentId: input.parentId, quote: input.quote, content: input.content, mentions: input.mentions }),
+      // "@ensemble Write this like me: …" (the `@` menu's choice) asks for it explicitly, as the chat's picker does.
+      body: JSON.stringify({ prompt: input.prompt, parentId: input.parentId, quote: input.quote, content: input.content, mentions: input.mentions, asks: likeMeFromPrompt(input.prompt) }),
       signal: controller.signal,
     });
     if (!response.ok) {

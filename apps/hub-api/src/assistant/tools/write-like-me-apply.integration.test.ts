@@ -33,7 +33,7 @@ after(() => h.close());
 
 const MODULES = "diagrams,drawings,skills";
 const tool = drawingTools.find((entry) => entry.name === "hub_write_like_me")!;
-const ctxOf = (space: string): ToolContext => ({ prisma: h.prisma, app: h.app, userId: space, actor: "agent", modules: MODULES, settings: { ...DEFAULT_SETTINGS } }) as unknown as ToolContext;
+const ctxOf = (space: string): ToolContext => ({ prisma: h.prisma, app: h.app, userId: space, actor: "agent", modules: MODULES, likeMe: { write: true, draw: true }, settings: { ...DEFAULT_SETTINGS } }) as unknown as ToolContext;
 const p = (text: string, blockId: string) => ({ type: "paragraph", attrs: { blockId }, content: [{ type: "text", text }] });
 
 /** A small taught hand: h, e, l and o. */

@@ -1596,6 +1596,8 @@ export type AssistantToolCallRecord = {
   undoEntryId?: string | null;
   /** Records the result names: ids for links, titles to show instead. */
   refs?: AssistantRef[];
+  /** A held write's picture of what it will do (SVG Ensemble drew), shown beside `summary`, its alt text. */
+  picture?: string;
 };
 
 export type AssistantMessageRecord = {

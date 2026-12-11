@@ -25,7 +25,7 @@ after(() => h.close());
 const MODULES = "diagrams,drawings,skills";
 const tool = drawingTools.find((entry) => entry.name === "hub_write_like_me")!;
 type Ctx = Parameters<typeof tool.run>[0];
-const ctxOf = (space: string) => ({ prisma: h.prisma, app: h.app, userId: space, actor: "agent", modules: MODULES, settings: {} }) as unknown as Ctx;
+const ctxOf = (space: string) => ({ prisma: h.prisma, app: h.app, userId: space, actor: "agent", modules: MODULES, likeMe: { write: true, draw: true }, settings: {} }) as unknown as Ctx;
 const p = (text: string, blockId: string) => ({ type: "paragraph", attrs: { blockId }, content: [{ type: "text", text }] });
 
 /** A small taught hand: h, e, l and o. */
@@ -277,4 +277,47 @@ test("drawing like the person is pressed by the person only, and left out of Nod
   assert.equal(applied.statusCode, 200, applied.body);
   assert.equal(await h.prisma.blockDiagram.count({ where: { userId: user.id } }), 1);
   assert.ok(nodeWithoutTools({ webTools: true, fromNonOwner: true }).includes(drawTool.name));
+});
+
+// ---------------------------------------------------------------- asked for (W8, the asks)
+
+test("writing or drawing in the person's hand needs their ask: picked where they ask, or in their own words", async () => {
+  const { likeMeOf } = await import("../agent.js");
+  assert.deepEqual(likeMeOf("write", "add a note under Grow revenue"), { write: true, draw: false });
+  assert.deepEqual(likeMeOf("draw", "a diagram of the launch"), { write: false, draw: true });
+  assert.deepEqual(likeMeOf(undefined, "add “call Sam” under Grow revenue"), { write: false, draw: false }, "typed is the default");
+  for (const words of ["write it in my handwriting", "add this in my own hand", "handwritten please", "write that like me"]) assert.equal(likeMeOf(undefined, words).write, true, words);
+  for (const words of ["draw it the way I draw", "a diagram in my style", "draw this like me"]) assert.equal(likeMeOf(undefined, words).draw, true, words);
+
+  const { space, pageId } = await person();
+  const unasked = { ...ctxOf(space), likeMe: { write: false, draw: false } } as Ctx;
+  await assert.rejects(() => tool.prepare!(unasked, tool.input.parse({ route: "page", id: pageId, items: [{ kind: "write", text: "hello", at: { after: "b1" } }] })), /has not asked for their own handwriting/);
+  const drawTool = drawingTools.find((entry) => entry.name === "hub_draw_like_me")!;
+  await assert.rejects(() => drawTool.prepare!(unasked, drawTool.input.parse({ title: "Flow", text: 'node a "A" shape rectangle' })), /has not asked for a diagram drawn the way they draw/);
+});
+
+test("a held write shows a picture of itself: the writing in the person's hand, the notes on the diagram, the diagram drawn", async () => {
+  const { space, pageId } = await person();
+  const ctx = ctxOf(space);
+  const prepared = await tool.prepare!(ctx, tool.input.parse({ route: "page", id: pageId, items: [{ kind: "write", text: "hello", at: { after: "b1" } }] }));
+  const page = await tool.picture!(ctx, prepared as never);
+  assert.ok(page?.startsWith("<svg") && page.includes("<path"), "the strokes, drawn");
+  assert.ok(!page!.includes("<script"), "nothing in it runs");
+  const marks = await tool.prepare!(ctx, tool.input.parse({ route: "page", id: pageId, items: [{ kind: "mark", type: "underline", target: { block: "b2", quote: "Next" } }] }));
+  assert.equal(await tool.picture!(ctx, marks as never), null, "marks need the page's own text: no picture");
+
+  const flow = await diagram(space);
+  const notes = await tool.prepare!(ctx, tool.input.parse({ route: "diagram", id: flow.id, items: [{ kind: "write", text: "hello", at: { node: "a" } }] }));
+  const onDiagram = await tool.picture!(ctx, notes as never);
+  assert.ok(onDiagram?.includes("Start") && onDiagram.includes("<path"), "the diagram, with the note on its block");
+
+  await h.prisma.drawingStyleProfile.update({ where: { userId: space }, data: { profile: { ...hand(), diagram: { ...defaultStyleProfile().diagram, direction: "right", set: ["direction"] } } as object } });
+  const drawTool = drawingTools.find((entry) => entry.name === "hub_draw_like_me")!;
+  const drawn = await drawTool.prepare!(ctx, drawTool.input.parse({ title: "Flow", text: 'node a "Start" shape rectangle\nnode m "Middle" shape rectangle\nnode b "End" shape rectangle\nedge a > m\nedge m > b' }));
+  const picture = await drawTool.picture!(ctx, drawn as never);
+  assert.ok(picture?.startsWith("<svg") && picture.includes("End"));
+  // Laid out the way the person draws, as the preview says (left to right): three blocks in a row are wider than tall;
+  // stacked one under another they would be taller than wide.
+  const [, , width, height] = (/viewBox="([^"]+)"/.exec(picture!)?.[1] ?? "").split(/\s+/).map(Number);
+  assert.ok(width! > height!, `left to right: ${width} x ${height}`);
 });

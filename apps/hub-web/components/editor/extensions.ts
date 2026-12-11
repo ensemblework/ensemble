@@ -44,7 +44,8 @@ import { CodeCopy } from "./code-copy";
 import { BlockMath, InlineMath, MathKeys } from "./math";
 import { ChecklistItem } from "./check-item";
 import { menuRenderer, type MenuItem } from "./suggestion-menu";
-import { mentionItems, type EntitySource } from "@/lib/mentions/menu";
+import { actionText, mentionItems, type EntitySource } from "@/lib/mentions/menu";
+import { likeMeIn } from "../assistant/like-me";
 export type { EntitySource } from "@/lib/mentions/menu";
 export const ENTITY_MENTION_KEY = new PluginKey<{ active: boolean; query: string }>("entityMention");
 
@@ -290,7 +291,7 @@ export function editorExtensions(
         pluginKey: ENTITY_MENTION_KEY,
         allowSpaces: true,
         items: ({ query }) => {
-          const items = mentionItems(query, entities, diagramsOn, plotsOn, { editor: true });
+          const items = mentionItems(query, entities, diagramsOn, plotsOn, { editor: true, likeMe: likeMeIn(files.client?.() ?? null) });
           if (!currentLink()) return items;
           const invitation: MenuItem[] = [{ type: "action", kind: "ensemble", id: "join-ensemble", label: "Ask Ensemble", detail: "Join to use AI in your own workspace" }];
           if (/^diagrams?/i.test(query)) invitation.push({ type: "create", kind: "diagram", id: "join-diagram", label: "Create a diagram", detail: "Bring your ideas to life with Ensemble" });
@@ -300,7 +301,7 @@ export function editorExtensions(
           const item = props as unknown as MenuItem;
           if ((item.type === "action" || item.type === "create") && inviteForPublicAI()) return;
           if (item.type === "action") {
-            editor.chain().focus().insertContentAt(range, "@ensemble ").run();
+            editor.chain().focus().insertContentAt(range, actionText(item)).run();
             return;
           }
           if (item.type === "create") {

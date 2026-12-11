@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { parseDiagram, patchDiagram } from "@ensemble/block-diagrams";
+import { parseDiagram, patchDiagram, renderDiagramSvg } from "@ensemble/block-diagrams";
+import { placeMissing } from "@ensemble/block-diagrams/layout";
 import type { DiagramHabits } from "@ensemble/drawing";
 import { hasModule } from "@ensemble/shared-types/modules";
 import { defineTool, type ToolContext } from "../types.js";
@@ -82,6 +83,10 @@ export const drawLikeMeTool = defineTool({
   needs: "style",
   async prepare(ctx, raw) {
     const value = raw as Input;
+    // Only when the person asked for it: they picked "Draw this like me", or said so in their own words.
+    if (!ctx.likeMe?.draw) {
+      throw refusal("The person has not asked for a diagram drawn the way they draw. Use hub_create_diagram; to have it drawn like theirs, they pick “Draw this like me” where they ask, or say so in their own words.");
+    }
     checkModules(ctx);
     checkedText(value.text);
     const { profile } = await handOf(ctx, ctx.prisma, { glyphs: false });
@@ -90,6 +95,15 @@ export const drawLikeMeTool = defineTool({
       throw new Error("Ensemble does not know how the person draws diagrams yet: none set on Settings › Handwriting, and none learned from diagrams they made. Use hub_create_diagram, or ask them to set it.");
     }
     return { ...value, habits };
+  },
+  async picture(ctx, raw) {
+    // The diagram as it will be made: the text with the person's habits in it, drawn.
+    const value = raw as Input;
+    const { profile } = await handOf(ctx, ctx.prisma, { glyphs: false });
+    const model = parseDiagram(styledText(checkedText(value.text), profile.diagram)).model;
+    // Laid out as the diagram's own picture is (its direction, its edges), not stacked.
+    const laid = await placeMissing(model).catch(() => model);
+    return renderDiagramSvg(laid).replace(/^<\?xml[^>]*\?>\s*/, "");
   },
   async preview(ctx, raw) {
     const value = raw as Input;

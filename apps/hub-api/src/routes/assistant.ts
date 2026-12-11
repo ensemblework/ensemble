@@ -76,6 +76,8 @@ const TurnBody = z.object({
   referenceContext: z.string().optional(),
   /** Connected-app tools switched off for this conversation (tool-policy.ts); kept on it for later turns. */
   toolsOff: ToolsOff.optional(),
+  /** "Write this like me" or "Draw this like me", picked for this message (assistant/agent.ts `likeMeOf`). */
+  asks: z.enum(["write", "draw"]).optional(),
 });
 
 export async function assistantRoutes(app: FastifyInstance): Promise<void> {
@@ -506,6 +508,7 @@ export async function assistantRoutes(app: FastifyInstance): Promise<void> {
         messageId: userMessage.id,
         mentions,
         referenceContext: body.referenceContext,
+        ...(body.asks ? { asks: body.asks } : {}),
         ...(code ? { code } : {}),
         ...(toolsOff.length ? { toolsOff } : {}),
         signal: abort.signal,
