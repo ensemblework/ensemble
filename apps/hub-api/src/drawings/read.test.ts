@@ -81,7 +81,7 @@ test("notes beside two items of one list stay two pieces of handwriting", () => 
   assert.deepEqual(groups.map((group) => group.strokes.map((stroke) => stroke.id)), [["n1", "n2"], ["n3"]]);
 });
 
-test("a note's line is found among a block's lines by its words, its neighbours choosing between copies", () => {
+test("a note's line is found among a block's lines as the page finds it: by its words and its neighbours", () => {
   const lines = pageLines({
     type: "doc",
     content: [
@@ -89,10 +89,33 @@ test("a note's line is found among a block's lines by its words, its neighbours 
       { type: "bulletList", attrs: { blockId: "list" }, content: ["Yes", "Ship it?", "Yes", "Later"].map((words) => ({ type: "listItem", content: [p(words)] })) },
     ],
   }).lines;
-  assert.equal(lineIndexFor(lines, "list", { quote: "Yes", prefix: "Ship it?", suffix: "Later" }), 3, "the copy between its neighbours");
-  assert.equal(lineIndexFor(lines, "list", { quote: "Yes", prefix: "", suffix: "Ship it?" }), 1);
-  assert.equal(lineIndexFor(lines, "list", { quote: "Gone", prefix: "", suffix: "" }), undefined, "no line has its words");
-  assert.equal(lineIndexFor(lines, "b1", { quote: "Yes", prefix: "", suffix: "" }), undefined, "only in its own block");
+  assert.equal(lineIndexFor(lines, "list", { quote: "Yes", prefix: "Ship it?", suffix: "Later", start: 11 }), 3, "the copy between its neighbours");
+  assert.equal(lineIndexFor(lines, "list", { quote: "Yes", prefix: "", suffix: "Ship it?", start: 0 }), 1);
+  assert.equal(lineIndexFor(lines, "list", { quote: "Gone", prefix: "Nowhere", suffix: "", start: 0 }), undefined, "no line has its words");
+  assert.equal(lineIndexFor(lines, "b1", { quote: "Yes", prefix: "Ship it?", suffix: "Later", start: 11 }), undefined, "only in its own block");
+  // Its words edited, with both neighbours as they were.
+  assert.equal(lineIndexFor(lines, "list", { quote: "Maybe", prefix: "Ship it?", suffix: "Later", start: 11 }), 3);
+});
+
+test("a line's words are read as the page has them: a mention with its @, no line break, no equation", () => {
+  const item = (content: unknown[]) => ({ type: "listItem", content: [{ type: "paragraph", content }] });
+  const { lines } = pageLines({
+    type: "doc",
+    content: [
+      {
+        type: "bulletList",
+        attrs: { blockId: "list" },
+        content: [
+          item([{ type: "text", text: "Ask " }, { type: "mention", attrs: { label: "Mira", kind: "people", id: "p1" } }]),
+          item([{ type: "text", text: "Two" }, { type: "hardBreak" }, { type: "text", text: "lines" }]),
+          item([{ type: "text", text: "Area " }, { type: "inlineMath", attrs: { latex: "x^2" } }]),
+        ],
+      },
+    ],
+  });
+  assert.deepEqual(lines.map((line) => line.raw), ["Ask @Mira", "Twolines", "Area "]);
+  assert.equal(lineIndexFor(lines, "list", { quote: "Ask @Mira", prefix: "", suffix: "Twolines", start: 0 }), 0);
+  assert.equal(lineIndexFor(lines, "list", { quote: "Twolines", prefix: "Ask @Mira", suffix: "Area ", start: 9 }), 1);
 });
 
 test("a group's key changes when any of its strokes changes, and not with order", () => {

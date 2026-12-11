@@ -1,6 +1,6 @@
 import type { Node as PMNode } from "@tiptap/pm/model";
 import type { EditorView } from "@tiptap/pm/view";
-import { QUOTE_CONTEXT_MAX, QUOTE_MAX, storableSlice, type AnchorFrame, type AnchorLine, type Extent, type TextAnchor, type WordBox } from "@ensemble/drawing";
+import { QUOTE_CONTEXT_MAX, QUOTE_MAX, findLineIndex, storableSlice, type AnchorFrame, type AnchorLine, type Extent, type TextAnchor, type WordBox } from "@ensemble/drawing";
 import { BLOCK_ID_ATTR, isBlockId } from "@ensemble/shared-types/page-blocks";
 
 /**
@@ -352,9 +352,10 @@ type Read = (element: Element) => { text: string; runs: TextRun[] };
 const LINE_SELECTOR = "p, h1, h2, h3, h4, h5, h6";
 
 /**
- * The lines inside a block that holds more than one (a list's items, a quote's or a toggle's lines): its innermost
- * paragraphs and headings with words, in order, read in one pass over the block's text. Empty for a block of one
- * line (a paragraph, a heading, a code block), whose ink hangs on the block itself.
+ * The lines inside a block (a list's items, a quote's or a toggle's lines; a paragraph or a heading is one): its
+ * innermost paragraphs and headings with words, in order, read in one pass over the block's text. A code block has
+ * none. A line is recorded for ink only in a block of more than one (`lineAt`, the page's `lineFor`); a kept line is
+ * looked for among all of them, the last one left included.
  */
 export function linesOf(block: Element, read: Read = blockText): BlockLineAt[] {
   const { text, runs } = read(block);
@@ -368,7 +369,7 @@ export function linesOf(block: Element, read: Read = blockText): BlockLineAt[] {
     if (last?.dom === dom) last.end = end;
     else found.push({ dom, start: run.start, end });
   }
-  return found.length > 1 ? found.map(({ dom, start, end }) => ({ dom, start, text: text.slice(start, end) })) : [];
+  return found.map(({ dom, start, end }) => ({ dom, start, text: text.slice(start, end) }));
 }
 
 /** The index of the line nearest a stroke's middle (by each line's box, top and bottom), or -1 when none has a box. */
@@ -404,56 +405,41 @@ export function describeLine(lines: readonly BlockLineAt[], index: number, dy: n
   };
 }
 
-/** The line inside a block nearest a stroke's middle, as a block anchor keeps it (`dy` measured from the block's top now). */
+/**
+ * The line inside a block of several nearest a stroke's middle, as a block anchor keeps it (`dy` measured from the
+ * block's top now). Null in a block of one line, whose ink hangs on the block itself.
+ */
 export function lineAt(block: Element, middle: number, origin: DOMRect, read: Read = blockText): AnchorLine | null {
   const lines = linesOf(block, read);
+  if (lines.length < 2) return null;
   const index = nearestLine(lines, middle, (dom) => boxOf(dom, origin));
   const top = boxOf(block, origin);
   const line = lines[index] ? boxOf(lines[index].dom, origin) : null;
   return top && line ? describeLine(lines, index, line.y - top.y) : null;
 }
 
-/**
- * The line a block anchor keeps, found again among a block's `lines`: its index, or -1. A side agrees when the
- * line beside it still reads as kept (the line before ends with `prefix`, the line after starts with `suffix`;
- * no line there for ""). A line with the kept words and a side that agrees is it, the more sides the better;
- * failing that, a line whose words were edited is it when both sides agree, since the line between the same two
- * lines is that line. Among equals the nearest to where it began. Otherwise -1: the ink stays where it was drawn
- * in the block rather than move onto another line that only has the same words.
- */
+/** The line a block anchor keeps, found again among a block's `lines`: its index, or -1 (`findLineIndex`, shared with the server's reader). */
 export function findLine(lines: readonly BlockLineAt[], line: AnchorLine): number {
-  const agrees = (kept: string | undefined, beside: BlockLineAt | undefined, side: "before" | "after") => {
-    if (kept === undefined) return false;
-    if (!beside) return kept === "";
-    return kept !== "" && (side === "before" ? beside.text.endsWith(kept) : beside.text.startsWith(kept));
-  };
-  let best = -1;
-  let bestRank = 0;
-  lines.forEach((candidate, index) => {
-    const sides = Number(agrees(line.prefix, lines[index - 1], "before")) + Number(agrees(line.suffix, lines[index + 1], "after"));
-    const same = storableSlice(candidate.text, 0, QUOTE_MAX) === line.quote;
-    const rank = same ? (sides ? 2 + sides : 0) : sides === 2 ? 1 : 0;
-    if (!rank) return;
-    if (rank > bestRank || (rank === bestRank && Math.abs(candidate.start - line.start) < Math.abs(lines[best]!.start - line.start))) {
-      best = index;
-      bestRank = rank;
-    }
-  });
-  return best;
+  return findLineIndex(lines, line);
 }
 
 /**
- * The line a stroke shares with a note it is part of: of `notes` (strokes beside the same block, each with the
- * index of its line or null for none), the nearest whose box comes within `gap` of `box` (`strokeGroupGap`, as
- * the reader joins strokes into one piece of handwriting). Undefined when none is that near: the stroke takes the
- * line nearest it. So a note written over two of a list's lines stays one note beside its first.
+ * The line a stroke shares with a note it is part of, among `notes` beside the same block (each with the index of
+ * its line, or null for none): a stroke of the same burst of writing (`recent`: anchored a moment ago, or moved with
+ * it) whose box comes within `gap` of the stroke's (`strokeGroupGap`), or any note the stroke overlaps vertically
+ * (the middle of one within the other's height); the nearest of those. Undefined when none is: the stroke takes the
+ * line nearest it. So a note written in one go over two of a list's lines stays one, beside its first, while notes
+ * written apart beside neighbouring items (26 px apart in a list) keep their own lines.
  */
-export function sharedLine(box: Extent, notes: ReadonlyArray<{ box: Extent; line: number | null }>, gap: number): number | null | undefined {
+export function sharedLine(box: Extent, notes: ReadonlyArray<{ box: Extent; line: number | null; recent?: boolean }>, gap: number): number | null | undefined {
+  const middle = (extent: Extent) => (extent.minY + extent.maxY) / 2;
+  const within = (y: number, extent: Extent) => y >= extent.minY && y <= extent.maxY;
   let best: { line: number | null; distance: number } | undefined;
   for (const note of notes) {
     const dx = Math.max(0, note.box.minX - box.maxX, box.minX - note.box.maxX);
     const dy = Math.max(0, note.box.minY - box.maxY, box.minY - note.box.maxY);
-    if (dx > gap || dy > gap) continue;
+    const overlaps = within(middle(box), note.box) || within(middle(note.box), box);
+    if (!overlaps && !(note.recent && dx <= gap && dy <= gap)) continue;
     const distance = Math.hypot(dx, dy);
     if (!best || distance < best.distance) best = { line: note.line, distance };
   }

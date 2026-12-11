@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { anchorBlock, anchorElement, anchorIds, anchorOf, blockAnchorFor, elementBox, freeElement, nodeAnchorFor, placeElement } from "./anchor.js";
+import { anchorBlock, anchorElement, anchorIds, anchorOf, blockAnchorFor, elementBox, findLineIndex, freeElement, nodeAnchorFor, placeElement } from "./anchor.js";
 import { freedraw, rectangle } from "./fixtures.js";
 import type { Anchor } from "./types.js";
 import { validateElement } from "./validate.js";
@@ -175,5 +175,25 @@ describe("nodeAnchorFor", () => {
 
   it("leaves ink that crosses a node's edge free", () => {
     assert.equal(nodeAnchorFor({ x: 380, y: 10, w: 40, h: 10 }, nodes), null);
+  });
+});
+
+describe("findLineIndex", () => {
+  const lines = (...words: string[]) => {
+    let start = 0;
+    return words.map((text) => {
+      const line = { text, start };
+      start += text.length;
+      return line;
+    });
+  };
+  it("finds a line by its words and a neighbour, or by both neighbours when its words were edited", () => {
+    const kept = { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16 };
+    assert.equal(findLineIndex(lines("Draft the agenda", "Send the invites", "Book the venue", "Order food"), kept), 2);
+    assert.equal(findLineIndex(lines("Send the invites", "Book a bigger venue", "Order food"), kept), 1);
+    assert.equal(findLineIndex(lines("Send the invites", "Book a bigger venue", "Order lunch"), kept), -1);
+    // The last line left in its block: its words, with nothing beside it as when it was the only side kept.
+    assert.equal(findLineIndex(lines("Book the venue"), { ...kept, prefix: "", suffix: "" }), 0);
+    assert.equal(findLineIndex(lines("Book the venue"), kept), -1, "neither neighbour agrees: not found");
   });
 });

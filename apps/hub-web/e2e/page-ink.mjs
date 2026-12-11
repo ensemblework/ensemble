@@ -524,6 +524,8 @@ try {
   const foodAt = await wordBox(listed.page, "Order food");
   await pen(listed.cdp, line(listMargin, foodAt.y, listMargin, foodAt.y + foodAt.h, 10));
   await until(async () => (await serverInk("page", errandsId)).length === 2, "the second note is saved");
+  const secondNote = (await serverInk("page", errandsId)).find((element) => element.customData.ensemble.anchor.line?.quote !== "Book the venue");
+  assert.equal(secondNote?.customData.ensemble.anchor.line?.quote, "Order food", "written apart beside the next item: that item's line, not the note above's");
   await listed.page.mouse.click(foodAt.x + foodAt.w - 2, foodAt.y + foodAt.h / 2);
   await listed.page.keyboard.press("End");
   await listed.page.keyboard.type(" and drinks");
@@ -535,6 +537,37 @@ try {
   assert.equal(await listed.page.locator(".page-ink-status").count(), 0, "nothing lost");
   assert.deepEqual(listed.errors, [], listed.errors.join("\n"));
   await closeView(listed);
+
+  // ── Notes written apart beside three neighbouring items keep their own items when one is inserted between them ──
+  const chores = await call(session, "/api/pages", "POST", { title: "Chores" });
+  assert.equal(chores.status, 201, chores.text);
+  const choresId = chores.body.page.id;
+  assert.equal((await call(session, `/api/pages/${choresId}`, "PUT", { revision: 1, content: listOf("Sweep", "Mop", "Dust", "Iron") })).status, 200);
+  const chore = await open({ path: `/pages/${choresId}`, touch: true });
+  await chore.page.locator('.ProseMirror[contenteditable="true"]').waitFor();
+  const choreMargin = (await chore.page.locator(".block-editor-body").boundingBox()).x + (await chore.page.locator(".block-editor-body").boundingBox()).width + 30;
+  for (const [index, word] of ["Sweep", "Mop", "Dust"].entries()) {
+    const at = await wordBox(chore.page, word);
+    await pen(chore.cdp, line(choreMargin, at.y, choreMargin, at.y + at.h, 10));
+    await until(async () => (await serverInk("page", choresId)).length === index + 1, `the note beside ${word} is saved`);
+    // A moment between them, as between separate notes.
+    await chore.page.waitForTimeout(1_700);
+  }
+  const choreNotes = await serverInk("page", choresId);
+  assert.deepEqual(choreNotes.map((element) => element.customData.ensemble.anchor.line?.quote).sort(), ["Dust", "Mop", "Sweep"], "each note keeps its own item");
+  const mop = await wordBox(chore.page, "Mop");
+  await chore.page.mouse.click(mop.x + mop.w - 2, mop.y + mop.h / 2);
+  await chore.page.keyboard.press("End");
+  await chore.page.keyboard.press("Enter");
+  await chore.page.keyboard.type("Vacuum");
+  await chore.page.waitForTimeout(600);
+  for (const [index, word] of ["Sweep", "Mop", "Dust"].entries()) {
+    const at = await wordBox(chore.page, word);
+    const drawn = await boxOfStroke(chore.page, index);
+    assert.ok(Math.abs(drawn.y + drawn.height / 2 - (at.y + at.h / 2)) < 12, `the note beside ${word} is beside it after Vacuum is added (${Math.round(drawn.y)} beside ${Math.round(at.y)})`);
+  }
+  assert.deepEqual(chore.errors, [], chore.errors.join("\n"));
+  await closeView(chore);
 
   // ── A note written over two items stays one note beside its first; its item deleted, it stays where it was drawn ──
   const packing = await call(session, "/api/pages", "POST", { title: "Packing" });

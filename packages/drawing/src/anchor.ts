@@ -1,4 +1,6 @@
-import type { Anchor, BlockAnchor, DrawingElement, EnsembleData, NodeAnchor, Point, StoredElement, TextAnchor } from "./types.js";
+import { QUOTE_MAX } from "./limits.js";
+import type { Anchor, AnchorLine, BlockAnchor, DrawingElement, EnsembleData, NodeAnchor, Point, StoredElement, TextAnchor } from "./types.js";
+import { storableSlice } from "./validate.js";
 
 // Anchored ink stores geometry relative to what it is anchored to, so adding a paragraph above or dragging
 // a block rewrites no stroke. These helpers turn stored geometry into the host's coordinates and back.
@@ -241,6 +243,42 @@ export function nodeAnchorFor(box: Box, nodes: readonly Rect[]): Rect | null {
     const inside = box.x >= node.x && box.y >= node.y && box.x + box.w <= node.x + node.w && box.y + box.h <= node.y + node.h;
     if (inside && (!best || node.w * node.h < best.w * best.h)) best = node;
   }
+  return best;
+}
+
+/** A line of a block as a host reads it: its words, and where they begin in the block's text. */
+export interface BlockLineText {
+  text: string;
+  start: number;
+}
+
+/**
+ * The line a block anchor keeps (`BlockAnchor.line`), found again among a block's `lines`, top to bottom: its index,
+ * or -1. The page and the server's reader both use it. A side agrees when the line beside it still reads as kept
+ * (the line before ends with `prefix`, the line after starts with `suffix`; no line there for ""). A line with the
+ * kept words and a side that agrees is it, the more sides the better; failing that, a line whose words were edited
+ * is it when both sides agree, since the line between the same two lines is that line. Among equals, the nearest to
+ * where it began. Otherwise -1: the ink stays where it was drawn in the block rather than move onto another line
+ * that only has the same words.
+ */
+export function findLineIndex(lines: readonly BlockLineText[], line: Pick<AnchorLine, "quote" | "prefix" | "suffix" | "start">): number {
+  const agrees = (kept: string | undefined, beside: BlockLineText | undefined, side: "before" | "after") => {
+    if (kept === undefined) return false;
+    if (!beside) return kept === "";
+    return kept !== "" && (side === "before" ? beside.text.endsWith(kept) : beside.text.startsWith(kept));
+  };
+  let best = -1;
+  let bestRank = 0;
+  lines.forEach((candidate, index) => {
+    const sides = Number(agrees(line.prefix, lines[index - 1], "before")) + Number(agrees(line.suffix, lines[index + 1], "after"));
+    const same = storableSlice(candidate.text, 0, QUOTE_MAX) === line.quote;
+    const rank = same ? (sides ? 2 + sides : 0) : sides === 2 ? 1 : 0;
+    if (!rank) return;
+    if (rank > bestRank || (rank === bestRank && Math.abs(candidate.start - line.start) < Math.abs(lines[best]!.start - line.start))) {
+      best = index;
+      bestRank = rank;
+    }
+  });
   return best;
 }
 

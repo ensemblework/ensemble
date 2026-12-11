@@ -266,11 +266,14 @@ describe("ink beside a line inside a block", () => {
     return lines[findLine(lines, line)] ?? null;
   };
 
-  it("lists a block's lines with where each starts in its text; a block of one line has none", () => {
+  it("lists a block's lines with where each starts in its text; a line is kept only in a block of more than one", () => {
     const lines = linesOf(list("Send the invites", "Book the venue", "Order food"));
     assert.deepEqual(lines.map((line) => [line.text, line.start]), [["Send the invites", 0], ["Book the venue", 16], ["Order food", 30]]);
-    assert.deepEqual(linesOf(page({ id: "a", text: "One paragraph" })[0]!.dom), []);
-    assert.deepEqual(linesOf(list("Only item")), [], "one line: the ink hangs on the block");
+    assert.deepEqual(linesOf(page({ id: "a", text: "One paragraph" })[0]!.dom).map((line) => line.text), ["One paragraph"]);
+    assert.equal(lineAt(list("Only item"), 5, origin), null, "one line: the ink hangs on the block");
+    // But the last line left in a list is still found: a note beside it keeps following it.
+    const kept = lineAt(list("Send the invites", "Book the venue"), 2, origin)!;
+    assert.equal(found(list("Send the invites"), kept)?.dom.textContent, "Send the invites");
   });
 
   it("keeps the line nearest a stroke: its words, the lines beside it, and how far below the block's top it is", () => {
@@ -341,12 +344,27 @@ describe("ink beside a line inside a block", () => {
     assert.equal(findLine(linesOf(toggle), body), 1);
   });
 
-  it("keeps a stroke written into a note on the note's line, so one note over two lines stays one", () => {
-    // The note's first stroke is beside line 1; its second line of writing is beside line 2, 6 px below the first.
-    const notes = [{ box: { minX: 700, minY: 22, maxX: 760, maxY: 38 }, line: 1 }];
-    assert.equal(sharedLine({ minX: 702, minY: 44, maxX: 750, maxY: 58 }, notes, 12), 1, "within the gap: the note's line");
-    assert.equal(sharedLine({ minX: 702, minY: 64, maxX: 750, maxY: 78 }, notes, 12), undefined, "further: a note of its own");
+  it("keeps a stroke of the same burst of writing on its note's line, so one note over two lines stays one", () => {
+    // The note's first line is beside line 1; its second line of writing, 6 px below, is beside line 2.
+    const first = { box: { minX: 700, minY: 22, maxX: 760, maxY: 38 }, line: 1, recent: true };
+    assert.equal(sharedLine({ minX: 702, minY: 44, maxX: 750, maxY: 58 }, [first], 12), 1, "written in one go: the note's line");
+    assert.equal(sharedLine({ minX: 702, minY: 64, maxX: 750, maxY: 78 }, [first], 12), undefined, "further: a note of its own");
+    assert.equal(sharedLine({ minX: 702, minY: 44, maxX: 750, maxY: 58 }, [{ ...first, recent: false }], 12), undefined, "written apart: its own line");
     // The nearer of two notes, and a note that hangs on the block itself.
-    assert.equal(sharedLine({ minX: 702, minY: 44, maxX: 750, maxY: 58 }, [...notes, { box: { minX: 700, minY: 60, maxX: 760, maxY: 70 }, line: null }], 12), null);
+    assert.equal(sharedLine({ minX: 702, minY: 44, maxX: 750, maxY: 58 }, [first, { box: { minX: 700, minY: 60, maxX: 760, maxY: 70 }, line: null, recent: true }], 12), null);
+  });
+
+  it("keeps notes beside neighbouring list items apart: items 26.4 px apart, as the page sets them", () => {
+    const pitch = 26.4;
+    // Notes from an item's top to its bottom (about 19 px), written one after another.
+    const note = (item: number, recent = false) => ({ box: { minX: 700, minY: item * pitch + 4, maxX: 710, maxY: item * pitch + 23 }, line: item, recent });
+    const second = note(1).box;
+    assert.equal(sharedLine(second, [note(0)], 18.4), undefined, "a note written later beside the next item has its own line");
+    // Ticks 12 px tall down a checklist, quickly: still each item's own.
+    const tick = (item: number) => ({ box: { minX: 700, minY: item * pitch + 7, maxX: 712, maxY: item * pitch + 19 }, line: item, recent: true });
+    assert.equal(sharedLine(tick(1).box, [tick(0)], 12), undefined);
+    assert.equal(sharedLine(tick(2).box, [tick(0), tick(1)], 12), undefined, "no chain down the list");
+    // A stroke over a note written earlier (crossing a t, a dot): that note's line.
+    assert.equal(sharedLine({ minX: 702, minY: pitch + 12, maxX: 712, maxY: pitch + 12 }, [note(1)], 12), 1);
   });
 });

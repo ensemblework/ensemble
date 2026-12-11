@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { PageNode } from "@ensemble/shared-types";
-import { QUOTE_MAX, anchorOf, frameBounds, strokeGroupGap, strokeShape, type Anchor, type AnchorLine, type FreedrawElement, type StoredElement, type TextAnchor } from "@ensemble/drawing";
+import { anchorOf, findLineIndex, frameBounds, strokeGroupGap, strokeShape, type Anchor, type AnchorLine, type FreedrawElement, type StoredElement, type TextAnchor } from "@ensemble/drawing";
 
 // Reading ink as text (docs/stylus-drawing-build.md, D6 "Reading"): what an agent sees of a drawing. Typed text,
 // marks on it, shapes and arrows are read from the stored elements with no model; handwriting is grouped into
@@ -10,8 +10,8 @@ import { QUOTE_MAX, anchorOf, frameBounds, strokeGroupGap, strokeShape, type Anc
 /**
  * A line of a page as an agent reads it. `id` is the block id ink anchors to (its own or its nearest parent's);
  * `ids` is every block id it sits in, outermost first, so ink on a list prints after the list's last line.
- * `raw` is the line's own words as the page has them (no list mark, not trimmed), to find the line a note
- * beside it keeps (`AnchorLine`).
+ * `raw` is the line's own words as the page editor's text has them (`lineText`: no list mark, not trimmed; empty
+ * for a code block, which keeps no line), to find the line a note beside it keeps (`AnchorLine`).
  */
 export type BlockLine = { id: string | null; ids: readonly string[]; text: string; raw: string; space: boolean };
 
@@ -23,6 +23,21 @@ function inlineText(nodes: readonly PageNode[] | undefined): string {
       if (node.type === "mention") return String(node.attrs?.label ?? "");
       if (node.type === "inlineMath") return `$${String(node.attrs?.latex ?? "")}$`;
       return inlineText(node.content);
+    })
+    .join("");
+}
+
+/**
+ * A line's words as the page editor's text has them, to find the line a note keeps (`AnchorLine`): a mention as
+ * `@label`, as the editor writes it; nothing for a line break or an equation, which are no text there.
+ */
+function lineText(nodes: readonly PageNode[] | undefined): string {
+  return (nodes ?? [])
+    .map((node) => {
+      if (node.type === "text") return node.text ?? "";
+      if (node.type === "mention") return `@${String(node.attrs?.label ?? "")}`;
+      if (node.type === "hardBreak" || node.type === "inlineMath") return "";
+      return lineText(node.content);
     })
     .join("");
 }
@@ -57,8 +72,8 @@ export function pageLines(content: unknown): PageLines {
     const ids = own ? [...chain, own] : chain;
     const id = ids.at(-1) ?? null;
     if (TEXT_BLOCKS.has(node.type)) {
-      const raw = inlineText(node.content);
-      const text = raw.trim();
+      const text = inlineText(node.content).trim();
+      const raw = node.type === "codeBlock" ? "" : lineText(node.content);
       const heading = node.type === "heading" ? `${"#".repeat(Math.min(6, Math.max(1, Number(node.attrs?.level ?? 2))))} ` : "";
       const space = node.type === "paragraph" && typeof node.attrs?.space === "number" && node.attrs.space > 0;
       if (text || space || own) lines.push({ id, ids, text: text ? `${prefix}${heading}${text}` : "", raw, space: !text && space });
@@ -81,22 +96,20 @@ export function pageLines(content: unknown): PageLines {
 }
 
 /**
- * The index among a page's `lines` of the line inside block `id` that a note beside it keeps: a line of the
- * block with its words (`raw`, cut as the quote was), the one whose neighbours in the block still read as kept
- * first. Undefined when none has them: the note then reads after the block's last line.
+ * The index among a page's `lines` of the line inside block `id` that a note beside it keeps: found among the
+ * block's lines with their words (`raw`) as the page finds it (`findLineIndex`, shared with the page). Undefined when
+ * no line is it: the note then reads after the block's last line.
  */
-export function lineIndexFor(lines: readonly BlockLine[], id: string, line: Pick<AnchorLine, "quote" | "prefix" | "suffix">): number | undefined {
-  const inBlock = lines.map((item, index) => ({ item, index })).filter(({ item }) => item.ids.includes(id) && item.raw);
-  const words = (raw: string) => raw.slice(0, line.quote.length) === line.quote && (raw.length === line.quote.length || line.quote.length >= QUOTE_MAX - 1);
-  let best: { index: number; sides: number } | undefined;
-  inBlock.forEach(({ item, index }, at) => {
-    if (!words(item.raw)) return;
-    const before = inBlock[at - 1]?.item.raw;
-    const after = inBlock[at + 1]?.item.raw;
-    const sides = Number(before === undefined ? line.prefix === "" : !!line.prefix && before.endsWith(line.prefix)) + Number(after === undefined ? line.suffix === "" : !!line.suffix && after.startsWith(line.suffix));
-    if (!best || sides > best.sides) best = { index, sides };
+export function lineIndexFor(lines: readonly BlockLine[], id: string, line: Pick<AnchorLine, "quote" | "prefix" | "suffix" | "start">): number | undefined {
+  const inBlock = lines.flatMap((item, index) => (item.ids.includes(id) && item.raw ? [{ item, index }] : []));
+  let start = 0;
+  const texts = inBlock.map(({ item }) => {
+    const text = { text: item.raw, start };
+    start += item.raw.length;
+    return text;
   });
-  return best?.index;
+  const found = findLineIndex(texts, line);
+  return found < 0 ? undefined : inBlock[found]!.index;
 }
 
 /** A page's lines (see pageLines). */

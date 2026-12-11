@@ -31,6 +31,8 @@ export type InkStrokeShape = {
   shape: "loop" | "line" | "other";
   /** A mark drawn once per line of its words (`Placement.copies`): the centre line of each further copy. */
   copies?: ReadonlyArray<readonly Point[]>;
+  /** The strokes anchored in this same step (this one, or every stroke a move carries): not yet where they are going. */
+  moving?: readonly string[];
 };
 
 /** A placement moved by an offset, every copy with it. */
@@ -720,7 +722,7 @@ export class InkStore {
       const placement = this.placement(selection.frameId, element);
       if (!placement) return [];
       // The whole re-anchored element is the change: a move to free ink drops its customData.
-      return [bump(this.anchored(host, element, shiftPlace(placement, offset.x, offset.y), placement))];
+      return [bump(this.anchored(host, element, shiftPlace(placement, offset.x, offset.y), { from: placement, moving: selection.ids }))];
     });
     this.commit(selection.frameId, moved, { input });
   }
@@ -731,12 +733,13 @@ export class InkStore {
    */
   moveElements(frameId: string, moves: ReadonlyArray<{ id: string; dx: number; dy: number }>, input: InkChangeMeta["input"] = "pointer"): void {
     const host = this.host(frameId);
+    const moving = moves.map((move) => move.id);
     const moved = moves.flatMap(({ id, dx, dy }) => {
       const element = this.element(frameId, id);
       if (!element || !isFreedraw(element) || (dx === 0 && dy === 0)) return [];
       const placement = this.placement(frameId, element);
       if (!placement) return [];
-      return [bump(this.anchored(host, element, shiftPlace(placement, dx, dy), placement))];
+      return [bump(this.anchored(host, element, shiftPlace(placement, dx, dy), { from: placement, moving }))];
     });
     if (moved.length) this.commit(frameId, moved, { input });
   }
@@ -778,17 +781,27 @@ export class InkStore {
    * The element anchored to what the host says it now marks or sits beside (`anchorFor`), keeping where it
    * is drawn (`place`) and the size it has on screen; free ink when the host has no anchor for it. Writes
    * `customData.ensemble.at` (and a block anchor's column width) through `anchorElement`. A mark drawn once per
-   * line goes by every copy (`InkStrokeShape.copies`). Moved from `from` and still over the same words (a nudge),
-   * a mark keeps its anchor as drawn and only moves within it.
+   * line goes by every copy (`InkStrokeShape.copies`). Moved from `from` and still over the same words where they
+   * were (a nudge), a mark keeps its anchor as drawn and only moves within it. `moving`: the strokes anchored in the
+   * same step (default: this one), which the host leaves out of what is already there.
    */
-  anchored(host: InkFrameHost | null, element: FreedrawElement, place: StrokePlace, from?: StrokePlace): FreedrawElement {
+  anchored(host: InkFrameHost | null, element: FreedrawElement, place: StrokePlace, options: { from?: StrokePlace; moving?: readonly string[] } = {}): FreedrawElement {
+    const { from } = options;
     const [centre = [], ...copies] = framePolylines(element, place).map((line) => line.map(([x, y]) => ({ x, y })));
     const bounds = pointsBounds(centre.map((p) => [p.x, p.y] as const));
     const sized = rescaleStroke(element, place.scaleX, place.scaleY);
     const origin = { x: place.x, y: place.y };
-    const anchor = host?.anchorFor?.({ bounds, points: centre, highlighter: isHighlighter(element), shape: strokeShape(centre), ...(copies.length ? { copies } : {}) }) ?? null;
+    const moving = options.moving ?? [element.id];
+    const anchor = host?.anchorFor?.({ bounds, points: centre, highlighter: isHighlighter(element), shape: strokeShape(centre), moving, ...(copies.length ? { copies } : {}) }) ?? null;
     const before = ensembleData(element)?.anchor;
-    if (from && anchor?.kind === "text" && before?.kind === "text" && anchor.block === before.block && anchor.quote === before.quote && from.scaleX && from.scaleY) {
+    // The same words where they were: the same occurrence of them in their block, not another "the" further along.
+    const sameWords =
+      anchor?.kind === "text" &&
+      before?.kind === "text" &&
+      anchor.block === before.block &&
+      anchor.quote === before.quote &&
+      (anchor.start === before.start || (anchor.prefix === before.prefix && anchor.suffix === before.suffix));
+    if (from && sameWords && from.scaleX && from.scaleY) {
       const data = ensembleData(element);
       return {
         ...element,
