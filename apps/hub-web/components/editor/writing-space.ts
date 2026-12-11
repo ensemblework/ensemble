@@ -252,7 +252,11 @@ const FORWARD_KEYS = ["Delete", "Mod-Delete", ...(MAC ? ["Ctrl-d", "Ctrl-Alt-Bac
 const deletingKeys = keydownHandler(
   Object.fromEntries([...BACKWARD_KEYS.map((key) => [key, deleteBackward] as const), ...FORWARD_KEYS.map((key) => [key, deleteForward] as const)]),
 );
-const isDeletingKey = (event: KeyboardEvent) => event.key === "Backspace" || event.key === "Delete" || (MAC && event.ctrlKey && (event.key === "h" || event.key === "d"));
+/**
+ * Whether the keymap binds the key to one of these deletions, asked of the keymap itself: a key's name can differ from
+ * its binding (Option+D on a Mac keyboard arrives as "∂" and is matched as Alt-d by its key code).
+ */
+const boundDeletion = keydownHandler(Object.fromEntries([...BACKWARD_KEYS, ...FORWARD_KEYS].map((key) => [key, () => true])));
 
 /** A deletion the browser is about to make itself (`beforeinput`), as document positions. */
 function targetRange(view: EditorView, event: InputEvent): { from: number; to: number } | null {
@@ -309,7 +313,7 @@ export const WritingSpace = Extension.create<WritingSpaceOptions>({
           // Delete while a space is selected alone, whatever the modifiers, removes it as Remove space does, before
           // block selection takes the selected block whole; the rest are guarded as a deletion beside a space.
           handleKeyDown(view, event) {
-            if (!isDeletingKey(event)) return false;
+            if (event.key !== "Backspace" && event.key !== "Delete" && !boundDeletion(view, event)) return false;
             const space = selectedSpace(view.state);
             if (event.repeat && space !== null) return true;
             if (space !== null && (event.key === "Backspace" || event.key === "Delete")) {
