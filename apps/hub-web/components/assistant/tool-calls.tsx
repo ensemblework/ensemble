@@ -44,6 +44,7 @@ import { applyNotice, applyRepliesToCache } from "@/lib/assistant-apply";
 import { plural } from "@/lib/format";
 import { useToast } from "../toast";
 import { cx } from "../ui";
+import { HeldPicture } from "./held-picture";
 
 /** Names whose words do not read as an action on their own. */
 const NAMED: Record<string, string> = {
@@ -387,6 +388,7 @@ export function ToolCall({
       </div>
       {failed && text ? <p className="tool-error">{text}</p> : null}
       {proposal ? previewLines(rest) : null}
+      {proposal && call.picture ? <HeldPicture svg={call.picture} tool={call.name} className="tool-picture" /> : null}
       <div id={detailsId} className="tool-details" hidden={!open}>
         {!failed && !proposal && rest.length ? <p className="tool-details-text">{rest.join("\n")}</p> : null}
         {fields.length ? (

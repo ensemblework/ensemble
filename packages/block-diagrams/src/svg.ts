@@ -104,8 +104,11 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
     maxX = n(Math.max(maxX, marks.maxX + 16));
     maxY = n(Math.max(maxY, marks.maxY + 16));
   }
+  // A small diagram is drawn on at least 240 by 160, with the room it gains shared on both sides so it sits centred.
   const width = Math.max(240, maxX - minX);
   const height = Math.max(160, maxY - minY);
+  minX = n(minX - (width - (maxX - minX)) / 2);
+  minY = n(minY - (height - (maxY - minY)) / 2);
   const parts: string[] = [];
   parts.push(`<defs>`);
   parts.push(`<pattern id="udl-dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.7" fill="${DIAGRAM_DOT[theme]}" /></pattern>`);

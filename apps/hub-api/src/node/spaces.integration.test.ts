@@ -604,3 +604,23 @@ test("the delegated identity carries the owner's current access through routes, 
   const { "x-ensemble-internal": _token, ...forged } = as(fieldnote);
   assert.equal((await delegated({ method: "GET", url: "/api/tasks" }, forged)).statusCode, 401, "the headers alone are nothing");
 });
+
+test("a held write's picture is drawn in the space the call acts in, as its preview is", async () => {
+  const akash = await person("Akash");
+  const ben = await person("Ben Ito");
+  const fieldnote = await spaceOf(ben, "Fieldnote");
+  await share(ben, fieldnote, akash, "editor");
+  await h.prisma.user.update({ where: { id: akash.id }, data: { moduleSet: MODULES, handwritingAiAt: new Date() } });
+  await h.prisma.drawingStyleProfile.create({ data: { userId: akash.id, profile: { ...defaultStyleProfile(), glyphs: { o: { strokes: [{ points: [[0.2, 0], [0.5, -0.5], [0.8, 0], [0.5, 0.2]], pressures: [] }], left: 0, advance: 1 } } } as object, glyphCount: 1 } });
+  // The page is in Ben's space only: in Akash's own space there is nothing to draw it on.
+  const page = await h.prisma.taskPage.create({ data: { userId: fieldnote, title: "Field plan", content: { type: "doc", content: [{ type: "paragraph", attrs: { blockId: "b1" }, content: [{ type: "text", text: "Visit the site" }] }] } } });
+  const { node } = await createNode(akash);
+  const ctx = { app: h.app, prisma: h.prisma, userId: akash.id, actor: "agent" as const, settings: await loadSettings(h.prisma, akash.id), modules: MODULES, likeMe: { write: true, draw: false } };
+  const assistant = await toolsForTurn(ctx);
+  const [write] = nodeSpaceGateway(h.app, { id: node.id, userId: akash.id, spaceId: null }).wrap(assistant.filter((tool) => tool.name === "hub_write_like_me"));
+  assert.ok(write?.picture, "the wrapped tool keeps its picture");
+  const input = write.input.parse({ route: "page", id: page.id, items: [{ kind: "write", text: "o", at: { after: "b1" } }], space: fieldnote });
+  const prepared = await write.prepare!(ctx, input);
+  const picture = await write.picture!(ctx, prepared as never);
+  assert.ok(picture?.startsWith("<svg") && picture.includes("<path"), "the writing, drawn from the page in Fieldnote");
+});

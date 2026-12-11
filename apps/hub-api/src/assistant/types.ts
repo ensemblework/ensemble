@@ -22,6 +22,12 @@ export interface CodeSession {
 export interface ToolContext {
   app: FastifyInstance;
   prisma: PrismaClient;
+  /**
+   * Whether the person asked for this turn's writing or drawing in their own hand: they picked "Write this like me"
+   * or "Draw this like me" where they ask, or said so in their own words (`likeMeOf`). The handwriting tools refuse
+   * without it.
+   */
+  likeMe?: { write: boolean; draw: boolean };
   /** Set when several tool writes must share one undo entry. */
   tx?: Prisma.TransactionClient;
   userId: string;
@@ -164,6 +170,11 @@ export interface AnyHubTool {
   /** Turns a filter into the exact records before preview, so Apply changes only what the person was shown. */
   prepare?: (ctx: ToolContext, input: unknown) => Promise<unknown>;
   preview?: (ctx: ToolContext, input: unknown) => Promise<string> | string;
+  /**
+   * A small picture of what a held call will do, beside its text preview: SVG markup Ensemble draws itself (never
+   * the model's), at most `PICTURE_MAX` characters. Null when there is nothing to show. Its alt text is the preview.
+   */
+  picture?: (ctx: ToolContext, input: unknown) => Promise<string | null>;
   run: (ctx: ToolContext, input: unknown) => Promise<ToolResult>;
   /**
    * Set on tools that take a `space` (node/spaces.ts): resolves the space this call acts in and
@@ -190,6 +201,7 @@ export function defineTool<I extends z.ZodTypeAny>(tool: {
   readOnly?: boolean;
   prepare?: (ctx: ToolContext, input: z.infer<I>) => Promise<z.infer<I>>;
   preview?: (ctx: ToolContext, input: z.infer<I>) => Promise<string> | string;
+  picture?: (ctx: ToolContext, input: z.infer<I>) => Promise<string | null>;
   run: (ctx: ToolContext, input: z.infer<I>) => Promise<ToolResult>;
 }): AnyHubTool {
   return tool as AnyHubTool;

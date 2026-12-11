@@ -162,3 +162,17 @@ test("match quality", () => {
   assert.equal(matchQuality("Danika", "ani"), 3);
   assert.equal(matchQuality("Mira", "ani"), null);
 });
+
+test("Write this like me and Draw this like me are offered in the editor only when the person is ready, and ask for it", () => {
+  const none = mentionItems("", plotRows, on, on, { editor: true }).map((item) => item.label);
+  assert.ok(!none.includes("Write this like me") && !none.includes("Draw this like me"), "not ready: neither");
+  const ready = mentionItems("", plotRows, on, on, { editor: true, likeMe: { write: true, draw: true } });
+  assert.deepEqual(ready.slice(0, 3).map((item) => item.label), ["Ask Ensemble", "Write this like me", "Draw this like me"]);
+  const off = () => false;
+  assert.ok(!mentionItems("", plotRows, off, on, { editor: true, likeMe: { write: true, draw: true } }).some((item) => item.label === "Draw this like me"), "drawing needs diagrams on");
+  assert.equal(mentionItems("handwriting", plotRows, on, on, { editor: true, likeMe: { write: true, draw: false } })[0]?.label, "Write this like me");
+  assert.ok(!mentionItems("", plotRows, on, on, { likeMe: { write: true, draw: true } }).some((item) => item.label === "Write this like me"), "a plain text box has no Ensemble actions");
+  assert.equal(mentionInsertText(ready[1]!), "@ensemble Write this like me: ");
+  assert.equal(mentionInsertText(ready[2]!), "@ensemble Draw this like me: ");
+  assert.equal(mentionInsertText(ready[0]!), "@ensemble ");
+});

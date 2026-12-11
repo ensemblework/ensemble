@@ -24,7 +24,8 @@ layout a 0 0 120 60`);
   assert.equal(y, -36);
   assert.equal(x! + w!, 156);
   assert.equal(y! + h!, 916);
-  assert.deepEqual(viewBox(plain), [-36, -36, 240, 160]);
+  // A block smaller than the smallest picture sits in its middle, not in its top left corner.
+  assert.deepEqual(viewBox(plain), [-60, -57, 240, 160]);
 });
 
 test("an overlay with no marks leaves the picture as it was", () => {

@@ -81,7 +81,9 @@ async function markCalls(app: FastifyInstance, conversationId: string, spaceId: 
     const next = calls.map((call) => {
       if (typeof call.id !== "string" || !callIds.has(call.id) || call.state !== "awaiting_approval") return call;
       changed = true;
-      return { ...call, state: "failed", error, summary: error };
+      // Declined: its picture is not kept.
+      const { picture: _picture, ...rest } = call;
+      return { ...rest, state: "failed", error, summary: error };
     });
     if (changed) await app.prisma.assistantMessage.update({ where: { id: reply.id }, data: { toolCalls: next as Prisma.InputJsonValue } });
   }

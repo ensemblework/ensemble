@@ -18,7 +18,7 @@ import { codeTool } from "../assistant/tools/code.js";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { appendLedger } from "../lib/ledger.js";
-import { abortAssistantTurn, runAssistantTurn, type AssistantTurnResult } from "../assistant/agent.js";
+import { abortAssistantTurn, runAssistantTurn, typedWords, type AssistantTurnResult } from "../assistant/agent.js";
 import { deleteAssistantChat } from "../assistant/delete-chat.js";
 import { resolveTypedMentions } from "../assistant/mentions.js";
 import { loadSettings } from "../lib/settings.js";
@@ -41,7 +41,7 @@ import { assistantHeaders } from "../assistant/request.js";
 import { conversationSpaces } from "../node/spaces.js";
 import { streamCorsHeaders } from "../lib/cors-origin.js";
 import { hubCorsPolicy } from "../lib/hub-cors.js";
-import { requireBrowserOrPhone } from "../bridge/auth.js";
+import { isBrowserOrPhone, requireBrowserOrPhone } from "../bridge/auth.js";
 
 /** Ensemble Code (the CLI's Chat tab): only the runtime on the person's own computer accepts it. */
 const CodeBody = z.object({
@@ -76,6 +76,10 @@ const TurnBody = z.object({
   referenceContext: z.string().optional(),
   /** Connected-app tools switched off for this conversation (tool-policy.ts); kept on it for later turns. */
   toolsOff: ToolsOff.optional(),
+  /** "Write this like me" or "Draw this like me", picked for this message (assistant/agent.ts `likeMeOf`). */
+  asks: z.enum(["write", "draw"]).optional(),
+  /** What the person typed, when `message` also quotes something (an attached email, comment or page): `typedWords`. */
+  typed: z.string().max(200_000).optional(),
 });
 
 export async function assistantRoutes(app: FastifyInstance): Promise<void> {
@@ -278,7 +282,8 @@ export async function assistantRoutes(app: FastifyInstance): Promise<void> {
     const summary = landed.map((piece) => piece.summary).filter(Boolean).join(" ");
     const href = landed.find((piece) => piece.href)?.href ?? null;
     const notApplied = failed.map((row) => ({ name: row.name, state: "failed", error: row.error, isWrite: true }));
-    const mark = (call: Record<string, unknown>, piece: AppliedPiece): Record<string, unknown> =>
+    // A held call's picture shows only while it waits: it is not kept once the call is settled.
+    const mark = ({ picture: _picture, ...call }: Record<string, unknown>, piece: AppliedPiece): Record<string, unknown> =>
       piece.state === "ok"
         ? { ...call, state: "ok", summary: piece.summary, undoEntryId: piece.undoEntryId, ...(piece.href ? { href: piece.href } : {}), ...(piece.refs.length ? { refs: piece.refs } : {}) }
         : { ...call, state: "failed", error: piece.error, summary: piece.error, applyFailed: true };
@@ -411,6 +416,9 @@ export async function assistantRoutes(app: FastifyInstance): Promise<void> {
     // `@people:Mira Chen` typed without an id (by hand, pasted, from the terminal app) gets one when it names one record here.
     // Saved on the message, so the dock shows these exact mentions after a reload.
     const mentions = await resolveTypedMentions(app.prisma, request.userId, request.modules, message, body.mentions);
+    // Only the person on their own page, desktop app or phone asks for their handwriting; a key's words or pick never do.
+    const fromPerson = isBrowserOrPhone(request);
+    const asks = fromPerson ? body.asks : undefined;
     const userMessage = await app.prisma.assistantMessage.create({
       data: {
         conversationId: conversation.id,
@@ -418,6 +426,8 @@ export async function assistantRoutes(app: FastifyInstance): Promise<void> {
         role: "user",
         content: message,
         mentions: mentions as never,
+        // Kept on the message, so it shows the pick after a reload.
+        ...(asks ? { asks } : {}),
       },
     });
 
@@ -506,6 +516,7 @@ export async function assistantRoutes(app: FastifyInstance): Promise<void> {
         messageId: userMessage.id,
         mentions,
         referenceContext: body.referenceContext,
+        ...(fromPerson ? { ...(asks ? { asks } : {}), askText: typedWords(message, body.typed) } : {}),
         ...(code ? { code } : {}),
         ...(toolsOff.length ? { toolsOff } : {}),
         signal: abort.signal,

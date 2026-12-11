@@ -2,6 +2,8 @@ import { createHash, randomInt, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   INK_SPEC_ITEMS_MAX,
+  inkOnNodes,
+  inkToSvg,
   pageLimit,
   renderInkSpec,
   validateInkSpec,
@@ -11,7 +13,8 @@ import {
   type InkSpecRender,
   type StyleProfile,
 } from "@ensemble/drawing";
-import { diagramModelSchema, nodeSize, parseDiagram, type DiagramModel } from "@ensemble/block-diagrams";
+import { diagramModelSchema, nodeSize, parseDiagram, renderDiagramSvg, type DiagramModel } from "@ensemble/block-diagrams";
+import { placeMissing } from "@ensemble/block-diagrams/layout";
 import type { PageDocument, PageNode } from "@ensemble/shared-types";
 import { BLOCK_ID_ATTR, SPACE_ATTR, blockIdsOf, isBlockId, spaceHeight } from "@ensemble/shared-types/page-blocks";
 import { pageLines } from "../../drawings/read.js";
@@ -290,6 +293,56 @@ function describe(surface: Surface, spec: InkSpec, out: InkSpecRender, title: st
   return `On “${title}”: ${lines.join("; ")}. ${out.elements.length} stroke${out.elements.length === 1 ? "" : "s"}${out.spaces.length ? ` in ${out.spaces.length} new writing space${out.spaces.length === 1 ? "" : "s"}` : ""}.`;
 }
 
+/** A held call's render, kept briefly by its change id: the preview and its picture draw it once. */
+const shown = new Map<string, { at: number; value: { target: Target; surface: Surface; spec: InkSpec; drawn: InkSpecRender } }>();
+const SHOWN_MS = 60_000;
+
+/** Keeps what a change drew, for its preview and picture: prepare draws it once, and they reuse it while it is fresh. */
+function keepShown(ctx: ToolContext, change: string, value: { target: Target; surface: Surface; spec: InkSpec; drawn: InkSpecRender }): void {
+  for (const [old, entry] of shown) if (Date.now() - entry.at >= SHOWN_MS) shown.delete(old);
+  if (shown.size > 200) shown.clear();
+  shown.set(`${ctx.userId}\u0000${change}`, { at: Date.now(), value });
+}
+
+async function previewed(ctx: ToolContext, value: Input): Promise<{ target: Target; surface: Surface; spec: InkSpec; drawn: InkSpecRender }> {
+  if (value.seed === undefined || !value.change) throw new Error("Prepare this call first.");
+  const kept = shown.get(`${ctx.userId}\u0000${value.change}`);
+  if (kept && Date.now() - kept.at < SHOWN_MS) return kept.value;
+  // Drawn again only when prepare's drawing is gone (a later read of the call, after a restart).
+  const target = await targetOf(ctx, ctx.prisma, value);
+  const hand = await handOf(ctx, ctx.prisma);
+  const surface = await surfaceOf(ctx.prisma, ctx, target);
+  const spec = specOf(surface, value.items);
+  const drawn = await render(ctx.prisma, ctx.userId, target, surface, spec, hand.profile, { seed: value.seed, change: value.change });
+  keepShown(ctx, value.change, { target, surface, spec, drawn });
+  return { target, surface, spec, drawn };
+}
+
+/** The column the page's writing is laid out in (`renderInkSpec`'s default): its spaces stack one under another. */
+const PICTURE_COLUMN = 640;
+
+/**
+ * What the writing will look like: on a page, the new writing spaces one under another with the strokes in them (marks
+ * on typed words need the page's text, so they are left out); on a diagram, the diagram as drawn with the notes on
+ * their blocks. Null when nothing is written in the person's hand.
+ */
+async function pictureOf(surface: Surface, drawn: InkSpecRender): Promise<string | null> {
+  if (!drawn.elements.length) return null;
+  if (surface.kind === "diagram") {
+    // Blocks with no saved place are laid out as the diagram's own picture lays them out (routes/diagrams.ts).
+    const model = await placeMissing(surface.model).catch(() => surface.model);
+    return renderDiagramSvg(model, { overlay: (boxes) => inkOnNodes(drawn.elements, boxes, "light") }).replace(/^<\?xml[^>]*\?>\s*/, "");
+  }
+  const frames = new Map<string, { x: number; y: number; w: number }>();
+  let y = 0;
+  for (const space of drawn.spaces) {
+    frames.set(space.id, { x: 0, y, w: PICTURE_COLUMN });
+    y += space.space * PICTURE_COLUMN;
+  }
+  const { svg, bounds } = inkToSvg(drawn.elements, { frameFor: (anchor) => (anchor.kind === "block" ? (frames.get(anchor.id) ?? null) : null), background: "#ffffff", padding: 12 });
+  return bounds ? svg : null;
+}
+
 /** Diagram ink is a write to diagrams: the `context` area must allow it too (the tool's own is `projects`). */
 function checkArea(ctx: ToolContext, value: Input): void {
   const areas = ctx.settings?.assistant?.allowedWriteAreas;
@@ -309,6 +362,10 @@ export const writeLikeMeTool = defineTool({
   asProposed: true,
   needs: "handwriting",
   async prepare(ctx, value) {
+    // Only when the person asked for it: they picked "Write this like me", or said so in their own words.
+    if (!ctx.likeMe?.write) {
+      throw refusal("The person has not asked for their own handwriting in this message. Use hub_edit_page (or hub_edit_diagram) for typed text; to have it in their hand, they pick “Write this like me” where they ask, or ask for their handwriting in their own words.");
+    }
     checkArea(ctx, value);
     const target = await targetOf(ctx, ctx.prisma, value);
     const hand = await handOf(ctx, ctx.prisma);
@@ -325,16 +382,16 @@ export const writeLikeMeTool = defineTool({
       checkTyped(drawn);
       if (!drawn.elements.length && !drawn.typed.length) throw new Error(`Nothing here can be written: ${drawn.skipped.map((item) => item.reason).join(" ")}`);
     }
+    keepShown(ctx, prepared.change, { target, surface, spec, drawn });
     return { ...prepared, digest: digestOf(hand.version, spec, drawn) };
   },
   async preview(ctx, value) {
-    if (value.seed === undefined || !value.change) throw new Error("Prepare this call first.");
-    const target = await targetOf(ctx, ctx.prisma, value);
-    const hand = await handOf(ctx, ctx.prisma);
-    const surface = await surfaceOf(ctx.prisma, ctx, target);
-    const spec = specOf(surface, value.items);
-    const drawn = await render(ctx.prisma, ctx.userId, target, surface, spec, hand.profile, { seed: value.seed, change: value.change });
+    const { target, surface, spec, drawn } = await previewed(ctx, value);
     return describe(surface, spec, drawn, target.title);
+  },
+  async picture(ctx, value) {
+    const { surface, drawn } = await previewed(ctx, value);
+    return pictureOf(surface, drawn);
   },
   async run(ctx, value) {
     // Apply only: in Apply's transaction (its undo group holds the space's row first), with what prepare set.

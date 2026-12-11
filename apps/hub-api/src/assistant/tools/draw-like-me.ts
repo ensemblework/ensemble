@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { parseDiagram, patchDiagram } from "@ensemble/block-diagrams";
+import { parseDiagram, patchDiagram, renderDiagramSvg } from "@ensemble/block-diagrams";
+import { placeMissing } from "@ensemble/block-diagrams/layout";
 import type { DiagramHabits } from "@ensemble/drawing";
 import { hasModule } from "@ensemble/shared-types/modules";
 import { defineTool, type ToolContext } from "../types.js";
@@ -17,8 +18,10 @@ const create = diagramTools.find((tool) => tool.name === "hub_create_diagram")!;
 const input = (create.input as z.AnyZodObject).extend({
   /** Set by prepare: the habits the preview showed, so Apply refuses when they changed since. */
   habits: z.string().max(500).optional().describe("Set by Ensemble when it prepares the call; leave out."),
+  /** Set by prepare: the text with those habits in it, which the held card's picture draws. */
+  styled: z.string().max(200_000).optional().describe("Set by Ensemble when it prepares the call; leave out."),
 });
-type Input = { title: string; text: string; links?: unknown[]; habits?: string };
+type Input = { title: string; text: string; links?: unknown[]; habits?: string; styled?: string };
 
 /** The diagram text as it was sent, refused unless it parses clean: patching rewrites what the parser skipped. */
 function checkedText(text: string): string {
@@ -82,6 +85,10 @@ export const drawLikeMeTool = defineTool({
   needs: "style",
   async prepare(ctx, raw) {
     const value = raw as Input;
+    // Only when the person asked for it: they picked "Draw this like me", or said so in their own words.
+    if (!ctx.likeMe?.draw) {
+      throw refusal("The person has not asked for a diagram drawn the way they draw. Use hub_create_diagram; to have it drawn like theirs, they pick “Draw this like me” where they ask, or say so in their own words.");
+    }
     checkModules(ctx);
     checkedText(value.text);
     const { profile } = await handOf(ctx, ctx.prisma, { glyphs: false });
@@ -89,13 +96,23 @@ export const drawLikeMeTool = defineTool({
     if (!habits) {
       throw new Error("Ensemble does not know how the person draws diagrams yet: none set on Settings › Handwriting, and none learned from diagrams they made. Use hub_create_diagram, or ask them to set it.");
     }
-    return { ...value, habits };
+    // What the picture draws and the preview says are these habits, read once here.
+    return { ...value, habits, styled: styledText(checkedText(value.text), profile.diagram) };
+  },
+  async picture(_ctx, raw) {
+    // The diagram as it will be made: the text with the person's habits in it, as prepared.
+    const value = raw as Input;
+    if (!value.styled) return null;
+    const model = parseDiagram(value.styled).model;
+    // Laid out as the diagram's own picture is (its direction, its edges), not stacked.
+    const laid = await placeMissing(model).catch(() => model);
+    return renderDiagramSvg(laid).replace(/^<\?xml[^>]*\?>\s*/, "");
   },
   async preview(ctx, raw) {
     const value = raw as Input;
-    const { profile } = await handOf(ctx, ctx.prisma, { glyphs: false });
+    const habits = value.habits ?? described((await handOf(ctx, ctx.prisma, { glyphs: false })).profile.diagram);
     const links = value.links?.length ? ` linked to ${value.links.length} item${value.links.length === 1 ? "" : "s"}` : "";
-    return `Create diagram “${value.title}”${links} the way you draw: ${described(profile.diagram)}.`;
+    return `Create diagram “${value.title}”${links} the way you draw: ${habits}.`;
   },
   async run(ctx, raw) {
     const value = raw as Input;
