@@ -185,11 +185,15 @@ export function toolModule(tool: AnyHubTool): OptionalModule | null {
   return null;
 }
 
+/** A tool of one module that also makes something of another: drawing a diagram like the person needs diagrams too. */
+const ALSO_NEEDS: Readonly<Record<string, OptionalModule>> = { hub_draw_like_me: "diagrams" };
+
 /** False when the tool belongs to a module this person does not have. Undefined modules means an older caller. */
 export function toolAllowedFor(tool: AnyHubTool, modules?: string | null): boolean {
   if (modules === undefined) return true;
   const needed = toolModule(tool);
-  return needed === null || hasModule(modules, needed);
+  const also = ALSO_NEEDS[tool.name];
+  return (needed === null || hasModule(modules, needed)) && (also === undefined || hasModule(modules, also));
 }
 
 export function toolsFor(allowedWriteAreas: readonly AssistantToolArea[], modules?: string | null): AnyHubTool[] {

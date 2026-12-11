@@ -82,6 +82,7 @@ async function validate(ctx: ToolContext, plan: Plan) {
   for (const step of plan.steps) {
     const tool = available.get(step.tool);
     if (!tool || step.tool === "hub_run_workflow" || !tool.isWrite) throw new Error(`Choose an available write tool for ${step.id}. Do reads before proposing the workflow.`);
+    if (tool.asProposed) throw new Error(`${step.tool} is proposed on its own, with its own preview: not as a workflow step.`);
     if (seen.has(step.id)) throw new Error("Step ids must be unique.");
     for (const ref of refs(step.input)) if (!seen.has(ref.split(".")[0]!)) throw new Error(`${ref} must refer to an earlier step.`);
     if (!refs(step.input).length) tool.input.parse(step.input);

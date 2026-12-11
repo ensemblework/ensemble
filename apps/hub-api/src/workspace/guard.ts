@@ -354,14 +354,18 @@ export function globRefusal(pattern: string, write: boolean, home = HOME): strin
  * as a whole folder, and never opened for writing in a sandbox.
  */
 export function holdsProtected(real: string, home = HOME): boolean {
-  const protectedPaths = [
+  return protectedPaths(home).some((path) => within(real, path));
+}
+
+/** What `holdsProtected` looks for: Ensemble's data, its git helper, its own code, and the home folder's keys and sign-ins. */
+export function protectedPaths(home = HOME): string[] {
+  return [
     ...ensembleDataDenies({ home }),
     join(knownWorkspace(), ".askpass"),
     join(configuredWorkspace(), ".askpass"),
     ENSEMBLE_SOURCE,
     ...SECRET_PATHS.map((name) => join(home, name)),
   ];
-  return protectedPaths.some((path) => within(real, path));
 }
 
 /**

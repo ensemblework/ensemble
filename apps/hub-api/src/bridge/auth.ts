@@ -28,6 +28,11 @@ export function isPhoneKey(request: { authVia?: AuthVia; tokenScope?: TokenScope
   return request.authVia === "token" && request.tokenScope === "mobile";
 }
 
+/** Whether a request is a signed-in page (or the desktop app, or no-login local use) or the person's phone; never another key. */
+export function isBrowserOrPhone(request: { authVia?: AuthVia; tokenScope?: TokenScope }): boolean {
+  return isPhoneKey(request) || request.authVia === "session" || request.authVia === "bypass" || request.authVia === "desktop";
+}
+
 /** A signed-in page, as `requireBrowserSession`, or the person's phone. Never another key. */
 export function requireBrowserOrPhone(request: { authVia?: AuthVia; tokenScope?: TokenScope }): void {
   if (isPhoneKey(request)) return;

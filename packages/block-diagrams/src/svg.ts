@@ -75,6 +75,11 @@ export interface SvgOptions {
    * block's, text box's, and group frame's box as drawn; `bounds` widens the picture to take the marks in.
    */
   overlay?: (boxes: Readonly<Record<string, LayoutBox>>) => SvgOverlay | null;
+  /**
+   * Marks each block and text box with its id and box (`data-block`, `data-box="x y w h"`, in diagram coordinates),
+   * so a client that draws ink over the picture can hang ink on them as the editor does.
+   */
+  blockBoxes?: boolean;
 }
 
 export interface SvgOverlay {
@@ -104,8 +109,11 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
     maxX = n(Math.max(maxX, marks.maxX + 16));
     maxY = n(Math.max(maxY, marks.maxY + 16));
   }
+  // A small diagram is drawn on at least 240 by 160, with the room it gains shared on both sides so it sits centred.
   const width = Math.max(240, maxX - minX);
   const height = Math.max(160, maxY - minY);
+  minX = n(minX - (width - (maxX - minX)) / 2);
+  minY = n(minY - (height - (maxY - minY)) / 2);
   const parts: string[] = [];
   parts.push(`<defs>`);
   parts.push(`<pattern id="udl-dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.7" fill="${DIAGRAM_DOT[theme]}" /></pattern>`);
@@ -166,8 +174,10 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
     const text = model.texts[id];
     const box = layout[id];
     if (!box) continue;
+    // With `blockBoxes`, which block (or text box) this is and where, for ink drawn over the picture.
+    const marked = options.blockBoxes ? ` data-block="${escapeXml(id)}" data-box="${n(box.x)} ${n(box.y)} ${n(box.w)} ${n(box.h)}"` : "";
     if (text) {
-      parts.push(textBox(text, box));
+      parts.push(textBox(text, box, marked));
       continue;
     }
     if (!node) continue;
@@ -175,20 +185,20 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
     const geometry = shapeGeometry(node.shape, drawn.w, drawn.h);
     const tone = paintFor(node.shape, node.color, theme);
     const fill = geometry.filled ? tone.fill : "none";
-    parts.push(`<g transform="translate(${box.x} ${box.y})" filter="url(#udl-shadow)">`);
+    parts.push(`<g transform="translate(${box.x} ${box.y})" filter="url(#udl-shadow)"${marked}>`);
     parts.push(`<path d="${geometry.outline}" fill="${fill}" stroke="${tone.stroke}" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round" />`);
     if (geometry.details) parts.push(`<path d="${geometry.details}" fill="none" stroke="${tone.stroke}" stroke-width="1.15" stroke-linecap="round" />`);
     parts.push(`</g>`);
     parts.push(labelBlock(node.label, node.shape, box, tone.text, node.font, node.align, node.valign));
   }
-  function textBox(text: DiagramModel["texts"][string], box: LayoutBox): string {
+  function textBox(text: DiagramModel["texts"][string], box: LayoutBox, marked: string): string {
     const metrics = labelMetrics(text.font, LABEL_SIZE.text);
     const align = text.align ?? "left";
     const x = align === "left" ? box.x + 8 : align === "right" ? box.x + box.w - 8 : box.x + box.w / 2;
     const anchor = align === "left" ? "start" : align === "right" ? "end" : "middle";
     const rows = text.text.split("\n").flatMap((row) => wrapLabel(row || " ", Math.max(20, box.w - 16), 99, text.font));
     const lines = rows.map((row, index) => `<tspan x="${n(x)}" dy="${index === 0 ? 0 : n(metrics.line * 1.25)}">${escapeXml(row)}</tspan>`).join("");
-    return `<text x="${n(x)}" y="${n(box.y + 6 + metrics.size)}" text-anchor="${anchor}" ${fontAttrs(text.font, LABEL_SIZE.text, 560)} fill="${ink}">${lines}</text>`;
+    return `<text x="${n(x)}" y="${n(box.y + 6 + metrics.size)}" text-anchor="${anchor}" ${fontAttrs(text.font, LABEL_SIZE.text, 560)} fill="${ink}"${marked}>${lines}</text>`;
   }
   parts.push(...labels);
   if (overlay?.markup) parts.push(`<g>${overlay.markup}</g>`);

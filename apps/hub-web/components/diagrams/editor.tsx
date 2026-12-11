@@ -266,6 +266,10 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
   const loaded = useRef(false);
   const epoch = useRef(0);
   const printed = useRef("");
+  /** Mermaid text was pasted in and converted since the last save: the next save says so, so it is where the diagram starts. */
+  const imported = useRef(false);
+  /** The text that import made, so undo and redo carry the flag: stepping back past it is not an import any more. */
+  const importedText = useRef<string | null>(null);
   const dirtyRef = useRef(false);
   const codeRef = useRef<DiagramCodeHandle>(null);
   const parseTimer = useRef<number | null>(null);
@@ -340,6 +344,8 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
 
   const adopt = (source: string, nextVersion: number) => {
     epoch.current += 1;
+    imported.current = false;
+    importedText.current = null;
     const parsed = parseDiagram(source);
     printed.current = source;
     textRef.current = source;
@@ -363,12 +369,21 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
       if (!current) return null;
       const source = textRef.current;
       const sentVersion = versionRef.current;
-      const result = await api.updateDiagram(id, {
-        source,
-        title: current.meta.title.trim() || "Untitled diagram",
-        version: sentVersion,
-      });
-      return { result, source, sentVersion };
+      const importing = imported.current;
+      imported.current = false;
+      try {
+        const result = await api.updateDiagram(id, {
+          source,
+          title: current.meta.title.trim() || "Untitled diagram",
+          version: sentVersion,
+          ...(importing ? { imported: "mermaid" as const } : {}),
+        });
+        return { result, source, sentVersion };
+      } catch (error) {
+        // Not saved: the next save still carries the import.
+        if (importing) imported.current = true;
+        throw error;
+      }
     },
     onSuccess: (payload) => {
       if (!payload) return;
@@ -511,6 +526,8 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
       parseTimer.current = null;
     }
     restoring.current = true;
+    // The import goes with the text it made: undone, the next save is not one; redone, it is again.
+    if (importedText.current !== null) imported.current = source === importedText.current;
     const parsed = parseDiagram(source);
     const current = modelRef.current;
     printed.current = source;
@@ -552,6 +569,8 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     const parsed = parseDiagram(value);
     if (looksLikeMermaid(value) && errorCount(parsed.diagnostics) === 0) {
       const converted = printDiagram(parsed.model);
+      imported.current = true;
+      importedText.current = converted;
       printed.current = converted;
       textRef.current = converted;
       setText(converted);

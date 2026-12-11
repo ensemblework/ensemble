@@ -64,7 +64,7 @@ export function ProjectPage({ id, variant = "page" }: { id: string; variant?: "p
         <span className="flex min-w-0 items-center gap-1.5"><Link href="/context?tab=projects" className="hover:text-ink">Projects</Link><span className="text-faint">/</span><span className="truncate">{data.name === UNTITLED_PROJECT ? "Untitled" : data.name}</span></span>
         {access.canEdit ? <span className="flex items-center gap-1"><DrawButton page={{ kind: "project", id }} /><Popover align="right" trigger={(open, toggle) => <button type="button" className="icon-btn" aria-label="More project actions" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></button>}>{close => <div onClick={close}>
           <MenuItem onClick={() => save.mutate({ status: data.status === "active" ? "done" : "active" })}>{data.status === "active" ? "Mark project done" : "Reopen project"}</MenuItem>
-          <MakeDiagramButton text={projectDiagramPrompt(id, data.name)} />
+          <MakeDiagramButton prompt={(tool) => projectDiagramPrompt(id, data.name, tool)} subject={`the project “${data.name}”`} />
         </div>}</Popover></span> : null}
       </div>
       {access.canEdit ? <PageTitleField label="Project name" untitled={UNTITLED_PROJECT} autoFocus={focusTitle} value={data.name} onSave={name => save.mutate({ name })} /> : <h1 className="text-[34px] font-bold">{data.name}</h1>}

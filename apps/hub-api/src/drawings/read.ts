@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { PageNode } from "@ensemble/shared-types";
-import { anchorOf, frameBounds, strokeShape, type Anchor, type FreedrawElement, type StoredElement, type TextAnchor } from "@ensemble/drawing";
+import { anchorOf, findLineIndex, frameBounds, strokeGroupGap, strokeShape, type Anchor, type AnchorLine, type FreedrawElement, type StoredElement, type TextAnchor } from "@ensemble/drawing";
 
 // Reading ink as text (docs/stylus-drawing-build.md, D6 "Reading"): what an agent sees of a drawing. Typed text,
 // marks on it, shapes and arrows are read from the stored elements with no model; handwriting is grouped into
@@ -10,8 +10,10 @@ import { anchorOf, frameBounds, strokeShape, type Anchor, type FreedrawElement, 
 /**
  * A line of a page as an agent reads it. `id` is the block id ink anchors to (its own or its nearest parent's);
  * `ids` is every block id it sits in, outermost first, so ink on a list prints after the list's last line.
+ * `raw` is the line's own words as the page editor's text has them (`lineText`: no list mark, not trimmed; empty
+ * for a code block, which keeps no line), to find the line a note beside it keeps (`AnchorLine`).
  */
-export type BlockLine = { id: string | null; ids: readonly string[]; text: string; space: boolean };
+export type BlockLine = { id: string | null; ids: readonly string[]; text: string; raw: string; space: boolean };
 
 function inlineText(nodes: readonly PageNode[] | undefined): string {
   return (nodes ?? [])
@@ -21,6 +23,24 @@ function inlineText(nodes: readonly PageNode[] | undefined): string {
       if (node.type === "mention") return String(node.attrs?.label ?? "");
       if (node.type === "inlineMath") return `$${String(node.attrs?.latex ?? "")}$`;
       return inlineText(node.content);
+    })
+    .join("");
+}
+
+/** Mentions the editor draws as cards of their own (a diagram, a plot, a file), which are no text in its lines. */
+const CARD_MENTIONS = new Set(["diagram", "plot", "file"]);
+
+/**
+ * A line's words as the page editor's text has them, to find the line a note keeps (`AnchorLine`): a mention as
+ * `@label`, as the editor writes it; nothing for a card, a line break or an equation, which are no text there.
+ */
+function lineText(nodes: readonly PageNode[] | undefined): string {
+  return (nodes ?? [])
+    .map((node) => {
+      if (node.type === "text") return node.text ?? "";
+      if (node.type === "mention") return CARD_MENTIONS.has(String(node.attrs?.kind ?? "")) ? "" : `@${String(node.attrs?.label ?? "")}`;
+      if (node.type === "hardBreak" || node.type === "inlineMath") return "";
+      return lineText(node.content);
     })
     .join("");
 }
@@ -56,14 +76,15 @@ export function pageLines(content: unknown): PageLines {
     const id = ids.at(-1) ?? null;
     if (TEXT_BLOCKS.has(node.type)) {
       const text = inlineText(node.content).trim();
+      const raw = node.type === "codeBlock" ? "" : lineText(node.content);
       const heading = node.type === "heading" ? `${"#".repeat(Math.min(6, Math.max(1, Number(node.attrs?.level ?? 2))))} ` : "";
       const space = node.type === "paragraph" && typeof node.attrs?.space === "number" && node.attrs.space > 0;
-      if (text || space || own) lines.push({ id, ids, text: text ? `${prefix}${heading}${text}` : "", space: !text && space });
+      if (text || space || own) lines.push({ id, ids, text: text ? `${prefix}${heading}${text}` : "", raw, space: !text && space });
       return;
     }
     const atom = atomLine(node);
     if (atom !== null) {
-      lines.push({ id, ids, text: `${prefix}${atom}`, space: false });
+      lines.push({ id, ids, text: `${prefix}${atom}`, raw: "", space: false });
       return;
     }
     const children = node.content ?? [];
@@ -77,6 +98,23 @@ export function pageLines(content: unknown): PageLines {
   return { lines, known };
 }
 
+/**
+ * The index among a page's `lines` of the line inside block `id` that a note beside it keeps: found among the
+ * block's lines with their words (`raw`) as the page finds it (`findLineIndex`, shared with the page). Undefined when
+ * no line is it: the note then reads after the block's last line.
+ */
+export function lineIndexFor(lines: readonly BlockLine[], id: string, line: Pick<AnchorLine, "quote" | "prefix" | "suffix" | "start">): number | undefined {
+  const inBlock = lines.flatMap((item, index) => (item.ids.includes(id) && item.raw ? [{ item, index }] : []));
+  let start = 0;
+  const texts = inBlock.map(({ item }) => {
+    const text = { text: item.raw, start };
+    start += item.raw.length;
+    return text;
+  });
+  const found = findLineIndex(texts, line);
+  return found < 0 ? undefined : inBlock[found]!.index;
+}
+
 /** A page's lines (see pageLines). */
 export function blockLines(content: unknown): BlockLine[] {
   return pageLines(content).lines;
@@ -87,6 +125,11 @@ export type MarkReading = { verb: "circled" | "underlined" | "struck through" | 
 
 export function isHighlighter(element: StoredElement): boolean {
   return !element.isDeleted && "customData" in element && element.customData?.ensemble?.role === "highlighter";
+}
+
+/** Ink an agent wrote in the person's hand (`hub_write_like_me`): theirs on the page, but never read or learned as their writing. */
+export function byAgent(element: StoredElement): boolean {
+  return "customData" in element && element.customData?.ensemble?.by === "agent";
 }
 
 /**
@@ -124,9 +167,9 @@ export function anchorKey(anchor: Anchor | null | undefined): string {
   return `${anchor.kind}:${anchor.id}`;
 }
 
-/** Strokes a model may read as words: pen strokes that are not marks on typed text. */
+/** Strokes a model may read as words: pen strokes the person wrote that are not marks on typed text. */
 export function handwritingStrokes(elements: readonly StoredElement[]): FreedrawElement[] {
-  return strokesOf(elements).filter((stroke) => !isHighlighter(stroke) && anchorOf(stroke)?.kind !== "text");
+  return strokesOf(elements).filter((stroke) => !isHighlighter(stroke) && anchorOf(stroke)?.kind !== "text" && !byAgent(stroke));
 }
 
 /** One piece of handwriting: nearby strokes by one writer on one anchor, read together. */
@@ -154,8 +197,7 @@ export function strokeGroups(strokes: readonly FreedrawElement[], authorOf: (str
   for (const [bucket, list] of buckets) {
     const [anchor, author] = bucket.split("\u0000") as [string, string];
     const boxes = list.map((stroke) => frameBounds(stroke));
-    const heights = boxes.map((box) => box.maxY - box.minY).sort((a, b) => a - b);
-    const gap = Math.max(12, 0.8 * (heights[Math.floor(heights.length / 2)] ?? 0));
+    const gap = strokeGroupGap(boxes.map((box) => box.maxY - box.minY));
     const parent = list.map((_, index) => index);
     const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)));
     for (let i = 0; i < list.length; i += 1) {

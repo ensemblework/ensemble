@@ -501,3 +501,17 @@ test("more pictures than the worker's queue holds at once are told the server is
   assert.ok(busy >= 1 && busy <= 6, `the overflow is told to ask again (${busy})`);
   assert.equal(busy + drawn, asks.length, "every other picture is drawn");
 });
+
+test("a note beside a list item reads after that item, and a note that keeps no line after the list", async () => {
+  const mira = await person();
+  const items = ["Send the invites", "Book the venue", "Order food"].map((words) => ({ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: words }] }] }));
+  const page = await h.prisma.taskPage.create({ data: { userId: mira.id, title: "Errands", content: { type: "doc", content: [{ type: "bulletList", attrs: { blockId: "list" }, content: items }, p("After the list", "b9")] } } });
+  const beside = (id: string, x: number, y: number) => {
+    const stroke = hand(id, x, y, "list");
+    const ensemble = { ...stroke.customData!.ensemble!, anchor: { kind: "block" as const, id: "list", line: { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16, dy: 28 } } };
+    return { ...stroke, customData: { ensemble } } as FreedrawElement;
+  };
+  await ink(mira.id, mira.id, "page", page.id, [beside("v1", 700, 28), beside("v2", 730, 30), hand("p1", 700, 200, "list")]);
+  const view = await get(mira.id, { kind: "page", id: page.id });
+  assert.match(view.text, /- Book the venue\n {2}\[ink\] handwritten \(2 strokes\)[^\n]*\n- Order food\n {2}\[ink\] handwritten \(1 stroke\)/, view.text);
+});

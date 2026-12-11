@@ -2,7 +2,9 @@
 /** @jsxImportSource react */
 import "../ui-test-dom.js";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { Editor } from "@tiptap/core";
@@ -136,6 +138,15 @@ test("hovering a collapsible block's summary gives the handle for the whole bloc
   } finally {
     await done();
   }
+});
+
+test("the controls go to the block under the pointer at once: nothing slides them over a trigger a quick click is aimed at", () => {
+  // A slide from a toggle's body line (indented, so the grip sits in the trigger's column) back to its own row
+  // put the grip under a click on the trigger that came within the slide. The real-browser check is e2e/block-controls.mjs.
+  const css = readFileSync(fileURLToPath(new URL("../../app/globals.css", import.meta.url)), "utf8");
+  const own = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, selector]) => selector!.split(",").some((part) => /\.block-controls(\[[^\]]*\]|:[\w-]+(\([^)]*\))?)*$/.test(part.trim())));
+  assert.ok(own.length >= 2, "the controls' own rules are found");
+  for (const [, selector, body] of own) assert.doesNotMatch(body!, /transition/, `${selector!.trim()} moves the controls with a transition`);
 });
 
 test("the gaps between blocks keep the controls where they were, and no block means no visible controls", async () => {

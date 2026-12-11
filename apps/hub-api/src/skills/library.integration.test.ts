@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import { DEFAULT_SETTINGS, FULL_MODULE_SET } from "@ensemble/shared-types";
+import { DEFAULT_SETTINGS, FULL_MODULE_SET, SKILL_TRUST } from "@ensemble/shared-types";
 import { createHttpHarness, type HttpUser } from "../test/http.js";
 import type { ToolContext } from "../assistant/types.js";
 
@@ -326,7 +326,7 @@ test("the Context Bridge says which kind a skill is, where it came from and its 
   const row = listed.skills.find((skill) => skill.id === library!.id)!;
   assert.deepEqual([row.kind, row.skillKind, row.license], ["skill", "library", "MIT"]);
   assert.deepEqual(row.source, { kind: "github", repo: "obra/superpowers", commit: COMMIT, path: "skills/diagram-design", url: `https://github.com/obra/superpowers/tree/${COMMIT}/skills/diagram-design` });
-  assert.match(row.trustLabel, /added from a source/);
+  assert.equal(row.trustLabel, SKILL_TRUST.library, "the wording every surface uses: someone else's text, the task and the person's instructions first");
   assert.equal(row.trust, "untrusted", "third-party text");
   assert.deepEqual(listed.skills.find((skill) => skill.name === "Mine")!.source, null);
   assert.equal(listed.skills.find((skill) => skill.name === "Mine")!.skillKind, "learned");
@@ -336,7 +336,7 @@ test("the Context Bridge says which kind a skill is, where it came from and its 
   assert.deepEqual([shown.kind, shown.skillKind, shown.source.commit, shown.license, shown.trust], ["skill", "library", COMMIT, "MIT", "untrusted"]);
   const found = await searchHub(h.prisma, user.id, "diagram", 5, FULL_MODULE_SET);
   const hit = found.results.find((result) => result.id === library!.id)!;
-  assert.deepEqual([hit.trust, hit.trustLabel.startsWith("A skill the person added from a source")], ["untrusted", true]);
+  assert.deepEqual([hit.trust, hit.trustLabel], ["untrusted", SKILL_TRUST.library]);
   // howIWork: learned skills only, so a full library never pushes them out.
   await add(user, Array.from({ length: 45 }, (_, index) => ({ body: skillMd(`extra-${index}`), source: github(`skills/extra-${index}`) })));
   const task = await h.prisma.task.create({ data: { userId: user.id, title: "Draw the pipeline", createdBy: "me", skillIds: [mine.id, library!.id] } });

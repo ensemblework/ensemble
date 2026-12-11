@@ -116,6 +116,9 @@ function patch(source: string, parsed: SourceParse, next: DiagramModel, everyRef
   const statements = parsed.statements;
   const of = (kind: SourceStatement["kind"]) => statements.filter((item) => item.kind === kind);
   const declaring = (kind: SourceStatement["kind"], id: string) => statements.filter((item) => item.kind === kind && item.ids.includes(id));
+  // A block the text already had, whose line named no shape, stays plain: `shape rectangle` would read as a choice
+  // the person never made. A block added on the canvas names its shape, rectangle too: they picked it there.
+  const plain = (id: string) => Boolean(before.nodes[id]) && !parsed.shaped.has(id);
   const lastOf = (list: SourceStatement[]) => list[list.length - 1];
 
   // Title, direction and the diagram's curve.
@@ -181,7 +184,7 @@ function patch(source: string, parsed: SourceParse, next: DiagramModel, everyRef
   const items = (kind: "node" | "text") => {
     const was = kind === "node" ? before.nodes : before.texts;
     const now = kind === "node" ? next.nodes : next.texts;
-    const print = (id: string, pad: string) => (kind === "node" ? printNode(id, next.nodes[id]!, pad) : printText(id, next.texts[id]!, pad));
+    const print = (id: string, pad: string) => (kind === "node" ? printNode(id, next.nodes[id]!, pad, plain(id)) : printText(id, next.texts[id]!, pad));
     for (const id of new Set([...Object.keys(was), ...Object.keys(now)])) {
       const old = was[id];
       const item = now[id];
@@ -229,7 +232,7 @@ function patch(source: string, parsed: SourceParse, next: DiagramModel, everyRef
     if (!group || !old) continue;
     if (settled(old.parent) !== group.parent) {
       if (span) for (let line = span.header; line <= span.end; line += 1) plan.drop(line);
-      if (!inNewGroup(group.parent)) pending.push({ group: group.parent, text: (pad) => printGroup(next, id, 0).map((line) => `${pad}${line}`) });
+      if (!inNewGroup(group.parent)) pending.push({ group: group.parent, text: (pad) => printGroup(next, id, 0, plain).map((line) => `${pad}${line}`) });
       continue;
     }
     if ((old.label !== group.label || old.locked !== group.locked) && span) {
@@ -246,7 +249,7 @@ function patch(source: string, parsed: SourceParse, next: DiagramModel, everyRef
       ...Object.entries(next.groups).filter(([, child]) => child.parent === id).flatMap(([member]) => declaring("group", member)),
     ].sort((a, b) => a.line - b.line);
     const first = members[0];
-    pending.push({ group: parent, text: (pad) => printGroup(next, id, 0).map((line) => `${pad}${line}`), at: first ? first.line - 1 : undefined });
+    pending.push({ group: parent, text: (pad) => printGroup(next, id, 0, plain).map((line) => `${pad}${line}`), at: first ? first.line - 1 : undefined });
   }
   for (const item of pending) {
     const place = slot(item.group);

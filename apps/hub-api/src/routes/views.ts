@@ -70,7 +70,7 @@ export async function viewRoutes(app: FastifyInstance): Promise<void> {
     );
     return {
       user: account
-        ? { id: account.id, email: account.email, name: account.name, avatar: account.avatar ?? null, emailVerified: Boolean(account.emailVerifiedAt), hasPassword: Boolean(account.passwordHash) }
+        ? { id: account.id, email: account.email, name: account.name, avatar: account.avatar ?? null, emailVerified: Boolean(account.emailVerifiedAt), hasPassword: Boolean(account.passwordHash), handwritingAi: Boolean(account.handwritingAiAt) }
         : { id: userId, email: "", name: "Local (no account)", emailVerified: true, hasPassword: false },
       space: {
         id: userId,

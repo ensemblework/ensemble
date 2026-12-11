@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 import { LayerFloor, Popover } from "../ui";
 import { ModelLogo } from "../connectors/provider-logo";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, Check, ChevronDown, CircleAlert, Copy, History, Maximize2, Minimize2, Plus, Quote, RotateCcw, Trash2, Unplug, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, CircleAlert, Copy, History, Maximize2, Minimize2, PenLine, Plus, Quote, RotateCcw, Trash2, Unplug, X } from "lucide-react";
 import { ToolsPicker } from "@/components/agent/tools-picker";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useId, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
@@ -51,6 +51,7 @@ import { copyText } from "../context-menu/builders";
 import { openContextMenu } from "../context-menu/menu-store";
 import { mentionToken } from "@ensemble/shared-types";
 import { PANEL_EDGES, usePanelSize } from "./use-panel-size";
+import { LIKE_ME_LABEL, LikeMePicker, useLikeMeChoices, type LikeMePick } from "./like-me";
 
 /** Only the first useful output is awaited here; arriving content is never held. */
 function WaitingTime({ waiting }: { waiting: boolean }) {
@@ -150,6 +151,13 @@ export function Message({
           </figure>
         ))}
         {rest.trim() ? <div className="assistant-user-message"><ChatText text={rest} mentions={message.mentions} /></div> : null}
+        {message.asks === "write" || message.asks === "draw" ? (
+          // What the person picked for this message, kept with it.
+          <span className="assistant-asks-chip">
+            <PenLine size={12} aria-hidden />
+            {LIKE_ME_LABEL[message.asks]}
+          </span>
+        ) : null}
         <MessageFiles content={message.content} mentions={message.mentions} />
       </div>
     );
@@ -244,7 +252,7 @@ function EmptyAssistant({ pathname, name, onPick }: { pathname: string; name: st
 }
 
 /** A turn asked for from elsewhere in the app: its own tier, and a new chat instead of the open one. */
-type TurnExtra = { tier?: Complexity; fresh?: boolean };
+type TurnExtra = { tier?: Complexity; fresh?: boolean; asks?: LikeMePick };
 
 /**
  * Recent chats, newest first. Picking one opens it in the dock. Each can be deleted after a
@@ -414,6 +422,10 @@ export function AssistantDock() {
   }, [conversationId]);
   /** An included model picked for this chat instead of a tier. */
   const [includedPick, setIncludedPick] = useState<string | null>(null);
+  // "Write this like me" or "Draw this like me" for the next message only (like-me.tsx).
+  const [likeMe, setLikeMe] = useState<LikeMePick | null>(null);
+  const likeMeChoices = useLikeMeChoices();
+  const likeMePick = likeMe && likeMeChoices[likeMe] ? likeMe : null;
   const [streaming, setStreaming] = useState("");
   const [liveTools, setLiveTools] = useState<AssistantToolCallRecord[]>([]);
   /** The step a live turn is on: the last status line, until a call's result arrives after it. */
@@ -487,10 +499,14 @@ export function AssistantDock() {
 
   useEffect(() => {
     const onPrefill = (event: Event) => {
-      const text = (event as CustomEvent<{ text?: string }>).detail?.text?.trim();
+      const detail = (event as CustomEvent<{ text?: string; asks?: LikeMePick }>).detail;
+      const text = detail?.text?.trim();
       if (!text) return;
       setOpen(true);
       setDraft(text);
+      // "Draw this like me" from a diagram's own button: picked for this message, as if from the picker. Any other
+      // prefill starts as usual, so a pick left from before never goes with it.
+      setLikeMe(detail?.asks ?? null);
       window.setTimeout(() => input.current?.focus(), 30);
     };
     window.addEventListener("ensemble:assistant-prefill", onPrefill);
@@ -516,7 +532,7 @@ export function AssistantDock() {
         setOptimistic([]);
         setConversationId(null);
       }
-      send(`${token}${request.prompt}`, typed, next, { context: request.context, tier: request.tier, fresh: request.fresh });
+      send(`${token}${request.prompt}`, typed, next, { context: request.context, tier: request.tier, fresh: request.fresh, ...(request.asks ? { asks: request.asks } : {}) });
       return;
     }
     if (request.mention) {
@@ -589,7 +605,7 @@ export function AssistantDock() {
     setLiveStep(null);
     setTurnRefs([]);
     setWorking("Assistant is thinking…");
-    setOptimistic([{ id: `local-${Date.now()}`, role: "user", content: text, mentions, toolCalls: [], model: null, createdAt: new Date().toISOString() }]);
+    setOptimistic([{ id: `local-${Date.now()}`, role: "user", content: text, mentions, toolCalls: [], model: null, createdAt: new Date().toISOString(), ...(extra?.asks ? { asks: extra.asks } : {}) }]);
     let nextId = chatId;
     const held: { reply: { messageId?: string; content: string; failed?: boolean; refs?: AssistantRef[] } | null } = { reply: null };
     try {
@@ -603,6 +619,9 @@ export function AssistantDock() {
           ...(mentions.length ? { mentions } : {}),
           ...(context ? { referenceContext: context } : {}),
           ...(toolsDraftRef.current !== null ? { toolsOff: toolsDraftRef.current } : {}),
+          ...(extra?.asks ? { asks: extra.asks } : {}),
+          // What the person typed, apart from what the message quotes: only their own words can ask for their handwriting.
+          ...(sent && text.endsWith(sent.draft) ? { typed: sent.draft } : {}),
           ...(extra?.tier ? { tier: extra.tier } : picked ? { model: picked, provider: INCLUDED_PROVIDER, reasoningEffort: "default" } : tierOverride ? { tier: tierOverride } : {}),
           page: {
             path: pathname + (() => { const params = new URLSearchParams(); const current = new URLSearchParams(window.location.search); for (const key of ["q", "search", "who", "ids", "status", "owner", "project", "projectId", "view", "tab", "run", "session", "note", "skill", "item", "space", "provider", "days"]) { const value = current.get(key); if (value) params.set(key, value.slice(0, 200)); } return params.size ? `?${params}` : ""; })(),
@@ -818,7 +837,7 @@ export function AssistantDock() {
     const message = [head, text].filter(Boolean).join("\n\n") || (files.length ? attachmentsOnlyMessage(files.length) : "");
     if (!message) return false;
     const context = [attachmentContext(handed), extra?.context ?? ""].filter(Boolean).join("\n\n") || undefined;
-    void sendText(message, mentions, { draft: text, files, attached: handed }, context, extra?.tier || extra?.fresh ? { tier: extra.tier, fresh: extra.fresh } : undefined);
+    void sendText(message, mentions, { draft: text, files, attached: handed }, context, extra?.tier || extra?.fresh || extra?.asks ? { tier: extra.tier, fresh: extra.fresh, asks: extra.asks } : undefined);
     setAttached([]);
     return true;
   };
@@ -831,17 +850,21 @@ export function AssistantDock() {
     const request = lastRequest.current;
     if (!request) return;
     const sent = request.sent;
-    if (!sent) return void sendText(request.text, request.mentions, undefined, request.context, request.extra?.tier ? { tier: request.extra.tier } : undefined);
+    const again = request.extra?.tier || request.extra?.asks ? { tier: request.extra.tier, asks: request.extra.asks } : undefined;
+    if (!sent) return void sendText(request.text, request.mentions, undefined, request.context, again);
     const attached = new Set(sent.files.flatMap((file) => (file.fileId ? [file.fileId] : [])));
     const typed = request.mentions.filter((mention) => !(mention.kind === "file" && attached.has(mention.id)));
     const taken = sent.files.length ? attachments.take(sent.files) : [];
-    void sendText(request.text, withAttachedFiles(typed, attachmentMentions(taken)), { draft: sent.draft, files: taken, attached: sent.attached }, request.context, request.extra?.tier ? { tier: request.extra.tier } : undefined);
+    void sendText(request.text, withAttachedFiles(typed, attachmentMentions(taken)), { draft: sent.draft, files: taken, attached: sent.attached }, request.context, again);
   };
 
   const submit = () => {
     const text = toMarkdown(draft).trim();
     if ((!text && !attachments.ready.length && !attached.length) || pending) return;
-    if (send(text, mention.takeMentions(text))) mention.clear();
+    if (send(text, mention.takeMentions(text), attached, likeMePick ? { asks: likeMePick } : undefined)) {
+      mention.clear();
+      setLikeMe(null);
+    }
   };
 
   const tiers = settings.data?.settings.models;
@@ -923,7 +946,7 @@ export function AssistantDock() {
         >
           <History size={15} />
         </button>
-        <button type="button" className="icon-btn" title="New chat" aria-label="New chat" onClick={() => { setHistory(false); setConversationId(null); }}>
+        <button type="button" className="icon-btn" title="New chat" aria-label="New chat" onClick={() => { setHistory(false); setConversationId(null); setLikeMe(null); }}>
           <Plus size={15} />
         </button>
         {/* Not on a phone, where the panel always fills the screen (globals.css .assistant-expand). */}
@@ -946,6 +969,8 @@ export function AssistantDock() {
             setTurnError(null);
             setOptimistic([]);
             setConversationId(id);
+            // A pick is for one message in one chat: another chat starts as usual.
+            setLikeMe(null);
             window.setTimeout(() => input.current?.focus(), 30);
           }}
           onDelete={(id) => void deleteChat(id)}
@@ -1059,6 +1084,7 @@ export function AssistantDock() {
                 {includedModels.map(model => <button key={model} type="button" role="option" aria-selected={picked === model} className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-[13px] text-ink hover:bg-hover" onClick={() => { setIncludedPick(model); close(); }}><span className="inline-flex items-center gap-2"><ModelLogo model={model} provider={INCLUDED_PROVIDER} size={13} />{includedModelName(model)}</span>{picked === model ? <Check size={14} /> : null}</button>)}
               </div> : null}</div>}
           </Popover>
+          <LikeMePicker value={likeMePick} onChange={setLikeMe} choices={likeMeChoices} />
           <ToolsPicker
             value={toolsDraft ?? messages.data?.conversation?.toolsOff ?? []}
             scope="chat"

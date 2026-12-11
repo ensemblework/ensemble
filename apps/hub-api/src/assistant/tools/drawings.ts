@@ -3,8 +3,10 @@ import { DrawingError, ROUTE_KINDS, findTarget, type RouteKind, type Target } fr
 import { takePicture } from "../../drawings/transcribe.js";
 import { drawingView } from "../../drawings/view.js";
 import { refOf, hubPath } from "../../context/graph/refs.js";
-import { currentScope } from "../../sharing/context.js";
-import { defineTool, toolOk, type ToolContext } from "../types.js";
+import { accountOf, mayOpen } from "./drawing-access.js";
+import { drawLikeMeTool } from "./draw-like-me.js";
+import { writeLikeMeTool } from "./write-like-me.js";
+import { defineTool, toolOk } from "../types.js";
 
 // Reading ink (docs/stylus-drawing-build.md, D6 "Reading"; the plan's "Search and agents"): what is drawn on
 // pages, task pages, project pages, meeting notes, diagrams, files and whiteboards, as text. Read-only, and only
@@ -16,23 +18,6 @@ const LIST_KINDS = ["page", "project", "meeting", "diagram", "file", "whiteboard
 /** Documents a list looks through, newest first, before it filters out targets the caller cannot open. */
 const LIST_SCAN = 120;
 const LIST_MAX = 30;
-
-const SHARED_ROUTES: Readonly<Record<string, readonly RouteKind[]>> = { page: ["page"], task: ["task"], diagram: ["diagram"], meeting: ["meeting"] };
-
-/**
- * Whether this call may open `route`/`id`: anyone in the space (the owner or a member), or a single-item share
- * for that very item. A public link, or a share of anything else, reaches no ink through these tools.
- */
-export function mayOpen(route: RouteKind, id: string, target?: Target | null): boolean {
-  const access = currentScope()?.access;
-  if (!access || access.kind === "owner" || access.kind === "member") return true;
-  if (access.kind !== "share") return false;
-  if (!(SHARED_ROUTES[access.resource] ?? []).includes(route)) {
-    // A task share reaches its task's page, asked for as a page.
-    return access.resource === "task" && route === "page" && Boolean(target?.taskId) && target!.taskId === access.resourceId;
-  }
-  return access.resourceId === id;
-}
 
 /** The kind and id a person and a link name a target by: a task's page by its task. */
 function named(target: Target): { kind: string; id: string } {
@@ -49,10 +34,6 @@ function pathOf(kind: string, id: string): string | null {
 
 function missing(): Error {
   return Object.assign(new Error("That is not in this space, or it is not something you can open."), { statusCode: 404 });
-}
-
-function accountOf(ctx: ToolContext): string {
-  return currentScope()?.accountId ?? ctx.userId;
 }
 
 export const drawingTools = [
@@ -134,4 +115,8 @@ export const drawingTools = [
       );
     },
   }),
+  writeLikeMeTool,
+  drawLikeMeTool,
 ];
+
+export { mayOpen };

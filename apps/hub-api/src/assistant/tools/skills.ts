@@ -15,7 +15,7 @@ export const skillTools = [
     async run(ctx, input) {
       const skills = await ctx.prisma.skill.findMany({
         where: { userId: ctx.userId, deletedAt: null, ...LEARNED_ONLY, ...(input.includeDisabled ? {} : { enabled: true }) },
-        select: { id: true, slug: true, name: true, version: true, confidence: true, enabled: true },
+        select: { id: true, slug: true, name: true, version: true, enabled: true },
       });
       return toolOk(`Listed ${skills.length} skill(s).`, { skills });
     },

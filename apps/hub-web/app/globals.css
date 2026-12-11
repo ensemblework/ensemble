@@ -693,8 +693,8 @@ select:focus-visible {
 /* The "Page content" row's save state stays in view: where the row fits beside it, the dock keeps that end clear
    (`--page-ink-save-room`, set by the page's ink layer); where it does not, a copy shows under the row. */
 .ink-dock.page-ink-dock { box-sizing: border-box; padding-right: var(--page-ink-save-room, 0px); }
-.page-ink-save-dock { position: sticky; top: 74px; z-index: 30; display: flex; justify-content: flex-end; height: 0; overflow: visible; pointer-events: none; }
-.page-ink-save { display: flex; align-items: center; gap: 8px; margin-top: -10px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: color-mix(in srgb, var(--panel) 96%, transparent); color: var(--muted); font-size: 11px; line-height: 16px; pointer-events: auto; }
+.page-ink-save-dock { position: sticky; top: 74px; z-index: 30; display: flex; align-items: flex-start; justify-content: flex-end; height: 0; overflow: visible; pointer-events: none; }
+.page-ink-save { display: flex; align-items: center; gap: 8px; margin-top: var(--page-ink-save-gap, -6px); padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: color-mix(in srgb, var(--panel) 96%, transparent); color: var(--muted); font-size: 11px; line-height: 16px; pointer-events: auto; }
 .page-ink-save[data-error] { color: var(--danger); }
 .page-ink-save > button { font-weight: 600; color: inherit; text-decoration: underline; }
 /* Above the surface, which reaches 16 px over it so a mark can start on the first line, and above its ink. */
@@ -702,8 +702,10 @@ select:focus-visible {
 .page-ink-action { border-radius: 6px; padding: 1px 6px; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
 .page-ink-action:hover, .page-ink-action:focus-visible { background: var(--hover); }
 .block-editor-body { position: relative; }
-/* --controls-indent: a nested block's handle sits beside it (a list item's beside its bullet). */
-.block-controls { position: absolute; left: calc(-50px + var(--controls-indent, 0px)); display: flex; gap: 1px; padding-top: 3px; transition: left 120ms ease; }
+/* --controls-indent: a nested block's handle sits beside it (a list item's beside its bullet). The controls go
+   to the block under the pointer at once: sliding over from a nested line's indent, they crossed what sits in
+   that column on the new row (a toggle's trigger), and a quick click there landed on the grip. */
+.block-controls { position: absolute; left: calc(-50px + var(--controls-indent, 0px)); display: flex; gap: 1px; padding-top: 3px; }
 .block-controls button { display: flex; align-items: center; justify-content: center; width: 23px; height: 25px; color: var(--faint); border-radius: 5px; background: var(--panel); }
 .block-controls button:hover, .block-controls button:focus-visible { color: var(--ink); background: var(--hover); }
 .block-controls button[data-block-position] { cursor: grab; touch-action: none; }
@@ -749,7 +751,7 @@ body.block-marquee-active .block-controls, body.block-marquee-active .block-comm
 .block-drop-line { position: absolute; z-index: 41; height: 3px; margin-top: -1.5px; border-radius: 2px; background: rgb(var(--accent-rgb)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--panel) 60%, transparent); pointer-events: none; transition: top 90ms ease, left 90ms ease, width 90ms ease; }
 .block-drop-line[hidden] { display: none; }
 .page-drop-cursor { border-radius: 2px; pointer-events: none; box-shadow: 0 0 0 1px color-mix(in srgb, var(--panel) 60%, transparent); }
-@media (prefers-reduced-motion: reduce) { .block-drop-line, .block-controls { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .block-drop-line { transition: none; } }
 /* The empty line every page ends on (trailing-block.ts): drawn, and made real when clicked. */
 .ProseMirror .trailing-line { min-height: 1.65em; margin-top: 0.35em; cursor: text; border-radius: 4px; }
 .ProseMirror .trailing-line:hover::before { content: "Click to write"; color: var(--faint); pointer-events: none; }

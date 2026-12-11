@@ -18,7 +18,7 @@ const OLD = "4f2b8c10d9e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4";
 function row(id: string, repo: string, path: string): SkillSummary {
   const folder = (repo === "acme/skills" ? ACME : OTHER).tree.find((entry) => entry.path === path)!;
   return {
-    id, slug: id, name: id, description: "", version: 1, enabled: true, provenance: "library", kind: "library", confidence: 0.5, minedFrom: 0,
+    id, slug: id, name: id, description: "", version: 1, enabled: true, provenance: "library", kind: "library", minedFrom: 0,
     lastUsedAt: null, createdAt: "2026-12-01T09:00:00Z", updatedAt: "2026-12-01T09:00:00Z", fileCount: 1, catalogName: null, license: "MIT",
     fetchedAt: "2026-12-01T09:00:00Z", upstream: null, edited: false,
     source: { kind: "github", repo, ref: "main", commit: OLD, path, treeSha: folder.sha, url: `https://github.com/${repo}`, files: [] },

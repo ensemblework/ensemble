@@ -133,7 +133,7 @@ function readSkill(item: LibraryItem): { name: string; slugBase: string; descrip
  * SKILL.md, or the one file it was read from), which `updateAvailable` and `checkUpstream` compare;
  * `fileCount` counts them all. `catalogName` is the catalog's name for a skill added from it.
  */
-export function skillSummary(skill: Pick<Skill, "id" | "slug" | "name" | "description" | "version" | "enabled" | "provenance" | "confidence" | "minedFrom" | "lastUsedAt" | "createdAt" | "updatedAt" | "source" | "license" | "fetchedAt" | "upstream" | "edited">) {
+export function skillSummary(skill: Pick<Skill, "id" | "slug" | "name" | "description" | "version" | "enabled" | "provenance" | "minedFrom" | "lastUsedAt" | "createdAt" | "updatedAt" | "source" | "license" | "fetchedAt" | "upstream" | "edited">) {
   const source = storedSource(skill.source);
   const own = source?.kind === "github" ? skillFileOf(source) : undefined;
   const shown = source?.kind === "github" ? { ...source, files: own ? [own] : [] } : source;
@@ -146,7 +146,6 @@ export function skillSummary(skill: Pick<Skill, "id" | "slug" | "name" | "descri
     enabled: skill.enabled,
     provenance: skill.provenance,
     kind: skillKind(skill.provenance),
-    confidence: skill.confidence,
     minedFrom: skill.minedFrom,
     lastUsedAt: skill.lastUsedAt,
     createdAt: skill.createdAt,
@@ -170,7 +169,6 @@ export const SUMMARY_SELECT = {
   version: true,
   enabled: true,
   provenance: true,
-  confidence: true,
   minedFrom: true,
   lastUsedAt: true,
   createdAt: true,
@@ -276,7 +274,6 @@ export async function addLibrarySkills(prisma: Db, who: LibraryActor, items: unk
               body: item.body,
               provenance: LIBRARY_PROVENANCE,
               enabled: true,
-              confidence: 0.5,
               source: item.source as Prisma.InputJsonValue,
               license: read.license,
               fetchedAt: now,

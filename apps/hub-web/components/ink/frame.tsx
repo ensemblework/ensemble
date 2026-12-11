@@ -3,7 +3,7 @@
 import { type ReactNode, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Bounds, type FreedrawElement, type InkAnchor, type InkElement, type Point, isFreedraw, isHighlighter } from "./element";
 import { useHubScheme, useInkContext } from "./context";
-import { type Placement, intersects, padBounds, unionBounds } from "./geometry";
+import { type Placement, type StrokePlace, frameBounds, intersects, padBounds, placeCopies, unionBounds } from "./geometry";
 import type { FrameSnapshot, InkAnchorFrame, InkChangeMeta, InkFrameHost, InkStrokeShape } from "./store";
 import { strokeSvgPath, strokeTransform } from "@ensemble/drawing";
 import { type InkScheme, displayColor } from "./theme";
@@ -131,15 +131,23 @@ function clientToSvg(svg: SVGSVGElement | null, x: number, y: number): Point {
 type StrokeProps = { element: FreedrawElement; placement: Placement; scheme: InkScheme; offset: Point | null };
 
 const InkStroke = memo(function InkStroke({ element, placement, scheme, offset }: StrokeProps) {
-  const transform = strokeTransform(element, placement);
+  const d = pathOf(element);
+  const fill = displayColor(element.strokeColor, scheme, isHighlighter(element));
+  const fillOpacity = element.opacity < 100 ? element.opacity / 100 : undefined;
+  const at = (place: StrokePlace) => {
+    const transform = strokeTransform(element, place);
+    return offset ? `translate(${offset.x} ${offset.y}) ${transform}` : transform;
+  };
+  const stroke = <path d={d} transform={at(placement)} fill={fill} fillOpacity={fillOpacity} data-ink-id={element.id} />;
+  if (!placement.copies?.length) return stroke;
+  // A mark whose words now wrap is drawn once more on each further line (`data-ink-copy`, not counted as a stroke).
   return (
-    <path
-      d={pathOf(element)}
-      transform={offset ? `translate(${offset.x} ${offset.y}) ${transform}` : transform}
-      fill={displayColor(element.strokeColor, scheme, isHighlighter(element))}
-      fillOpacity={element.opacity < 100 ? element.opacity / 100 : undefined}
-      data-ink-id={element.id}
-    />
+    <>
+      {stroke}
+      {placement.copies.map((copy, index) => (
+        <path key={index} d={d} transform={at(copy)} fill={fill} fillOpacity={fillOpacity} data-ink-copy={element.id} />
+      ))}
+    </>
   );
 });
 
@@ -290,7 +298,7 @@ type StrokesProps = {
   snapshot: FrameSnapshot;
   region: Region | null | undefined;
   scheme: InkScheme;
-  boxRef: RefObject<SVGRectElement | null>;
+  boxRef: RefObject<SVGGElement | null>;
 };
 
 /**
@@ -303,6 +311,7 @@ const FrameStrokes = memo(function FrameStrokes({ frameId, snapshot, region, sch
   const drew = useCallback(() => redraw((n) => n + 1), []);
   const strokes: ReactNode[] = [];
   const selectedBounds: Bounds[] = [];
+  const selectedCopies: Bounds[][] = [];
   // Many strokes: draw what is in view now (up to a slice of path work per render, the rest on the next
   // frames), the screen around it once its paths are made, and make paths a few screens ahead in idle time.
   const urgent: FreedrawElement[] = [];
@@ -330,7 +339,11 @@ const FrameStrokes = memo(function FrameStrokes({ frameId, snapshot, region, sch
     if (!placement) continue;
     const selected = snapshot.selected?.has(element.id) ?? false;
     const bounds = store.bounds(frameId, element)!;
-    if (selected) selectedBounds.push(bounds);
+    if (selected) {
+      selectedBounds.push(bounds);
+      // A mark drawn once per line has a box on each line rather than one across the column.
+      selectedCopies.push(placement.copies?.length ? placeCopies(placement).map((copy) => frameBounds(element, copy)) : [bounds]);
+    }
     else if (region) {
       if (!intersects(bounds, region.full)) {
         if (!pathCache.has(element) && intersects(bounds, region.ahead)) ahead.push(element);
@@ -373,22 +386,29 @@ const FrameStrokes = memo(function FrameStrokes({ frameId, snapshot, region, sch
     [token],
   );
   useDeferredPaths(urgent, soon, ahead, store.busy, drew);
-  const union = unionBounds(selectedBounds);
-  const box = union ? padBounds(union, 2) : null;
+  // One box for the selection, or one per line for a mark drawn once per line (its first copies together, then its seconds).
+  const lines = Math.max(0, ...selectedCopies.map((copies) => copies.length));
+  const boxes = Array.from({ length: lines }, (_, index) => unionBounds(selectedCopies.flatMap((copies) => (copies[index] ? [copies[index]] : []))))
+    .filter((union): union is Bounds => !!union)
+    .map((union) => padBounds(union, 2));
   const drag = snapshot.drag;
   return (
     <>
       {strokes}
-      {box ? (
-        <rect
-          ref={boxRef}
-          className="ink-selection"
-          x={box.minX + (drag?.x ?? 0)}
-          y={box.minY + (drag?.y ?? 0)}
-          width={box.maxX - box.minX}
-          height={box.maxY - box.minY}
-          vectorEffect="non-scaling-stroke"
-        />
+      {boxes.length ? (
+        <g ref={boxRef}>
+          {boxes.map((box, index) => (
+            <rect
+              key={index}
+              className="ink-selection"
+              x={box.minX + (drag?.x ?? 0)}
+              y={box.minY + (drag?.y ?? 0)}
+              width={box.maxX - box.minX}
+              height={box.maxY - box.minY}
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+        </g>
       ) : null}
     </>
   );
@@ -405,7 +425,7 @@ export function InkFrame(props: InkFrameProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const liveRef = useRef<SVGPathElement>(null);
   const guideRef = useRef<SVGPathElement>(null);
-  const boxRef = useRef<SVGRectElement>(null);
+  const boxRef = useRef<SVGGElement>(null);
   const latest = useRef(props);
   const hubScheme = useHubScheme();
   const scheme: InkScheme = props.scheme === "light" || props.scheme === "dark" ? props.scheme : hubScheme;

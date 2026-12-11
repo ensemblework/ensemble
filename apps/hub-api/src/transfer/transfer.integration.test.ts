@@ -154,6 +154,28 @@ test("a transfer refuses rows that reach into another account", async () => {
   assert.equal(unknown.statusCode, 400);
 });
 
+test("an older computer's skills move without the columns and table an account no longer keeps", async () => {
+  const account = await h.asUser();
+  const key = await h.asToken(account, "transfer");
+  const skillId = "7a1c2e3d-4b5f-4a6b-8c7d-9e0f1a2b3c4d";
+  const response = await key.inject({
+    method: "POST",
+    url: "/api/transfer/rows",
+    payload: {
+      batch: [
+        { table: "skills", rows: [{ id: skillId, user_id: account.id, slug: "write-notes", name: "Write notes", body: "Short notes.", provenance: "declared", evidence: ["seed"], confidence: 0.75, style_profile: {}, acceptance_rate: 0.8, accepted_count: 8, edited_count: 2, rejected_count: 0, proposed_body: "Shorter.", proposed_changes: null, proposed_at: null }] },
+        { table: "skill_versions", rows: [{ id: "8b2d3f4e-5c6a-4b7c-9d8e-0f1a2b3c4d5e", skill_id: skillId, version: 1, body: "Short notes.", note: "created", evidence: [] }] },
+        { table: "skill_feedback", rows: [{ id: "9c3e4a5f-6d7b-4c8d-8e9f-1a2b3c4d5e6f", user_id: account.id, skill_id: skillId, kind: "edit", folded: false }] },
+      ],
+    },
+  });
+  assert.equal(response.statusCode, 200, response.body);
+  const counts = response.json<{ counts: Record<string, { added: number; skipped: number }> }>().counts;
+  assert.deepEqual([counts.skills?.added, counts.skill_versions?.added, counts.skill_feedback?.skipped], [1, 1, 1]);
+  const moved = await db.skill.findFirstOrThrow({ where: { userId: account.id, slug: "write-notes" }, include: { versions: true } });
+  assert.deepEqual([moved.body, moved.versions.length], ["Short notes.", 1]);
+});
+
 test("a transfer never trusts a row's storage: ids that are not plain get new ones, file sizes and keys come from the bytes", async () => {
   const victim = await h.asUser();
   const account = await h.asUser();
@@ -279,4 +301,27 @@ test("agent roles move with their skills: ids follow the account's, a role with 
   assert.notEqual(researcher.id, fresh.id);
   assert.deepEqual([researcher.skillIds, researcher.templateId], [[movedReview.id], "researcher"]);
   assert.equal(same.userId, computer.id);
+});
+
+test("a diagram the computer's person made arrives as the account's own; an agent's stays nobody's", async () => {
+  const computer = await h.asUser();
+  const mine = await db.blockDiagram.create({ data: { userId: computer.id, title: "Mine", source: 'node a "A"', madeBy: "person", madeByAccount: computer.id, startedFrom: "starter" } });
+  const theirs = await db.blockDiagram.create({ data: { userId: computer.id, title: "Agent's", source: 'node b "B"', madeBy: "agent", madeByAccount: null } });
+  const batches = [];
+  for await (const batch of exportBatches(db, computer.id)) batches.push(batch);
+  const account = await h.asUser();
+  const key = await h.asToken(account, "transfer");
+  await deleteAccountData(db, computer.id);
+  const ids = new Map<string, string>();
+  for (const batch of batches) {
+    const response = await key.inject({ method: "POST", url: "/api/transfer/rows", payload: { batch: batch.map((part) => ({ table: part.table, rows: part.rows.map((row) => remapIds(row, ids)) })) } });
+    assert.equal(response.statusCode, 200, response.body);
+    for (const [from, to] of Object.entries(response.json<{ ids: Record<string, string> }>().ids)) ids.set(from.toLowerCase(), to);
+  }
+  const arrived = await db.blockDiagram.findUniqueOrThrow({ where: { id: mine.id } });
+  assert.equal(arrived.userId, account.id);
+  assert.equal(arrived.madeBy, "person");
+  assert.equal(arrived.madeByAccount, account.id, "made by the person this account is");
+  assert.equal(arrived.startedFrom, "starter");
+  assert.equal((await db.blockDiagram.findUniqueOrThrow({ where: { id: theirs.id } })).madeByAccount, null);
 });

@@ -7,6 +7,8 @@ import { rememberRevision } from "../diagrams/history.js";
 import { declareModule } from "../lib/module-gate.js";
 import { sseHub } from "../lib/sse.js";
 import { copyInk, judgeDiagramInk, readPage } from "../drawings/store.js";
+import { authorOf, madeAfter } from "../diagrams/authorship.js";
+import { startOf, startingText } from "../diagrams/started-from.js";
 import { inkOnNodes, strokeSvgPath, type FreedrawElement } from "@ensemble/drawing";
 import { hasModule } from "@ensemble/shared-types";
 import { accountIdOf } from "../lib/auth.js";
@@ -226,6 +228,8 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
         title: titleFor(body.title, normalized.model, "Untitled diagram"),
         source: normalized.source,
         document: normalized.model as unknown as Prisma.InputJsonValue,
+        ...madeAfter(null, authorOf(request), true),
+        ...startOf(body.source, normalized.source),
       },
     });
     return reply.code(201).send({ diagram: present(created) });
@@ -233,18 +237,22 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
 
   // The diagram as the editor draws it: blocks with no saved position are placed the way the
   // editor places them, in the viewer's theme, with its ink over it. `title=0` leaves the title out (a card shows it).
+  // For a client that draws the ink itself over the picture (the phone app's pen): `ink=0` leaves the ink out, and
+  // `boxes=1` marks each block and text box with its id and box, for ink to hang on.
   app.get("/api/diagrams/:id/svg", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const query = z.object({ theme: z.enum(["light", "dark"]).default("light"), title: z.enum(["0", "1"]).default("1") }).parse(request.query ?? {});
+    const query = z
+      .object({ theme: z.enum(["light", "dark"]).default("light"), title: z.enum(["0", "1"]).default("1"), ink: z.enum(["0", "1"]).default("1"), boxes: z.enum(["0", "1"]).default("0") })
+      .parse(request.query ?? {});
     const row = await db.blockDiagram.findFirst({ where: { id, userId: request.userId, deletedAt: null }, select: { document: true, version: true } });
     if (!row) return notFound(reply);
     // Ink (build decision D3) is the diagram's drawing page. Ink writes leave the diagram's version alone, so the
     // key has the page's seq too.
-    const inkPage = hasModule(request.modules, "drawings")
+    const inkPage = query.ink === "1" && hasModule(request.modules, "drawings")
       ? await db.drawingPage.findFirst({ where: { userId: request.userId, document: { targetKind: "diagram", targetId: id } }, select: { id: true, seq: true } })
       : null;
     // Placing blocks and routing lines is the costly part, and a version never changes: draw it once.
-    const sameDiagram = `${id}:${query.theme}:${query.title}:`;
+    const sameDiagram = `${id}:${query.theme}:${query.title}:${query.ink}:${query.boxes}:`;
     const key = `${sameDiagram}${row.version}:${inkPage?.seq ?? 0}`;
     let svg = svgCache.get(key);
     if (!svg) {
@@ -255,6 +263,7 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
         theme: query.theme,
         // Ink on a block is drawn on the block's box; ink on a deleted block is left out, as the editor hides it.
         overlay: ink.length ? (boxes) => inkOnNodes(ink, boxes, query.theme, { path: cachedStrokePath }) : undefined,
+        blockBoxes: query.boxes === "1",
       });
       rememberSvg(key, sameDiagram, svg);
     }
@@ -271,7 +280,9 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
   app.patch("/api/diagrams/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
     const body = writeBody
-      .extend({ version: z.number().int().positive() })
+      // `imported`: this save is the editor's Mermaid import (text pasted in, converted): its text is where the
+      // diagram starts from now, not the person's own choices (drawings/diagram-habits.ts).
+      .extend({ version: z.number().int().positive(), imported: z.literal("mermaid").optional() })
       .parse(request.body);
     const current = await db.blockDiagram.findFirst({ where: { id, userId: request.userId, deletedAt: null } });
     if (!current) return notFound(reply);
@@ -300,7 +311,11 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
         data: {
           title,
           ...(normalized
-            ? { source: normalized.source, document: normalized.model as unknown as Prisma.InputJsonValue }
+            ? { source: normalized.source, document: normalized.model as unknown as Prisma.InputJsonValue, ...madeAfter(current, authorOf(request)) }
+            : {}),
+          // The start the import replaces stays a start: undoing the import, or restoring past it, brings back given text.
+          ...(normalized && body.imported
+            ? { startedFrom: "mermaid", startedWith: normalized.source, startedBefore: current.startedBefore ?? current.startedWith ?? startingText(current.startedFrom) }
             : {}),
           version: { increment: 1 },
         },
@@ -351,18 +366,24 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
       document: current.document as object,
     });
     const updated = await db.$transaction(async (tx) => {
-      const row = await tx.blockDiagram.update({
-        where: { id },
+      // Over the version read above: a save that landed meanwhile wins, and this restore asks to be tried again.
+      const result = await tx.blockDiagram.updateMany({
+        where: { id, userId: request.userId, deletedAt: null, version: current.version },
         data: {
           title: revision.title,
           source: revision.source,
           document: revision.document as object,
+          // An earlier version's content was made by whoever made the diagram so far.
+          ...madeAfter(current, authorOf(request)),
           version: { increment: 1 },
         },
       });
+      if (!result.count) return null;
+      const row = await tx.blockDiagram.findUniqueOrThrow({ where: { id } });
       await judgeDiagramInk(tx, { space: request.userId, diagramId: id, model: row.document });
       return row;
     });
+    if (!updated) return reply.code(409).send({ error: "This diagram changed while it was restored. Reload it and try again." });
     sseHub.publish(request.userId, { event: "diagram", data: { id, version: updated.version }, about: { kind: "diagram", id } });
     return { diagram: present(updated) };
   });
@@ -378,6 +399,13 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
           title: `Copy of ${current.title}`.slice(0, 200),
           source: current.source,
           document: current.document as object,
+          // A copy was made by whoever made its original, and starts from the original's text as it is now: learning
+          // counts only what changes in the copy, never the original's choices twice.
+          madeBy: current.madeBy,
+          madeByAccount: current.madeByAccount,
+          startedFrom: current.startedFrom,
+          startedWith: current.source,
+          copiedFrom: current.id,
         },
       });
       // The diagram's ink comes along, anchored to the same node ids (docs/stylus-drawing-build.md), unless the space's ink is full.

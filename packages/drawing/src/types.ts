@@ -54,13 +54,32 @@ export interface TextAnchor {
 }
 
 /**
+ * A line inside a block (a list item, a line of a quote or of a toggle's body), found again by its words and
+ * the lines beside it: `quote` is the line's words, `prefix` the end of the line before it and `suffix` the
+ * start of the line after it ("" when it is the block's first or last line), `start` where the line began in
+ * the block's text when it was drawn (a hint), and `dy` how far the line's top was below the block's top then,
+ * in the units of the ink's own x and y.
+ */
+export interface AnchorLine {
+  quote: string;
+  prefix?: string;
+  suffix?: string;
+  start: number;
+  dy: number;
+}
+
+/**
  * Other ink in a page (handwriting in a writing space, margin notes, drawings beside a paragraph): an
  * offset from the block's top-left. `customData.ensemble.w` is the column width when it was drawn, and the
- * ink scales uniformly with the column.
+ * ink scales uniformly with the column. With `line`, ink beside one line inside the block follows that line:
+ * a host that finds the line measures the ink's y from `line.dy` (scaled with the column) above the line's top
+ * instead of from the block's top. x and y stay an offset from the block's top-left, so a client that does not
+ * know `line`, or a host that cannot find the line, places the ink where it was drawn in the block.
  */
 export interface BlockAnchor {
   kind: "block";
   id: string;
+  line?: AnchorLine;
 }
 
 /** Ink inside a diagram block: an offset from the node's position; `w`, `h` are its size when attached. */
@@ -88,8 +107,18 @@ export interface EnsembleData {
   by?: "agent";
   /** The agent change that made the element: Undo of the change deletes the elements carrying its id. */
   change?: string;
+  /**
+   * What an agent wrote in the person's hand, on the first stroke of each piece of writing (`AGENT_TEXT_MAX`
+   * characters at most), so a reading shows it without reading the strokes as the person's handwriting.
+   */
+  text?: string;
   /** Whiteboard text-ink attachment: the stroke shares an innermost group with exactly one text element. */
   attached?: true;
+  /**
+   * Set by Ensemble when an agent recoloured or re-widthed ink it did not write: still the writer's hand (read as
+   * theirs), but its colour and width are not learned as their pen's.
+   */
+  restyled?: "agent";
 }
 
 export interface CustomData {

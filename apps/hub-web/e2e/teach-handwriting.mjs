@@ -464,5 +464,60 @@ if (SESSION_NO_INK) {
   console.log("ok: turning the switch off asks before it clears letters that are not saved");
 }
 
+// ---------------------------------------------------------------- how you draw diagrams
+
+{
+  const { context, page, errors } = await open();
+  // Saving needs the switch: on, as the person left it before (turn it on if a step above turned it off).
+  const consent = page.getByRole("switch", { name: "Let Ensemble's AI read and learn my handwriting" });
+  if ((await consent.getAttribute("aria-checked")) !== "true") {
+    await consent.click();
+    await page.waitForFunction(() => document.querySelector('[role="switch"][aria-checked="true"]'));
+  }
+  const layout = page.getByLabel("Layout of your diagrams");
+  await layout.scrollIntoViewIfNeeded();
+  assert.equal(await layout.inputValue(), "", "unset: each diagram keeps what its text says");
+  await layout.selectOption("right");
+  await page.getByText("Saved how you draw diagrams").waitFor();
+  await page.getByLabel("Edges of your diagrams").selectOption("elbow");
+  await page.waitForTimeout(400);
+  const saved = (await call("GET", "/api/drawings/style")).json.profile.diagram;
+  assert.equal(saved.direction, "right");
+  assert.equal(saved.edge, "elbow");
+  assert.deepEqual([...saved.set].sort(), ["direction", "edge"]);
+  await shot(page, "11-diagram-habits-desktop-light");
+  // Back to "As each diagram says": no longer the person's.
+  await layout.selectOption("");
+  await page.waitForTimeout(400);
+  assert.deepEqual((await call("GET", "/api/drawings/style")).json.profile.diagram.set, ["edge"]);
+
+  // Learned from diagrams the person made: two run left to right, with rounded blocks. Learn now learns the layout
+  // (no longer set) and the shapes; the edges stay as the person set them.
+  const blocks = (n) => Array.from({ length: n }, (_, i) => `node b${i} "Step ${i}" shape rounded`).join("\n");
+  for (const title of ["Plan", "Flow"]) {
+    const made = await call("POST", "/api/diagrams", { title, source: `title ${JSON.stringify(title)}\ndirection right\ncurve curved\n${blocks(4)}` });
+    assert.equal(made.status, 201, JSON.stringify(made.json));
+  }
+  await page.getByRole("button", { name: "Learn now" }).click();
+  await page.getByText("Learned how you draw diagrams. Nothing new in your notes yet.").waitFor({ timeout: 60_000 });
+  const learned = page.locator(".hw-diagram-learned");
+  await learned.waitFor({ timeout: 60_000 });
+  await page.waitForFunction(() => /from 2 diagrams you made/.test(document.querySelector(".hw-diagram-learned")?.textContent ?? ""), null, { timeout: 60_000 });
+  const text = await learned.textContent();
+  assert.match(text, /layout/);
+  assert.match(text, /Blocks you draw most: rounded/);
+  assert.equal(await layout.locator("option").first().textContent(), "Learned: Left to right");
+  assert.equal(await layout.inputValue(), "", "learned, not set");
+  assert.equal(await page.getByLabel("Edges of your diagrams").inputValue(), "elbow", "the person's own edges stay");
+  const after = (await call("GET", "/api/drawings/style")).json.profile.diagram;
+  assert.equal(after.edge, "elbow");
+  assert.ok(after.learned.includes("direction") && !after.learned.includes("edge"));
+  await layout.scrollIntoViewIfNeeded();
+  await shot(page, "12-diagram-habits-learned-desktop-light");
+  assert.deepEqual(errors, []);
+  await context.close();
+  console.log("ok: how you draw diagrams is set, saved, unset, and learned from the person's diagrams");
+}
+
 await browser.close();
 console.log("teach-handwriting: all checks passed");
