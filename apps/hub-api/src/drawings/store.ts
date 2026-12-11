@@ -891,7 +891,8 @@ export async function markLostInk(db: Db, input: { space: string; target: { kind
     const [bumped] = await db.$queryRaw<Array<{ seq: number }>>`UPDATE drawing_pages SET seq = seq + 1 WHERE id = ${page} RETURNING seq`;
     if (!bumped) continue;
     await db.$executeRaw`UPDATE drawing_elements SET seq = ${bumped.seq} WHERE page_id = ${page} AND element_id = ANY(${elements}::text[])`;
-    // Told once the record's write commits (and never if it rolls back), so a reader that fetches finds it.
+    // Told once the record's write commits (and never if it rolls back), so a reader that fetches finds it. It
+    // goes before anything the caller does after its own transaction (an ink write's `after()`).
     afterCommit(db, (client) => publishPageChange(client, page, bumped.seq));
   }
   return { lost: rows.filter((row) => row.lost).length, found: rows.filter((row) => !row.lost).length };

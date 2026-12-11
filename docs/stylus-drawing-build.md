@@ -323,7 +323,7 @@ The plan's tables stay, with these changes:
 
 - `drawing_documents` has `target_kind` (`page`, `project`, `meeting`, `diagram`, `file`, `whiteboard`) and `target_id` (the TaskPage, Project, MeetingSession, BlockDiagram, or Document id), unique per space for every kind but `whiteboard`, whose `target_id` is null: the document is the whiteboard and its own id is the whiteboard id. They replace the plan's `surface` and `source_file_id` columns. `source_sha256` stays for files.
 - A `page`, `project`, `meeting`, `diagram`, or `whiteboard` document has one drawing page. A `file` document has one drawing page per source page or slide, with its size.
-- `drawing_elements` adds `anchor_lost_at` (D1, sweeping lost ink).
+- `drawing_elements` adds `anchor_lost_at` (D1, sweeping lost ink). A row whose lost state changes (`markLostInk`, judged in the record's own write) moves to a new page `seq`, and its `drawing.changed` notice is queued with `afterCommit` (`apps/hub-api/src/lib/prisma.ts`): the shared client's interactive transactions run such work once they commit, never on a rollback, before the caller's own after-commit steps.
 - `drawing_elements`, `drawing_blobs`, the element write, catch-up, tombstones, the outbox, and the security rules are otherwise as the plan says.
 - `drawing_transcriptions` (W7): one reading per stroke group of a page (`group_key`, `author_id`, `element_ids`, `strokes`, `text`, `uncertain`), with `user_id` the space; `users.handwriting_ai_at` holds the consent, and `drawing_elements.created_by` whose handwriting each element is (D6).
 - `drawing_style_profiles` (D6): one row per account; see D6, "As built".

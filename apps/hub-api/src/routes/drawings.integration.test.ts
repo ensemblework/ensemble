@@ -843,8 +843,62 @@ test("a lost-ink notice goes out once the record's write commits, and never for 
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(frames.length, 1);
     assert.ok((await h.prisma.drawingElement.findFirstOrThrow({ where: { pageId: document.pages[0]!.id, elementId: "mark" } })).anchorLostAt, "still lost");
+    // Through an extended client (its transaction keeps its extensions and holds the notice the same way).
+    const extended = h.prisma.$extends({});
+    await extended.$transaction(async (tx) => {
+      await markLostInk(tx as never, { space: mira.id, target, ids: ["b1"] });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(frames.length, 1, "not before an extended client's commit");
+    });
+    assert.equal(frames.length, 2, "once it has committed");
   } finally {
     stop();
+  }
+});
+
+test("after-commit work that fails is logged and never fails the write; work with no commit to wait for warns", async () => {
+  const { afterCommit } = await import("../lib/prisma.js");
+  const warned: unknown[][] = [];
+  const realWarn = console.warn;
+  const env = process.env.NODE_ENV;
+  console.warn = (...args: unknown[]) => void warned.push(args);
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+  try {
+    // Work that throws, in a transaction: the transaction stands and the failure is logged.
+    assert.equal(await h.prisma.$transaction(async (tx) => {
+      afterCommit(tx, () => {
+        throw new Error("work broke");
+      });
+      return 7;
+    }), 7);
+    assert.ok(warned.some(([first, error]) => first === "After-commit work failed:" && (error as Error).message === "work broke"));
+    // Outside a transaction a throw, even a synchronous one, does not escape, and is logged.
+    assert.doesNotThrow(() => afterCommit(h.prisma, () => {
+      throw new Error("sync broke");
+    }));
+    await tick();
+    assert.ok(warned.some(([first, error]) => first === "After-commit work failed:" && (error as Error).message === "sync broke"));
+    // A transaction the shared client never opened, or one already over, is an error in tests...
+    process.env.NODE_ENV = "test";
+    assert.throws(() => afterCommit({} as never, () => undefined), /did not open/);
+    let over: object | null = null;
+    await h.prisma.$transaction(async (tx) => {
+      over = tx;
+    });
+    assert.throws(() => afterCommit(over as never, () => undefined), /already over/);
+    // ...and a warning elsewhere, with the work run at once.
+    process.env.NODE_ENV = "development";
+    let ran = false;
+    afterCommit({} as never, () => {
+      ran = true;
+    });
+    await tick();
+    assert.ok(ran);
+    assert.ok(warned.some(([first]) => /did not open/.test(String(first))));
+  } finally {
+    console.warn = realWarn;
+    if (env === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = env;
   }
 });
 
