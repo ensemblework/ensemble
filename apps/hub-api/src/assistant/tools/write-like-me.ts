@@ -7,9 +7,11 @@ import {
   validateInkSpec,
   validateStyleProfile,
   type InkSpec,
+  type InkSpecLayout,
   type InkSpecRender,
   type StyleProfile,
 } from "@ensemble/drawing";
+import { diagramModelSchema, nodeSize, parseDiagram, type DiagramModel } from "@ensemble/block-diagrams";
 import type { PageDocument, PageNode } from "@ensemble/shared-types";
 import { BLOCK_ID_ATTR, SPACE_ATTR, blockIdsOf, isBlockId, spaceHeight } from "@ensemble/shared-types/page-blocks";
 import { pageLines } from "../../drawings/read.js";
@@ -27,9 +29,11 @@ import { MAX_MARKDOWN } from "./pages.js";
 // own handwriting. Held for their confirmation whatever their write setting, with a preview of what will be
 // written, and applied only as that proposal (`asProposed`: the prepared input, never one a client sends). On Apply
 // the writing spaces and typed paragraphs (a page edit) and the ink are one change in Apply's transaction and one
-// undo entry, so one Undo takes both away. Words without the person's glyphs are typed instead.
+// undo entry, so one Undo takes both away. Words without the person's glyphs are typed instead. On a diagram the
+// writing hangs under its block as node-anchored ink (it moves and scales with the block) and is the whole change:
+// edges and typed labels are not part of it, and come back for the agent to propose next with hub_edit_diagram.
 
-const NOT_FOUND = "That page is not in this space, or it is not something you can open.";
+const NOT_FOUND = "That is not in this space, or it is not something you can open.";
 /** Proposals one account may have drawn in its hand an hour: each renders on the API's own thread. */
 export const WRITES_PER_HOUR = 60;
 /** Typed lines one item may become, and typed characters one change may add (as much as hub_edit_page takes). */
@@ -38,17 +42,17 @@ export const TYPED_CHARS_MAX = MAX_MARKDOWN;
 const PREPARED = "Set by Ensemble when it prepares the call; leave out.";
 
 /** A refusal the person reads as it is (at Apply too, where an unmarked error would be "Something went wrong"). */
-const refusal = (message: string, statusCode = 409) => Object.assign(new Error(message), { statusCode });
+export const refusal = (message: string, statusCode = 409) => Object.assign(new Error(message), { statusCode });
 
 const input = z.object({
-  route: z.enum(["page", "task"]).describe("page: a page by its id; task: a task's page by the task's id"),
+  route: z.enum(["page", "task", "diagram"]).describe("page: a page by its id; task: a task's page by the task's id; diagram: a block diagram by its id"),
   id: z.string().min(1).max(200),
   items: z
     .array(z.unknown())
     .min(1)
     .max(INK_SPEC_ITEMS_MAX)
     .describe(
-      'The ink spec\'s items, never point lists: { "kind": "write", "text", "size"?: "body"|"heading"|"small", "at": { "after": blockId } } writes text in the person\'s hand in a new writing space after that block; { "kind": "mark", "type": "circle"|"underline"|"highlight"|"strike"|"box", "target": { "block": blockId, "quote": "words in that block" } } marks words. Block ids are the page\'s (hub_get_drawing, hub_get_page).',
+      'The ink spec\'s items, never point lists. On a page: { "kind": "write", "text", "size"?: "body"|"heading"|"small", "at": { "after": blockId } } writes text in the person\'s hand in a new writing space after that block; { "kind": "mark", "type": "circle"|"underline"|"highlight"|"strike"|"box", "target": { "block": blockId, "quote": "words in that block" } } marks words. On a diagram: { "kind": "write", "text", "at": { "node": nodeId } } writes a note under that block (blocks only, not groups or free text); { "kind": "edge", "from": nodeId, "to": nodeId } is not drawn: it comes back for hub_edit_diagram. Ids are the page\'s blocks (hub_get_page) or the diagram\'s blocks (hub_get_diagram).',
     ),
   // Set by prepare, so the preview and Apply draw the same strokes, and Apply refuses what the preview did not show.
   seed: z.number().int().optional().describe(PREPARED),
@@ -70,9 +74,10 @@ async function targetOf(ctx: ToolContext, db: Db, value: Input): Promise<Target>
 /**
  * The person's handwriting, with their consent: refused without either, with what to do. `hold`: at Apply, the
  * consent is read with the account's row held (`FOR SHARE`), as a Teach save is, so turning it off or deleting the
- * handwriting waits for this change. A profile with no glyphs (only diagram habits) is no hand to write with.
+ * handwriting waits for this change. A profile with no glyphs (only diagram habits) is no hand to write with;
+ * `glyphs: false` (drawing a diagram the way the person draws) needs only the profile.
  */
-async function handOf(ctx: ToolContext, db: Db, options: { hold?: boolean } = {}): Promise<{ profile: StyleProfile; version: number }> {
+export async function handOf(ctx: ToolContext, db: Db, options: { hold?: boolean; glyphs?: boolean } = {}): Promise<{ profile: StyleProfile; version: number }> {
   const account = accountOf(ctx);
   const consented = options.hold
     ? (await db.$queryRaw<unknown[]>`SELECT 1 FROM users WHERE id = ${account} AND handwriting_ai_at IS NOT NULL FOR SHARE`).length > 0
@@ -82,17 +87,69 @@ async function handOf(ctx: ToolContext, db: Db, options: { hold?: boolean } = {}
   }
   const row = await db.drawingStyleProfile.findUnique({ where: { userId: account }, select: { profile: true, version: true } });
   const checked = row ? validateStyleProfile(row.profile) : null;
-  if (!row || !checked?.ok || !Object.keys(checked.profile.glyphs).length) {
+  if (!row || !checked?.ok || (options.glyphs !== false && !Object.keys(checked.profile.glyphs).length)) {
     throw refusal("The person has not taught Ensemble their handwriting yet (Settings › Handwriting), so nothing can be written in their hand.");
   }
   return { profile: checked.profile, version: row.version };
 }
 
-function specOf(content: unknown, items: unknown[]): InkSpec {
-  const checked = validateInkSpec({ items }, { kind: "page", ids: new Set(blockIdsOf(content as PageDocument)) });
+/** What the ink goes on: a page's body, or a diagram's model. */
+type Surface = { kind: "page"; content: unknown } | { kind: "diagram"; model: DiagramModel };
+
+function diagramOf(row: { source: string; document: unknown }): DiagramModel {
+  const stored = diagramModelSchema.safeParse(row.document);
+  return stored.success ? stored.data : parseDiagram(row.source).model;
+}
+
+/** The page's body, or the diagram's model (`lock`: with its row held, as a diagram save holds it). */
+async function surfaceOf(db: Db, ctx: ToolContext, target: Target, options: { lock?: boolean } = {}): Promise<Surface> {
+  if (target.kind === "diagram") {
+    if (options.lock) await db.$queryRaw`SELECT id FROM block_diagrams WHERE id = ${target.id!} FOR UPDATE`;
+    const row = await db.blockDiagram.findFirst({ where: { id: target.id!, userId: ctx.userId, deletedAt: null }, select: { source: true, document: true } });
+    if (!row) throw Object.assign(new Error(NOT_FOUND), { statusCode: 404 });
+    return { kind: "diagram", model: diagramOf(row) };
+  }
+  if (options.lock) await db.$queryRaw`SELECT id FROM task_pages WHERE id = ${target.id!} FOR UPDATE`;
+  const page = await db.taskPage.findUniqueOrThrow({ where: { id: target.id! }, select: { content: true } });
+  return { kind: "page", content: page.content };
+}
+
+/**
+ * The spec, checked against the surface: a page's blocks, or a diagram's blocks (the ink the editor hangs on a
+ * diagram is a block's: a group frame takes none, and a free text's box is its own). A note under a block with no
+ * box to write under is refused.
+ */
+function specOf(surface: Surface, items: unknown[]): InkSpec {
+  const ids = surface.kind === "page" ? blockIdsOf(surface.content as PageDocument) : Object.keys(surface.model.nodes);
+  const checked = validateInkSpec({ items }, { kind: surface.kind, ids: new Set(ids) });
   if (!checked.ok) throw refusal(`The ink spec was refused: ${checked.reason}`, 400);
+  if (surface.kind === "diagram") {
+    const box = nodeBox(surface.model);
+    for (const item of checked.spec.items) if (item.kind === "write" && "node" in item.at && !box(item.at.node)) throw refusal(`That block has no box to write under: “${item.at.node}”.`, 400);
+  }
   return checked.spec;
 }
+
+/** A diagram block's box as the editor draws it: its saved size, or its shape's size for its label. */
+function nodeBox(model: DiagramModel): (id: string) => { w: number; h: number } | undefined {
+  return (id) => {
+    const node = model.nodes[id];
+    if (!node) return undefined;
+    const saved = model.layout[id];
+    if (saved && saved.w > 0 && saved.h > 0) return { w: saved.w, h: saved.h };
+    return nodeSize(node.shape, node.label, node.font);
+  };
+}
+
+function layoutOf(surface: Surface): InkSpecLayout {
+  return surface.kind === "page" ? { blockText: blockText(surface.content) } : { nodes: nodeBox(surface.model) };
+}
+
+/** A diagram block's label, for the preview and the result. */
+const labelOf = (surface: Surface, id: string) => (surface.kind === "diagram" ? (surface.model.nodes[id]?.label ?? id) : id);
+
+/** A diagram edge as a block-diagram line, for hub_edit_diagram. */
+const edgeLine = (edge: InkSpecRender["edges"][number]) => `edge ${edge.from} > ${edge.to}`;
 
 /** The text of a page's block by any id it holds, for a mark's offsets and context. */
 function blockText(content: unknown): (blockId: string) => string | undefined {
@@ -105,7 +162,7 @@ function blockText(content: unknown): (blockId: string) => string | undefined {
  * The render on the page as it is now: the elements and bytes its drawing page and space can still take, and new
  * ink above what is there. With no drawing yet (a preview before the first ink), all of the page's room.
  */
-async function render(db: Db, space: string, target: Target, content: unknown, spec: InkSpec, profile: StyleProfile, value: { seed: number; change: string }): Promise<InkSpecRender> {
+async function render(db: Db, space: string, target: Target, surface: Surface, spec: InkSpec, profile: StyleProfile, value: { seed: number; change: string }): Promise<InkSpecRender> {
   const document = await documentOf(db, space, target);
   const page = document ? (await documentPages(db, document.id))[0] : undefined;
   const held = page ? await db.drawingPage.findUniqueOrThrow({ where: { id: page.id }, select: { elementCount: true, approxBytes: true } }) : { elementCount: 0, approxBytes: 0 };
@@ -115,9 +172,9 @@ async function render(db: Db, space: string, target: Target, content: unknown, s
     seed: value.seed,
     change: value.change,
     after: top ?? null,
-    room: pageLimit("page") - held.elementCount,
+    room: pageLimit(surface.kind) - held.elementCount,
     bytes: Math.min(INK_PAGE_BYTES - held.approxBytes, INK_SPACE_BYTES - spaceBytes),
-    layout: { blockText: blockText(content) },
+    layout: layoutOf(surface),
   });
 }
 
@@ -204,33 +261,46 @@ const quoted = (text: string, most = 80) => {
   return `“${flat.slice(0, most)}${flat.length > most ? "…" : ""}”`;
 };
 
-/** What the person confirms: what is written in their hand and where, what is marked, and what is typed instead. */
-function describe(spec: InkSpec, out: InkSpecRender, title: string, text: (blockId: string) => string | undefined): string {
+/**
+ * What the person confirms: what is written in their hand and where, what is marked, and what is typed instead. On a
+ * diagram, edges and labels the hand cannot write are not part of this change: they are said to come next.
+ */
+function describe(surface: Surface, spec: InkSpec, out: InkSpecRender, title: string): string {
+  const text = surface.kind === "page" ? blockText(surface.content) : () => undefined;
   const typed = new Map(out.typed.map((item) => [item.item, item]));
   const skipped = new Map(out.skipped.map((item) => [item.item, item.reason]));
   const where = (blockId: string) => {
     const words = text(blockId)?.trim();
     return words ? ` after ${quoted(words, 40)}` : "";
   };
+  const next = "not part of this change; Ensemble will propose it next with hub_edit_diagram";
   const lines = spec.items.map((item, index) => {
     if (item.kind === "write") {
-      const at = "after" in item.at ? where(item.at.after) : "";
+      const at = "after" in item.at ? where(item.at.after) : "node" in item.at ? ` under “${labelOf(surface, item.at.node)}”` : "";
       const instead = typed.get(index);
       if (!instead) return `Write ${quoted(item.text)} in your hand${at}`;
+      if (surface.kind === "diagram") return `${quoted(item.text)}${at} as a typed label (${instead.reason}; ${next})`;
       const count = typedLines(instead.text).length;
       return `Type ${quoted(item.text)} as ${count} paragraph${count === 1 ? "" : "s"}${at} (${instead.reason})`;
     }
     if (item.kind === "mark") return skipped.has(index) ? `Skip ${item.type} on ${quoted(item.target.quote)} (${skipped.get(index)})` : `${item.type[0]!.toUpperCase()}${item.type.slice(1)} ${quoted(item.target.quote)}`;
+    if (surface.kind === "diagram") return `An edge from “${labelOf(surface, item.from)}” to “${labelOf(surface, item.to)}” (${next})`;
     return `Skip an edge (pages have none)`;
   });
   return `On “${title}”: ${lines.join("; ")}. ${out.elements.length} stroke${out.elements.length === 1 ? "" : "s"}${out.spaces.length ? ` in ${out.spaces.length} new writing space${out.spaces.length === 1 ? "" : "s"}` : ""}.`;
+}
+
+/** Diagram ink is a write to diagrams: the `context` area must allow it too (the tool's own is `projects`). */
+function checkArea(ctx: ToolContext, value: Input): void {
+  const areas = ctx.settings?.assistant?.allowedWriteAreas;
+  if (value.route === "diagram" && areas && !areas.includes("context")) throw refusal("Writes to diagrams are disabled in your assistant settings.", 403);
 }
 
 export const writeLikeMeTool = defineTool({
   name: "hub_write_like_me",
   area: "projects",
   description:
-    "Only when the person explicitly asks for their own handwriting (or picked Write this like me); for typed text use hub_edit_page. Writes on a page in the person's own handwriting, from their style profile (Settings › Handwriting): text in new writing spaces after blocks, and marks (circle, underline, highlight, strike, box) on words. Always waits for the person to confirm, with a preview. Words the person has not taught are typed instead. One Undo removes it all.",
+    "Only when the person explicitly asks for their own handwriting (or picked Write this like me); for typed text use hub_edit_page or hub_edit_diagram. Writes in the person's own handwriting, from their style profile (Settings › Handwriting): on a page, text in new writing spaces after blocks and marks (circle, underline, highlight, strike, box) on words; on a diagram, notes under blocks. Always waits for the person to confirm, with a preview. On a page, words the person has not taught are typed instead; on a diagram, edges and labels the hand cannot write are not part of the change and come back to propose next with hub_edit_diagram. One Undo removes it all.",
   input,
   isWrite: true,
   risk: "medium",
@@ -239,45 +309,50 @@ export const writeLikeMeTool = defineTool({
   asProposed: true,
   needs: "handwriting",
   async prepare(ctx, value) {
+    checkArea(ctx, value);
     const target = await targetOf(ctx, ctx.prisma, value);
     const hand = await handOf(ctx, ctx.prisma);
-    const page = await ctx.prisma.taskPage.findUniqueOrThrow({ where: { id: target.id! }, select: { content: true } });
-    const spec = specOf(page.content, value.items);
+    const surface = await surfaceOf(ctx.prisma, ctx, target);
+    const spec = specOf(surface, value.items);
     const wait = takeHourly(`ink-write:${accountOf(ctx)}`, WRITES_PER_HOUR);
     if (wait !== null) throw new Error(`Ensemble has written in this person's hand ${WRITES_PER_HOUR} times this hour; try again in ${Math.ceil(wait / 60_000)} min.`);
     // Always Ensemble's own, whatever the call sent: the strokes' ids come from the seed, and Undo finds them by change.
     const prepared = { ...value, seed: randomInt(2 ** 31), change: `write.${randomUUID()}` };
-    const drawn = await render(ctx.prisma, ctx.userId, target, page.content, spec, hand.profile, prepared);
-    checkTyped(drawn);
-    if (!drawn.elements.length && !drawn.typed.length) throw new Error(`Nothing here can be written: ${drawn.skipped.map((item) => item.reason).join(" ")}`);
+    const drawn = await render(ctx.prisma, ctx.userId, target, surface, spec, hand.profile, prepared);
+    if (surface.kind === "diagram") {
+      if (!drawn.elements.length) throw new Error("Nothing here is written in the person's hand: propose edges and typed labels with hub_edit_diagram.");
+    } else {
+      checkTyped(drawn);
+      if (!drawn.elements.length && !drawn.typed.length) throw new Error(`Nothing here can be written: ${drawn.skipped.map((item) => item.reason).join(" ")}`);
+    }
     return { ...prepared, digest: digestOf(hand.version, spec, drawn) };
   },
   async preview(ctx, value) {
     if (value.seed === undefined || !value.change) throw new Error("Prepare this call first.");
     const target = await targetOf(ctx, ctx.prisma, value);
     const hand = await handOf(ctx, ctx.prisma);
-    const page = await ctx.prisma.taskPage.findUniqueOrThrow({ where: { id: target.id! }, select: { content: true } });
-    const spec = specOf(page.content, value.items);
-    const drawn = await render(ctx.prisma, ctx.userId, target, page.content, spec, hand.profile, { seed: value.seed, change: value.change });
-    return describe(spec, drawn, target.title, blockText(page.content));
+    const surface = await surfaceOf(ctx.prisma, ctx, target);
+    const spec = specOf(surface, value.items);
+    const drawn = await render(ctx.prisma, ctx.userId, target, surface, spec, hand.profile, { seed: value.seed, change: value.change });
+    return describe(surface, spec, drawn, target.title);
   },
   async run(ctx, value) {
     // Apply only: in Apply's transaction (its undo group holds the space's row first), with what prepare set.
     const tx = ctx.tx;
     if (!tx || value.seed === undefined || !value.change || !value.digest) throw refusal("Writing in the person's hand runs only from the Apply of a prepared call.");
+    checkArea(ctx, value);
     const change = value.change;
     const account = accountOf(ctx);
     const target = await targetOf(ctx, tx, value);
     const hand = await handOf(ctx, tx, { hold: true });
-    // The page, then its drawing page, as every page write locks them: the room and the spaces are the page's as it
-    // is now, and nothing else writes on either until this commits.
-    await tx.$queryRaw`SELECT id FROM task_pages WHERE id = ${target.id!} FOR UPDATE`;
+    // The page or diagram, then its drawing page, as every write on them locks them: the room, the spaces and the
+    // blocks are theirs as they are now, and nothing else writes on either until this commits.
+    const surface = await surfaceOf(tx, ctx, target, { lock: true });
     const made = await documentForTargetTx(tx, { space: ctx.userId, account, target });
     const pageId = made.pages[0]!.id;
     await tx.$queryRaw`SELECT id FROM drawing_pages WHERE id = ${pageId} FOR UPDATE`;
-    const stored = await tx.taskPage.findUniqueOrThrow({ where: { id: target.id! }, select: { content: true } });
-    const spec = specOf(stored.content, value.items);
-    const drawn = await render(tx, ctx.userId, target, stored.content, spec, hand.profile, { seed: value.seed, change });
+    const spec = specOf(surface, value.items);
+    const drawn = await render(tx, ctx.userId, target, surface, spec, hand.profile, { seed: value.seed, change });
     if (digestOf(hand.version, spec, drawn) !== value.digest) throw refusal("The page or your handwriting changed since the preview. Ask again.");
     // Written once: a second Apply of this change finds its strokes, its spaces or its typed paragraphs there.
     const ids = drawn.elements.map((element) => element.id);
@@ -285,8 +360,8 @@ export const writeLikeMeTool = defineTool({
       SELECT 1 AS hit FROM drawing_elements
       WHERE page_id = ${pageId} AND (element_id = ANY(${ids}::text[]) OR data->'customData'->'ensemble'->>'change' = ${change})
       LIMIT 1`;
-    const onPage = new Set(blockIdsOf(stored.content as PageDocument));
-    const added = [...drawn.spaces.map((space) => space.id), ...drawn.typed.flatMap((item) => typedLines(item.text).map((_, line) => typedId(change, item.item, line)))];
+    const onPage = new Set(surface.kind === "page" ? blockIdsOf(surface.content as PageDocument) : []);
+    const added = surface.kind === "page" ? [...drawn.spaces.map((space) => space.id), ...drawn.typed.flatMap((item) => typedLines(item.text).map((_, line) => typedId(change, item.item, line)))] : [];
     if (already || added.some((id) => onPage.has(id))) throw refusal("This was already written. Ask again to write it once more.");
 
     const labels = undoLabelsMark();
@@ -304,7 +379,7 @@ export const writeLikeMeTool = defineTool({
         )
       : null;
     const written = await writeElementsTx(tx, { space: ctx.userId, account, pageId, documentId: made.document.id, targetKind: target.kind, elements: drawn.elements, agentInk: true });
-    await recordInkUndo(tx, { userId: ctx.userId, label: `Wrote in your hand on “${target.title}”`, actor: "agent", subject: "page", pageId, change, written: written.result });
+    await recordInkUndo(tx, { userId: ctx.userId, label: `Wrote in your hand on “${target.title}”`, actor: "agent", subject: surface.kind, pageId, change, written: written.result });
     // The page edit and its ink are one change, under one label; the batch's other writes keep theirs.
     relabelUndoSince(labels, `Wrote in your hand on “${target.title}”`);
     // After Apply's transaction commits: the drawing's notice, and the page's when its text changed.
@@ -313,13 +388,28 @@ export const writeLikeMeTool = defineTool({
       if (saved) sseHub.publish(ctx.userId, { event: "page", data: { id: saved.id, ...(saved.taskId ? { taskId: saved.taskId } : {}), action: "save", revision: saved.revision, by: "agent" } });
     };
     const title = saved?.title ?? target.title;
-    const typed = drawn.typed.map((item) => `${quoted(item.text, 40)} (${item.reason})`);
+    const strokes = `Wrote ${drawn.elements.length} stroke${drawn.elements.length === 1 ? "" : "s"} in the person's hand on “${title}”.`;
     const skipped = drawn.skipped.map((item) => {
       const marked = spec.items[item.item];
       return marked?.kind === "mark" ? `${marked.type} on ${quoted(marked.target.quote, 40)} (${item.reason})` : item.reason;
     });
+    if (surface.kind === "diagram") {
+      // Not part of this change: the agent proposes them next, as their own change the person confirms.
+      const edges = drawn.edges.map(edgeLine);
+      const labels = drawn.typed.map((item) => ({ text: item.text, reason: item.reason, ...("node" in item.at ? { node: item.at.node } : {}) }));
+      const next = [
+        labels.length ? `${labels.length} note${labels.length === 1 ? "" : "s"} could not be handwritten (${labels.map((label) => `${quoted(label.text, 40)} under “${label.node ? labelOf(surface, label.node) : "?"}”`).join("; ")})` : "",
+        edges.length ? `edges: ${edges.join("; ")}` : "",
+      ].filter(Boolean);
+      return toolOk(
+        `${strokes}${next.length ? ` Not part of this change; propose next with hub_edit_diagram if the person wants them: ${next.join("; ")}.` : ""}`,
+        { diagramId: target.id!, strokes: drawn.elements.length, typed: labels, skipped: drawn.skipped, ...(edges.length ? { edges } : {}) },
+        { invalidate: ["diagrams"], after },
+      );
+    }
+    const typed = drawn.typed.map((item) => `${quoted(item.text, 40)} (${item.reason})`);
     return toolOk(
-      `Wrote ${drawn.elements.length} stroke${drawn.elements.length === 1 ? "" : "s"} in the person's hand on “${title}”.${typed.length ? ` Typed instead: ${typed.join("; ")}.` : ""}${skipped.length ? ` Skipped: ${skipped.join("; ")}.` : ""}`,
+      `${strokes}${typed.length ? ` Typed instead: ${typed.join("; ")}.` : ""}${skipped.length ? ` Skipped: ${skipped.join("; ")}.` : ""}`,
       { pageId: target.id!, strokes: drawn.elements.length, spaces: drawn.spaces.length, typed: drawn.typed.map((item) => ({ text: item.text, reason: item.reason })), skipped: drawn.skipped },
       { invalidate: ["pages", "task-page"], after },
     );

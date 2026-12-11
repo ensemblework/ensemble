@@ -26,7 +26,7 @@ const act = (key: Key, name: string, input: Record<string, unknown> = {}) => key
 
 /** What stays with the person in Ensemble: off the list, whatever a key's grants. */
 /** Writing in the person's own hand: only the assistant offers it, held for the person to confirm in Ensemble. */
-const HAND = ["hub_write_like_me"];
+const HAND = ["hub_write_like_me", "hub_draw_like_me"];
 const KEPT = [...HAND, "hub_update_settings", "hub_choose_model", "hub_edit_layout", "hub_stop_activity", "hub_assign_to_agent", "hub_run_workflow", "hub_create_watcher", "hub_cancel_watcher", "hub_edit_file"];
 
 test("every allowlisted action is a tool the assistant has; settings, layouts, runs, agents, workflows, watchers and file edits are not on the list", () => {

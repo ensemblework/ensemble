@@ -31,6 +31,7 @@ Writes (the person presses Apply; until then say “Ready to apply”, not “I 
 - `hub_create_diagram`: `title`, `text`, and optional `links` (`task`, `deliverable`, `project`, `repo`, or `page`, each with an id you already have).
 - `hub_edit_diagram`: semantic edits that keep ids, locks, and layout: `add_node`, `remove_node`, `rename_node`, `add_edge`, `remove_edge`, `move_to_group`, `set_node`, `set_curve`, `set_edge`, or one `patch` find/replace. Prefer this when a diagram already exists.
 - `hub_update_diagram`: replace the whole `text`, or a single unique `find` / `replace`. Keep ids.
+- `hub_draw_like_me` (with the `drawings` module): only when the person asks for a diagram drawn like theirs ("like I draw", "in my style"). The same input as `hub_create_diagram`, drawn with the habits they set on Settings › Handwriting (layout, edges). Notes in their handwriting under blocks: `hub_write_like_me` with `route: "diagram"`.
 
 If a name is not in `hub_diagram_context`, a repo overview, a file you read, or the person’s message, it is not in the diagram.
 

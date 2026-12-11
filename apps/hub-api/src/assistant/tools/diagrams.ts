@@ -15,7 +15,7 @@ function missing(id: string): Error {
   return Object.assign(new Error("That diagram is not on your account."), { statusCode: 404 });
 }
 
-function diagnosticsOf(text: string) {
+export function diagnosticsOf(text: string) {
   const parsed = parseDiagram(text);
   const diagnostics = parsed.diagnostics.map((item) => ({
     line: item.line,

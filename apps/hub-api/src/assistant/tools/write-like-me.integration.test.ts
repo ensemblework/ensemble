@@ -5,15 +5,21 @@
  * without the person's consent or a taught hand.
  */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 import { defaultStyleProfile, normaliseGlyph, type StyleProfile } from "@ensemble/drawing";
+import { nodeSize, parseDiagram } from "@ensemble/block-diagrams";
 import type { PageDocument } from "@ensemble/shared-types";
+import { DEFAULT_SETTINGS } from "@ensemble/shared-types";
 import { createHttpHarness } from "../../test/http.js";
 
 const h = await createHttpHarness();
 const { drawingTools } = await import("./drawings.js");
 const { withUndoGroup, undoLast, redoLast } = await import("../../lib/undo.js");
 const { readPage, findTarget, documentOf, documentPages } = await import("../../drawings/store.js");
+const { toolsForTurn } = await import("../apps.js");
+const { runInScope } = await import("../../sharing/context.js");
+const { nodeWithoutTools } = await import("../../node/brain.js");
 after(() => h.close());
 
 const MODULES = "diagrams,drawings,skills";
@@ -120,4 +126,144 @@ test("nothing is written in a person's hand without their consent, a taught hand
   // A spec that names a block the page does not have is refused whole.
   await assert.rejects(() => tool.prepare!(ctxOf(other.space), tool.input.parse({ route: "page", id: other.pageId, items: [{ kind: "write", text: "hello", at: { after: "nope" } }] })), /The ink spec was refused/);
   assert.equal(tool.alwaysHold, true, "always waits for the person's confirmation");
+});
+
+async function diagram(space: string) {
+  const source = 'node a "Start" shape rectangle\nnode b "End" shape rectangle\nedge a > b';
+  return h.prisma.blockDiagram.create({ data: { userId: space, title: "Flow", source, document: parseDiagram(source).model as object } });
+}
+
+test("on a diagram, a note is written under its block as ink that moves with it, and edges come back as lines", async () => {
+  const { space } = await person();
+  const flow = await diagram(space);
+  const ctx = ctxOf(space);
+  const prepared = await tool.prepare!(ctx, tool.input.parse({ route: "diagram", id: flow.id, items: [{ kind: "write", text: "hello", at: { node: "a" } }, { kind: "edge", from: "b", to: "a" }] }));
+  const preview = await tool.preview!(ctx, prepared as never);
+  assert.match(preview, /Write “hello” in your hand under “Start”/);
+  assert.match(preview, /An edge from “End” to “Start” \(not part of this change; Ensemble will propose it next with hub_edit_diagram\)/);
+
+  const done = await apply(space, prepared);
+  assert.ok(done.undoEntryId);
+  assert.deepEqual((done.result.data as { edges?: string[] }).edges, ["edge b > a"]);
+  const target = (await findTarget(h.prisma, space, "diagram", flow.id, MODULES))!;
+  const [page] = await documentPages(h.prisma, (await documentOf(h.prisma, space, target))!.id);
+  const strokes = (await readPage(h.prisma, page!.id)).elements.filter((element) => !element.isDeleted);
+  assert.equal(strokes.length, 6);
+  const box = nodeSize("rectangle", "Start");
+  for (const stroke of strokes) {
+    assert.deepEqual((stroke as { customData?: { ensemble?: { anchor?: unknown } } }).customData?.ensemble?.anchor, { kind: "node", id: "a", w: box.w, h: box.h }, "anchored to its block, at the block's size");
+  }
+  assert.equal((await h.prisma.blockDiagram.findUniqueOrThrow({ where: { id: flow.id } })).source, flow.source, "the diagram text is not changed");
+  await undoLast(h.prisma, space);
+  assert.equal((await readPage(h.prisma, page!.id)).elements.filter((element) => !element.isDeleted).length, 0, "one Undo takes the note away");
+});
+
+test("a diagram drawn the way the person draws: the habits they set, only then, and held", async () => {
+  const { space } = await person();
+  const ctx = ctxOf(space);
+  const drawTool = drawingTools.find((entry) => entry.name === "hub_draw_like_me")!;
+  const text = 'node a "Start" shape rectangle\nnode b "End" shape rectangle\nedge a > b';
+  await assert.rejects(() => drawTool.prepare!(ctx, drawTool.input.parse({ title: "Flow", text })), /has not set how they draw diagrams/);
+
+  const profile = { ...hand(), diagram: { ...defaultStyleProfile().diagram, direction: "right" as const, edge: "elbow" as const, set: ["direction" as const, "edge" as const] } };
+  await h.prisma.drawingStyleProfile.update({ where: { userId: space }, data: { profile: profile as object } });
+  const prepared = await drawTool.prepare!(ctx, drawTool.input.parse({ title: "Flow", text }));
+  assert.match(await drawTool.preview!(ctx, prepared as never), /the way you draw: laid out left to right, elbow edges/);
+  const done = await h.prisma.$transaction((tx) => withUndoGroup(tx, { userId: space, actor: "agent", subject: drawTool.name }, () => drawTool.run({ ...ctx, tx }, prepared as never)));
+  const made = await h.prisma.blockDiagram.findUniqueOrThrow({ where: { id: (done.result.data as { id: string }).id } });
+  const parsed = parseDiagram(made.source).model;
+  assert.equal(parsed.meta.direction, "right");
+  assert.equal(parsed.meta.curve, "elbow");
+  assert.deepEqual(Object.keys(parsed.nodes).sort(), ["a", "b"], "the person's blocks, untouched");
+  assert.equal(drawTool.alwaysHold, true);
+});
+
+// ---------------------------------------------------------------- the review's round (#561)
+
+const diagramInput = (id: string, items: unknown[]) => tool.input.parse({ route: "diagram", id, items });
+
+test("on a diagram only a block takes a note, at its own box; nothing to handwrite, or a block gone before Apply, is refused", async () => {
+  const { space } = await person();
+  const source = 'node a "Start" shape rectangle\nnode b "End" shape rectangle\ngroup g "Team" { a }\ntext t "Free note"\nedge a > b';
+  const flow = await h.prisma.blockDiagram.create({ data: { userId: space, title: "Groups", source, document: parseDiagram(source).model as object } });
+  const ctx = ctxOf(space);
+  for (const id of ["g", "t"]) await assert.rejects(() => tool.prepare!(ctx, diagramInput(flow.id, [{ kind: "write", text: "hello", at: { node: id } }])), /The ink spec was refused/, `${id}: the editor hangs no note on it`);
+  await assert.rejects(() => tool.prepare!(ctx, diagramInput(flow.id, [{ kind: "edge", from: "a", to: "b" }])), /Nothing here is written in the person's hand/, "edges only");
+  await assert.rejects(() => tool.prepare!(ctx, diagramInput(flow.id, [{ kind: "write", text: "Sam", at: { node: "a" } }])), /Nothing here is written in the person's hand/, "typed only");
+
+  const prepared = await tool.prepare!(ctx, diagramInput(flow.id, [{ kind: "write", text: "hello", at: { node: "b" } }]));
+  const without = 'node a "Start" shape rectangle';
+  await h.prisma.blockDiagram.update({ where: { id: flow.id }, data: { source: without, document: parseDiagram(without).model as object } });
+  await assert.rejects(() => apply(space, prepared), /The ink spec was refused/, "its block was deleted since the preview");
+});
+
+test("diagram ink is a diagram write: the context area must allow it", async () => {
+  const { space } = await person();
+  const flow = await diagram(space);
+  const ctx = { ...ctxOf(space), settings: { ...DEFAULT_SETTINGS, assistant: { ...DEFAULT_SETTINGS.assistant, allowedWriteAreas: DEFAULT_SETTINGS.assistant.allowedWriteAreas.filter((area) => area !== "context") } } } as unknown as Ctx;
+  await assert.rejects(() => tool.prepare!(ctx, diagramInput(flow.id, [{ kind: "write", text: "hello", at: { node: "a" } }])), /Writes to diagrams are disabled/);
+});
+
+test("drawing like the person: checked at Apply against the preview, the modules, the consent and the text", async () => {
+  const { space } = await person();
+  const ctx = ctxOf(space);
+  const drawTool = drawingTools.find((entry) => entry.name === "hub_draw_like_me")!;
+  const text = 'node a "Start" shape rectangle\nnode b "End" shape rectangle\nedge a > b';
+  const set = (diagram: object) => h.prisma.drawingStyleProfile.update({ where: { userId: space }, data: { profile: { ...hand(), diagram: { ...defaultStyleProfile().diagram, ...diagram } } as object } });
+  await set({ direction: "right", set: ["direction"] });
+  const run = (prepared: unknown, extra: Partial<Ctx> = {}) => h.prisma.$transaction((tx) => withUndoGroup(tx, { userId: space, actor: "agent", subject: drawTool.name }, () => drawTool.run({ ...ctx, ...extra, tx } as Ctx, prepared as never)));
+
+  await assert.rejects(() => drawTool.prepare!(ctx, drawTool.input.parse({ title: "Bad", text: 'node a "Start" shape rectangle\nedge a >' })), /That diagram text has problems/);
+  await assert.rejects(() => drawTool.run(ctx, drawTool.input.parse({ title: "Flow", text }) as never), /runs only from the Apply of a prepared call/);
+
+  const changed = await drawTool.prepare!(ctx, drawTool.input.parse({ title: "Flow", text }));
+  await set({ direction: "left", set: ["direction"] });
+  await assert.rejects(() => run(changed), /changed since the preview/, "the habits changed");
+
+  const off = await drawTool.prepare!(ctx, drawTool.input.parse({ title: "Flow", text }));
+  await assert.rejects(() => run(off, { modules: "drawings,skills" }), /Diagrams are turned off/);
+  await h.prisma.user.update({ where: { id: space }, data: { handwritingAiAt: null } });
+  await assert.rejects(() => run(off), /not let Ensemble's AI read and learn their handwriting/);
+  assert.equal(await h.prisma.blockDiagram.count({ where: { userId: space } }), 0, "nothing was made");
+  assert.equal(drawTool.asProposed, true);
+});
+
+test("drawing like the person is offered with both modules, consent and a profile, and uses the member's own habits in someone else's space", async () => {
+  const owner = await person({ consent: false, taught: false });
+  const member = await person();
+  await h.prisma.drawingStyleProfile.update({ where: { userId: member.space }, data: { profile: { ...hand(), diagram: { ...defaultStyleProfile().diagram, direction: "right", set: ["direction"] } } as object } });
+  const drawTool = drawingTools.find((entry) => entry.name === "hub_draw_like_me")!;
+  const offered = async (ctx: Ctx, name = drawTool.name) => (await toolsForTurn({ ...ctx, settings: { ...DEFAULT_SETTINGS } } as never)).some((entry) => entry.name === name);
+  assert.equal(await offered(ctxOf(member.space)), true);
+  assert.equal(await offered({ ...ctxOf(member.space), modules: "drawings,skills" } as Ctx), false, "no diagrams module");
+  assert.equal(await offered(ctxOf(owner.space)), false, "no consent, no profile");
+
+  const scope = { spaceId: owner.space, accountId: member.space, access: { kind: "member" as const, role: "editor" as const, ownerId: owner.space } };
+  await runInScope(scope, async () => {
+    const ctx = ctxOf(owner.space);
+    const prepared = await drawTool.prepare!(ctx, drawTool.input.parse({ title: "Theirs", text: 'node a "Start" shape rectangle\nnode b "End" shape rectangle\nedge a > b' }));
+    assert.match(await drawTool.preview!(ctx, prepared as never), /laid out left to right/, "the member's habits, not the owner's");
+    await h.prisma.$transaction((tx) => withUndoGroup(tx, { userId: owner.space, actor: "agent", subject: drawTool.name }, () => drawTool.run({ ...ctx, tx }, prepared as never)));
+  });
+  const made = await h.prisma.blockDiagram.findFirstOrThrow({ where: { userId: owner.space, title: "Theirs" } });
+  assert.equal(parseDiagram(made.source).model.meta.direction, "right");
+});
+
+test("drawing like the person is pressed by the person only, and left out of Node turns someone else started", async () => {
+  const user = await h.asUser();
+  await h.prisma.user.update({ where: { id: user.id }, data: { onboardingCompletedAt: new Date(), emailVerifiedAt: new Date(), moduleSet: MODULES, handwritingAiAt: new Date() } });
+  await h.prisma.drawingStyleProfile.create({ data: { userId: user.id, profile: { ...hand(), diagram: { ...defaultStyleProfile().diagram, direction: "right", set: ["direction"] } } as object, glyphCount: 4 } });
+  const drawTool = drawingTools.find((entry) => entry.name === "hub_draw_like_me")!;
+  const prepared = await drawTool.prepare!(ctxOf(user.id), drawTool.input.parse({ title: "Flow", text: 'node a "Start" shape rectangle\nnode b "End" shape rectangle\nedge a > b' }));
+  const conversationId = randomUUID();
+  const callId = randomUUID();
+  await h.prisma.assistantConversation.create({ data: { id: conversationId, userId: user.id } });
+  await h.prisma.assistantMessage.create({ data: { userId: user.id, conversationId, role: "assistant", toolCalls: [{ id: callId, name: drawTool.name, input: prepared, state: "awaiting_approval", isWrite: true }] as never } });
+  const press = (who: { inject: typeof user.inject }) => who.inject({ method: "POST", url: "/api/assistant/apply", payload: { name: drawTool.name, conversationId, callId, input: prepared } });
+  assert.equal((await press(await h.asToken(user, "full"))).statusCode, 403);
+  assert.equal(await h.prisma.blockDiagram.count({ where: { userId: user.id } }), 0);
+  const applied = await press(user);
+  assert.equal(applied.statusCode, 200, applied.body);
+  assert.equal(await h.prisma.blockDiagram.count({ where: { userId: user.id } }), 1);
+  assert.ok(nodeWithoutTools({ webTools: true, fromNonOwner: true }).includes(drawTool.name));
 });

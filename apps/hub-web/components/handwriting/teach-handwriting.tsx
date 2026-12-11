@@ -12,6 +12,7 @@ import type { InkMode } from "@/components/ink/input";
 import { PEN_COLORS, PEN_WIDTHS, displayColor } from "@/components/ink/theme";
 import { markUnsaved } from "@/components/settings/unsaved";
 import { confirmHandwritingOff, handwritingOffNote } from "./consent";
+import { DiagramHabitsCard } from "./diagram-habits";
 import { useToast } from "@/components/toast";
 import { SectionCard, SettingRow, SkeletonRows, Toggle, cx } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
@@ -268,6 +269,16 @@ function Teach({ view, onReload }: { view: DrawingStyleView; onReload: () => Pro
             ))}
           </InkLayer.Surface>
         </div>
+
+        <DiagramHabitsCard
+          profile={view.profile}
+          version={version}
+          allowed={allowed}
+          onSaved={(next) => {
+            client.setQueryData(DRAWING_STYLE_QUERY, next);
+            setVersion(next.version);
+          }}
+        />
 
         {saved ? (
           <SectionCard

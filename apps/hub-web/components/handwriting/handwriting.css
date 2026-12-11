@@ -469,3 +469,8 @@ html[data-launcher-aside] body > .ask-launcher {
   animation: none;
   transition: none;
 }
+
+/* How you draw diagrams: one row a habit. */
+.hw-diagram-habits > * + * {
+  border-top: 1px solid var(--line);
+}
