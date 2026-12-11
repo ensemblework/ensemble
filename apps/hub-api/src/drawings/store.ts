@@ -509,8 +509,8 @@ type CurrentRow = {
   agent_by: string | null;
   agent_change: string | null;
   agent_text: string | null;
-  /** The stored stroke's points and anchor, read only for an agent's write (`reshaped`). */
-  points: unknown;
+  /** The stored element's look (`LOOK`) and anchor, read only for an agent's write (`reshaped`). */
+  look: Record<string, unknown> | null;
   anchor: unknown;
 };
 
@@ -548,14 +548,22 @@ function sameJson(a: unknown, b: unknown): boolean {
 }
 
 /**
- * Whether an agent's write changes what a stroke it did not write looks like or where it is anchored: new points, a
- * new anchor, or bringing an erased stroke back (its tombstone keeps no points to compare with, so any ink could come
- * back). Such a stroke is no longer the person's hand.
+ * What learning reads of a stroke as the person's hand (drawings/style-learning.ts: its points, pressures, pen colour
+ * and width), and its turn, with the value an element without it has. Moving it (`x`, `y`) is not in it.
+ */
+const LOOK = { points: [], pressures: [], simulatePressure: false, strokeColor: null, strokeWidth: null, angle: 0 } as const satisfies Record<string, unknown>;
+const LOOK_KEYS = Object.keys(LOOK) as Array<keyof typeof LOOK>;
+
+/**
+ * Whether an agent's write changes what an element it did not write looks like or where it is anchored: new points,
+ * pressures, colour, width or turn, a new anchor, or bringing an erased stroke back (its tombstone keeps none of
+ * that to compare with, so any ink could come back). Such a stroke is no longer the person's hand.
  */
 function reshaped(sent: StoredElement, row: CurrentRow): boolean {
-  const points = "points" in sent ? sent.points : null;
+  const own = sent as unknown as Record<string, unknown>;
   const anchor = "customData" in sent ? ((sent.customData?.ensemble as { anchor?: unknown } | undefined)?.anchor ?? null) : null;
-  return !sameJson(points, row.points) || !sameJson(anchor, row.anchor);
+  if (!sameJson(anchor, row.anchor)) return true;
+  return LOOK_KEYS.some((key) => !sameJson(own[key] ?? LOOK[key], row.look?.[key] ?? LOOK[key]));
 }
 
 /** A tombstone that keeps the marks of the agent ink it erased, so putting that ink back (Undo) keeps it Ensemble's. */
@@ -583,8 +591,8 @@ type WriteInput = {
   agentInk?: boolean;
   /**
    * The request is an agent's (a key, the assistant: `writerOf`), not the person's: its new ink is marked
-   * `by: "agent"`, and so is a stroke of the person's it redraws or re-anchors (`reshaped`), so neither is ever read or
-   * learned as the person's handwriting.
+   * `by: "agent"`, and so is a stroke of the person's it redraws, re-presses, recolours, re-widths, turns or re-anchors
+   * (`reshaped`), so neither is ever read or learned as the person's handwriting.
    */
   byAgent?: boolean;
 };
@@ -638,7 +646,9 @@ async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prep
         SELECT element_id, version, version_nonce, is_deleted, size, data->>'type' AS type,
           data->'customData'->'ensemble'->>'by' AS agent_by, data->'customData'->'ensemble'->>'change' AS agent_change,
           data->'customData'->'ensemble'->>'text' AS agent_text,
-          CASE WHEN ${input.byAgent === true} THEN data->'points' END AS points,
+          CASE WHEN ${input.byAgent === true} THEN jsonb_build_object('points', data->'points', 'pressures', data->'pressures',
+            'simulatePressure', data->'simulatePressure', 'strokeColor', data->'strokeColor', 'strokeWidth', data->'strokeWidth',
+            'angle', data->'angle') END AS look,
           CASE WHEN ${input.byAgent === true} THEN data->'customData'->'ensemble'->'anchor' END AS anchor
         FROM drawing_elements
         WHERE page_id = ${input.pageId} AND element_id = ANY(${ids}::text[])`

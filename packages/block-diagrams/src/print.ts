@@ -43,8 +43,12 @@ function fontWords(font: TextStyle | undefined): string {
   return words.length ? ` ${words.join(" ")}` : "";
 }
 
-export function printNode(id: string, node: DiagramNode, pad: string): string {
-  const parts = [`${pad}node ${id} ${quote(node.label)} shape ${node.shape}`];
+/**
+ * A block's line. `plain`: the block's text leaves its shape to the default (a canvas edit of a block whose line named
+ * no shape, or a new block), so a rectangle is not written as if the person had chosen it.
+ */
+export function printNode(id: string, node: DiagramNode, pad: string, plain = false): string {
+  const parts = [`${pad}node ${id} ${quote(node.label)}${plain && node.shape === "rectangle" ? "" : ` shape ${node.shape}`}`];
   if (node.color) parts.push(`color ${node.color}`);
   if (node.align && node.align !== "center") parts.push(`align ${node.align}`);
   if (node.valign && node.valign !== "middle") parts.push(`valign ${node.valign}`);
@@ -77,20 +81,20 @@ export function printGroupHeader(id: string, group: DiagramGroup, pad: string, b
   return `${pad}group ${id} ${quote(group.label)}${group.locked ? " locked" : ""}${brace ? " {" : ""}`;
 }
 
-/** A group and everything in it, with braces, indented `depth` levels. */
-export function printGroup(model: DiagramModel, id: string, depth: number): string[] {
+/** A group and everything in it, with braces, indented `depth` levels (`plain`: blocks printed plain, see `printNode`). */
+export function printGroup(model: DiagramModel, id: string, depth: number, plain?: (id: string) => boolean): string[] {
   const group = model.groups[id];
   if (!group) return [];
   const pad = "  ".repeat(depth);
   const lines = [printGroupHeader(id, group, pad, true)];
   for (const [nodeId, node] of Object.entries(model.nodes)) {
-    if (node.group === id) lines.push(printNode(nodeId, node, `${pad}  `));
+    if (node.group === id) lines.push(printNode(nodeId, node, `${pad}  `, plain?.(nodeId) ?? false));
   }
   for (const [textId, text] of Object.entries(model.texts)) {
     if (text.group === id) lines.push(printText(textId, text, `${pad}  `));
   }
   for (const [childId, child] of Object.entries(model.groups)) {
-    if (child.parent === id) lines.push(...printGroup(model, childId, depth + 1));
+    if (child.parent === id) lines.push(...printGroup(model, childId, depth + 1, plain));
   }
   lines.push(`${pad}}`);
   return lines;

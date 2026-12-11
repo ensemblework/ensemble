@@ -266,6 +266,8 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
   const loaded = useRef(false);
   const epoch = useRef(0);
   const printed = useRef("");
+  /** Mermaid text was pasted in and converted since the last save: the next save says so, so it is where the diagram starts. */
+  const imported = useRef(false);
   const dirtyRef = useRef(false);
   const codeRef = useRef<DiagramCodeHandle>(null);
   const parseTimer = useRef<number | null>(null);
@@ -340,6 +342,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
 
   const adopt = (source: string, nextVersion: number) => {
     epoch.current += 1;
+    imported.current = false;
     const parsed = parseDiagram(source);
     printed.current = source;
     textRef.current = source;
@@ -363,12 +366,21 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
       if (!current) return null;
       const source = textRef.current;
       const sentVersion = versionRef.current;
-      const result = await api.updateDiagram(id, {
-        source,
-        title: current.meta.title.trim() || "Untitled diagram",
-        version: sentVersion,
-      });
-      return { result, source, sentVersion };
+      const importing = imported.current;
+      imported.current = false;
+      try {
+        const result = await api.updateDiagram(id, {
+          source,
+          title: current.meta.title.trim() || "Untitled diagram",
+          version: sentVersion,
+          ...(importing ? { imported: "mermaid" as const } : {}),
+        });
+        return { result, source, sentVersion };
+      } catch (error) {
+        // Not saved: the next save still carries the import.
+        if (importing) imported.current = true;
+        throw error;
+      }
     },
     onSuccess: (payload) => {
       if (!payload) return;
@@ -552,6 +564,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
     const parsed = parseDiagram(value);
     if (looksLikeMermaid(value) && errorCount(parsed.diagnostics) === 0) {
       const converted = printDiagram(parsed.model);
+      imported.current = true;
       printed.current = converted;
       textRef.current = converted;
       setText(converted);

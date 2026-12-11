@@ -95,3 +95,14 @@ test("only what changed from the starting text counts: the starter's and templat
   // Made before the start was recorded: blocks exactly as the starter or a template gives them are not counted.
   assert.deepEqual(factsOf(plus(flow!.source.replace(/^direction down$/m, ""), 'node mine "Mine" shape hexagon')).shapes, ["hexagon"]);
 });
+
+test("the frozen start wins: a template changed since, or a copy's original, is compared as it was then", () => {
+  // Started from a flowchart template as it was (circles and a diamond, running right); today's template differs.
+  const then = 'direction right\nnode a "Go" shape circle\nnode b "Ask" shape diamond\nedge a > b\n';
+  const now = `${then}node mine "Mine" shape hexagon\n`;
+  assert.deepEqual(factsOf(now, "template:flowchart", then), { shapes: ["hexagon"], labels: 1 }, "only what was added");
+  // Against today's flowchart instead, right and the template's own blocks would read as chosen.
+  assert.equal(factsOf(now, "template:flowchart").direction, "right");
+  // A copy starts from its original's text: the original's choices are not the copy's.
+  assert.deepEqual(factsOf(now, null, now), { shapes: [], labels: 0 });
+});

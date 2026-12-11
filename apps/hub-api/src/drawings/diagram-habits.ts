@@ -31,8 +31,10 @@ export const DIAGRAM_LEARNING = {
 /**
  * What one diagram's text chose beyond where it started: its direction and edge curve where they differ from the
  * starting text's (or, with none known, from the parser's down and straight), the shapes its blocks name that the
- * starting text did not give them, and how many block labels the person typed. Shapes are not counted for text the
- * canvas or a Mermaid import printed whole (every block names its shape there, chosen or not), nor labels for Mermaid.
+ * starting text did not give them, and how many block labels the person typed. The starting text is the one frozen
+ * for the diagram (`started_with`), or today's starter or template for one made before that. Shapes are not counted
+ * for text printed whole (every block names its shape there, chosen or not), nor anything a Mermaid import brought
+ * when its text was not frozen.
  */
 export type DiagramFacts = { direction?: DiagramModel["meta"]["direction"]; curve?: DiagramModel["meta"]["curve"]; shapes: string[]; labels: number };
 
@@ -43,17 +45,19 @@ for (const text of [STARTER_SOURCE, ...DIAGRAM_TEMPLATES.map((template) => templ
   for (const [id, node] of Object.entries(parseSource(text).model.nodes)) GIVEN_BLOCKS.set(id, [...(GIVEN_BLOCKS.get(id) ?? []), { shape: node.shape, label: node.label }]);
 }
 
-export function factsOf(source: string, startedFrom: string | null = null): DiagramFacts {
+export function factsOf(source: string, startedFrom: string | null = null, startedWith: string | null = null): DiagramFacts {
   const parsed = parseSource(source);
   const { model } = parsed;
-  const start = startingText(startedFrom);
+  const start = startingText(startedFrom, startedWith);
+  // A Mermaid import whose text was not frozen (made before `started_with`): what it brought cannot be told apart.
+  const unknownImport = startedFrom === "mermaid" && start == null;
   const from = start == null ? null : parseSource(start).model;
   const given = (id: string): Array<{ shape: string; label: string }> => {
     if (from) return from.nodes[id] ? [{ shape: from.nodes[id]!.shape, label: from.nodes[id]!.label }] : [];
     return startedFrom ? [] : (GIVEN_BLOCKS.get(id) ?? []);
   };
   const base = from?.meta ?? DEFAULT_META;
-  const printed = startedFrom === "mermaid" || source.trim() === printDiagram(model).trim();
+  const printed = unknownImport || source.trim() === printDiagram(model).trim();
   const shapes = printed
     ? []
     : [...parsed.shaped].flatMap((id) => {
@@ -62,7 +66,7 @@ export function factsOf(source: string, startedFrom: string | null = null): Diag
         return node && !given(id).some((block) => block.shape === node.shape && (from != null || block.label === node.label)) ? [node.shape as string] : [];
       });
   const labels =
-    startedFrom === "mermaid" ? 0 : Object.entries(model.nodes).filter(([id, node]) => node.label.trim() && !given(id).some((block) => block.label === node.label)).length;
+    unknownImport ? 0 : Object.entries(model.nodes).filter(([id, node]) => node.label.trim() && !given(id).some((block) => block.label === node.label)).length;
   return {
     ...(model.meta.direction !== base.direction ? { direction: model.meta.direction } : {}),
     ...(model.meta.curve !== base.curve ? { curve: model.meta.curve } : {}),
@@ -151,15 +155,16 @@ export async function diagramEvidence(db: PrismaClient, account: string): Promis
     where: { madeBy: "person", madeByAccount: account, deletedAt: null, user: { OR: [{ id: account }, { ownerId: account }] } },
     orderBy: { updatedAt: "desc" },
     take: DIAGRAM_LEARNING.diagramsMax,
-    select: { id: true, source: true, startedFrom: true },
+    select: { id: true, source: true, startedFrom: true, startedWith: true },
   });
   // A copy is one diagram's evidence, not several: content without its title line and layout.
   const seen = new Set<string>();
   const rows = found.flatMap((row) => {
-    // Made before `started_from` was recorded: still exactly a starter or template is as good as knowing.
+    // Made before `started_from` was recorded: still exactly a starter or template is as good as knowing. Its start is
+    // the frozen `started_with` where there is one, else today's starter or template of that name.
     const startedFrom = row.startedFrom ?? startedFromOf(row.source);
     const key = contentKey(row.source);
-    const start = startingText(startedFrom);
+    const start = startingText(startedFrom, row.startedWith);
     if (seen.has(key) || (start != null && key === contentKey(start))) return [];
     seen.add(key);
     return [{ ...row, startedFrom }];
@@ -176,5 +181,5 @@ export async function diagramEvidence(db: PrismaClient, account: string): Promis
       AND e.data->'customData'->'ensemble'->'anchor'->>'kind' = 'node'
       AND e.data->'customData'->'ensemble'->>'by' IS DISTINCT FROM 'agent'
     LIMIT 1000`;
-  return { ids, diagrams: rows.map((row) => factsOf(row.source, row.startedFrom)), notes };
+  return { ids, diagrams: rows.map((row) => factsOf(row.source, row.startedFrom, row.startedWith)), notes };
 }
