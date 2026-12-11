@@ -252,16 +252,26 @@ export interface BlockLineText {
   start: number;
 }
 
+/** A kept line found again: its index among the block's lines, and how sure (`findLineMatch`). */
+export interface LineMatch {
+  index: number;
+  /** 4: its words and both neighbours; 3: its words and one; 1: words edited between both neighbours; 0: its words, unique and two or more, with neither neighbour. */
+  rank: number;
+}
+
+const wordCount = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
+
 /**
- * The line a block anchor keeps (`BlockAnchor.line`), found again among a block's `lines`, top to bottom: its index,
- * or -1. The page and the server's reader both use it. A side agrees when the line beside it still reads as kept
- * (the line before ends with `prefix`, the line after starts with `suffix`; no line there for ""). A line with the
- * kept words and a side that agrees is it, the more sides the better; failing that, a line whose words were edited
- * is it when both sides agree, since the line between the same two lines is that line. Among equals, the nearest to
- * where it began. Otherwise -1: the ink stays where it was drawn in the block rather than move onto another line
- * that only has the same words.
+ * The line a block anchor keeps (`BlockAnchor.line`), found again among a block's `lines`, top to bottom, and how
+ * sure it is; null when no line is it. The page and the server's reader both use it. A side agrees when the line
+ * beside it still reads as kept (the line before ends with `prefix`, the line after starts with `suffix`; no line
+ * there for ""). A line with the kept words and a side that agrees is it, the more sides the better; failing that, a
+ * line whose words were edited is it when both sides agree, since the line between the same two lines is that line;
+ * failing that, the only line with the kept words when they are two words or more ("Yes" twice in a list is not
+ * enough to tell). Among equals, the nearest to where it began. Otherwise null: the ink stays where it was drawn in
+ * the block rather than move onto another line that only has the same words.
  */
-export function findLineIndex(lines: readonly BlockLineText[], line: Pick<AnchorLine, "quote" | "prefix" | "suffix" | "start">): number {
+export function findLineMatch(lines: readonly BlockLineText[], line: Pick<AnchorLine, "quote" | "prefix" | "suffix" | "start">): LineMatch | null {
   const agrees = (kept: string | undefined, beside: BlockLineText | undefined, side: "before" | "after") => {
     if (kept === undefined) return false;
     if (!beside) return kept === "";
@@ -269,17 +279,26 @@ export function findLineIndex(lines: readonly BlockLineText[], line: Pick<Anchor
   };
   let best = -1;
   let bestRank = 0;
+  const same: number[] = [];
   lines.forEach((candidate, index) => {
     const sides = Number(agrees(line.prefix, lines[index - 1], "before")) + Number(agrees(line.suffix, lines[index + 1], "after"));
-    const same = storableSlice(candidate.text, 0, QUOTE_MAX) === line.quote;
-    const rank = same ? (sides ? 2 + sides : 0) : sides === 2 ? 1 : 0;
+    const words = storableSlice(candidate.text, 0, QUOTE_MAX) === line.quote;
+    if (words) same.push(index);
+    const rank = words ? (sides ? 2 + sides : 0) : sides === 2 ? 1 : 0;
     if (!rank) return;
     if (rank > bestRank || (rank === bestRank && Math.abs(candidate.start - line.start) < Math.abs(lines[best]!.start - line.start))) {
       best = index;
       bestRank = rank;
     }
   });
-  return best;
+  if (best >= 0) return { index: best, rank: bestRank };
+  if (same.length === 1 && wordCount(line.quote) >= 2) return { index: same[0]!, rank: 0 };
+  return null;
+}
+
+/** The index of a kept line found again (`findLineMatch`), or -1. */
+export function findLineIndex(lines: readonly BlockLineText[], line: Pick<AnchorLine, "quote" | "prefix" | "suffix" | "start">): number {
+  return findLineMatch(lines, line)?.index ?? -1;
 }
 
 /**

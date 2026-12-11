@@ -519,6 +519,9 @@ try {
   const noteMoved = await noteBox();
   assert.ok(venueNow.y > venueAt.y + 10, "the item moved down");
   assert.ok(besideItem(noteMoved, venueNow), `the note moved with it (${Math.round(noteMoved.y)} beside ${Math.round(venueNow.y)})`);
+  // Found by its words and the item below only: once the typing pauses, it keeps its line again as it reads now.
+  await until(async () => (await serverInk("page", errandsId))[0].customData.ensemble.anchor.line?.prefix === "Draft the agenda", "the note's line is kept again after the edit", 15_000);
+  assert.ok(besideItem(await noteBox(), await wordBox(listed.page, "Book the venue")), "and it stays where it is");
   // A second note beside the last item; then that item's words edited: both its neighbours are as they were, so
   // the note stays beside it, and so does the first note.
   const foodAt = await wordBox(listed.page, "Order food");
@@ -580,26 +583,27 @@ try {
   const stove = await wordBox(packer.page, "Stove");
   const packColumn = await packer.page.locator(".block-editor-body").boundingBox();
   const packMargin = packColumn.x + packColumn.width + 30;
-  // Two lines of handwriting: the first beside "Tent", the second just below it, beside "Stove".
-  await pen(packer.cdp, line(packMargin, tent.y + 2, packMargin + 40, tent.y + tent.h - 2, 10));
+  // Two lines of handwriting in one go: two strokes beside "Tent", then one just below them, beside "Stove".
+  await pen(packer.cdp, line(packMargin, tent.y + 2, packMargin + 20, tent.y + tent.h - 2, 10));
+  await pen(packer.cdp, line(packMargin + 26, tent.y + 2, packMargin + 46, tent.y + tent.h - 2, 10));
   await pen(packer.cdp, line(packMargin, stove.y + 2, packMargin + 40, stove.y + stove.h - 2, 10));
-  await until(async () => (await serverInk("page", packingId)).length === 2, "the two-line note is saved");
-  assert.deepEqual((await serverInk("page", packingId)).map((element) => element.customData.ensemble.anchor.line?.quote), ["Tent", "Tent"], "both lines of it keep the note's first item");
-  const [topBefore, lowBefore] = [await boxOfStroke(packer.page, 0), await boxOfStroke(packer.page, 1)];
+  await until(async () => (await serverInk("page", packingId)).length === 3, "the two-line note is saved");
+  assert.deepEqual((await serverInk("page", packingId)).map((element) => element.customData.ensemble.anchor.line?.quote), ["Tent", "Tent", "Tent"], "every stroke of it keeps the note's first item");
+  const [topBefore, lowBefore] = [await boxOfStroke(packer.page, 0), await boxOfStroke(packer.page, 2)];
   // An item inserted between its lines: the note stays whole, beside "Tent".
   await packer.page.mouse.click(tent.x + tent.w - 2, tent.y + tent.h / 2);
   await packer.page.keyboard.press("End");
   await packer.page.keyboard.press("Enter");
   await packer.page.keyboard.type("Rope");
   await packer.page.waitForTimeout(600);
-  const [topAfter, lowAfter] = [await boxOfStroke(packer.page, 0), await boxOfStroke(packer.page, 1)];
+  const [topAfter, lowAfter] = [await boxOfStroke(packer.page, 0), await boxOfStroke(packer.page, 2)];
   assert.ok(Math.abs(topAfter.y - topBefore.y) < 3 && Math.abs(lowAfter.y - topAfter.y - (lowBefore.y - topBefore.y)) < 3, "the note is not pulled apart");
   // "Water" with its own note, then "Water" deleted: no line is it any more, so the note stays where it was drawn
   // in the list, drawn and not lost.
   const water = await wordBox(packer.page, "Water");
   await pen(packer.cdp, line(packMargin, water.y + 2, packMargin, water.y + water.h - 2, 10));
-  await until(async () => (await serverInk("page", packingId)).length === 3, "the note beside Water is saved");
-  const waterNote = await boxOfStroke(packer.page, 2);
+  await until(async () => (await serverInk("page", packingId)).length === 4, "the note beside Water is saved");
+  const waterNote = await boxOfStroke(packer.page, 3);
   await packer.page.mouse.click(water.x + water.w - 2, water.y + water.h / 2);
   await packer.page.keyboard.press("End");
   await packer.page.keyboard.press("Shift+Home");
@@ -607,8 +611,8 @@ try {
   await packer.page.keyboard.press("Backspace");
   await packer.page.waitForTimeout(600);
   assert.equal(await packer.page.locator(".ProseMirror li").count(), 4, "Water's item is gone");
-  const stayed = await boxOfStroke(packer.page, 2);
-  assert.equal(await strokes(packer.page), 3, "still drawn");
+  const stayed = await boxOfStroke(packer.page, 3);
+  assert.equal(await strokes(packer.page), 4, "still drawn");
   assert.equal(await packer.page.locator(".page-ink-status").count(), 0, "and not lost");
   assert.ok(Math.abs(stayed.y - waterNote.y) < 3, `where it was drawn in the list (${Math.round(stayed.y)}, was ${Math.round(waterNote.y)})`);
   assert.deepEqual(packer.errors, [], packer.errors.join("\n"));

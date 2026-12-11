@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { anchorBlock, anchorElement, anchorIds, anchorOf, blockAnchorFor, elementBox, findLineIndex, freeElement, nodeAnchorFor, placeElement } from "./anchor.js";
+import { anchorBlock, anchorElement, anchorIds, anchorOf, blockAnchorFor, elementBox, findLineIndex, findLineMatch, freeElement, nodeAnchorFor, placeElement } from "./anchor.js";
 import { freedraw, rectangle } from "./fixtures.js";
 import type { Anchor } from "./types.js";
 import { validateElement } from "./validate.js";
@@ -194,6 +194,17 @@ describe("findLineIndex", () => {
     assert.equal(findLineIndex(lines("Send the invites", "Book a bigger venue", "Order lunch"), kept), -1);
     // The last line left in its block: its words, with nothing beside it as when it was the only side kept.
     assert.equal(findLineIndex(lines("Book the venue"), { ...kept, prefix: "", suffix: "" }), 0);
-    assert.equal(findLineIndex(lines("Book the venue"), kept), -1, "neither neighbour agrees: not found");
+    assert.equal(findLineIndex(lines("Book the venue", "Pay the band"), kept), 0, "neither neighbour agrees, but its words are the block's only such line, and more than one word");
+  });
+
+  it("says how sure it is, and accepts lone words only when they are two or more and unique", () => {
+    const kept = { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16 };
+    assert.deepEqual(findLineMatch(lines("Send the invites", "Book the venue", "Order food"), kept), { index: 1, rank: 4 });
+    assert.deepEqual(findLineMatch(lines("Draft the agenda", "Book the venue", "Order food"), kept), { index: 1, rank: 3 });
+    assert.deepEqual(findLineMatch(lines("Send the invites", "Book a bigger venue", "Order food"), kept), { index: 1, rank: 1 });
+    assert.deepEqual(findLineMatch(lines("Pay the band", "Book the venue", "Call the caterer"), kept), { index: 1, rank: 0 });
+    assert.equal(findLineMatch(lines("Book the venue", "Call", "Book the venue"), kept), null, "the same words twice, neither with its neighbours");
+    const yes = { quote: "Yes", prefix: "Ship it?", suffix: "Next week", start: 8 };
+    assert.equal(findLineMatch(lines("Maybe?", "Yes", "Done"), yes), null, "one word is not enough on its own");
   });
 });
