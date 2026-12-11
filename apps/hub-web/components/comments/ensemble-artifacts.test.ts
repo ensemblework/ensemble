@@ -73,3 +73,16 @@ test("nested replies retain their server identity and attach artifacts inside th
     assert.equal(nested?.[1]?.content?.[0]?.attrs?.kind, "plot");
   } finally { editor.destroy(); }
 });
+
+test("a diagram drawn the way the person draws attaches below the answer once its Apply made it", () => {
+  const editor = makeEditor();
+  const held = { id: "draw-call", name: "hub_draw_like_me", state: "awaiting_approval" as const, input: { title: "Venue move" } };
+  try {
+    attachEnsembleArtifacts(editor, "thread", [held]);
+    assert.equal(editor.getJSON().content?.length, 2, "nothing while it waits");
+    attachEnsembleArtifacts(editor, "thread", [{ ...held, state: "ok", href: "/diagrams/44444444-4444-4444-8444-444444444444" }]);
+    const mention = editor.getJSON().content?.[1]?.content?.[0];
+    assert.equal(mention?.attrs?.kind, "diagram");
+    assert.equal(mention?.attrs?.label, "Venue move");
+  } finally { editor.destroy(); }
+});

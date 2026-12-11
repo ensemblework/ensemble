@@ -4,6 +4,7 @@ import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, PenLine } from "lucide-react";
 import { hasModule } from "@ensemble/shared-types/modules";
 import { api, type Me } from "@/lib/api";
+import { useModuleOn } from "@/lib/use-module";
 import { DRAWING_STYLE_QUERY, drawingStyleApi, type DrawingStyleView } from "@/lib/api-draw-style";
 import { Popover } from "../ui";
 
@@ -26,8 +27,10 @@ const LIKE_ME_NOTE: Record<LikeMePick, string> = {
  * diagram habit set or learned, and diagrams on. Neither without the drawings module.
  */
 export function useLikeMeChoices(): Record<LikeMePick, boolean> {
-  const me = useQuery({ queryKey: ["me"], queryFn: api.me, staleTime: 30_000 });
-  const ready = Boolean(hasModule(me.data?.modules ?? null, "drawings") && me.data?.user?.handwritingAi === true);
+  // Nothing is read for it without the drawings module.
+  const drawingsOn = useModuleOn("drawings");
+  const me = useQuery({ queryKey: ["me"], queryFn: api.me, staleTime: 30_000, enabled: drawingsOn });
+  const ready = Boolean(drawingsOn && hasModule(me.data?.modules ?? null, "drawings") && me.data?.user?.handwritingAi === true);
   const style = useQuery({ queryKey: DRAWING_STYLE_QUERY, queryFn: drawingStyleApi.get, enabled: ready, staleTime: 60_000 });
   return likeMeFrom(me.data, style.data);
 }
@@ -66,7 +69,15 @@ export function LikeMePicker({ value, onChange, choices }: { value: LikeMePick |
     <Popover
       width={300}
       trigger={(open, toggle) => (
-        <button type="button" className="btn min-w-0 max-w-full" aria-label="Write or draw like me" aria-haspopup="listbox" aria-expanded={open} data-picked={value ?? undefined} onClick={toggle}>
+        <button
+          type="button"
+          className="btn like-me-pick min-w-0 max-w-full"
+          aria-label={`Write or draw like me: ${value ? LIKE_ME_LABEL[value] : "as usual"}`}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          data-picked={value ?? undefined}
+          onClick={toggle}
+        >
           <PenLine size={13} aria-hidden />
           <span className="truncate">{value ? LIKE_ME_LABEL[value] : "Like me"}</span>
           <ChevronDown size={13} aria-hidden />
@@ -94,6 +105,8 @@ export function LikeMePicker({ value, onChange, choices }: { value: LikeMePick |
               type="button"
               role="option"
               aria-selected={value === option.pick}
+              // The list opens on what is picked now, so arrows move from it.
+              autoFocus={value === option.pick}
               className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-[13px] text-ink hover:bg-hover"
               onClick={() => {
                 onChange(option.pick);

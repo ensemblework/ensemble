@@ -190,7 +190,10 @@ export interface AssistantTurnArgs {
   toolsOff?: readonly string[];
   /** What the person picked where they asked: "Write this like me" or "Draw this like me" (`likeMeOf`). */
   asks?: LikeMePick;
-  /** The person's own words for this turn, when `message` is more than that (a node's transcript). Default `message`. */
+  /**
+   * The person's own typed words for this turn (`typedWords`: no quoted lines), the only words that can ask for their
+   * handwriting. None (a routine, a workflow, another person's turn): nothing is asked in words.
+   */
   askText?: string;
   /**
    * An Ensemble Node turn (node/brain.ts): the node's own identity, charter and room. Replaces the
@@ -675,7 +678,9 @@ async function drive(
     weekday: clock.weekday,
     timezone: settings.timezone,
     mentions: args.mentions?.length ? args.mentions.map((mention) => (mention.kind === "date" ? `${mention.label} (${mention.id})` : refLink(mention))).join("; ") : undefined,
-    reference: [args.referenceContext, args.asks ? LIKE_ME_NOTE[args.asks] : null].filter(Boolean).join("\n\n") || undefined,
+    reference: args.referenceContext,
+    // The person's pick is theirs, not page information: its own line, and only when its tool is offered this turn.
+    ...(args.asks && tools.some((tool) => tool.name === LIKE_ME_TOOL[args.asks!]) ? { pick: LIKE_ME_NOTE[args.asks] } : {}),
     playbooks: [...active.values()].map((playbook) => ({ title: playbook.title, text: playbookText(playbook, routeWords) })),
     ...(skills && skillsAgain ? { skills } : {}),
   });
@@ -2014,17 +2019,38 @@ const NUDGE =
 
 export type LikeMePick = "write" | "draw";
 
-/** Words that ask for the person's own handwriting, or for a diagram drawn the way they draw. */
-const WRITE_WORDS = /\b(?:hand-?writ(?:ten|ing|e)|my (?:own )?hand(?:writing)?|like i write|in my (?:own )?writing|write (?:it |this |that |them )?like me|like me)\b/i;
-const DRAW_WORDS = /\b(?:like i draw|the way i draw|how i draw|draw (?:it |this |that |them )?like me|in my (?:own )?style|my style|like me)\b/i;
+/**
+ * Words that ask, in so many words, for the person's own handwriting or for a diagram drawn the way they draw. Only
+ * explicit asks: "customers like me", "my style guide", "my hand" or "handwriting recognition" ask for nothing.
+ */
+const WRITE_WORDS = /\b(?:in my (?:own )?hand(?:writing)?|handwritten|write (?:it|this|that|them) like me|(?:like|the way|how) i write)\b/i;
+const DRAW_WORDS = /\b(?:draw (?:it|this|that|them) like me|(?:like|the way|how) i draw|in my (?:own )?drawing style)\b/i;
+
+/** A line someone else wrote that a message quotes: `> …`, and where it is from (lib/assistant-attach.ts). */
+const QUOTED_LINE = /^\s*(?:>.*|From “.*”\s*|\[Attached: “.*”\]\s*)$/;
+
+/**
+ * The person's own words in a message: what they typed (`typed`, when the message ends with it), without the lines it
+ * quotes from an email, a comment or a page, which are someone else's words.
+ */
+export function typedWords(message: string, typed?: string | null): string {
+  const own = typeof typed === "string" && message.endsWith(typed) ? typed : message;
+  return own
+    .split(/\r?\n/)
+    .filter((line) => !QUOTED_LINE.test(line))
+    .join("\n");
+}
 
 /**
  * Whether the person asked for writing or drawing in their own hand this turn: picked where they ask, or in their own
- * words. The tools' descriptions say "only when asked"; this is the check that holds them to it.
+ * typed words (`typedWords`). The tools' descriptions say "only when asked"; this is the check that holds them to it.
  */
 export function likeMeOf(pick: LikeMePick | undefined, words: string): { write: boolean; draw: boolean } {
   return { write: pick === "write" || WRITE_WORDS.test(words), draw: pick === "draw" || DRAW_WORDS.test(words) };
 }
+
+/** The tool each pick is for. */
+const LIKE_ME_TOOL: Record<LikeMePick, string> = { write: "hub_write_like_me", draw: "hub_draw_like_me" };
 
 /** What the model is told when the person picked one. */
 const LIKE_ME_NOTE: Record<LikeMePick, string> = {
@@ -2045,7 +2071,8 @@ function toolContext(args: AssistantTurnArgs): ToolContext {
     modules: args.modules,
     ...(args.code ? { code: args.code } : {}),
     ...(args.toolsOff?.length ? { toolsOff: args.toolsOff } : {}),
-    likeMe: likeMeOf(args.asks, args.askText ?? args.message),
+    // Only what the entry point says the person typed: a turn with none (a routine, a workflow) asks for nothing.
+    likeMe: likeMeOf(args.asks, args.askText ?? ""),
     // A node's turn may research at length; the Hub chat's searches are counted (graph.ts, hub_web_search).
     ...(args.agentPersona === undefined && args.nodeInstructions === undefined ? { turn: { webSearches: 0, webSearchLimit: webSearchLimit(args.message) } } : {}),
     ...(isSubscriptionProvider(args.provider) ? { ownPlan: true } : {}),

@@ -81,7 +81,7 @@ export const AssistantToolCall = z.object({
   space: z.object({ id: z.string(), name: z.string() }).optional(),
   /**
    * A held write's picture of what it will do (SVG markup Ensemble drew: writing in the person's hand, a diagram),
-   * shown beside `summary`, which is its alt text.
+   * shown beside `summary` while the call waits; dropped once it is applied or declined.
    */
   picture: z.string().max(PICTURE_MAX).optional(),
 });

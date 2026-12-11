@@ -12,7 +12,8 @@ import { ActAs, PageDocument, PageMention, documentMentions, isSubscriptionProvi
 import { ASK_KEEP_DAYS, askAnswered, askHistory, askInLine, askSessionKey, askSessionTitle, askStarted } from "../assistant/ask-sessions.js";
 import { diagramSources } from "../pages/agent-context.js";
 import { pageText as documentText } from "../pages/markdown.js";
-import { runAssistantTurn } from "../assistant/agent.js";
+import { runAssistantTurn, typedWords } from "../assistant/agent.js";
+import { isBrowserOrPhone } from "../bridge/auth.js";
 import { resolveTypedMentions } from "../assistant/mentions.js";
 import { loadSettings } from "../lib/settings.js";
 import { sseHub } from "../lib/sse.js";
@@ -349,8 +350,8 @@ export async function commentRoutes(app: FastifyInstance): Promise<void> {
           preamble: `This is an inline page request. For a requested diagram or plot, create the artifact using the appropriate tool; the page attaches it below your answer. New diagrams and plots are authorized immediately, but other writes still follow the configured approval policy. For plots, read the mentioned dataset's actual columns with hub_get_dataset; never invent data.`,
           inlineArtifacts: true,
           ...(sessionKey ? { subscription: { sessionKey, keepDays: ASK_KEEP_DAYS, title: await askSessionTitle(app.prisma, request.userId, { kind, id }), ...(earlier ? { history: earlier } : {}) } } : {}),
-          ...(body.asks ? { asks: body.asks } : {}),
-          askText: body.prompt,
+          // Only the person on their own page, desktop app or phone asks for their handwriting (assistant/agent.ts `likeMeOf`).
+          ...(isBrowserOrPhone(request) ? { ...(body.asks ? { asks: body.asks } : {}), askText: typedWords(body.prompt) } : {}),
           mentions: await resolveTypedMentions(app.prisma, request.userId, request.modules, body.prompt, [...(body.mentions ?? []), ...(body.content ? documentMentions(body.content) : [])]),
           referenceContext: [
             await commentPageText(app.prisma, request.userId, kind, id, body.content),

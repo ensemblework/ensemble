@@ -305,6 +305,15 @@ class NodeSpaces implements SpaceGateway {
         const text = tool.preview ? await space.run(async () => tool.preview!(space.context(ctx), rest)) : readablePreview(tool.name, rest, ctx.refs ?? new Map());
         return inSpace(space, text);
       },
+      // A held call's picture is drawn in the space the call acts in, like its preview.
+      ...(tool.picture
+        ? {
+            picture: async (ctx: ToolContext, value: unknown) => {
+              const space = await this.target(tool, ctx, value);
+              return space.run(() => tool.picture!(space.context(ctx), withoutSpace(value) as never));
+            },
+          }
+        : {}),
       run: async (ctx, value) => {
         const space = await this.target(tool, ctx, value);
         const result = await space.run(() => tool.run(space.context(ctx), withoutSpace(value)));

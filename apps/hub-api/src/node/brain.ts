@@ -11,7 +11,7 @@ import { fileQuoteContext } from "./file-workspace.js";
 import type { FastifyInstance } from "fastify";
 import type { NodeAgent, NodeMessage, NodeRoom, NodeRoomMember, NodeTurn, PrismaClient } from "@prisma/client";
 import { asksForIds, INCLUDED_PROVIDER, isSubscriptionProvider, pickRunProfile, type AssistantToolCall } from "@ensemble/shared-types";
-import { ownCallTrace, runAssistantTurn, type AssistantTurnResult, type ClaimState, type TurnSteering, type VerifyState } from "../assistant/agent.js";
+import { ownCallTrace, runAssistantTurn, typedWords, type AssistantTurnResult, type ClaimState, type TurnSteering, type VerifyState } from "../assistant/agent.js";
 import { getTool } from "../assistant/registry.js";
 import { pauseQuestion } from "../assistant/runaway.js";
 import { env } from "../config.js";
@@ -774,7 +774,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
       conversationId: conversationId!,
       message: transcript,
       // Writing in the owner's hand needs the owner's own words to ask for it, never the room's transcript.
-      askText: fromNonOwner ? "" : ownerWords,
+      askText: fromNonOwner ? "" : typedWords(ownerWords),
       activity,
       // Only where the owner's own words started it: a draft for someone else or a room-bound turn keeps the packet's routing.
       // A question turn routes no guides and keeps only a few reads of Ensemble's tools (node/question-tier.ts).

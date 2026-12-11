@@ -16,7 +16,7 @@ import { readSse } from "@/lib/sse";
 import { beginPageEnsemble, publishEnsemble, readEnsemble, subscribeEnsemble, type EnsembleLive } from "./ensemble-bus";
 import { formatEntityText, type PageDocument, type PageMention } from "@ensemble/shared-types";
 import { callRefs } from "@/lib/assistant-refs";
-import { attachEnsembleArtifacts, retargetEnsembleReply } from "./ensemble-artifacts";
+import { ARTIFACT_TOOLS, attachEnsembleArtifacts, retargetEnsembleReply } from "./ensemble-artifacts";
 import { markdownFragment } from "../editor/clipboard";
 import { Selection } from "@tiptap/pm/state";
 import { useToast } from "../toast";
@@ -127,7 +127,7 @@ export function EnsembleView({ node, deleteNode, editor, getPos }: NodeViewProps
                 {live?.error || saved?.error}
               </div>
             ) : null}
-            {still ? null : calls.filter((call) => call.isWrite && !(call.state === "ok" && ["hub_create_plot", "hub_create_diagram"].includes(call.name))).map((call) => (
+            {still ? null : calls.filter((call) => call.isWrite && !(call.state === "ok" && ARTIFACT_TOOLS.has(call.name))).map((call) => (
               <InlineToolCall key={call.id} call={call} conversationId={conversationId} threadId={threadId} />
             ))}
             {still ? null : <div className="flex flex-wrap gap-1">
@@ -197,7 +197,7 @@ function InlineToolCall({ call, conversationId, threadId }: { call: AssistantToo
         <span className={call.state === "failed" ? "text-danger" : "text-muted"}>{text}</span>
         {call.state === "awaiting_approval" ? <button type="button" className="btn ml-auto" disabled={apply.isPending} onClick={() => apply.mutate()}>Apply</button> : call.state === "ok" ? <span className="ml-auto text-muted">Done</span> : null}
       </div>
-      {call.state === "awaiting_approval" && call.picture ? <HeldPicture svg={call.picture} alt={text} /> : null}
+      {call.state === "awaiting_approval" && call.picture ? <HeldPicture svg={call.picture} tool={call.name} /> : null}
     </div>
   );
 }

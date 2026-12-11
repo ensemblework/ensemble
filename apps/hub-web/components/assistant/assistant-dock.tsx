@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 import { LayerFloor, Popover } from "../ui";
 import { ModelLogo } from "../connectors/provider-logo";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, Check, ChevronDown, CircleAlert, Copy, History, Maximize2, Minimize2, Plus, Quote, RotateCcw, Trash2, Unplug, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, CircleAlert, Copy, History, Maximize2, Minimize2, PenLine, Plus, Quote, RotateCcw, Trash2, Unplug, X } from "lucide-react";
 import { ToolsPicker } from "@/components/agent/tools-picker";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useId, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
@@ -51,7 +51,7 @@ import { copyText } from "../context-menu/builders";
 import { openContextMenu } from "../context-menu/menu-store";
 import { mentionToken } from "@ensemble/shared-types";
 import { PANEL_EDGES, usePanelSize } from "./use-panel-size";
-import { LikeMePicker, useLikeMeChoices, type LikeMePick } from "./like-me";
+import { LIKE_ME_LABEL, LikeMePicker, useLikeMeChoices, type LikeMePick } from "./like-me";
 
 /** Only the first useful output is awaited here; arriving content is never held. */
 function WaitingTime({ waiting }: { waiting: boolean }) {
@@ -151,6 +151,13 @@ export function Message({
           </figure>
         ))}
         {rest.trim() ? <div className="assistant-user-message"><ChatText text={rest} mentions={message.mentions} /></div> : null}
+        {message.asks === "write" || message.asks === "draw" ? (
+          // What the person picked for this message, kept with it.
+          <span className="assistant-asks-chip">
+            <PenLine size={12} aria-hidden />
+            {LIKE_ME_LABEL[message.asks]}
+          </span>
+        ) : null}
         <MessageFiles content={message.content} mentions={message.mentions} />
       </div>
     );
@@ -497,8 +504,9 @@ export function AssistantDock() {
       if (!text) return;
       setOpen(true);
       setDraft(text);
-      // "Draw this like me" from a diagram's own button: picked for this message, as if from the picker.
-      if (detail?.asks) setLikeMe(detail.asks);
+      // "Draw this like me" from a diagram's own button: picked for this message, as if from the picker. Any other
+      // prefill starts as usual, so a pick left from before never goes with it.
+      setLikeMe(detail?.asks ?? null);
       window.setTimeout(() => input.current?.focus(), 30);
     };
     window.addEventListener("ensemble:assistant-prefill", onPrefill);
@@ -597,7 +605,7 @@ export function AssistantDock() {
     setLiveStep(null);
     setTurnRefs([]);
     setWorking("Assistant is thinking…");
-    setOptimistic([{ id: `local-${Date.now()}`, role: "user", content: text, mentions, toolCalls: [], model: null, createdAt: new Date().toISOString() }]);
+    setOptimistic([{ id: `local-${Date.now()}`, role: "user", content: text, mentions, toolCalls: [], model: null, createdAt: new Date().toISOString(), ...(extra?.asks ? { asks: extra.asks } : {}) }]);
     let nextId = chatId;
     const held: { reply: { messageId?: string; content: string; failed?: boolean; refs?: AssistantRef[] } | null } = { reply: null };
     try {
@@ -612,6 +620,8 @@ export function AssistantDock() {
           ...(context ? { referenceContext: context } : {}),
           ...(toolsDraftRef.current !== null ? { toolsOff: toolsDraftRef.current } : {}),
           ...(extra?.asks ? { asks: extra.asks } : {}),
+          // What the person typed, apart from what the message quotes: only their own words can ask for their handwriting.
+          ...(sent && text.endsWith(sent.draft) ? { typed: sent.draft } : {}),
           ...(extra?.tier ? { tier: extra.tier } : picked ? { model: picked, provider: INCLUDED_PROVIDER, reasoningEffort: "default" } : tierOverride ? { tier: tierOverride } : {}),
           page: {
             path: pathname + (() => { const params = new URLSearchParams(); const current = new URLSearchParams(window.location.search); for (const key of ["q", "search", "who", "ids", "status", "owner", "project", "projectId", "view", "tab", "run", "session", "note", "skill", "item", "space", "provider", "days"]) { const value = current.get(key); if (value) params.set(key, value.slice(0, 200)); } return params.size ? `?${params}` : ""; })(),
@@ -936,7 +946,7 @@ export function AssistantDock() {
         >
           <History size={15} />
         </button>
-        <button type="button" className="icon-btn" title="New chat" aria-label="New chat" onClick={() => { setHistory(false); setConversationId(null); }}>
+        <button type="button" className="icon-btn" title="New chat" aria-label="New chat" onClick={() => { setHistory(false); setConversationId(null); setLikeMe(null); }}>
           <Plus size={15} />
         </button>
         {/* Not on a phone, where the panel always fills the screen (globals.css .assistant-expand). */}
@@ -959,6 +969,8 @@ export function AssistantDock() {
             setTurnError(null);
             setOptimistic([]);
             setConversationId(id);
+            // A pick is for one message in one chat: another chat starts as usual.
+            setLikeMe(null);
             window.setTimeout(() => input.current?.focus(), 30);
           }}
           onDelete={(id) => void deleteChat(id)}

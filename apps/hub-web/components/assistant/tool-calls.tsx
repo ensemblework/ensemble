@@ -388,7 +388,7 @@ export function ToolCall({
       </div>
       {failed && text ? <p className="tool-error">{text}</p> : null}
       {proposal ? previewLines(rest) : null}
-      {proposal && call.picture ? <HeldPicture svg={call.picture} alt={text} className="tool-picture" /> : null}
+      {proposal && call.picture ? <HeldPicture svg={call.picture} tool={call.name} className="tool-picture" /> : null}
       <div id={detailsId} className="tool-details" hidden={!open}>
         {!failed && !proposal && rest.length ? <p className="tool-details-text">{rest.join("\n")}</p> : null}
         {fields.length ? (

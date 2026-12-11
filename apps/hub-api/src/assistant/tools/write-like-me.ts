@@ -297,19 +297,24 @@ function describe(surface: Surface, spec: InkSpec, out: InkSpecRender, title: st
 const shown = new Map<string, { at: number; value: { target: Target; surface: Surface; spec: InkSpec; drawn: InkSpecRender } }>();
 const SHOWN_MS = 60_000;
 
+/** Keeps what a change drew, for its preview and picture: prepare draws it once, and they reuse it while it is fresh. */
+function keepShown(ctx: ToolContext, change: string, value: { target: Target; surface: Surface; spec: InkSpec; drawn: InkSpecRender }): void {
+  for (const [old, entry] of shown) if (Date.now() - entry.at >= SHOWN_MS) shown.delete(old);
+  if (shown.size > 200) shown.clear();
+  shown.set(`${ctx.userId}\u0000${change}`, { at: Date.now(), value });
+}
+
 async function previewed(ctx: ToolContext, value: Input): Promise<{ target: Target; surface: Surface; spec: InkSpec; drawn: InkSpecRender }> {
   if (value.seed === undefined || !value.change) throw new Error("Prepare this call first.");
-  const key = `${ctx.userId}\u0000${value.change}`;
-  const kept = shown.get(key);
+  const kept = shown.get(`${ctx.userId}\u0000${value.change}`);
   if (kept && Date.now() - kept.at < SHOWN_MS) return kept.value;
+  // Drawn again only when prepare's drawing is gone (a later read of the call, after a restart).
   const target = await targetOf(ctx, ctx.prisma, value);
   const hand = await handOf(ctx, ctx.prisma);
   const surface = await surfaceOf(ctx.prisma, ctx, target);
   const spec = specOf(surface, value.items);
   const drawn = await render(ctx.prisma, ctx.userId, target, surface, spec, hand.profile, { seed: value.seed, change: value.change });
-  for (const [old, entry] of shown) if (Date.now() - entry.at >= SHOWN_MS) shown.delete(old);
-  if (shown.size > 200) shown.clear();
-  shown.set(key, { at: Date.now(), value: { target, surface, spec, drawn } });
+  keepShown(ctx, value.change, { target, surface, spec, drawn });
   return { target, surface, spec, drawn };
 }
 
@@ -377,6 +382,7 @@ export const writeLikeMeTool = defineTool({
       checkTyped(drawn);
       if (!drawn.elements.length && !drawn.typed.length) throw new Error(`Nothing here can be written: ${drawn.skipped.map((item) => item.reason).join(" ")}`);
     }
+    keepShown(ctx, prepared.change, { target, surface, spec, drawn });
     return { ...prepared, digest: digestOf(hand.version, spec, drawn) };
   },
   async preview(ctx, value) {
