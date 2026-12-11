@@ -1,5 +1,6 @@
 import "../ui-test-dom.js";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import test from "node:test";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
@@ -383,6 +384,113 @@ test("the browser's deletion of a blank line below an empty space leaves the car
     assert.deepEqual(texts(editor), ["Above", "", "Below"]);
     assert.deepEqual(spaces(editor), [null, 0.5, null], "the blank line went, the space stayed");
     assert.equal(editor.state.selection.from, at + 1, "the caret is in the space");
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("a held deleting key never removes a selected space: the person lets go and presses again", () => {
+  const editor = make([p("Above", { blockId: "a" }), space(), p("Below", { blockId: "c" })]);
+  try {
+    const at = editor.state.doc.child(0).nodeSize;
+    // Held Backspace from the line below: the first press selects the space, the repeats do nothing more.
+    editor.commands.setTextSelection(at + editor.state.doc.child(1).nodeSize + 1);
+    keyDown(editor, "Backspace");
+    assert.equal(selectedSpacePos(editor), at);
+    for (let i = 0; i < 3; i += 1) assert.equal(keyDown(editor, "Backspace", { repeat: true }), true, "a repeat is swallowed");
+    assert.deepEqual(spaces(editor), [null, 0.5, null]);
+    assert.deepEqual(texts(editor), ["Above", "", "Below"], "and nothing above it goes either");
+    // In the page editor too, before block selection's own Delete.
+    keyDown(editor, "Delete", { repeat: true });
+    assert.deepEqual(spaces(editor), [null, 0.5, null]);
+    // Let go and press again: it goes.
+    keyDown(editor, "Backspace");
+    assert.deepEqual(texts(editor), ["Above", "Below"]);
+  } finally {
+    editor.destroy();
+  }
+});
+
+test("on a Mac keyboard, Option+D, Ctrl-d and Ctrl-h are guarded as Delete and Backspace are", () => {
+  // The guard and the page editor loaded afresh on a Mac (the guard reads its keys once, as it loads); TipTap's Mac
+  // keymap, read as an editor is made, binds Alt-d, Ctrl-d and Ctrl-h.
+  const load = createRequire(__filename);
+  const paths = [load.resolve("./writing-space"), load.resolve("./extensions")];
+  const saved = paths.map((path) => load.cache[path]);
+  Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
+  for (const path of paths) delete load.cache[path];
+  const made: Editor[] = [];
+  try {
+    const { editorExtensions: macExtensions } = load("./extensions") as typeof import("./extensions");
+    const { WritingSpace: MacSpace } = load("./writing-space") as typeof import("./writing-space");
+    const content = (text = "") => ({ type: "doc", content: [p("Above", { blockId: "a" }), space(text), p("Below", { blockId: "c" })] });
+    const editor = new Editor({ extensions: [StarterKit, BlockIds, MacSpace.configure({ allowed: () => true })], content: content() });
+    made.push(editor);
+    const at = editor.state.doc.child(0).nodeSize;
+    // Option+D: "∂" with Alt and the D key's code, which the keymap reads as Alt-d (delete forward).
+    const optionD = (on: Editor, repeat = false) => {
+      const event = new KeyboardEvent("keydown", { key: "∂", altKey: true, keyCode: 68, repeat, cancelable: true });
+      if (event.keyCode !== 68) Object.defineProperty(event, "keyCode", { value: 68 });
+      return on.view.someProp("handleKeyDown", (handle) => handle(on.view, event));
+    };
+
+    // At the end of the line above, Option+D would join the space into it: it selects the space instead.
+    editor.commands.setTextSelection(at - 1);
+    assert.equal(optionD(editor), true);
+    assert.equal(selectedSpacePos(editor), at);
+    assert.deepEqual([spaces(editor), texts(editor)], [[null, 0.5, null], ["Above", "", "Below"]]);
+    // Held, it does nothing more; pressed again, the selected space goes as Delete takes it.
+    assert.equal(optionD(editor, true), true);
+    assert.deepEqual(spaces(editor), [null, 0.5, null]);
+    assert.equal(optionD(editor), true);
+    assert.deepEqual(texts(editor), ["Above", "Below"]);
+
+    // Ctrl-d from the line above and Ctrl-h from the line below select it; Ctrl-h held never removes it.
+    editor.commands.setContent(content());
+    editor.commands.setTextSelection(at - 1);
+    assert.equal(keyDown(editor, "d", { ctrlKey: true, keyCode: 68 }), true);
+    assert.equal(selectedSpacePos(editor), at);
+    editor.commands.setContent(content());
+    editor.commands.setTextSelection(at + editor.state.doc.child(1).nodeSize + 1);
+    assert.equal(keyDown(editor, "h", { ctrlKey: true, keyCode: 72 }), true);
+    assert.equal(selectedSpacePos(editor), at);
+    for (let i = 0; i < 3; i += 1) assert.equal(keyDown(editor, "h", { ctrlKey: true, keyCode: 72, repeat: true }), true);
+    assert.deepEqual([spaces(editor), texts(editor)], [[null, 0.5, null], ["Above", "", "Below"]]);
+
+    // In the page editor, a selected space with writing in it: Option+D keeps the text, as Remove space does, before
+    // the core's Alt-d would delete the selected block whole.
+    const page = new Editor({ extensions: macExtensions(() => [], "", undefined, undefined, undefined, undefined, { allowed: () => true }), content: content("Room text") });
+    made.push(page);
+    page.commands.setTextSelection(at + 1);
+    keyDown(page, "Backspace");
+    assert.equal(selectedSpacePos(page), at);
+    assert.equal(optionD(page), true);
+    assert.deepEqual([spaces(page), texts(page)], [[null, null, null], ["Above", "Room text", "Below"]]);
+  } finally {
+    for (const editor of made) editor.destroy();
+    delete (navigator as unknown as Record<string, unknown>).platform;
+    paths.forEach((path, index) => {
+      if (saved[index]) load.cache[path] = saved[index];
+      else delete load.cache[path];
+    });
+  }
+});
+
+test("an IME's composition is never guarded: its own deletions are the keyboard's", () => {
+  const editor = make([p("Above", { blockId: "a" }), space(), p("Below", { blockId: "c" })]);
+  try {
+    const at = editor.state.doc.child(0).nodeSize;
+    const from = editor.view.domAtPos(at - 1);
+    const to = editor.view.domAtPos(at + 1);
+    let prevented = false;
+    const event = { inputType: "deleteCompositionText", isComposing: true, getTargetRanges: () => [{ startContainer: from.node, startOffset: from.offset, endContainer: to.node, endOffset: to.offset }], preventDefault: () => (prevented = true) };
+    const handled = editor.view.someProp("handleDOMEvents", (handlers) => handlers.beforeinput?.(editor.view, event as unknown as InputEvent));
+    assert.ok(!handled && !prevented, "left to the keyboard");
+    assert.equal(selectedSpacePos(editor), null);
+    // The same deletion outside a composition is guarded.
+    const plain = { ...event, inputType: "deleteContentBackward", isComposing: false };
+    assert.ok(editor.view.someProp("handleDOMEvents", (handlers) => handlers.beforeinput?.(editor.view, plain as unknown as InputEvent)));
+    assert.equal(selectedSpacePos(editor), at);
   } finally {
     editor.destroy();
   }
