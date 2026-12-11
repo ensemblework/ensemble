@@ -80,7 +80,7 @@ export type { GroupSpan, SourceParse, SourceStatement } from "./parse.js";
 export { patchDiagram, sameDiagram } from "./patch.js";
 export { scanDiagram, scanLine } from "./highlight.js";
 export type { DiagramToken, DiagramTokenKind } from "./highlight.js";
-export { printDiagram } from "./print.js";
+export { printDiagram, printEdge } from "./print.js";
 export { importMermaid, looksLikeMermaid, toMermaid } from "./mermaid.js";
 export { explainDiagram } from "./explain.js";
 export { DIAGRAM_TEMPLATES } from "./templates.js";

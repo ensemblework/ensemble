@@ -308,6 +308,8 @@ async function newPages(db: PrismaClient, account: string, seen: Record<string, 
 
 /** A stroke colour the profile can keep (`#rrggbb`, lower case); named and rgb() colours are left out. */
 const HEX = /^#[0-9a-f]{6}$/i;
+/** Not recoloured or re-widthed by an agent (`customData.ensemble.restyled`, drawings/store.ts). */
+const notRestyled = (stroke: FreedrawElement) => stroke.customData?.ensemble?.restyled !== "agent";
 const hexOf = (strokes: readonly FreedrawElement[]) => strokes.map((stroke) => stroke.strokeColor).filter((value) => HEX.test(value)).map((value) => value.toLowerCase());
 
 const absolute = (stroke: FreedrawElement) => stroke.points.map(([px, py]) => [stroke.x + px, stroke.y + py] as [number, number]);
@@ -371,13 +373,15 @@ function learnFrom(base: StyleProfile, state: State, own: FreedrawElement[], rea
   let palette = base.palette;
   const pens = own.filter((stroke) => !isHighlighter(stroke));
   const highlights = own.filter((stroke) => isHighlighter(stroke));
+  // A stroke an agent recoloured or re-widthed (`restyled`) is still the person's hand, but not their pen's colour or width.
+  const ownPens = pens.filter(notRestyled);
 
   if (pens.length >= STYLE_LEARNING.minPenStrokes) {
-    pen.color = mostUsed(hexOf(pens)) ?? pen.color;
-    palette = [...new Set([...byUse(hexOf(pens)), ...base.palette])].slice(0, 16);
+    pen.color = mostUsed(hexOf(ownPens)) ?? pen.color;
+    palette = [...new Set([...byUse(hexOf(ownPens)), ...base.palette])].slice(0, 16);
     habits.push("pen", "colours");
     // Widths as on a 640-wide column, from page writing only (other ink has units of its own).
-    const widths = pens.flatMap((stroke) => {
+    const widths = ownPens.flatMap((stroke) => {
       const scale = columnScale(stroke);
       return scale === null ? [] : [round2(stroke.strokeWidth * scale)];
     });
@@ -397,8 +401,9 @@ function learnFrom(base: StyleProfile, state: State, own: FreedrawElement[], rea
     }
   }
   if (highlights.length >= STYLE_LEARNING.minHighlights) {
-    highlighter.color = mostUsed(hexOf(highlights)) ?? highlighter.color;
-    highlighter.width = clamp(mostUsed(highlights.map((stroke) => round2(stroke.strokeWidth * (columnScale(stroke) ?? 1)))) ?? highlighter.width, 0.05, 12);
+    const ownHighlights = highlights.filter(notRestyled);
+    highlighter.color = mostUsed(hexOf(ownHighlights)) ?? highlighter.color;
+    highlighter.width = clamp(mostUsed(ownHighlights.map((stroke) => round2(stroke.strokeWidth * (columnScale(stroke) ?? 1)))) ?? highlighter.width, 0.05, 12);
     habits.push("highlighter");
   }
 

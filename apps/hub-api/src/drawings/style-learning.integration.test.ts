@@ -336,3 +336,33 @@ test("Delete never writes learning's state back once the switch is off", async (
   const after = await h.prisma.preference.findUniqueOrThrow({ where: { userId_key: { userId: ben.id, key: STYLE_LEARNING_STATE } } });
   assert.deepEqual(after.value, before.value, "the switch is off: Delete writes nothing to it");
 });
+
+test("a stroke a key only recolours or re-widths is still read as the person's hand, but not learned as their pen", async () => {
+  const { handwritingStrokes } = await import("./read.js");
+  const { readPage } = await import("./store.js");
+  const ana = await person();
+  const pageId = await notes(ana.id, ana.id, handwriting(10));
+  const page = await h.prisma.drawingPage.findUniqueOrThrow({ where: { id: pageId } });
+  const before = (await readPage(h.prisma, pageId)).elements.filter((element) => element.type === "freedraw") as FreedrawElement[];
+  const pens = before.filter((stroke) => stroke.customData?.ensemble?.role !== "highlighter");
+  // A key turns two thirds of the person's pen strokes red and thick: as a key's request writes (byAgent).
+  const restyled = pens.slice(0, 20).map((stroke) => ({ ...stroke, strokeColor: "#e03131", strokeWidth: 4, version: stroke.version + 1, versionNonce: stroke.versionNonce + 1 }));
+  const written = await writeElements(h.prisma, { space: ana.id, account: ana.id, pageId, documentId: page.documentId, targetKind: "page", elements: restyled, refused: [], byAgent: true });
+  assert.equal(written.accepted.length, restyled.length, JSON.stringify(written.refused));
+  const after = (await readPage(h.prisma, pageId)).elements.filter((element) => element.type === "freedraw") as FreedrawElement[];
+  const marks = after.filter((stroke) => restyled.some((sent) => sent.id === stroke.id)).map((stroke) => stroke.customData?.ensemble);
+  assert.ok(marks.every((ensemble) => ensemble?.restyled === "agent" && ensemble.by === undefined), "restyled, not an agent's hand");
+  // Read as the person's handwriting still.
+  assert.equal(handwritingStrokes(after).filter((stroke) => restyled.some((sent) => sent.id === stroke.id)).length, restyled.length);
+  // Learned from: the pen is the person's own blue, not the key's red, and not its width.
+  const style = await learnNow(ana);
+  assert.equal(style.profile!.pen.color, "#1971c2");
+  assert.equal(style.profile!.palette[0], "#1971c2", "nor does red lead the palette");
+  assert.notEqual(style.profile!.pen.width, 4);
+  // A copy of a restyled stroke is a new stroke of the person's: the mark does not travel, and the copy is not refused.
+  const copy = { ...after.find((stroke) => stroke.customData?.ensemble?.restyled === "agent")!, id: "copy-of-restyled", version: 1, versionNonce: 7 };
+  const copied = await writeElements(h.prisma, { space: ana.id, account: ana.id, pageId, documentId: page.documentId, targetKind: "page", elements: [copy], refused: [] });
+  assert.deepEqual(copied.refused, []);
+  const stored = (await readPage(h.prisma, pageId)).elements.find((element) => element.id === "copy-of-restyled") as FreedrawElement;
+  assert.equal(stored.customData?.ensemble?.restyled, undefined);
+});

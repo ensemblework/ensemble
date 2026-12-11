@@ -298,13 +298,15 @@ test("restoring an earlier version over a save that landed meanwhile is refused,
   assert.doesNotMatch((await h.prisma.blockDiagram.findUniqueOrThrow({ where: { id } })).source, /Second|Third/);
 });
 
-test("a key redrawing, re-anchoring or bringing back the person's stroke makes it an agent's; a move does not", async () => {
+test("a key redrawing, re-pressing, re-anchoring or bringing back the person's stroke makes it an agent's; a recolour marks it restyled; a move neither", async () => {
   // An erased stroke is stored as a bare tombstone, so what a key brings back cannot be told from other ink.
   const una = await person();
   const key = await h.asToken(una, "full");
   const id = await draw(una, "Notes", source("direction down", ["rounded", "rounded"]));
   const [drawn, anchored, moved, erased, undone] = [note("n0"), note("n0"), note("n1"), note("n1"), note("n1")];
-  await writeNotes(una.id, id, [drawn, anchored, moved, erased, undone]);
+  // What learning reads of a stroke besides its points: its pressures, whether they are real, its colour and width.
+  const [pressed, simulated, recoloured, widened] = [note("n0"), note("n0"), note("n1"), note("n1")];
+  await writeNotes(una.id, id, [drawn, anchored, moved, erased, undone, pressed, simulated, recoloured, widened]);
   const opened = await key.inject({ method: "POST", url: `/api/drawings/diagram/${id}`, payload: {} });
   const page = (opened.json() as { document: { pages: Array<{ id: string }> } }).document.pages[0]!.id;
   const send = async (who: Pick<HttpUser, "inject">, elements: FreedrawElement[]) => {
@@ -322,6 +324,10 @@ test("a key redrawing, re-anchoring or bringing back the person's stroke makes i
     next(moved, { x: 400, y: 300 }),
     next(gone[0]!, { isDeleted: false, points: [[0, 0], [5, 40]], pressures: [0.4, 0.5] }),
     next(gone[1]!, { isDeleted: false }),
+    next(pressed, { pressures: [0.9, 0.9, 0.9] }),
+    next(simulated, { simulatePressure: true }),
+    next(recoloured, { strokeColor: "#e03131" }),
+    next(widened, { strokeWidth: 4 }),
   ]);
   const rows = await h.prisma.drawingElement.findMany({ where: { userId: una.id }, select: { elementId: true, data: true } });
   const by = (element: FreedrawElement) => (rows.find((row) => row.elementId === element.id)!.data as { customData?: { ensemble?: { by?: string } } }).customData?.ensemble?.by ?? null;
@@ -329,6 +335,13 @@ test("a key redrawing, re-anchoring or bringing back the person's stroke makes i
   assert.equal(by(anchored), "agent", "moved to another block");
   assert.equal(by(erased), "agent", "brought back as other ink");
   assert.equal(by(undone), "agent", "brought back by a key, even unchanged");
+  for (const [element, what] of [[pressed, "new pressures"], [simulated, "pressures made up"]] as const) assert.equal(by(element), "agent", what);
+  // Another colour or width leaves it the person's hand, marked so its pen is not learned from.
+  const restyledOf = (element: FreedrawElement) => (rows.find((row) => row.elementId === element.id)!.data as { customData?: { ensemble?: { restyled?: string } } }).customData?.ensemble?.restyled ?? null;
+  for (const element of [recoloured, widened]) {
+    assert.equal(by(element), null, "still the person's hand");
+    assert.equal(restyledOf(element), "agent");
+  }
   assert.equal(by(moved), null, "moved, still the person's hand");
   // Sent again without the mark, by the key or the person, the stroke stays an agent's.
   const stamped = await h.prisma.drawingElement.findFirstOrThrow({ where: { userId: una.id, elementId: drawn.id } });
@@ -338,4 +351,99 @@ test("a key redrawing, re-anchoring or bringing back the person's stroke makes i
   assert.equal((again.data as { customData?: { ensemble?: { by?: string } } }).customData?.ensemble?.by, "agent");
   const theirs = await una.inject({ method: "POST", url: `/api/drawings/diagram/${id}/pages/${page}/elements`, payload: { clientId: "client", elements: [next(next(unmarked, { points: [[0, 0], [1, 1]], pressures: [0.4, 0.5] }), {})] } });
   assert.deepEqual((theirs.json() as { refused: Array<{ code: string }> }).refused.map((item) => item.code), ["custom_data"], theirs.body);
+});
+
+// ---------------------------------------------------------------- the accuracy round (#572 review)
+
+test("Mermaid pasted into a blank diagram is where it starts: what the import brought teaches nothing", async () => {
+  const { diagramEvidence } = await import("./diagram-habits.js");
+  const mo = await person();
+  const pasted = [
+    "graph LR\n  A((Start)) --> B[(Store)]\n  B --> C{Check}\n  C --> D(Done)\n  D --> E((End))",
+    "graph LR\n  P((Open)) --> Q[(Keep)]\n  Q --> R{Ask}\n  R --> S(Close)\n  S --> T((Stop))",
+  ];
+  const ids: string[] = [];
+  for (const [index, text] of pasted.entries()) {
+    const made = await mo.inject({ method: "POST", url: "/api/diagrams", payload: { title: `Blank ${index}` } });
+    const row = await h.prisma.blockDiagram.findUniqueOrThrow({ where: { id: (made.json() as { diagram: { id: string } }).diagram.id } });
+    // The editor converts what was pasted and says so on the save that carries it.
+    const saved = await mo.inject({ method: "PATCH", url: `/api/diagrams/${row.id}`, payload: { source: text, version: row.version, imported: "mermaid" } });
+    assert.equal(saved.statusCode, 200, saved.body);
+    const after = await h.prisma.blockDiagram.findUniqueOrThrow({ where: { id: row.id } });
+    assert.equal(after.startedFrom, "mermaid");
+    assert.equal(after.startedWith, after.source, "the imported text, as stored, is frozen as the start");
+    ids.push(row.id);
+  }
+  assert.equal((await learnDiagramStyle(h.prisma, mo.id, { now: true })).status, "nothing", "circles, cylinders, diamonds, rounded blocks and right came with the import");
+  assert.deepEqual((await profileOf(mo.id)).diagram, defaultStyleProfile().diagram);
+  // What the person adds afterwards is theirs.
+  const first = await h.prisma.blockDiagram.findUniqueOrThrow({ where: { id: ids[0]! } });
+  const added = await mo.inject({ method: "PATCH", url: `/api/diagrams/${first.id}`, payload: { source: `${first.source}node mine "Mine" shape hexagon\n`, version: first.version } });
+  assert.equal(added.statusCode, 200, added.body);
+  const evidence = await diagramEvidence(h.prisma, mo.id);
+  const facts = evidence.diagrams[evidence.ids.indexOf(first.id)]!;
+  assert.deepEqual(facts, { shapes: ["hexagon"], labels: 1 });
+});
+
+test("an edited copy counts only what changed in the copy, never its original's choices again", async () => {
+  const { diagramEvidence } = await import("./diagram-habits.js");
+  const cy = await person();
+  const own = await draw(cy, "Own", source("direction right\ncurve curved", ["rounded", "rounded", "rounded"]));
+  for (let i = 0; i < 2; i += 1) {
+    const copied = await cy.inject({ method: "POST", url: `/api/diagrams/${own}/duplicate` });
+    const copy = await h.prisma.blockDiagram.findUniqueOrThrow({ where: { id: (copied.json() as { diagram: { id: string } }).diagram.id } });
+    const original = await h.prisma.blockDiagram.findUniqueOrThrow({ where: { id: own } });
+    assert.equal(copy.startedWith, original.source, "a copy starts from its original's text as it was");
+    const edited = await cy.inject({ method: "PATCH", url: `/api/diagrams/${copy.id}`, payload: { source: `${copy.source}\nnode extra${i} "Extra ${i}"\n`, version: copy.version } });
+    assert.equal(edited.statusCode, 200, edited.body);
+  }
+  const evidence = await diagramEvidence(h.prisma, cy.id);
+  assert.equal(evidence.ids.length, 3, "three diagrams, each its own content");
+  assert.equal(evidence.diagrams.filter((facts) => facts.direction === "right").length, 1, "right is the original's choice, counted once");
+  assert.equal((await learnDiagramStyle(h.prisma, cy.id, { now: true })).status, "nothing");
+});
+
+test("restoring past a Mermaid import brings back given text, and it still teaches nothing", async () => {
+  const { DIAGRAM_TEMPLATES } = await import("@ensemble/block-diagrams");
+  const { diagramEvidence } = await import("./diagram-habits.js");
+  const rae = await person();
+  const architecture = DIAGRAM_TEMPLATES.find((template) => template.id === "architecture")!;
+  for (const title of ["Shop", "Blog"]) {
+    const made = await rae.inject({ method: "POST", url: "/api/diagrams", payload: { title, source: architecture.source } });
+    const id = (made.json() as { diagram: { id: string } }).diagram.id;
+    const first = await h.prisma.blockDiagram.findUniqueOrThrow({ where: { id } });
+    const imported = await rae.inject({ method: "PATCH", url: `/api/diagrams/${id}`, payload: { source: "graph TD\n  A((Go)) --> B{Ask}", version: first.version, imported: "mermaid" } });
+    assert.equal(imported.statusCode, 200, imported.body);
+    const after = await h.prisma.blockDiagram.findUniqueOrThrow({ where: { id } });
+    assert.equal(after.startedBefore, architecture.source, "the template's start is kept beside the import's");
+    // Back to the template, and one block of the person's own.
+    const restored = await rae.inject({ method: "POST", url: `/api/diagrams/${id}/restore`, payload: { version: first.version } });
+    assert.equal(restored.statusCode, 200, restored.body);
+    const back = await h.prisma.blockDiagram.findUniqueOrThrow({ where: { id } });
+    const added = await rae.inject({ method: "PATCH", url: `/api/diagrams/${id}`, payload: { source: `${back.source}\nnode cache "${title} cache" shape cylinder\n`, version: back.version } });
+    assert.equal(added.statusCode, 200, added.body);
+  }
+  const evidence = await diagramEvidence(h.prisma, rae.id);
+  for (const facts of evidence.diagrams) assert.deepEqual(facts, { shapes: ["cylinder"], labels: 1 }, "the template's right, elbow and shapes are still not the person's");
+  assert.equal((await learnDiagramStyle(h.prisma, rae.id, { now: true })).status, "nothing");
+});
+
+test("an edited copy whose original is gone is read against the original's own start", async () => {
+  const { diagramEvidence } = await import("./diagram-habits.js");
+  const ty = await person();
+  const own = await draw(ty, "Own", source("direction right\ncurve curved", ["rounded", "rounded", "rounded"]));
+  const copied = await ty.inject({ method: "POST", url: `/api/diagrams/${own}/duplicate` });
+  const copy = await h.prisma.blockDiagram.findUniqueOrThrow({ where: { id: (copied.json() as { diagram: { id: string } }).diagram.id } });
+  assert.equal(copy.copiedFrom, own);
+  const edited = await ty.inject({ method: "PATCH", url: `/api/diagrams/${copy.id}`, payload: { source: `${copy.source}\nnode extra "Extra"\n`, version: copy.version } });
+  assert.equal(edited.statusCode, 200, edited.body);
+  const copyFacts = async () => {
+    const evidence = await diagramEvidence(h.prisma, ty.id);
+    return evidence.diagrams[evidence.ids.indexOf(copy.id)]!;
+  };
+  assert.equal((await copyFacts()).direction, undefined, "the original is read: only the copy's change counts");
+  assert.equal((await ty.inject({ method: "DELETE", url: `/api/diagrams/${own}` })).statusCode < 300, true);
+  const facts = await copyFacts();
+  assert.equal(facts.direction, "right", "the original gone, its choices count once, through the copy");
+  assert.deepEqual(facts.shapes, ["rounded", "rounded", "rounded"]);
 });

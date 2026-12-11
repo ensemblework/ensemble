@@ -8,7 +8,7 @@ import { declareModule } from "../lib/module-gate.js";
 import { sseHub } from "../lib/sse.js";
 import { copyInk, judgeDiagramInk, readPage } from "../drawings/store.js";
 import { authorOf, madeAfter } from "../diagrams/authorship.js";
-import { startedFromOf } from "../diagrams/started-from.js";
+import { startOf, startingText } from "../diagrams/started-from.js";
 import { inkOnNodes, strokeSvgPath, type FreedrawElement } from "@ensemble/drawing";
 import { hasModule } from "@ensemble/shared-types";
 import { accountIdOf } from "../lib/auth.js";
@@ -229,7 +229,7 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
         source: normalized.source,
         document: normalized.model as unknown as Prisma.InputJsonValue,
         ...madeAfter(null, authorOf(request), true),
-        startedFrom: startedFromOf(body.source),
+        ...startOf(body.source, normalized.source),
       },
     });
     return reply.code(201).send({ diagram: present(created) });
@@ -275,7 +275,9 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
   app.patch("/api/diagrams/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
     const body = writeBody
-      .extend({ version: z.number().int().positive() })
+      // `imported`: this save is the editor's Mermaid import (text pasted in, converted): its text is where the
+      // diagram starts from now, not the person's own choices (drawings/diagram-habits.ts).
+      .extend({ version: z.number().int().positive(), imported: z.literal("mermaid").optional() })
       .parse(request.body);
     const current = await db.blockDiagram.findFirst({ where: { id, userId: request.userId, deletedAt: null } });
     if (!current) return notFound(reply);
@@ -305,6 +307,10 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
           title,
           ...(normalized
             ? { source: normalized.source, document: normalized.model as unknown as Prisma.InputJsonValue, ...madeAfter(current, authorOf(request)) }
+            : {}),
+          // The start the import replaces stays a start: undoing the import, or restoring past it, brings back given text.
+          ...(normalized && body.imported
+            ? { startedFrom: "mermaid", startedWith: normalized.source, startedBefore: current.startedBefore ?? current.startedWith ?? startingText(current.startedFrom) }
             : {}),
           version: { increment: 1 },
         },
@@ -388,10 +394,13 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
           title: `Copy of ${current.title}`.slice(0, 200),
           source: current.source,
           document: current.document as object,
-          // A copy was made by whoever made its original, from what it started from (learning counts its content once).
+          // A copy was made by whoever made its original, and starts from the original's text as it is now: learning
+          // counts only what changes in the copy, never the original's choices twice.
           madeBy: current.madeBy,
           madeByAccount: current.madeByAccount,
           startedFrom: current.startedFrom,
+          startedWith: current.source,
+          copiedFrom: current.id,
         },
       });
       // The diagram's ink comes along, anchored to the same node ids (docs/stylus-drawing-build.md), unless the space's ink is full.

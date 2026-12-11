@@ -2122,6 +2122,12 @@ model BlockDiagram {
   madeByAccount String?            @map("made_by_account")
   /// What it started from: "starter", "template:<id>" or "mermaid"; null for text written from scratch (or unknown).
   startedFrom String?              @map("started_from")
+  /// The text it started from, frozen on create, copy or a Mermaid import; null when nothing was given (its own text, or made before this).
+  startedWith String?              @map("started_with")
+  /// The start a Mermaid import replaced: what undoing or restoring past the import brings back is still given.
+  startedBefore String?            @map("started_before")
+  /// The diagram this one is a copy of (no foreign key: the original may be deleted for good).
+  copiedFrom String?               @map("copied_from")
   createdAt DateTime               @default(now()) @map("created_at")
   updatedAt DateTime               @updatedAt @map("updated_at")
   deletedAt DateTime?              @map("deleted_at")

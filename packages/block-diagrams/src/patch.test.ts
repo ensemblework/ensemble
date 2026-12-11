@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addBlock, connectBlocks, moveItems, removeItems, renameItem, setColor, setEdgeLook } from "./edit.js";
+import { addBlock, connectBlocks, moveItems, removeItems, renameItem, setColor, setEdgeLook, setShape } from "./edit.js";
 import { parseDiagram } from "./parse.js";
 import { patchDiagram, sameDiagram } from "./patch.js";
 
@@ -110,4 +110,18 @@ test("a block the canvas adds as `block` keeps its layout row inside the layout 
   assert.match(text, /^ {2}block \d+ \d+ \d+ \d+$/m);
   assert.deepEqual(parseDiagram(text).diagnostics, []);
   assert.match(text, /^# todo: ask Jonah about the retry budget$/m);
+});
+
+test("a canvas edit keeps plain blocks plain, and names the shape of a block added there", () => {
+  const plain = `node a "Alpha"\nnode b "Beta" shape rectangle\nnode c "Gamma" shape rounded\n\nedge a > b\n`;
+  // A new rectangle (picked on the canvas, so named), a renamed plain block, and a recoloured named one.
+  const added = edit(plain, (model) => addBlock(model, "rectangle", { x: 300, y: 40 }, "Delta"));
+  assert.match(added, /^node block "Delta" shape rectangle$/m, "a block added on the canvas names its shape, rectangle too");
+  const renamed = edit(plain, (model) => renameItem(model, "a", "First"));
+  assert.match(renamed, /^node a "First"$/m);
+  const coloured = edit(plain, (model) => setColor(model, ["b"], "blue"));
+  assert.match(coloured, /^node b "Beta" shape rectangle color blue$/m, "a line that named rectangle keeps it");
+  // Choosing a shape writes it; a new block of another shape names it.
+  assert.match(edit(plain, (model) => setShape(model, ["a"], "diamond")), /^node a "Alpha" shape diamond$/m);
+  assert.match(edit(plain, (model) => addBlock(model, "cylinder", { x: 300, y: 40 }, "Store")), /shape cylinder$/m);
 });

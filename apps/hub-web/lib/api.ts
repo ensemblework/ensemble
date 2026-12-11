@@ -2659,7 +2659,7 @@ export const api = bindClient({
   diagrams: () => get<{ diagrams: DiagramSummary[] }>("/api/diagrams"),
   diagram: (id: string) => get<{ diagram: DiagramDetail }>(`/api/diagrams/${encodeURIComponent(id)}`),
   createDiagram: (source?: string) => post<{ diagram: DiagramDetail }>("/api/diagrams", source ? { source } : {}),
-  updateDiagram: (id: string, body: { source?: string; title?: string; version: number }) =>
+  updateDiagram: (id: string, body: { source?: string; title?: string; version: number; imported?: "mermaid" }) =>
     patch<{ diagram: DiagramDetail }>(`/api/diagrams/${id}`, body),
   deleteDiagram: (id: string) => del<void>(`/api/diagrams/${id}`),
   pageVersions: (kind: "page" | "task", id: string) => get<{ revision: number; updatedAt: string | null; title?: string; versions: Array<{ id: string; revision: number; title: string; createdAt: string; author: string }> }>(`/api/page-versions?kind=${kind}&id=${encodeURIComponent(id)}`),
