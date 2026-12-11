@@ -532,7 +532,7 @@ Pages nest at most four levels deep (`MAX_PAGE_DEPTH`: a page or task, and three
 
 Use a block’s handle to move it, as in Notion (`components/editor/block-targets.ts`): each item of a bulleted, numbered or checklist at any depth, each block inside an item after its first line and inside a collapsible block after its summary; a list as a whole has none.
 
-Over a list's bullets and indent, or the gutter beside the page (where the + and the handle are drawn, outside the editor itself), the handle is the item at the pointer's height, so the controls follow the pointer down the gutter and moving to an item's handle never jumps to its list; a nested item's handle sits beside its own bullet.
+Over a list's bullets and indent, or the gutter beside the page (where the + and the handle are drawn, outside the editor itself), the handle is the item at the pointer's height, so the controls follow the pointer down the gutter and moving to an item's handle never jumps to its list; a nested item's handle sits beside its own bullet. The controls go to the block under the pointer at once, without sliding, so a quick click beside a block (a toggle's trigger, straight after one of its indented lines) lands where it is aimed, not on the grip passing by (`e2e/block-controls.mjs`).
 
 The handle drags the block like a board card (`components/editor/block-drag.ts`): it lifts into a copy that follows the pointer, its siblings slide aside to open the slot it will land in, and on release it glides into place in one undoable step.
 
