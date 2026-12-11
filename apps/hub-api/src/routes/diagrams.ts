@@ -8,6 +8,7 @@ import { declareModule } from "../lib/module-gate.js";
 import { sseHub } from "../lib/sse.js";
 import { copyInk, judgeDiagramInk, readPage } from "../drawings/store.js";
 import { authorOf, madeAfter } from "../diagrams/authorship.js";
+import { startedFromOf } from "../diagrams/started-from.js";
 import { inkOnNodes, strokeSvgPath, type FreedrawElement } from "@ensemble/drawing";
 import { hasModule } from "@ensemble/shared-types";
 import { accountIdOf } from "../lib/auth.js";
@@ -228,6 +229,7 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
         source: normalized.source,
         document: normalized.model as unknown as Prisma.InputJsonValue,
         ...madeAfter(null, authorOf(request), true),
+        startedFrom: startedFromOf(body.source),
       },
     });
     return reply.code(201).send({ diagram: present(created) });
@@ -353,8 +355,9 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
       document: current.document as object,
     });
     const updated = await db.$transaction(async (tx) => {
-      const row = await tx.blockDiagram.update({
-        where: { id },
+      // Over the version read above: a save that landed meanwhile wins, and this restore asks to be tried again.
+      const result = await tx.blockDiagram.updateMany({
+        where: { id, userId: request.userId, deletedAt: null, version: current.version },
         data: {
           title: revision.title,
           source: revision.source,
@@ -364,9 +367,12 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
           version: { increment: 1 },
         },
       });
+      if (!result.count) return null;
+      const row = await tx.blockDiagram.findUniqueOrThrow({ where: { id } });
       await judgeDiagramInk(tx, { space: request.userId, diagramId: id, model: row.document });
       return row;
     });
+    if (!updated) return reply.code(409).send({ error: "This diagram changed while it was restored. Reload it and try again." });
     sseHub.publish(request.userId, { event: "diagram", data: { id, version: updated.version }, about: { kind: "diagram", id } });
     return { diagram: present(updated) };
   });
@@ -382,9 +388,10 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
           title: `Copy of ${current.title}`.slice(0, 200),
           source: current.source,
           document: current.document as object,
-          // A copy was made by whoever made its original (learning counts identical content once).
+          // A copy was made by whoever made its original, from what it started from (learning counts its content once).
           madeBy: current.madeBy,
           madeByAccount: current.madeByAccount,
+          startedFrom: current.startedFrom,
         },
       });
       // The diagram's ink comes along, anchored to the same node ids (docs/stylus-drawing-build.md), unless the space's ink is full.

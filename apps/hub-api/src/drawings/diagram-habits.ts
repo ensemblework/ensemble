@@ -1,21 +1,25 @@
 import type { PrismaClient } from "@prisma/client";
-import { createHash } from "node:crypto";
-import { parseSource, type DiagramModel } from "@ensemble/block-diagrams";
+import { DIAGRAM_TEMPLATES, STARTER_SOURCE, parseSource, printDiagram, type DiagramModel } from "@ensemble/block-diagrams";
 import type { DiagramHabit, DiagramHabits } from "@ensemble/drawing";
+import { contentKey, startedFromOf, startingText } from "../diagrams/started-from.js";
 
 /**
  * How the person draws diagrams, learned from diagrams they made themselves (`made_by` "person" with their own
- * account), counting only what the text chose (a stated direction or curve, a named shape), and the notes they wrote
- * on blocks in their own hand (docs/stylus-drawing-build.md D6). Arithmetic only, no model. A
- * habit the person set on Settings › Handwriting (`diagram.set`) is never replaced, and colours are not learned
- * (docs/22 keeps a diagram's colours off unless asked). Nothing here leaves Ensemble: no picture, no model.
+ * account), counting only what they changed from the text the diagram started from (`started_from`: a blank diagram's
+ * starter, a template, Mermaid), and the notes they wrote on blocks in their own hand (docs/stylus-drawing-build.md
+ * D6). Arithmetic only, no model. A habit the person set on Settings › Handwriting (`diagram.set`) is never replaced,
+ * and colours are not learned (docs/22 keeps a diagram's colours off unless asked). Nothing here leaves Ensemble: no
+ * picture, no model.
  */
 export const DIAGRAM_LEARNING = {
   /** Diagrams the person made before their layout and edges are learned. */
   minDiagrams: 2,
   /** Share of those diagrams the most common direction or curve must have. */
   agreement: 0.6,
-  /** Blocks the person drew before the shapes they use are learned; the shapes covering 80% of them, at most 6. */
+  /**
+   * Blocks the person drew before the shapes they use are learned (the shapes covering 80% of them, at most 6), and
+   * labels they typed before their labels count as typed.
+   */
   minNodes: 8,
   shapesMax: 6,
   /** Blocks with notes in the person's hand, across at least two diagrams, before labels count as handwritten. */
@@ -25,18 +29,45 @@ export const DIAGRAM_LEARNING = {
 } as const;
 
 /**
- * What one diagram's text chose: its direction and edge curve when it states them, and the shapes its blocks name.
- * A parser default (down, straight, a plain rectangle) is not a choice, so it is not evidence.
+ * What one diagram's text chose beyond where it started: its direction and edge curve where they differ from the
+ * starting text's (or, with none known, from the parser's down and straight), the shapes its blocks name that the
+ * starting text did not give them, and how many block labels the person typed. Shapes are not counted for text the
+ * canvas or a Mermaid import printed whole (every block names its shape there, chosen or not), nor labels for Mermaid.
  */
-export type DiagramFacts = { direction?: DiagramModel["meta"]["direction"]; curve?: DiagramModel["meta"]["curve"]; shapes: string[] };
+export type DiagramFacts = { direction?: DiagramModel["meta"]["direction"]; curve?: DiagramModel["meta"]["curve"]; shapes: string[]; labels: number };
 
-export function factsOf(source: string): DiagramFacts {
+const DEFAULT_META = parseSource("").model.meta;
+/** Blocks the starter and the templates give, for a diagram whose start is not known (made before it was recorded, or its own text). */
+const GIVEN_BLOCKS = new Map<string, Array<{ shape: string; label: string }>>();
+for (const text of [STARTER_SOURCE, ...DIAGRAM_TEMPLATES.map((template) => template.source)]) {
+  for (const [id, node] of Object.entries(parseSource(text).model.nodes)) GIVEN_BLOCKS.set(id, [...(GIVEN_BLOCKS.get(id) ?? []), { shape: node.shape, label: node.label }]);
+}
+
+export function factsOf(source: string, startedFrom: string | null = null): DiagramFacts {
   const parsed = parseSource(source);
-  const stated = (kind: "direction" | "curve") => parsed.statements.some((statement) => statement.kind === kind);
+  const { model } = parsed;
+  const start = startingText(startedFrom);
+  const from = start == null ? null : parseSource(start).model;
+  const given = (id: string): Array<{ shape: string; label: string }> => {
+    if (from) return from.nodes[id] ? [{ shape: from.nodes[id]!.shape, label: from.nodes[id]!.label }] : [];
+    return startedFrom ? [] : (GIVEN_BLOCKS.get(id) ?? []);
+  };
+  const base = from?.meta ?? DEFAULT_META;
+  const printed = startedFrom === "mermaid" || source.trim() === printDiagram(model).trim();
+  const shapes = printed
+    ? []
+    : [...parsed.shaped].flatMap((id) => {
+        const node = model.nodes[id];
+        // Known start: its block keeps the shape it gave, relabelled or not. Unknown: only a block exactly as given.
+        return node && !given(id).some((block) => block.shape === node.shape && (from != null || block.label === node.label)) ? [node.shape as string] : [];
+      });
+  const labels =
+    startedFrom === "mermaid" ? 0 : Object.entries(model.nodes).filter(([id, node]) => node.label.trim() && !given(id).some((block) => block.label === node.label)).length;
   return {
-    ...(stated("direction") ? { direction: parsed.model.meta.direction } : {}),
-    ...(stated("curve") ? { curve: parsed.model.meta.curve } : {}),
-    shapes: [...parsed.shaped].flatMap((id) => (parsed.model.nodes[id] ? [parsed.model.nodes[id]!.shape as string] : [])),
+    ...(model.meta.direction !== base.direction ? { direction: model.meta.direction } : {}),
+    ...(model.meta.curve !== base.curve ? { curve: model.meta.curve } : {}),
+    shapes,
+    labels,
   };
 }
 
@@ -80,10 +111,13 @@ export function learnDiagramHabits(habits: DiagramHabits, evidence: DiagramEvide
   const curve = curves.length >= DIAGRAM_LEARNING.minDiagrams ? common(curves) : null;
   if (curve && curve.share >= DIAGRAM_LEARNING.agreement) take("edge", curve.value);
   if (diagrams.length >= DIAGRAM_LEARNING.minDiagrams) {
-    // Labels: handwritten when the person writes notes on blocks in their own hand, in more than one diagram.
+    // Labels: handwritten when the person writes notes on blocks in their own hand, in more than one diagram; typed
+    // when, without that, they typed enough labels themselves (a starter's or template's own labels are not theirs).
     const noted = new Set(evidence.notes.map((note) => `${note.diagram}\u0000${note.node}`));
     const inDiagrams = new Set(evidence.notes.map((note) => note.diagram));
-    take("labels", noted.size >= DIAGRAM_LEARNING.minNotes && inDiagrams.size >= 2 ? "handwritten" : "typed");
+    const typed = diagrams.reduce((sum, facts) => sum + facts.labels, 0);
+    if (noted.size >= DIAGRAM_LEARNING.minNotes && inDiagrams.size >= 2) take("labels", "handwritten");
+    else if (typed >= DIAGRAM_LEARNING.minNodes) take("labels", "typed");
   }
 
   // Only the shapes blocks name: a block the text leaves plain is a rectangle by default, not by choice.
@@ -108,7 +142,8 @@ export function learnDiagramHabits(habits: DiagramHabits, evidence: DiagramEvide
 /**
  * What a pass learns from: the diagrams this account made itself in its own spaces (`made_by` "person" and
  * `made_by_account` the account; one another member, an agent or both wrote, or made before authorship was recorded,
- * is left out), the most recently changed first, identical texts (a copy) once; and the blocks of those diagrams with
+ * is left out), the most recently changed first; one still as it started (an untouched blank diagram or template) is
+ * left out, and the same content (a copy, renamed or moved about) counts once. And the blocks of those diagrams with
  * notes in the person's own hand (ink they wrote anchored to a block, not ink an agent wrote, `by: "agent"`).
  */
 export async function diagramEvidence(db: PrismaClient, account: string): Promise<DiagramEvidence & { ids: string[] }> {
@@ -116,15 +151,18 @@ export async function diagramEvidence(db: PrismaClient, account: string): Promis
     where: { madeBy: "person", madeByAccount: account, deletedAt: null, user: { OR: [{ id: account }, { ownerId: account }] } },
     orderBy: { updatedAt: "desc" },
     take: DIAGRAM_LEARNING.diagramsMax,
-    select: { id: true, source: true },
+    select: { id: true, source: true, startedFrom: true },
   });
-  // A copy (or the same text twice) is one diagram's evidence, not several.
+  // A copy is one diagram's evidence, not several: content without its title line and layout.
   const seen = new Set<string>();
-  const rows = found.filter((row) => {
-    const hash = createHash("sha256").update(row.source.trim()).digest("hex");
-    if (seen.has(hash)) return false;
-    seen.add(hash);
-    return true;
+  const rows = found.flatMap((row) => {
+    // Made before `started_from` was recorded: still exactly a starter or template is as good as knowing.
+    const startedFrom = row.startedFrom ?? startedFromOf(row.source);
+    const key = contentKey(row.source);
+    const start = startingText(startedFrom);
+    if (seen.has(key) || (start != null && key === contentKey(start))) return [];
+    seen.add(key);
+    return [{ ...row, startedFrom }];
   });
   const ids = rows.map((row) => row.id);
   const notes = await db.$queryRaw<Array<{ diagram: string; node: string }>>`
@@ -138,5 +176,5 @@ export async function diagramEvidence(db: PrismaClient, account: string): Promis
       AND e.data->'customData'->'ensemble'->'anchor'->>'kind' = 'node'
       AND e.data->'customData'->'ensemble'->>'by' IS DISTINCT FROM 'agent'
     LIMIT 1000`;
-  return { ids, diagrams: rows.map((row) => factsOf(row.source)), notes };
+  return { ids, diagrams: rows.map((row) => factsOf(row.source, row.startedFrom)), notes };
 }

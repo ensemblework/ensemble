@@ -271,12 +271,14 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   });
   useEffect(() => {
     if (!shell.data) return;
-    // The shell's user carries fewer fields than /api/auth/me's (no profile): for the same account, keep what that
-    // already loaded, so a shell answer arriving after it never blanks a field (the handwriting switch included).
-    const known = client.getQueryData<{ user?: Record<string, unknown> & { id?: unknown } }>(["me"]);
-    const same = known?.user && known.user.id === shell.data.user.id ? known.user : {};
+    // The shell carries fewer fields than /api/auth/me (no profile, no appearance, no onboarding state): for the same
+    // account, keep everything that already loaded, so a shell answer arriving after it never blanks a field (the
+    // handwriting switch included).
+    const known = client.getQueryData<Record<string, unknown> & { user?: Record<string, unknown> & { id?: unknown } }>(["me"]);
+    const same = known?.user && known.user.id === shell.data.user.id ? known : null;
     client.setQueryData(["me"], {
-      user: { ...same, ...shell.data.user },
+      ...(same ?? {}),
+      user: { ...(same?.user ?? {}), ...shell.data.user },
       via: shell.data.via,
       modules: shell.data.modules,
       verificationRequired: shell.data.verificationRequired,

@@ -10,6 +10,7 @@ import { PasswordField } from "@/components/password-field";
 import { ProfileForm } from "@/components/profile-form";
 import { useToast } from "@/components/toast";
 import { api, HUB_API } from "@/lib/api";
+import { setHandwritingAi } from "@/lib/handwriting-consent";
 import { clearBrowserTabSession } from "@/lib/tab-session";
 import { showAppAccountScreen } from "@/lib/native-app";
 import { Modal } from "./modal";
@@ -101,9 +102,8 @@ export function AccountSection() {
   });
   // "Let Ensemble's AI read and learn my handwriting" (docs/stylus-drawing-build.md, D6): the account's own, off by default.
   const handwriting = useMutation({
-    mutationFn: (on: boolean) => api.updateMe({ handwritingAi: on }),
-    onSuccess: (result, on) => {
-      client.setQueryData<Awaited<ReturnType<typeof api.me>>>(["me"], (old) => (old ? { ...old, user: { ...old.user, ...result.user } } : old));
+    mutationFn: (on: boolean) => setHandwritingAi(client, on),
+    onSuccess: (_result, on) => {
       if (!on) void client.invalidateQueries({ queryKey: DRAWING_STYLE_QUERY });
       toast(on ? "Ensemble's AI can now read your handwriting." : "Turned off. What was read of your handwriting, and the handwriting you taught, is deleted.", { tone: "ok" });
     },

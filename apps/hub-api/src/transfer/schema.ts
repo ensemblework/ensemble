@@ -78,7 +78,8 @@ export function isTransferTable(name: string): name is TransferTable {
 }
 
 /** Fields naming an account: always the receiving account after a move, whatever the row said. */
-const ACCOUNT_FIELD = /^(userId|spaceId|ownerId|accountId|[a-z]+AccountId)$/;
+// `madeByAccount`: who made a diagram's content (diagrams/authorship.ts), the receiving account once it arrives.
+const ACCOUNT_FIELD = /^(userId|spaceId|ownerId|accountId|[a-z]+AccountId|madeByAccount)$/;
 
 export type Reference = { column: string; table: string; nullable: boolean };
 

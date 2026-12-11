@@ -100,7 +100,7 @@ export function DiagramHabitsCard({
       title="How you draw diagrams"
       description={
         allowed
-          ? "When you ask for a diagram drawn like yours, Ensemble draws it this way. Once your handwriting is saved, it learns these each week from diagrams you make yourself, only from what you chose in them; a habit you set here stays as you set it."
+          ? "When you ask for a diagram drawn like yours, Ensemble draws it this way. Once your handwriting is saved, it learns these each week from diagrams you make yourself, only from what you changed from the blank diagram, template or import you started with; a habit you set here stays as you set it."
           : "Turn on “Let Ensemble's AI read and learn my handwriting” above to set how you draw diagrams."
       }
     >
