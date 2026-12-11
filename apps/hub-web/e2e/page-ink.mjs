@@ -597,7 +597,10 @@ try {
   await packer.page.keyboard.type("Rope");
   await packer.page.waitForTimeout(600);
   const [topAfter, lowAfter] = [await boxOfStroke(packer.page, 0), await boxOfStroke(packer.page, 2)];
-  assert.ok(Math.abs(topAfter.y - topBefore.y) < 3 && Math.abs(lowAfter.y - topAfter.y - (lowBefore.y - topBefore.y)) < 3, "the note is not pulled apart");
+  // Measured against "Tent" itself: typing can scroll the page.
+  const tentAfter = await wordBox(packer.page, "Tent");
+  const apart = { beside: Math.round(topAfter.y - tentAfter.y - (topBefore.y - tent.y)), lines: Math.round(lowAfter.y - topAfter.y - (lowBefore.y - topBefore.y)) };
+  assert.ok(Math.abs(apart.beside) < 3 && Math.abs(apart.lines) < 3, `the note stays beside "Tent" and is not pulled apart (${JSON.stringify(apart)})`);
   // "Water" with its own note, then "Water" deleted: no line is it any more, so the note stays where it was drawn
   // in the list, drawn and not lost.
   const water = await wordBox(packer.page, "Water");
