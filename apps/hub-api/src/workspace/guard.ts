@@ -408,7 +408,6 @@ export async function resolveWorkFolder(input: string): Promise<string> {
   return real;
 }
 
-/** A path the agent or terminal named, resolved inside root. Links that leave root are refused. */
 /** Said of Ensemble's git helper (`<workspace>/.askpass`). */
 export const ASKPASS_OFF_LIMITS = "Ensemble's git sign-in helper is off limits.";
 
@@ -417,6 +416,7 @@ export function inAskpass(real: string): boolean {
   return [knownWorkspace(), configuredWorkspace()].some((workspace) => within(join(workspace, ".askpass"), real));
 }
 
+/** A path the agent or terminal named, resolved inside root. Links that leave root are refused. */
 export async function jailPath(root: string, candidate: string, mustExist = false): Promise<string> {
   const full = resolve(root, candidate || ".");
   if (!within(root, full)) throw new GuardError(`${candidate} is outside ${root}.`);
