@@ -495,7 +495,7 @@ if (SESSION_NO_INK) {
   // (no longer set) and the shapes; the edges stay as the person set them.
   const blocks = (n) => Array.from({ length: n }, (_, i) => `node b${i} "Step ${i}" shape rounded`).join("\n");
   for (const title of ["Plan", "Flow"]) {
-    const made = await call("POST", "/api/diagrams", { title, source: `direction right\ncurve curved\n${blocks(4)}` });
+    const made = await call("POST", "/api/diagrams", { title, source: `title ${JSON.stringify(title)}\ndirection right\ncurve curved\n${blocks(4)}` });
     assert.equal(made.status, 201, JSON.stringify(made.json));
   }
   await page.getByRole("button", { name: "Learn now" }).click();

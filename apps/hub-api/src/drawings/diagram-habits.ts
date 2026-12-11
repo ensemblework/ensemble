@@ -1,10 +1,12 @@
 import type { PrismaClient } from "@prisma/client";
-import { parseDiagram, type DiagramModel } from "@ensemble/block-diagrams";
+import { createHash } from "node:crypto";
+import { parseSource, type DiagramModel } from "@ensemble/block-diagrams";
 import type { DiagramHabit, DiagramHabits } from "@ensemble/drawing";
 
 /**
- * How the person draws diagrams, learned from diagrams they made themselves (`block_diagrams.made_by = "person"`) and
- * the notes they wrote on blocks in their own hand (docs/stylus-drawing-build.md D6). Arithmetic only, no model. A
+ * How the person draws diagrams, learned from diagrams they made themselves (`made_by` "person" with their own
+ * account), counting only what the text chose (a stated direction or curve, a named shape), and the notes they wrote
+ * on blocks in their own hand (docs/stylus-drawing-build.md D6). Arithmetic only, no model. A
  * habit the person set on Settings › Handwriting (`diagram.set`) is never replaced, and colours are not learned
  * (docs/22 keeps a diagram's colours off unless asked). Nothing here leaves Ensemble: no picture, no model.
  */
@@ -22,9 +24,25 @@ export const DIAGRAM_LEARNING = {
   diagramsMax: 50,
 } as const;
 
+/**
+ * What one diagram's text chose: its direction and edge curve when it states them, and the shapes its blocks name.
+ * A parser default (down, straight, a plain rectangle) is not a choice, so it is not evidence.
+ */
+export type DiagramFacts = { direction?: DiagramModel["meta"]["direction"]; curve?: DiagramModel["meta"]["curve"]; shapes: string[] };
+
+export function factsOf(source: string): DiagramFacts {
+  const parsed = parseSource(source);
+  const stated = (kind: "direction" | "curve") => parsed.statements.some((statement) => statement.kind === kind);
+  return {
+    ...(stated("direction") ? { direction: parsed.model.meta.direction } : {}),
+    ...(stated("curve") ? { curve: parsed.model.meta.curve } : {}),
+    shapes: [...parsed.shaped].flatMap((id) => (parsed.model.nodes[id] ? [parsed.model.nodes[id]!.shape as string] : [])),
+  };
+}
+
 export type DiagramEvidence = {
-  /** Diagrams the person made themselves. */
-  diagrams: readonly DiagramModel[];
+  /** What the diagrams the person made themselves chose. */
+  diagrams: readonly DiagramFacts[];
   /** Blocks with notes in the person's own hand, by diagram. */
   notes: ReadonlyArray<{ diagram: string; node: string }>;
 };
@@ -54,18 +72,22 @@ export function learnDiagramHabits(habits: DiagramHabits, evidence: DiagramEvide
   };
 
   const { diagrams } = evidence;
+  // Direction and curve from the diagrams whose text states them, when enough do and most agree.
+  const directions = diagrams.flatMap((facts) => (facts.direction ? [facts.direction] : []));
+  const direction = directions.length >= DIAGRAM_LEARNING.minDiagrams ? common(directions) : null;
+  if (direction && direction.share >= DIAGRAM_LEARNING.agreement) take("direction", direction.value);
+  const curves = diagrams.flatMap((facts) => (facts.curve ? [facts.curve] : []));
+  const curve = curves.length >= DIAGRAM_LEARNING.minDiagrams ? common(curves) : null;
+  if (curve && curve.share >= DIAGRAM_LEARNING.agreement) take("edge", curve.value);
   if (diagrams.length >= DIAGRAM_LEARNING.minDiagrams) {
-    const direction = common(diagrams.map((model) => model.meta.direction));
-    if (direction && direction.share >= DIAGRAM_LEARNING.agreement) take("direction", direction.value);
-    const curve = common(diagrams.map((model) => model.meta.curve));
-    if (curve && curve.share >= DIAGRAM_LEARNING.agreement) take("edge", curve.value);
     // Labels: handwritten when the person writes notes on blocks in their own hand, in more than one diagram.
     const noted = new Set(evidence.notes.map((note) => `${note.diagram}\u0000${note.node}`));
     const inDiagrams = new Set(evidence.notes.map((note) => note.diagram));
     take("labels", noted.size >= DIAGRAM_LEARNING.minNotes && inDiagrams.size >= 2 ? "handwritten" : "typed");
   }
 
-  const shapes = diagrams.flatMap((model) => Object.values(model.nodes).map((node) => node.shape as string));
+  // Only the shapes blocks name: a block the text leaves plain is a rectangle by default, not by choice.
+  const shapes = diagrams.flatMap((facts) => facts.shapes);
   if (shapes.length >= DIAGRAM_LEARNING.minNodes) {
     const counts = new Map<string, number>();
     for (const shape of shapes) counts.set(shape, (counts.get(shape) ?? 0) + 1);
@@ -84,18 +106,27 @@ export function learnDiagramHabits(habits: DiagramHabits, evidence: DiagramEvide
 }
 
 /**
- * What a pass learns from: the diagrams the person made themselves in their own spaces (`made_by` "person"; one an
- * agent also wrote, or made before authorship was recorded, is left out), the most recently changed first, and the
- * blocks of any diagram there with notes in the person's own hand (ink they wrote anchored to a block, not ink an
- * agent wrote in their hand).
+ * What a pass learns from: the diagrams this account made itself in its own spaces (`made_by` "person" and
+ * `made_by_account` the account; one another member, an agent or both wrote, or made before authorship was recorded,
+ * is left out), the most recently changed first, identical texts (a copy) once; and the blocks of those diagrams with
+ * notes in the person's own hand (ink they wrote anchored to a block, not ink an agent wrote, `by: "agent"`).
  */
 export async function diagramEvidence(db: PrismaClient, account: string): Promise<DiagramEvidence & { ids: string[] }> {
-  const rows = await db.blockDiagram.findMany({
-    where: { madeBy: "person", deletedAt: null, user: { OR: [{ id: account }, { ownerId: account }] } },
+  const found = await db.blockDiagram.findMany({
+    where: { madeBy: "person", madeByAccount: account, deletedAt: null, user: { OR: [{ id: account }, { ownerId: account }] } },
     orderBy: { updatedAt: "desc" },
     take: DIAGRAM_LEARNING.diagramsMax,
     select: { id: true, source: true },
   });
+  // A copy (or the same text twice) is one diagram's evidence, not several.
+  const seen = new Set<string>();
+  const rows = found.filter((row) => {
+    const hash = createHash("sha256").update(row.source.trim()).digest("hex");
+    if (seen.has(hash)) return false;
+    seen.add(hash);
+    return true;
+  });
+  const ids = rows.map((row) => row.id);
   const notes = await db.$queryRaw<Array<{ diagram: string; node: string }>>`
     SELECT DISTINCT d.target_id AS diagram, e.data->'customData'->'ensemble'->'anchor'->>'id' AS node
     FROM drawing_documents d
@@ -103,9 +134,9 @@ export async function diagramEvidence(db: PrismaClient, account: string): Promis
     JOIN block_diagrams b ON b.id = d.target_id AND b.deleted_at IS NULL
     JOIN drawing_pages p ON p.document_id = d.id
     JOIN drawing_elements e ON e.page_id = p.id
-    WHERE d.target_kind = 'diagram' AND e.created_by = ${account} AND NOT e.is_deleted AND e.data->>'type' = 'freedraw'
+    WHERE d.target_kind = 'diagram' AND d.target_id = ANY(${ids}::text[]) AND e.created_by = ${account} AND NOT e.is_deleted AND e.data->>'type' = 'freedraw'
       AND e.data->'customData'->'ensemble'->'anchor'->>'kind' = 'node'
       AND e.data->'customData'->'ensemble'->>'by' IS DISTINCT FROM 'agent'
     LIMIT 1000`;
-  return { ids: rows.map((row) => row.id), diagrams: rows.map((row) => parseDiagram(row.source).model), notes };
+  return { ids, diagrams: rows.map((row) => factsOf(row.source)), notes };
 }

@@ -241,15 +241,21 @@ export async function learningDue(db: PrismaClient, account: string, at = new Da
   return diagramsDue(db, account, state, at);
 }
 
-/** A week since the last pass over the person's diagrams (or none yet), and a diagram they made changed since. */
+/**
+ * A week since the last pass over the person's diagrams (or none yet), a diagram they made changed since, and a
+ * handwriting profile to keep the habits on (without one a pass would learn nothing, every day).
+ */
 async function diagramsDue(db: PrismaClient, account: string, state: State, at: Date): Promise<boolean> {
   const since = state.diagrams ? new Date(state.diagrams.at) : null;
   if (since && at.getTime() - since.getTime() < STYLE_LEARNING.intervalDays * DAY) return false;
-  const changed = await db.blockDiagram.findFirst({
-    where: { madeBy: "person", deletedAt: null, user: { OR: [{ id: account }, { ownerId: account }] }, ...(since ? { updatedAt: { gt: since } } : {}) },
-    select: { id: true },
-  });
-  return changed !== null;
+  const [profile, changed] = await Promise.all([
+    db.drawingStyleProfile.findUnique({ where: { userId: account }, select: { userId: true } }),
+    db.blockDiagram.findFirst({
+      where: { madeBy: "person", madeByAccount: account, deletedAt: null, user: { OR: [{ id: account }, { ownerId: account }] }, ...(since ? { updatedAt: { gt: since } } : {}) },
+      select: { id: true },
+    }),
+  ]);
+  return profile !== null && changed !== null;
 }
 
 /**

@@ -32,8 +32,9 @@ async function person({ consent = true, taught = true } = {}): Promise<HttpUser>
 const source = (head: string, shapes: string[]) =>
   [head, ...shapes.map((shape, i) => `node n${i} "Block ${i}" shape ${shape}`), ...shapes.slice(1).map((_, i) => `edge n${i} > n${i + 1}`)].join("\n");
 
+/** A diagram made through the route; its title line makes each one's text its own (identical texts count once). */
 async function draw(user: Pick<HttpUser, "inject">, title: string, text: string): Promise<string> {
-  const made = await user.inject({ method: "POST", url: "/api/diagrams", payload: { title, source: text } });
+  const made = await user.inject({ method: "POST", url: "/api/diagrams", payload: { title, source: `title ${JSON.stringify(title)}\n${text}` } });
   assert.equal(made.statusCode, 201, made.body);
   return (made.json() as { diagram: { id: string } }).diagram.id;
 }
@@ -158,4 +159,52 @@ test("the scheduled pass waits a week and for a changed diagram; nothing without
   for (const title of ["One", "Two"]) await draw(untaught, title, source("direction right", ["rounded"]));
   assert.equal((await learnDiagramStyle(h.prisma, untaught.id, { now: true })).status, "nothing", "no profile to keep habits on");
   assert.equal(await h.prisma.drawingStyleProfile.count({ where: { userId: untaught.id } }), 0);
+});
+
+// ---------------------------------------------------------------- the review's round (#568)
+
+test("only the account's own diagrams teach it: a member's in its space do not, nor do copies count again", async () => {
+  const owner = await person();
+  const member = await person();
+  const joined = await owner.inject({ method: "POST", url: `/api/sharing/spaces/${owner.id}/members`, payload: { personId: member.id, role: "editor" } });
+  assert.equal(joined.statusCode, 201, joined.body);
+  const inOwners = { inject: (request: Parameters<typeof owner.inject>[0]) => h.app.inject({ ...request, headers: { cookie: `${member.cookie}; ensemble_space=${owner.id}` } }) };
+  for (const title of ["M1", "M2", "M3"]) await draw(inOwners, title, source("direction left\ncurve elbow", ["hexagon", "hexagon", "hexagon"]));
+  assert.equal((await learnDiagramStyle(h.prisma, owner.id, { now: true })).status, "nothing", "the member's diagrams are not the owner's");
+  assert.equal((await profileOf(owner.id)).diagram.direction, "down");
+
+  // One of the owner's own, and two copies of it: one diagram's evidence, too little.
+  const one = await draw(owner, "Own", source("direction right\ncurve curved", ["rounded", "rounded"]));
+  for (let i = 0; i < 2; i += 1) assert.equal((await owner.inject({ method: "POST", url: `/api/diagrams/${one}/duplicate` })).statusCode, 201);
+  assert.equal((await learnDiagramStyle(h.prisma, owner.id, { now: true })).status, "nothing", "a diagram and its copies are one");
+  await draw(owner, "Other", source("direction right", ["rounded"]));
+  await learnDiagramStyle(h.prisma, owner.id, { now: true });
+  assert.equal((await profileOf(owner.id)).diagram.direction, "right", "two of the owner's own");
+});
+
+test("ink a key writes on a diagram is an agent's: it is marked so, and never makes the person's labels handwritten", async () => {
+  const eda = await person();
+  const key = await h.asToken(eda, "full");
+  const one = await draw(eda, "One", source("direction down", ["rounded", "rounded"]));
+  const two = await draw(eda, "Two", source("direction down", ["rounded", "rounded"]));
+  for (const [id, nodes] of [[one, ["n0", "n1"]], [two, ["n0", "n1"]]] as const) {
+    const opened = await key.inject({ method: "POST", url: `/api/drawings/diagram/${id}`, payload: {} });
+    assert.ok(opened.statusCode < 300, opened.body);
+    const page = (opened.json() as { document: { pages: Array<{ id: string }> } }).document.pages[0]!.id;
+    const written = await key.inject({ method: "POST", url: `/api/drawings/diagram/${id}/pages/${page}/elements`, payload: { clientId: "key-client", elements: nodes.map((node) => note(node)) } });
+    assert.equal(written.statusCode, 200, written.body);
+    assert.equal((written.json() as { accepted: string[] }).accepted.length, nodes.length, written.body);
+  }
+  const stored = await h.prisma.drawingElement.findMany({ where: { userId: eda.id }, select: { data: true } });
+  assert.ok(stored.length >= 4 && stored.every((row) => (row.data as { customData?: { ensemble?: { by?: string } } }).customData?.ensemble?.by === "agent"), "marked as an agent's");
+  await learnDiagramStyle(h.prisma, eda.id, { now: true });
+  assert.equal((await profileOf(eda.id)).diagram.labels, "typed", "four blocks in two diagrams, all by a key");
+});
+
+test("with no handwriting saved, the daily pass does not queue diagram learning", async () => {
+  const lin = await person({ taught: false });
+  for (const title of ["One", "Two"]) await draw(lin, title, source("direction right", ["rounded"]));
+  const later = new Date(Date.now() + DAY);
+  await h.prisma.preference.create({ data: { userId: lin.id, key: STYLE_LEARNING_STATE, value: { pages: {}, learned: [], last: { at: later.toISOString(), strokes: 0, read: 0, words: [], habits: [] } }, source: "system" } });
+  assert.equal(await learningDue(h.prisma, lin.id, later), false, "nothing to keep the habits on");
 });

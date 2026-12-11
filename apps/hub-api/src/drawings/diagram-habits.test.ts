@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseDiagram } from "@ensemble/block-diagrams";
 import { defaultStyleProfile } from "@ensemble/drawing";
-import { DIAGRAM_LEARNING, learnDiagramHabits } from "./diagram-habits.js";
+import { DIAGRAM_LEARNING, factsOf, learnDiagramHabits } from "./diagram-habits.js";
 
-const diagram = (head: string, shapes: string[]) =>
-  parseDiagram(`${head}\n${shapes.map((shape, i) => `node n${i} "Block ${i}" shape ${shape}`).join("\n")}`).model;
+const diagram = (head: string, shapes: string[]) => factsOf(`${head}\n${shapes.map((shape, i) => `node n${i} "Block ${i}" shape ${shape}`).join("\n")}`);
 const habits = () => defaultStyleProfile().diagram;
 
 test("layout, edges and shapes are learned from the person's diagrams when they agree", () => {
@@ -50,4 +48,18 @@ test("labels are handwritten when the person writes notes on blocks in more than
   ];
   assert.equal(learnDiagramHabits(habits(), { diagrams, notes }).habits.labels, "handwritten");
   assert.equal(learnDiagramHabits(habits(), { diagrams, notes: notes.slice(0, 2) }).habits.labels, "typed", "one diagram is not a habit");
+});
+
+test("what the text leaves to the defaults is not a choice: no stated direction or curve, and plain blocks, teach nothing", () => {
+  const plain = (n: number) => factsOf(Array.from({ length: n }, (_, i) => `node p${i} "Plain ${i}"`).join("\n"));
+  assert.deepEqual(plain(3), { shapes: [] }, "down, straight and rectangles by default");
+  const out = learnDiagramHabits(habits(), { diagrams: [plain(5), plain(5), plain(5)], notes: [] });
+  assert.ok(!out.changed.includes("direction") && !out.changed.includes("edge") && !out.changed.includes("shapes"), JSON.stringify(out.changed));
+  assert.equal(out.habits.learned?.includes("direction") ?? false, false);
+  // Two that state right, among many that state nothing: right is what they chose.
+  const stated = learnDiagramHabits(habits(), { diagrams: [plain(2), plain(2), plain(2), diagram("direction right", []), diagram("direction right", [])], notes: [] });
+  assert.equal(stated.habits.direction, "right");
+  // A text that names rectangles chose them.
+  const boxes = factsOf('node a "A" shape rectangle\nnode b "B" shape rectangle\nnode c "C"');
+  assert.deepEqual(boxes.shapes, ["rectangle", "rectangle"]);
 });
