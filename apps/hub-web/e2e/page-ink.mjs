@@ -487,24 +487,27 @@ try {
   assert.deepEqual(folded.errors, [], folded.errors.join("\n"));
   await closeView(folded);
 
-  // ── Ink beside a list item follows it; its words edited away, it stays at the list's top, not lost ──
+  // ── Ink beside a list item follows it, stays beside it when its words are edited, and stays where it was drawn when its item goes ──
   const errands = await call(session, "/api/pages", "POST", { title: "Errands" });
   assert.equal(errands.status, 201, errands.text);
   const errandsId = errands.body.page.id;
   const item = (words) => ({ type: "listItem", content: [{ type: "paragraph", content: text(words) }] });
-  assert.equal((await call(session, `/api/pages/${errandsId}`, "PUT", { revision: 1, content: { type: "doc", content: [{ type: "bulletList", content: [item("Send the invites"), item("Book the venue"), item("Order food")] }] } })).status, 200);
+  const listOf = (...words) => ({ type: "doc", content: [{ type: "bulletList", content: words.map(item) }] });
+  assert.equal((await call(session, `/api/pages/${errandsId}`, "PUT", { revision: 1, content: listOf("Send the invites", "Book the venue", "Order food") })).status, 200);
   const listed = await open({ path: `/pages/${errandsId}`, touch: true });
   await listed.page.locator('.ProseMirror[contenteditable="true"]').waitFor();
   const venueAt = await wordBox(listed.page, "Book the venue");
   const listColumn = await listed.page.locator(".block-editor-body").boundingBox();
-  await pen(listed.cdp, line(listColumn.x + listColumn.width + 30, venueAt.y, listColumn.x + listColumn.width + 30, venueAt.y + venueAt.h, 10));
+  const listMargin = listColumn.x + listColumn.width + 30;
+  await pen(listed.cdp, line(listMargin, venueAt.y, listMargin, venueAt.y + venueAt.h, 10));
   await until(async () => (await serverInk("page", errandsId)).length === 1, "the note beside the item is saved");
   const beside = (await serverInk("page", errandsId))[0].customData.ensemble.anchor;
   assert.equal(beside.kind, "block");
-  assert.deepEqual(beside.line && [beside.line.quote, beside.line.prefix, beside.line.suffix], ["Book the venue", "Send the invites", "Order food"], "it keeps its item");
-  const noteBox = async () => boxOfStroke(listed.page, 0);
-  const noteAt = await noteBox();
-  assert.ok(Math.abs(noteAt.y + noteAt.height / 2 - (venueAt.y + venueAt.h / 2)) < 12, "beside its item");
+  assert.deepEqual(beside.line && [beside.line.quote, beside.line.prefix, beside.line.suffix], ["Book the venue", "Send the invites", "Order food"], "it keeps its item and the items beside it");
+  assert.ok(Math.abs(beside.line.dy - (venueAt.y - (await wordBox(listed.page, "Send the invites")).y)) < 6, `and how far its item is below the list's top (${beside.line.dy})`);
+  const noteBox = async (index = 0) => boxOfStroke(listed.page, index);
+  const besideItem = (note, words) => Math.abs(note.y + note.height / 2 - (words.y + words.h / 2)) < 12;
+  assert.ok(besideItem(await noteBox(), venueAt), "beside its item");
   // An item added above it: the note moves down with its item.
   const firstItem = await wordBox(listed.page, "Send the invites");
   await listed.page.mouse.click(firstItem.x + firstItem.w - 2, firstItem.y + firstItem.h / 2);
@@ -515,18 +518,68 @@ try {
   const venueNow = await wordBox(listed.page, "Book the venue");
   const noteMoved = await noteBox();
   assert.ok(venueNow.y > venueAt.y + 10, "the item moved down");
-  assert.ok(Math.abs(noteMoved.y + noteMoved.height / 2 - (venueNow.y + venueNow.h / 2)) < 12, `the note moved with it (${Math.round(noteMoved.y)} beside ${Math.round(venueNow.y)})`);
-  // The item's words edited away: the note stays on the page at the list's top, and is not lost.
-  await listed.page.mouse.click(venueNow.x + venueNow.w - 2, venueNow.y + venueNow.h / 2);
+  assert.ok(besideItem(noteMoved, venueNow), `the note moved with it (${Math.round(noteMoved.y)} beside ${Math.round(venueNow.y)})`);
+  // A second note beside the last item; then that item's words edited: both its neighbours are as they were, so
+  // the note stays beside it, and so does the first note.
+  const foodAt = await wordBox(listed.page, "Order food");
+  await pen(listed.cdp, line(listMargin, foodAt.y, listMargin, foodAt.y + foodAt.h, 10));
+  await until(async () => (await serverInk("page", errandsId)).length === 2, "the second note is saved");
+  await listed.page.mouse.click(foodAt.x + foodAt.w - 2, foodAt.y + foodAt.h / 2);
   await listed.page.keyboard.press("End");
-  await listed.page.keyboard.type(" and the band");
+  await listed.page.keyboard.type(" and drinks");
   await listed.page.waitForTimeout(600);
-  const fallen = await noteBox();
-  assert.equal(await strokes(listed.page), 1, "still drawn");
-  assert.equal(await listed.page.locator(".page-ink-status").count(), 0, "and not lost");
-  assert.ok(fallen.y < noteMoved.y - 10, "at the list's top rather than beside another item");
+  const foodNow = await wordBox(listed.page, "Order food and drinks");
+  assert.ok(besideItem(await noteBox(1), foodNow), "the note stays beside its edited item");
+  assert.ok(besideItem(await noteBox(0), await wordBox(listed.page, "Book the venue")), "and the first note beside its own");
+  assert.equal(await strokes(listed.page), 2);
+  assert.equal(await listed.page.locator(".page-ink-status").count(), 0, "nothing lost");
   assert.deepEqual(listed.errors, [], listed.errors.join("\n"));
   await closeView(listed);
+
+  // ── A note written over two items stays one note beside its first; its item deleted, it stays where it was drawn ──
+  const packing = await call(session, "/api/pages", "POST", { title: "Packing" });
+  assert.equal(packing.status, 201, packing.text);
+  const packingId = packing.body.page.id;
+  assert.equal((await call(session, `/api/pages/${packingId}`, "PUT", { revision: 1, content: listOf("Tent", "Stove", "Water", "Map") })).status, 200);
+  const packer = await open({ path: `/pages/${packingId}`, touch: true });
+  await packer.page.locator('.ProseMirror[contenteditable="true"]').waitFor();
+  const tent = await wordBox(packer.page, "Tent");
+  const stove = await wordBox(packer.page, "Stove");
+  const packColumn = await packer.page.locator(".block-editor-body").boundingBox();
+  const packMargin = packColumn.x + packColumn.width + 30;
+  // Two lines of handwriting: the first beside "Tent", the second just below it, beside "Stove".
+  await pen(packer.cdp, line(packMargin, tent.y + 2, packMargin + 40, tent.y + tent.h - 2, 10));
+  await pen(packer.cdp, line(packMargin, stove.y + 2, packMargin + 40, stove.y + stove.h - 2, 10));
+  await until(async () => (await serverInk("page", packingId)).length === 2, "the two-line note is saved");
+  assert.deepEqual((await serverInk("page", packingId)).map((element) => element.customData.ensemble.anchor.line?.quote), ["Tent", "Tent"], "both lines of it keep the note's first item");
+  const [topBefore, lowBefore] = [await boxOfStroke(packer.page, 0), await boxOfStroke(packer.page, 1)];
+  // An item inserted between its lines: the note stays whole, beside "Tent".
+  await packer.page.mouse.click(tent.x + tent.w - 2, tent.y + tent.h / 2);
+  await packer.page.keyboard.press("End");
+  await packer.page.keyboard.press("Enter");
+  await packer.page.keyboard.type("Rope");
+  await packer.page.waitForTimeout(600);
+  const [topAfter, lowAfter] = [await boxOfStroke(packer.page, 0), await boxOfStroke(packer.page, 1)];
+  assert.ok(Math.abs(topAfter.y - topBefore.y) < 3 && Math.abs(lowAfter.y - topAfter.y - (lowBefore.y - topBefore.y)) < 3, "the note is not pulled apart");
+  // "Water" with its own note, then "Water" deleted: no line is it any more, so the note stays where it was drawn
+  // in the list, drawn and not lost.
+  const water = await wordBox(packer.page, "Water");
+  await pen(packer.cdp, line(packMargin, water.y + 2, packMargin, water.y + water.h - 2, 10));
+  await until(async () => (await serverInk("page", packingId)).length === 3, "the note beside Water is saved");
+  const waterNote = await boxOfStroke(packer.page, 2);
+  await packer.page.mouse.click(water.x + water.w - 2, water.y + water.h / 2);
+  await packer.page.keyboard.press("End");
+  await packer.page.keyboard.press("Shift+Home");
+  await packer.page.keyboard.press("Backspace");
+  await packer.page.keyboard.press("Backspace");
+  await packer.page.waitForTimeout(600);
+  assert.equal(await packer.page.locator(".ProseMirror li").count(), 4, "Water's item is gone");
+  const stayed = await boxOfStroke(packer.page, 2);
+  assert.equal(await strokes(packer.page), 3, "still drawn");
+  assert.equal(await packer.page.locator(".page-ink-status").count(), 0, "and not lost");
+  assert.ok(Math.abs(stayed.y - waterNote.y) < 3, `where it was drawn in the list (${Math.round(stayed.y)}, was ${Math.round(waterNote.y)})`);
+  assert.deepEqual(packer.errors, [], packer.errors.join("\n"));
+  await closeView(packer);
 
   // ── Marks settle on their words while someone else types before them, at 4x slower CPU and with no resize ──
   const settled = await call(session, "/api/pages", "POST", { title: "Settle" });
@@ -633,6 +686,40 @@ try {
   const inked = Math.min(...runs.inked);
   console.log("typing at 4× CPU", { runs: Object.fromEntries(Object.entries(runs).map(([key, list]) => [key, list.map((cost) => Math.round(cost * 1000))])), withoutInk: `${Math.round(bare * 1000)} ms`, [`with ${MANY} strokes`]: `${Math.round(inked * 1000)} ms`, ratio: Math.round((inked / bare) * 100) / 100 });
   assert.ok(inked <= bare * 2, `typing beside ${MANY} strokes costs ${Math.round((inked / bare) * 100) / 100}× a page without ink`);
+  // The same beside a list of 50 items, every note keeping its item's line: each keystroke in the list finds them again.
+  const items = Array.from({ length: 50 }, (_, i) => `Row ${i + 1}: plant the beans and water them twice a week.`);
+  const listPages = [];
+  for (const title of ["Garden list", "Garden list, inked"]) {
+    const made = await call(session, "/api/pages", "POST", { title });
+    assert.equal(made.status, 201, made.text);
+    assert.equal((await call(session, `/api/pages/${made.body.page.id}`, "PUT", { revision: 1, content: listOf(...items) })).status, 200);
+    listPages.push(made.body.page.id);
+  }
+  const [bareListId, inkedListId] = listPages;
+  const listBlock = (await call(session, `/api/pages/${inkedListId}`)).body.content.content[0].attrs.blockId;
+  const listDoc = await call(session, `/api/drawings/page/${inkedListId}`, "POST", {});
+  assert.ok(listDoc.status < 300, listDoc.text);
+  const listInkPage = listDoc.body.document.pages[0].id;
+  const starts = items.map((_, i) => items.slice(0, i).join("").length);
+  const notes = Array.from({ length: MANY }, (_, i) => {
+    const at = i % items.length;
+    const kept = { quote: items[at], prefix: at ? items[at - 1].slice(-32) : "", suffix: at < items.length - 1 ? items[at + 1].slice(0, 32) : "", start: starts[at], dy: at * 28 };
+    return { ...blockStroke, id: `listed-${i}`, version: 1, versionNonce: i + 1, index: null, seed: i + 1, x: blockStroke.x + (i % 7) * 30, y: at * 28 + 2, customData: { ...blockStroke.customData, ensemble: { ...blockStroke.customData.ensemble, anchor: { kind: "block", id: listBlock, line: kept } } } };
+  });
+  for (let i = 0; i < MANY; i += 500) {
+    const wrote = await call(session, `/api/drawings/page/${inkedListId}/pages/${listInkPage}/elements`, "POST", { elements: notes.slice(i, i + 500), clientId: "e2e-many" });
+    assert.equal(wrote.status, 200, wrote.text);
+    assert.equal(wrote.body.refused.length, 0, JSON.stringify(wrote.body.refused[0]));
+  }
+  const listRuns = { bare: [], inked: [] };
+  for (let round = 0; round < 2; round += 1) {
+    listRuns.bare.push(await typingCost(bareListId, 0));
+    listRuns.inked.push(await typingCost(inkedListId, MANY));
+  }
+  const bareList = Math.min(...listRuns.bare);
+  const inkedList = Math.min(...listRuns.inked);
+  console.log("typing in a list at 4× CPU", { runs: Object.fromEntries(Object.entries(listRuns).map(([key, list]) => [key, list.map((cost) => Math.round(cost * 1000))])), withoutInk: `${Math.round(bareList * 1000)} ms`, [`with ${MANY} notes on its lines`]: `${Math.round(inkedList * 1000)} ms`, ratio: Math.round((inkedList / bareList) * 100) / 100 });
+  assert.ok(inkedList <= bareList * 2, `typing in a list beside ${MANY} notes costs ${Math.round((inkedList / bareList) * 100) / 100}× a list without ink`);
 
   // ── A public link shows the ink, read only: no tool row, no Draw, and a pen writes nothing ──
   for (const [kind, id, word] of [["page", pageId, "the north"], ["meeting", meetingId, "north site"]]) {

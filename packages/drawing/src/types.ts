@@ -54,28 +54,32 @@ export interface TextAnchor {
 }
 
 /**
- * A line inside a block (a list item, a line of a quote or of a toggle's body), found again as a text anchor's
- * words are: `quote` is the line's words, `prefix` / `suffix` the words before and after it in the block, and
- * `start` where the line began in the block's text when it was drawn (a hint).
+ * A line inside a block (a list item, a line of a quote or of a toggle's body), found again by its words and
+ * the lines beside it: `quote` is the line's words, `prefix` the end of the line before it and `suffix` the
+ * start of the line after it ("" when it is the block's first or last line), `start` where the line began in
+ * the block's text when it was drawn (a hint), and `dy` how far the line's top was below the block's top then,
+ * in the units of the ink's own x and y.
  */
-export interface BlockLine {
+export interface AnchorLine {
   quote: string;
   prefix?: string;
   suffix?: string;
   start: number;
+  dy: number;
 }
 
 /**
  * Other ink in a page (handwriting in a writing space, margin notes, drawings beside a paragraph): an
  * offset from the block's top-left. `customData.ensemble.w` is the column width when it was drawn, and the
- * ink scales uniformly with the column. With `line`, ink beside one line inside the block: an offset from
- * that line's top (the block's left), so it follows the line when lines above it come and go. A client that
- * does not know `line` places the ink from the block's top-left, as the page does when the line is gone.
+ * ink scales uniformly with the column. With `line`, ink beside one line inside the block follows that line:
+ * a host that finds the line measures the ink's y from `line.dy` (scaled with the column) above the line's top
+ * instead of from the block's top. x and y stay an offset from the block's top-left, so a client that does not
+ * know `line`, or a host that cannot find the line, places the ink where it was drawn in the block.
  */
 export interface BlockAnchor {
   kind: "block";
   id: string;
-  line?: BlockLine;
+  line?: AnchorLine;
 }
 
 /** Ink inside a diagram block: an offset from the node's position; `w`, `h` are its size when attached. */

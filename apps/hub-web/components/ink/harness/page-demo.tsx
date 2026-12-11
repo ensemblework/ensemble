@@ -128,7 +128,7 @@ export function PageDemo({ seed = 0 }: { seed?: number }) {
 
   // A block is at its top-left, with the column's width now (block ink scales with the column).
   const frameFor = useCallback(
-    (anchor: InkAnchor): AnchorFrame | null => {
+    (anchor: InkAnchor): AnchorFrame | AnchorFrame[] | null => {
       const root = column.current;
       if (!root) return null;
       if (anchor.kind === "text") return textFrame(root, anchor);

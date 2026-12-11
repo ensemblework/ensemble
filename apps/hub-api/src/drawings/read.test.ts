@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { newFreedraw, touch, type FreedrawElement } from "@ensemble/drawing";
-import { blockLines, groupKey, handwritingStrokes, pageLines, parseReadings, readMark, strokeGroups } from "./read.js";
+import { blockLines, groupKey, handwritingStrokes, lineIndexFor, pageLines, parseReadings, readMark, strokeGroups } from "./read.js";
 import { inkPicture, pictureZoom, PICTURE_SIDE_MAX, PICTURE_STROKES_MAX, PICTURE_ZOOM_MIN } from "./raster.js";
 
 const p = (text: string, blockId?: string, attrs: Record<string, unknown> = {}) => ({ type: "paragraph", attrs: { ...(blockId ? { blockId } : {}), ...attrs }, content: text ? [{ type: "text", text }] : [] });
@@ -30,12 +30,12 @@ test("a page's lines carry the block id ink anchors to, nested blocks and writin
     ],
   });
   assert.deepEqual(lines, [
-    { id: "h1", ids: ["h1"], text: "## Goals", space: false },
-    { id: "b1", ids: ["b1"], text: "Grow revenue by 20%.", space: false },
-    { id: "space1", ids: ["space1"], text: "", space: true },
-    { id: "item1", ids: ["list", "item1"], text: "- Hire two engineers", space: false },
-    { id: "list", ids: ["list"], text: "- Ship the app", space: false },
-    { id: "b2", ids: ["b2"], text: "Call", space: false },
+    { id: "h1", ids: ["h1"], text: "## Goals", raw: "Goals", space: false },
+    { id: "b1", ids: ["b1"], text: "Grow revenue by 20%.", raw: "Grow revenue by 20%.", space: false },
+    { id: "space1", ids: ["space1"], text: "", raw: "", space: true },
+    { id: "item1", ids: ["list", "item1"], text: "- Hire two engineers", raw: "Hire two engineers", space: false },
+    { id: "list", ids: ["list"], text: "- Ship the app", raw: "Ship the app", space: false },
+    { id: "b2", ids: ["b2"], text: "Call", raw: "Call ", space: false },
   ]);
   assert.deepEqual(blockLines(null), []);
   // A block with no text has a line of its own, and every id met is known, line or not.
@@ -71,6 +71,28 @@ test("handwriting groups by anchor, nearness and writer, in reading order, and l
     { anchor: "block:b2", author: "mira", ids: ["a3"] },
     { anchor: "block:b3", author: "mira", ids: ["x1"] },
   ]);
+});
+
+test("notes beside two items of one list stay two pieces of handwriting", () => {
+  // Their x and y are from the list's top-left, as drawn: each line's distance below it is in `line.dy`.
+  const beside = (id: string, y: number, quote: string, dy: number) =>
+    newFreedraw({ id, x: 700, y, points: [[0, 0], [6, 8], [12, 0], [18, 8]], customData: { ensemble: { anchor: { kind: "block", id: "list", line: { quote, prefix: "", suffix: "", start: 0, dy } } } } }) as FreedrawElement;
+  const groups = strokeGroups([beside("n1", 4, "Book the venue", 0), beside("n2", 6, "Book the venue", 0), beside("n3", 124, "Order food", 120)], () => "mira");
+  assert.deepEqual(groups.map((group) => group.strokes.map((stroke) => stroke.id)), [["n1", "n2"], ["n3"]]);
+});
+
+test("a note's line is found among a block's lines by its words, its neighbours choosing between copies", () => {
+  const lines = pageLines({
+    type: "doc",
+    content: [
+      p("Intro", "b1"),
+      { type: "bulletList", attrs: { blockId: "list" }, content: ["Yes", "Ship it?", "Yes", "Later"].map((words) => ({ type: "listItem", content: [p(words)] })) },
+    ],
+  }).lines;
+  assert.equal(lineIndexFor(lines, "list", { quote: "Yes", prefix: "Ship it?", suffix: "Later" }), 3, "the copy between its neighbours");
+  assert.equal(lineIndexFor(lines, "list", { quote: "Yes", prefix: "", suffix: "Ship it?" }), 1);
+  assert.equal(lineIndexFor(lines, "list", { quote: "Gone", prefix: "", suffix: "" }), undefined, "no line has its words");
+  assert.equal(lineIndexFor(lines, "b1", { quote: "Yes", prefix: "", suffix: "" }), undefined, "only in its own block");
 });
 
 test("a group's key changes when any of its strokes changes, and not with order", () => {

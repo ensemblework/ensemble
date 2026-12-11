@@ -114,6 +114,16 @@ export function pointsBounds(points: readonly (readonly [number, number])[]): Ex
   return { minX, minY, maxX, maxY };
 }
 
+/**
+ * How near two strokes' boxes come to be one piece of handwriting (build doc D6, "stroke groups"): most of a
+ * typical stroke's height (0.8 of the middle one of `heights`), at least 12 units. The reader groups by it, and a
+ * page keeps a stroke written within it of a note on that note's line.
+ */
+export function strokeGroupGap(heights: readonly number[]): number {
+  const sorted = [...heights].sort((a, b) => a - b);
+  return Math.max(12, 0.8 * (sorted[Math.floor(sorted.length / 2)] ?? 0));
+}
+
 /** Where a stroke is drawn: its origin and scale in the host's coordinates (a `Placement` from `placeStroke`). */
 export type StrokePlace = Pick<Placement, "x" | "y" | "scaleX" | "scaleY" | "copies">;
 

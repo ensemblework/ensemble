@@ -6,7 +6,7 @@ import { freedraw, rectangle } from "./fixtures.js";
 import type { Anchor } from "./types.js";
 import { validateElement } from "./validate.js";
 
-const frames = (map: Record<string, { x: number; y: number; w?: number; h?: number }>) => (anchor: Anchor) => map[anchor.kind === "text" ? anchor.block : anchor.id] ?? null;
+const frames = (map: Record<string, { x: number; y: number; w?: number; h?: number; line?: number }>) => (anchor: Anchor) => map[anchor.kind === "text" ? anchor.block : anchor.id] ?? null;
 
 const words = { kind: "text", block: "b1", quote: "revenue", prefix: "Q3 ", suffix: " grew", start: 3, end: 10, lines: 1, w: 70, h: 20 } as const;
 
@@ -61,12 +61,25 @@ describe("anchorElement and freeElement", () => {
     assert.equal(drawn.x, 250, "the input is not changed");
   });
 
-  it("keeps the line a block anchor sits beside, and stays valid", () => {
-    const line = { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16 };
-    const anchored = anchorElement(freedraw("i"), { kind: "block", id: "list1", line }, { x: 40, y: 220, w: 680 }, { x: 760, y: 224 });
+  it("keeps the line a block anchor sits beside, measured from the block's top, and stays valid", () => {
+    const line = { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16, dy: 28 };
+    const anchored = anchorElement(freedraw("i"), { kind: "block", id: "list1", line }, { x: 40, y: 192, w: 680 }, { x: 760, y: 224 });
     assert.deepEqual(anchorOf(anchored), { kind: "block", id: "list1", line });
-    assert.deepEqual([anchored.x, anchored.y], [720, 4], "measured from the line's top");
+    assert.deepEqual([anchored.x, anchored.y], [720, 32], "from the block's top-left, as a client without lines reads it");
     assert.ok(validateElement(anchored).ok);
+  });
+
+  it("places ink beside a line from that line's top now, and from the block's top when the line is not found", () => {
+    const line = { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16, dy: 28 };
+    const ink = freedraw("i", { x: 720, y: 32, customData: { ensemble: { anchor: { kind: "block", id: "list1", line }, w: 680, at: { x: 760, y: 224 } } } });
+    // Drawn: the line 28 below the block's top.
+    assert.deepEqual(placeElement(ink, frames({ list1: { x: 40, y: 192, w: 680, line: 220 } })), { x: 760, y: 224, scaleX: 1, scaleY: 1, state: "anchored" });
+    // An item added above: the line is 30 lower in the block, and the ink goes with it.
+    assert.deepEqual(placeElement(ink, frames({ list1: { x: 40, y: 192, w: 680, line: 250 } })), { x: 760, y: 254, scaleX: 1, scaleY: 1, state: "anchored" });
+    // A column half as wide: the distance from the line scales with the ink.
+    assert.deepEqual(placeElement(ink, frames({ list1: { x: 20, y: 100, w: 340, line: 120 } })), { x: 380, y: 120 - 14 + 16, scaleX: 0.5, scaleY: 0.5, state: "anchored" });
+    // The line not found: where it was drawn in the block, as a client that does not know lines places it.
+    assert.deepEqual(placeElement(ink, frames({ list1: { x: 40, y: 192, w: 680 } })), { x: 760, y: 224, scaleX: 1, scaleY: 1, state: "anchored" });
   });
 
   it("records a node's size when ink is attached", () => {

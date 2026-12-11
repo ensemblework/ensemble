@@ -5,7 +5,8 @@ import type { Anchor, BlockAnchor, DrawingElement, EnsembleData, NodeAnchor, Poi
 
 /**
  * Where an anchor is now, in the host's coordinates:
- * - block: the block's top-left, and `w` the column width now;
+ * - block: the block's top-left, and `w` the column width now; `line`, the top of the line a block anchor
+ *   keeps (`BlockAnchor.line`), when the host found it;
  * - node: the node's position and size;
  * - text: the box the host fits the mark to (the marked words' union box when they span as many lines as
  *   when drawn; otherwise one box per line, and the mark is drawn once on each).
@@ -15,6 +16,7 @@ export interface AnchorFrame {
   y: number;
   w?: number;
   h?: number;
+  line?: number;
 }
 
 /** What a host answers for an anchor: one frame, or one per line for a mark whose words now wrap otherwise. */
@@ -89,6 +91,8 @@ function ratio(now: number | undefined, then: number | undefined): number {
  * scales with the node; a text mark stretches to the box the host found the words in (a host that wants a
  * circle to keep its proportions takes the smaller of the two scales). Given one frame per line (a mark whose
  * words now wrap otherwise), the element is placed on the first and drawn again on each other (`copies`).
+ * Block ink beside a line (`line` on the anchor and on the frame) is measured from `line.dy` above the line's
+ * top now; without the frame's `line` it is measured from the block's top, where it was drawn.
  */
 export function placeElement(
   element: Pick<DrawingElement, "x" | "y" | "customData">,
@@ -105,13 +109,16 @@ export function placeElement(
   const place = (frame: AnchorFrame): PlaceCopy => {
     let scaleX: number;
     let scaleY: number;
+    let top = frame.y;
     if (anchor.kind === "block") {
       scaleX = scaleY = ratio(frame.w, data?.w);
+      // Beside a line the host found: the ink keeps its distance from that line, wherever the line is now.
+      if (anchor.line && frame.line !== undefined && Number.isFinite(anchor.line.dy)) top = frame.line - anchor.line.dy * scaleY;
     } else {
       scaleX = ratio(frame.w, anchor.w);
       scaleY = ratio(frame.h, anchor.h);
     }
-    return { x: frame.x + element.x * scaleX, y: frame.y + element.y * scaleY, scaleX, scaleY };
+    return { x: frame.x + element.x * scaleX, y: top + element.y * scaleY, scaleX, scaleY };
   };
   const [first, ...rest] = frames.map(place);
   return { ...first!, state: "anchored", ...(rest.length ? { copies: rest } : {}) };
@@ -130,8 +137,10 @@ function withEnsemble<T extends DrawingElement>(element: T, data: EnsembleData |
 /**
  * Anchors an element drawn at `absolute` (host coordinates) to `anchor`, which is at `frame` now. Returns a
  * copy with geometry relative to the frame and `customData.ensemble.anchor` and `at` set; a block anchor also
- * records the column width (`frame.w`) as `w`, and a node anchor the node's size. A text anchor is stored as
- * given: its `w`, `h` are the words' box the caller measured. The caller bumps the version (see `touch`).
+ * records the column width (`frame.w`) as `w`, and a node anchor the node's size; its x and y are measured from
+ * the block's top-left (`frame.x`, `frame.y`) even when it keeps a line, whose `dy` the caller measured now. A
+ * text anchor is stored as given: its `w`, `h` are the words' box the caller measured. The caller bumps the
+ * version (see `touch`).
  */
 export function anchorElement<T extends DrawingElement>(element: T, anchor: Anchor, frame: AnchorFrame, absolute: { x: number; y: number }): T {
   const { anchor: _old, w: _width, ...rest } = element.customData?.ensemble ?? {};

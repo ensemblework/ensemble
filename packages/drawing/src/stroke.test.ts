@@ -18,6 +18,7 @@ import {
   polylineWithin,
   rescaleStroke,
   samePlace,
+  strokeGroupGap,
   strokeOptions,
   strokeRadius,
   strokeShape,
@@ -290,6 +291,35 @@ test("a mark whose words now wrap is drawn once per line, each copy fitted to it
   assert.equal(svg.match(/<path /g)?.length, 2);
   // One frame: one copy, as before.
   assert.equal(placeStroke(line, () => words).copies, undefined);
+});
+
+test("a mark drawn on one line or two is drawn on each of three, and a loop keeps its proportions on lines of other heights", () => {
+  const oneLine = { kind: "text" as const, block: "b1", quote: "three short words", start: 0, end: 17, lines: 1, w: 120, h: 20 };
+  const underline = anchorElement(newFreedraw({ x: 100, y: 62, points: straight(0, 0, 120, 1).map((p) => [p.x, p.y] as const), pressures: [] }), oneLine, { x: 100, y: 40, w: 120, h: 20 }, { x: 100, y: 62 });
+  const three = [{ x: 500, y: 40, w: 40, h: 20 }, { x: 0, y: 70, w: 60, h: 20 }, { x: 0, y: 100, w: 30, h: 20 }];
+  const placed = placeStroke(underline, () => three);
+  assert.equal(placed.copies?.length, 2, "from one line to three: two more copies");
+  assert.deepEqual([placed, ...placed.copies!].map((copy) => [copy.x, copy.y, copy.scaleX]), [[500, 62, 40 / 120], [0, 92, 60 / 120], [0, 122, 30 / 120]]);
+  // Drawn over two lines: on two it is one mark over their union; on three it is drawn on each.
+  const twoLines = { ...oneLine, lines: 2, w: 200, h: 50 };
+  const across = anchorElement(newFreedraw({ x: 0, y: 0, points: straight(0, 0, 200, 50).map((p) => [p.x, p.y] as const), pressures: [] }), twoLines, { x: 0, y: 40, w: 200, h: 50 }, { x: 0, y: 40 });
+  assert.equal(placeStroke(across, () => ({ x: 0, y: 40, w: 200, h: 50 })).copies, undefined);
+  assert.equal(placeStroke(across, () => three).copies?.length, 2);
+  // A loop on a short line and on a tall one (a heading's): each copy keeps its proportions in its own box.
+  const ring = anchorElement(newFreedraw({ x: 95, y: 35, points: oval(65, 15, 65, 14).map((p) => [p.x, p.y] as const), pressures: [] }), oneLine, { x: 100, y: 40, w: 120, h: 20 }, { x: 95, y: 35 });
+  const mixed = [{ x: 300, y: 40, w: 60, h: 20 }, { x: 0, y: 70, w: 90, h: 44 }];
+  const ringed = placeStroke(ring, () => mixed);
+  const copies = [ringed, ...(ringed.copies ?? [])];
+  assert.equal(copies.length, 2);
+  for (const copy of copies) assert.equal(copy.scaleX, copy.scaleY, "even scale");
+  assert.deepEqual(copies.map((copy) => copy.scaleX), [Math.min(60 / 120, 20 / 20), Math.min(90 / 120, 44 / 20)], "each by its own line's box");
+});
+
+test("the gap that joins strokes into one piece of handwriting: most of a typical stroke's height, at least 12", () => {
+  assert.equal(strokeGroupGap([]), 12);
+  assert.equal(strokeGroupGap([4, 6, 8]), 12);
+  assert.equal(strokeGroupGap([20, 30, 40]), 24, "0.8 of the middle height");
+  assert.equal(strokeGroupGap([40, 20, 30]), 24, "in any order");
 });
 
 test("rescaleStroke keeps a stroke's on-screen size when it is re-anchored at scale 1", () => {

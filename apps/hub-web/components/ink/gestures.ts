@@ -1,5 +1,5 @@
 import { type FreedrawElement, type Point, bump, createFreedraw, indexAbove, isFreedraw } from "./element";
-import { boundsOf, containsPoint, fractionInside, intersects, padBounds } from "./geometry";
+import { boundsOf, containsPoint, fractionInside, intersects, padBounds, placeCopies } from "./geometry";
 import type { InkFrameHost, InkStore } from "./store";
 import { polylineWithin, strokeRadius, strokeSvgPath } from "@ensemble/drawing";
 import { type DrawingTool, HIGHLIGHTER_OPACITY, HIGHLIGHTER_PRESSURE, type ToolStyle, displayColor } from "./theme";
@@ -225,10 +225,14 @@ export class EraseGesture implements Gesture {
       const bounds = this.store.bounds(this.frameId, element);
       const placement = this.store.placement(this.frameId, element);
       if (!bounds || !placement || !containsPoint(padBounds(bounds, this.radius), point.x, point.y)) continue;
-      const reach = this.radius + strokeRadius(element.strokeWidth) * 0.6 * Math.max(Math.abs(placement.scaleX), Math.abs(placement.scaleY));
-      // A mark drawn once per line of its words is erased by touching any copy.
+      // A mark drawn once per line of its words is erased by touching any copy, each as thick as it is drawn.
       const lines = this.store.polylines(this.frameId, element);
-      if (lines?.some((points) => polylineWithin(points, point.x, point.y, reach))) this.hits.add(element.id);
+      const copies = placeCopies(placement);
+      const reach = (index: number) => {
+        const copy = copies[index] ?? placement;
+        return this.radius + strokeRadius(element.strokeWidth) * 0.6 * Math.max(Math.abs(copy.scaleX), Math.abs(copy.scaleY));
+      };
+      if (lines?.some((points, index) => polylineWithin(points, point.x, point.y, reach(index)))) this.hits.add(element.id);
     }
     if (this.hits.size !== before) this.store.hide(this.frameId, this.hits);
   }

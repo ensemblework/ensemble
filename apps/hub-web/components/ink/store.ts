@@ -1,4 +1,4 @@
-import { type AnchorFrame, type Placement, anchorElement, framesOf, freeElement, isTombstone, pointsBounds, strokeShape } from "@ensemble/drawing";
+import { type AnchorFrame, type Placement, type StrokePlace, anchorElement, framesOf, freeElement, isTombstone, pointsBounds, strokeShape } from "@ensemble/drawing";
 import {
   type Bounds,
   type FreedrawElement,
@@ -29,7 +29,14 @@ export type InkStrokeShape = {
   highlighter: boolean;
   /** Its shape alone (`strokeShape`): a loop, an underline-like line, or other ink such as writing. */
   shape: "loop" | "line" | "other";
+  /** A mark drawn once per line of its words (`Placement.copies`): the centre line of each further copy. */
+  copies?: ReadonlyArray<readonly Point[]>;
 };
+
+/** A placement moved by an offset, every copy with it. */
+function shiftPlace<T extends StrokePlace>(place: T, dx: number, dy: number): T {
+  return { ...place, x: place.x + dx, y: place.y + dy, ...(place.copies ? { copies: place.copies.map((copy) => ({ ...copy, x: copy.x + dx, y: copy.y + dy })) } : {}) };
+}
 
 /**
  * What `frameFor` answers: where the anchor is now (`AnchorFrame` from `@ensemble/drawing`: a block's
@@ -41,12 +48,15 @@ export type InkStrokeShape = {
 export type InkAnchorFrame = AnchorFrame | readonly AnchorFrame[] | "hidden" | null;
 
 function sameBox(a: AnchorFrame, b: AnchorFrame): boolean {
-  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+  // `line`: a block's line moves inside it (an item added above) while the block's own box stays.
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h && a.line === b.line;
 }
 
 function sameFrame(a: InkAnchorFrame | undefined, b: InkAnchorFrame): boolean {
   if (a === undefined) return false;
   if (!a || !b || a === "hidden" || b === "hidden") return a === b;
+  // One frame each, as nearly every stroke has: no lists made to compare them.
+  if (!Array.isArray(a) && !Array.isArray(b)) return sameBox(a as AnchorFrame, b as AnchorFrame);
   const listA = framesOf(a);
   const listB = framesOf(b);
   return listA.length === listB.length && listA.every((frame, index) => sameBox(frame, listB[index]!));
@@ -709,9 +719,8 @@ export class InkStore {
     const moved = this.selectedElements().flatMap((element) => {
       const placement = this.placement(selection.frameId, element);
       if (!placement) return [];
-      const shifted = { ...placement, x: placement.x + offset.x, y: placement.y + offset.y };
       // The whole re-anchored element is the change: a move to free ink drops its customData.
-      return [bump(this.anchored(host, element, shifted))];
+      return [bump(this.anchored(host, element, shiftPlace(placement, offset.x, offset.y), placement))];
     });
     this.commit(selection.frameId, moved, { input });
   }
@@ -727,7 +736,7 @@ export class InkStore {
       if (!element || !isFreedraw(element) || (dx === 0 && dy === 0)) return [];
       const placement = this.placement(frameId, element);
       if (!placement) return [];
-      return [bump(this.anchored(host, element, { ...placement, x: placement.x + dx, y: placement.y + dy }))];
+      return [bump(this.anchored(host, element, shiftPlace(placement, dx, dy), placement))];
     });
     if (moved.length) this.commit(frameId, moved, { input });
   }
@@ -768,19 +777,31 @@ export class InkStore {
   /**
    * The element anchored to what the host says it now marks or sits beside (`anchorFor`), keeping where it
    * is drawn (`place`) and the size it has on screen; free ink when the host has no anchor for it. Writes
-   * `customData.ensemble.at` (and a block anchor's column width) through `anchorElement`.
+   * `customData.ensemble.at` (and a block anchor's column width) through `anchorElement`. A mark drawn once per
+   * line goes by every copy (`InkStrokeShape.copies`). Moved from `from` and still over the same words (a nudge),
+   * a mark keeps its anchor as drawn and only moves within it.
    */
-  anchored(host: InkFrameHost | null, element: FreedrawElement, place: Pick<Placement, "x" | "y" | "scaleX" | "scaleY">): FreedrawElement {
-    const centre = framePoints(element, place).map(([x, y]) => ({ x, y }));
+  anchored(host: InkFrameHost | null, element: FreedrawElement, place: StrokePlace, from?: StrokePlace): FreedrawElement {
+    const [centre = [], ...copies] = framePolylines(element, place).map((line) => line.map(([x, y]) => ({ x, y })));
     const bounds = pointsBounds(centre.map((p) => [p.x, p.y] as const));
     const sized = rescaleStroke(element, place.scaleX, place.scaleY);
     const origin = { x: place.x, y: place.y };
-    const anchor = host?.anchorFor?.({ bounds, points: centre, highlighter: isHighlighter(element), shape: strokeShape(centre) }) ?? null;
+    const anchor = host?.anchorFor?.({ bounds, points: centre, highlighter: isHighlighter(element), shape: strokeShape(centre), ...(copies.length ? { copies } : {}) }) ?? null;
+    const before = ensembleData(element)?.anchor;
+    if (from && anchor?.kind === "text" && before?.kind === "text" && anchor.block === before.block && anchor.quote === before.quote && from.scaleX && from.scaleY) {
+      const data = ensembleData(element);
+      return {
+        ...element,
+        x: element.x + (place.x - from.x) / from.scaleX,
+        y: element.y + (place.y - from.y) / from.scaleY,
+        customData: { ...element.customData, ensemble: { ...data, at: origin } },
+      };
+    }
     const found = anchor ? host?.frameFor?.(anchor, sized) : null;
-    // A mark is anchored to its words' first line when they span other lines than when drawn.
+    // Stored against the first frame: the first copy's box for a mark drawn once per line.
     const frame = found && found !== "hidden" ? framesOf(found)[0] : undefined;
     if (anchor && frame) return anchorElement(sized, anchor, frame, origin);
-    if (!ensembleData(element)?.anchor && origin.x === element.x && origin.y === element.y && sized === element) return element;
+    if (!before && origin.x === element.x && origin.y === element.y && sized === element) return element;
     return freeElement(sized, origin);
   }
 

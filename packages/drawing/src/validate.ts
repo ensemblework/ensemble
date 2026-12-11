@@ -150,7 +150,7 @@ const ENSEMBLE_KEYS = new Set(["anchor", "at", "w", "role", "by", "change", "tex
 /** The most of an agent's writing one stroke keeps as text (`EnsembleData.text`). */
 export const AGENT_TEXT_MAX = 500;
 const TEXT_ANCHOR_KEYS = new Set(["kind", "block", "quote", "prefix", "suffix", "start", "end", "lines", "w", "h"]);
-const LINE_KEYS = new Set(["quote", "prefix", "suffix", "start"]);
+const LINE_KEYS = new Set(["quote", "prefix", "suffix", "start", "dy"]);
 
 /** Bytes of a value as UTF-8 JSON, which is what the body limit and the database count. */
 export function jsonBytes(value: unknown): number {
@@ -206,6 +206,21 @@ export function isStorableString(value: string): boolean {
     } else if (code >= 0xdc00 && code <= 0xdfff) return false;
   }
   return true;
+}
+
+const isHigh = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLow = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
+/**
+ * `text.slice(start, end)` without half a character: a cut through a surrogate pair (an emoji, a rare CJK
+ * character) drops the half left at either end, so the piece stays storable (`isStorableString`). For the
+ * words and context an anchor keeps, which are cut to a length in UTF-16 units.
+ */
+export function storableSlice(text: string, start: number, end?: number): string {
+  let piece = text.slice(start, end);
+  if (piece.length && isLow(piece.charCodeAt(0))) piece = piece.slice(1);
+  if (piece.length && isHigh(piece.charCodeAt(piece.length - 1))) piece = piece.slice(0, -1);
+  return piece;
 }
 
 /**
@@ -326,6 +341,7 @@ function anchor(value: unknown): void {
       optional(line, "prefix", (prefix) => storableString(prefix, "anchor.line.prefix", QUOTE_CONTEXT_MAX, "custom_data"));
       optional(line, "suffix", (suffix) => storableString(suffix, "anchor.line.suffix", QUOTE_CONTEXT_MAX, "custom_data"));
       integer(line.start, "anchor.line.start", 0, Number.MAX_SAFE_INTEGER);
+      finite(line.dy, "anchor.line.dy", -COORD_LIMIT, COORD_LIMIT);
     });
     return;
   }

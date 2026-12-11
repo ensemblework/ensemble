@@ -1,6 +1,6 @@
 import type { Node as PMNode } from "@tiptap/pm/model";
 import type { EditorView } from "@tiptap/pm/view";
-import { QUOTE_CONTEXT_MAX, QUOTE_MAX, type AnchorFrame, type BlockLine, type StrokeClass, type TextAnchor, type WordBox } from "@ensemble/drawing";
+import { QUOTE_CONTEXT_MAX, QUOTE_MAX, storableSlice, type AnchorFrame, type AnchorLine, type Extent, type TextAnchor, type WordBox } from "@ensemble/drawing";
 import { BLOCK_ID_ATTR, isBlockId } from "@ensemble/shared-types/page-blocks";
 
 /**
@@ -91,7 +91,11 @@ function rangeFor(block: Element, runs: TextRun[], start: number, end: number): 
   return range;
 }
 
-/** A range's line boxes relative to `origin`, one per visual line, top to bottom. */
+/**
+ * A range's line boxes relative to `origin`, one per visual line, top to bottom. Boxes that overlap by more than
+ * half the shorter one's height are one line: a tall inline item (math, a mention chip, a superscript) sits on
+ * its line rather than making one of its own.
+ */
 export function lineBoxes(range: Range, origin: DOMRect): Box[] {
   const lines: Array<{ minX: number; minY: number; maxX: number; maxY: number }> = [];
   for (const rect of Array.from(range.getClientRects())) {
@@ -107,7 +111,19 @@ export function lineBoxes(range: Range, origin: DOMRect): Box[] {
     line.maxX = Math.max(line.maxX, rect.right);
     line.maxY = Math.max(line.maxY, rect.bottom);
   }
-  return lines.sort((a, b) => a.minY - b.minY).map((line) => ({ x: line.minX - origin.left, y: line.minY - origin.top, w: line.maxX - line.minX, h: line.maxY - line.minY }));
+  lines.sort((a, b) => a.minY - b.minY);
+  const merged: typeof lines = [];
+  for (const line of lines) {
+    const last = merged.at(-1);
+    const shared = last ? Math.min(last.maxY, line.maxY) - Math.max(last.minY, line.minY) : 0;
+    if (last && shared > Math.min(last.maxY - last.minY, line.maxY - line.minY) / 2) {
+      last.minX = Math.min(last.minX, line.minX);
+      last.minY = Math.min(last.minY, line.minY);
+      last.maxX = Math.max(last.maxX, line.maxX);
+      last.maxY = Math.max(last.maxY, line.maxY);
+    } else merged.push({ ...line });
+  }
+  return merged.map((line) => ({ x: line.minX - origin.left, y: line.minY - origin.top, w: line.maxX - line.minX, h: line.maxY - line.minY }));
 }
 
 const WORD = /\S+/g;
@@ -139,32 +155,61 @@ export function wordsNear(blocks: readonly PageBlock[], origin: DOMRect, bounds:
   return words;
 }
 
-/** A `text` anchor for the words a mark covers, in the block of its first word. */
-export function textAnchorFor(words: readonly PageWord[], verdict: Extract<StrokeClass, { kind: "mark" }>, blocks: readonly PageBlock[]): TextAnchor | null {
-  const first = words[verdict.words[0]!];
+/**
+ * A `text` anchor for the words a mark covers (`marked`, indexes into `words`), in the block of its first word.
+ * Its `lines`, `w` and `h` are the words' line boxes now, as `textPlace` measures them, so a word broken across
+ * lines counts as two. `perLine`: the ink is one copy of a mark drawn once per line (a wrapped mark the person
+ * moved), so the anchor fits it to the words' first line (`lines` 1 and that line's box), and the mark is drawn
+ * again on each further line. Quote and context are cut on whole characters (`storableSlice`).
+ */
+export function textAnchorFor(
+  words: readonly PageWord[],
+  marked: readonly number[],
+  blocks: readonly PageBlock[],
+  origin: DOMRect,
+  options: { read?: (block: Element) => { text: string; runs: TextRun[] }; perLine?: boolean } = {},
+): TextAnchor | null {
+  const first = words[marked[0]!];
   if (!first) return null;
-  const marked = verdict.words.map((index) => words[index]!).filter((word) => word.block === first.block);
+  const chosen = marked.map((index) => words[index]).filter((word): word is PageWord => !!word && word.block === first.block);
   const block = blocks.find((item) => keyOf(item) === first.block);
   if (!block) return null;
-  const { text } = blockText(block.dom);
-  const start = Math.min(...marked.map((word) => word.start));
-  const end = Math.min(Math.max(...marked.map((word) => word.end)), start + QUOTE_MAX);
-  const minX = Math.min(...marked.map((word) => word.x));
-  const minY = Math.min(...marked.map((word) => word.y));
-  const maxX = Math.max(...marked.map((word) => word.x + word.w));
-  const maxY = Math.max(...marked.map((word) => word.y + word.h));
+  const { text, runs } = (options.read ?? blockText)(block.dom);
+  const start = Math.min(...chosen.map((word) => word.start));
+  const quote = storableSlice(text, start, Math.min(Math.max(...chosen.map((word) => word.end)), start + QUOTE_MAX));
+  if (!quote) return null;
+  const end = start + quote.length;
+  const range = rangeFor(block.dom, runs, start, end);
+  let boxes = range ? lineBoxes(range, origin) : [];
+  if (!boxes.length) {
+    // No range to measure: the words' own boxes, one line per line they are on.
+    const minX = Math.min(...chosen.map((word) => word.x));
+    const minY = Math.min(...chosen.map((word) => word.y));
+    const maxX = Math.max(...chosen.map((word) => word.x + word.w));
+    const maxY = Math.max(...chosen.map((word) => word.y + word.h));
+    boxes = Array.from({ length: new Set(chosen.map((word) => word.line)).size }, () => ({ x: minX, y: minY, w: maxX - minX, h: maxY - minY }));
+  }
+  const box = options.perLine ? boxes[0]! : unionBox(boxes);
   return {
     kind: "text",
     block: first.block,
-    quote: text.slice(start, end),
-    prefix: text.slice(Math.max(0, start - CONTEXT), start),
-    suffix: text.slice(end, end + CONTEXT),
+    quote,
+    prefix: storableSlice(text, Math.max(0, start - CONTEXT), start),
+    suffix: storableSlice(text, end, end + CONTEXT),
     start,
     end,
-    lines: new Set(marked.map((word) => word.line)).size,
-    w: Math.max(1, maxX - minX),
-    h: Math.max(1, maxY - minY),
+    lines: options.perLine ? 1 : boxes.length,
+    w: Math.max(1, box.w),
+    h: Math.max(1, box.h),
   };
+}
+
+function unionBox(boxes: readonly Box[]): Box {
+  const left = Math.min(...boxes.map((box) => box.x));
+  const top = Math.min(...boxes.map((box) => box.y));
+  const right = Math.max(...boxes.map((box) => box.x + box.w));
+  const bottom = Math.max(...boxes.map((box) => box.y + box.h));
+  return { x: left, y: top, w: right - left, h: bottom - top };
 }
 
 /** Letters and digits: two of them side by side are one word. */
@@ -292,10 +337,7 @@ export function textPlace(
     const moved = block.id && block.id !== anchor.block ? { block: block.id, start, end: start + anchor.quote.length } : undefined;
     // Wrapped otherwise than when drawn: the mark is drawn once per line, each copy fitted to its line.
     if (lines.length !== anchor.lines) return { frame: lines.length === 1 ? lines[0]! : lines, moved };
-    const left = Math.min(...lines.map((line) => line.x));
-    const right = Math.max(...lines.map((line) => line.x + line.w));
-    const last = lines[lines.length - 1]!;
-    return { frame: { x: left, y: lines[0]!.y, w: right - left, h: last.y + last.h - lines[0]!.y }, moved };
+    return { frame: unionBox(lines), moved };
   }
   return { frame: shut ? "hidden" : null };
 }
@@ -305,60 +347,115 @@ export function textPlace(
 /** A line inside a block: its element, where its words start in the block's text, and its words. */
 export type BlockLineAt = { dom: Element; start: number; text: string };
 
+type Read = (element: Element) => { text: string; runs: TextRun[] };
+
 const LINE_SELECTOR = "p, h1, h2, h3, h4, h5, h6";
 
 /**
  * The lines inside a block that holds more than one (a list's items, a quote's or a toggle's lines): its innermost
- * paragraphs and headings with words, in order. Empty for a block of one line (a paragraph, a heading, a code
- * block), whose ink hangs on the block itself.
+ * paragraphs and headings with words, in order, read in one pass over the block's text. Empty for a block of one
+ * line (a paragraph, a heading, a code block), whose ink hangs on the block itself.
  */
-export function linesOf(block: Element, read: (element: Element) => { text: string; runs: TextRun[] } = blockText): BlockLineAt[] {
-  const all = read(block);
-  const lines: BlockLineAt[] = [];
-  for (const dom of Array.from(block.querySelectorAll(LINE_SELECTOR))) {
-    if (dom.querySelector(LINE_SELECTOR)) continue;
-    const first = all.runs.find((run) => dom.contains(run.node));
-    // An empty line has no words to find it by again.
-    if (!first) continue;
-    lines.push({ dom, start: first.start, text: read(dom).text });
+export function linesOf(block: Element, read: Read = blockText): BlockLineAt[] {
+  const { text, runs } = read(block);
+  const found: Array<{ dom: Element; start: number; end: number }> = [];
+  for (const run of runs) {
+    // An empty line has no text run, and no words to find it by again.
+    const dom = run.node.parentElement?.closest(LINE_SELECTOR);
+    if (!dom || !block.contains(dom)) continue;
+    const end = run.start + run.node.data.length;
+    const last = found.at(-1);
+    if (last?.dom === dom) last.end = end;
+    else found.push({ dom, start: run.start, end });
   }
-  return lines.length > 1 ? lines : [];
+  return found.length > 1 ? found.map(({ dom, start, end }) => ({ dom, start, text: text.slice(start, end) })) : [];
 }
 
-/** The line inside a block nearest a stroke's middle (by its box's top and bottom), as a block anchor keeps it. */
-export function lineAt(block: Element, middle: number, origin: DOMRect, read: (element: Element) => { text: string; runs: TextRun[] } = blockText): BlockLine | null {
-  const lines = linesOf(block, read);
-  let best: { line: BlockLineAt; gap: number } | null = null;
-  for (const line of lines) {
-    const box = boxOf(line.dom, origin);
-    if (!box) continue;
+/** The index of the line nearest a stroke's middle (by each line's box, top and bottom), or -1 when none has a box. */
+export function nearestLine(lines: readonly BlockLineAt[], middle: number, boxOfLine: (dom: Element) => Box | null): number {
+  let best = -1;
+  let bestGap = Infinity;
+  lines.forEach((line, index) => {
+    const box = boxOfLine(line.dom);
+    if (!box) return;
     const gap = middle < box.y ? box.y - middle : middle > box.y + box.h ? middle - box.y - box.h : 0;
-    if (!best || gap < best.gap) best = { line, gap };
-  }
-  if (!best) return null;
-  const { text } = read(block);
-  const { start } = best.line;
-  const end = start + best.line.text.length;
-  return { quote: best.line.text.slice(0, QUOTE_MAX), prefix: text.slice(Math.max(0, start - CONTEXT), start), suffix: text.slice(end, end + CONTEXT), start };
+    if (gap < bestGap) {
+      best = index;
+      bestGap = gap;
+    }
+  });
+  return best;
+}
+
+/** How a block anchor keeps line `index`: its words, the end of the line before and the start of the line after ("" at the block's first or last line), and `dy`. */
+export function describeLine(lines: readonly BlockLineAt[], index: number, dy: number): AnchorLine | null {
+  const line = lines[index];
+  if (!line) return null;
+  const quote = storableSlice(line.text, 0, QUOTE_MAX);
+  if (!quote) return null;
+  const before = lines[index - 1];
+  const after = lines[index + 1];
+  return {
+    quote,
+    prefix: before ? storableSlice(before.text, Math.max(0, before.text.length - CONTEXT)) : "",
+    suffix: after ? storableSlice(after.text, 0, CONTEXT) : "",
+    start: line.start,
+    dy,
+  };
+}
+
+/** The line inside a block nearest a stroke's middle, as a block anchor keeps it (`dy` measured from the block's top now). */
+export function lineAt(block: Element, middle: number, origin: DOMRect, read: Read = blockText): AnchorLine | null {
+  const lines = linesOf(block, read);
+  const index = nearestLine(lines, middle, (dom) => boxOf(dom, origin));
+  const top = boxOf(block, origin);
+  const line = lines[index] ? boxOf(lines[index].dom, origin) : null;
+  return top && line ? describeLine(lines, index, line.y - top.y) : null;
 }
 
 /**
- * The line a block anchor keeps, found again: a line of the block whose words are the line's (whole, never part
- * of another line) with at least one side of its context (the words before or after it), the most context first,
- * then the nearest to where it began. Null otherwise: the ink then stays at the block's top-left rather than move
- * onto another line that only has the same words.
+ * The line a block anchor keeps, found again among a block's `lines`: its index, or -1. A side agrees when the
+ * line beside it still reads as kept (the line before ends with `prefix`, the line after starts with `suffix`;
+ * no line there for ""). A line with the kept words and a side that agrees is it, the more sides the better;
+ * failing that, a line whose words were edited is it when both sides agree, since the line between the same two
+ * lines is that line. Among equals the nearest to where it began. Otherwise -1: the ink stays where it was drawn
+ * in the block rather than move onto another line that only has the same words.
  */
-export function findLine(block: Element, line: BlockLine, read: (element: Element) => { text: string; runs: TextRun[] } = blockText): BlockLineAt | null {
-  const { text } = read(block);
-  const candidates = linesOf(block, read).filter((candidate) => candidate.text.slice(0, QUOTE_MAX) === line.quote);
-  let best: { line: BlockLineAt; rank: number } | null = null;
-  for (const candidate of candidates) {
-    const end = candidate.start + candidate.text.length;
-    const before = line.prefix !== undefined && (line.prefix ? text.slice(0, candidate.start).endsWith(line.prefix) : candidate.start === 0);
-    const after = line.suffix !== undefined && (line.suffix ? text.startsWith(line.suffix, end) : end === text.length);
-    const rank = Number(before) + Number(after);
-    if (!best || rank > best.rank || (rank === best.rank && Math.abs(candidate.start - line.start) < Math.abs(best.line.start - line.start))) best = { line: candidate, rank };
+export function findLine(lines: readonly BlockLineAt[], line: AnchorLine): number {
+  const agrees = (kept: string | undefined, beside: BlockLineAt | undefined, side: "before" | "after") => {
+    if (kept === undefined) return false;
+    if (!beside) return kept === "";
+    return kept !== "" && (side === "before" ? beside.text.endsWith(kept) : beside.text.startsWith(kept));
+  };
+  let best = -1;
+  let bestRank = 0;
+  lines.forEach((candidate, index) => {
+    const sides = Number(agrees(line.prefix, lines[index - 1], "before")) + Number(agrees(line.suffix, lines[index + 1], "after"));
+    const same = storableSlice(candidate.text, 0, QUOTE_MAX) === line.quote;
+    const rank = same ? (sides ? 2 + sides : 0) : sides === 2 ? 1 : 0;
+    if (!rank) return;
+    if (rank > bestRank || (rank === bestRank && Math.abs(candidate.start - line.start) < Math.abs(lines[best]!.start - line.start))) {
+      best = index;
+      bestRank = rank;
+    }
+  });
+  return best;
+}
+
+/**
+ * The line a stroke shares with a note it is part of: of `notes` (strokes beside the same block, each with the
+ * index of its line or null for none), the nearest whose box comes within `gap` of `box` (`strokeGroupGap`, as
+ * the reader joins strokes into one piece of handwriting). Undefined when none is that near: the stroke takes the
+ * line nearest it. So a note written over two of a list's lines stays one note beside its first.
+ */
+export function sharedLine(box: Extent, notes: ReadonlyArray<{ box: Extent; line: number | null }>, gap: number): number | null | undefined {
+  let best: { line: number | null; distance: number } | undefined;
+  for (const note of notes) {
+    const dx = Math.max(0, note.box.minX - box.maxX, box.minX - note.box.maxX);
+    const dy = Math.max(0, note.box.minY - box.maxY, box.minY - note.box.maxY);
+    if (dx > gap || dy > gap) continue;
+    const distance = Math.hypot(dx, dy);
+    if (!best || distance < best.distance) best = { line: note.line, distance };
   }
-  if (!best || best.rank === 0) return null;
-  return best.line;
+  return best?.line;
 }

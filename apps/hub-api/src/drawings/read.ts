@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { PageNode } from "@ensemble/shared-types";
-import { anchorOf, frameBounds, strokeShape, type Anchor, type FreedrawElement, type StoredElement, type TextAnchor } from "@ensemble/drawing";
+import { QUOTE_MAX, anchorOf, frameBounds, strokeGroupGap, strokeShape, type Anchor, type AnchorLine, type FreedrawElement, type StoredElement, type TextAnchor } from "@ensemble/drawing";
 
 // Reading ink as text (docs/stylus-drawing-build.md, D6 "Reading"): what an agent sees of a drawing. Typed text,
 // marks on it, shapes and arrows are read from the stored elements with no model; handwriting is grouped into
@@ -10,8 +10,10 @@ import { anchorOf, frameBounds, strokeShape, type Anchor, type FreedrawElement, 
 /**
  * A line of a page as an agent reads it. `id` is the block id ink anchors to (its own or its nearest parent's);
  * `ids` is every block id it sits in, outermost first, so ink on a list prints after the list's last line.
+ * `raw` is the line's own words as the page has them (no list mark, not trimmed), to find the line a note
+ * beside it keeps (`AnchorLine`).
  */
-export type BlockLine = { id: string | null; ids: readonly string[]; text: string; space: boolean };
+export type BlockLine = { id: string | null; ids: readonly string[]; text: string; raw: string; space: boolean };
 
 function inlineText(nodes: readonly PageNode[] | undefined): string {
   return (nodes ?? [])
@@ -55,15 +57,16 @@ export function pageLines(content: unknown): PageLines {
     const ids = own ? [...chain, own] : chain;
     const id = ids.at(-1) ?? null;
     if (TEXT_BLOCKS.has(node.type)) {
-      const text = inlineText(node.content).trim();
+      const raw = inlineText(node.content);
+      const text = raw.trim();
       const heading = node.type === "heading" ? `${"#".repeat(Math.min(6, Math.max(1, Number(node.attrs?.level ?? 2))))} ` : "";
       const space = node.type === "paragraph" && typeof node.attrs?.space === "number" && node.attrs.space > 0;
-      if (text || space || own) lines.push({ id, ids, text: text ? `${prefix}${heading}${text}` : "", space: !text && space });
+      if (text || space || own) lines.push({ id, ids, text: text ? `${prefix}${heading}${text}` : "", raw, space: !text && space });
       return;
     }
     const atom = atomLine(node);
     if (atom !== null) {
-      lines.push({ id, ids, text: `${prefix}${atom}`, space: false });
+      lines.push({ id, ids, text: `${prefix}${atom}`, raw: "", space: false });
       return;
     }
     const children = node.content ?? [];
@@ -75,6 +78,25 @@ export function pageLines(content: unknown): PageLines {
   const doc = content as PageNode | null;
   for (const node of doc?.content ?? []) walk(node, [], "");
   return { lines, known };
+}
+
+/**
+ * The index among a page's `lines` of the line inside block `id` that a note beside it keeps: a line of the
+ * block with its words (`raw`, cut as the quote was), the one whose neighbours in the block still read as kept
+ * first. Undefined when none has them: the note then reads after the block's last line.
+ */
+export function lineIndexFor(lines: readonly BlockLine[], id: string, line: Pick<AnchorLine, "quote" | "prefix" | "suffix">): number | undefined {
+  const inBlock = lines.map((item, index) => ({ item, index })).filter(({ item }) => item.ids.includes(id) && item.raw);
+  const words = (raw: string) => raw.slice(0, line.quote.length) === line.quote && (raw.length === line.quote.length || line.quote.length >= QUOTE_MAX - 1);
+  let best: { index: number; sides: number } | undefined;
+  inBlock.forEach(({ item, index }, at) => {
+    if (!words(item.raw)) return;
+    const before = inBlock[at - 1]?.item.raw;
+    const after = inBlock[at + 1]?.item.raw;
+    const sides = Number(before === undefined ? line.prefix === "" : !!line.prefix && before.endsWith(line.prefix)) + Number(after === undefined ? line.suffix === "" : !!line.suffix && after.startsWith(line.suffix));
+    if (!best || sides > best.sides) best = { index, sides };
+  });
+  return best?.index;
 }
 
 /** A page's lines (see pageLines). */
@@ -159,8 +181,7 @@ export function strokeGroups(strokes: readonly FreedrawElement[], authorOf: (str
   for (const [bucket, list] of buckets) {
     const [anchor, author] = bucket.split("\u0000") as [string, string];
     const boxes = list.map((stroke) => frameBounds(stroke));
-    const heights = boxes.map((box) => box.maxY - box.minY).sort((a, b) => a - b);
-    const gap = Math.max(12, 0.8 * (heights[Math.floor(heights.length / 2)] ?? 0));
+    const gap = strokeGroupGap(boxes.map((box) => box.maxY - box.minY));
     const parent = list.map((_, index) => index);
     const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)));
     for (let i = 0; i < list.length; i += 1) {

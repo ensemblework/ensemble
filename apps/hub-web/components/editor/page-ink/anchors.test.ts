@@ -1,8 +1,8 @@
 import "../../ui-test-dom.js";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { TextAnchor } from "@ensemble/drawing";
-import { blockText, findLine, findQuote, lineAt, linesOf, textAnchorFor, textPlace, wordsNear, type PageBlock } from "./anchors";
+import { isStorableString, type TextAnchor } from "@ensemble/drawing";
+import { blockText, describeLine, findLine, findQuote, lineAt, lineBoxes, linesOf, sharedLine, textAnchorFor, textPlace, wordsNear, type PageBlock } from "./anchors";
 
 /*
  * jsdom has no layout. A stub one: each block is a line 20px tall at its `data-y`, and each character is
@@ -191,8 +191,7 @@ describe("a new mark", () => {
     const blocks = page({ id: "a", text: "The quick brown fox jumps" }, { id: "b", text: "Far away" });
     const words = wordsNear(blocks, origin, { minY: 0, maxY: 20 });
     assert.deepEqual(words.map((word) => word.block), ["a", "a", "a", "a", "a", "b", "b"]);
-    const verdict = { kind: "mark" as const, shape: "loop" as const, words: [1, 2] };
-    const made = textAnchorFor(words, verdict, blocks);
+    const made = textAnchorFor(words, [1, 2], blocks, origin);
     assert.deepEqual(made, { kind: "text", block: "a", quote: "quick brown", prefix: "The ", suffix: " fox jumps", start: 4, end: 15, lines: 1, w: 110, h: LINE });
     assert.equal(wordsNear(blocks, origin, { minY: 500, maxY: 520 }).length, 0, "blocks far from the stroke are not measured");
   });
@@ -201,9 +200,47 @@ describe("a new mark", () => {
     const blocks = page({ id: "a", text: "Named" }, { id: "", text: "Not yet named" }).map((block) => (block.id ? block : { ...block, id: null }));
     const words = wordsNear(blocks, origin, { minY: 0, maxY: 60 });
     assert.deepEqual([...new Set(words.map((word) => word.block))], ["a", "#1"]);
-    const made = textAnchorFor(words, { kind: "mark", shape: "loop", words: [2] }, blocks);
+    const made = textAnchorFor(words, [2], blocks, origin);
     assert.equal(made?.block, "#1");
     assert.equal(made?.quote, "yet");
+  });
+
+  it("counts the lines its words take as their range does, so a word broken across lines gets no second mark", () => {
+    // "Spreadsheet" breaks after "Spread" at this width: two lines when drawn, one mark over both.
+    const blocks = page({ id: "a", text: "Spreadsheet", wrap: 6 });
+    const made = textAnchorFor(wordsNear(blocks, origin, { minY: 0, maxY: 40 }), [0], blocks, origin)!;
+    assert.deepEqual([made.lines, made.w, made.h], [2, 60, 2 * LINE]);
+    assert.deepEqual(textPlace(blocks, made, null, origin).frame, { x: 0, y: 0, w: 60, h: 2 * LINE });
+    // A copy of a wrapped mark moved by the person: anchored to the words' first line, drawn again on the next.
+    const perLine = textAnchorFor(wordsNear(blocks, origin, { minY: 0, maxY: 40 }), [0], blocks, origin, { perLine: true })!;
+    assert.deepEqual([perLine.lines, perLine.w, perLine.h], [1, 60, LINE]);
+    assert.equal((textPlace(blocks, perLine, null, origin).frame as unknown[]).length, 2);
+  });
+
+  it("cuts its words and their context on whole characters", () => {
+    // The 32 units before "Book" begin with the second half of the party popper.
+    const blocks = page({ id: "a", text: `\u{1F389}${"y".repeat(30)} Book` });
+    const words = wordsNear(blocks, origin, { minY: 0, maxY: 20 });
+    const made = textAnchorFor(words, [words.length - 1], blocks, origin)!;
+    assert.equal(made.quote, "Book");
+    assert.ok(isStorableString(made.prefix!), "no half character");
+    assert.equal(made.prefix, `${"y".repeat(30)} `);
+  });
+});
+
+describe("a range's lines", () => {
+  const range = (...rects: DOMRect[]) => ({ getClientRects: () => rects }) as unknown as Range;
+
+  it("keeps a tall inline item on its line rather than making a line of its own", () => {
+    // A line of text with an inline picture three lines tall: the text after it is still on its line.
+    assert.deepEqual(lineBoxes(range(rect(0, 0, 100, LINE), rect(100, 0, 40, 3 * LINE), rect(140, 0, 60, LINE)), origin), [{ x: 0, y: 0, w: 200, h: 3 * LINE }]);
+    // Two real lines stay two.
+    assert.equal(lineBoxes(range(rect(0, 0, 100, LINE), rect(0, LINE + 4, 80, LINE)), origin).length, 2);
+  });
+
+  it("orders right-to-left text's lines top to bottom, each line its runs' union", () => {
+    const rtl = range(rect(300, 0, 100, LINE), rect(450, LINE, 150, LINE), rect(120, 0, 120, LINE), rect(380, LINE, 60, LINE));
+    assert.deepEqual(lineBoxes(rtl, origin), [{ x: 120, y: 0, w: 280, h: LINE }, { x: 380, y: LINE, w: 220, h: LINE }]);
   });
 });
 
@@ -224,6 +261,10 @@ describe("ink beside a line inside a block", () => {
     document.body.append(ul);
     return ul;
   }
+  const found = (block: HTMLElement, line: Parameters<typeof findLine>[1]) => {
+    const lines = linesOf(block);
+    return lines[findLine(lines, line)] ?? null;
+  };
 
   it("lists a block's lines with where each starts in its text; a block of one line has none", () => {
     const lines = linesOf(list("Send the invites", "Book the venue", "Order food"));
@@ -232,30 +273,80 @@ describe("ink beside a line inside a block", () => {
     assert.deepEqual(linesOf(list("Only item")), [], "one line: the ink hangs on the block");
   });
 
-  it("keeps the line nearest a stroke, with the words around it", () => {
-    assert.deepEqual(lineAt(list("Send the invites", "Book the venue", "Order food"), 25, origin), { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16 });
+  it("keeps the line nearest a stroke: its words, the lines beside it, and how far below the block's top it is", () => {
+    assert.deepEqual(lineAt(list("Send the invites", "Book the venue", "Order food"), 25, origin), { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16, dy: LINE });
+    // The first and last lines have no line on one side.
+    assert.deepEqual(lineAt(list("Send the invites", "Book the venue"), 2, origin), { quote: "Send the invites", prefix: "", suffix: "Book the venue", start: 0, dy: 0 });
+    // A long line beside it is cut to its end, on whole characters.
+    const long = `\u{1F389}${"x".repeat(31)}`;
+    const kept = describeLine(linesOf(list(long, "Book the venue", "Order food")), 1, 0)!;
+    assert.equal(kept.prefix, "x".repeat(31));
+    assert.ok(isStorableString(kept.prefix!));
   });
 
   it("finds the line again after lines above it come and go, and only that line", () => {
-    const kept = { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16 };
-    const moved = findLine(list("Draft the agenda", "Send the invites", "Book the venue", "Order food"), kept);
+    const kept = { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16, dy: LINE };
+    const moved = found(list("Draft the agenda", "Send the invites", "Book the venue", "Order food"), kept);
     assert.equal(moved?.dom.textContent, "Book the venue");
     assert.equal(moved?.start, 32);
-    // Its words edited: no line is it, and the ink stays at the block's top-left.
-    assert.equal(findLine(list("Send the invites", "Book a bigger venue", "Order food"), kept), null);
-    // Part of a longer line is not the line.
-    assert.equal(findLine(list("Send the invites", "Book the venue and the band", "Order food"), kept), null);
+    // Part of a longer line, with a neighbour gone, is not the line: the ink stays where it was drawn in the block.
+    assert.equal(found(list("Send the invites", "Book the venue and the band"), kept), null);
   });
 
-  it("does not move onto another line with the same words unless its context says which", () => {
-    const yes = { quote: "Yes", prefix: "Ship it?", suffix: "Next week", start: 8 };
-    const both = list("Ship it?", "Yes", "Next week", "Maybe?", "Yes");
-    assert.equal(findLine(both, yes)?.start, 8, "the copy with its context");
-    // Its own line deleted: the other "Yes" has none of its context, so the ink stays at the block's top-left.
-    assert.equal(findLine(list("Ship it?", "Next week", "Maybe?", "Yes", "Later", "Yes"), yes), null);
-    // Even the only other line with those words, with none of its context, is another line.
-    assert.equal(findLine(list("Maybe?", "Yes", "Done"), yes), null);
-    // One side of its context is enough: a line added below it.
-    assert.equal(findLine(list("Ship it?", "Yes", "Add a date"), yes)?.start, 8);
+  it("finds the line when its own words were edited and both lines beside it are as they were", () => {
+    const kept = { quote: "Book the venue", prefix: "Send the invites", suffix: "Order food", start: 16, dy: LINE };
+    assert.equal(found(list("Send the invites", "Book a bigger venue", "Order food"), kept)?.dom.textContent, "Book a bigger venue");
+    assert.equal(found(list("Draft the agenda", "Send the invites", "Book the venue and the band", "Order food"), kept)?.start, 32);
+    // Edited and a neighbour changed too: not found, rather than guessed.
+    assert.equal(found(list("Send the invites", "Book a bigger venue", "Order lunch"), kept), null);
+    // The first line edited, with nothing above it as when drawn.
+    const first = { quote: "Send the invites", prefix: "", suffix: "Book the venue", start: 0, dy: 0 };
+    assert.equal(found(list("Send the invites today", "Book the venue", "Order food"), first)?.start, 0);
+  });
+
+  it("goes by the lines right beside it, so edits further along a list of short items leave it found", () => {
+    const kept = { quote: "Tea", prefix: "Rice", suffix: "Eggs", start: 13, dy: 3 * LINE };
+    const edited = list("Milk and oats", "Bread", "Rice", "Tea", "Eggs", "Salt", "Jam and honey");
+    assert.equal(found(edited, kept)?.dom.textContent, "Tea");
+    assert.equal(found(list("Oat milk", "Rye bread", "Rice", "Tea", "Eggs", "Sea salt"), kept)?.dom.textContent, "Tea");
+  });
+
+  it("does not move onto another line with the same words unless the lines beside it say which", () => {
+    const yes = { quote: "Yes", prefix: "Ship it?", suffix: "Next week", start: 8, dy: LINE };
+    assert.equal(found(list("Ship it?", "Yes", "Next week", "Maybe?", "Yes"), yes)?.start, 8, "the copy between its neighbours");
+    // Its own line deleted: the other "Yes" has none of its neighbours, so the ink stays where it was drawn.
+    assert.equal(found(list("Ship it?", "Next week", "Maybe?", "Yes", "Later", "Yes"), yes), null);
+    assert.equal(found(list("Maybe?", "Yes", "Done"), yes), null);
+    // One side is enough with its own words: a line added below it.
+    assert.equal(found(list("Ship it?", "Yes", "Add a date"), yes)?.start, 8);
+  });
+
+  it("finds lines in a table's cells and in a toggle's body", () => {
+    document.body.innerHTML = "";
+    const table = document.createElement("table");
+    table.setAttribute("data-y", "0");
+    table.innerHTML = '<tr><td><p data-y="0">Name</p></td><td><p data-y="0">Due</p></td></tr><tr><td><p data-y="20">Venue</p></td><td><p data-y="20">Friday</p></td></tr>';
+    document.body.append(table);
+    assert.deepEqual(linesOf(table).map((line) => line.text), ["Name", "Due", "Venue", "Friday"]);
+    const venue = lineAt(table, 25, origin)!;
+    assert.equal(venue.quote, "Venue");
+    assert.equal(findLine(linesOf(table), venue), 2);
+    document.body.innerHTML = "";
+    const toggle = document.createElement("div");
+    toggle.setAttribute("data-y", "0");
+    toggle.innerHTML = '<button contenteditable="false">▾</button><div class="toggle-block-content"><p data-y="0">Later</p><p data-y="20">Water the beans on Friday.</p></div>';
+    document.body.append(toggle);
+    const body = lineAt(toggle, 28, origin)!;
+    assert.deepEqual([body.quote, body.prefix, body.suffix, body.dy], ["Water the beans on Friday.", "Later", "", LINE]);
+    assert.equal(findLine(linesOf(toggle), body), 1);
+  });
+
+  it("keeps a stroke written into a note on the note's line, so one note over two lines stays one", () => {
+    // The note's first stroke is beside line 1; its second line of writing is beside line 2, 6 px below the first.
+    const notes = [{ box: { minX: 700, minY: 22, maxX: 760, maxY: 38 }, line: 1 }];
+    assert.equal(sharedLine({ minX: 702, minY: 44, maxX: 750, maxY: 58 }, notes, 12), 1, "within the gap: the note's line");
+    assert.equal(sharedLine({ minX: 702, minY: 64, maxX: 750, maxY: 78 }, notes, 12), undefined, "further: a note of its own");
+    // The nearer of two notes, and a note that hangs on the block itself.
+    assert.equal(sharedLine({ minX: 702, minY: 44, maxX: 750, maxY: 58 }, [...notes, { box: { minX: 700, minY: 60, maxX: 760, maxY: 70 }, line: null }], 12), null);
   });
 });
