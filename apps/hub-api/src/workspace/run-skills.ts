@@ -1,5 +1,5 @@
 /**
- * The skills a run on this computer is pointed to (docs/04 §9.4): one line per skill in its brief or packet with
+ * The skills a run on this computer is pointed to (docs/04 §2.3): one line per skill in its brief or packet with
  * the path of its SKILL.md here (`skillBlock`, `skillLines`), and the run MCP's ensemble_find_skill and
  * ensemble_load_skill answered from the same files (`answerSkillTool`), with no call to Ensemble per find or load.
  * The agent opens the files with its own tools; nothing is written into the run's folder.

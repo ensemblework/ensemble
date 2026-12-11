@@ -1,6 +1,6 @@
 # 11 · How the assistant works
 
-Ask the Hub assistant to find information, work on a page or make a change in Ensemble. Include the item you mean, what you want done and any constraints. The assistant uses permission-checked tools and shows receipts for the actions it runs. Save recurring instructions as [Personal skills](04_MODULE_SKILL_FORGE.md).
+Ask the Hub assistant to find information, work on a page or make a change in Ensemble. Include the item you mean, what you want done and any constraints. The assistant uses permission-checked tools and shows receipts for the actions it runs. Save recurring instructions as [skills](04_MODULE_SKILL_FORGE.md).
 
 Use the steps below to provide context, review changes and recover when a call fails. [Assistant actions](34_ASSISTANT_ACTIONS.md) lists the exact available actions.
 
@@ -88,7 +88,7 @@ Task labels are names (`tools/tasks.ts`): `hub_create_tasks` and `hub_update_tas
 
 Ink (`tools/drawings.ts`, with the `drawings` module) is read by two tools and written by one. `hub_list_drawings` lists what has ink, and `hub_get_drawing` reads one target's ink as text, resolved as the drawing routes resolve it (this space, not in Trash; a single shared item reaches its own ink only). Handwriting is read with a model only for writers who allowed it, and cached. `hub_write_like_me` (`tools/write-like-me.ts`) writes on a page in the person's own hand from an ink spec (text in new writing spaces after blocks, marks on words), drawn from their style profile with their consent, only when they ask for their own handwriting. It is offered only to someone with consent and a taught hand. It always waits for Apply, with a text preview of what will be written, where, and what will be typed instead. It applies only as its saved proposal (`asProposed`: the Apply route compares the input with the held call's, it is never a workflow step or a bridge action), pressed by the person themself (never a key), on a call still waiting, once, and only as previewed. A Node turn someone else started does not offer it, nor `hub_draw_like_me`. Both prepare only when the turn asked for them (`ctx.likeMe`): the person picked "Write this like me" or "Draw this like me" where they ask (the chat's "Like me" choice, the page's `@` menu, "Draw it like me" under Make a diagram; sent as the turn's `asks`, kept on their message, and the model is told on its own line in the turn's state when the tool is offered), or asked in so many words in what they typed (never in lines the message quotes), from their own page, desktop app or phone (a key's pick and words are ignored). A held call may carry a picture of what it will do (`picture` on the tool, `AssistantToolCall.picture`: SVG Ensemble drew, at most 96,000 characters, shown as an image beside the preview with a short alt text, and dropped once the call is applied or declined). Apply writes the spaces, the typed text and the ink in its transaction and undo group, so one Undo takes them away; a write's after-commit work (the drawing's notice) runs once Apply commits (`ToolResult.after`). On a diagram it writes notes under blocks (blocks only, at their own box), and that ink is the whole change: edges and labels the hand cannot write are not part of it, and come back for the agent to propose next with `hub_edit_diagram`. `hub_draw_like_me` (`tools/draw-like-me.ts`, also held and applied only as proposed, with both the `drawings` and `diagrams` modules) creates a diagram the way the person draws (layout, edges and block shapes they set on Settings › Handwriting, or learned from diagrams they made), only when they ask for that; Apply refuses when those habits changed since the preview ([stylus-drawing-build.md, D6](stylus-drawing-build.md#d6-ai-reading-drawings-and-drawing-like-the-person)).
 
-Profile layouts differ from the widgets view ([34 §3](34_ASSISTANT_ACTIONS.md#3-tiles-and-layouts)). Personal skills use versioned routes ([04](04_MODULE_SKILL_FORGE.md)). The skill tools see learned skills only: `hub_list_skills` and `hub_search_work` leave library skills (added from a source) out, typed `@skill:` mentions do not match them, and `hub_read_skill`, `hub_manage_skill`, `hub_delete_entity`, `hub_restore_entity` and `hub_manage_record` refuse a library skill's id ([04 §9.4](04_MODULE_SKILL_FORGE.md#94-what-agents-get)).
+Profile layouts differ from the widgets view ([34 §3](34_ASSISTANT_ACTIONS.md#3-tiles-and-layouts)). Skills and their tools are in [04 §5](04_MODULE_SKILL_FORGE.md#5-assistant-management): the assistant works on learned skills only, and refuses a library skill's id ([04 §9.4](04_MODULE_SKILL_FORGE.md#94-what-agents-get)).
 
 ### 8.2 Connected apps
 
@@ -250,7 +250,7 @@ Two calls a turn (`DEEP_CALLS_PER_TURN`: the Hub chat's turn, a node's turn thro
 
 ## In the code
 
-hub-api owns the model loop, reads, writes and receipts. Built-in Markdown playbooks, the `ensemble` skill's references in the registry (`skills/ensemble/references/*.md`, compiled into `@ensemble/prompts`), guide the offered tools. Personal Skills are a separate library.
+hub-api owns the model loop, reads, writes and receipts. Built-in Markdown playbooks, the `ensemble` skill's references in the registry (`skills/ensemble/references/*.md`, compiled into `@ensemble/prompts`), guide the offered tools. The person's own skills are apart from them: the learned ones that fit a message come with it ([04 §2](04_MODULE_SKILL_FORGE.md#2-using-skills)).
 
 Ensemble Node turns enter the same loop from `node/brain.ts` with extra `runAssistantTurn` arguments: `nodeInstructions` (the node's stable and context tiers from `packages/prompts`, in place of the person's persona and the assistant's own rules, [35 §5.5](35_ENSEMBLE_NODE.md#55-instructions)), or `agentPersona` for a room-bound turn; `instructionsRef` (the instructions' version and hashes, kept on each `model.call` metric; the node turn's one `node.instructions` metric has every section), `extraTools` (the node's room tools, checked like every tool), `withoutTools` (assistant tools its session tools replace), `extraRefs`, `purpose` (metrics and credits) and `spaces`. None widens permissions.
 
@@ -341,7 +341,7 @@ Paths are under `apps/hub-api/src/` unless qualified.
 
 `components/live.tsx` refreshes the `agent-state` query on these events and when the stream connects or reconnects. Polling reconciles missed events. The dock's working text belongs to its local turn; another conversation's broadcast frame cannot replace it. The reply heading stays in place: Loop exchange while waiting, Open weave on streamed text or tool results, then the still logo. Stop, error and the end of the stream end working motion even if saving or cache refresh is still pending. Minimizing transfers the cue to the launcher. See [Brand and motion](BRAND.md#motion).
 
-Direct completions in `lib/runtime.ts` (meeting preparation, meeting tasks, triage, document enrichment and model/skill tests) register their own activity until the call succeeds, fails or is stopped.
+Direct completions in `lib/runtime.ts` (meeting preparation, meeting tasks, triage, document enrichment, model tests and completed-work learning) register their own activity until the call succeeds, fails or is stopped.
 
 Stop and Pause abort the HTTP, in-process or subscription call through its signal; the HTTP/in-process completion retains its two-minute timeout. A completion nested inside an assistant turn or workspace job inherits that operation's activity and cancellation through `withActivity`, so it is counted once. Ending one completion leaves other active calls alone.
 
@@ -406,7 +406,7 @@ Error turns are saved but never enter model history as answers; without a valid 
 1. Add it beside its domain in `assistant/tools/` with `defineTool`: bounded, clearly named arguments; return real IDs and links.
 2. Reuse the existing route or service for authorization and validation. Set `outsideTransaction` for network calls (never inside a Hub transaction) and `alwaysHold` where the write must always wait.
 3. Register Hub tools in `registry.ts`; app tools also need metadata and resolution in `apps.ts`. Extend module and sharing restrictions as needed.
-4. Add the tool name and a short recipe to the right `skills/*.md` (its `tools:` line decides when it is shown).
+4. Add the tool name and a short recipe to the right guide in `skills/ensemble/references/` (its `tools:` line decides when it is shown, §10.1).
 5. Test scope, stale input, Apply/Retry and failure; check Chat and Responses schema envelopes where affected.
 6. Update this guide, [34](34_ASSISTANT_ACTIONS.md), [00](00_PROJECT_OVERVIEW.md) and the feature's doc in the same change.
 

@@ -1,5 +1,5 @@
 /**
- * Learning personal skills from completed work before it moves to Trash (docs/04 §5, docs/07 §1).
+ * Learning personal skills from completed work before it moves to Trash (docs/04 §4, docs/07 §1).
  *
  * Completed tasks and deliverables past the completed window wait in Completed until at least
  * `SKILL_LEARNING_MIN_ITEMS` of them have gathered. Ensemble then gives a day's notice, reads the batch
