@@ -43,9 +43,6 @@ type ConfigOption = { id?: string; currentValue?: string; options?: Array<{ valu
 const str = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value : null);
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 
-/** The input fields only Copilot's grep takes (its glob takes `pattern` and `path` alone). */
-const GREP_FIELDS = ["output_mode", "glob", "type", "-i", "-n", "-A", "-B", "-C", "head_limit", "multiline"];
-
 /** Whether any brace word of a pattern names a place; one with too many to expand might. */
 function namesAnyPlace(pattern: string): boolean {
   const words = braceExpand(pattern);
@@ -92,12 +89,11 @@ export function copilotCalls(toolCall: ToolCall, announced?: string | null): Eng
     case "search": {
       const named = [raw.path, ...(Array.isArray(raw.paths) ? raw.paths : [raw.paths])].map(str);
       const paths = [...new Set([...locations, ...named.filter((path): path is string => Boolean(path))])];
-      // A grep says so by its own fields (`output_mode`, `-n`, `head_limit`…): its pattern is a regex, never a place. Else
-      // failing closed: a call titled a glob, or one whose pattern names a place in any of its brace words (absolute, from
-      // `~`, with `..`), is judged for where it looks.
+      // Failing closed: a call titled a glob, or whose pattern names a place in any of its brace words (absolute, from `~`,
+      // with `..`; one with too many words counts), is judged for where it looks, even when it also carries a grep's own
+      // fields (`output_mode`, `-n`…): a grep's regex shaped like a place only makes the check wider.
       const pattern = str(raw.pattern);
-      const grep = GREP_FIELDS.some((field) => field in raw);
-      const glob = pattern && !grep && (/\bglob\b/i.test(`${announced ?? ""} ${toolCall.title ?? ""}`) || namesAnyPlace(pattern)) ? pattern : null;
+      const glob = pattern && (/\bglob\b/i.test(`${announced ?? ""} ${toolCall.title ?? ""}`) || namesAnyPlace(pattern)) ? pattern : null;
       return [{ tool: glob ? "Glob" : "Grep", input: { ...(paths.length ? { paths } : {}), ...(glob ? { pattern: glob } : {}) } }];
     }
     case "fetch":

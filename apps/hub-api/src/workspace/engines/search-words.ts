@@ -27,6 +27,9 @@ type SearchTool = {
   recursiveShort?: string;
   recursiveLong?: readonly string[];
   directories?: { short: string; long: string };
+  /** Options that make it follow links to folders (`rg -L`, `grep -R`): its folders reach wherever their links lead. */
+  followShort?: string;
+  followLong?: readonly string[];
   /** ugrep's depth options read folders too: `-1` … `-9`, `-35`, `--depth=N`. */
   depth?: boolean;
   /** It reads every folder it is given whatever its options. */
@@ -51,6 +54,8 @@ const GREP: SearchTool = {
   patternLong: ["regexp", "file"],
   recursiveShort: "rR",
   recursiveLong: ["recursive", "dereference-recursive"],
+  followShort: "R",
+  followLong: ["dereference-recursive"],
   directories: { short: "d", long: "directories" },
   depth: true,
   always: false,
@@ -77,6 +82,8 @@ const RG: SearchTool = {
   ],
   patternShort: "ef",
   patternLong: ["regexp", "file", "files", "type-list"],
+  followShort: "L",
+  followLong: ["follow"],
   always: true,
   abbreviates: false,
   globValues: ["g", "glob", "iglob"],
@@ -87,6 +94,8 @@ const AG: SearchTool = {
   short: "Ggmp",
   long: ["depth", "file-search-regex", "ignore", "ignore-dir", "max-count", "pager", "path-to-ignore", "workers", "color-line-number", "color-match", "color-path"],
   patternShort: "g",
+  followShort: "f",
+  followLong: ["follow"],
   always: true,
   abbreviates: true,
 };
@@ -115,6 +124,8 @@ const FD: SearchTool = {
     "extension", "type", "max-depth", "min-depth", "exact-depth", "exclude", "color", "threads", "size", "changed-within", "changed-before",
     "change-newer-than", "change-older-than", "owner", "max-results", "format", "path-separator", "batch-size", "ignore-file", "base-directory", "search-path",
   ],
+  followShort: "L",
+  followLong: ["follow"],
   always: true,
   abbreviates: false,
   folderValues: ["base-directory", "search-path"],
@@ -154,8 +165,9 @@ const PLACE = /^(?:~|[\\/]|[A-Za-z]:[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)/;
 export const namesPlace = (value: string): boolean => PLACE.test(value);
 
 /** The folders a search's words name, and whether it reads folders at all (`SearchTool`; see the top of this file). */
-function readSearch(tool: SearchTool, args: string[]): { folders: string[]; recursive: boolean } {
+function readSearch(tool: SearchTool, args: string[]): { folders: string[]; recursive: boolean; follows: boolean } {
   let patternGiven = false;
+  let follows = false;
   let recursive = tool.always;
   let options = true;
   let other = false;
@@ -194,6 +206,7 @@ function readSearch(tool: SearchTool, args: string[]): { folders: string[]; recu
         continue;
       }
       if (readsAny(tool.recursiveLong, name) || (tool.depth && reads("depth", name))) recursive = true;
+      if (readsAny(tool.followLong, name)) follows = true;
       if (readsAny(tool.patternLong, name)) patternGiven = true;
       // Only an exact name that must have a value takes the next word.
       const takes = attached === undefined && tool.long.includes(name);
@@ -212,6 +225,7 @@ function readSearch(tool: SearchTool, args: string[]): { folders: string[]; recu
         }
         if (tool.depth && /[0-9]/.test(letter)) recursive = true;
         if (tool.recursiveShort?.includes(letter)) recursive = true;
+        if (tool.followShort?.includes(letter)) follows = true;
         if (tool.patternShort?.includes(letter)) patternGiven = true;
         if (tool.short.includes(letter)) {
           const attached = at + 1 < arg.length ? arg.slice(at + 1) : undefined;
@@ -226,7 +240,7 @@ function readSearch(tool: SearchTool, args: string[]): { folders: string[]; recu
     plain.push(arg);
   }
   // A pattern given by an option, wherever it stands, leaves every plain word a place; otherwise the first is the pattern.
-  return { folders: [...(patternGiven ? plain : plain.slice(1)), ...folders], recursive };
+  return { folders: [...(patternGiven ? plain : plain.slice(1)), ...folders], recursive, follows };
 }
 
 /** Git's own options before its subcommand that take the next word. */
@@ -251,6 +265,41 @@ function gitGrep(argv: string[]): { at: string | null; args: string[] } | null {
     return arg === "grep" ? { at, args: argv.slice(index + 1) } : null;
   }
   return null;
+}
+
+/** `find`'s options before its folders; `-D` and `-O` take a value. */
+const FIND_OPTIONS = /^-(H|L|P|D|O\d*)$/;
+
+/** `find -L … ` or `find … -follow`: the folders it walks following links (none: the one it runs in). Null when it follows none. */
+function findFollowing(argv: string[]): string[] | null {
+  let follows = argv.includes("-follow");
+  const folders: string[] = [];
+  let index = 1;
+  for (; index < argv.length && FIND_OPTIONS.test(argv[index]!); index += 1) {
+    if (argv[index] === "-L") follows = true;
+    if (argv[index] === "-D") index += 1;
+  }
+  for (; index < argv.length && !/^[-(!]/.test(argv[index]!); index += 1) folders.push(argv[index]!);
+  return follows ? folders : null;
+}
+
+/**
+ * The words naming the folders a search walks following links (`rg -L`, `rg --follow`, `grep -R`, `grep
+ * --dereference-recursive`, `ag -f`, `fd -L`, `find -L`, `find … -follow`): none when it walks the folder it runs in.
+ * Null for a command that follows no links. Where a link leads is not in the words: the judges look (`followRefusal`).
+ */
+export function followedWords(argv: string[]): string[] | null {
+  let words = argv;
+  let name = searchProgram(words[0] ?? "");
+  if (name === "busybox" && words.length > 1) {
+    words = words.slice(1);
+    name = searchProgram(words[0]!);
+  }
+  if (name === "find" || name === "gfind") return findFollowing(words);
+  const tool = TOOLS[name];
+  if (!tool) return null;
+  const { folders, recursive, follows } = readSearch(tool, words.slice(1));
+  return recursive && follows ? folders : null;
 }
 
 /**

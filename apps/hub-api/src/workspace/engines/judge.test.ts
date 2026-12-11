@@ -15,7 +15,7 @@ const { attachedValues, globMatches, outsidePath, readsOnly, segmentReadsOnly } 
 const { gitWrites } = await import("../git-read.js");
 const { braceExpand, everyValue, expandWord, hasGlob, knownValues, MAX_COMMAND, parseShell } = await import("../shell-parse.js");
 const { claudeFilesystem, claudeSettings } = await import("./claude-code.js");
-const { globRefusal, outsideRefusal } = await import("../guard.js");
+const { globRefusal, jailPath, outsideRefusal } = await import("../guard.js");
 type Ctx = Parameters<typeof judgeEngineCall>[0];
 
 const root = join(workspace, "runs", "job-1");
@@ -1610,7 +1610,21 @@ test("a search never reads through a folder holding keys, sign-ins or Ensemble's
     assert.equal((await judgeEngineCall(many.run, { tool: "Glob", input: { pattern: places(MAX_SEARCH_PLACES) } })).decision, "allow");
     assert.ok(many.asked.length <= MAX_SEARCH_PLACES, `${many.asked.length} questions`);
     assert.equal((await judgeEngineCall(ctx({ root: folder }), { tool: "Glob", input: { pattern: `{${Array.from({ length: 40 }, (_, index) => `src/f${index}`).join(",")}}/*.ts` } })).decision, "allow", "places in the folder are not counted");
-    // A run whose own folder holds a protected one (the workspace, with Ensemble's git helper) searches its folder.
+    // A search that follows links: never from outside the run's folder, nor through a link in it to Ensemble's data.
+    const linked = join(folder, "linked");
+    symlinkSync(join(base, "data"), linked);
+    try {
+      for (const command of ["rg -L token", "rg --follow token .", "grep -R token .", "grep --dereference-recursive token .", "find -L . -type f", "find . -follow -name x", `rg -L token ${join(base, "other")}`]) {
+        assert.equal((await judgeEngineCall(ctx({ root: folder }), { tool: "Bash", input: { command } })).decision, "deny", command);
+        assert.equal((await judgeFloor(folder, { tool: "Bash", input: { command } })).decision, "deny", `floor: ${command}`);
+      }
+      for (const command of ["rg token", "grep -rn token .", "rg -L TODO src", "find . -type f"]) {
+        assert.equal((await judgeEngineCall(ctx({ root: folder }), { tool: "Bash", input: { command } })).decision, "allow", command);
+      }
+    } finally {
+      rmSync(linked);
+    }
+        // A run whose own folder holds a protected one (the workspace, with Ensemble's git helper) searches its folder.
     assert.equal((await judgeEngineCall(ctx({ root: workspace }), { tool: "Grep", input: { pattern: "x", path: "." } })).decision, "allow");
     // The chats' floor: the same refusals by tool and by command, the same searches in the turn's folder.
     for (const [tool, input] of refused) {
@@ -1624,6 +1638,26 @@ test("a search never reads through a folder holding keys, sign-ins or Ensemble's
     else process.env.ENSEMBLE_REMOTE_STATE_DIR = saved;
     rmSync(base, { recursive: true, force: true });
   }
+});
+
+test("a run or turn whose folder is the workspace never changes Ensemble's git helper there", async () => {
+  const helper = join(workspace, ".askpass", "git-askpass.sh");
+  const run = ctx({ root: workspace });
+  for (const call of [
+    { tool: "Write", input: { file_path: helper } },
+    { tool: "Edit", input: { file_path: ".askpass/git-askpass.sh" } },
+    { tool: "Bash", input: { command: "echo x >> .askpass/git-askpass.sh" } },
+    { tool: "Bash", input: { command: `cp evil.sh ${helper}` } },
+    { tool: "Bash", input: { command: "cp evil.sh .askpass/git-askpass.sh" } },
+  ]) {
+    const answer = await judgeEngineCall(run, call);
+    assert.equal(answer.decision, "deny", JSON.stringify(call));
+    assert.match(answer.message ?? "", /git sign-in helper/, JSON.stringify(call));
+    assert.equal((await judgeFloor(workspace, call)).decision, "deny", `floor: ${JSON.stringify(call)}`);
+  }
+  // Ensemble's own tools open no path there either; the rest of the workspace stays the run's.
+  await assert.rejects(jailPath(workspace, ".askpass/git-askpass.sh"), /git sign-in helper/);
+  assert.equal((await judgeEngineCall(run, { tool: "Write", input: { file_path: join(workspace, "runs", "notes.md") } })).decision, "allow");
 });
 
 test("which shell words a search reads through: every plain word after its pattern and the folders its options name, none for its own folder; other commands are no search", () => {
@@ -1690,9 +1724,10 @@ test("Copilot's and Cursor's searches are searches for the judge: each folder th
   assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "x", paths: ["/w/a", home] } }), [{ tool: "Grep", input: { paths: ["/w/a", home] } }]);
   assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "~/**/id_*" } }, "glob"), [{ tool: "Glob", input: { pattern: "~/**/id_*" } }]);
   assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "^/home/x" } }), [{ tool: "Grep", input: {} }], "a grep's regex is no place");
-  // A grep says so by its own fields: its regex is never a place, `../utils` and `/api/users` included.
-  assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "../utils", output_mode: "content" } }), [{ tool: "Grep", input: {} }]);
-  assert.deepEqual(copilotCalls({ kind: "search", title: "glob", rawInput: { pattern: "/api/users", "-n": true, paths: "src" } }), [{ tool: "Grep", input: { paths: ["src"] } }]);
+  // Failing closed even with a grep's own fields: a call titled a glob, or a pattern that names a place, is a Glob.
+  assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "~/**/id_*", output_mode: "content" } }), [{ tool: "Glob", input: { pattern: "~/**/id_*" } }]);
+  assert.deepEqual(copilotCalls({ kind: "search", title: "glob", rawInput: { pattern: "*.ts", "-n": true, paths: "src" } }), [{ tool: "Glob", input: { paths: ["src"], pattern: "*.ts" } }]);
+  assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern: "TODO", output_mode: "content", paths: "src" } }), [{ tool: "Grep", input: { paths: ["src"] } }]);
   // A brace word that names a place counts.
   for (const pattern of ["{~/.ssh,src}/*", "{src,/etc}/*"]) {
     assert.deepEqual(copilotCalls({ kind: "search", rawInput: { pattern } }), [{ tool: "Glob", input: { pattern } }], pattern);

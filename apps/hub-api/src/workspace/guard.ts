@@ -272,7 +272,7 @@ export function outsideRefusal(real: string, write: boolean, home = HOME): strin
   // A run reads only the skills it was given there, before this floor (tools.ts `runSkillRead`).
   if (isEnsembleData(real, { home })) return "Ensemble's own data is off limits.";
   // Ensemble's git helper runs with the person's GitHub token: nothing a run starts may touch it.
-  if ([knownWorkspace(), configuredWorkspace()].some((workspace) => within(join(workspace, ".askpass"), real))) return "Ensemble's git sign-in helper is off limits.";
+  if (inAskpass(real)) return ASKPASS_OFF_LIMITS;
   // Copies of the files attached to tasks, made for the run to read.
   if (write && [knownWorkspace(), configuredWorkspace()].some((workspace) => within(join(workspace, "files"), real))) return "Attached files are read-only copies. Save your work in your own folder.";
   if (write && (within(ENSEMBLE_SOURCE, real) || within(real, ENSEMBLE_SOURCE))) return "This is Ensemble's own code: a run does not change it.";
@@ -409,6 +409,14 @@ export async function resolveWorkFolder(input: string): Promise<string> {
 }
 
 /** A path the agent or terminal named, resolved inside root. Links that leave root are refused. */
+/** Said of Ensemble's git helper (`<workspace>/.askpass`). */
+export const ASKPASS_OFF_LIMITS = "Ensemble's git sign-in helper is off limits.";
+
+/** A path in Ensemble's git helper folder (`<workspace>/.askpass`), which runs with the person's GitHub token: refused even in a run whose folder is the workspace. */
+export function inAskpass(real: string): boolean {
+  return [knownWorkspace(), configuredWorkspace()].some((workspace) => within(join(workspace, ".askpass"), real));
+}
+
 export async function jailPath(root: string, candidate: string, mustExist = false): Promise<string> {
   const full = resolve(root, candidate || ".");
   if (!within(root, full)) throw new GuardError(`${candidate} is outside ${root}.`);
@@ -417,8 +425,10 @@ export async function jailPath(root: string, candidate: string, mustExist = fals
     try {
       const real = await realpath(probe);
       if (!within(root, real)) throw new GuardError(`${candidate} leads outside the allowed folder through a link.`);
-      if (probe === full) return real;
-      return join(real, relative(probe, full));
+      const found = probe === full ? real : join(real, relative(probe, full));
+      // A folder that is the workspace holds Ensemble's git helper: never a path a tool opens, even there.
+      if (inAskpass(found)) throw new GuardError(ASKPASS_OFF_LIMITS);
+      return found;
     } catch (error) {
       if (error instanceof GuardError) throw error;
       if (mustExist) throw new GuardError(`${candidate} does not exist.`);

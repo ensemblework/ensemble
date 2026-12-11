@@ -482,8 +482,9 @@ export type TeamPacket = { roles: string[]; how: string[] };
 
 export type BuiltPacket = { prompt: string; record: PacketRecord };
 
+/** The packet's lasting rules. Its own authority and every-part lines (code/05, code/06): the shared ones speak of a node's memories, charter and tone. */
 const STABLE: SectionRequest["name"][] = [
-  "constitution/01-authority",
+  "code/05-authority",
   "constitution/02-task-flow",
   "constitution/03-acting",
   "constitution/04-asking",
@@ -491,7 +492,7 @@ const STABLE: SectionRequest["name"][] = [
   "constitution/08-knowledge",
   "constitution/10-sources",
   "constitution/12-records",
-  "constitution/13-every-part",
+  "code/06-every-part",
   "code/02-rules",
   "code/03-report",
   "code/04-done",
