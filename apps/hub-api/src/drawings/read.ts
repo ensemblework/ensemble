@@ -27,15 +27,18 @@ function inlineText(nodes: readonly PageNode[] | undefined): string {
     .join("");
 }
 
+/** Mentions the editor draws as cards of their own (a diagram, a plot, a file), which are no text in its lines. */
+const CARD_MENTIONS = new Set(["diagram", "plot", "file"]);
+
 /**
  * A line's words as the page editor's text has them, to find the line a note keeps (`AnchorLine`): a mention as
- * `@label`, as the editor writes it; nothing for a line break or an equation, which are no text there.
+ * `@label`, as the editor writes it; nothing for a card, a line break or an equation, which are no text there.
  */
 function lineText(nodes: readonly PageNode[] | undefined): string {
   return (nodes ?? [])
     .map((node) => {
       if (node.type === "text") return node.text ?? "";
-      if (node.type === "mention") return `@${String(node.attrs?.label ?? "")}`;
+      if (node.type === "mention") return CARD_MENTIONS.has(String(node.attrs?.kind ?? "")) ? "" : `@${String(node.attrs?.label ?? "")}`;
       if (node.type === "hardBreak" || node.type === "inlineMath") return "";
       return lineText(node.content);
     })

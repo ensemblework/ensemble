@@ -97,7 +97,7 @@ test("a note's line is found among a block's lines as the page finds it: by its 
   assert.equal(lineIndexFor(lines, "list", { quote: "Maybe", prefix: "Ship it?", suffix: "Later", start: 11 }), 3);
 });
 
-test("a line's words are read as the page has them: a mention with its @, no line break, no equation", () => {
+test("a line's words are read as the page has them: a mention with its @, no card, line break or equation", () => {
   const item = (content: unknown[]) => ({ type: "listItem", content: [{ type: "paragraph", content }] });
   const { lines } = pageLines({
     type: "doc",
@@ -109,11 +109,12 @@ test("a line's words are read as the page has them: a mention with its @, no lin
           item([{ type: "text", text: "Ask " }, { type: "mention", attrs: { label: "Mira", kind: "people", id: "p1" } }]),
           item([{ type: "text", text: "Two" }, { type: "hardBreak" }, { type: "text", text: "lines" }]),
           item([{ type: "text", text: "Area " }, { type: "inlineMath", attrs: { latex: "x^2" } }]),
+          item([{ type: "text", text: "See " }, { type: "mention", attrs: { label: "Flow", kind: "diagram", id: "d1" } }, { type: "mention", attrs: { label: "Q3.pdf", kind: "file", id: "f1" } }]),
         ],
       },
     ],
   });
-  assert.deepEqual(lines.map((line) => line.raw), ["Ask @Mira", "Twolines", "Area "]);
+  assert.deepEqual(lines.map((line) => line.raw), ["Ask @Mira", "Twolines", "Area ", "See "], "a diagram, plot or file card is no text in the line");
   assert.equal(lineIndexFor(lines, "list", { quote: "Ask @Mira", prefix: "", suffix: "Twolines", start: 0 }), 0);
   assert.equal(lineIndexFor(lines, "list", { quote: "Twolines", prefix: "Ask @Mira", suffix: "Area ", start: 9 }), 1);
 });

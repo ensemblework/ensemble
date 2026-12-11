@@ -237,18 +237,22 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
 
   // The diagram as the editor draws it: blocks with no saved position are placed the way the
   // editor places them, in the viewer's theme, with its ink over it. `title=0` leaves the title out (a card shows it).
+  // For a client that draws the ink itself over the picture (the phone app's pen): `ink=0` leaves the ink out, and
+  // `boxes=1` marks each block and text box with its id and box, for ink to hang on.
   app.get("/api/diagrams/:id/svg", async (request, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const query = z.object({ theme: z.enum(["light", "dark"]).default("light"), title: z.enum(["0", "1"]).default("1") }).parse(request.query ?? {});
+    const query = z
+      .object({ theme: z.enum(["light", "dark"]).default("light"), title: z.enum(["0", "1"]).default("1"), ink: z.enum(["0", "1"]).default("1"), boxes: z.enum(["0", "1"]).default("0") })
+      .parse(request.query ?? {});
     const row = await db.blockDiagram.findFirst({ where: { id, userId: request.userId, deletedAt: null }, select: { document: true, version: true } });
     if (!row) return notFound(reply);
     // Ink (build decision D3) is the diagram's drawing page. Ink writes leave the diagram's version alone, so the
     // key has the page's seq too.
-    const inkPage = hasModule(request.modules, "drawings")
+    const inkPage = query.ink === "1" && hasModule(request.modules, "drawings")
       ? await db.drawingPage.findFirst({ where: { userId: request.userId, document: { targetKind: "diagram", targetId: id } }, select: { id: true, seq: true } })
       : null;
     // Placing blocks and routing lines is the costly part, and a version never changes: draw it once.
-    const sameDiagram = `${id}:${query.theme}:${query.title}:`;
+    const sameDiagram = `${id}:${query.theme}:${query.title}:${query.ink}:${query.boxes}:`;
     const key = `${sameDiagram}${row.version}:${inkPage?.seq ?? 0}`;
     let svg = svgCache.get(key);
     if (!svg) {
@@ -259,6 +263,7 @@ export async function diagramRoutes(app: FastifyInstance): Promise<void> {
         theme: query.theme,
         // Ink on a block is drawn on the block's box; ink on a deleted block is left out, as the editor hides it.
         overlay: ink.length ? (boxes) => inkOnNodes(ink, boxes, query.theme, { path: cachedStrokePath }) : undefined,
+        blockBoxes: query.boxes === "1",
       });
       rememberSvg(key, sameDiagram, svg);
     }

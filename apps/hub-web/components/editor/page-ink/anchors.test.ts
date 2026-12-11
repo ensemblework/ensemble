@@ -345,13 +345,15 @@ describe("ink beside a line inside a block", () => {
   });
 
   it("keeps a stroke of the same burst of writing on its note's line, so one note over two lines stays one", () => {
-    // The note's first line is beside line 1; its second line of writing, 6 px below, is beside line 2.
-    const first = { box: { minX: 700, minY: 22, maxX: 760, maxY: 38 }, line: 1, recent: true };
+    // The note's first line (two strokes) is beside line 1; its second line of writing, 6 px below, is beside line 2.
+    const first = { box: { minX: 700, minY: 22, maxX: 760, maxY: 38 }, line: 1, recent: true, strokes: 2 };
     assert.equal(sharedLine({ minX: 702, minY: 44, maxX: 750, maxY: 58 }, [first], 12), 1, "written in one go: the note's line");
     assert.equal(sharedLine({ minX: 702, minY: 64, maxX: 750, maxY: 78 }, [first], 12), undefined, "further: a note of its own");
     assert.equal(sharedLine({ minX: 702, minY: 44, maxX: 750, maxY: 58 }, [{ ...first, recent: false }], 12), undefined, "written apart: its own line");
     // The nearer of two notes, and a note that hangs on the block itself.
-    assert.equal(sharedLine({ minX: 702, minY: 44, maxX: 750, maxY: 58 }, [first, { box: { minX: 700, minY: 60, maxX: 760, maxY: 70 }, line: null, recent: true }], 12), null);
+    assert.equal(sharedLine({ minX: 702, minY: 44, maxX: 750, maxY: 58 }, [first, { box: { minX: 700, minY: 60, maxX: 760, maxY: 70 }, line: null, recent: true, strokes: 2 }], 12), null);
+    // A burst of one stroke so far (a tick) is not yet a note to join.
+    assert.equal(sharedLine({ minX: 702, minY: 44, maxX: 750, maxY: 58 }, [{ ...first, strokes: 1 }], 12), undefined);
   });
 
   it("keeps notes beside neighbouring list items apart: items 26.4 px apart, as the page sets them", () => {
@@ -364,7 +366,13 @@ describe("ink beside a line inside a block", () => {
     const tick = (item: number) => ({ box: { minX: 700, minY: item * pitch + 7, maxX: 712, maxY: item * pitch + 19 }, line: item, recent: true });
     assert.equal(sharedLine(tick(1).box, [tick(0)], 12), undefined);
     assert.equal(sharedLine(tick(2).box, [tick(0), tick(1)], 12), undefined, "no chain down the list");
+    // Quick taller ticks (19 px), one stroke each: none joins the one before.
+    const tall = (item: number) => ({ ...note(item, true), strokes: 1 });
+    assert.equal(sharedLine(tall(1).box, [tall(0)], 18.4), undefined);
     // A stroke over a note written earlier (crossing a t, a dot): that note's line.
     assert.equal(sharedLine({ minX: 702, minY: pitch + 12, maxX: 712, maxY: pitch + 12 }, [note(1)], 12), 1);
+    // But not a tick in the left gutter at the height of a brace in the right margin, however it overlaps.
+    const brace = { box: { minX: 700, minY: 4, maxX: 716, maxY: 3 * pitch }, line: 2 };
+    assert.equal(sharedLine({ minX: -30, minY: 6, maxX: -18, maxY: 18 }, [brace], 12), undefined);
   });
 });
