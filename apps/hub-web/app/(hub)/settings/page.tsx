@@ -66,9 +66,13 @@ export default function SettingsPage() {
   // drawing tools: hidden on a device that does not draw.
   const drawings = useDrawingTools();
   const guestTabs: SettingsTab[] = [...(access.guest ? ["data"] as SettingsTab[] : []), ...(platform.mobile ? ["shortcuts"] as SettingsTab[] : []), ...(!nodes.offered ? ["nodes"] as SettingsTab[] : []), ...(drawings !== true ? ["handwriting"] as SettingsTab[] : [])];
-  // A device with drawing tools hidden lands where they can be turned back on.
+  // A device with drawing tools hidden lands where they can be turned back on. The device says no before the
+  // shell loads; where to send the person waits for the space's module.
   const drawingsModule = useOpenModuleState("drawings");
-  useEffect(() => { if (drawings === false && location.tab === "handwriting") navigateSettings(drawingsModule ? { tab: "appearance", anchor: "this-device" } : { tab: "account" }); }, [drawings, drawingsModule, location.tab]);
+  useEffect(() => {
+    if (drawings !== false || drawingsModule === null || location.tab !== "handwriting") return;
+    navigateSettings(drawingsModule ? { tab: "appearance", anchor: "this-device" } : { tab: "account" });
+  }, [drawings, drawingsModule, location.tab]);
   useEffect(() => {
     if (nodes.ready && !nodes.offered && location.tab === "nodes") navigateSettings({ tab: "account" });
   }, [nodes.ready, nodes.offered, location.tab]);
