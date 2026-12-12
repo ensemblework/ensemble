@@ -246,7 +246,11 @@ function inkRules(kind: "page" | "task" | "diagram" | "meeting", write: "edit" |
     { method: "GET", url: `${base}/pages/:pageId/elements`, role: "view", bind },
   ];
   if (write) {
-    rules.push({ method: "POST", url: base, role: write, bind }, { method: "POST", url: `${base}/pages/:pageId/elements`, role: write, bind });
+    rules.push(
+      { method: "POST", url: base, role: write, bind },
+      { method: "PATCH", url: base, role: write, bind },
+      { method: "POST", url: `${base}/pages/:pageId/elements`, role: write, bind },
+    );
   }
   return rules;
 }
