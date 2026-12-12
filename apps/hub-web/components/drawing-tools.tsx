@@ -1,17 +1,15 @@
 "use client";
 
-import { useCallback, useMemo, type ReactNode } from "react";
+import { useCallback, useMemo } from "react";
 import { PenLine, PenOff } from "lucide-react";
 import { setDeviceDrawingTools, useDeviceDrawingTools } from "@/lib/drawing-tools";
 import { useOpenModuleState } from "@/lib/module-flag";
 import { useToast } from "./toast";
 import { MenuItem, SettingRow, Toggle } from "./ui";
+import type { InkToolRowProps } from "./ink/tool-row";
 
-/**
- * The ink tool row's props a host hands it (`InkToolRowProps`): its class, the row's "Hide drawing tools on this
- * device", and the host's own menu items (a Background picker). Spread onto `InkLayer.ToolRow`.
- */
-export type InkRowExtras = { className?: string; onHideOnDevice?: () => void; menuExtra?: ReactNode };
+/** What a host adds to the ink tool row (`InkToolRowProps`): its "Hide drawing tools on this device", its own menu items. */
+export type InkRowExtras = Pick<InkToolRowProps, "onHideOnDevice" | "menuExtra">;
 
 /** The tool row's one-click hide, for every host that shows the row. */
 export function useInkRowHide(): InkRowExtras {
