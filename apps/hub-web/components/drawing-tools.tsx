@@ -1,0 +1,70 @@
+"use client";
+
+import { useCallback } from "react";
+import { PenLine, PenOff } from "lucide-react";
+import { setDeviceDrawingTools, useDeviceDrawingTools } from "@/lib/drawing-tools";
+import { useOpenModuleState } from "@/lib/module-flag";
+import { useToast } from "./toast";
+import { MenuItem, SettingRow, Toggle } from "./ui";
+
+/**
+ * Hides pen and drawing tools on this device at once, with a toast whose Undo shows them again. For the ink tool
+ * row's one-click hide and the page menus.
+ */
+export function useHideDrawingTools(): () => void {
+  const toast = useToast();
+  return useCallback(() => {
+    setDeviceDrawingTools(false);
+    toast("Drawing tools hidden on this device. Turn them on again in Settings › Appearance.", {
+      action: { label: "Undo", run: () => setDeviceDrawingTools(true) },
+    });
+  }, [toast]);
+}
+
+/**
+ * Settings › Appearance › This device. Shown whenever the space has drawings, whatever the switch, so it can be
+ * turned back on after the Handwriting tab and every Draw button are gone.
+ */
+export function DrawingToolsRow() {
+  const on = useDeviceDrawingTools();
+  return (
+    <SettingRow
+      title="Pen and drawing tools on this device"
+      description="Draw buttons, pen writing, Annotate and writing spaces."
+      info="Only this device. Ink made on your other devices still shows here and its pages keep working, and the assistant can still write or draw like you."
+    >
+      <Toggle label="Pen and drawing tools on this device" checked={on} onChange={setDeviceDrawingTools} />
+    </SettingRow>
+  );
+}
+
+/**
+ * A page menu's item: hide drawing tools on this device, or show them again. Nothing while the space has no
+ * drawings. `plain` matches a menu of text-only items (the page's ••• menu).
+ */
+export function DrawingToolsMenuItem({ close, plain = false }: { close: () => void; plain?: boolean }) {
+  const drawings = useOpenModuleState("drawings") === true;
+  const on = useDeviceDrawingTools();
+  const hide = useHideDrawingTools();
+  if (!drawings) return null;
+  const label = on ? "Hide drawing tools on this device" : "Show drawing tools on this device";
+  const run = () => {
+    close();
+    if (on) hide();
+    else setDeviceDrawingTools(true);
+  };
+  if (plain) {
+    return (
+      <button type="button" className="menu-item w-full text-left" onClick={run}>
+        {label}
+      </button>
+    );
+  }
+  const Icon = on ? PenOff : PenLine;
+  return (
+    <MenuItem onClick={run}>
+      <Icon size={13} aria-hidden />
+      {label}
+    </MenuItem>
+  );
+}

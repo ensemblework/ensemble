@@ -16,6 +16,7 @@ import { SAVE_LABELS, canvasKey } from "@/lib/draw/sync";
 import { useDrawingSync } from "@/lib/draw/use-drawing";
 import { blockText, boxOf, describeLine, keyOf, linesOf, nearestLine, pageBlocks, sharedLine, textAnchorFor, textPlace, wordsNear, type BlockLineAt, type Box, type PageBlock } from "./anchors";
 import { drawKey, setDrawMode, useDrawMode } from "./draw-mode";
+import { useDeviceDrawingTools } from "@/lib/drawing-tools";
 import { lowerInkUndoBase, releaseInkUndo, setInkUndo } from "./ink-undo";
 import { type Dirty, LayoutPasses, touched } from "./layout-pass";
 import { remoteCaretsKey } from "../remote-carets";
@@ -59,8 +60,11 @@ export function PageInkLayer({ page, kind, editable, slots, editor, onMention, n
   const key = drawKey(page);
   // A public link only reads ink, even an edit link.
   const writes = editable && !currentLink();
-  const draw = useDrawMode(writes ? key : null);
-  const mode: InkMode = writes ? (draw ? "draw" : "pen") : "off";
+  // With drawing tools hidden on this device the layer only shows ink: a pen scrolls, selects and types like a
+  // finger or a mouse. The page still keeps others' ink on its words (re-anchoring needs `writes`).
+  const tools = useDeviceDrawingTools();
+  const draw = useDrawMode(writes && tools ? key : null);
+  const mode: InkMode = writes && tools ? (draw ? "draw" : "pen") : "off";
   useEffect(() => () => setDrawMode(key, false), [key]);
   return (
     <InkLayer.Root mode={mode} onModeChange={(next) => setDrawMode(key, next === "draw")} pencilText>

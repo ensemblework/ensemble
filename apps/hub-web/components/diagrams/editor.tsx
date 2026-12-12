@@ -57,6 +57,7 @@ import { InkLayer, type InkHostHistory, type InkMode } from "@/components/ink";
 import { isApplePlatform } from "@/lib/platform";
 import { DiagramCanvas, ZoomPill, type DiagramCanvasHandle } from "./canvas";
 import { DiagramInkProvider, type DiagramInkHandle } from "./diagram-ink";
+import { useDeviceDrawingTools } from "@/lib/drawing-tools";
 import type { DiagramCodeHandle } from "./diagram-code";
 import { DiagramFreshness, DiagramMoreMenu } from "./diagram-more";
 import { DiagramExportMenu, EXPORT_KINDS } from "./download-menu";
@@ -243,7 +244,9 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
   // Ink takes input only where the person can edit, the ink has loaded (a stroke before that would never be
   // sent), the window is wider than a phone, and not on a public link (a visitor never writes ink, even on an
   // edit link). Blocks may still be read only in a small window: the text pane needs the room, a pen does not.
-  const inkReadOnly = !inkOn || !canEdit || Boolean(shared?.link) || inkOff || inkStatus === null || (roomy?.width ?? 0) < INK_MIN_WIDTH;
+  // Drawing tools hidden on this device: the ink shows and takes no input, and there is no Draw tool.
+  const deviceTools = useDeviceDrawingTools();
+  const inkReadOnly = !inkOn || !canEdit || Boolean(shared?.link) || inkOff || inkStatus === null || (roomy?.width ?? 0) < INK_MIN_WIDTH || !deviceTools;
   const inkReadOnlyRef = useRef(inkReadOnly);
   inkReadOnlyRef.current = inkReadOnly;
   const inkRef = useRef<DiagramInkHandle | null>(null);

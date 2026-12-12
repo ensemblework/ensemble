@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { PageInk } from "./page-ink";
+import { setDeviceDrawingTools } from "@/lib/drawing-tools";
 
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
 (globalThis as { React?: typeof React }).React = React;
@@ -87,4 +88,16 @@ test("with drawings on the ink layer attaches to the editor's wrapper and settle
   assert.ok(on.reads > 0, "it reads the page's ink");
   assert.equal(on.margin, true, "the surface reaches into the host's margin");
   assert.equal(on.quiet, true, "and the page settles: no effect reruns on its own relayout");
+});
+
+test("with drawing tools hidden on this device the page still reads and shows its ink, and a pen only scrolls and selects", async () => {
+  setDeviceDrawingTools(false);
+  try {
+    const hidden = await open(true);
+    assert.equal(hidden.mode, "off", "view only: a pen is a pointer here, it never starts ink");
+    assert.ok(hidden.reads > 0, "ink made on other devices is still read and drawn");
+    assert.equal(hidden.quiet, true);
+  } finally {
+    setDeviceDrawingTools(true);
+  }
 });

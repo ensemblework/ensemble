@@ -17,6 +17,7 @@ import { acceptsDocument, replaceDocument, type EditorControl } from "./replace-
 import { RemoteCarets } from "./remote-carets";
 import { CollabSync, type CollabBinding } from "./collab";
 import { useModuleState } from "@/lib/use-module";
+import { useDrawingTools } from "@/lib/drawing-tools";
 import { MAX_PAGE_DEPTH } from "./nested-page";
 import { usePeek } from "../shell/peek";
 import { markFreshPage } from "../pages/fresh-page";
@@ -88,8 +89,8 @@ export function BlockEditor({
   const plotsState = useModuleState("plots");
   const plotsStateRef = useRef(plotsState);
   plotsStateRef.current = plotsState;
-  // Insert space is for the pen: offered while drawings is on. Spaces already on a page always show.
-  const drawingsOn = useModuleState("drawings") === true;
+  // Insert space is for the pen: offered while this device can draw (`useDrawingTools`). Spaces already on a page always show.
+  const drawingsOn = useDrawingTools() === true;
   const drawingsRef = useRef(drawingsOn);
   drawingsRef.current = drawingsOn;
   const baseline = useRef<string | null>(null);
