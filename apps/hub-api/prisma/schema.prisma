@@ -2171,6 +2171,8 @@ model DrawingDocument {
   title        String          @default("")
   /// A file's sha256 when its document was made, to notice the original changed under the marks.
   sourceSha256 String?         @map("source_sha256")
+  /// The paper behind the ink (`DRAWING_BACKGROUNDS` in @ensemble/shared-types): null is none. Not for files.
+  background   String?
   createdBy    String?         @map("created_by")
   updatedBy    String?         @map("updated_by")
   createdAt    DateTime        @default(now()) @map("created_at")

@@ -23,6 +23,7 @@ import {
 } from "@ensemble/drawing";
 import { allIds, type DiagramModel } from "@ensemble/block-diagrams";
 import { hasModule } from "@ensemble/shared-types";
+import { drawingBackground, type DrawingBackground } from "@ensemble/shared-types/drawing-backgrounds";
 import { afterCommit } from "../lib/prisma.js";
 import { sseHub } from "../lib/sse.js";
 
@@ -240,6 +241,8 @@ export function documentView(document: DocumentRow, pages: PageRow[], target: Ta
     sourceSha256: document.sourceSha256,
     /** A file whose original changed after these marks were made. */
     sourceChanged: Boolean(target.sha256 && document.sourceSha256 && target.sha256 !== document.sourceSha256),
+    /** The paper behind the ink, the same on every device; `none` when unset. */
+    background: drawingBackground(document.background),
     createdAt: document.createdAt.toISOString(),
     updatedAt: document.updatedAt.toISOString(),
     archivedAt: document.archivedAt?.toISOString() ?? null,
@@ -267,7 +270,7 @@ export async function documentPages(db: Db, documentId: string): Promise<PageRow
 export function publishInkChange(
   space: string,
   target: { kind: TargetKind; id: string | null; taskId: string | null },
-  change: { documentId: string; pageId: string; seq: number; clientId: string | null },
+  change: { documentId: string; pageId: string; seq: number; clientId: string | null; background?: DrawingBackground },
 ): void {
   if (target.kind === "template") return;
   const id = target.id ?? change.documentId;
@@ -367,6 +370,23 @@ export async function documentForTarget(db: PrismaClient, input: { space: string
   return { document, pages: await documentPages(db, document.id), created };
 }
 
+/**
+ * Sets the paper behind a target's ink, making its document (and its one page) when nothing is drawn there yet,
+ * and tells every open view with `drawing.changed` carrying `background`. Its `seq` is the page's own, so a view
+ * that does not know the field fetches nothing. A file keeps its own look.
+ */
+export async function setBackground(db: PrismaClient, input: { space: string; account: string; target: Target; background: DrawingBackground }) {
+  const { target } = input;
+  if (target.kind === "file") throw new DrawingError(400, "A file keeps its own look: it has no background.", "no_background");
+  const made = await documentForTarget(db, { space: input.space, account: input.account, target });
+  if (made.document.archivedAt) throw new DrawingError(404, "This drawing was archived.", "archived");
+  const background = input.background === "none" ? null : input.background;
+  const document = await db.drawingDocument.update({ where: { id: made.document.id }, data: { background, updatedBy: input.account } });
+  const page = made.pages[0];
+  if (page) publishInkChange(input.space, target, { documentId: document.id, pageId: page.id, seq: page.seq, clientId: null, background: input.background });
+  return { document, pages: made.pages };
+}
+
 /** A new whiteboard: its document (the whiteboard's id) and its one page. */
 export async function createWhiteboard(db: PrismaClient, input: { space: string; account: string; title: string }) {
   const document = await db.$transaction(async (tx) => {
@@ -400,7 +420,16 @@ export async function copyInk(
   const bytes = size?.bytes ?? 0;
   if (bytes > 0 && (await spaceInkBytes(db, input.space)) + bytes > INK_SPACE_BYTES) return "full";
   const copy = await db.drawingDocument.create({
-    data: { userId: input.space, targetKind: input.to.kind, targetId: input.to.id, title: source.title, sourceSha256: source.sourceSha256, createdBy: input.account, updatedBy: input.account },
+    data: {
+      userId: input.space,
+      targetKind: input.to.kind,
+      targetId: input.to.id,
+      title: source.title,
+      sourceSha256: source.sourceSha256,
+      background: source.background,
+      createdBy: input.account,
+      updatedBy: input.account,
+    },
   });
   for (const page of await documentPages(db, source.id)) {
     const next = await db.drawingPage.create({
