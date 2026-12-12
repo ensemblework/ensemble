@@ -57,6 +57,7 @@ import { InkLayer, type InkHostHistory, type InkMode } from "@/components/ink";
 import { isApplePlatform } from "@/lib/platform";
 import { DiagramCanvas, ZoomPill, type DiagramCanvasHandle } from "./canvas";
 import { DiagramInkProvider, type DiagramInkHandle } from "./diagram-ink";
+import { useDeviceDrawingTools } from "@/lib/drawing-tools";
 import type { DiagramCodeHandle } from "./diagram-code";
 import { DiagramFreshness, DiagramMoreMenu } from "./diagram-more";
 import { DiagramExportMenu, EXPORT_KINDS } from "./download-menu";
@@ -71,6 +72,7 @@ import { PagePeople } from "../sharing/page-people";
 import { ShareButton } from "../sharing/share-dialog";
 import { windowFrame } from "@/lib/window-frame";
 import { browserFullscreenAllowed } from "@/lib/fullscreen";
+import { useInkRowHide } from "@/components/drawing-tools";
 
 const DiagramCode = dynamic(() => import("./diagram-code").then((mod) => mod.DiagramCode), {
   ssr: false,
@@ -243,7 +245,10 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
   // Ink takes input only where the person can edit, the ink has loaded (a stroke before that would never be
   // sent), the window is wider than a phone, and not on a public link (a visitor never writes ink, even on an
   // edit link). Blocks may still be read only in a small window: the text pane needs the room, a pen does not.
-  const inkReadOnly = !inkOn || !canEdit || Boolean(shared?.link) || inkOff || inkStatus === null || (roomy?.width ?? 0) < INK_MIN_WIDTH;
+  // Drawing tools hidden on this device: the ink shows and takes no input, and there is no Draw tool.
+  const deviceTools = useDeviceDrawingTools();
+  const inkRowExtras = useInkRowHide();
+  const inkReadOnly = !inkOn || !canEdit || Boolean(shared?.link) || inkOff || inkStatus === null || (roomy?.width ?? 0) < INK_MIN_WIDTH || !deviceTools;
   const inkReadOnlyRef = useRef(inkReadOnly);
   inkReadOnlyRef.current = inkReadOnly;
   const inkRef = useRef<DiagramInkHandle | null>(null);
@@ -1016,7 +1021,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
         <div ref={stageRef} className="diagram-stage min-h-0 flex-1" data-arranging={arranging || undefined}>
           {/* Blocks are read only here; on a tablet in portrait or Split View a pen still writes. */}
           <DiagramInkRoot {...inkRootProps}>
-            {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" context="diagram" />}
+            {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" context="diagram" {...inkRowExtras} />}
             <DiagramCanvas ref={canvasRef} model={model} readOnly readable fitTick={fitTick} onSelection={select} onRename={() => undefined} onMove={() => undefined} onConnect={() => undefined} overlay={zoomOnly} />
           </DiagramInkRoot>
         </div>
@@ -1294,7 +1299,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
               Arranging blocks…
             </span>
           ) : null}
-          {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" context="diagram" />}
+          {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" context="diagram" {...inkRowExtras} />}
           <DiagramCanvas
             ref={canvasRef}
             diagramId={id}

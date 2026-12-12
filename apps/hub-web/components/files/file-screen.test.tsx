@@ -8,6 +8,7 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import type { FileRecord } from "@ensemble/shared-types";
 import { bindToast } from "@/lib/toast-bus";
 import { FileScreen } from "./file-screen.js";
+import { setDeviceDrawingTools } from "@/lib/drawing-tools";
 
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
 // The ink layer (annotation) is compiled with the classic JSX runtime here, as its own tests are.
@@ -238,3 +239,19 @@ test("Annotate is absent with drawing off, on files it does not apply to, and fo
   }
 });
 
+
+test("with drawing tools hidden on this device a file has no Annotate, and its marks are still read", async () => {
+  setDeviceDrawingTools(false);
+  const view = await mount("h1", { file: record("h1", "Site plan.png", { kind: "image", mediaType: "image/png" }), bytes: PNG }, { shell: SHELL_DRAWING });
+  try {
+    await waitFor(() => view.calls.some((call) => call.path.startsWith("/api/drawings/file/h1")), "the file's marks read");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    assert.equal(find(/^Annotate$/), undefined, "no Annotate on this device");
+    assert.ok(!view.calls.some((call) => call.path.startsWith("/api/drawings") && call.method !== "GET"), "nothing is written");
+  } finally {
+    await view.done();
+    setDeviceDrawingTools(true);
+  }
+});

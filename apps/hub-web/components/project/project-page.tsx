@@ -21,6 +21,7 @@ import { ProjectBody } from "./project-body";
 import { LinkedWork } from "./linked-work";
 import { isNewProject, UNTITLED_PROJECT } from "./new-project";
 import { DrawButton } from "../editor/page-ink/draw-button";
+import { DrawingToolsMenuItem } from "../drawing-tools";
 
 
 export function ProjectPage({ id, variant = "page" }: { id: string; variant?: "page" | "peek" }) {
@@ -65,6 +66,7 @@ export function ProjectPage({ id, variant = "page" }: { id: string; variant?: "p
         {access.canEdit ? <span className="flex items-center gap-1"><DrawButton page={{ kind: "project", id }} /><Popover align="right" trigger={(open, toggle) => <button type="button" className="icon-btn" aria-label="More project actions" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></button>}>{close => <div onClick={close}>
           <MenuItem onClick={() => save.mutate({ status: data.status === "active" ? "done" : "active" })}>{data.status === "active" ? "Mark project done" : "Reopen project"}</MenuItem>
           <MakeDiagramButton prompt={(tool) => projectDiagramPrompt(id, data.name, tool)} subject={`the project “${data.name}”`} />
+          <DrawingToolsMenuItem close={() => undefined} />
         </div>}</Popover></span> : null}
       </div>
       {access.canEdit ? <PageTitleField label="Project name" untitled={UNTITLED_PROJECT} autoFocus={focusTitle} value={data.name} onSave={name => save.mutate({ name })} /> : <h1 className="text-[34px] font-bold">{data.name}</h1>}

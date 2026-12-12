@@ -16,9 +16,10 @@ import { SkeletonRows } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
 import { useSpaceAccess } from "@/lib/access";
 import { useClientPlatform } from "@/lib/platform";
-import { useModuleState } from "@/lib/use-module";
 import { useNodesTab } from "@/components/nodes/node-shelf";
 import { NodeSurface } from "@/components/nodes/node-surface";
+import { useDrawingTools } from "@/lib/drawing-tools";
+import { useOpenModuleState } from "@/lib/module-flag";
 
 const loading = () => <SkeletonRows count={4} rowClassName="h-28" className="space-y-5" />;
 const AssistantTab = dynamic(() => import("@/components/settings/tab-assistant").then((mod) => mod.AssistantTab), { ssr: false, loading });
@@ -61,10 +62,17 @@ export default function SettingsPage() {
   const platform = useClientPlatform();
   const nodes = useNodesTab();
   // A guest keeps Connections for their own computers (the owner's apps are not shown there); Data is the owner's.
-  // Teach my handwriting goes with the drawings module (docs/stylus-drawing-build.md D6).
-  const drawings = useModuleState("drawings");
+  // Teach my handwriting goes with the drawings module (docs/stylus-drawing-build.md D6) and this device's
+  // drawing tools: hidden on a device that does not draw.
+  const drawings = useDrawingTools();
   const guestTabs: SettingsTab[] = [...(access.guest ? ["data"] as SettingsTab[] : []), ...(platform.mobile ? ["shortcuts"] as SettingsTab[] : []), ...(!nodes.offered ? ["nodes"] as SettingsTab[] : []), ...(drawings !== true ? ["handwriting"] as SettingsTab[] : [])];
-  useEffect(() => { if (drawings === false && location.tab === "handwriting") navigateSettings({ tab: "account" }); }, [drawings, location.tab]);
+  // A device with drawing tools hidden lands where they can be turned back on. The device says no before the
+  // shell loads; where to send the person waits for the space's module.
+  const drawingsModule = useOpenModuleState("drawings");
+  useEffect(() => {
+    if (drawings !== false || drawingsModule === null || location.tab !== "handwriting") return;
+    navigateSettings(drawingsModule ? { tab: "appearance", anchor: "this-device" } : { tab: "account" });
+  }, [drawings, drawingsModule, location.tab]);
   useEffect(() => {
     if (nodes.ready && !nodes.offered && location.tab === "nodes") navigateSettings({ tab: "account" });
   }, [nodes.ready, nodes.offered, location.tab]);

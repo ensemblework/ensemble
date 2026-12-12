@@ -246,6 +246,22 @@ As built (W7, `apps/hub-api/src/drawings/read.ts`, `view.ts`, `transcribe.ts`, `
   - the last pass that learned: its date, habits and words.
   The consent switch stays usable while a pass runs.
 
+## Drawing tools on this device
+
+One account is used on several devices, and often only one of them has a pen. **Pen and drawing tools on this device** is a switch kept in that browser's `localStorage` (`ensemble.drawing-tools` is `off` when hidden; absent means on), never on the account: `lib/drawing-tools.ts`. `useDrawingTools()` is true when the `drawings` module is on and the device's switch is on (null while the shell loads); `useDeviceDrawingTools()` is the switch alone. A change reaches every tab of the browser at once (a window event, and `storage` from other tabs).
+
+| With the switch off | Where |
+| --- | --- |
+| No Draw button on pages, task pages and their peek, project pages and meeting notes | `components/editor/page-ink/draw-button.tsx` |
+| The page ink layer runs in `off` mode: a pen scrolls, selects and taps like a finger or a mouse and never starts ink, and no tool row shows. Ink from other devices is still read and drawn, lost-ink Show and Delete still work, and marks still follow their words as text is edited | `page-ink-layer.tsx` |
+| No writing space from `/space` or the + menu (spaces already on a page stay) | `block-editor.tsx` (`WritingSpace`'s `allowed`) |
+| No Annotate on files, and a pen draws nothing on them; their marks still show | `components/files/file-screen.tsx` |
+| Diagram ink is read only: no Draw tool, no pen ink, no ⌥⇧D (and the shortcut leaves Settings › Shortcuts) | `components/diagrams/editor.tsx`, `tab-shortcuts.tsx` |
+| Settings › Handwriting (Teach my handwriting, How you draw diagrams) is hidden; a link to it opens Settings › Appearance › This device | `app/(hub)/settings/page.tsx` |
+| The Whiteboard leaves the shelf's main row and is listed in All tools (not pinnable there), fully usable | `components/shell/sidebar.tsx`, `shelf-tools.tsx` |
+
+Unchanged: showing ink follows the module alone; links, comments and text selection on a page work as before; the assistant's Write this like me and Draw this like me, and the account's handwriting consent, depend on that consent and the taught hand, not on the device. The switch lives in Settings › Appearance › This device (`DrawingToolsRow`, shown while the space has drawings, whatever the switch, so it can be turned back on), in the ••• menus of pages, task pages and project pages (`DrawingToolsMenuItem`: Hide or Show drawing tools on this device), and in the ink tool row's menu on pages, diagrams and files (the row's `onHideOnDevice`, which every host passes through `useInkRowHide`). Hiding shows a notice with Undo (`useHideDrawingTools`, `components/drawing-tools.tsx`). Tests: `components/drawing-tools.test.tsx`, and the device cases in `page-ink.test.tsx` and `file-screen.test.tsx`.
+
 ## Ink layer API
 
 Engine A lives in `apps/hub-web/components/ink/`. A host composes it around its own content; the layer has no camera.

@@ -587,3 +587,18 @@ test("the credits line warns when this account's credits are used or included AI
     await paused.done();
   }
 });
+
+test("with drawing tools hidden on this device, a Handwriting link waits for the space and opens This device", async () => {
+  window.localStorage.setItem("ensemble.drawing-tools", "off");
+  const view = await mount("http://localhost/settings?tab=handwriting", { "/api/shell": { user: { id: "u1", name: "Mira Chen" }, space: null, modules: "drawings" } });
+  try {
+    await until(() => new URL(window.location.href).searchParams.get("tab") === "appearance", "Appearance");
+    assert.equal(window.location.hash, "#this-device");
+    await until(() => Boolean(document.getElementById("this-device")), "the This device card");
+    assert.match(document.getElementById("this-device")!.textContent ?? "", /Pen and drawing tools on this device/);
+    assert.equal(Array.from(view.host.querySelectorAll('[role="tab"]')).some((tab) => /Handwriting/.test(tab.textContent ?? "")), false, "no Handwriting tab here");
+  } finally {
+    await view.done();
+    window.localStorage.removeItem("ensemble.drawing-tools");
+  }
+});

@@ -17,6 +17,7 @@ import { relative } from "@/lib/format";
 import { useFullscreen } from "@/lib/fullscreen";
 import { useLeaveHeld } from "@/lib/leave-guard";
 import { useModuleOn } from "@/lib/use-module";
+import { useDeviceDrawingTools } from "@/lib/drawing-tools";
 import { BrandLogo, brandName } from "../connectors/brand-logo";
 import { useToast } from "../toast";
 import { Dialog, InfoTip, MenuItem, Popover, Spinner, cx } from "../ui";
@@ -66,6 +67,8 @@ export function FileScreen({ id }: { id: string }) {
   const file = record.data?.file;
   const pages = record.data?.pages ?? [];
   const drawingsOn = useModuleOn("drawings");
+  // Drawing tools hidden on this device: marks still show, a pen and Annotate draw nothing here.
+  const deviceTools = useDeviceDrawingTools();
   // A pen draws on a PDF, a picture or a deck at once; Annotate lets a mouse or a finger draw too.
   const [inkMode, setInkMode] = useState<InkMode>("pen");
   const [inkReadiness, setInkReadiness] = useState<InkReadiness>("unknown");
@@ -100,7 +103,7 @@ export function FileScreen({ id }: { id: string }) {
   // where the viewer cannot take ink (a PDF past INK_PAGES_MAX, a preview that failed).
   const inkable = annotatable(format);
   const annotation = inkable && drawingsOn;
-  const mode: InkMode = canEdit ? inkMode : "off";
+  const mode: InkMode = canEdit && deviceTools ? inkMode : "off";
 
   const convert = async (again = false) => {
     if (pages.length && !again) {
@@ -202,7 +205,7 @@ export function FileScreen({ id }: { id: string }) {
               <span className="max-lg:hidden">{keepsFormatting ? "Convert to a page" : "Make a page"}</span>
             </button>
           ) : null}
-          {annotation && canEdit && inkReadiness !== "none" ? <AnnotateButton active={mode === "draw"} onToggle={() => setInkMode(mode === "draw" ? "pen" : "draw")} /> : null}
+          {annotation && canEdit && deviceTools && inkReadiness !== "none" ? <AnnotateButton active={mode === "draw"} onToggle={() => setInkMode(mode === "draw" ? "pen" : "draw")} /> : null}
           {show === "present" ? (
             <button
               type="button"

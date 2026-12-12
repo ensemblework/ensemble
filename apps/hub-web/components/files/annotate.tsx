@@ -15,6 +15,7 @@ import { useDrawingSync } from "@/lib/draw/use-drawing";
 import { DRAWING_CHANGED_EVENT, LIVE_REOPENED_EVENT } from "@/lib/events";
 import { cx } from "@/components/ui";
 import { FileInkContext, INK_ROW_SPACE, useFileInk, type FileInkParts, type FileInkValue, type InkPages, type InkReadiness, type PageSize, type PageState } from "./file-ink-context";
+import { useInkRowHide } from "@/components/drawing-tools";
 
 export { FileInkDock, FileInkSurface, FilePageInk, INK_PAGES_MAX, INK_ROW_SPACE, useFileInk, useInkRowSpace, useKeptPage, type InkPages, type InkReadiness, type PageSize } from "./file-ink-context";
 
@@ -330,9 +331,10 @@ const viewerOf = (dock: HTMLElement) => dock.parentElement?.parentElement ?? nul
 
 /** The tool row floating over the top of a viewer, outside its scroller, so it never scrolls away. Its parent is positioned. */
 function InkDockPart() {
+  const extras = useInkRowHide();
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 z-30">
-      <InkLayer.ToolRow context="file" area={viewerOf} />
+      <InkLayer.ToolRow context="file" area={viewerOf} {...extras} />
     </div>
   );
 }
