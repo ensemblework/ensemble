@@ -65,9 +65,28 @@
 ## 8. How to sell
 - **Message (agencies):** "Run every client in its own space. Clients see progress and approve deliverables. Your team's AI never mixes one client's data with another's."
 - **Message (managers):** "Know what your team is doing without asking: 1:1s, load and follow-ups in one place."
-- **Pricing:** Team $10–15 per user per month; **free client guests** (they're the viral loop, like Basecamp's).
+- **Pricing:** Team $15 per member a month ($12 annual, ₹499 in India); individual managers and PAs can start on Plus ($5, ₹199). **Free client guests** (they're the viral loop, like Basecamp's). Caps and plans: `../go-to-market/foundations/01-offers-and-pricing.md` §0.
 - **Channels:** agency communities (Agency Hackers, Clutch and GoodFirms listings), freelancer-to-agency growth paths, LinkedIn content, partnerships with Microsoft and Google resellers in India (they sell to SMBs).
 - **Objections:** "We have Microsoft 365 or Google" → "Ensemble reads them. Keep your mail and files; we add the team graph and follow-through." "ClickUp does this" → privacy (local-only or self-host), no AI markup, simpler.
+
+## 8a. Roles inside every firm (added 12 December 2026)
+
+Roles cut across agencies, CA and law firms and startups. PAs, executive assistants, operations managers, founders and independent consultants are often the first person to sign up and the one who brings the firm in.
+
+| Role | Their pain | What to show | One-line pitch |
+|---|---|---|---|
+| PA or executive assistant | Tracking a boss's promises, meetings, travel and follow-ups across mail and WhatsApp | Today desk, reminders, meeting notes to tasks, the assistant drafting follow-ups | "Every promise your boss makes in a meeting becomes a tracked follow-up." |
+| Operations or project manager | Status meetings, chasing owners, weekly reports | Board, routines that draft a weekly status, deliverables | "Your weekly status report drafts itself from the board." |
+| Founder | Too many tools, decisions lost | Pages, meetings, projects, the assistant across all of it | "One place for your company's tasks, docs and decisions, with an assistant that knows all of it." |
+| Independent consultant or freelancer | Several clients, proposals, invoices to chase | One project per client, client guests, pages | "Each client gets a private space; you get one view of every deadline." |
+| Analyst or researcher | Data, charts and write-ups in different tools | Plots, datasets, diagrams and pages together | "Your data, charts and write-up in one page your team can comment on." |
+
+**PAs and EAs are the cheapest way into a firm.** They are numerous, active in online groups, and recommend tools upward. Give them a personal plan they can pay for themselves (Plus at ₹199), and a free weekly-status or follow-up template as the first touch. Find them on LinkedIn by title ("Executive Assistant", "Personal Assistant", "Chief of Staff"); outreach template in `../go-to-market/foundations/02-sales-assets-and-tools.md` §4a.
+
+**Agencies and consultancies, India detail**
+- **Buying trigger:** winning a new retainer, or losing one over slow updates.
+- **Objections:** "ClickUp is cheaper" → free guests and capped usage on a cheap plan; "too complex" → an agency setup that opens with Board, Pages and Meetings only.
+- **One-line pitch:** "Every client in their own space, and your weekly update writes itself."
 
 ## 9. Verdict
 **Priority: 3 of 7** for agencies and consultancies; **low** for generic traditional SMBs. Agencies are also a strong **referral channel**, because every client guest sees Ensemble.

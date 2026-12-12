@@ -1,6 +1,6 @@
 # Playbook: small law firms (1–20 lawyers) and in-house counsel
 
-*Wave 2 (months 4–6). Professional plan (Legal edition). Lawyers buy on trust and referrals, so expect fewer conversations with higher value. Background research: `../../professions/01-lawyers-and-law-firms.md`.*
+*Wave 2 (months 4–6); in the India-first plan of 12 December 2026, small Indian firms and solo advocates start in month 2. Team plan or the India Firm pack (the $30 Professional plan is dropped for now; see `../foundations/01-offers-and-pricing.md` §0). Lawyers buy on trust and referrals, so expect fewer conversations with higher value. Background research: `../../professions/01-lawyers-and-law-firms.md`.*
 
 ## 1. Who exactly
 | Sub-segment | Profile | Entry point |
@@ -20,8 +20,10 @@
 - **Content:** "How to use AI without waiving privilege" guides rank well and bring the right lawyers.
 
 ## 3. What to sell
-- **Design-partner deal** (first 10 firms): Professional free for 6 months, then 50% off for 12.
-- **Professional (Legal):** $30 per lawyer per month, or ₹1,499; staff and paralegals at Team price; clients as free guests.
+- **Design-partner deal** (first 10 firms): Team (or the India Firm pack) free for 6 months, then 50% off for 12.
+- **India Firm pack:** ₹1,499 a month for up to 5 members, then ₹499 per member; clients as free guests. **Solo advocates:** Plus at ₹199 a month.
+- **Abroad:** Team at $15 per member ($12 annual). Legal extras (private AI setup, citations, DOCX redlines) ship inside Team or as services, not as a $30 plan.
+- *Earlier proposal (10 December 2026): Professional (Legal) at $30 per lawyer per month, or ₹1,499.*
 - **Private AI setup service** (connect the firm's own Azure OpenAI or Bedrock key, or local models): free for design partners, otherwise $300–500.
 - **Team Server** for firms that refuse any cloud.
 
@@ -30,6 +32,16 @@
 - **The privilege hook:** recent rulings (for example the *Heppner* decision in February 2026) say consumer AI tools can put privilege at risk. Ensemble's answer: no content logging, your own model keys under zero-retention terms, local-only or self-hosted.
 - **Demo story:** a hearing notice arrives → the date lands on the Deadline wall → the assistant drafts a reply citing the matter's own documents (page and paragraph) → partner reviews and applies → time entry suggested.
 - **Objections:** "We have Clio or Provakil" → "Keep it; Ensemble connects to it." "Is it secure?" → Trust page, DPA, self-host, open code. "SOC 2?" → small firms rarely require it; offer the security pack.
+
+## 4a. India: small firms and solo advocates (added 12 December 2026)
+- **Size:** about 2 million enrolled advocates, about 1.6 million in district and taluka courts (an estimate from [eCourtsIndia](https://blogs.ecourtsindia.com/2026/04/17/district-court-lawyers-forgotten-market/)).
+- **Pains:** hearing dates across courts, drafts spread over email and WhatsApp, juniors who change every year, research notes lost after the matter ends.
+- **Ensemble features that map:** one project per matter, dated tasks for hearings, pages for drafts with history, meeting notes from client calls, files with search, diagrams for case timelines, the assistant summarising documents with Apply and Undo.
+- **Buying trigger:** a missed date or an adjournment, a new junior joining, or a client asking for status updates.
+- **Who decides:** the senior partner, or the advocate in a solo practice. The champion is a tech-friendly junior associate.
+- **Objections:** "We already use a case-management app" → keep it for cause lists; use Ensemble for drafts, research and the team's tasks. "AI makes mistakes" → every change waits for Apply, and Undo works on each one.
+- **One-line pitch:** "Every matter's dates, drafts and notes in one place your juniors can't lose."
+- **Email template and free hearing-date template:** `../foundations/02-sales-assets-and-tools.md` §4a and §4d.
 
 ## 5. Outreach sequence
 | Step | Action |

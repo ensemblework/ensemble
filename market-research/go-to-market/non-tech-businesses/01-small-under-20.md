@@ -7,7 +7,7 @@
 |---|---|---|---|
 | **Digital, creative and marketing agencies** | Design, branding, performance marketing, video, web studios | Many clients, endless status updates, approvals lost in WhatsApp and email | One space per client, free client guests, approvals, auto-drafted weekly updates |
 | **Consultancies** | Management, HR, IT, sustainability, tax advisory | Client documents everywhere, confidential data, proposals | Engagement spaces, private AI on client files, meeting → actions |
-| **Small professional firms** | Architecture studios, CA and accounting firms, recruitment firms | Deadlines, client requests, documents | Deadline desks, client portal, meeting notes |
+| **Small professional firms** | Architecture studios, CA and accounting firms (own playbook: `../ca-firms/ca-and-tax-firms.md`), recruitment firms | Deadlines, client requests, documents | Deadline desks, client portal, meeting notes |
 | **Small D2C or e-commerce teams** | 5–20 people with many vendors | Vendor follow-ups, launches | Board, follow-ups, meetings → tasks |
 
 - **Buyer:** the owner or founder (one decision maker, card payment). **Users:** the whole team plus clients as guests.
@@ -19,7 +19,7 @@
 - **Client-guest viral loop:** every client invited as a guest sees "Powered by Ensemble: try it free."
 
 ## 3. What to sell
-- **Team at $12 / ₹499 per member per month**, with **free client guests**. Design-partner deal for the first 10 agencies.
+- **Team at $15 per member a month ($12 annual) / ₹499**, with **free client guests**; small CA and professional firms in India can take the Firm pack (₹1,499 for up to 5 members). Design-partner deal for the first 10 agencies.
 - **Setup service:** import existing client projects from Notion, Trello, Asana or Drive (free for design partners).
 - **Agency template pack:** Client delivery, Retainer month, Pitch pipeline, Content calendar.
 

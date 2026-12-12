@@ -1,6 +1,6 @@
 # Market research: Ensemble
 
-Written 10 December 2026 (open-source and category sweep added the same day). Covers Ensemble 0.9.20 (the `Ensemblework/ensemble` repo at `main`, its `docs/` folder, and the live hosted app read through Ensemble's own MCP).
+Written 10 December 2026 (open-source and category sweep added the same day). **Updated 12 December 2026** with an India-first go-to-market plan: CA firms, PAs and other roles, outreach templates and weekly targets, an India-first ad calendar, and capped plans at $5, $8 and $15 (see `go-to-market/README.md`). Covers Ensemble 0.9.20 (the `Ensemblework/ensemble` repo at `main`, its `docs/` folder, and the live hosted app read through Ensemble's own MCP).
 
 ## Read in this order
 
@@ -18,6 +18,8 @@ Written 10 December 2026 (open-source and category sweep added the same day). Co
 | 10 | `professions/README.md` | **Ensemble by profession:** lawyers, teachers and edtech, students, design and site engineers (new role), managers and agencies, software engineers, and professions to add (accountants, researchers). Competitors, features, how to sell, priority. | 45 min |
 | 11 | `go-to-market/README.md` | **Go-to-market playbooks:** how to reach each segment (individual developers; tech startups 5–20, 20–100, 100+; non-tech businesses small, mid, large; law firms small and mid; edtech; researchers), plus shared offers and pricing, sales assets, hosting and scaling, pipeline metrics, and a 12-month plan | 60 min |
 | 12 | `advertising/README.md` | **Advertising on $50 a month:** which platforms are worth it (Reddit, X, Meta India, a quarterly LinkedIn boost; not Facebook Marketplace or Google Search), what to show, how to track, kill and scale rules, a 12-month calendar, and targeting per segment | 30 min |
+| 13 | `go-to-market/ca-firms/ca-and-tax-firms.md` | **CA and tax firms in India** (added 12 December 2026): market size, ICAI audit cap, filing calendar, pains, pitch, lead sources, when not to pitch | 10 min |
+| 14 | `go-to-market/international/us-uk-uae.md` | **Expanding to UAE, UK and US startups** (added 12 December 2026): readiness checks, where to find founders, what changes abroad | 5 min |
 
 ## A note on method
 

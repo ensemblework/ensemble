@@ -20,7 +20,7 @@
 
 ## 3. What to sell
 - **Design-partner deal** (first 10): Team free for 6 months, then 50% off.
-- **After that:** Team at $12 / ₹499 per member per month; startup discount of 50% for year 1.
+- **After that:** Team at $15 per member a month ($12 annual) / ₹499; individuals on Plus ($5) or Pro ($8), with every tab available under caps (`../foundations/01-offers-and-pricing.md` §0); startup discount of 50% for year 1.
 - **Land:** the engineering team (5–10 seats). **Expand:** PM, design and founders; then ops and sales on the Manager desk.
 
 ## 4. The message

@@ -18,6 +18,8 @@ Today's onboarding roles (`apps/hub-web/components/onboarding/roles.ts`) are **S
 | 8 | **Doctors and clinics** | Huge need | Yes | **Very high** (health data: HIPAA, DPDP sensitive data) | ❌ **Avoid** until certified. Clinic *admin* work (non-patient) could fit under Manager. |
 | 9 | **Journalists and writers** | Research trail, sources, drafts | Low | Medium (sources) | Templates only (Research trail already fits) |
 
+> **12 December 2026:** CA and tax firms are now a wave-1 segment in India. Full playbook: `../go-to-market/ca-firms/ca-and-tax-firms.md`.
+
 ## Onboarding changes (Recommendation)
 1. Split **"Engineer"** into **"Software engineer"** (current desks) and **"Design and site engineer"** (new desks). Update `roleFromProfession`, since "civil", "mechanical", "structural", "electrical", "architect" and "MEP" currently fall through to `null`, or to "engineer" if the typed text contains "engineer".
 2. Add **"Accountant"** and **"Researcher"** roles, each with 4–6 templates and their own tiles (compliance calendar, filing status, review queue; experiment log, literature, grant deadlines).

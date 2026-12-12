@@ -26,12 +26,16 @@ The number that matters is **cost per activated user**, and later **CAC**. Cheap
 
 ## 3. Targets (starting points; adjust after month 3)
 
+*Updated 12 December 2026 for the capped plans in `../go-to-market/foundations/01-offers-and-pricing.md` §0 (Plus $5, Pro $8, Team $15, India Firm pack ₹1,499; the $30 plan is dropped).*
+
 | Segment | Max cost per sign-up | Max cost per activated user | Max CAC (paying) |
 |---|---|---|---|
-| Developers (global) | $5 | $15 | $24 (3 months of Pro) |
-| Startup teams | $8 | $25 | $180 per team (5 seats × $12 × 3 months) |
+| Developers (global) | $5 | $15 | $24 (3 months of Pro at $8) |
+| Startup teams | $8 | $25 | $225 per team (5 seats × $15 × 3 months) |
 | Agencies (India) | ₹300 | ₹800 | ₹4,500 per team |
-| Law firms | $20 per demo request | — | $270 per firm (3 seats × $30 × 3 months) |
+| CA and law firms (India) | ₹300, or ₹100 per WhatsApp chat | ₹800 | ₹4,500 per firm (Firm pack ₹1,499 × 3 months) |
+| Law firms (abroad, later) | $20 per demo request | — | $135 per firm (3 seats × $15 × 3 months) |
+| Solo users on Plus (India) | ₹100 | ₹300 | ₹600 (Plus ₹199 × 3 months) |
 | Teachers (India) | ₹50 | ₹150 | ₹900 |
 | Students | ₹20 | ₹60 | Free plan: no CAC target; aim for word of mouth |
 
