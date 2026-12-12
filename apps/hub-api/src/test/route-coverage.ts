@@ -455,6 +455,8 @@ export const drawingRouteCoverage: Readonly<Record<string, readonly RouteCheck[]
     return [
       [`GET ${base}`, ["happy-path", "isolation"]],
       [`POST ${base}`, ["happy-path", "isolation", "unknown-id"]],
+      // The background: routes/drawing-background.integration.test.ts.
+      [`PATCH ${base}`, ["happy-path", "isolation", "invalid-input"]],
       [`GET ${base}/pages/:pageId`, ["happy-path", "isolation", "unknown-id"]],
       [`GET ${base}/pages/:pageId/elements`, ["happy-path", "isolation"]],
       [`POST ${base}/pages/:pageId/elements`, ["happy-path", "isolation"]],
