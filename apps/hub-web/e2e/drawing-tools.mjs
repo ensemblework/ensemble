@@ -156,7 +156,7 @@ for (const theme of ["light", "dark"]) {
   assert.match(picked, /contract/, "a pen drag selects text like a mouse");
   await shot(laptop, `laptop-tools-hidden-${theme}`);
   // The page menu offers the tools back.
-  await laptop.page.getByRole("button", { name: /More actions for/ }).click();
+  await laptop.page.locator("#main-content").getByRole("button", { name: /More actions for/ }).click();
   await laptop.page.getByRole("button", { name: "Show drawing tools on this device" }).waitFor();
   await shot(laptop, `laptop-page-menu-show-${theme}`);
   await laptop.page.keyboard.press("Escape");
@@ -202,12 +202,12 @@ for (const theme of ["light", "dark"]) {
 {
   const laptop = await open({});
   assert.ok(await laptop.page.locator("[data-page-draw]").count(), "Draw shows with the tools on");
-  await laptop.page.getByRole("button", { name: /More actions for/ }).click();
+  await laptop.page.locator("#main-content").getByRole("button", { name: /More actions for/ }).click();
   await laptop.page.getByRole("button", { name: "Hide drawing tools on this device" }).click();
   await laptop.page.getByText("Drawing tools hidden on this device").waitFor();
   assert.equal(await laptop.page.locator("[data-page-draw]").count(), 0, "Draw goes at once");
   await shot(laptop, "laptop-hidden-toast-light");
-  await laptop.page.getByRole("button", { name: "Undo" }).click();
+  await laptop.page.locator(".m-toast").getByRole("button", { name: "Undo" }).click();
   await laptop.page.locator("[data-page-draw]").waitFor();
   assert.equal(await laptop.page.evaluate(() => localStorage.getItem("ensemble.drawing-tools")), null);
   await closeView(laptop);
