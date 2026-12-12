@@ -185,7 +185,8 @@ for (const theme of ["light", "dark"]) {
 // 4. Settings: Handwriting is gone here and leads to This device; the switch turns the tools back on.
 for (const theme of ["light", "dark"]) {
   const laptop = await open({ theme, tools: false, path: "/settings?tab=handwriting", wait: "[data-settings-sidebar]" });
-  await laptop.page.waitForURL(/tab=appearance/);
+  // Settings moves itself with history.replaceState: no navigation event to wait for.
+  await until(async () => /tab=appearance/.test(laptop.page.url()), "Handwriting leads to Appearance");
   assert.equal(await laptop.page.getByRole("link", { name: /^Handwriting/ }).count(), 0, "no Handwriting tab");
   const toggle = laptop.page.getByRole("switch", { name: "Pen and drawing tools on this device" });
   await toggle.scrollIntoViewIfNeeded();
