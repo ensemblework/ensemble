@@ -471,3 +471,38 @@ test("the selection bar takes the first free place around the strokes, inside th
   const walled = placeBar(strokes, size, { left: 390, top: 290, right: 510, bottom: 350 }, []);
   assert.ok(walled.left >= 390 && walled.top >= 290 && walled.left + 54 <= 510 && walled.top + 54 <= 350, "kept inside the frame when nothing fits");
 });
+
+test("the eraser's menu: whole strokes or parts of strokes; parts cuts with the frame's live pieces and the tool in hand twice switches back", async () => {
+  const changes: Change[] = [];
+  const mounted = await mount(<Host changes={changes} mode="draw" />);
+  try {
+    const surface = document.querySelector(".ink-surface")!;
+    await stroke(surface, "mouse", [[10, 50], [60, 50], [110, 50]]);
+    const drawn = changes[0]!.changed[0] as FreedrawElement;
+    const options = document.querySelector('[aria-label="Eraser options"]') as HTMLButtonElement;
+    assert.equal(options.getAttribute("aria-expanded"), "false");
+    await act(async () => options.click());
+    const parts = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="radio"].ink-choice')).find((button) => button.textContent?.includes("Erase parts of strokes"))!;
+    assert.equal(parts.getAttribute("aria-checked"), "false", "whole strokes by default");
+    await act(async () => parts.click());
+    assert.equal(document.querySelector('[aria-label="Eraser"]')!.getAttribute("aria-checked"), "true", "choosing a way picks the eraser up");
+    assert.equal(document.querySelector(".ink-choices"), null, "the menu closes");
+
+    await stroke(surface, "mouse", [[60, 30], [60, 70]]);
+    const cut = changes.at(-1)!.changed;
+    assert.deepEqual(
+      cut.filter((element) => element.isDeleted).map((element) => element.id),
+      [drawn.id],
+    );
+    assert.equal(cut.filter((element) => !element.isDeleted).length, 2, "two pieces");
+    assert.equal(document.querySelectorAll(".ink-cuts > *").length, 0, "the live pieces go once the frame draws the committed ones");
+    assert.equal(document.querySelectorAll("[data-ink-id]").length, 2);
+
+    // The eraser in hand, tapped again: back to the pen.
+    await act(async () => (document.querySelector('[aria-label="Eraser"]') as HTMLButtonElement).click());
+    assert.equal(document.querySelector('[aria-label="Pen"]')!.getAttribute("aria-checked"), "true");
+  } finally {
+    await act(async () => mounted.root.unmount());
+    mounted.host.remove();
+  }
+});

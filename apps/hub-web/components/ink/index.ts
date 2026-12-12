@@ -28,6 +28,7 @@ export const InkLayer = {
 export { useInk, useInkBusy, useLostInk } from "./context";
 export { useInkSurface } from "./surface";
 export { defaultInkTap } from "./driver";
+export { FINE_POINTER, useFinePointer } from "./fine-pointer";
 export { InkOverlay } from "./overlay";
 export type { InkOverlayProps } from "./overlay";
 export { darkInk } from "./theme";
@@ -41,4 +42,4 @@ export type { InkAnchorFrame, InkChangeMeta, InkStrokeShape, InkUiState } from "
 export type { Placement } from "./geometry";
 export type { EnsembleData } from "./element";
 export type { Bounds, FreedrawElement, InkAnchor, InkElement, Point } from "./element";
-export type { InkTool } from "./theme";
+export type { EraseMode, InkTool } from "./theme";

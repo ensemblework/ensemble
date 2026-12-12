@@ -33,6 +33,12 @@ export type InkRootProps = {
    * and floating bars). The bar tries above, below, beside, then the corners of the selection.
    */
   avoidRects?: () => readonly DOMRect[];
+  /**
+   * The content takes typed text a pen could write into (a page's editor). The tool row then offers "Pencil types
+   * text here" (off by default, remembered per device), which leaves a pen in `pen` mode to the system's
+   * handwriting (iPadOS Scribble). Without it a pen always draws and the text under it is locked (`pen-lock.ts`).
+   */
+  pencilText?: boolean;
 };
 
 /**
@@ -50,7 +56,7 @@ function editable(target: EventTarget | null): boolean {
 }
 
 /** Holds the ink store for one host screen: every frame, the tool row, and undo share it. */
-export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, shortcuts = true, history, avoidRects }: InkRootProps) {
+export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, shortcuts = true, history, avoidRects, pencilText = false }: InkRootProps) {
   const [store] = useState(() => new InkStore(mode ?? defaultMode));
   const controlled = mode !== undefined;
   const modeChange = useRef(onModeChange);
@@ -71,6 +77,10 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
   }, [mode, store]);
 
   useEffect(() => {
+    store.setPencilText(pencilText);
+  }, [pencilText, store]);
+
+  useEffect(() => {
     store.restorePreferences();
   }, [store]);
 
@@ -81,8 +91,11 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
         modeChange.current?.(next);
       },
       setTool: (tool) => store.setTool(tool),
+      toggleTool: () => store.toggleTool(),
       setStyle: (tool, patch) => store.setStyle(tool, patch),
       setFingerDraws: (on) => store.setFingerDraws(on),
+      setEraseMode: (mode) => store.setEraseMode(mode),
+      setPencilTypes: (on) => store.setPencilTypes(on),
       undo: () => (historyRef.current ? historyRef.current.undo() : void store.undo()),
       redo: () => (historyRef.current ? historyRef.current.redo() : void store.redo()),
       undoInk: () => store.undoOne(),

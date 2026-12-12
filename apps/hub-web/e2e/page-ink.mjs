@@ -216,6 +216,18 @@ try {
   const still = await wordBox(page, "the north");
   assert.ok(Math.abs(still.y - north.y) < 1 && Math.abs(still.x - north.x) < 1, `the words stay put (${north.y} → ${still.y})`);
   assert.ok(await saveInView(page), "at 1440 px the tool row leaves the save state in view");
+  // ── Scribble: a pen over the page makes its text read-only by the style iPadOS Scribble reads (pen-lock.ts) ──
+  const overWords = await wordBox(page, "the north");
+  const editability = () =>
+    page.evaluate(() => {
+      const editor = document.querySelector(".ProseMirror");
+      // The computed style is what WebKit's editability (and so Scribble) reads; Blink keeps isContentEditable by the attribute.
+      return { held: document.documentElement.hasAttribute("data-ink-pen"), modify: getComputedStyle(editor).getPropertyValue("-webkit-user-modify") };
+    });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: overWords.x + 4, y: overWords.y + 4, button: "none", buttons: 0, pointerType: "pen" });
+  assert.deepEqual(await editability(), { held: true, modify: "read-only" }, "a hovering pen locks the page's text");
+  await until(async () => !(await editability()).held, "the lock lets go a moment after the pen leaves");
+  assert.deepEqual(await editability(), { held: false, modify: "read-write" }, "the text is editable again");
   // Handwriting after the end of a paragraph's last line: it hangs on that block.
   const march = await wordBox(page, "March.");
   await pen(cdp, scribble(march.x + march.w + 40, march.y + march.h / 2, 90, 18));
@@ -348,7 +360,30 @@ try {
   for (const [x, y] of scribble(venue.x + 300, venue.y, 80)) await page.mouse.move(x, y);
   await page.mouse.up();
   await until(async () => (await strokes(page)) === count + 1, "a mouse draws in Draw mode");
+  // The mouse shows the pen's own dot (components/ink/cursor.ts), not a crosshair.
+  await page.mouse.move(venue.x + 320, venue.y + 30);
+  await until(
+    async () => (await page.evaluate(() => getComputedStyle(document.querySelector(".page-ink-surface .ProseMirror")).cursor)).startsWith('url("data:image/svg+xml'),
+    "Draw mode shows the pen's cursor over the page",
+  );
   await page.screenshot({ path: join(SHOTS, "light-desktop-draw.png") });
+  // ── Erase parts of strokes: the eraser's menu, then a cut through the mouse's stroke leaves its two ends ──
+  const cutId = await page.locator("[data-ink-id]").last().getAttribute("data-ink-id");
+  const cutBox = await page.locator(`[data-ink-id="${cutId}"]`).boundingBox();
+  await toolRow(page).getByRole("button", { name: "Eraser options" }).click();
+  await page.getByRole("radio", { name: "Erase parts of strokes" }).click();
+  const beforeCut = await strokes(page);
+  const middle = cutBox.x + cutBox.width / 2;
+  await page.mouse.move(middle, cutBox.y - 12);
+  await page.mouse.down();
+  for (let y = cutBox.y - 12; y <= cutBox.y + cutBox.height + 12; y += 4) await page.mouse.move(middle, y);
+  await page.mouse.up();
+  await until(async () => (await page.locator(`[data-ink-id="${cutId}"]`).count()) === 0, "the cut stroke is gone");
+  assert.ok((await strokes(page)) >= beforeCut + 1, "and its two ends are new strokes");
+  await page.screenshot({ path: join(SHOTS, "light-desktop-erase-parts.png") });
+  await toolRow(page).getByRole("button", { name: "Eraser options" }).click();
+  await page.getByRole("radio", { name: "Erase whole strokes" }).click();
+  await toolRow(page).getByRole("radio", { name: "Pen" }).click();
   await toolRow(page).getByRole("button", { name: /Done/ }).click();
   assert.equal(await page.locator("[data-page-draw]").getAttribute("aria-pressed"), "false");
 

@@ -4,13 +4,19 @@ import { createContext, use, useCallback, useMemo, useSyncExternalStore } from "
 import type { FreedrawElement, InkAnchor, InkElement } from "./element";
 import type { InkMode } from "./input";
 import type { InkStore, InkUiState } from "./store";
-import type { DrawingTool, InkScheme, InkTool, ToolStyle } from "./theme";
+import type { DrawingTool, EraseMode, InkScheme, InkTool, ToolStyle } from "./theme";
 
 export type InkActions = {
   setMode(mode: InkMode): void;
   setTool(tool: InkTool): void;
+  /** Back to the tool picked before the one in hand (tapping the tool in hand again). */
+  toggleTool(): void;
   setStyle(tool: DrawingTool, patch: Partial<ToolStyle>): void;
   setFingerDraws(on: boolean): void;
+  /** The eraser's way on this device: whole strokes, or the parts of strokes under it. */
+  setEraseMode(mode: EraseMode): void;
+  /** "Pencil types text here" on this device (offered where Root has `pencilText`). */
+  setPencilTypes(on: boolean): void;
   /** Undo for the person: the host's history when Root has one (`history`), otherwise the layer's own. */
   undo(): void;
   redo(): void;

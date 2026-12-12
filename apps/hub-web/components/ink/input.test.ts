@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PenSense } from "./input";
+import { PenSense, penContact, penHeldTool } from "./input";
 import { DEFAULT_STYLES, HIGHLIGHTER_COLORS, PEN_COLORS, darkInk, displayColor } from "./theme";
 
 const pen = (timeStamp = 0, buttons = 1, button = 0) => ({ pointerType: "pen", buttons, button, timeStamp });
@@ -26,11 +26,29 @@ test("a pen draws without a mode switch and is remembered; touch never draws aft
   assert.deepEqual(sense.down(touch(5_000), "pen"), { action: "draw", erase: false }, "Draw with finger");
 });
 
-test("pen hover never starts a stroke; the eraser end erases", () => {
+test("pen hover never starts a stroke; the eraser end and the held barrel button erase", () => {
   const sense = new PenSense();
+  const with_ = (buttons: number, button: number, pressure: number) => ({ ...pen(0, buttons, button), pressure });
   assert.deepEqual(sense.down(pen(0, 0), "pen"), { action: "pass" }, "hover: no contact button");
-  assert.deepEqual(sense.down(pen(0, 32, 5), "pen"), { action: "draw", erase: true });
-  assert.deepEqual(sense.down(pen(0, 2, 2), "pen"), { action: "pass" }, "barrel button without contact");
+  assert.deepEqual(sense.down(pen(0, 32, 5), "pen"), { action: "draw", erase: true }, "eraser end (Wacom, Surface, USI)");
+  assert.deepEqual(sense.down(with_(32, 5, 0.4), "pen"), { action: "draw", erase: true });
+  assert.deepEqual(sense.down(with_(32, 5, 0), "pen"), { action: "pass" }, "the eraser end hovering");
+  assert.deepEqual(sense.down(with_(2, 2, 0), "pen"), { action: "pass" }, "barrel pressed while hovering: no contact");
+  assert.deepEqual(sense.down(with_(3, 0, 0.5), "pen"), { action: "draw", erase: true }, "tip down with the barrel held");
+  assert.deepEqual(sense.down(with_(2, 2, 0.5), "pen"), { action: "draw", erase: true }, "Windows: barrel and contact as the right button alone");
+  assert.deepEqual(sense.down(with_(1, 0, 0.5), "pen"), { action: "draw", erase: false });
+});
+
+test("what a pen's buttons hold: the eraser while the eraser end or barrel is down", () => {
+  assert.equal(penHeldTool({ pointerType: "pen", buttons: 2, button: -1 }), "eraser", "barrel held, hovering");
+  assert.equal(penHeldTool({ pointerType: "pen", buttons: 3, button: -1 }), "eraser");
+  assert.equal(penHeldTool({ pointerType: "pen", buttons: 32, button: -1 }), "eraser", "eraser end");
+  assert.equal(penHeldTool({ pointerType: "pen", buttons: 0, button: 5 }), null, "the eraser end lifted");
+  assert.equal(penHeldTool({ pointerType: "pen", buttons: 1, button: 0 }), null);
+  assert.equal(penHeldTool({ pointerType: "mouse", buttons: 2, button: 2 }), null, "a mouse's right button is not a barrel");
+  assert.equal(penContact({ buttons: 0, button: -1, pressure: 0 }), false);
+  assert.equal(penContact({ buttons: 2, button: -1, pressure: 0.3 }), true);
+  assert.equal(penContact({ buttons: 2, button: -1, pressure: 0 }), false);
 });
 
 test("palms: touches during a pen stroke and just after it are swallowed", () => {
@@ -67,4 +85,16 @@ test("palettes and defaults are Excalidraw colours", () => {
   assert.ok(PEN_COLORS.some((swatch) => swatch.color === "#1971c2"));
   assert.equal(HIGHLIGHTER_COLORS[0]!.color, "#ffd43b");
   assert.ok(DEFAULT_STYLES.highlighter.width > DEFAULT_STYLES.pen.width * 3);
+});
+
+test("Pencil types text here: a pen in pen mode is left to the system's handwriting; Draw mode still draws", () => {
+  const sense = new PenSense();
+  assert.equal(sense.penDraws("pen"), true);
+  assert.equal(sense.penDraws("off"), false);
+  sense.penTypes = true;
+  assert.deepEqual(sense.down(pen(), "pen"), { action: "pass" });
+  assert.equal(sense.penSeen, true, "the pen is still seen, so the tool row offers the switch back");
+  assert.equal(sense.penDraws("pen"), false);
+  assert.deepEqual(sense.down(pen(), "draw"), { action: "draw", erase: false }, "the host's Draw is an explicit ask to draw");
+  assert.equal(sense.penDraws("draw"), true);
 });

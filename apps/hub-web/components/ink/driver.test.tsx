@@ -450,3 +450,171 @@ test("⌘Z: a host button inside the surface keeps the app's undo; ink claims on
   }
   assert.equal(undoUi.bodyUndoClaim(), null, "unmounting lets go");
 });
+
+function TextHost({ changes, pencilText = false }: { changes: Change[]; pencilText?: boolean }) {
+  const [elements, setElements] = useState<InkElement[]>([]);
+  return (
+    <InkLayer.Root defaultMode="pen" pencilText={pencilText}>
+      <InkLayer.Surface>
+        <div id="editor" contentEditable suppressContentEditableWarning tabIndex={0}>
+          <p id="words">Typed words</p>
+          <a id="link" href="#x" className="mention">
+            @Mira
+          </a>
+        </div>
+        <InkLayer.Frame
+          id="page"
+          elements={elements}
+          onChange={(changed, meta) => {
+            changes.push({ changed, meta });
+            setElements((list) => [...list.filter((element) => !changed.some((next) => next.id === element.id)), ...changed]);
+          }}
+        />
+      </InkLayer.Surface>
+    </InkLayer.Root>
+  );
+}
+
+const locked = () => document.documentElement.hasAttribute("data-ink-pen");
+
+test("Scribble: a hovering or drawing pen locks the page's text, a finger unlocks it, a pen tap unlocks before its click", async () => {
+  const changes: Change[] = [];
+  const mounted = await mount(<TextHost changes={changes} />);
+  try {
+    const editor = document.getElementById("editor")!;
+    const words = document.getElementById("words")!;
+    // Hover: locked before the tip lands.
+    await fire(words, pointer("pointermove", { x: 20, y: 20, buttons: 0 }));
+    assert.equal(locked(), true);
+    await fire(words, pointer("pointerdown", { x: 20, y: 20, pointerType: "touch", pointerId: 7 }));
+    assert.equal(locked(), false, "a finger tap places the caret as before");
+    await fire(window, pointer("pointerup", { x: 20, y: 20, pointerType: "touch", pointerId: 7 }));
+
+    // Contact while the editor has focus, on an iPad: it is blurred, so Scribble has no focused field to write into.
+    const { penLock } = load("./pen-lock") as typeof import("./pen-lock");
+    penLock()!.blurFocused = true;
+    editor.focus();
+    assert.equal(document.activeElement, editor);
+    await fire(words, pointer("pointerdown", { x: 20, y: 20, pointerId: 1 }));
+    assert.equal(locked(), true);
+    assert.notEqual(document.activeElement, editor);
+    await fire(words, pointer("pointermove", { x: 60, y: 24, pointerId: 1 }));
+    await fire(words, pointer("pointerup", { x: 60, y: 24, pointerId: 1 }));
+    assert.equal(strokes(changes).length, 1, "the stroke is ink");
+    assert.equal(locked(), true, "held a moment for the next stroke of a word");
+    await pause(1100);
+    assert.equal(locked(), false, "and let go after it");
+
+    // A pen tap on a link: unlocked before the tap's click.
+    const link = document.getElementById("link")!;
+    let clicked = false;
+    link.addEventListener("click", (event) => {
+      clicked = true;
+      event.preventDefault();
+      assert.equal(locked(), false, "a control that focuses the editor still can");
+    });
+    await fire(link, pointer("pointerdown", { x: 5, y: 5, pointerId: 2 }));
+    await fire(link, pointer("pointerup", { x: 5, y: 5, pointerId: 2 }));
+    assert.equal(clicked, true);
+    assert.equal(locked(), false);
+  } finally {
+    await unmount(mounted);
+    document.documentElement.removeAttribute("data-ink-pen");
+    (load("./pen-lock") as typeof import("./pen-lock")).penLock()!.blurFocused = false;
+  }
+});
+
+test("Pencil types text here: on a host with text, a pen is left to Scribble and nothing is locked", async () => {
+  const globals = globalThis as { localStorage?: Storage };
+  const hadStorage = "localStorage" in globals;
+  globals.localStorage ??= window.localStorage;
+  localStorage.setItem("ensemble.ink.pencilTypes", "1");
+  const changes: Change[] = [];
+  const mounted = await mount(<TextHost changes={changes} pencilText />);
+  try {
+    const words = document.getElementById("words")!;
+    await fire(words, pointer("pointermove", { x: 20, y: 20, buttons: 0 }));
+    assert.equal(locked(), false, "hover locks nothing");
+    const down = pointer("pointerdown", { x: 20, y: 20, pointerId: 3 });
+    await fire(words, down);
+    assert.equal(down.defaultPrevented, false, "the pen reaches the editor");
+    assert.equal(locked(), false);
+    await fire(words, pointer("pointermove", { x: 60, y: 24, pointerId: 3 }));
+    await fire(words, pointer("pointerup", { x: 60, y: 24, pointerId: 3 }));
+    assert.equal(strokes(changes).length, 0, "no ink: the system types it");
+  } finally {
+    await unmount(mounted);
+    localStorage.removeItem("ensemble.ink.pencilTypes");
+  }
+  // The same choice on a host without text (a diagram, a file): the pen draws.
+  localStorage.setItem("ensemble.ink.pencilTypes", "1");
+  const elsewhere: Change[] = [];
+  const again = await mount(<TextHost changes={elsewhere} />);
+  try {
+    const words = document.getElementById("words")!;
+    await fire(words, pointer("pointerdown", { x: 20, y: 20, pointerId: 4 }));
+    await fire(words, pointer("pointermove", { x: 60, y: 24, pointerId: 4 }));
+    await fire(words, pointer("pointerup", { x: 60, y: 24, pointerId: 4 }));
+    assert.equal(strokes(elsewhere).length, 1);
+  } finally {
+    await unmount(again);
+    localStorage.removeItem("ensemble.ink.pencilTypes");
+    document.documentElement.removeAttribute("data-ink-pen");
+    if (!hadStorage) delete globals.localStorage;
+  }
+});
+
+test("stylus buttons: the barrel held while hovering, then the tip down, erases; its right click is no context menu", async () => {
+  const changes: Change[] = [];
+  const mounted = await mount(<Host changes={changes} />);
+  try {
+    await fire(surface(), pointer("pointerdown", { x: 100, y: 100, pointerId: 1 }));
+    await fire(surface(), pointer("pointermove", { x: 160, y: 100, pointerId: 1 }));
+    await fire(surface(), pointer("pointerup", { x: 160, y: 100, pointerId: 1 }));
+    const [stroke] = strokes(changes);
+    assert.ok(stroke);
+    // The barrel pressed in the air: a pointer-down with no contact draws nothing.
+    await fire(surface(), pointer("pointerdown", { x: 130, y: 100, pointerId: 2, buttons: 2, button: 2, pressure: 0 }));
+    assert.equal(changes.length, 1);
+    // The tip lands with the barrel held: only a move says so.
+    await fire(surface(), pointer("pointermove", { x: 130, y: 100, pointerId: 2, buttons: 3, button: 0, pressure: 0.5 }));
+    await fire(surface(), pointer("pointermove", { x: 131, y: 101, pointerId: 2, buttons: 3, pressure: 0.5 }));
+    await fire(surface(), pointer("pointerup", { x: 131, y: 101, pointerId: 2, buttons: 2, pressure: 0 }));
+    const erased = changes.at(-1)!.changed[0]!;
+    assert.equal(erased.id, stroke!.id);
+    assert.equal(erased.isDeleted, true, "the barrel's eraser");
+    const menu = new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    Object.defineProperty(menu, "pointerType", { value: "pen" });
+    await fire(surface(), menu);
+    assert.equal(menu.defaultPrevented, true, "a barrel click is no context menu over ink");
+  } finally {
+    await unmount(mounted);
+  }
+});
+
+test("desktop cursor: a mouse in Draw mode over a frame shows the tool's own look; in pen mode and off the surface, none", async () => {
+  const changes: Change[] = [];
+  const mounted = await mount(<Host changes={changes} mode="draw" />);
+  try {
+    await fire(surface(), pointer("pointerover", { x: 100, y: 100, pointerType: "mouse", buttons: 0 }));
+    await pause(40);
+    assert.equal(surface().hasAttribute("data-ink-cursor"), true);
+    assert.match((surface() as HTMLElement).style.getPropertyValue("--ink-cursor"), /^url\("data:image\/svg\+xml,/);
+    const leave = pointer("pointerleave", { x: 2000, y: 2000, pointerType: "mouse", buttons: 0 });
+    await fire(surface(), leave);
+    assert.equal(surface().hasAttribute("data-ink-cursor"), false);
+    await fire(surface(), pointer("pointermove", { x: 100, y: 100, pointerType: "touch", buttons: 0 }));
+    await pause(40);
+    assert.equal(surface().hasAttribute("data-ink-cursor"), false, "a finger has no cursor");
+  } finally {
+    await unmount(mounted);
+  }
+  const penMode = await mount(<Host changes={[]} />);
+  try {
+    await fire(surface(), pointer("pointerover", { x: 100, y: 100, pointerType: "mouse", buttons: 0 }));
+    await pause(40);
+    assert.equal(surface().hasAttribute("data-ink-cursor"), false, "a mouse does not draw in pen mode");
+  } finally {
+    await unmount(penMode);
+  }
+});

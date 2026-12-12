@@ -7,6 +7,8 @@ import { darkInk } from "@ensemble/drawing";
 
 export type InkTool = "pen" | "highlighter" | "eraser" | "lasso";
 export type DrawingTool = "pen" | "highlighter";
+/** The eraser's two ways: whole strokes it touches, or the parts of strokes under it (pixel erase). */
+export type EraseMode = "stroke" | "parts";
 
 export type Swatch = { color: string; name: string };
 
