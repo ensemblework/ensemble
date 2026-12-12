@@ -367,6 +367,23 @@ try {
     "Draw mode shows the pen's cursor over the page",
   );
   await page.screenshot({ path: join(SHOTS, "light-desktop-draw.png") });
+  // ── Erase parts of strokes: the eraser's menu, then a cut through the mouse's stroke leaves its two ends ──
+  const cutId = await page.locator("[data-ink-id]").last().getAttribute("data-ink-id");
+  const cutBox = await page.locator(`[data-ink-id="${cutId}"]`).boundingBox();
+  await toolRow(page).getByRole("button", { name: "Eraser options" }).click();
+  await page.getByRole("radio", { name: "Erase parts of strokes" }).click();
+  const before = await strokes(page);
+  const middle = cutBox.x + cutBox.width / 2;
+  await page.mouse.move(middle, cutBox.y - 12);
+  await page.mouse.down();
+  for (let y = cutBox.y - 12; y <= cutBox.y + cutBox.height + 12; y += 4) await page.mouse.move(middle, y);
+  await page.mouse.up();
+  await until(async () => (await page.locator(`[data-ink-id="${cutId}"]`).count()) === 0, "the cut stroke is gone");
+  assert.ok((await strokes(page)) >= before + 1, "and its two ends are new strokes");
+  await page.screenshot({ path: join(SHOTS, "light-desktop-erase-parts.png") });
+  await toolRow(page).getByRole("button", { name: "Eraser options" }).click();
+  await page.getByRole("radio", { name: "Erase whole strokes" }).click();
+  await toolRow(page).getByRole("radio", { name: "Pen" }).click();
   await toolRow(page).getByRole("button", { name: /Done/ }).click();
   assert.equal(await page.locator("[data-page-draw]").getAttribute("aria-pressed"), "false");
 
