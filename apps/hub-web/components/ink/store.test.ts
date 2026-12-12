@@ -716,3 +716,30 @@ test("a frame nobody shows, watches, or can undo into is dropped from memory; on
   store.detach("page-2", page2);
   assert.ok(store.element("page-2", mine.id), "undo still mentions it: kept");
 });
+
+test("tapping the tool in hand goes back to the one before it; the pen's buttons hold the eraser without changing the pick", () => {
+  const store = new InkStore("pen");
+  store.toggleTool();
+  assert.equal(store.ui().tool, "eraser", "nothing before: the eraser");
+  store.toggleTool();
+  assert.equal(store.ui().tool, "pen", "and back to the pen");
+  store.setTool("highlighter");
+  store.setTool("eraser");
+  store.toggleTool();
+  assert.equal(store.ui().tool, "highlighter", "the last two tools");
+  store.toggleTool();
+  assert.equal(store.ui().tool, "eraser");
+  store.setTool("eraser");
+  assert.equal(store.ui().previousTool, "highlighter", "picking the same tool keeps what came before");
+
+  store.setTool("pen");
+  store.setHeldTool("eraser");
+  assert.equal(store.ui().heldTool, "eraser");
+  assert.equal(store.ui().tool, "pen", "the barrel holds the eraser for now");
+  const before = store.ui();
+  store.setHeldTool("eraser");
+  assert.equal(store.ui(), before, "no change, no new state");
+  store.setHeldTool(null);
+  assert.equal(store.ui().heldTool, null);
+  assert.equal(store.ui().tool, "pen", "let go: the pen again");
+});

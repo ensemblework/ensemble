@@ -7,7 +7,7 @@ import { PenLine } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { INK_PAGE_BUDGET, pageLimit, type StoredElement } from "@ensemble/drawing";
 import type { FileFormat } from "@ensemble/shared-types";
-import { InkLayer, useInk, useInkBusy, type InkElement, type InkMode } from "@/components/ink";
+import { InkLayer, useFinePointer, useInk, useInkBusy, type InkElement, type InkMode } from "@/components/ink";
 import { useToast } from "@/components/toast";
 import { drawApi, type DrawApi, type DrawingChangedNotice, type DrawingTarget } from "@/lib/api-draw";
 import { canvasKey, SAVE_LABELS, type SaveStatus } from "@/lib/draw/sync";
@@ -444,6 +444,8 @@ function PageFrame({ ink, page, size }: { ink: FileInkValue; page: number; size:
 
 /** The file bar's Annotate control: on, a mouse or a finger draws too; a pen draws either way. Esc turns it off. */
 export function AnnotateButton({ active, onToggle }: { active: boolean; onToggle: () => void }) {
+  // The Esc hint only where there is a keyboard's pointer: VoiceOver on an iPad would read it out.
+  const keys = useFinePointer();
   return (
     <button
       type="button"
@@ -457,7 +459,7 @@ export function AnnotateButton({ active, onToggle }: { active: boolean; onToggle
           onToggle();
         }
       }}
-      title={active ? "Stop annotating (Esc)" : "Annotate: draw and highlight on the pages with a mouse or a finger. A pen draws without this."}
+      title={active ? (keys ? "Stop annotating (Esc)" : "Stop annotating") : "Annotate: draw and highlight on the pages with a mouse or a finger. A pen draws without this."}
     >
       <PenLine size={14} aria-hidden />
       <span className="max-lg:sr-only">Annotate</span>

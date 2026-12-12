@@ -9,13 +9,14 @@
 }
 /* Draw mode: the content is paper, not text to select. */
 .ink-surface[data-ink-mode="draw"] {
-  cursor: crosshair;
   -webkit-user-select: none;
   user-select: none;
 }
-.ink-surface[data-ink-mode="draw"][data-ink-tool="eraser"],
-.ink-surface[data-ink-mode="draw"][data-ink-tool="lasso"] {
-  cursor: default;
+/* A mouse or a desktop pen over a frame shows the tool in hand at its size (cursor.ts), over the host's own
+   cursors (links, React Flow's grab) too, since it draws there; the ink layer's own controls keep theirs. */
+.ink-surface[data-ink-cursor],
+.ink-surface[data-ink-cursor] :not([data-ink-chrome], [data-ink-chrome] *) {
+  cursor: var(--ink-cursor) !important;
 }
 /* Fingers draw: the browser must not scroll or zoom under them. */
 .ink-surface[data-ink-fingers] {
@@ -291,6 +292,13 @@ html[data-ink-pen] [contenteditable]:not([contenteditable="false"]):not(:focus) 
   }
   .ink-done-icon {
     display: block;
+  }
+}
+
+/* Keyboard hints (Esc, ⌘Z) only where there is a keyboard's pointer: never on an iPad or a phone. */
+@media not ((hover: hover) and (pointer: fine)) {
+  .ink-kbd {
+    display: none;
   }
 }
 

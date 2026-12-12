@@ -98,6 +98,10 @@ export type InkUiState = {
   tool: InkTool;
   /** The pen or highlighter last in hand: the eraser and lasso go back to it. */
   drawingTool: DrawingTool;
+  /** The tool picked before this one: tapping the tool in hand again goes back to it (a quick pen and eraser switch). */
+  previousTool: InkTool | null;
+  /** A tool the pen's own buttons hold for now (its eraser end, its barrel button held); `tool` stays as picked. */
+  heldTool: InkTool | null;
   styles: Readonly<Record<DrawingTool, ToolStyle>>;
   penSeen: boolean;
   fingerDraws: boolean;
@@ -190,6 +194,8 @@ export class InkStore {
       mode,
       tool: "pen",
       drawingTool: "pen",
+      previousTool: null,
+      heldTool: null,
       styles: { ...DEFAULT_STYLES },
       penSeen: false,
       fingerDraws: false,
@@ -643,8 +649,24 @@ export class InkStore {
   }
 
   setTool(tool: InkTool): void {
-    if (tool !== this.uiState.tool) this.clearSelection();
-    this.setUi(tool === "pen" || tool === "highlighter" ? { tool, drawingTool: tool } : { tool });
+    const was = this.uiState.tool;
+    if (tool !== was) this.clearSelection();
+    const previousTool = tool === was ? this.uiState.previousTool : was;
+    this.setUi(tool === "pen" || tool === "highlighter" ? { tool, drawingTool: tool, previousTool } : { tool, previousTool });
+  }
+
+  /**
+   * The tool in hand again: back to the one before it (the pen and the eraser, as Apple Pencil's double-tap does in
+   * notes apps, which web pages cannot hear). With none before, the eraser, or from the eraser the pen in hand.
+   */
+  toggleTool(): void {
+    const { tool, previousTool, drawingTool } = this.uiState;
+    this.setTool(previousTool && previousTool !== tool ? previousTool : tool === "eraser" ? drawingTool : "eraser");
+  }
+
+  /** The pen's buttons hold a tool (its eraser end, its barrel), or let go (null). */
+  setHeldTool(tool: InkTool | null): void {
+    if (tool !== this.uiState.heldTool) this.setUi({ heldTool: tool });
   }
 
   setStyle(tool: DrawingTool, patch: Partial<ToolStyle>): void {

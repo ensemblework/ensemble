@@ -563,3 +563,58 @@ test("Pencil types text here: on a host with text, a pen is left to Scribble and
     if (!hadStorage) delete globals.localStorage;
   }
 });
+
+test("stylus buttons: the barrel held while hovering, then the tip down, erases; its right click is no context menu", async () => {
+  const changes: Change[] = [];
+  const mounted = await mount(<Host changes={changes} />);
+  try {
+    await fire(surface(), pointer("pointerdown", { x: 100, y: 100, pointerId: 1 }));
+    await fire(surface(), pointer("pointermove", { x: 160, y: 100, pointerId: 1 }));
+    await fire(surface(), pointer("pointerup", { x: 160, y: 100, pointerId: 1 }));
+    const [stroke] = strokes(changes);
+    assert.ok(stroke);
+    // The barrel pressed in the air: a pointer-down with no contact draws nothing.
+    await fire(surface(), pointer("pointerdown", { x: 130, y: 100, pointerId: 2, buttons: 2, button: 2, pressure: 0 }));
+    assert.equal(changes.length, 1);
+    // The tip lands with the barrel held: only a move says so.
+    await fire(surface(), pointer("pointermove", { x: 130, y: 100, pointerId: 2, buttons: 3, button: 0, pressure: 0.5 }));
+    await fire(surface(), pointer("pointermove", { x: 131, y: 101, pointerId: 2, buttons: 3, pressure: 0.5 }));
+    await fire(surface(), pointer("pointerup", { x: 131, y: 101, pointerId: 2, buttons: 2, pressure: 0 }));
+    const erased = changes.at(-1)!.changed[0]!;
+    assert.equal(erased.id, stroke!.id);
+    assert.equal(erased.isDeleted, true, "the barrel's eraser");
+    const menu = new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    Object.defineProperty(menu, "pointerType", { value: "pen" });
+    await fire(surface(), menu);
+    assert.equal(menu.defaultPrevented, true, "a barrel click is no context menu over ink");
+  } finally {
+    await unmount(mounted);
+  }
+});
+
+test("desktop cursor: a mouse in Draw mode over a frame shows the tool's own look; in pen mode and off the surface, none", async () => {
+  const changes: Change[] = [];
+  const mounted = await mount(<Host changes={changes} mode="draw" />);
+  try {
+    await fire(surface(), pointer("pointerover", { x: 100, y: 100, pointerType: "mouse", buttons: 0 }));
+    await pause(40);
+    assert.equal(surface().hasAttribute("data-ink-cursor"), true);
+    assert.match((surface() as HTMLElement).style.getPropertyValue("--ink-cursor"), /^url\("data:image\/svg\+xml,/);
+    const leave = pointer("pointerleave", { x: 2000, y: 2000, pointerType: "mouse", buttons: 0 });
+    await fire(surface(), leave);
+    assert.equal(surface().hasAttribute("data-ink-cursor"), false);
+    await fire(surface(), pointer("pointermove", { x: 100, y: 100, pointerType: "touch", buttons: 0 }));
+    await pause(40);
+    assert.equal(surface().hasAttribute("data-ink-cursor"), false, "a finger has no cursor");
+  } finally {
+    await unmount(mounted);
+  }
+  const penMode = await mount(<Host changes={[]} />);
+  try {
+    await fire(surface(), pointer("pointerover", { x: 100, y: 100, pointerType: "mouse", buttons: 0 }));
+    await pause(40);
+    assert.equal(surface().hasAttribute("data-ink-cursor"), false, "a mouse does not draw in pen mode");
+  } finally {
+    await unmount(penMode);
+  }
+});

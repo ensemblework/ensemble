@@ -360,6 +360,12 @@ try {
   for (const [x, y] of scribble(venue.x + 300, venue.y, 80)) await page.mouse.move(x, y);
   await page.mouse.up();
   await until(async () => (await strokes(page)) === count + 1, "a mouse draws in Draw mode");
+  // The mouse shows the pen's own dot (components/ink/cursor.ts), not a crosshair.
+  await page.mouse.move(venue.x + 320, venue.y + 30);
+  await until(
+    async () => (await page.evaluate(() => getComputedStyle(document.querySelector(".page-ink-surface .ProseMirror")).cursor)).startsWith('url("data:image/svg+xml'),
+    "Draw mode shows the pen's cursor over the page",
+  );
   await page.screenshot({ path: join(SHOTS, "light-desktop-draw.png") });
   await toolRow(page).getByRole("button", { name: /Done/ }).click();
   assert.equal(await page.locator("[data-page-draw]").getAttribute("aria-pressed"), "false");
