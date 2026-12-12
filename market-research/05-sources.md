@@ -51,3 +51,21 @@
 - tldraw licence: https://tldraw.dev/community/license · https://tldraw.dev/faq · Quickdraw: https://github.com/quickdrawjs/quickdraw
 - Planners: https://openalternative.co/compare/super-productivity/vs/vikunja · https://vikunja.io/compare/planka · https://ideaproof.io/open-source/category/task-management-to-do-lists
 - Ensemble phone app and stylus plan: `docs/stylus-drawing-feature-plan.md`, `docs/stylus-drawing-build.md` in the repo
+
+## Added for the India-first plan (12 December 2026)
+- ICAI membership: https://www.jurishour.in/columns/india-has-around-4-23-lakh-active-ca/
+- ICAI 60-audit cap: https://finance.yahoo.com/economy/policy/articles/india-icai-sets-60-audit-111423530.html
+- CBDT AY 2026-27 deadlines: https://www.angelone.in/news/taxation/cbdt-revises-ay-2026-27-tax-deadlines-itr-due-date-now-november-21-2026
+- District-court lawyers: https://blogs.ecourtsindia.com/2026/04/17/district-court-lawyers-forgotten-market/
+- Recognised startups count: https://www.angelone.in/news/economy/startup-count-crosses-2-23-lakh-as-india-recognises-55-200-entities-in-fy26-employment-expands
+- LinkedIn invitation limits: https://phantombuster.com/blog/social-selling/linkedin-connection-request-limit/
+- Subreddits for founders: https://www.thevccorner.com/p/20-best-subreddits-for-startup-founders-2026
+- Google Workspace pricing in India: https://leadsmonky.com/google-workspace-pricing-india/
+- Product Hunt alternatives: https://superframeworks.com/articles/best-product-hunt-alternatives
+- GPT-5 mini pricing: https://developers.openai.com/api/docs/models/gpt-5-mini
+- Cloudflare R2 pricing: https://developers.cloudflare.com/r2/pricing
+- Razorpay pricing: https://razorpay.com/blog/razorpay-payment-gateway-pricing-explained/
+- RBI e-mandate: https://www.businesstoday.in/personal-finance/news/story/rbi-caps-recurring-payments-at-rs15000-without-otp-under-new-e-mandate-framework-526759-2026-04-21
+- Hub71: https://www.khaleejtimes.com/business/hub71-startups-raise-27-billion-as-abu-dhabi-strengthens-position-as-global-tech-hub
+- Dubai Chamber of Digital Economy: https://www.khaleejtimes.com/business/dubai-chamber-of-digital-economy-supports-485-startups-during-h1-2026
+- UK accelerators: https://peony.ink/blog/uk-accelerators

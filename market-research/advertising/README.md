@@ -85,10 +85,53 @@ Each month spends **at most $50**, and only if the month's precondition is met. 
 | 11 | Repeat the best two experiments | Best performers | — | — |
 | 12 | **Review the year.** Set next year's budget as 10–20% of the revenue that ads brought in | — | — | A clear budget rule |
 
+## 4a. India-first version of the calendar (added 12 December 2026)
+
+The go-to-market plan now starts with Indian CA firms, small law firms, agencies and small tech startups (`../go-to-market/README.md`). For the first six months, use this calendar in place of months 1–6 above; months 7–12 carry on as before.
+
+### Where each dollar goes
+| Item | Monthly cost | Why |
+|---|---|---|
+| Sending domain (about ₹800 a year, my estimate) | about ₹70 ($1) | Keeps cold email off ensemblework.com |
+| One Google Workspace Business Starter inbox, flexible plan | ₹383.50 with GST ($4.50); ₹318.60 on the annual plan ([Leads Monky](https://leadsmonky.com/google-workspace-pricing-india/)) | Reputable sending |
+| One paid experiment | up to ₹3,800 ($45) | One platform, one segment, one message, one landing page |
+| Unspent money | stays unspent | Never top up a losing month |
+
+Indian ad invoices add 18% GST on some platforms, LinkedIn among them (`01-platform-guide.md`), so plan the experiment at about $38 before tax.
+
+### First six months
+| Month | Free launches and organic | Paid experiment (at most $45) | Segment | Success looks like |
+|---|---|---|---|---|
+| 1 | Peerlist, Indie Hackers, DevHunt, AlternativeTo and free G2 and Capterra profiles; post daily on LinkedIn and X | None; set up UTMs and the sign-up source field | All | 3 posts that do well without paying |
+| 2 | Share free CA and law templates in groups; start the referral offer | Meta India: click-to-WhatsApp Reel to CA and agency owners, about ₹150 a day for 20 days | CA firms, agencies | Cost per WhatsApp chat under ₹100; 5 demo calls |
+| 3 | Product Hunt launch; Show HN for the agent loop | LinkedIn: boost the best organic post for 4 days at $10 a day to Partner and Founder titles at accounting and law practices of 2–50 in India | CA and law partners | 3 or more demo requests |
+| 4 | Write the first case study | Reddit: $5 a day for 8 days in r/SaaS, r/startups and r/SideProject with a demo clip | Startups, global builders | Cost per sign-up under $5 |
+| 5 | Guest posts on CAclubindia and Lawctopus | X: boost the best demo clip, plus site retargeting at $1 a day | Startups, PAs, founders | Cost per sign-up under $8 |
+| 6 | Review all channels | Repeat the cheapest month by cost per activated user | Best performer | Same or better |
+
+Uneed and Fazier also offer free launches, and BetaList takes paid submissions only ([Superframeworks](https://superframeworks.com/articles/best-product-hunt-alternatives)).
+
+### Creative for each platform
+| Platform | Format | Idea |
+|---|---|---|
+| Instagram and Facebook (India) | 20-second Reel, Hindi and English versions | "GST month in a CA office": WhatsApp chaos, then one board with every client's status |
+| LinkedIn | Carousel or text post | "5 follow-ups juniors forget in GST month, and how we track them" |
+| X | 30–60 second screen recording | A meeting note turns into tasks, an agent does one, you press Apply |
+| Reddit | Helpful post in an allowed thread, with a clip | "I built a free tracker for small CA firms; what's missing?" |
+| YouTube Shorts | Organic only | Weekly how-to clips per profession |
+
+### Free growth loops worth more than ads
+- **Referrals:** each friend who signs up gives both people a bigger cap for 3 months (see `../go-to-market/foundations/01-offers-and-pricing.md` §0.3).
+- **Free client guests:** every client a CA, lawyer or agency invites sees "Made with Ensemble" on shared pages.
+- **Template gallery:** CA, law, agency and PA templates published as public links that open in Ensemble.
+- **Talks:** free 30-minute sessions for ICAI branch study circles, bar association tech committees and startup communities on using AI safely with client work.
+
+With entry prices of $5 to $8, three months of revenue is only $15 to $24 per paying user, so outreach and referrals, not ads, must bring most customers.
+
 ## 5. When to spend more than $50
 
 Raise the budget only when **all** are true for a segment:
-- Cost per paying customer (CAC) is below about **3× the customer's monthly revenue**. A 5-seat Team at $12 a seat brings in $60 a month, so up to about $180 per paying team is acceptable.
+- Cost per paying customer (CAC) is below about **3× the customer's monthly revenue**. A 5-seat Team at $15 a seat brings in $75 a month (or an India Firm pack at ₹1,499), so up to about $225 per paying team is acceptable.
 - At least **3 paying customers** came from ads in that segment.
 - The landing page converts at least **5%** of ad clicks into sign-ups.
 
