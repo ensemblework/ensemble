@@ -216,13 +216,13 @@ for (const theme of ["light", "dark"]) {
   }
   await paper("diagram", diagram.id, "grid-large");
   const view = await open({ path: `/diagrams/${diagram.id}`, ready: ".react-flow__node" });
-  await view.page.locator(".react-flow__background-pattern.lines").waitFor();
+  await view.page.locator(".react-flow__background-pattern.lines").waitFor({ state: "attached" });
   await view.page.locator(".dg-topbar").getByRole("button", { name: "More actions", exact: true }).click();
   await view.page.getByRole("menuitem", { name: /Background: Large grid/ }).click();
   await view.page.locator('[role="radio"][data-paper-option="staff"]').waitFor();
   await shot(view, "diagram-more-picker-light");
   await view.page.locator('[role="radio"][data-paper-option="none"]').click();
-  await view.page.locator(".react-flow__background-pattern.dots").waitFor();
+  await view.page.locator(".react-flow__background-pattern.dots").waitFor({ state: "attached" });
   assert.equal(await view.page.locator(".diagram-paper").count(), 0);
   await closeView(view);
 }

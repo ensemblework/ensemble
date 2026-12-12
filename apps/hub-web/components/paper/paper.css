@@ -30,7 +30,7 @@
 }
 .paper-option[aria-checked="true"] .paper-preview { border-color: rgb(var(--accent-rgb)); box-shadow: 0 0 0 1px rgb(var(--accent-rgb)); }
 .paper-check { position: absolute; top: 4px; right: 4px; color: rgb(var(--accent-rgb)); }
-.paper-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.paper-label { min-height: 2.5em; overflow-wrap: anywhere; text-wrap: balance; }
 .paper-panel { padding: 10px; }
 .paper-panel-title { margin: 0 2px 8px; font-size: 12.5px; font-weight: 600; }
 .paper-menu-grid { padding: 4px 2px 6px; }

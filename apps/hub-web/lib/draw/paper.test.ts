@@ -41,6 +41,12 @@ test("light and dark draw in their own colours, and lines stay faint", () => {
   }
 });
 
+test("a preview can draw stronger: contrast multiplies every line's opacity", () => {
+  const alpha = (contrast?: number) => parseFloat(/rgba\([\d,]+,(0?\.\d+)\)/.exec(svgOf(paperLayers("grid-small", { theme: "light", contrast })![0]!.image))![1]!);
+  assert.equal(alpha(), 0.1);
+  assert.equal(alpha(2), 0.2);
+});
+
 test("a zoomed-out view keeps repeating patterns apart: the spacing doubles under 7 screen pixels", () => {
   assert.equal(detailStep(24, 1), 1);
   assert.equal(detailStep(24, 0.25), 2);

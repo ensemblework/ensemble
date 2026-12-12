@@ -6,7 +6,7 @@ import { useDrawingBackground } from "@/lib/draw/background";
 import { paperStyle, ruled } from "@/lib/draw/paper";
 import { usePaperTheme } from "@/lib/draw/paper-theme";
 
-const PROPS = ["background-image", "background-size", "background-position", "background-repeat", "--paper-lh"] as const;
+const PROPS = ["background-image", "background-size", "background-position", "background-repeat", "--paper-lh", "--paper-fs"] as const;
 
 /**
  * The page's background (docs/stylus-drawing-build.md, "Backgrounds"), drawn as the editor wrapper's own CSS
@@ -48,6 +48,7 @@ export function PagePaper({ target, wrapper }: { target: DrawingTarget; wrapper:
       wrapper.style.backgroundPosition = paper.backgroundPosition;
       wrapper.style.backgroundRepeat = paper.backgroundRepeat;
       wrapper.style.setProperty("--paper-lh", `${lineHeight}px`);
+      wrapper.style.setProperty("--paper-fs", `${size}px`);
     };
     draw();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(draw);

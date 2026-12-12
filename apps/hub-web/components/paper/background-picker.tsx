@@ -19,7 +19,7 @@ import "./paper.css";
 export function PaperPreview({ kind, className }: { kind: DrawingBackground; className?: string }) {
   const theme = usePaperTheme();
   const lines = kind === "ruled-narrow" || kind === "ruled-wide" || kind === "cornell";
-  const style = paperStyle(kind, { theme, zoom: lines ? 0.5 : 1, x: 6, y: kind === "staff" ? -14 : 6, cue: kind === "cornell" ? 14 : undefined });
+  const style = paperStyle(kind, { theme, zoom: lines ? 0.5 : 1, x: 6, y: kind === "staff" ? -14 : 6, cue: kind === "cornell" ? 14 : undefined, contrast: 2.4 });
   return <span aria-hidden className={cx("paper-preview", className)} style={style ?? undefined} />;
 }
 

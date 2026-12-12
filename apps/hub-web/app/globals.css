@@ -685,9 +685,13 @@ select:focus-visible {
    box so the text never moves. */
 .ProseMirror > p[data-space] { aspect-ratio: 1 / var(--space); border-radius: 4px; }
 /* A ruled background (components/editor/page-ink/page-paper.tsx): text sits on the rules. Blocks follow each
-   other with no gap, headings take whole lines with a blank line above, and a wide rule widens the text's lines. */
+   other with no gap, and headings take whole lines (two for h1 and h2) with a blank line above, their text moved
+   down onto the rule below it (a line's baseline is about 0.35em under its middle), never crossed by one. A wide
+   rule widens the text's lines. */
 [data-paper-ruled] .ProseMirror > * + * { margin-top: 0; }
-[data-paper-ruled] .ProseMirror > :is(h1, h2, h3) { margin-top: var(--paper-lh); padding-bottom: 0; line-height: calc(var(--paper-lh) * 2); line-height: round(up, 1.2em, var(--paper-lh)); }
+[data-paper-ruled] .ProseMirror > :is(h1, h2, h3) { margin-top: var(--paper-lh); padding-bottom: 0; position: relative; }
+[data-paper-ruled] .ProseMirror > :is(h1, h2) { line-height: calc(var(--paper-lh) * 2); top: calc(var(--paper-lh) / 2 + 0.35 * var(--paper-fs) - 0.35em); }
+[data-paper-ruled] .ProseMirror > h3 { line-height: var(--paper-lh); top: calc(0.35 * var(--paper-fs) - 0.35em); }
 [data-paper-ruled] .ProseMirror > :is(h1, h2, h3):first-child { margin-top: 0; }
 [data-paper="ruled-wide"] .ProseMirror { line-height: 2; }
 .ProseMirror[contenteditable="true"] > p[data-space]:hover,

@@ -20,6 +20,8 @@ export type PaperView = {
   lineHeight?: number;
   /** On a page, where the Cornell cue column's rule goes, in the element's pixels (the text column's left edge). */
   cue?: number;
+  /** Multiplies every line's opacity (a picker's small previews draw stronger); 1 behind content. */
+  contrast?: number;
 };
 
 export type PaperStyle = {
@@ -55,6 +57,10 @@ const STAFF_PERIOD = 80;
 const CORNELL_SHEET = 960;
 const CORNELL_CUE = 240;
 
+function stronger<T extends Record<string, string>>(colours: T, by: number): T {
+  return Object.fromEntries(Object.entries(colours).map(([key, value]) => [key, value.replace(/[\d.]+\)$/, (alpha) => `${round(Math.min(1, parseFloat(alpha) * by))})`)])) as T;
+}
+
 /** Under this many screen pixels apart a repeating pattern doubles its spacing, so a zoomed-out board is not noise. */
 const MIN_SPACING = 7;
 
@@ -82,7 +88,8 @@ export function paperLayers(kind: DrawingBackground, view: PaperView): Layer[] |
   const zoom = view.zoom && view.zoom > 0 ? view.zoom : 1;
   const ox = view.x ?? 0;
   const oy = view.y ?? 0;
-  const c = COLOURS[view.theme];
+  const contrast = view.contrast ?? 1;
+  const c = contrast === 1 ? COLOURS[view.theme] : stronger(COLOURS[view.theme], contrast);
   const at = (size: number, origin: number) => ((origin % size) + size) % size;
   const tile = (image: string, width: number, height: number, dx = 0, dy = 0, repeat = "repeat"): Layer => ({
     image,
@@ -159,7 +166,8 @@ export function paperLayers(kind: DrawingBackground, view: PaperView): Layer[] |
       const gap = PAPER_SPACING.staff * zoom;
       const period = STAFF_PERIOD * zoom;
       const fade = Math.min(1, gap / 4);
-      const line = fade < 1 ? c.bold.replace(/[\d.]+\)$/, (alpha) => `${round(parseFloat(alpha) * fade)})`) : c.bold;
+      // Staves are five lines close together: the plain line colour keeps them visible and text over them readable.
+      const line = fade < 1 ? c.line.replace(/[\d.]+\)$/, (alpha) => `${round(parseFloat(alpha) * fade)})`) : c.line;
       let path = "";
       for (let i = 0; i < 5; i += 1) path += `M0 ${round(period * 0.3 + i * gap + 0.5)}H8`;
       return [tile(svg(8, period, `<path d='${path}' stroke='${line}' stroke-width='1'/>`), 8, period)];
