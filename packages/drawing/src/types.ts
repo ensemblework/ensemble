@@ -119,6 +119,12 @@ export interface EnsembleData {
    * theirs), but its colour and width are not learned as their pen's.
    */
   restyled?: "agent";
+  /**
+   * On a request only, never stored: this stroke is a piece the pixel eraser cut from the stored stroke with this id,
+   * deleted in the same write. The server then gives the piece that stroke's Ensemble marks (`by`, `change`, `text`,
+   * `restyled`) after checking that it lies on its line, in its pen and anchor (hub-api `drawings/store.ts`).
+   */
+  cutFrom?: string;
 }
 
 export interface CustomData {

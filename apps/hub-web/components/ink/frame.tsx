@@ -425,6 +425,7 @@ export function InkFrame(props: InkFrameProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const liveRef = useRef<SVGPathElement>(null);
   const guideRef = useRef<SVGPathElement>(null);
+  const cutRef = useRef<SVGGElement>(null);
   const boxRef = useRef<SVGGElement>(null);
   const latest = useRef(props);
   const hubScheme = useHubScheme();
@@ -469,6 +470,7 @@ export function InkFrame(props: InkFrameProps) {
       scheme: () => schemeRef.current,
       livePath: () => liveRef.current,
       guidePath: () => guideRef.current,
+      cutGroup: () => cutRef.current,
       selectionBox: () => boxRef.current,
     }),
     [],
@@ -505,6 +507,12 @@ export function InkFrame(props: InkFrameProps) {
       live.removeAttribute("d");
       delete live.dataset.pending;
     }
+    // So do the pieces the eraser drew while it cut: the frame draws the committed ones now.
+    const cuts = cutRef.current;
+    if (cuts && cuts.dataset.pending !== undefined) {
+      cuts.replaceChildren();
+      delete cuts.dataset.pending;
+    }
   }, [id, snapshot, store]);
 
   const box = {
@@ -522,6 +530,7 @@ export function InkFrame(props: InkFrameProps) {
         <FrameStrokes frameId={id} snapshot={snapshot} region={region} scheme={scheme} boxRef={boxRef} />
       </svg>
       <svg className="ink-frame ink-frame-live" {...box}>
+        <g ref={cutRef} className="ink-cuts" />
         <path ref={liveRef} className="ink-live" />
         <path ref={guideRef} className="ink-guide" vectorEffect="non-scaling-stroke" />
       </svg>

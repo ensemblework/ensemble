@@ -146,7 +146,7 @@ export const ELEMENT_KEYS: Readonly<Record<ElementType, ReadonlySet<string>>> = 
   image: new Set([...BASE_KEYS, ...IMAGE_KEYS]),
 };
 
-const ENSEMBLE_KEYS = new Set(["anchor", "at", "w", "role", "by", "change", "text", "attached", "restyled"]);
+const ENSEMBLE_KEYS = new Set(["anchor", "at", "w", "role", "by", "change", "text", "attached", "restyled", "cutFrom"]);
 /** The most of an agent's writing one stroke keeps as text (`EnsembleData.text`). */
 export const AGENT_TEXT_MAX = 500;
 const TEXT_ANCHOR_KEYS = new Set(["kind", "block", "quote", "prefix", "suffix", "start", "end", "lines", "w", "h"]);
@@ -388,6 +388,7 @@ function customData(value: unknown): void {
     optional(ensemble, "attached", (attached) => {
       if (attached !== true) fail("custom_data", "attached must be true.");
     });
+    optional(ensemble, "cutFrom", (from) => idString(from, "cutFrom"));
   }
   // Measured once every field is known to be plain data.
   if (jsonBytes(value) > CUSTOM_DATA_MAX_BYTES) fail("custom_data", "customData is over 4 KB.");

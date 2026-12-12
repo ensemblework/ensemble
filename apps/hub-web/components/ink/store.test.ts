@@ -743,3 +743,66 @@ test("tapping the tool in hand goes back to the one before it; the pen's buttons
   assert.equal(store.ui().heldTool, null);
   assert.equal(store.ui().tool, "pen", "let go: the pen again");
 });
+
+test("pixel erase cuts a stroke into new strokes in one undo step, keeping its anchor and pen; agent ink's pieces name it", () => {
+  const blocks = new Map([["b1", { x: 0, y: 100, w: 600 }]]);
+  const store = new InkStore();
+  const out: Emitted[] = [];
+  const anchorHost = host({
+    out,
+    anchorFor: () => ({ kind: "block", id: "b1" }),
+    frameFor: (anchor) => (anchor.kind === "block" ? (blocks.get(anchor.id) ?? null) : null),
+  });
+  store.attach("p", anchorHost);
+  const drawn = stroke(Array.from({ length: 11 }, (_, i) => [i * 10, 120] as [number, number]));
+  const original = store.anchored(anchorHost, drawn, own(drawn));
+  const marked = { ...original, customData: { ensemble: { ...ensembleData(original), by: "agent" as const, change: "chg_1" } } };
+  store.commit("p", [marked], { input: "pen" });
+  out.length = 0;
+
+  const erase = new EraseGesture(store, "p", anchorHost, "pen", { clientX: 50, clientY: 100, pressure: 0.5 }, "parts");
+  erase.move([{ clientX: 50, clientY: 140, pressure: 0.5 }]);
+  erase.end();
+  assert.equal(out.length, 1, "one change");
+  const changed = out[0]!.changed;
+  const gone = changed.find((element) => element.id === marked.id)!;
+  assert.equal(gone.isDeleted, true, "the cut stroke is deleted");
+  const pieces = changed.filter((element) => element.id !== marked.id) as FreedrawElement[];
+  assert.equal(pieces.length, 2, "what is left on each side");
+  for (const piece of pieces) {
+    assert.notEqual(piece.id, marked.id);
+    assert.equal(piece.version, 1, "a new stroke");
+    assert.equal(piece.strokeColor, marked.strokeColor);
+    assert.deepEqual(ensembleData(piece)?.anchor, { kind: "block", id: "b1" }, "the anchor is kept");
+    assert.equal(ensembleData(piece)?.cutFrom, marked.id, "agent ink's piece names its stroke for the server");
+    assert.equal(ensembleData(piece)?.change, "chg_1");
+    // Placed exactly where that part of the stroke was.
+    const placed = store.points("p", piece)!;
+    assert.ok(placed.every(([, y]) => Math.abs(y - 120) < 0.02), "on the stroke's line");
+    assert.ok(placed.every(([x]) => x <= 44 || x >= 56), "nothing under the eraser");
+    assert.ok(piece.index! > marked.index!, "in the stroke's place in z-order");
+  }
+  store.undo();
+  assert.deepEqual(
+    store.elements("p").map((element) => element.id),
+    [marked.id],
+    "one undo puts the stroke back and takes the pieces away",
+  );
+});
+
+test("pixel erase takes a mark drawn once per line whole, and whole-stroke mode never cuts", () => {
+  const store = new InkStore();
+  const out: Emitted[] = [];
+  store.attach("p", host({ out }));
+  const a = stroke(Array.from({ length: 11 }, (_, i) => [i * 10, 0] as [number, number]));
+  store.commit("p", [a], { input: "pen" });
+  out.length = 0;
+  const whole = new EraseGesture(store, "p", host({ out }), "pen", { clientX: 50, clientY: -10, pressure: 0.5 });
+  whole.move([{ clientX: 50, clientY: 10, pressure: 0.5 }]);
+  whole.end();
+  assert.deepEqual(
+    out[0]!.changed.map((element) => [element.id, element.isDeleted]),
+    [[a.id, true]],
+    "whole strokes: the stroke goes, no pieces",
+  );
+});
