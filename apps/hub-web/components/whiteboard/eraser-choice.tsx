@@ -13,8 +13,12 @@ const KINDS: Array<{ id: EraserKind; label: string; name: string; hint: string; 
 
 /** Excalidraw's eraser button in its tool bar (its test id; checked on an Excalidraw upgrade). */
 const ERASER_BUTTON = '[data-testid="toolbar-eraser"]';
+/** Excalidraw's hint line under its tool bar (class name; checked on an Excalidraw upgrade). */
+const HINT = ".excalidraw .HintViewer";
 const GAP = 8;
 const EDGE = 8;
+/** Room Excalidraw's own buttons take along the right edge. */
+const RIGHT_CLEAR = 72;
 
 type Place = { left: number; top: number; above: boolean };
 
@@ -41,10 +45,15 @@ export function EraserChoice({ frame, kind, onChoose }: { frame: HTMLElement | n
         }
         const box = frame.getBoundingClientRect();
         const width = self.current?.offsetWidth ?? 0;
-        const centre = rect.left + rect.width / 2 - box.left;
+        let centre = rect.left + rect.width / 2 - box.left;
+        // Near the right edge (a phone), Excalidraw keeps its hand button there: end at the eraser button instead.
+        if (width && centre + width / 2 > box.width - RIGHT_CLEAR) centre = rect.right - box.left - width / 2;
         const left = width ? Math.min(Math.max(centre, width / 2 + EDGE), box.width - width / 2 - EDGE) : centre;
         const above = rect.top - box.top > box.height / 2;
-        const top = above ? rect.top - box.top - GAP : rect.bottom - box.top + GAP;
+        let top = above ? rect.top - box.top - GAP : rect.bottom - box.top + GAP;
+        // Excalidraw's hint under the tool bar ("Hold Alt to revert…" with its eraser) stays readable: the chooser goes below it.
+        const hint = frame.querySelector<HTMLElement>(HINT)?.getBoundingClientRect();
+        if (!above && hint && hint.height > 0 && hint.top - box.top < top + 40) top = Math.max(top, hint.bottom - box.top + 4);
         setPlace((last) => (last && last.left === left && last.top === top && last.above === above ? last : { left, top, above }));
       });
     };

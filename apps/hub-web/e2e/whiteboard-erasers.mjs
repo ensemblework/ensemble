@@ -94,6 +94,12 @@ async function main() {
     assert.equal(await page.getByRole("radio", { name: "Object eraser" }).getAttribute("aria-checked"), "true", "Excalidraw's eraser is the object eraser");
     const objectCursor = await canvasCursor(page);
     assert.match(objectCursor, /data:image\/svg\+xml/, "the object eraser shows its circle");
+    const hint = await page.locator(".excalidraw .HintViewer").boundingBox().catch(() => null);
+    if (hint && hint.height > 0) {
+      await page.waitForTimeout(200);
+      const placed = await chooser(page).boundingBox();
+      assert.ok(placed && placed.y >= hint.y + hint.height - 1, "the chooser keeps Excalidraw's eraser hint readable");
+    }
 
     await page.getByRole("radio", { name: "Pixel eraser" }).click();
     await page.waitForSelector(".wb-canvas[data-pixel-eraser]");
@@ -190,6 +196,10 @@ async function main() {
         const box = await chooser(shot).boundingBox();
         const frame = await stage(shot);
         assert.ok(box && box.x >= frame.x - 1 && box.x + box.width <= frame.x + frame.width + 1, `${device}: the chooser stays on screen`);
+        if (device === "phone") {
+          const eraser = await shot.locator('.excalidraw label:has(input[data-testid="toolbar-eraser"])').first().boundingBox();
+          assert.ok(eraser && box.x + box.width <= eraser.x + eraser.width + 1, "phone: the chooser ends at the eraser button, clear of the buttons on the right edge");
+        }
         await shot.screenshot({ path: join(SHOTS, `${device}-${theme}-pixel-eraser.png`) });
         await shot.close({ runBeforeUnload: true });
         await touch.close();
