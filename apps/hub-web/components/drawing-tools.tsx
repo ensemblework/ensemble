@@ -1,11 +1,23 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useMemo, type ReactNode } from "react";
 import { PenLine, PenOff } from "lucide-react";
 import { setDeviceDrawingTools, useDeviceDrawingTools } from "@/lib/drawing-tools";
 import { useOpenModuleState } from "@/lib/module-flag";
 import { useToast } from "./toast";
 import { MenuItem, SettingRow, Toggle } from "./ui";
+
+/**
+ * The ink tool row's props a host hands it (`InkToolRowProps`): its class, the row's "Hide drawing tools on this
+ * device", and the host's own menu items (a Background picker). Spread onto `InkLayer.ToolRow`.
+ */
+export type InkRowExtras = { className?: string; onHideOnDevice?: () => void; menuExtra?: ReactNode };
+
+/** The tool row's one-click hide, for every host that shows the row. */
+export function useInkRowHide(): InkRowExtras {
+  const hide = useHideDrawingTools();
+  return useMemo(() => ({ onHideOnDevice: hide }), [hide]);
+}
 
 /**
  * Hides pen and drawing tools on this device at once, with a toast whose Undo shows them again. For the ink tool

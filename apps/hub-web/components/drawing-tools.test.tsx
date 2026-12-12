@@ -8,7 +8,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DRAWING_TOOLS_KEY, deviceDrawingTools, setDeviceDrawingTools, useDeviceDrawingTools, useDrawingTools } from "@/lib/drawing-tools";
 import { DrawButton } from "./editor/page-ink/draw-button";
-import { DrawingToolsMenuItem, DrawingToolsRow } from "./drawing-tools";
+import { DrawingToolsMenuItem, DrawingToolsRow, useInkRowHide } from "./drawing-tools";
 import { ToastProvider } from "./toast";
 
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
@@ -147,5 +147,22 @@ test("the Settings row is a switch for this device that stays to turn the tools 
   await act(async () => toggle.click());
   assert.equal(deviceDrawingTools(), true);
   assert.equal(toggle.getAttribute("aria-checked"), "true");
+  await view.done();
+});
+
+test("the ink tool row's hide hides them in one click, with the same Undo", async () => {
+  let hide: (() => void) | undefined;
+  function Row() {
+    hide = useInkRowHide().onHideOnDevice;
+    return null;
+  }
+  const view = await render(<Row />, { modules: "drawings" });
+  assert.ok(hide, "every host hands the row its hide");
+  await act(async () => hide!());
+  assert.equal(deviceDrawingTools(), false);
+  const undo = Array.from(view.host.querySelectorAll("button")).find((button) => button.textContent === "Undo");
+  assert.ok(undo);
+  await act(async () => undo.click());
+  assert.equal(deviceDrawingTools(), true);
   await view.done();
 });
