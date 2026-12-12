@@ -115,7 +115,7 @@ async function until(check, what, timeout = 20_000) {
   const left = await open({});
   const right = await open({});
   assert.equal((await pagePaper(left.page)).kind, null, "no background to start with");
-  await left.page.getByRole("button", { name: /More actions for/ }).click();
+  await left.page.locator("#main-content").getByRole("button", { name: /More actions for/ }).click();
   await left.page.getByRole("button", { name: /^Background: None/ }).click();
   await left.page.locator('[role="radio"][data-paper-option="graph"]').waitFor();
   await shot(left, "page-menu-picker-light");
@@ -217,7 +217,7 @@ for (const theme of ["light", "dark"]) {
   await paper("diagram", diagram.id, "grid-large");
   const view = await open({ path: `/diagrams/${diagram.id}`, ready: ".react-flow__node" });
   await view.page.locator(".react-flow__background-pattern.lines").waitFor();
-  await view.page.getByRole("button", { name: "More actions" }).click();
+  await view.page.locator(".dg-topbar").getByRole("button", { name: "More actions", exact: true }).click();
   await view.page.getByRole("menuitem", { name: /Background: Large grid/ }).click();
   await view.page.locator('[role="radio"][data-paper-option="staff"]').waitFor();
   await shot(view, "diagram-more-picker-light");
