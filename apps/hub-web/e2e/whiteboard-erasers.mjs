@@ -103,7 +103,8 @@ async function main() {
     assert.notEqual(highlighted, "rgba(0, 0, 0, 0)", "the eraser button shows the pixel eraser in hand");
     await stroke(page, [[0.5, 0.35], [0.5, 0.65]], 12);
     const cut = await serverHas(pia, whiteboard.id, (elements) => elements.length === 2, "two pieces left");
-    assert.ok(cut.every((element) => element.id !== original.id && element.type === "freedraw" && element.version === 1), "the pieces are new strokes");
+    // New elements: version 1, or 2 once Excalidraw has given them their z-order index beside the original.
+    assert.ok(cut.every((element) => element.id !== original.id && element.type === "freedraw" && element.version <= 2), `the pieces are new strokes: ${JSON.stringify(cut.map(({ id, type, version }) => ({ id, type, version })))}`);
     const [left, right] = [...cut].sort((a, b) => a.x - b.x);
     assert.ok(left.x + left.width < right.x, "with a gap where the eraser passed");
     assert.equal(left.strokeColor, original.strokeColor);
