@@ -501,14 +501,15 @@
   left: 12px;
   width: auto;
 }
-.diagram-stage:has(.dg-ink-dock) .dg-format {
+/* Room under the drawing tools only while they are at the top (moved to the bottom or a side, they float). */
+.diagram-stage:has(.dg-ink-dock > :is(.ink-row, .ink-pill-holder)) .dg-format {
   top: 74px;
 }
 /* Canvas only: the title and the actions take the top row, so the drawing tools go under them at any width. */
 .diagram-stage.is-focus .dg-ink-dock {
   top: 64px;
 }
-.diagram-stage.is-focus:has(.dg-ink-dock) .dg-format {
+.diagram-stage.is-focus:has(.dg-ink-dock > :is(.ink-row, .ink-pill-holder)) .dg-format {
   top: 126px;
 }
 

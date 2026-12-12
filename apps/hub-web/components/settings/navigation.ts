@@ -16,6 +16,7 @@ const groups: Array<[SettingsTab, string, string, Array<string | [string, string
   ["appearance", "appearance", "Theme", [["Theme", "dark light system mode", "Mode"], ["Color theme", "palette petrol aubergine graphite lagoon aurora juniper blueprint ensemble"], ["Doodle", "doodles background pattern wallpaper constellation orbits galaxy stardust ripples network contours waves weave dots circuits graph plain"], ["Accent", "colour color colors palette presets gold satin indigo tide ember rose brass orchid moss sky"], ["Custom accent", "custom colour color hex"]]],
   ["appearance", "appearance", "Text", [["Text", "typography font"], ["Text size", "scale zoom font size"], ["App font", "typeface inter georgia monospace figtree plex"]]],
   ["appearance", "appearance", "Layout and motion", [["Layout and motion", "navigation sidebar"], ["Auto-collapse sidebar", "navigation hover icon rail"], ["Pages panel position", "page browser left right sidebar"], ["Ensemble's right-click menu", "context menu right click browser menu"], ["Reduce motion", "disable animations accessibility"], ["Reset appearance", "defaults restore"]]],
+  ["appearance", "this-device", "This device", [["Pen and drawing tools on this device", "pen pencil stylus apple pencil draw drawing ink annotate annotation handwriting writing space hide show tools tablet ipad"]]],
   ["notifications", "reminders", "Notifications on this device", [["Notifications on this device", "desktop reminders push browser app notifications permission"], "Show reminders as desktop notifications"]],
   ["notifications", "quiet", "Quiet hours", [["Quiet hours", "do not disturb notifications night"], "Quiet hours start", "Quiet hours end"]],
   ["notifications", "nudges", "Nudges", [["Nudges", "nudge bell waiting reminders"], ["Tell me when agent work waits for review", "review notification agent finished done"], ["Ask when work goes quiet", "quiet nudges stale idle"], ["Days before a quiet nudge", "stale idle untouched days"]]],
@@ -50,7 +51,7 @@ const groups: Array<[SettingsTab, string, string, Array<string | [string, string
   ["data", "danger", "Danger zone", [["Danger zone", "delete erase"], ["Delete my data", "erase account data deletion scope"], ["Delete account", "permanently delete hosted account revoke devices"]]],
 ];
 
-const REQUIRES: Record<string, SettingsCondition> = { "this-mac": "desktop", watchers: "watchers", imports: "imports" };
+const REQUIRES: Record<string, SettingsCondition> = { "this-mac": "desktop", watchers: "watchers", imports: "imports", "this-device": "drawings" };
 const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // The settings map and saved links use these anchors independently of the visible labels.
 const anchorSuffix: Record<string, string> = {

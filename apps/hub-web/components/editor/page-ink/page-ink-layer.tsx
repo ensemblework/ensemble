@@ -16,10 +16,12 @@ import { SAVE_LABELS, canvasKey } from "@/lib/draw/sync";
 import { useDrawingSync } from "@/lib/draw/use-drawing";
 import { blockText, boxOf, describeLine, keyOf, linesOf, nearestLine, pageBlocks, sharedLine, textAnchorFor, textPlace, wordsNear, type BlockLineAt, type Box, type PageBlock } from "./anchors";
 import { drawKey, setDrawMode, useDrawMode } from "./draw-mode";
+import { useDeviceDrawingTools } from "@/lib/drawing-tools";
 import { lowerInkUndoBase, releaseInkUndo, setInkUndo } from "./ink-undo";
 import { type Dirty, LayoutPasses, touched } from "./layout-pass";
 import { remoteCaretsKey } from "../remote-carets";
 import type { PageInkSlots, PageRef, TapRoutes } from "./page-ink";
+import { useInkRowHide } from "@/components/drawing-tools";
 
 /**
  * Ink on a page, a task's page, a project page or meeting notes (docs/stylus-drawing-build.md, D2): the ink
@@ -59,13 +61,17 @@ export function PageInkLayer({ page, kind, editable, slots, editor, onMention, n
   const key = drawKey(page);
   // A public link only reads ink, even an edit link.
   const writes = editable && !currentLink();
-  const draw = useDrawMode(writes ? key : null);
-  const mode: InkMode = writes ? (draw ? "draw" : "pen") : "off";
+  // With drawing tools hidden on this device the layer only shows ink: a pen scrolls, selects and types like a
+  // finger or a mouse. The page still keeps others' ink on its words (re-anchoring needs `writes`).
+  const tools = useDeviceDrawingTools();
+  const draw = useDrawMode(writes && tools ? key : null);
+  const mode: InkMode = writes && tools ? (draw ? "draw" : "pen") : "off";
+  const rowExtras = useInkRowHide();
   useEffect(() => () => setDrawMode(key, false), [key]);
   return (
     <InkLayer.Root mode={mode} onModeChange={(next) => setDrawMode(key, next === "draw")} pencilText>
       {/* Floats over the row above the editor (globals.css `.page-ink-dock`): nothing on the page moves when it shows. */}
-      {createPortal(<InkLayer.ToolRow className="page-ink-dock" />, slots.dock)}
+      {createPortal(<InkLayer.ToolRow className="page-ink-dock" context="page" {...rowExtras} />, slots.dock)}
       <PageSaveState slots={slots} />
       <PageInkBody kind={kind} frameId={frameIdOf(kind, page.id)} id={page.id} editable={writes} slots={slots} editor={editor} onMention={onMention} navigate={navigate} />
     </InkLayer.Root>
@@ -84,8 +90,9 @@ type SaveCopy = { text: string; error: boolean; retry: HTMLButtonElement | null 
  * a Retry that presses the page's own, shows under the row.
  */
 function PageSaveState({ slots }: { slots: PageInkSlots }) {
-  const { mode, penSeen } = useInk();
-  const shown = mode !== "off" && (penSeen || mode === "draw");
+  const { mode, penSeen, bar } = useInk();
+  // Only the row at the top, open, floats over the "Page content" row: moved or minimised, it leaves it alone.
+  const shown = mode !== "off" && (penSeen || mode === "draw") && bar.dock === "top" && !bar.collapsed;
   const [copy, setCopy] = useState<SaveCopy | null>(null);
   useEffect(() => {
     const area = slots.wrapper.closest<HTMLElement>("[data-ink-area]");

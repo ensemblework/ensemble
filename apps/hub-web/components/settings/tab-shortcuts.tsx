@@ -15,11 +15,11 @@ import {
 } from "@ensemble/shared-types";
 import { api } from "@/lib/api";
 import { isApplePlatform } from "@/lib/platform";
-import { useModuleOn } from "@/lib/use-module";
 import { SHORTCUTS_PREFERENCE, useShortcuts } from "@/lib/shortcut-store";
 import { confirmAction } from "@/components/ask-dialog";
 import { useToast } from "../toast";
 import { SectionCard, cx } from "../ui";
+import { useDrawingTools } from "@/lib/drawing-tools";
 
 const GROUP_ORDER = ["Everywhere", "Create", "Go to", "Today", "Pages", "Code", "Diagrams"];
 
@@ -73,7 +73,7 @@ export function ShortcutsTab() {
     save.mutate(next);
   };
   // Drawing is a preview module: its shortcut shows only where it is on.
-  const drawings = useModuleOn("drawings");
+  const drawings = useDrawingTools() === true;
   const hidden = (id: string) => id === "capture-key" || id === "diagram-backspace" || (id === "diagram-draw" && !drawings);
   const groups = GROUP_ORDER.map((group) => ({ group, rows: bindings.filter((binding) => binding.group === group && !hidden(binding.id)) })).filter((row) => row.rows.length);
   const changed = Object.keys(overrides).length;

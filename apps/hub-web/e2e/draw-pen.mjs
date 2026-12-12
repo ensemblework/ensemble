@@ -86,6 +86,14 @@ async function wordBox(page, selector, word) {
 const elements = (page, frame) => page.evaluate((frame) => window.__ink.elements(frame), frame);
 const live = (list) => list.filter((element) => !element.isDeleted);
 const toolRow = (page) => page.locator('[role="toolbar"][aria-label="Drawing tools"]');
+/** A colour or width in the row: inline where the row is wide enough, otherwise in its folded colour and width menu. */
+async function pickStyle(page, name) {
+  const inline = toolRow(page).locator(".ink-inline-style").getByRole("radio", { name, exact: true });
+  if (await inline.isVisible()) return inline.click();
+  await toolRow(page).locator(".ink-style-button").click();
+  await toolRow(page).locator(".ink-popover").getByRole("radio", { name, exact: true }).click();
+  if (await toolRow(page).locator(".ink-style-menu .ink-popover").isVisible()) await page.keyboard.press("Escape");
+}
 
 async function writeOnPage(page, cdp) {
   const north = await wordBox(page, '[data-block-id="b2"]', "the north");
@@ -197,7 +205,7 @@ try {
       await page.waitForTimeout(400);
       await page.screenshot({ path: join(SHOTS, "lasso-desktop-light.png") });
     }
-    await toolRow(page).getByRole("radio", { name: "Pink" }).click();
+    await pickStyle(page, "Pink");
     let moved = (await elements(page, "page")).find((element) => element.id === highlight.id);
     assert.equal(moved.strokeColor, "#f783ac", "lasso recolours");
     const cx = marked.x + marked.width / 2;
@@ -348,7 +356,7 @@ try {
         const question = await wordBox(page, '[data-block-id="b5"]', "does the onboarding checklist move");
         await pen(cdp, line(question.x, question.y + question.h / 2, question.x + question.w, question.y + question.h / 2 + 1, 30));
         await page.getByRole("radio", { name: "Pen", exact: true }).click();
-        await page.getByRole("radio", { name: "Blue" }).click();
+        await pickStyle(page, "Blue");
         const end = await wordBox(page, '[data-block-id="b5"]', "send?");
         await pen(cdp, [...line(end.x + end.w + 14, end.y + end.h, end.x + end.w + 70, end.y - 10, 12), ...line(end.x + end.w + 70, end.y - 10, end.x + end.w + 60, end.y + 4, 5).slice(1)]);
         await page.waitForTimeout(250);

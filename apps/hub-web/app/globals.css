@@ -690,6 +690,7 @@ select:focus-visible {
    44 px tools fit a phone. */
 .ink-dock.page-ink-dock { --ink-dock-top: 74px; width: calc(100% + 2 * var(--page-ink-gutter, 0px)); margin-inline: calc(-1 * var(--page-ink-gutter, 0px)); }
 .ink-dock.page-ink-dock > .ink-row { translate: 0 calc(-100% - 12px); }
+.ink-dock.page-ink-dock > .ink-pill-holder { translate: 0 calc(-100% - 12px); }
 /* The "Page content" row's save state stays in view: where the row fits beside it, the dock keeps that end clear
    (`--page-ink-save-room`, set by the page's ink layer); where it does not, a copy shows under the row. */
 .ink-dock.page-ink-dock { box-sizing: border-box; padding-right: var(--page-ink-save-room, 0px); }

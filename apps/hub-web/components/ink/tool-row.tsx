@@ -1,8 +1,27 @@
 "use client";
 
-import { Check, ChevronDown, Lasso, Pointer, Redo2, Type, Undo2 } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  EyeOff,
+  GripVertical,
+  Lasso,
+  type LucideIcon,
+  Minimize2,
+  MoreHorizontal,
+  PanelBottom,
+  PanelLeft,
+  PanelRight,
+  PanelTop,
+  Pointer,
+  Redo2,
+  Type,
+  Undo2,
+} from "lucide-react";
 import { strokeSvgPath } from "@ensemble/drawing";
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, type PointerEvent as ReactPointerEvent, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { type BarDock, type BarPlace, loadBar, nearestDock, saveBar, standsInColumn, visibleRect } from "./bar";
 import { useHubScheme, useInk, useInkContext, useSelectedStrokes } from "./context";
 import { isHighlighter } from "./element";
 import { applePencil } from "./pen-lock";
@@ -102,13 +121,16 @@ type ButtonProps = {
   checked?: boolean;
   /** An on-off switch. */
   pressed?: boolean;
+  /** Opens a menu: whether it is open, and its id. */
+  expanded?: boolean;
+  controls?: string;
   disabled?: boolean;
   onClick: () => void;
   className?: string;
   children: ReactNode;
 };
 
-function RowButton({ label, hint, checked, pressed, disabled, onClick, className, children }: ButtonProps) {
+function RowButton({ label, hint, checked, pressed, expanded, controls, disabled, onClick, className, children }: ButtonProps) {
   return (
     <button
       type="button"
@@ -118,6 +140,8 @@ function RowButton({ label, hint, checked, pressed, disabled, onClick, className
       aria-description={hint}
       aria-checked={checked}
       aria-pressed={pressed}
+      aria-expanded={expanded}
+      aria-controls={controls}
       disabled={disabled}
       onClick={onClick}
     >
@@ -166,38 +190,162 @@ function Widths({ palette, color, row }: { palette: Palette; color: string; row:
   );
 }
 
-export type InkToolRowProps = { className?: string };
+export type InkToolRowProps = {
+  className?: string;
+  /**
+   * What the row is on (`page`, `diagram`, `file`): where it sits and whether it is minimised are remembered on this
+   * device per context.
+   */
+  context?: string;
+  /**
+   * The host's area the row may dock at the edges of (bottom, sides). Default: the nearest `[data-ink-area]`, else
+   * the row's positioned parent.
+   */
+  area?: (dock: HTMLElement) => HTMLElement | null;
+  /** Shows "Hide drawing tools on this device" in the row's menu, which calls this (the host's per-device switch). */
+  onHideOnDevice?: () => void;
+  /** The host's own controls in the row's menu (a page's Background picker), after the row's. */
+  menuExtra?: ReactNode;
+};
+
+const DOCKS: ReadonlyArray<{ dock: BarDock; name: string; Icon: LucideIcon }> = [
+  { dock: "top", name: "Top", Icon: PanelTop },
+  { dock: "bottom", name: "Bottom", Icon: PanelBottom },
+  { dock: "left", name: "Left", Icon: PanelLeft },
+  { dock: "right", name: "Right", Icon: PanelRight },
+];
+
+/** How far a press moves (CSS pixels) before it drags the row instead of tapping it. */
+const DRAG_SLOP = 5;
+
+function defaultArea(dock: HTMLElement): HTMLElement | null {
+  return dock.closest<HTMLElement>("[data-ink-area]") ?? (dock.offsetParent as HTMLElement | null) ?? dock.parentElement;
+}
 
 /**
- * The writing tools: pen, highlighter, eraser, lasso, colour, width, undo, redo. It renders nothing
- * until a pen has been seen or the host's Draw mode is on, so a page without a pen shows no stylus chrome.
- * The host places it on the top edge of its content, away from the writing hand. One Tab stop; arrow keys
- * move between its controls. With a lasso selection, colour and width restyle the selected strokes.
+ * The row docked at the bottom or a side of the host's area: a fixed box over the part of the area on screen (inside
+ * the safe areas), so the row stays in view while the page scrolls under it, laid out by `data-dock`. It is put in
+ * the area itself, so it shows wherever the area does (a diagram's canvas in full screen). An ancestor with a
+ * transform moves a fixed box: where its corner lands is measured and taken off.
  */
-export function InkToolRow({ className }: InkToolRowProps) {
+function FloatDock({ area, dock, column, children }: { area: HTMLElement; dock: BarDock; column: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    let frame = 0;
+    let origin: { x: number; y: number } | null = null;
+    const place = () => {
+      frame = 0;
+      if (!origin) {
+        box.style.left = "0px";
+        box.style.top = "0px";
+        const at = box.getBoundingClientRect();
+        origin = { x: at.left, y: at.top };
+      }
+      const seen = visibleRect(area.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight });
+      box.style.left = `${seen.left - origin.x}px`;
+      box.style.top = `${seen.top - origin.y}px`;
+      box.style.width = `${Math.max(0, seen.right - seen.left)}px`;
+      box.style.height = `${Math.max(0, seen.bottom - seen.top)}px`;
+    };
+    const queue = () => {
+      if (!frame) frame = requestAnimationFrame(place);
+    };
+    const moved = () => {
+      origin = null;
+      queue();
+    };
+    place();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(queue);
+    observer?.observe(area);
+    window.addEventListener("scroll", queue, { capture: true, passive: true });
+    window.addEventListener("resize", moved);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      observer?.disconnect();
+      window.removeEventListener("scroll", queue, true);
+      window.removeEventListener("resize", moved);
+    };
+  }, [area]);
+  return (
+    <div ref={ref} className="ink-dock ink-dock-float" data-dock={dock} data-column={column ? "" : undefined}>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The writing tools: pen, highlighter, eraser (whole strokes or parts of strokes), lasso, colour, width, undo, redo,
+ * and a menu. It renders nothing until a pen has been seen or the host's Draw mode is on, so a page without a pen
+ * shows no stylus chrome. It sits at the top edge of the host's content (the host's place) unless moved: dragged by
+ * its grip, it snaps to the nearest edge of the host's area, and the menu's "Move to" does the same without a drag.
+ * At a side it stands in a column. Minimised, it is a pill with the tool and colour in hand; one tap opens it. Where
+ * it sits and whether it is minimised are remembered per device and context. One Tab stop; arrow keys move between
+ * its controls. With a lasso selection, colour and width restyle the selected strokes.
+ */
+export function InkToolRow({ className, context = "default", area: areaOf = defaultArea, onHideOnDevice, menuExtra }: InkToolRowProps) {
   const ink = useInk();
   const { store } = useInkContext();
   // Swatches look like the ink they draw: in the active frame's scheme (a PDF page stays light in a dark app).
   const app = useHubScheme();
   const scheme = store.toolScheme(app);
   const selected = useSelectedStrokes();
-  // One small menu open at a time: the colour and width (folded), or the eraser's way.
-  const [menu, setMenu] = useState<"style" | "eraser" | null>(null);
+  // One small menu open at a time: the colour and width (folded), the eraser's way, or the row's own.
+  const [menu, setMenu] = useState<"style" | "eraser" | "more" | null>(null);
   const styleOpen = menu === "style";
   const setStyleOpen = (open: boolean | ((was: boolean) => boolean)) =>
     setMenu((now) => ((typeof open === "function" ? open(now === "style") : open) ? "style" : now === "style" ? null : now));
   const popoverId = useId();
   const eraserMenuId = useId();
+  const moreMenuId = useId();
   const styleRef = useRef<HTMLDivElement>(null);
   const eraserRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLElement | null>(null);
   const onRowKey = useRovingFocus(rowRef);
   const drawingTool = ink.drawingTool;
   const shown = ink.mode !== "off" && (ink.penSeen || ink.mode === "draw");
+  const bar = ink.bar;
+  const [area, setArea] = useState<HTMLElement | null>(null);
+  const [areaHeight, setAreaHeight] = useState(0);
+
+  // Where this context's row sat last on this device, before the row is first painted.
+  useLayoutEffect(() => {
+    store.setBar(loadBar(context));
+  }, [context, store]);
+  const place = (next: Partial<BarPlace>) => {
+    const value = { ...store.ui().bar, ...next };
+    store.setBar(value);
+    saveBar(context, value);
+  };
+
+  // The host's area, found from where the host put the row.
+  useLayoutEffect(() => {
+    if (!shown) return;
+    const dock = dockRef.current;
+    const found = dock ? areaOf(dock) : null;
+    setArea(found);
+    if (!found) return;
+    const measure = () => setAreaHeight(Math.min(found.getBoundingClientRect().height, window.innerHeight));
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(found);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [areaOf, shown]);
 
   useEffect(() => {
     if (!menu) return;
-    const holder = menu === "style" ? styleRef : eraserRef;
+    const holder = menu === "style" ? styleRef : menu === "eraser" ? eraserRef : moreRef;
+    // Opened from the keyboard: focus the menu's first control. A pointer leaves focus where it was.
+    const opener = holder.current?.querySelector<HTMLElement>("[aria-expanded]");
+    if (menu === "more" && opener?.matches(":focus-visible")) holder.current?.querySelector<HTMLElement>(".ink-menu button:not([disabled])")?.focus();
     const close = (event: PointerEvent) => {
       if (!holder.current?.contains(event.target as Node)) setMenu(null);
     };
@@ -205,7 +353,7 @@ export function InkToolRow({ className }: InkToolRowProps) {
       if (event.key === "Escape") {
         event.stopPropagation();
         setMenu(null);
-        holder.current?.querySelector<HTMLElement>("[aria-expanded]")?.focus();
+        opener?.focus();
       }
     };
     window.addEventListener("pointerdown", close, true);
@@ -215,6 +363,54 @@ export function InkToolRow({ className }: InkToolRowProps) {
       window.removeEventListener("keydown", escape, true);
     };
   }, [menu]);
+
+  // A drag by the grip (or of the pill): the row follows the pointer, and snaps to the nearest edge when let go.
+  const drag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
+  const swallowTap = useRef(false);
+  // The drag is the row's own: a host's handlers on its area (a slide viewer's swipe) never see it.
+  const onGripDown = (event: ReactPointerEvent<HTMLElement>) => {
+    event.stopPropagation();
+    if (event.button !== 0 && event.pointerType === "mouse") return;
+    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+    swallowTap.current = false;
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // A synthetic pointer: the moves still reach the grip.
+    }
+  };
+  const onGripMove = (event: ReactPointerEvent<HTMLElement>) => {
+    event.stopPropagation();
+    const now = drag.current;
+    if (!now || now.id !== event.pointerId) return;
+    const dx = event.clientX - now.x;
+    const dy = event.clientY - now.y;
+    if (!now.moved && Math.hypot(dx, dy) < DRAG_SLOP) return;
+    now.moved = true;
+    event.preventDefault();
+    const moving = barRef.current;
+    if (moving) {
+      moving.dataset.dragging = "";
+      // `transform`, not `translate`: a host may set `translate` on the row (a page floats it above its first row).
+      moving.style.transform = `translate(${dx}px, ${dy}px)`;
+    }
+  };
+  const onGripUp = (event: ReactPointerEvent<HTMLElement>) => {
+    event.stopPropagation();
+    const now = drag.current;
+    if (!now || now.id !== event.pointerId) return;
+    drag.current = null;
+    const moving = barRef.current;
+    if (moving) {
+      delete moving.dataset.dragging;
+      moving.style.transform = "";
+    }
+    if (!now.moved || !area) return;
+    swallowTap.current = true;
+    const seen = visibleRect(area.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight });
+    place({ dock: nearestDock(event.clientX, event.clientY, seen) });
+  };
+  const grip = { onPointerDown: onGripDown, onPointerMove: onGripMove, onPointerUp: onGripUp, onPointerCancel: onGripUp };
 
   if (!shown) return null;
 
@@ -265,106 +461,248 @@ export function InkToolRow({ className }: InkToolRowProps) {
   const penInk = displayColor(ink.styles.pen.color, scheme, false);
   const markerInk = displayColor(ink.styles.highlighter.color, scheme, true);
   const shownInk = displayColor(palette.color ?? ink.styles[palette.kind].color, scheme, palette.kind === "highlighter");
+  const floating = bar.dock !== "top" && area !== null;
+  const column = floating && standsInColumn(bar.dock, areaHeight);
+  // A side dock without the room for a column keeps the row, at the bottom.
+  const dock: BarDock = floating && !column && bar.dock !== "bottom" ? "bottom" : bar.dock;
+  const glyphOf = (tool: InkTool) =>
+    tool === "pen" ? (
+      <PenGlyph ink={penInk} />
+    ) : tool === "highlighter" ? (
+      <HighlighterGlyph ink={markerInk} />
+    ) : tool === "eraser" ? (
+      <EraserGlyph mode={ink.eraseMode} />
+    ) : (
+      <Lasso size={21} strokeWidth={1.6} className="ink-glyph" aria-hidden />
+    );
+  const swatchName = (color: string, kind: DrawingTool) => colorsFor(kind).find((swatch) => swatch.color === color)?.name;
+  const inkName = inHand === "pen" || inHand === "highlighter" ? swatchName(ink.styles[inHand].color, inHand) : undefined;
 
-  return (
-    <div className={className ? `ink-dock ${className}` : "ink-dock"}>
-      <div ref={rowRef} className="ink-row" role="toolbar" aria-label="Drawing tools" data-ink-keys="" data-ink-chrome="" onKeyDown={onRowKey}>
-        <div className="ink-group ink-tray" role="radiogroup" aria-label="Tool">
-          <RowButton label="Pen" hint={hintFor("pen")} checked={inHand === "pen"} onClick={() => pick("pen")} className="ink-tool">
-            <PenGlyph ink={penInk} />
-          </RowButton>
-          <RowButton label="Highlighter" hint={hintFor("highlighter")} checked={inHand === "highlighter"} onClick={() => pick("highlighter")} className="ink-tool">
-            <HighlighterGlyph ink={markerInk} />
-          </RowButton>
-          <RowButton label="Eraser" hint={hintFor("eraser")} checked={inHand === "eraser"} onClick={() => pick("eraser")} className="ink-tool">
-            <EraserGlyph mode={ink.eraseMode} />
-          </RowButton>
-          <div className="ink-eraser-menu" ref={eraserRef}>
-            <button
-              type="button"
-              className="ink-btn ink-more"
-              aria-label="Eraser options"
-              aria-expanded={menu === "eraser"}
-              aria-controls={eraserMenuId}
-              onClick={() => setMenu((now) => (now === "eraser" ? null : "eraser"))}
-            >
-              <ChevronDown size={14} strokeWidth={2} aria-hidden />
-              <span className="ink-tip" aria-hidden="true">
-                Eraser options
-              </span>
-            </button>
-            {menu === "eraser" ? (
-              <div id={eraserMenuId} className="ink-popover ink-choices" role="radiogroup" aria-label="Eraser">
-                {ERASE_MODES.map(({ mode, name }) => (
-                  <button key={mode} type="button" role="radio" aria-checked={ink.eraseMode === mode} className="ink-choice" onClick={() => chooseErase(mode)}>
-                    <EraseModeIcon mode={mode} />
-                    <span>{name}</span>
-                    {ink.eraseMode === mode ? <Check className="ink-choice-check" size={16} strokeWidth={2} aria-hidden /> : null}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-          <RowButton label="Lasso" hint={hintFor("lasso")} checked={inHand === "lasso"} onClick={() => pick("lasso")} className="ink-tool">
-            <Lasso size={21} strokeWidth={1.6} className="ink-glyph" aria-hidden />
-          </RowButton>
-        </div>
-        <span className="ink-sep" aria-hidden="true" />
-        <div className="ink-inline-style">
-          <Swatches palette={palette} scheme={scheme} row={app} />
-          <span className="ink-sep" aria-hidden="true" />
-          <Widths palette={palette} color={shownInk} row={app} />
-        </div>
-        <div className="ink-style-menu" ref={styleRef}>
+  const pill = (
+    <div className="ink-pill-holder" data-ink-keys="" data-ink-chrome="">
+      <button
+        ref={(element) => {
+          barRef.current = element;
+        }}
+        type="button"
+        className="ink-pill"
+        aria-label={`Drawing tools: ${TOOL_NAMES[inHand]}${inkName ? `, ${inkName}` : ""}. Show the tools`}
+        aria-expanded={false}
+        {...grip}
+        onClick={() => {
+          if (swallowTap.current) {
+            swallowTap.current = false;
+            return;
+          }
+          place({ collapsed: false });
+          // Focus goes into the row it opens, on its tool in hand, for a keyboard.
+          requestAnimationFrame(() => rowRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus({ preventScroll: true }));
+        }}
+      >
+        <span className="ink-pill-glyph" aria-hidden="true">
+          {glyphOf(inHand)}
+        </span>
+        <span className="ink-dot" data-faint={faintOn(shownInk, app) ? "" : undefined} style={{ background: shownInk }} aria-hidden="true" />
+      </button>
+    </div>
+  );
+
+  const row = (
+    <div
+      ref={(element) => {
+        rowRef.current = element;
+        barRef.current = element;
+      }}
+      className="ink-row"
+      role="toolbar"
+      aria-label="Drawing tools"
+      aria-orientation={column ? "vertical" : "horizontal"}
+      data-ink-keys=""
+      data-ink-chrome=""
+      onKeyDown={onRowKey}
+    >
+      <span className="ink-grip" aria-hidden="true" title="Drag to move the drawing tools" {...grip}>
+        <GripVertical size={16} strokeWidth={1.75} />
+      </span>
+      <div className="ink-group ink-tray" role="radiogroup" aria-label="Tool">
+        <RowButton label="Pen" hint={hintFor("pen")} checked={inHand === "pen"} onClick={() => pick("pen")} className="ink-tool">
+          <PenGlyph ink={penInk} />
+        </RowButton>
+        <RowButton label="Highlighter" hint={hintFor("highlighter")} checked={inHand === "highlighter"} onClick={() => pick("highlighter")} className="ink-tool">
+          <HighlighterGlyph ink={markerInk} />
+        </RowButton>
+        <RowButton label="Eraser" hint={hintFor("eraser")} checked={inHand === "eraser"} onClick={() => pick("eraser")} className="ink-tool">
+          <EraserGlyph mode={ink.eraseMode} />
+        </RowButton>
+        <div className="ink-eraser-menu" ref={eraserRef}>
           <button
             type="button"
-            className="ink-btn ink-style-button"
-            aria-label={`${palette.label} colour and width`}
-            aria-expanded={styleOpen}
-            aria-controls={popoverId}
-            onClick={() => setStyleOpen((open) => !open)}
+            className="ink-btn ink-more"
+            aria-label="Eraser options"
+            aria-expanded={menu === "eraser"}
+            aria-controls={eraserMenuId}
+            onClick={() => setMenu((now) => (now === "eraser" ? null : "eraser"))}
           >
-            <span className="ink-dot" data-faint={faintOn(shownInk, app) ? "" : undefined} style={{ background: shownInk }} />
+            <ChevronDown size={14} strokeWidth={2} aria-hidden />
+            <span className="ink-tip" aria-hidden="true">
+              Eraser options
+            </span>
           </button>
-          {styleOpen ? (
-            <div id={popoverId} className="ink-popover" role="group" aria-label={`${palette.label} colour and width`}>
-              <Swatches palette={palette} scheme={scheme} row={app} />
-              <Widths palette={palette} color={shownInk} row={app} />
+          {menu === "eraser" ? (
+            <div id={eraserMenuId} className="ink-popover ink-choices" role="radiogroup" aria-label="Eraser">
+              {ERASE_MODES.map(({ mode, name }) => (
+                <button key={mode} type="button" role="radio" aria-checked={ink.eraseMode === mode} className="ink-choice" onClick={() => chooseErase(mode)}>
+                  <EraseModeIcon mode={mode} />
+                  <span>{name}</span>
+                  {ink.eraseMode === mode ? <Check className="ink-choice-check" size={16} strokeWidth={2} aria-hidden /> : null}
+                </button>
+              ))}
             </div>
           ) : null}
         </div>
+        <RowButton label="Lasso" hint={hintFor("lasso")} checked={inHand === "lasso"} onClick={() => pick("lasso")} className="ink-tool">
+          <Lasso size={21} strokeWidth={1.6} className="ink-glyph" aria-hidden />
+        </RowButton>
+      </div>
+      <span className="ink-sep" aria-hidden="true" />
+      <div className="ink-inline-style">
+        <Swatches palette={palette} scheme={scheme} row={app} />
         <span className="ink-sep" aria-hidden="true" />
-        <div className="ink-group" role="group" aria-label="History">
-          <RowButton label="Undo" disabled={!ink.canUndo} onClick={ink.undo}>
-            <Undo2 size={20} strokeWidth={1.75} aria-hidden />
-          </RowButton>
-          <RowButton label="Redo" disabled={!ink.canRedo} onClick={ink.redo}>
-            <Redo2 size={20} strokeWidth={1.75} aria-hidden />
-          </RowButton>
-        </div>
-        {ink.penSeen ? (
-          <RowButton label="Draw with finger" pressed={ink.fingerDraws} onClick={() => ink.setFingerDraws(!ink.fingerDraws)} className="ink-finger">
-            <Pointer size={20} strokeWidth={1.75} aria-hidden />
-          </RowButton>
+        <Widths palette={palette} color={shownInk} row={app} />
+      </div>
+      <div className="ink-style-menu" ref={styleRef}>
+        <button
+          type="button"
+          className="ink-btn ink-style-button"
+          aria-label={`${palette.label} colour and width`}
+          aria-expanded={styleOpen}
+          aria-controls={popoverId}
+          onClick={() => setStyleOpen((open) => !open)}
+        >
+          <span className="ink-dot" data-faint={faintOn(shownInk, app) ? "" : undefined} style={{ background: shownInk }} />
+        </button>
+        {styleOpen ? (
+          <div id={popoverId} className="ink-popover" role="group" aria-label={`${palette.label} colour and width`}>
+            <Swatches palette={palette} scheme={scheme} row={app} />
+            <Widths palette={palette} color={shownInk} row={app} />
+          </div>
         ) : null}
-        {/* Only where the system types pen handwriting into the page (an iPad's Scribble); elsewhere the pen draws. */}
-        {ink.penSeen && ink.pencilText && applePencil() ? (
-          <RowButton
-            label="Pencil types text here"
-            pressed={ink.pencilTypes}
-            onClick={() => ink.setPencilTypes(!ink.pencilTypes)}
-            className="ink-types"
-          >
-            <Type size={20} strokeWidth={1.75} aria-hidden />
-          </RowButton>
-        ) : null}
-        {ink.mode === "draw" ? (
-          <button type="button" className="ink-btn ink-done" aria-label="Done" onClick={() => ink.setMode("pen")}>
-            <span className="ink-done-text">Done</span>
-            <Check className="ink-done-icon" size={20} strokeWidth={2} aria-hidden />
-          </button>
+      </div>
+      <span className="ink-sep" aria-hidden="true" />
+      <div className="ink-group" role="group" aria-label="History">
+        <RowButton label="Undo" disabled={!ink.canUndo} onClick={ink.undo}>
+          <Undo2 size={20} strokeWidth={1.75} aria-hidden />
+        </RowButton>
+        <RowButton label="Redo" disabled={!ink.canRedo} onClick={ink.redo}>
+          <Redo2 size={20} strokeWidth={1.75} aria-hidden />
+        </RowButton>
+      </div>
+      {ink.mode === "draw" ? (
+        <button type="button" className="ink-btn ink-done" aria-label="Done" onClick={() => ink.setMode("pen")}>
+          <span className="ink-done-text">Done</span>
+          <Check className="ink-done-icon" size={20} strokeWidth={2} aria-hidden />
+        </button>
+      ) : null}
+      <div className="ink-more-menu" ref={moreRef}>
+        <RowButton label="More drawing options" expanded={menu === "more"} controls={moreMenuId} onClick={() => setMenu((now) => (now === "more" ? null : "more"))}>
+          <MoreHorizontal size={20} strokeWidth={1.75} aria-hidden />
+        </RowButton>
+        {menu === "more" ? (
+          <div id={moreMenuId} className="ink-popover ink-menu" role="group" aria-label="Drawing options">
+            <button
+              type="button"
+              className="ink-choice"
+              onClick={() => {
+                setMenu(null);
+                place({ collapsed: true });
+                requestAnimationFrame(() => (barRef.current as HTMLElement | null)?.focus?.({ preventScroll: true }));
+              }}
+            >
+              <Minimize2 className="ink-choice-icon" size={18} strokeWidth={1.75} aria-hidden />
+              <span>Minimise</span>
+            </button>
+            <div className="ink-menu-part" role="radiogroup" aria-label="Move to">
+              <span className="ink-menu-label" aria-hidden="true">
+                Move to
+              </span>
+              <div className="ink-menu-docks">
+                {DOCKS.map(({ dock: to, name, Icon }) => (
+                  <button
+                    key={to}
+                    type="button"
+                    role="radio"
+                    aria-checked={bar.dock === to}
+                    aria-label={`Move to the ${name.toLowerCase()}`}
+                    className="ink-choice ink-dock-choice"
+                    onClick={() => {
+                      setMenu(null);
+                      place({ dock: to });
+                    }}
+                  >
+                    <Icon size={18} strokeWidth={1.75} aria-hidden />
+                    <span aria-hidden="true">{name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="ink-menu-part" role="radiogroup" aria-label="Eraser">
+              <span className="ink-menu-label" aria-hidden="true">
+                Eraser
+              </span>
+              {ERASE_MODES.map(({ mode, name }) => (
+                <button key={mode} type="button" role="radio" aria-checked={ink.eraseMode === mode} className="ink-choice" onClick={() => chooseErase(mode)}>
+                  <EraseModeIcon mode={mode} />
+                  <span>{name}</span>
+                  {ink.eraseMode === mode ? <Check className="ink-choice-check" size={16} strokeWidth={2} aria-hidden /> : null}
+                </button>
+              ))}
+            </div>
+            {ink.penSeen ? (
+              <div className="ink-menu-part">
+                <button type="button" className="ink-choice ink-finger" aria-pressed={ink.fingerDraws} onClick={() => ink.setFingerDraws(!ink.fingerDraws)}>
+                  <Pointer className="ink-choice-icon" size={18} strokeWidth={1.75} aria-hidden />
+                  <span>Draw with finger</span>
+                  {ink.fingerDraws ? <Check className="ink-choice-check" size={16} strokeWidth={2} aria-hidden /> : null}
+                </button>
+                {/* Only where the system types pen handwriting into the page (an iPad's Scribble); elsewhere the pen draws. */}
+                {ink.pencilText && applePencil() ? (
+                  <button type="button" className="ink-choice ink-types" aria-pressed={ink.pencilTypes} onClick={() => ink.setPencilTypes(!ink.pencilTypes)}>
+                    <Type className="ink-choice-icon" size={18} strokeWidth={1.75} aria-hidden />
+                    <span>Pencil types text here</span>
+                    {ink.pencilTypes ? <Check className="ink-choice-check" size={16} strokeWidth={2} aria-hidden /> : null}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            {menuExtra ? <div className="ink-menu-part ink-menu-extra">{menuExtra}</div> : null}
+            {onHideOnDevice ? (
+              <div className="ink-menu-part">
+                <button
+                  type="button"
+                  className="ink-choice"
+                  onClick={() => {
+                    setMenu(null);
+                    onHideOnDevice();
+                  }}
+                >
+                  <EyeOff className="ink-choice-icon" size={18} strokeWidth={1.75} aria-hidden />
+                  <span>Hide drawing tools on this device</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
         ) : null}
       </div>
     </div>
+  );
+
+  const content = bar.collapsed ? pill : row;
+  return (
+    <>
+      <div ref={dockRef} className={className ? `ink-dock ${className}` : "ink-dock"} data-dock="top" data-collapsed={bar.collapsed ? "" : undefined}>
+        {floating ? null : content}
+      </div>
+      {floating && area ? createPortal(<FloatDock area={area} dock={dock} column={column}>{content}</FloatDock>, area) : null}
+    </>
   );
 }

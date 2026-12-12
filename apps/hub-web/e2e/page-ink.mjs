@@ -74,9 +74,9 @@ assert.equal((await call(session, `/api/pages/${pageId}`, "PUT", { revision: 1, 
 const stored = async () => (await call(session, `/api/pages/${pageId}`)).body;
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
-async function open({ width = 1440, height = 900, theme = "light", touch = false, scale = 1, penSeen = false, path = `/pages/${pageId}` } = {}) {
+async function open({ width = 1440, height = 900, theme = "light", touch = false, scale = 1, penSeen = false, path = `/pages/${pageId}`, userAgent = undefined } = {}) {
   assert.equal((await call(session, "/api/settings", "PATCH", { appearance: { theme } })).status, 200);
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, hasTouch: touch });
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, hasTouch: touch, ...(userAgent ? { userAgent } : {}) });
   await context.addCookies([{ name: "ensemble_session", value: session, url: WEB }]);
   // The shell warms every route in development (lib/dev-warm.ts, the sidebar's prefetches). Each compile grows the
   // dev server past the memory gate's limit, so prefetches get an empty answer and only visited routes compile.
@@ -367,23 +367,40 @@ try {
     "Draw mode shows the pen's cursor over the page",
   );
   await page.screenshot({ path: join(SHOTS, "light-desktop-draw.png") });
-  // ── Erase parts of strokes: the eraser's menu, then a cut through the mouse's stroke leaves its two ends ──
-  const cutId = await page.locator("[data-ink-id]").last().getAttribute("data-ink-id");
+  // ── Erase parts of strokes: the eraser's menu, then a cut through a fresh mouse stroke leaves its two ends ──
+  const inkIds = () => page.locator("[data-ink-id]").evaluateAll((paths) => paths.map((path) => path.getAttribute("data-ink-id")));
+  const idsBefore = new Set(await inkIds());
+  const editorBox = await page.locator(".ProseMirror").boundingBox();
+  const wx = editorBox.x + 420;
+  const wy = editorBox.y + editorBox.height + 50;
+  await page.mouse.move(wx, wy);
+  await page.mouse.down();
+  for (let i = 0; i < 30; i += 1) await page.mouse.move(wx + i * 4, wy + Math.sin(i / 2) * 9);
+  await page.mouse.up();
+  await until(async () => (await inkIds()).some((id) => !idsBefore.has(id)), "a stroke to cut");
+  const cutId = (await inkIds()).find((id) => !idsBefore.has(id));
   const cutBox = await page.locator(`[data-ink-id="${cutId}"]`).boundingBox();
   await toolRow(page).getByRole("button", { name: "Eraser options" }).click();
   await page.getByRole("radio", { name: "Erase parts of strokes" }).click();
+  assert.equal(await toolRow(page).getByRole("radio", { name: "Eraser", exact: true }).getAttribute("aria-checked"), "true");
   const beforeCut = await strokes(page);
   const middle = cutBox.x + cutBox.width / 2;
   await page.mouse.move(middle, cutBox.y - 12);
   await page.mouse.down();
   for (let y = cutBox.y - 12; y <= cutBox.y + cutBox.height + 12; y += 4) await page.mouse.move(middle, y);
+  await page.waitForTimeout(100);
   await page.mouse.up();
-  await until(async () => (await page.locator(`[data-ink-id="${cutId}"]`).count()) === 0, "the cut stroke is gone");
+  try {
+    await until(async () => (await page.locator(`[data-ink-id="${cutId}"]`).count()) === 0, "the cut stroke is gone");
+  } catch (error) {
+    await page.screenshot({ path: join(SHOTS, "failed-erase-parts.png") });
+    throw error;
+  }
   assert.ok((await strokes(page)) >= beforeCut + 1, "and its two ends are new strokes");
   await page.screenshot({ path: join(SHOTS, "light-desktop-erase-parts.png") });
   await toolRow(page).getByRole("button", { name: "Eraser options" }).click();
   await page.getByRole("radio", { name: "Erase whole strokes" }).click();
-  await toolRow(page).getByRole("radio", { name: "Pen" }).click();
+  await toolRow(page).getByRole("radio", { name: "Pen", exact: true }).click();
   await toolRow(page).getByRole("button", { name: /Done/ }).click();
   assert.equal(await page.locator("[data-page-draw]").getAttribute("aria-pressed"), "false");
 
@@ -876,6 +893,49 @@ try {
     await until(async () => (await serverInk("page", pageId)).length === before + 1, "the recipient's stroke is saved on the owner's page");
     assert.deepEqual(errors, [], errors.join("\n"));
     await closeView({ context, page: recipient }, friend);
+  }
+
+  // ── The pen bar: its menu, a column at a side, minimised to a pill, at the bottom on a desktop ──
+  {
+    const IPAD = "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+    const pad = await open({ width: 834, height: 1194, touch: true, scale: 2, penSeen: true, userAgent: IPAD });
+    await toolRow(pad.page).waitFor();
+    await pad.page.getByRole("button", { name: "More drawing options" }).click();
+    const menu = pad.page.getByRole("group", { name: "Drawing options" });
+    await menu.getByText("Pencil types text here").waitFor();
+    await pad.page.screenshot({ path: join(SHOTS, "light-ipad-bar-menu.png") });
+    await menu.getByRole("radio", { name: "Move to the left" }).click();
+    await pad.page.locator('.ink-dock-float[data-dock="left"][data-column] .ink-row').waitFor();
+    const column = await toolRow(pad.page).boundingBox();
+    assert.ok(column.height > column.width && column.x >= 0 && column.y >= 0 && column.y + column.height <= 1194, `a column inside the screen (${JSON.stringify(column)})`);
+    await pad.page.waitForTimeout(300);
+    await pad.page.screenshot({ path: join(SHOTS, "light-ipad-bar-left.png") });
+    await pad.page.getByRole("button", { name: "More drawing options" }).click();
+    await pad.page.getByRole("group", { name: "Drawing options" }).getByText("Minimise").click();
+    const pill = pad.page.locator(".ink-pill");
+    await pill.waitFor();
+    assert.match(await pill.getAttribute("aria-label"), /^Drawing tools: Pen, /);
+    await pad.page.waitForTimeout(300);
+    await pad.page.screenshot({ path: join(SHOTS, "light-ipad-bar-pill.png") });
+    await pill.click();
+    await toolRow(pad.page).waitFor();
+    await closeView(pad);
+
+    const desk = await open({ width: 1440, height: 900 });
+    await desk.page.locator("[data-page-draw]").click();
+    await toolRow(desk.page).waitFor();
+    await desk.page.getByRole("button", { name: "More drawing options" }).click();
+    await desk.page.screenshot({ path: join(SHOTS, "light-desktop-bar-menu.png") });
+    await desk.page.getByRole("radio", { name: "Move to the bottom" }).click();
+    await desk.page.locator('.ink-dock-float[data-dock="bottom"] .ink-row').waitFor();
+    const bottom = await toolRow(desk.page).boundingBox();
+    assert.ok(bottom.y + bottom.height <= 900 && bottom.y > 700, `at the bottom of the page on screen (${JSON.stringify(bottom)})`);
+    await desk.page.waitForTimeout(300);
+    await desk.page.screenshot({ path: join(SHOTS, "light-desktop-bar-bottom.png") });
+    await desk.page.getByRole("button", { name: "More drawing options" }).click();
+    await desk.page.getByRole("radio", { name: "Move to the top" }).click();
+    await toolRow(desk.page).getByRole("button", { name: /Done/ }).click();
+    await closeView(desk);
   }
 
   // ── Screenshots: light and dark, desktop, iPad and phone ──

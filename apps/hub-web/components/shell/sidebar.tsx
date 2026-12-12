@@ -58,6 +58,7 @@ import { useNodesTab } from "@/components/nodes/node-shelf";
 import { NODES_PATH, isNodesPath } from "@/lib/node-bridge";
 import { ShelfPin, ShelfTools, type ShelfTool } from "./shelf-tools";
 import { TitleBarStrip } from "./window-frame";
+import { useDeviceDrawingTools } from "@/lib/drawing-tools";
 
 /** The tabs that can be dragged into another order (lib/sidebar-order.ts keeps it). */
 const TABS: Record<string, { label: string; icon: typeof CirclePlay }> = {
@@ -240,6 +241,7 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
   const pins = useMemo(() => shelfPins(savedPins, PINNABLE), [savedPins]);
   const order = useMemo(() => webShelf ? [pins] : arrangeSidebar(stored), [webShelf, pins, stored]);
   const setStored = (next: string[][] | null) => webShelf ? setPins(next?.flat() ?? DEFAULT_PINS) : setLegacyOrder(next);
+  const deviceTools = useDeviceDrawingTools();
   const shown = (href: string) => href === "/shared" ? sharedCount > 0 : href === "/connect" ? !guest : href === "/marketplace" ? Boolean(shell.data?.devTools && !guest) : visible(href);
   const tabsArea = useRef<HTMLDivElement>(null);
   const dropLine = useRef<HTMLDivElement>(null);
@@ -360,8 +362,12 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
     const agentMode = pathname.startsWith("/code") && canAgents;
     const active = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
     const openCode = () => window.dispatchEvent(new CustomEvent("ensemble:code-shelf", { detail: "agent" }));
-    const tools: ShelfTool[] = PINNABLE.filter(shown).map(href => ({ href, ...SHELF_TOOLS[href]!, link: href,
-      badge: href === "/needs-me" ? waiting : href === "/shared" ? unopened : undefined }));
+    // A device with drawing tools hidden keeps the Whiteboard in All tools only, out of the main row.
+    const whiteboard = visible("/whiteboard");
+    const whiteboardShelved = whiteboard && !deviceTools;
+    const tools: ShelfTool[] = [...PINNABLE.filter(shown).map(href => ({ href, ...SHELF_TOOLS[href]!, link: href,
+      badge: href === "/needs-me" ? waiting : href === "/shared" ? unopened : undefined })),
+      ...(whiteboardShelved ? [{ href: "/whiteboard", ...SHELF_TOOLS["/whiteboard"]!, link: "/whiteboard", fixed: true }] : [])];
     const toggle = (href: string) => setPins(pins.includes(href) ? pins.filter(key => key !== href) : [...pins, href]);
     return <aside className={cx("app-sidebar shelf-sidebar bg-sidebar", mobile && "sidebar-mobile")} onPointerEnter={reveal} onPointerLeave={hide} onFocusCapture={reveal}
       onBlurCapture={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hide(); }} onContextMenu={e => openContextMenu(e, () => sidebarMenu({ client, navigate: router.push, toast }))}>
@@ -372,7 +378,7 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
         {shell.data && canAgents && <NavItem href="/code?view=agent" label="Agents" icon={Route} current={agentMode} mark={guest ? undefined : <ShelfAgents spaceId={shell.data.space?.id ?? shell.data.user.id} />} onNavigate={openCode} />}
         {nodes.offered && <NavItem href={NODES_PATH} label="Nodes" icon={Route} current={isNodesPath(pathname)} mark={<NodeStack shelf={nodes.shelf.data} />} hint={nodeStackHint(nodes.shelf.data)} />}
         <button type="button" className="nav-link shelf-link row-tile" title={`Search and jump (${mod}K)`} aria-label="Search and jump" onClick={() => window.dispatchEvent(new CustomEvent("ensemble:palette"))}><Search size={16} className="text-muted" /><span className="sidebar-label flex-1 text-left">Search</span><kbd className="sidebar-label kbd">{mod}K</kbd></button>
-        <div className="shelf-libraries"><NavItem href="/pages" label="Pages" icon={FileText} onNavigate={() => window.dispatchEvent(new CustomEvent("ensemble:pages-open"))} /><NavItem href="/board" label={shell.data?.labels?.board?.replace(/^board$/i, "Boards") || "Boards"} icon={Columns3} />{visible("/whiteboard") ? <div className="shelf-library-wide"><NavItem href="/whiteboard" label="Whiteboard" icon={PenLine} /></div> : null}</div>
+        <div className="shelf-libraries"><NavItem href="/pages" label="Pages" icon={FileText} onNavigate={() => window.dispatchEvent(new CustomEvent("ensemble:pages-open"))} /><NavItem href="/board" label={shell.data?.labels?.board?.replace(/^board$/i, "Boards") || "Boards"} icon={Columns3} />{whiteboard && !whiteboardShelved ? <div className="shelf-library-wide"><NavItem href="/whiteboard" label="Whiteboard" icon={PenLine} /></div> : null}</div>
       </nav>
       <div className="shelf-pins" ref={tabsArea} data-sidebar-tabs><nav data-nav-group={0} aria-label="Pinned tools">
         {pins.map(href => { const tool = tools.find(t => t.href === href); return tool ? <div className="shelf-tool-row" key={href}>
