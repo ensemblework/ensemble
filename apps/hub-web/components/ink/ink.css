@@ -331,14 +331,18 @@ html[data-ink-pen] [contenteditable]:not([contenteditable="false"]):not(:focus) 
     display: block;
   }
 }
-/* A phone: no dividers, 40 px wide targets (44 tall), and Done becomes a tick, so eight of them and the eraser's
-   options fit in 390 px. */
+/* A phone: no dividers, 40 px wide targets (44 tall), and Done becomes a tick, so eight of them fit in 390 px. */
 @container ink-dock (max-width: 440px) {
   .ink-row > .ink-sep {
     display: none;
   }
   .ink-btn:not(.ink-more) {
     width: 40px;
+  }
+  /* Moving the row and the eraser's way are in its menu here. */
+  .ink-grip,
+  .ink-eraser-menu {
+    display: none;
   }
   .ink-done {
     width: 44px;
@@ -350,6 +354,218 @@ html[data-ink-pen] [contenteditable]:not([contenteditable="false"]):not(:focus) 
   .ink-done-icon {
     display: block;
   }
+}
+
+/* ── where the row sits (bar.ts): a grip, a pill, the menu, and docks at the bottom or a side ── */
+
+.ink-grip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 44px;
+  margin-inline-end: -2px;
+  border-radius: 8px;
+  color: color-mix(in srgb, var(--muted) 70%, transparent);
+  cursor: grab;
+  touch-action: none;
+}
+.ink-grip:active,
+[data-dragging] .ink-grip {
+  cursor: grabbing;
+}
+[data-dragging] {
+  opacity: 0.94;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.18), 0 20px 44px -12px rgb(0 0 0 / 0.5) !important;
+  transition: none !important;
+}
+.ink-more-menu {
+  position: relative;
+  display: flex;
+}
+.ink-popover.ink-menu {
+  right: 0;
+  left: auto;
+  width: max-content;
+  min-width: 248px;
+  max-width: min(320px, calc(100vw - 24px));
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  translate: none;
+  overscroll-behavior: contain;
+}
+.ink-menu-part {
+  display: grid;
+  gap: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.ink-menu-label {
+  padding: 4px 10px 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.ink-menu-docks {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+}
+.ink-choice.ink-dock-choice {
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-height: 52px;
+  padding: 4px 2px;
+  font-size: 12px;
+  text-align: center;
+}
+.ink-choice[aria-pressed="true"] {
+  background: rgb(var(--accent-rgb) / 0.14);
+}
+
+/* Minimised: a pill with the tool and colour in hand; one tap opens the row. */
+.ink-pill-holder {
+  display: flex;
+  pointer-events: auto;
+}
+.ink-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 12px 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--panel) 97%, transparent);
+  box-shadow: var(--ink-shadow, 0 1px 2px rgb(0 0 0 / 0.16), 0 12px 32px -12px rgb(0 0 0 / 0.55));
+  color: var(--ink);
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  backdrop-filter: blur(14px) saturate(1.2);
+  animation: ink-row-in 180ms var(--ease) both;
+}
+.ink-pill:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb));
+  outline-offset: 2px;
+}
+.ink-pill-glyph {
+  display: inline-flex;
+  scale: 0.82;
+}
+.ink-pill .ink-dot {
+  width: 16px;
+  height: 16px;
+}
+
+/* At the bottom or a side: a box over the part of the host's area on screen, inside the safe areas. */
+.ink-dock.ink-dock-float {
+  position: fixed;
+  top: 0;
+  z-index: 40;
+  box-sizing: border-box;
+  width: 0;
+  height: 0;
+  padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+}
+.ink-dock-float[data-dock="bottom"] {
+  align-items: flex-end;
+  justify-content: center;
+}
+.ink-dock-float[data-dock="left"] {
+  align-items: center;
+  justify-content: flex-start;
+}
+.ink-dock-float[data-dock="right"] {
+  align-items: center;
+  justify-content: flex-end;
+}
+.ink-dock-float[data-dock="bottom"] .ink-popover {
+  top: auto;
+  bottom: calc(100% + 10px);
+}
+.ink-dock-float[data-dock="bottom"] .ink-tip {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+/* A side: the tools stand in a column; colour and width fold into their button; menus open beside it. */
+.ink-dock-float[data-column] .ink-row,
+.ink-dock-float[data-column] .ink-group {
+  flex-direction: column;
+}
+.ink-dock-float[data-column] .ink-row {
+  max-height: 100%;
+}
+.ink-dock-float[data-column] .ink-sep {
+  width: 24px;
+  height: 1px;
+  margin: 4px 0;
+}
+.ink-dock-float[data-column] .ink-inline-style {
+  display: none;
+}
+.ink-dock-float[data-column] .ink-style-menu {
+  display: block;
+}
+.ink-dock-float[data-column] .ink-grip {
+  width: 44px;
+  height: 18px;
+  margin: 0 0 -2px;
+}
+.ink-dock-float[data-column] .ink-grip svg {
+  rotate: 90deg;
+}
+.ink-dock-float[data-column] .ink-more {
+  width: 44px;
+  height: 22px;
+  margin: -2px 0 0;
+}
+.ink-dock-float[data-column] .ink-done {
+  width: 44px;
+  padding: 0;
+}
+.ink-dock-float[data-column] .ink-done-text {
+  display: none;
+}
+.ink-dock-float[data-column] .ink-done-icon {
+  display: block;
+}
+.ink-dock-float[data-column] .ink-popover {
+  top: 0;
+  translate: none;
+}
+.ink-dock-float[data-column] .ink-popover.ink-menu {
+  top: auto;
+  bottom: 0;
+}
+.ink-dock-float[data-dock="left"][data-column] .ink-popover {
+  right: auto;
+  left: calc(100% + 10px);
+}
+.ink-dock-float[data-dock="right"][data-column] .ink-popover {
+  right: calc(100% + 10px);
+  left: auto;
+}
+.ink-dock-float[data-dock="left"][data-column] .ink-more svg {
+  rotate: -90deg;
+}
+.ink-dock-float[data-dock="right"][data-column] .ink-more svg {
+  rotate: 90deg;
+}
+.ink-dock-float[data-dock="left"][data-column] .ink-tip {
+  top: 50%;
+  left: calc(100% + 8px);
+  translate: 0 -50%;
+}
+.ink-dock-float[data-dock="right"][data-column] .ink-tip {
+  top: 50%;
+  right: calc(100% + 8px);
+  left: auto;
+  translate: 0 -50%;
 }
 
 /* Keyboard hints (Esc, ⌘Z) only where there is a keyboard's pointer: never on an iPad or a phone. */
@@ -404,6 +620,7 @@ html[data-ink-pen] [contenteditable]:not([contenteditable="false"]):not(:focus) 
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ink-pill,
   .ink-row,
   .ink-tool .ink-glyph,
   .ink-btn,
@@ -412,6 +629,7 @@ html[data-ink-pen] [contenteditable]:not([contenteditable="false"]):not(:focus) 
     transition: none;
   }
 }
+:root[data-reduce-motion="true"] .ink-pill,
 :root[data-reduce-motion="true"] .ink-row,
 :root[data-reduce-motion="true"] .ink-tool .ink-glyph,
 :root[data-reduce-motion="true"] .ink-btn,

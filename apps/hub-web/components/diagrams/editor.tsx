@@ -1016,7 +1016,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
         <div ref={stageRef} className="diagram-stage min-h-0 flex-1" data-arranging={arranging || undefined}>
           {/* Blocks are read only here; on a tablet in portrait or Split View a pen still writes. */}
           <DiagramInkRoot {...inkRootProps}>
-            {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" />}
+            {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" context="diagram" />}
             <DiagramCanvas ref={canvasRef} model={model} readOnly readable fitTick={fitTick} onSelection={select} onRename={() => undefined} onMove={() => undefined} onConnect={() => undefined} overlay={zoomOnly} />
           </DiagramInkRoot>
         </div>
@@ -1294,7 +1294,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
               Arranging blocks…
             </span>
           ) : null}
-          {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" />}
+          {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" context="diagram" />}
           <DiagramCanvas
             ref={canvasRef}
             diagramId={id}

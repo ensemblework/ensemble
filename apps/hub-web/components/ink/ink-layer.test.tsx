@@ -506,3 +506,92 @@ test("the eraser's menu: whole strokes or parts of strokes; parts cuts with the 
     mounted.host.remove();
   }
 });
+
+function BarHost({ context = "page", hide, extra }: { context?: string; hide?: () => void; extra?: React.ReactNode }) {
+  return (
+    <div data-ink-area="" id="area">
+      <InkLayer.Root defaultMode="draw">
+        <InkLayer.ToolRow context={context} onHideOnDevice={hide} menuExtra={extra} />
+        <InkLayer.Surface>
+          <InkLayer.Frame id="page" elements={[]} onChange={() => undefined} />
+        </InkLayer.Surface>
+      </InkLayer.Root>
+    </div>
+  );
+}
+
+const click = (selector: string) => act(async () => (document.querySelector(selector) as HTMLElement).click());
+const openMenu = () => click('[aria-label="More drawing options"]');
+
+test("the pen bar: its menu moves, minimises and hides it; it stands in a column at a side; each context keeps its place", async () => {
+  const globals = globalThis as { localStorage?: Storage };
+  const had = "localStorage" in globals;
+  globals.localStorage ??= window.localStorage;
+  let hidden = 0;
+  const mounted = await mount(<BarHost hide={() => (hidden += 1)} extra={<button id="background">Background</button>} />);
+  try {
+    await openMenu();
+    assert.ok(document.querySelector('[aria-label="Drawing options"] #background'), "the host's own controls are in the menu");
+    assert.equal(document.querySelectorAll('[role="radiogroup"][aria-label="Move to"] [role="radio"]').length, 4);
+    await click('[aria-label="Move to the bottom"]');
+    const float = () => document.querySelector<HTMLElement>("#area .ink-dock-float");
+    assert.equal(float()?.dataset.dock, "bottom", "docked at the bottom of the host's area");
+    assert.ok(float()!.querySelector(".ink-row"), "the row is in the floating dock");
+    assert.equal(document.querySelector('.ink-dock[data-dock="top"] .ink-row'), null, "and not in the host's place");
+    assert.equal(localStorage.getItem("ensemble.ink.bar.page"), '{"dock":"bottom","collapsed":false}');
+
+    await openMenu();
+    await click('[aria-label="Move to the left"]');
+    assert.equal(float()?.dataset.dock, "left");
+    assert.ok(float()!.hasAttribute("data-column"), "a side stands the tools in a column");
+    assert.equal(document.querySelector(".ink-row")!.getAttribute("aria-orientation"), "vertical");
+
+    await openMenu();
+    await click(".ink-menu .ink-choice");
+    const pill = document.querySelector<HTMLButtonElement>(".ink-pill");
+    assert.ok(pill, "minimised to a pill");
+    assert.equal(pill!.getAttribute("aria-label"), "Drawing tools: Pen, Black. Show the tools");
+    assert.equal(document.querySelector(".ink-row"), null);
+    await act(async () => pill!.click());
+    assert.ok(document.querySelector(".ink-row"), "one tap opens it again");
+
+    // Dragged by its grip: it snaps to the nearest edge of the area (1000 × 768 on screen here).
+    const grip = document.querySelector(".ink-grip")!;
+    const at = (type: string, x: number, y: number) => pointer(type, { x, y, pointerType: "mouse", buttons: type === "pointerup" ? 0 : 1 });
+    await act(async () => void grip.dispatchEvent(at("pointerdown", 30, 400)));
+    await act(async () => void grip.dispatchEvent(at("pointermove", 600, 400)));
+    await act(async () => void grip.dispatchEvent(at("pointermove", 990, 380)));
+    await act(async () => void grip.dispatchEvent(at("pointerup", 990, 380)));
+    assert.equal(float()?.dataset.dock, "right");
+
+    await openMenu();
+    await click('[aria-label="Drawing options"] .ink-menu-part:last-child .ink-choice');
+    assert.equal(hidden, 1, "Hide drawing tools on this device calls the host");
+  } finally {
+    await act(async () => mounted.root.unmount());
+    mounted.host.remove();
+  }
+  const again = await mount(<BarHost />);
+  try {
+    assert.equal(document.querySelector<HTMLElement>("#area .ink-dock-float")?.dataset.dock, "right", "the page's place is remembered");
+    await openMenu();
+    assert.equal(
+      Array.from(document.querySelectorAll(".ink-menu .ink-choice")).some((button) => button.textContent?.includes("Hide drawing tools")),
+      false,
+      "no hide item without the host's switch",
+    );
+  } finally {
+    await act(async () => again.root.unmount());
+    again.host.remove();
+  }
+  const diagram = await mount(<BarHost context="diagram" />);
+  try {
+    assert.equal(document.querySelector("#area .ink-dock-float"), null, "a diagram keeps its own place: the top");
+    assert.ok(document.querySelector('.ink-dock[data-dock="top"] .ink-row'));
+  } finally {
+    await act(async () => diagram.root.unmount());
+    diagram.host.remove();
+    localStorage.removeItem("ensemble.ink.bar.page");
+    if (!had) delete globals.localStorage;
+  }
+});
