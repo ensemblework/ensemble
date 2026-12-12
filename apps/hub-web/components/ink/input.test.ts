@@ -68,3 +68,15 @@ test("palettes and defaults are Excalidraw colours", () => {
   assert.equal(HIGHLIGHTER_COLORS[0]!.color, "#ffd43b");
   assert.ok(DEFAULT_STYLES.highlighter.width > DEFAULT_STYLES.pen.width * 3);
 });
+
+test("Pencil types text here: a pen in pen mode is left to the system's handwriting; Draw mode still draws", () => {
+  const sense = new PenSense();
+  assert.equal(sense.penDraws("pen"), true);
+  assert.equal(sense.penDraws("off"), false);
+  sense.penTypes = true;
+  assert.deepEqual(sense.down(pen(), "pen"), { action: "pass" });
+  assert.equal(sense.penSeen, true, "the pen is still seen, so the tool row offers the switch back");
+  assert.equal(sense.penDraws("pen"), false);
+  assert.deepEqual(sense.down(pen(), "draw"), { action: "draw", erase: false }, "the host's Draw is an explicit ask to draw");
+  assert.equal(sense.penDraws("draw"), true);
+});

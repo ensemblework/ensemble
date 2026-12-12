@@ -63,7 +63,7 @@ export function PageInkLayer({ page, kind, editable, slots, editor, onMention, n
   const mode: InkMode = writes ? (draw ? "draw" : "pen") : "off";
   useEffect(() => () => setDrawMode(key, false), [key]);
   return (
-    <InkLayer.Root mode={mode} onModeChange={(next) => setDrawMode(key, next === "draw")}>
+    <InkLayer.Root mode={mode} onModeChange={(next) => setDrawMode(key, next === "draw")} pencilText>
       {/* Floats over the row above the editor (globals.css `.page-ink-dock`): nothing on the page moves when it shows. */}
       {createPortal(<InkLayer.ToolRow className="page-ink-dock" />, slots.dock)}
       <PageSaveState slots={slots} />

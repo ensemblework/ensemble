@@ -21,6 +21,12 @@
 .ink-surface[data-ink-fingers] {
   touch-action: none;
 }
+/* A pen near or on an ink surface (pen-lock.ts): editable text nobody is typing in is read-only to the system's
+   handwriting (iPadOS Scribble finds and focuses editable content by this computed style), so a stroke is never
+   ink and typed text at once. Layout does not change. */
+html[data-ink-pen] [contenteditable]:not([contenteditable="false"]):not(:focus) {
+  -webkit-user-modify: read-only;
+}
 /* While a stroke is drawn nothing under it reacts: no text selection, no iOS callout or loupe. Both apply
    to the whole subtree from here, so no descendant selector restyles the host at each pen-down. */
 .ink-surface[data-ink-busy] {
@@ -185,19 +191,19 @@
   transition: transform 160ms var(--ease);
 }
 .ink-btn[aria-checked="true"]:is(.ink-tool, .ink-width),
-.ink-finger[aria-pressed="true"] {
+.ink-btn[aria-pressed="true"]:is(.ink-finger, .ink-types) {
   background: rgb(var(--accent-rgb) / 0.16);
   color: var(--ink);
 }
 @media (hover: hover) {
   .ink-btn[aria-checked="true"]:is(.ink-tool, .ink-width):hover,
-  .ink-finger[aria-pressed="true"]:hover {
+  .ink-btn[aria-pressed="true"]:is(.ink-finger, .ink-types):hover {
     background: rgb(var(--accent-rgb) / 0.24);
   }
 }
 /* On a light panel the faint fill needs an edge to read as chosen. */
 [data-theme="light"] .ink-btn[aria-checked="true"]:is(.ink-tool, .ink-width),
-[data-theme="light"] .ink-finger[aria-pressed="true"] {
+[data-theme="light"] .ink-btn[aria-pressed="true"]:is(.ink-finger, .ink-types) {
   background: rgb(var(--accent-rgb) / 0.2);
   box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.55);
 }
@@ -261,9 +267,9 @@
 .ink-done-icon {
   display: none;
 }
-/* The full row (tools, five colours, widths, undo, redo, finger, Done) is about 790 px: narrower than that,
-   the colours and widths fold into one button with a popover. */
-@container ink-dock (max-width: 820px) {
+/* The full row (tools, five colours, widths, undo, redo, finger, Pencil types text, Done) is about 840 px:
+   narrower than that, the colours and widths fold into one button with a popover. */
+@container ink-dock (max-width: 870px) {
   .ink-inline-style {
     display: none;
   }

@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Eraser, Lasso, Pointer, Redo2, Undo2 } from "lucide-react";
+import { Check, Eraser, Lasso, Pointer, Redo2, Type, Undo2 } from "lucide-react";
 import { strokeSvgPath } from "@ensemble/drawing";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useHubScheme, useInk, useInkContext, useSelectedStrokes } from "./context";
@@ -9,6 +9,12 @@ import { useRovingFocus } from "./roving";
 import { type DrawingTool, type InkScheme, type InkTool, type Swatch, type WidthChoice, colorsFor, displayColor, faintOn, widthsFor } from "./theme";
 
 const TOOL_NAMES: Record<InkTool, string> = { pen: "Pen", highlighter: "Highlighter", eraser: "Eraser", lasso: "Lasso" };
+
+/** An iPad (iPadOS reports a Mac with touch): its pen is an Apple Pencil, and its handwriting is Scribble. */
+export function applePencil(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+}
 
 /** A pen standing in the tray: the cone carries the ink colour. */
 function PenGlyph({ ink }: { ink: string }) {
@@ -258,6 +264,17 @@ export function InkToolRow({ className }: InkToolRowProps) {
         {ink.penSeen ? (
           <RowButton label="Draw with finger" pressed={ink.fingerDraws} onClick={() => ink.setFingerDraws(!ink.fingerDraws)} className="ink-finger">
             <Pointer size={20} strokeWidth={1.75} aria-hidden />
+          </RowButton>
+        ) : null}
+        {/* Only where the system types pen handwriting into the page (an iPad's Scribble); elsewhere the pen draws. */}
+        {ink.penSeen && ink.pencilText && applePencil() ? (
+          <RowButton
+            label="Pencil types text here"
+            pressed={ink.pencilTypes}
+            onClick={() => ink.setPencilTypes(!ink.pencilTypes)}
+            className="ink-types"
+          >
+            <Type size={20} strokeWidth={1.75} aria-hidden />
           </RowButton>
         ) : null}
         {ink.mode === "draw" ? (

@@ -11,6 +11,8 @@ export type InkActions = {
   setTool(tool: InkTool): void;
   setStyle(tool: DrawingTool, patch: Partial<ToolStyle>): void;
   setFingerDraws(on: boolean): void;
+  /** "Pencil types text here" on this device (offered where Root has `pencilText`). */
+  setPencilTypes(on: boolean): void;
   /** Undo for the person: the host's history when Root has one (`history`), otherwise the layer's own. */
   undo(): void;
   redo(): void;

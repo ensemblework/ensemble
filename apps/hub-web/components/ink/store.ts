@@ -101,6 +101,13 @@ export type InkUiState = {
   styles: Readonly<Record<DrawingTool, ToolStyle>>;
   penSeen: boolean;
   fingerDraws: boolean;
+  /** The host's content takes typed text a pen could write into (a page): the tool row offers `pencilTypes`. */
+  pencilText: boolean;
+  /**
+   * "Pencil types text here", this device's choice (off by default): where the host has text (`pencilText`), a pen
+   * in `pen` mode is left to the system's handwriting (iPadOS Scribble) instead of drawing.
+   */
+  pencilTypes: boolean;
   canUndo: boolean;
   canRedo: boolean;
   /** How many steps Undo can take back: a host that shares ⌘Z with its own history counts the ones made since. */
@@ -124,6 +131,15 @@ type FrameRecord = {
 
 const EMPTY: ReadonlySet<string> = new Set();
 const STYLES_KEY = "ensemble.ink.styles";
+const PENCIL_TYPES_KEY = "ensemble.ink.pencilTypes";
+
+function loadPencilTypes(): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(PENCIL_TYPES_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 function loadStyles(): Record<DrawingTool, ToolStyle> {
   try {
@@ -177,6 +193,8 @@ export class InkStore {
       styles: { ...DEFAULT_STYLES },
       penSeen: false,
       fingerDraws: false,
+      pencilText: false,
+      pencilTypes: false,
       canUndo: false,
       canRedo: false,
       undoDepth: 0,
@@ -190,7 +208,9 @@ export class InkStore {
   restorePreferences(): void {
     const penSeen = this.uiState.penSeen || penRemembered();
     this.sense.penSeen = this.sense.penSeen || penSeen;
-    this.setUi({ penSeen, styles: loadStyles() });
+    const pencilTypes = loadPencilTypes();
+    this.sense.penTypes = pencilTypes && this.uiState.pencilText;
+    this.setUi({ penSeen, styles: loadStyles(), pencilTypes });
   }
 
   // ---------------------------------------------------------------- subscriptions
@@ -640,6 +660,24 @@ export class InkStore {
   setFingerDraws(on: boolean): void {
     this.sense.fingerDraws = on;
     this.setUi({ fingerDraws: on });
+  }
+
+  /** The host has text a pen could type into (Root's `pencilText`). */
+  setPencilText(on: boolean): void {
+    this.sense.penTypes = on && this.uiState.pencilTypes;
+    if (on !== this.uiState.pencilText) this.setUi({ pencilText: on });
+  }
+
+  /** "Pencil types text here", remembered on this device. */
+  setPencilTypes(on: boolean): void {
+    this.sense.penTypes = on && this.uiState.pencilText;
+    this.setUi({ pencilTypes: on });
+    try {
+      if (on) localStorage.setItem(PENCIL_TYPES_KEY, "1");
+      else localStorage.removeItem(PENCIL_TYPES_KEY);
+    } catch {
+      // A preference; losing it is fine.
+    }
   }
 
   markPenSeen(): void {
