@@ -265,7 +265,8 @@ export function FileAnnotation({ fileId, enabled, mode, onModeChange, onReadines
 function RowWatch({ onChange }: { onChange: (shown: boolean) => void }) {
   const ink = useInk();
   const busy = useInkBusy();
-  const shown = ink.mode !== "off" && (ink.penSeen || ink.mode === "draw");
+  // Room above the pages only for the row at the top: moved to the bottom or a side, it floats over them.
+  const shown = ink.mode !== "off" && (ink.penSeen || ink.mode === "draw") && ink.bar.dock === "top";
   // A pen first seen in this visit takes the row's room only once it has drawn, erased or moved ink on a page (a
   // gesture ran): one that lands outside every page (a margin, the toolbar) leaves the layout as it is. A pen
   // remembered from earlier in the session takes it at once.
@@ -324,11 +325,14 @@ function InkSurfacePart({ children, className }: { children: ReactNode; classNam
   return <InkLayer.Surface className={className}>{children}</InkLayer.Surface>;
 }
 
+/** The viewer the row docks at the edges of: the positioned parent of its holder. */
+const viewerOf = (dock: HTMLElement) => dock.parentElement?.parentElement ?? null;
+
 /** The tool row floating over the top of a viewer, outside its scroller, so it never scrolls away. Its parent is positioned. */
 function InkDockPart() {
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 z-30">
-      <InkLayer.ToolRow />
+      <InkLayer.ToolRow context="file" area={viewerOf} />
     </div>
   );
 }

@@ -65,7 +65,7 @@ export function PageInkLayer({ page, kind, editable, slots, editor, onMention, n
   return (
     <InkLayer.Root mode={mode} onModeChange={(next) => setDrawMode(key, next === "draw")} pencilText>
       {/* Floats over the row above the editor (globals.css `.page-ink-dock`): nothing on the page moves when it shows. */}
-      {createPortal(<InkLayer.ToolRow className="page-ink-dock" />, slots.dock)}
+      {createPortal(<InkLayer.ToolRow className="page-ink-dock" context="page" />, slots.dock)}
       <PageSaveState slots={slots} />
       <PageInkBody kind={kind} frameId={frameIdOf(kind, page.id)} id={page.id} editable={writes} slots={slots} editor={editor} onMention={onMention} navigate={navigate} />
     </InkLayer.Root>
@@ -84,8 +84,9 @@ type SaveCopy = { text: string; error: boolean; retry: HTMLButtonElement | null 
  * a Retry that presses the page's own, shows under the row.
  */
 function PageSaveState({ slots }: { slots: PageInkSlots }) {
-  const { mode, penSeen } = useInk();
-  const shown = mode !== "off" && (penSeen || mode === "draw");
+  const { mode, penSeen, bar } = useInk();
+  // Only the row at the top, open, floats over the "Page content" row: moved or minimised, it leaves it alone.
+  const shown = mode !== "off" && (penSeen || mode === "draw") && bar.dock === "top" && !bar.collapsed;
   const [copy, setCopy] = useState<SaveCopy | null>(null);
   useEffect(() => {
     const area = slots.wrapper.closest<HTMLElement>("[data-ink-area]");
