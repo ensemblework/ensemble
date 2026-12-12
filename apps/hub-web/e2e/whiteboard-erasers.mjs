@@ -131,6 +131,24 @@ async function main() {
     await stroke(page, [[0.18, 0.25], [0.32, 0.25]], 10);
     await page.waitForTimeout(1_500);
     assert.equal((await liveElements(pia, whiteboard.id)).length, 3, "the pixel eraser leaves shapes alone");
+
+    // With the pixel eraser chosen, a pen's eraser end rubs with it whatever is in hand, and the pen stays in hand.
+    // The DevTools protocol has no eraser button, so the pen's events are made in the page.
+    await pickTool(page, "freedraw");
+    await stroke(page, [[0.3, 0.8], [0.5, 0.8], [0.7, 0.8]], 20);
+    await serverHas(pia, whiteboard.id, (elements) => elements.length === 4, "a second stroke is saved");
+    const box = await stage(page);
+    await page.evaluate(({ box }) => {
+      const canvas = document.querySelector(".excalidraw__canvas.interactive");
+      const at = (y) => ({ clientX: box.x + 0.5 * box.width, clientY: box.y + y * box.height });
+      const base = { bubbles: true, cancelable: true, composed: true, pointerId: 7, pointerType: "pen", isPrimary: true, pressure: 0.5 };
+      canvas.dispatchEvent(new PointerEvent("pointerdown", { ...base, ...at(0.7), button: 5, buttons: 32 }));
+      for (let i = 1; i <= 12; i += 1) window.dispatchEvent(new PointerEvent("pointermove", { ...base, ...at(0.7 + (0.2 * i) / 12), button: -1, buttons: 32 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { ...base, ...at(0.9), button: 5, buttons: 0, pressure: 0 }));
+    }, { box });
+    await serverHas(pia, whiteboard.id, (elements) => elements.filter((element) => element.type === "freedraw").length === 4, "the eraser end cut the second stroke in two");
+    assert.equal(await page.locator('.excalidraw input[data-testid="toolbar-freedraw"]').isChecked(), true, "the pen is still in hand");
+    assert.equal(await page.locator(".wb-canvas[data-pixel-eraser]").count(), 0);
     await page.close({ runBeforeUnload: true });
     await other.close({ runBeforeUnload: true });
     assert.deepEqual(blocked, [], "nothing but this computer was asked for");

@@ -328,3 +328,8 @@ export class PixelErasure {
     return out;
   }
 }
+
+/** A pen's eraser end pressed: `button` 5 as it goes down, or the eraser's bit (32) in `buttons`. */
+export function isEraserEnd(event: { pointerType: string; button: number; buttons: number }): boolean {
+  return event.pointerType === "pen" && (event.button === 5 || (event.buttons & 32) !== 0);
+}
