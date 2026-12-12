@@ -174,7 +174,8 @@ for (const theme of ["light", "dark"]) {
   assert.equal(await laptop.page.locator(".shelf-tools-panel .shelf-tool-row", { hasText: "Whiteboard" }).locator(".shelf-pin").count(), 0, "listed, not pinnable");
   await shot(laptop, "laptop-all-tools-whiteboard");
   await link.click();
-  await laptop.page.waitForURL(/\/whiteboard/);
+  // A client-side navigation: no load event follows.
+  await laptop.page.waitForURL(/\/whiteboard/, { waitUntil: "commit" });
   await closeView(laptop);
   const tablet = await open({ path: "/today", wait: ".shelf-sidebar" });
   assert.equal(await tablet.page.locator(".shelf-library-wide").count(), 1, "the tablet keeps the Whiteboard row");
