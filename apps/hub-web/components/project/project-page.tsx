@@ -22,6 +22,7 @@ import { LinkedWork } from "./linked-work";
 import { isNewProject, UNTITLED_PROJECT } from "./new-project";
 import { DrawButton } from "../editor/page-ink/draw-button";
 import { DrawingToolsMenuItem } from "../drawing-tools";
+import { BackgroundMenuItem } from "../paper/background-picker";
 
 
 export function ProjectPage({ id, variant = "page" }: { id: string; variant?: "page" | "peek" }) {
@@ -67,6 +68,7 @@ export function ProjectPage({ id, variant = "page" }: { id: string; variant?: "p
           <MenuItem onClick={() => save.mutate({ status: data.status === "active" ? "done" : "active" })}>{data.status === "active" ? "Mark project done" : "Reopen project"}</MenuItem>
           <MakeDiagramButton prompt={(tool) => projectDiagramPrompt(id, data.name, tool)} subject={`the project “${data.name}”`} />
           <DrawingToolsMenuItem close={() => undefined} />
+          <BackgroundMenuItem target={{ kind: "project", id }} close={close} />
         </div>}</Popover></span> : null}
       </div>
       {access.canEdit ? <PageTitleField label="Project name" untitled={UNTITLED_PROJECT} autoFocus={focusTitle} value={data.name} onSave={name => save.mutate({ name })} /> : <h1 className="text-[34px] font-bold">{data.name}</h1>}

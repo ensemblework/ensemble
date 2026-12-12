@@ -11,6 +11,7 @@ import { Dialog, Popover } from "../ui";
 import { VersionHistoryDialog } from "../history/version-history";
 import { prefillAssistant, refreshDiagramPrompt } from "./make-diagram";
 import { ToolButton } from "./toolbar";
+import { BackgroundMenuItem } from "../paper/background-picker";
 import { diagramConnection, diagramOverview } from "./diagram-explanation";
 
 function ExplanationDetails({ title, count, children }: { title: string; count: number; children: ReactNode }) {
@@ -118,6 +119,7 @@ export function DiagramMoreMenu({
   onAdopt,
   beforeDuplicate,
   lostInk,
+  background = false,
 }: {
   id: string;
   model: DiagramModel;
@@ -125,6 +127,8 @@ export function DiagramMoreMenu({
   /** Runs before the copy is made (the ink still waiting in the browser is sent). */
   beforeDuplicate?: () => Promise<void>;
   lostInk?: { count: number; show: () => void; remove: () => void };
+  /** Whether the person may set the background (they can edit the diagram). */
+  background?: boolean;
 }) {
   const toast = useToast();
   const router = useRouter();
@@ -172,6 +176,7 @@ export function DiagramMoreMenu({
             <MenuRow icon={BookOpen} label="Explain this diagram" onClick={() => { moreRef.current?.focus(); close(); setExplain(true); }} />
             <MenuRow icon={CopyPlus} label={duplicate.isPending ? "Duplicating…" : "Duplicate"} disabled={duplicate.isPending} onClick={() => { close(); duplicate.mutate(); }} />
             <MenuRow icon={History} label="Version history" onClick={() => { close(); setHistory(true); }} />
+            {background ? <BackgroundMenuItem look="diagram" target={{ kind: "diagram", id }} close={close} /> : null}
             {lostInk ? (
               <>
                 <div className="dg-pop-sep" role="separator" />

@@ -122,7 +122,7 @@ class FileServer {
 
   doc(): DrawingDocument {
     const page = { id: "p0", documentId: "d", position: "a0", title: "", seq: this.seq, sourcePageIndex: 0, pageWidth: 100, pageHeight: 100, elementCount: this.rows.size, lastInput: null, thumbnailSeq: null, updatedAt: "", archivedAt: null };
-    return { id: "d", kind: "file", targetId: "f", title: "", sourceSha256: null, sourceChanged: false, createdAt: "", updatedAt: "", archivedAt: null, pages: [page] };
+    return { id: "d", kind: "file", targetId: "f", title: "", sourceSha256: null, sourceChanged: false, background: "none", createdAt: "", updatedAt: "", archivedAt: null, pages: [page] };
   }
 
   api(who: string): DrawApi {
@@ -136,6 +136,9 @@ class FileServer {
       },
       open: async () => {
         throw new Error("not expected: the drawing exists");
+      },
+      setBackground: async () => {
+        throw new Error("not expected: a file has no background");
       },
       page: async () => {
         this.calls.push(`${who} page`);

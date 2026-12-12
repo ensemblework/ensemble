@@ -1218,6 +1218,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
                   await inkRef.current?.flush();
                 }}
                 lostInk={lostInk > 0 && !inkReadOnly ? { count: lostInk, show: () => inkRef.current?.showLost(), remove: () => inkRef.current?.deleteLost() } : undefined}
+                background={canEdit}
               />
             )}
             <DiagramExportMenu model={model} ink={() => inkRef.current?.elements() ?? []} exporting={exporting} onExport={(kind) => void exportAs(kind)} />

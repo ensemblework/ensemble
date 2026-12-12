@@ -17,6 +17,7 @@ import { useDrawingSync } from "@/lib/draw/use-drawing";
 import { blockText, boxOf, describeLine, keyOf, linesOf, nearestLine, pageBlocks, sharedLine, textAnchorFor, textPlace, wordsNear, type BlockLineAt, type Box, type PageBlock } from "./anchors";
 import { drawKey, setDrawMode, useDrawMode } from "./draw-mode";
 import { useDeviceDrawingTools } from "@/lib/drawing-tools";
+import { PagePaper } from "./page-paper";
 import { lowerInkUndoBase, releaseInkUndo, setInkUndo } from "./ink-undo";
 import { type Dirty, LayoutPasses, touched } from "./layout-pass";
 import { remoteCaretsKey } from "../remote-carets";
@@ -239,6 +240,7 @@ function PageInkBody({ kind, frameId, id, editable, slots, editor, onMention, na
   const problem = snapshot.elements.length && (snapshot.status === "device" || snapshot.status === "failed" || snapshot.status === "off") ? SAVE_LABELS[snapshot.status] : null;
   return (
     <HostContext.Provider value={value}>
+      <PagePaper target={{ kind, id }} wrapper={slots.wrapper} />
       {/* Lost ink is the writers' to show or delete; a reader sees only the ink on the page. */}
       {(editable && lost.length) || problem
         ? createPortal(

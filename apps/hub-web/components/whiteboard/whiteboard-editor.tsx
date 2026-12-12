@@ -23,6 +23,8 @@ import { BoardPeople } from "./people";
 import { blobToDataUrl, missingPictures, preparePicture } from "./images";
 import { loadAdapter } from "./load";
 import { WhiteboardTitle } from "./title";
+import { useDrawingBackground } from "@/lib/draw/background";
+import { BackgroundButton } from "../paper/background-picker";
 
 // The whiteboard editor (docs/stylus-drawing-build.md, D4): Excalidraw (Engine B) behind its adapter, the
 // elements kept by `DrawingSync` for kind `whiteboard`, pictures and the list thumbnail stored as drawing blobs.
@@ -156,6 +158,7 @@ export function WhiteboardEditor({ id }: { id: string }) {
   };
 
   const liveRef = useRef<BoardLive | null>(null);
+  const paper = useDrawingBackground({ kind: "whiteboard", id });
   const { sync, snapshot } = useDrawingSync("whiteboard", id, {
     onRemote: (elements) => {
       handle.current?.applyRemote(elements);
@@ -495,6 +498,7 @@ export function WhiteboardEditor({ id }: { id: string }) {
         <div className="wb-bar-end">
           {me ? <BoardPeople people={liveState.people} me={me} limit={liveState.limit} /> : null}
           {snapshot.loaded ? <SaveState status={snapshot.status} reason={snapshot.reason} /> : null}
+          {access.canEdit && !archived ? <BackgroundButton target={{ kind: "whiteboard", id }} align="right" /> : null}
           {snapshot.status === "failed" ? (
             <button type="button" className="btn wb-bar-btn" onClick={() => download(board?.title || "Whiteboard", sync ? { ...sync.exportFile(), files: handle.current?.files() ?? {} } : null)}>
               <Download size={14} aria-hidden />
@@ -525,6 +529,7 @@ export function WhiteboardEditor({ id }: { id: string }) {
             key={id}
             initialElements={snapshot.elements}
             background={board.background}
+            paper={paper}
             theme={theme}
             readOnly={readOnly}
             penFirst={Boolean(penFirst)}

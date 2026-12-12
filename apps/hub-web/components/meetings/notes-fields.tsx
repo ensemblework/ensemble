@@ -19,6 +19,7 @@ import { confirmAction } from "../ask-dialog";
 import { useToast } from "../toast";
 import { MenuItem, Popover, Skeleton } from "../ui";
 import { DrawButton } from "../editor/page-ink/draw-button";
+import { BackgroundButton } from "../paper/background-picker";
 
 /** Which project these notes belong to; they then also show on that project's page. */
 function MeetingProject({ session }: { session: MeetingSessionRecord }) {
@@ -248,6 +249,7 @@ export function MeetingNotesFields({ session, onRemoved, editor, details }: { se
       <MeetingProject session={session} />
       <ShareButton target={{ kind: "meeting", resourceId: session.id, title: draft.title }} />
       <DrawButton page={{ kind: "meeting", id: session.id }} />
+      <BackgroundButton target={{ kind: "meeting", id: session.id }} />
       <button type="button" className="icon-btn ml-auto" disabled={removing} aria-label="Delete notes" title="Move these notes to Trash" onClick={() => void remove()}><Trash2 size={14} aria-hidden /></button>
     </div>
     {details}

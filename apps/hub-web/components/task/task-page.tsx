@@ -77,6 +77,7 @@ import { openContextMenu } from "../context-menu/menu-store";
 import { PageMenuContext, type PageMenuValue } from "../context-menu/page-menu";
 import { DrawButton } from "../editor/page-ink/draw-button";
 import { DrawingToolsMenuItem } from "../drawing-tools";
+import { BackgroundMenuItem } from "../paper/background-picker";
 
 function useBlockEditor() {
   const [Editor, setEditor] = useState(() => blockEditor);
@@ -450,6 +451,7 @@ export function TaskPage({
                 <div className="px-2 py-1"><PageBoardPicker kind="task" id={taskId} /></div>
                 <MakeDiagramButton prompt={(tool) => taskDiagramPrompt(taskId, record.title, tool)} subject={`the task “${record.title}”`} onPick={close} />
                 <DrawingToolsMenuItem close={close} />
+                <BackgroundMenuItem target={{ kind: "task", id: taskId }} close={close} />
                 <MenuItem disabled={remove.isPending} onClick={() => { close(); remove.mutate(); }}><Trash2 size={13} />Move to Trash</MenuItem>
               </>}
             </Popover>

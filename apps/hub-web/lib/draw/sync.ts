@@ -535,9 +535,17 @@ export class DrawingSync {
     if (applied.length) this.tell(this.options.onRemote, applied);
   }
 
-  /** A `drawing.changed` notice from the live stream. This tab's own notices, and other pages of a file, are skipped. */
+  /**
+   * A `drawing.changed` notice from the live stream. This tab's own notices, and other pages of a file, are skipped.
+   * A background change (`background`) is taken whoever sent it: it carries no rows.
+   */
   notice(notice: DrawingChangedNotice): void {
-    if (notice.clientId === this.clientId || !noticeIsFor(notice, this.options.target, this.document?.id ?? null)) return;
+    if (!noticeIsFor(notice, this.options.target, this.document?.id ?? null)) return;
+    if (notice.background !== undefined && this.document?.id === notice.documentId && this.document.background !== notice.background) {
+      this.document = { ...this.document, background: notice.background };
+      this.emit();
+    }
+    if (notice.clientId === this.clientId) return;
     if (!this.loaded || this.loading) {
       this.missed = true;
       return;

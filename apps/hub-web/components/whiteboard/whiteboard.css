@@ -779,3 +779,9 @@ input.wb-title:focus {
     bottom: 8px;
   }
 }
+
+/* A background pattern (board-paper.tsx): the board's colour and the pattern under Excalidraw's canvas, which is
+   transparent while one shows. The colour takes the filter Excalidraw puts on its canvas in the dark theme. */
+.wb-paper { position: absolute; inset: 0; pointer-events: none; }
+.wb-paper > div { position: absolute; inset: 0; }
+.wb-paper-colour[data-dark] { filter: invert(93%) hue-rotate(180deg); }

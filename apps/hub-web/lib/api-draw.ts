@@ -1,4 +1,5 @@
 import type { PageSettings, Refusal, StoredElement } from "@ensemble/drawing";
+import type { DrawingBackground } from "@ensemble/shared-types/drawing-backgrounds";
 import { get, post, request } from "./api";
 
 /** Ink on a target (hub-api routes/drawings.ts). Contract: docs/stylus-drawing-feature-plan.md, "Drawings API and sync". */
@@ -44,6 +45,8 @@ export type DrawingDocument = {
   sourceSha256: string | null;
   /** A file's original changed after these marks were made. */
   sourceChanged: boolean;
+  /** The paper behind the ink, the same on every device (`none` when unset; files have none). */
+  background: DrawingBackground;
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
@@ -75,6 +78,8 @@ export type DrawingChangedNotice = {
   pageId: string;
   seq: number;
   clientId: string | null;
+  /** Set when the notice is a background change: `seq` is then the page's own, with no rows to fetch. */
+  background?: DrawingBackground;
 };
 
 const encode = encodeURIComponent;
@@ -91,6 +96,9 @@ export const drawApi = {
   open: (target: DrawingTarget, pages?: Array<{ width: number; height: number }>) =>
     post<{ document: DrawingDocument; target: DrawingTargetInfo }>(base(target), pages ? { pages } : {}),
   page: (target: DrawingTarget, pageId: string) => get<DrawingPageRead>(pageBase(target, pageId)),
+  /** Sets the paper behind the ink, making the document when nothing is drawn yet. Not for files. */
+  setBackground: (target: DrawingTarget, background: DrawingBackground) =>
+    request<{ document: DrawingDocument; target: DrawingTargetInfo }>(base(target), { method: "PATCH", json: { background } }),
   /** Rows written after `since`, tombstones included. A 410 (code `reload`) means read the whole page again. */
   changes: (target: DrawingTarget, pageId: string, since: number) => get<DrawingChanges>(`${pageBase(target, pageId)}/elements?since=${since}`),
   /** The element write. `keepalive` lets a small last batch leave with the tab. */

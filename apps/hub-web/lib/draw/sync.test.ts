@@ -25,6 +25,8 @@ class FakeServer {
   /** The stored target behind TARGET: a task's page. */
   info = { kind: "page" as const, id: TARGET.id, taskId: "task-1", title: "Notes" };
   swept = 0;
+  background: DrawingDocument["background"] = "none";
+  changesAsked = 0;
 
   doc(): DrawingDocument {
     return {
@@ -34,6 +36,7 @@ class FakeServer {
       title: "Notes",
       sourceSha256: null,
       sourceChanged: false,
+      background: this.background,
       createdAt: "",
       updatedAt: "",
       archivedAt: null,
@@ -66,8 +69,15 @@ class FakeServer {
         const elements = orderElements([...this.rows.values()].map((row) => row.element).filter((element) => !element.isDeleted));
         return { document: this.doc(), page: { id: "page-1" }, seq: this.seq, elements } as unknown as DrawingPageRead;
       },
+      setBackground: async (_target, background) => {
+        guard();
+        this.made = true;
+        this.background = background;
+        return { document: this.doc(), target: this.info };
+      },
       changes: async (_target, _pageId, since) => {
         guard();
+        this.changesAsked += 1;
         if (since < this.swept) throw new ApiError("Reload it.", 410, "reload");
         const elements = [...this.rows.values()].filter((row) => row.seq > since).sort((a, b) => a.seq - b.seq).map((row) => row.element);
         return { seq: this.seq, elements };
@@ -204,6 +214,35 @@ describe("DrawingSync", () => {
     assert.deepEqual(refusals, ["e1"]);
     assert.deepEqual(server.writes.map((write) => write.ids), [["ok"]]);
     assert.equal(sync.getSnapshot().refused[0]?.code, "type");
+  });
+
+  it("takes a background from a notice, this tab's own included, and fetches no rows for it", async () => {
+    const server = new FakeServer();
+    const left = client(server, { clientId: "left" });
+    await left.sync.load();
+    left.sync.update([stroke("s1")]);
+    await left.clock.runAll();
+    assert.equal(left.sync.getSnapshot().document?.background, "none");
+    const asked = server.changesAsked;
+    server.background = "graph";
+    left.sync.notice({ ...server.notice("left"), background: "graph" });
+    await settle();
+    assert.equal(left.sync.getSnapshot().document?.background, "graph", "a background change carries no rows, so even this tab's own counts");
+    assert.equal(server.changesAsked, asked, "and the page's own seq asks for nothing");
+    left.sync.notice({ ...server.notice("elsewhere"), documentId: "doc-2", background: "dots" });
+    await settle();
+    assert.equal(left.sync.getSnapshot().document?.background, "graph", "another drawing's background is not this one's");
+  });
+
+  it("a background set before anything is drawn makes the drawing: the notice reads it", async () => {
+    const server = new FakeServer();
+    const right = client(server, { clientId: "right" });
+    await right.sync.load();
+    assert.equal(right.sync.getSnapshot().document, null);
+    await server.api().setBackground(TARGET, "ruled-wide");
+    right.sync.notice({ ...server.notice(null), background: "ruled-wide" });
+    await settle();
+    assert.equal(right.sync.getSnapshot().document?.background, "ruled-wide");
   });
 
   it("reads a drawing made in another tab when its notice arrives", async () => {

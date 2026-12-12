@@ -21,12 +21,16 @@ import { EraserChoice, type EraserKind } from "./eraser-choice";
 import type { LiveStroke } from "./live";
 import { PIXEL_ERASER, PIXEL_ERASER_RADIUS, PixelErasure, type Point, type SceneElement } from "./pixel-eraser";
 import { toolCursor } from "./tool-cursor";
+import type { DrawingBackground } from "@ensemble/shared-types/drawing-backgrounds";
+import { BoardPaper } from "./board-paper";
 
 export type ExcalidrawCanvasProps = {
   /** The scene on mount. Later changes come through the handle; remount (`key`) to load another board. */
   initialElements: readonly StoredElement[];
   /** The shared background colour, or null for white. */
   background: string | null;
+  /** The shared background pattern: drawn under the canvas, which is then transparent. */
+  paper?: DrawingBackground;
   theme: "light" | "dark";
   /** Read-only: the person may look but not draw (a viewer, an archived board, or no editor place free). */
   readOnly: boolean;
@@ -231,6 +235,11 @@ const LiveLayer = memo(function LiveLayer({ strokes, cursors, view, theme }: { s
 
 export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
   const { initialElements, background, theme, readOnly, penFirst } = props;
+  const paper = props.paper ?? "none";
+  // With a pattern the canvas is clear and `BoardPaper` draws the colour and the pattern under it.
+  const papered = useRef(paper !== "none");
+  papered.current = paper !== "none";
+  const canvasColour = (colour: string | null | undefined) => (papered.current ? "transparent" : (colour ?? "#ffffff"));
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   const frame = useRef<HTMLDivElement>(null);
   const callbacks = useRef(props);
@@ -264,7 +273,7 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
     () => ({
       elements: measured(restoreAsGiven(liveOnly(initialElements))),
       appState: {
-        viewBackgroundColor: background ?? "#ffffff",
+        viewBackgroundColor: canvasColour(background),
         theme,
         ...(penFirst && !readOnly
           ? { penMode: true, penDetected: true, activeTool: { type: "freedraw" as const, customType: null, locked: false, lastActiveTool: null, fromSelection: false } }
@@ -363,7 +372,7 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
       },
       setBackground(color) {
         lastBackground.current = color;
-        api.updateScene({ appState: { viewBackgroundColor: color ?? "#ffffff" }, captureUpdate: CaptureUpdateAction.NEVER });
+        api.updateScene({ appState: { viewBackgroundColor: canvasColour(color) }, captureUpdate: CaptureUpdateAction.NEVER });
       },
       viewport: () => view.get(),
       settle: () => settle(api),
@@ -450,11 +459,15 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
   // Gone with the canvas: the button goes back down.
   useEffect(() => () => void requestAnimationFrame(() => window.dispatchEvent(new Event(LAUNCHER_FLOOR_EVENT))), []);
 
+  const applied = useRef(canvasColour(background));
   useEffect(() => {
-    if (!api || background === lastBackground.current) return;
     lastBackground.current = background;
-    api.updateScene({ appState: { viewBackgroundColor: background ?? "#ffffff" }, captureUpdate: CaptureUpdateAction.NEVER });
-  }, [api, background]);
+    const colour = canvasColour(background);
+    if (!api || colour === applied.current) return;
+    applied.current = colour;
+    api.updateScene({ appState: { viewBackgroundColor: colour }, captureUpdate: CaptureUpdateAction.NEVER });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, background, paper]);
 
   // A stroke ends when the pointer lifts: send it now rather than after the idle wait.
   useEffect(() => {
@@ -711,9 +724,11 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
       for (const file of fresh) seenFiles.current.add(file.id);
       callbacks.current.onFiles?.(fresh.map((file) => ({ id: file.id, mimeType: file.mimeType, dataURL: file.dataURL, created: file.created })));
     }
-    if (appState.viewBackgroundColor !== (lastBackground.current ?? "#ffffff")) {
+    if (appState.viewBackgroundColor !== canvasColour(lastBackground.current) && appState.viewBackgroundColor !== "transparent") {
       lastBackground.current = appState.viewBackgroundColor;
       callbacks.current.onBackground?.(appState.viewBackgroundColor);
+      // A colour picked from the canvas menu while a pattern shows goes under the pattern; the canvas stays clear.
+      if (papered.current) requestAnimationFrame(() => excalidraw.updateScene({ appState: { viewBackgroundColor: "transparent" }, captureUpdate: CaptureUpdateAction.NEVER }));
     }
     if (keepPixelEraser.current && appState.activeTool.type === "selection") {
       keepPixelEraser.current = false;
@@ -735,7 +750,8 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
   const chooseEraser = (kind: EraserKind) => api?.setActiveTool(kind === "pixel" ? { type: "custom", customType: PIXEL_ERASER } : { type: "eraser" });
 
   return (
-    <div ref={frame} className="wb-canvas" data-pen-first={penFirst || undefined} data-pixel-eraser={pixelEraser || undefined}>
+    <div ref={frame} className="wb-canvas" data-pen-first={penFirst || undefined} data-pixel-eraser={pixelEraser || undefined} data-paper={paper === "none" ? undefined : paper}>
+      {paper === "none" ? null : <BoardPaper kind={paper} colour={lastBackground.current ?? background ?? "#ffffff"} theme={theme} view={view} />}
       <Excalidraw
         excalidrawAPI={setApi}
         initialData={initialData as never}
