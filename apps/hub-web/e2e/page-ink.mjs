@@ -221,12 +221,13 @@ try {
   const editability = () =>
     page.evaluate(() => {
       const editor = document.querySelector(".ProseMirror");
-      return { held: document.documentElement.hasAttribute("data-ink-pen"), modify: getComputedStyle(editor).getPropertyValue("-webkit-user-modify"), editable: editor.isContentEditable };
+      // The computed style is what WebKit's editability (and so Scribble) reads; Blink keeps isContentEditable by the attribute.
+      return { held: document.documentElement.hasAttribute("data-ink-pen"), modify: getComputedStyle(editor).getPropertyValue("-webkit-user-modify") };
     });
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: overWords.x + 4, y: overWords.y + 4, button: "none", buttons: 0, pointerType: "pen" });
-  assert.deepEqual(await editability(), { held: true, modify: "read-only", editable: false }, "a hovering pen locks the page's text");
+  assert.deepEqual(await editability(), { held: true, modify: "read-only" }, "a hovering pen locks the page's text");
   await until(async () => !(await editability()).held, "the lock lets go a moment after the pen leaves");
-  assert.deepEqual(await editability(), { held: false, modify: "read-write", editable: true }, "the text is editable again");
+  assert.deepEqual(await editability(), { held: false, modify: "read-write" }, "the text is editable again");
   // Handwriting after the end of a paragraph's last line: it hangs on that block.
   const march = await wordBox(page, "March.");
   await pen(cdp, scribble(march.x + march.w + 40, march.y + march.h / 2, 90, 18));

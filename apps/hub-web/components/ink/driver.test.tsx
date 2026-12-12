@@ -490,7 +490,9 @@ test("Scribble: a hovering or drawing pen locks the page's text, a finger unlock
     assert.equal(locked(), false, "a finger tap places the caret as before");
     await fire(window, pointer("pointerup", { x: 20, y: 20, pointerType: "touch", pointerId: 7 }));
 
-    // Contact while the editor has focus: it is blurred, so Scribble has no focused field to write into.
+    // Contact while the editor has focus, on an iPad: it is blurred, so Scribble has no focused field to write into.
+    const { penLock } = load("./pen-lock") as typeof import("./pen-lock");
+    penLock()!.blurFocused = true;
     editor.focus();
     assert.equal(document.activeElement, editor);
     await fire(words, pointer("pointerdown", { x: 20, y: 20, pointerId: 1 }));
@@ -518,6 +520,7 @@ test("Scribble: a hovering or drawing pen locks the page's text, a finger unlock
   } finally {
     await unmount(mounted);
     document.documentElement.removeAttribute("data-ink-pen");
+    (load("./pen-lock") as typeof import("./pen-lock")).penLock()!.blurFocused = false;
   }
 });
 

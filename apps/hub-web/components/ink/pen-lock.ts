@@ -16,8 +16,10 @@
  *
  * So the lock makes text nobody is typing in read-only to the system while a pen is near or on an ink surface:
  * `data-ink-pen` on the root element turns every unfocused editable root `-webkit-user-modify: read-only`
- * (`ink.css`; layout does not change), text fields inside the surface become `readOnly`, and on contact a focused
- * field on or near the surface is blurred. It is held on pen hover (an Apple Pencil 2 or Pro over an M2 or later
+ * (`ink.css`; layout does not change), text fields inside the surface become `readOnly`, and on an iPad, on contact,
+ * a focused field on or near the surface is blurred: WebKit lets Scribble write into the focused field by what it
+ * knew when it was focused. Elsewhere focus stays, so typing, drawing and ⌘Z twice still undoes the stroke and then
+ * the typing. It is held on pen hover (an Apple Pencil 2 or Pro over an M2 or later
  * iPad sends hover pointer events, so text is locked before the tip lands) and on pen contact, and let go a moment
  * after the pen lifts or leaves, at once on a finger or mouse press (a finger tap still places the caret) and on
  * a pen press outside every ink surface. A pen tap on a link or button lets go before its click, so a control that
@@ -25,6 +27,12 @@
  */
 
 export const PEN_LOCK_ATTR = "data-ink-pen";
+
+/** An iPad (iPadOS reports a Mac with touch): its pen is an Apple Pencil, and its handwriting is Scribble. */
+export function applePencil(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+}
 const FIELD_ATTR = "data-ink-readonly";
 /** How long text stays locked after the pen lifts or leaves: Scribble reads a word as several strokes. */
 export const PEN_LOCK_GRACE_MS = 1000;
@@ -73,6 +81,8 @@ export class PenLock {
   private fields = new Set<Field>();
   private timer: unknown = null;
   private listening = false;
+  /** Whether contact takes focus from a text field near the surface: where Scribble is (an iPad). */
+  blurFocused = applePencil();
 
   constructor(
     readonly doc: Document,
@@ -110,8 +120,9 @@ export class PenLock {
     this.listen();
   }
 
-  /** Takes focus from a text field on or near `surface`, as a stroke starts that is not a tap. */
+  /** Takes focus from a text field on or near `surface`, as a stroke starts that is not a tap (on an iPad). */
   blurNear(surface: HTMLElement): void {
+    if (!this.blurFocused) return;
     const active = this.doc.activeElement;
     if (!(active instanceof this.doc.defaultView!.HTMLElement) || !isTextEntry(active)) return;
     if (active.closest("[data-ink-chrome]")) return;

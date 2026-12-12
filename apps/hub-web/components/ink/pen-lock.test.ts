@@ -95,9 +95,10 @@ test("a hovering pen locks text without taking focus; it is unlocked a moment af
   remove();
 });
 
-test("pen contact takes focus from text on or near the surface and locks it", () => {
+test("on an iPad, pen contact takes focus from text on or near the surface and locks it", () => {
   const { surface, get } = page();
   const lock = new PenLock(document, 1000, manualTimers());
+  lock.blurFocused = true;
   const remove = lock.add(surface);
 
   get("editor").focus();
@@ -133,6 +134,7 @@ test("pen contact takes focus from text on or near the surface and locks it", ()
 test("a pen pressed on a control defers the blur: blurNear takes focus once it moves", () => {
   const { surface, get } = page();
   const lock = new PenLock(document, 1000, manualTimers());
+  lock.blurFocused = true;
   const remove = lock.add(surface);
   get("editor").focus();
   lock.hold(surface, true, false);
@@ -141,6 +143,17 @@ test("a pen pressed on a control defers the blur: blurNear takes focus once it m
   assert.notEqual(document.activeElement, get("editor"));
   lock.release();
   remove();
+});
+
+test("away from an iPad, contact keeps focus: typing, a stroke, then ⌘Z twice still reaches the editor", () => {
+  const { surface, get } = page();
+  const lock = new PenLock(document, 1000, manualTimers());
+  lock.blurFocused = false;
+  get("editor").focus();
+  lock.hold(surface, true);
+  assert.equal(document.activeElement, get("editor"));
+  assert.equal(lock.held, true, "unfocused text is still locked");
+  lock.release();
 });
 
 test("a finger or mouse press, or a pen press outside every surface, unlocks at once", () => {
