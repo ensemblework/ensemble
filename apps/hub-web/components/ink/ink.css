@@ -340,8 +340,8 @@ html[data-ink-pen] [contenteditable]:not([contenteditable="false"]):not(:focus) 
     width: 40px;
   }
   /* Moving the row and the eraser's way are in its menu here. */
-  .ink-grip,
-  .ink-eraser-menu {
+  .ink-row .ink-grip,
+  .ink-row .ink-eraser-menu {
     display: none;
   }
   .ink-done {
