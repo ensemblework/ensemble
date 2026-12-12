@@ -22,6 +22,7 @@ Ensemble's own fields live in `customData.ensemble` (`EnsembleData`). Every fiel
 | `by` | `"agent"` for agent-made elements |
 | `change` | The agent change that made the element, so Undo of the change deletes it |
 | `attached` | `true` on whiteboard ink attached to one text element through a shared group |
+| `cutFrom` | On a request only, never stored: the stored stroke the pixel eraser cut this piece from, deleted in the same write. hub-api then gives the piece that stroke's Ensemble marks after checking it is part of it ([build doc](../../docs/stylus-drawing-build.md), "Agent ink is never the person's handwriting") |
 
 Anchors ([build decision D1](../../docs/stylus-drawing-build.md#anchors)):
 

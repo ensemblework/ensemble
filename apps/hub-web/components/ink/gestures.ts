@@ -1,8 +1,23 @@
-import { type FreedrawElement, type Point, bump, createFreedraw, indexAbove, isFreedraw } from "./element";
+import { type FreedrawElement, type Point, bump, createFreedraw, ensembleData, indexAbove, isFreedraw, isHighlighter } from "./element";
 import { boundsOf, containsPoint, fractionInside, intersects, padBounds, placeCopies } from "./geometry";
 import type { InkFrameHost, InkStore } from "./store";
-import { polylineWithin, strokeRadius, strokeSvgPath } from "@ensemble/drawing";
-import { type DrawingTool, HIGHLIGHTER_OPACITY, HIGHLIGHTER_PRESSURE, type ToolStyle, displayColor } from "./theme";
+import {
+  type Placement,
+  type StrokePlace,
+  anchorElement,
+  framesOf,
+  keysBetween,
+  markFit,
+  newFreedraw,
+  placeStroke,
+  polylineWithin,
+  rescaleStroke,
+  strokeRadius,
+  strokeSvgPath,
+  strokeTransform,
+} from "@ensemble/drawing";
+import { type DenseStroke, type Piece, cutAlong, densify, piecesOf } from "./cut";
+import { type DrawingTool, type EraseMode, HIGHLIGHTER_OPACITY, HIGHLIGHTER_PRESSURE, type ToolStyle, displayColor } from "./theme";
 
 /**
  * Gestures run outside React. Pointer events feed `move`; the surface calls `render` once per animation
@@ -198,12 +213,33 @@ export class StrokeGesture implements Gesture {
   }
 }
 
+/** Ensemble's own marks on agent ink: a piece of it keeps them, which the server checks (`cutFrom`). */
+const AGENT_MARKS = ["by", "change", "text", "restyled"] as const;
+
+function hasAgentMarks(element: FreedrawElement): boolean {
+  const data = ensembleData(element) as Record<string, unknown> | undefined;
+  return AGENT_MARKS.some((key) => data?.[key] !== undefined);
+}
+
+type Cutting = { element: FreedrawElement; placement: Placement; dense: DenseStroke; reach: number; pieces: Piece[]; dirty: boolean };
+
+/**
+ * The eraser. `stroke` mode (default) takes whole strokes it touches. `parts` mode cuts pens and highlighters along
+ * its path (`cut.ts`): each cut stroke is deleted and what is left of it comes back as new strokes with new ids, in
+ * one undo step, keeping its anchor; a crumb too small is dropped. A stroke it cannot cut in place is taken whole:
+ * a mark drawn once per line of its words, a rotated stroke, and a piece of agent ink that would have to be stored
+ * at another scale (the server checks agent ink's pieces against the stroke they came from).
+ */
 export class EraseGesture implements Gesture {
   private readonly hits = new Set<string>();
+  private readonly cutting = new Map<string, Cutting>();
   private readonly radius: number;
   private readonly map: (clientX: number, clientY: number) => Point;
   private last: Point;
   private dirty = true;
+  private hiddenSize = 0;
+  /** Each cut stroke's live pieces, in the frame's cut group. */
+  private readonly holders = new Map<string, SVGGElement>();
 
   constructor(
     private readonly store: InkStore,
@@ -211,72 +247,216 @@ export class EraseGesture implements Gesture {
     private readonly host: InkFrameHost,
     private readonly input: Input,
     first: Sample,
+    private readonly mode: EraseMode = "stroke",
   ) {
     this.map = frozenMapping(host, first.clientX, first.clientY);
     this.radius = ERASER_RADIUS_PX / pixelsPerUnit(host, first.clientX, first.clientY);
     this.last = this.map(first.clientX, first.clientY);
-    this.test(this.last);
+    this.sweep(this.last, this.last);
   }
 
-  private test(point: Point): void {
+  /** The stroke's reach at a copy: the eraser's radius and most of the stroke's half width, as it is drawn. */
+  private reachOf(element: FreedrawElement, copy: { scaleX: number; scaleY: number }): number {
+    return this.radius + strokeRadius(element.strokeWidth) * 0.6 * Math.max(Math.abs(copy.scaleX), Math.abs(copy.scaleY));
+  }
+
+  /** Whether a stroke is cut in place (parts mode), or taken whole. */
+  private cuttable(element: FreedrawElement, placement: Placement): boolean {
+    return this.mode === "parts" && !placement.copies?.length && element.angle === 0 && element.points.length >= 2;
+  }
+
+  /** The eraser moved from `a` to `b` (frame units). */
+  private sweep(a: Point, b: Point): void {
     const before = this.hits.size;
+    let cut = false;
+    const box = { minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y), maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y) };
     for (const element of this.store.elements(this.frameId)) {
       if (!isFreedraw(element) || this.hits.has(element.id)) continue;
       const bounds = this.store.bounds(this.frameId, element);
       const placement = this.store.placement(this.frameId, element);
-      if (!bounds || !placement || !containsPoint(padBounds(bounds, this.radius), point.x, point.y)) continue;
-      // A mark drawn once per line of its words is erased by touching any copy, each as thick as it is drawn.
+      if (!bounds || !placement || !intersects(padBounds(bounds, this.radius), box)) continue;
+      if (this.cuttable(element, placement)) {
+        let entry = this.cutting.get(element.id);
+        if (!entry) {
+          const [line] = this.store.polylines(this.frameId, element) ?? [];
+          if (!line) continue;
+          entry = { element, placement, dense: densify(line, this.radius / 3), reach: this.reachOf(element, placement), pieces: [], dirty: false };
+          this.cutting.set(element.id, entry);
+        }
+        if (cutAlong(entry.dense, a.x, a.y, b.x, b.y, entry.reach)) {
+          entry.dirty = true;
+          cut = true;
+        }
+        continue;
+      }
+      // Whole strokes: tested along the move, so a fast eraser does not skip a thin stroke.
       const lines = this.store.polylines(this.frameId, element);
       const copies = placeCopies(placement);
-      const reach = (index: number) => {
-        const copy = copies[index] ?? placement;
-        return this.radius + strokeRadius(element.strokeWidth) * 0.6 * Math.max(Math.abs(copy.scaleX), Math.abs(copy.scaleY));
-      };
-      if (lines?.some((points, index) => polylineWithin(points, point.x, point.y, reach(index)))) this.hits.add(element.id);
+      const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (this.radius / 2)));
+      for (let i = 0; i <= steps && !this.hits.has(element.id); i += 1) {
+        const t = i / steps;
+        const x = a.x + (b.x - a.x) * t;
+        const y = a.y + (b.y - a.y) * t;
+        if (lines?.some((points, index) => polylineWithin(points, x, y, this.reachOf(element, copies[index] ?? placement)))) this.hits.add(element.id);
+      }
     }
-    if (this.hits.size !== before) this.store.hide(this.frameId, this.hits);
+    const hidden = this.hits.size + [...this.cutting.values()].filter((entry) => entry.dense.cuts > 0).length;
+    if (this.hits.size !== before || hidden !== this.hiddenSize) {
+      this.hiddenSize = hidden;
+      this.store.hide(this.frameId, this.hiddenIds());
+    }
+    if (cut) this.dirty = true;
+  }
+
+  private hiddenIds(): Set<string> {
+    const ids = new Set(this.hits);
+    for (const [id, entry] of this.cutting) if (entry.dense.cuts > 0) ids.add(id);
+    return ids;
   }
 
   move(samples: readonly Sample[]): void {
     for (const sample of samples) {
       const point = this.map(sample.clientX, sample.clientY);
-      // Sweep the gap between samples so a fast eraser does not skip a thin stroke.
-      const steps = Math.ceil(Math.hypot(point.x - this.last.x, point.y - this.last.y) / (this.radius / 2));
-      for (let i = 1; i <= steps; i += 1) {
-        const t = i / steps;
-        this.test({ x: this.last.x + (point.x - this.last.x) * t, y: this.last.y + (point.y - this.last.y) * t });
-      }
-      if (!steps) this.test(point);
+      this.sweep(this.last, point);
       this.last = point;
     }
     this.dirty = true;
+  }
+
+  /** Pieces drawn smaller than this (frame units) are dropped. */
+  private minLength(element: FreedrawElement, placement: Placement): number {
+    return Math.max(this.radius / 2, strokeRadius(element.strokeWidth) * Math.max(Math.abs(placement.scaleX), Math.abs(placement.scaleY)));
   }
 
   render(): void {
     if (!this.dirty) return;
     this.dirty = false;
     const guide = this.host.guidePath();
-    if (!guide) return;
-    const { x, y } = this.last;
-    const r = this.radius;
-    guide.dataset.kind = "eraser";
-    guide.removeAttribute("transform");
-    guide.setAttribute("d", `M ${x - r} ${y} a ${r} ${r} 0 1 0 ${2 * r} 0 a ${r} ${r} 0 1 0 ${-2 * r} 0 Z`);
+    if (guide) {
+      const { x, y } = this.last;
+      const r = this.radius;
+      guide.dataset.kind = "eraser";
+      guide.removeAttribute("transform");
+      guide.setAttribute("d", `M ${x - r} ${y} a ${r} ${r} 0 1 0 ${2 * r} 0 a ${r} ${r} 0 1 0 ${-2 * r} 0 Z`);
+    }
+    // What is left of each cut stroke, drawn live over the frame while its original is hidden.
+    const group = this.host.cutGroup?.();
+    for (const [id, entry] of this.settle()) {
+      if (!group) continue;
+      let holder = this.holders.get(id);
+      if (!holder) {
+        const made = group.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "g");
+        made.setAttribute("data-cut", id);
+        group.appendChild(made);
+        this.holders.set(id, made);
+        holder = made;
+      }
+      const { element, placement } = entry;
+      const fill = displayColor(element.strokeColor, this.host.scheme(), isHighlighter(element));
+      holder.replaceChildren(
+        ...entry.pieces.map((piece) => {
+          const path = group.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "path");
+          path.setAttribute("d", strokeSvgPath({ points: piece.points, pressures: piece.pressures, simulatePressure: element.simulatePressure, strokeWidth: element.strokeWidth }, true));
+          path.setAttribute("transform", strokeTransform(element, placement));
+          path.setAttribute("fill", fill);
+          if (element.opacity < 100) path.setAttribute("fill-opacity", String(element.opacity / 100));
+          return path;
+        }),
+      );
+    }
+  }
+
+  /** The pieces of each stroke cut since last asked. */
+  private settle(): Array<[string, Cutting]> {
+    const settled: Array<[string, Cutting]> = [];
+    for (const [id, entry] of this.cutting) {
+      if (!entry.dirty) continue;
+      entry.dirty = false;
+      entry.pieces = piecesOf(entry.dense, entry.element.points, entry.element.pressures, this.minLength(entry.element, entry.placement));
+      settled.push([id, entry]);
+    }
+    return settled;
+  }
+
+  /**
+   * A piece as a new stroke: a new id, the original's pen and anchor, placed in the original's stored coordinates
+   * so it sits exactly where it was. A loop mark kept in proportion (`markFit`) would be stretched as a piece once
+   * its words' box changed shape: it is stored again at today's box instead. Null when it cannot be kept (agent ink
+   * that would have to be stored at another scale): the stroke is then taken whole.
+   */
+  private pieceElement(entry: Cutting, piece: Piece, index: string): FreedrawElement | null {
+    const { element, placement } = entry;
+    const [dx, dy] = piece.points[0]!;
+    const data = ensembleData(element);
+    const marked = hasAgentMarks(element);
+    const made = newFreedraw({
+      x: element.x + dx,
+      y: element.y + dy,
+      points: piece.points.map(([x, y]) => [Math.round((x - dx) * 100) / 100, Math.round((y - dy) * 100) / 100] as const),
+      pressures: element.simulatePressure ? [] : piece.pressures,
+      strokeColor: element.strokeColor,
+      strokeWidth: element.strokeWidth,
+      opacity: element.opacity,
+      roughness: element.roughness,
+      index,
+    });
+    const at: StrokePlace = { x: placement.x + dx * placement.scaleX, y: placement.y + dy * placement.scaleY, scaleX: placement.scaleX, scaleY: placement.scaleY };
+    const ensemble = data ? { ...data, ...(data.anchor ? { at: { x: at.x, y: at.y } } : {}), ...(marked ? { cutFrom: element.id } : {}) } : undefined;
+    const next: FreedrawElement = ensemble ? { ...made, customData: { ensemble } } : made;
+    const anchor = data?.anchor;
+    if (anchor?.kind !== "text" || markFit(element) !== "keep") return next;
+    // A loop's piece is no loop: placed as a stretch, it must land where the loop's part was.
+    const found = this.host.frameFor?.(anchor, next);
+    const frames = found && found !== "hidden" ? framesOf(found) : [];
+    const own = placeStroke(next, () => (frames.length ? frames : null));
+    if (!frames.length || (Math.abs(own.x - at.x) < 0.01 && Math.abs(own.y - at.y) < 0.01 && Math.abs(own.scaleX - at.scaleX) < 1e-6 && Math.abs(own.scaleY - at.scaleY) < 1e-6)) return next;
+    if (marked) return null;
+    const frame = frames[0]!;
+    const sized = rescaleStroke(next, at.scaleX, at.scaleY);
+    return anchorElement(sized, { ...anchor, w: frame.w ?? anchor.w, h: frame.h ?? anchor.h }, frame, { x: at.x, y: at.y });
   }
 
   end(): void {
+    this.settle();
     this.clearGuide();
-    const erased = [...this.hits]
+    const changed: FreedrawElement[] = [];
+    const live = this.store.elements(this.frameId);
+    for (const [id, entry] of this.cutting) {
+      if (entry.dense.cuts === 0 || this.hits.has(id)) continue;
+      const position = live.findIndex((element) => element.id === id);
+      const above = position >= 0 ? live[position + 1] : undefined;
+      const keys = entry.pieces.length ? keysBetween(entry.element.index, above?.index ?? null, entry.pieces.length) : [];
+      const pieces = entry.pieces.map((piece, i) => this.pieceElement(entry, piece, keys[i]!));
+      if (pieces.some((piece) => piece === null)) {
+        this.hits.add(id);
+        continue;
+      }
+      changed.push(...(pieces as FreedrawElement[]));
+    }
+    const erased = [...this.hits, ...[...this.cutting.entries()].filter(([id, entry]) => entry.dense.cuts > 0 && !this.hits.has(id)).map(([id]) => id)]
       .map((id) => this.store.element(this.frameId, id))
       .filter((element): element is FreedrawElement => !!element && isFreedraw(element) && !element.isDeleted)
       .map((element) => bump(element, { isDeleted: true }));
     this.store.hide(this.frameId, new Set());
-    this.store.commit(this.frameId, erased, { input: this.input });
+    // The live pieces stay until the frame draws the committed ones (`InkFrame` clears a pending cut group).
+    const group = this.host.cutGroup?.();
+    if (group) group.dataset.pending = "";
+    this.store.commit(this.frameId, [...erased, ...changed], { input: this.input });
+    if (group && !changed.length && !erased.length) this.clearCuts();
   }
 
   cancel(): void {
     this.clearGuide();
+    this.clearCuts();
     this.store.hide(this.frameId, new Set());
+  }
+
+  private clearCuts(): void {
+    this.holders.clear();
+    const group = this.host.cutGroup?.();
+    if (!group) return;
+    group.replaceChildren();
+    delete group.dataset.pending;
   }
 
   private clearGuide(): void {

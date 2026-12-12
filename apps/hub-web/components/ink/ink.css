@@ -268,9 +268,62 @@ html[data-ink-pen] [contenteditable]:not([contenteditable="false"]):not(:focus) 
 .ink-done-icon {
   display: none;
 }
-/* The full row (tools, five colours, widths, undo, redo, finger, Pencil types text, Done) is about 840 px:
-   narrower than that, the colours and widths fold into one button with a popover. */
-@container ink-dock (max-width: 870px) {
+
+/* The eraser's options: a slim button joined to the eraser, and its two ways in a small menu. */
+.ink-eraser-menu {
+  position: relative;
+  display: flex;
+}
+.ink-more {
+  width: 22px;
+  margin-inline-start: -2px;
+  border-radius: 8px;
+}
+.ink-choices {
+  min-width: 232px;
+  gap: 2px;
+}
+.ink-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px 0 8px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.ink-choice[aria-checked="true"] {
+  background: rgb(var(--accent-rgb) / 0.14);
+}
+@media (hover: hover) {
+  .ink-choice:hover {
+    background: var(--hover);
+  }
+}
+.ink-choice:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb));
+  outline-offset: -2px;
+}
+.ink-choice-icon {
+  flex: none;
+  color: var(--muted);
+}
+.ink-choice-check {
+  flex: none;
+  margin-inline-start: auto;
+  color: rgb(var(--accent-rgb));
+}
+/* The full row (tools, eraser options, five colours, widths, undo, redo, finger, Pencil types text, Done) is about
+   870 px: narrower than that, the colours and widths fold into one button with a popover. */
+@container ink-dock (max-width: 900px) {
   .ink-inline-style {
     display: none;
   }
@@ -278,10 +331,14 @@ html[data-ink-pen] [contenteditable]:not([contenteditable="false"]):not(:focus) 
     display: block;
   }
 }
-/* A phone: no dividers, and Done becomes a tick, so eight 44px targets fit in 390px. */
+/* A phone: no dividers, 40 px wide targets (44 tall), and Done becomes a tick, so eight of them and the eraser's
+   options fit in 390 px. */
 @container ink-dock (max-width: 440px) {
   .ink-row > .ink-sep {
     display: none;
+  }
+  .ink-btn:not(.ink-more) {
+    width: 40px;
   }
   .ink-done {
     width: 44px;

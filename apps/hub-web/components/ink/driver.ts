@@ -175,7 +175,7 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
     const tool = decision.erase ? "eraser" : ui.tool;
     if (tool === "eraser") {
       store.clearSelection();
-      return new EraseGesture(store, frameId, host, input, first);
+      return new EraseGesture(store, frameId, host, input, first, ui.eraseMode);
     }
     if (tool === "lasso") return new LassoGesture(store, frameId, host, first);
     store.clearSelection();

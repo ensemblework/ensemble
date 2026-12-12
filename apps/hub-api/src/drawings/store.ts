@@ -598,6 +598,64 @@ function withMarks(element: StoredElement, row: CurrentRow | undefined): StoredE
   return { ...element, customData: { ensemble: marks } } as StoredElement;
 }
 
+/** The stored stroke a request's piece says the pixel eraser cut it from (`customData.ensemble.cutFrom`). */
+function cutFromOf(element: StoredElement): string | null {
+  const ensemble = "customData" in element ? (element.customData?.ensemble as Record<string, unknown> | undefined) : undefined;
+  return typeof ensemble?.cutFrom === "string" ? ensemble.cutFrom : null;
+}
+
+/** `element` without `cutFrom`, which is said on a request and never stored. */
+function withoutCutFrom(element: StoredElement): StoredElement {
+  if (!("customData" in element) || !element.customData?.ensemble || !("cutFrom" in element.customData.ensemble)) return element;
+  const { cutFrom: _from, ...ensemble } = element.customData.ensemble as Record<string, unknown>;
+  const { ensemble: _old, ...custom } = element.customData as Record<string, unknown>;
+  const customData = Object.keys(ensemble).length ? { ...custom, ensemble } : custom;
+  const { customData: _all, ...rest } = element as StoredElement & { customData?: unknown };
+  return (Object.keys(customData).length ? { ...rest, customData } : rest) as StoredElement;
+}
+
+/** `element` with exactly these Ensemble marks (and `restyled`), the rest of its `customData.ensemble` kept. */
+function withInheritedMarks(element: StoredElement, marks: AgentMarks, restyled: string | null): StoredElement {
+  const ensemble = { ...((("customData" in element ? element.customData?.ensemble : undefined) ?? {}) as Record<string, unknown>) };
+  for (const key of [...AGENT_MARKS, "restyled"]) delete ensemble[key];
+  Object.assign(ensemble, marks, restyled ? { restyled } : {});
+  return { ...element, customData: { ...("customData" in element ? element.customData : {}), ensemble } } as StoredElement;
+}
+
+type Stroke = { x: number; y: number; angle: number; points: Array<[number, number]>; strokeColor: string; strokeWidth: number; opacity: number; simulatePressure: boolean; customData?: { ensemble?: { anchor?: unknown } } };
+
+/** How far (stored units) a piece's point may be from the line it was cut from: the client rounds to hundredths. */
+const CUT_SLACK = 0.05;
+
+function nearLine(x: number, y: number, line: ReadonlyArray<readonly [number, number]>, slack: number): boolean {
+  if (line.length === 1) return Math.hypot(x - line[0]![0], y - line[0]![1]) <= slack;
+  for (let i = 1; i < line.length; i += 1) {
+    const [ax, ay] = line[i - 1]!;
+    const [bx, by] = line[i]!;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const length2 = dx * dx + dy * dy;
+    const t = length2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / length2)) : 0;
+    if (Math.hypot(ax + dx * t - x, ay + dy * t - y) <= slack) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether `piece` is part of `original` as the pixel eraser cuts it: a stroke in the same pen and anchor, unrotated,
+ * whose every point lies on the original's line. Its marks are then the original's (`cutFrom`).
+ */
+function isPieceOf(piece: StoredElement, original: Stroke): boolean {
+  if (piece.type !== "freedraw" || !("points" in piece)) return false;
+  const own = piece as unknown as Stroke;
+  if (own.angle !== 0 || original.angle !== 0) return false;
+  if (own.strokeColor !== original.strokeColor || own.strokeWidth !== original.strokeWidth || own.opacity !== original.opacity || own.simulatePressure !== original.simulatePressure) return false;
+  if (!sameJson(own.customData?.ensemble?.anchor ?? null, original.customData?.ensemble?.anchor ?? null)) return false;
+  if (own.points.length < 2 || own.points.length > original.points.length + 2) return false;
+  const line = original.points.map(([x, y]) => [original.x + x, original.y + y] as const);
+  return own.points.every(([x, y]) => nearLine(own.x + x, own.y + y, line, CUT_SLACK));
+}
+
 /** Bytes of an element as UTF-8 JSON, the unit of every size cap. */
 function sizeOf(element: StoredElement): number {
   return jsonBytes(element);
@@ -656,6 +714,51 @@ async function prepareWrite(db: Db, input: WriteInput, options: { keep?: boolean
   return { candidates, refused, spaceBefore };
 }
 
+/**
+ * Pieces of agent ink the pixel eraser cut (`cutFrom`), each with the marks it keeps. A piece qualifies when it is new
+ * to the page, its stroke is stored live on this page and deleted in this same write by a delete that wins, it lies on
+ * that stroke's line in the same pen and anchor (`isPieceOf`), and the pieces of one stroke hold no more points than
+ * it did, two for each cut end. Anything else keeps no marks, so a client cannot stamp Ensemble's marks on ink of its
+ * own. Only a person's write: an agent's request marks its new ink itself.
+ */
+async function cutPieces(
+  tx: Prisma.TransactionClient,
+  input: WriteInput,
+  candidates: readonly StoredElement[],
+  byId: ReadonlyMap<string, CurrentRow>,
+): Promise<Map<string, { marks: AgentMarks; restyled: string | null }>> {
+  const found = new Map<string, { marks: AgentMarks; restyled: string | null }>();
+  if (input.agentInk || input.byAgent) return found;
+  const asked = candidates.flatMap((element) => {
+    const from = cutFromOf(element);
+    return from && !element.isDeleted && !byId.has(element.id) && from !== element.id ? [{ element, from }] : [];
+  });
+  if (!asked.length) return found;
+  const deleting = new Map(candidates.filter((element) => element.isDeleted).map((element) => [element.id, element]));
+  const sources = [...new Set(asked.map(({ from }) => from))].filter((id) => {
+    const row = byId.get(id);
+    const del = deleting.get(id);
+    return row && !row.is_deleted && row.type === "freedraw" && del && wins(del, { id, version: row.version, versionNonce: row.version_nonce }) && del.version - row.version <= VERSION_JUMP_MAX;
+  });
+  if (!sources.length) return found;
+  const rows = await tx.$queryRaw<Array<{ element_id: string; data: Stroke }>>`
+    SELECT element_id, data FROM drawing_elements WHERE page_id = ${input.pageId} AND element_id = ANY(${sources}::text[])`;
+  const strokes = new Map(rows.map((row) => [row.element_id, row.data]));
+  const used = new Map<string, { points: number; pieces: number }>();
+  for (const { element, from } of asked) {
+    const original = strokes.get(from);
+    const row = byId.get(from);
+    if (!original || !row || !isPieceOf(element, original)) continue;
+    // Each piece is the original's own points plus its two cut ends: together no more than the stroke had.
+    const so = used.get(from) ?? { points: 0, pieces: 0 };
+    const next = { points: so.points + (element as unknown as Stroke).points.length - 2, pieces: so.pieces + 1 };
+    if (next.points > original.points.length || next.pieces > Math.max(8, original.points.length)) continue;
+    used.set(from, next);
+    found.set(element.id, { marks: storedMarks(row), restyled: row.agent_restyled });
+  }
+  return found;
+}
+
 /** The write itself, under the page's row lock, in `tx`. */
 async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prepared: Prepared): Promise<Written> {
   const { candidates, refused, spaceBefore } = prepared;
@@ -679,11 +782,15 @@ async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prep
         WHERE page_id = ${input.pageId} AND element_id = ANY(${ids}::text[])`
     : [];
   const byId = new Map(current.map((row) => [row.element_id, row]));
+  const inherited = await cutPieces(tx, input, candidates, byId);
   const accepted: string[] = [];
   const losers: string[] = [];
   const winners: StoredElement[] = [];
   let live = locked.element_count;
-  for (const sent of candidates) {
+  for (const asSent of candidates) {
+    // A piece of agent ink the pixel eraser cut, checked against its stroke: that stroke's marks, as Ensemble's own.
+    const cut = inherited.get(asSent.id);
+    const sent = cut ? withInheritedMarks(withoutCutFrom(asSent), cut.marks, cut.restyled) : withoutCutFrom(asSent);
     const row = byId.get(sent.id);
     // New ink from an agent's request is marked as an agent's (and an agent's edit of it keeps that mark even when
     // its own copy lacks it); what it may carry is then that mark, and only that. So is a stroke of someone else's
@@ -693,14 +800,15 @@ async function writeLocked(tx: Prisma.TransactionClient, input: WriteInput, prep
     const marked = input.byAgent && !sent.isDeleted && (!row || rewritten || (row.agent_by === "agent" && !agentMarks(sent).by)) ? markedByAgent(sent) : sent;
     // A stroke of the person's an agent recoloured or re-widthed stays their hand (read as theirs), but its colour
     // and width are no longer learned as their pen's (`restyled`, set only here).
-    const restyled = !rewritten && isStroke(sent.type) && row?.agent_by !== "agent" && (row?.agent_restyled === "agent" || (theirs && differs(PEN, sent, row!)));
+    const restyled =
+      !rewritten && isStroke(sent.type) && row?.agent_by !== "agent" && (row?.agent_restyled === "agent" || (theirs && differs(PEN, sent, row!)) || cut?.restyled === "agent");
     const element = sent.isDeleted ? marked : withRestyled(marked, restyled);
     const stored = row ? { id: row.element_id, version: row.version, versionNonce: row.version_nonce } : null;
     if (stored && stored.version === element.version && stored.versionNonce === element.versionNonce) {
       accepted.push(element.id);
       continue;
     }
-    const expected = row ? (rewritten ? { ...storedMarks(row), by: "agent" } : storedMarks(row)) : input.byAgent ? { by: "agent" } : {};
+    const expected = row ? (rewritten ? { ...storedMarks(row), by: "agent" } : storedMarks(row)) : input.byAgent ? { by: "agent" } : (cut?.marks ?? {});
     if (!input.agentInk && !element.isDeleted && !sameMarks(agentMarks(element), expected)) {
       refused.push({ id: element.id, code: "custom_data", reason: "Only Ensemble marks ink as its own writing." });
       continue;
