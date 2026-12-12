@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Check, ChevronDown, Grid2x2 } from "lucide-react";
 import { DRAWING_BACKGROUNDS, DRAWING_BACKGROUND_LABELS, type DrawingBackground } from "@ensemble/shared-types/drawing-backgrounds";
 import type { DrawingTarget } from "@/lib/api-draw";
@@ -145,4 +145,14 @@ export function BackgroundMenuItem({ target, close, look = "row" }: { target: Dr
       ) : null}
     </div>
   );
+}
+
+/**
+ * The ink tool row's Background item (its `menuExtra`), for a host whose target has a background (pages and
+ * diagrams; files keep their own look). Spread onto `InkLayer.ToolRow`; `className` is the row's own prop.
+ */
+export function useInkRowBackground(target: DrawingTarget | null): { className?: string; menuExtra?: ReactNode } {
+  const kind = target?.kind;
+  const id = target?.id;
+  return useMemo(() => (kind && id ? { menuExtra: <BackgroundMenuItem target={{ kind, id }} close={() => undefined} /> } : {}), [kind, id]);
 }

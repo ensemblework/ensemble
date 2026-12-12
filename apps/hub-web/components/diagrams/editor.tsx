@@ -73,6 +73,7 @@ import { ShareButton } from "../sharing/share-dialog";
 import { windowFrame } from "@/lib/window-frame";
 import { browserFullscreenAllowed } from "@/lib/fullscreen";
 import { useInkRowHide } from "@/components/drawing-tools";
+import { useInkRowBackground } from "@/components/paper/background-picker";
 
 const DiagramCode = dynamic(() => import("./diagram-code").then((mod) => mod.DiagramCode), {
   ssr: false,
@@ -249,6 +250,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
   const deviceTools = useDeviceDrawingTools();
   const inkRowExtras = useInkRowHide();
   const inkReadOnly = !inkOn || !canEdit || Boolean(shared?.link) || inkOff || inkStatus === null || (roomy?.width ?? 0) < INK_MIN_WIDTH || !deviceTools;
+  const inkRowPaper = useInkRowBackground({ kind: "diagram", id });
   const inkReadOnlyRef = useRef(inkReadOnly);
   inkReadOnlyRef.current = inkReadOnly;
   const inkRef = useRef<DiagramInkHandle | null>(null);
@@ -1021,7 +1023,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
         <div ref={stageRef} className="diagram-stage min-h-0 flex-1" data-arranging={arranging || undefined}>
           {/* Blocks are read only here; on a tablet in portrait or Split View a pen still writes. */}
           <DiagramInkRoot {...inkRootProps}>
-            {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" context="diagram" {...inkRowExtras} />}
+            {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" context="diagram" {...inkRowExtras} {...inkRowPaper} />}
             <DiagramCanvas ref={canvasRef} model={model} readOnly readable fitTick={fitTick} onSelection={select} onRename={() => undefined} onMove={() => undefined} onConnect={() => undefined} overlay={zoomOnly} />
           </DiagramInkRoot>
         </div>
@@ -1300,7 +1302,7 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
               Arranging blocks…
             </span>
           ) : null}
-          {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" context="diagram" {...inkRowExtras} />}
+          {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" context="diagram" {...inkRowExtras} {...inkRowPaper} />}
           <DiagramCanvas
             ref={canvasRef}
             diagramId={id}

@@ -23,6 +23,7 @@ import { type Dirty, LayoutPasses, touched } from "./layout-pass";
 import { remoteCaretsKey } from "../remote-carets";
 import type { PageInkSlots, PageRef, TapRoutes } from "./page-ink";
 import { useInkRowHide } from "@/components/drawing-tools";
+import { useInkRowBackground } from "@/components/paper/background-picker";
 
 /**
  * Ink on a page, a task's page, a project page or meeting notes (docs/stylus-drawing-build.md, D2): the ink
@@ -68,11 +69,12 @@ export function PageInkLayer({ page, kind, editable, slots, editor, onMention, n
   const draw = useDrawMode(writes && tools ? key : null);
   const mode: InkMode = writes && tools ? (draw ? "draw" : "pen") : "off";
   const rowExtras = useInkRowHide();
+  const rowPaper = useInkRowBackground(writes ? { kind, id: page.id } : null);
   useEffect(() => () => setDrawMode(key, false), [key]);
   return (
     <InkLayer.Root mode={mode} onModeChange={(next) => setDrawMode(key, next === "draw")} pencilText>
       {/* Floats over the row above the editor (globals.css `.page-ink-dock`): nothing on the page moves when it shows. */}
-      {createPortal(<InkLayer.ToolRow className="page-ink-dock" context="page" {...rowExtras} />, slots.dock)}
+      {createPortal(<InkLayer.ToolRow className="page-ink-dock" context="page" {...rowExtras} {...rowPaper} />, slots.dock)}
       <PageSaveState slots={slots} />
       <PageInkBody kind={kind} frameId={frameIdOf(kind, page.id)} id={page.id} editable={writes} slots={slots} editor={editor} onMention={onMention} navigate={navigate} />
     </InkLayer.Root>
