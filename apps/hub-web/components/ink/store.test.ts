@@ -761,8 +761,8 @@ test("pixel erase cuts a stroke into new strokes in one undo step, keeping its a
   out.length = 0;
 
   const erase = new EraseGesture(store, "p", anchorHost, "pen", { clientX: 50, clientY: 100, pressure: 0.5 }, "parts");
-  erase.move([{ clientX: 50, clientY: 140, pressure: 0.5 }], []);
-  erase.end(null);
+  erase.move([{ clientX: 50, clientY: 140, pressure: 0.5 }]);
+  erase.end();
   assert.equal(out.length, 1, "one change");
   const changed = out[0]!.changed;
   const gone = changed.find((element) => element.id === marked.id)!;
@@ -798,8 +798,8 @@ test("pixel erase takes a mark drawn once per line whole, and whole-stroke mode 
   store.commit("p", [a], { input: "pen" });
   out.length = 0;
   const whole = new EraseGesture(store, "p", host({ out }), "pen", { clientX: 50, clientY: -10, pressure: 0.5 });
-  whole.move([{ clientX: 50, clientY: 10, pressure: 0.5 }], []);
-  whole.end(null);
+  whole.move([{ clientX: 50, clientY: 10, pressure: 0.5 }]);
+  whole.end();
   assert.deepEqual(
     out[0]!.changed.map((element) => [element.id, element.isDeleted]),
     [[a.id, true]],
