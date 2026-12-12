@@ -17,6 +17,7 @@ import {
   pageView,
   publishInkChange,
   readPage,
+  setBackground,
   targetView,
   writeElements,
   type RouteKind,
@@ -25,6 +26,7 @@ import { accountIdOf } from "../lib/auth.js";
 import { WHITEBOARD_LIVE_EDITORS, holdsPlace } from "../drawings/whiteboard-live.js";
 import { declareModule } from "../lib/module-gate.js";
 import { writerOf } from "../diagrams/authorship.js";
+import { DrawingBackgroundSchema } from "@ensemble/shared-types/drawing-backgrounds";
 
 // Ink on a target (docs/stylus-drawing-build.md, "Data model and routes"). Every route names its target by kind
 // and id, so a single shared item binds the routes of its own ink (`SHARE_RULES` in sharing/policy.ts), and
@@ -34,6 +36,7 @@ import { writerOf } from "../diagrams/authorship.js";
 const id = z.string().min(1).max(100);
 const size = z.number().finite().positive().max(1_000_000);
 
+const backgroundBody = z.object({ background: DrawingBackgroundSchema }).strict();
 const openBody = z.object({ pages: z.array(z.object({ width: size, height: size })).max(FILE_PAGES_MAX).optional() });
 const writeBody = z.object({
   /** The sending tab, so it can skip its own notices. */
@@ -78,6 +81,14 @@ export async function drawingRoutes(app: FastifyInstance): Promise<void> {
       const body = openBody.parse(request.body ?? {});
       const { document, pages, created } = await documentForTarget(db, { space: request.userId, account: accountIdOf(request), target, pages: body.pages });
       return reply.code(created ? 201 : 200).send({ document: documentView(document, pages, target), target: targetView(target) });
+    });
+
+    /** The paper behind the ink (dots, ruled, grid...), for every device. Edit access, like drawing. */
+    app.patch(base, async (request) => {
+      const { target } = await open(request, kind);
+      const { background } = backgroundBody.parse(request.body ?? {});
+      const { document, pages } = await setBackground(db, { space: request.userId, account: accountIdOf(request), target, background });
+      return { document: documentView(document, pages, target), target: targetView(target) };
     });
 
     app.get(`${base}/pages/:pageId`, async (request) => {
