@@ -301,12 +301,18 @@ test("segmented choices are one tab stop and arrow keys move the choice", async 
 test("the app font list is a radio group with the saved font checked, and Reset appearance can be undone", async () => {
   window.localStorage.setItem(APPEARANCE_KEY, JSON.stringify({ ...DEFAULT_APPEARANCE, font: "georgia", textScale: 120 }));
   const patches: Array<{ appearance?: { font?: string; textScale?: number } }> = [];
+  // The shell is loaded: the space has drawings, so the This device card shows with its switch.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(["shell"], { user: { id: "u1" }, space: null, modules: "drawings" });
   const view = await render(
-    <ToastProvider>
-      <AppearanceSection patch={(value) => patches.push(value as (typeof patches)[number])} />
-    </ToastProvider>,
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <AppearanceSection patch={(value) => patches.push(value as (typeof patches)[number])} />
+      </ToastProvider>
+    </QueryClientProvider>,
   );
   try {
+    assert.ok(view.host.querySelector('#this-device [role="switch"][aria-label="Pen and drawing tools on this device"]'), "this device's drawing tools switch");
     const group = view.host.querySelector<HTMLElement>('[role="radiogroup"][aria-labelledby="app-font-label"]')!;
     assert.ok(group);
     const fonts = () => Array.from(group.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
@@ -327,6 +333,7 @@ test("the app font list is a radio group with the saved font checked, and Reset 
     assert.equal(patches.at(-1)?.appearance?.textScale, 120);
   } finally {
     await view.done();
+    client.clear();
     window.localStorage.removeItem(APPEARANCE_KEY);
   }
 });
