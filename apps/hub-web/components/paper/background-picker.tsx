@@ -12,10 +12,14 @@ import { useToast } from "../toast";
 import { Popover, cx } from "../ui";
 import "./paper.css";
 
-/** A swatch of a pattern at its own size, on the page's surface. */
+/**
+ * A swatch of a pattern on the page's surface: at its own size, except writing lines at half size so a swatch
+ * shows several, a whole staff, and Cornell's margin rule near its left edge.
+ */
 export function PaperPreview({ kind, className }: { kind: DrawingBackground; className?: string }) {
   const theme = usePaperTheme();
-  const style = paperStyle(kind, { theme, x: 6, y: 6 });
+  const lines = kind === "ruled-narrow" || kind === "ruled-wide" || kind === "cornell";
+  const style = paperStyle(kind, { theme, zoom: lines ? 0.5 : 1, x: 6, y: kind === "staff" ? -14 : 6, cue: kind === "cornell" ? 14 : undefined });
   return <span aria-hidden className={cx("paper-preview", className)} style={style ?? undefined} />;
 }
 

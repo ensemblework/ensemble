@@ -7,10 +7,10 @@ import { PAPER_SPACING, paperStyle } from "@/lib/draw/paper";
 import { usePaperTheme } from "@/lib/draw/paper-theme";
 import { GRID } from "./grid";
 
-/** Patterns React Flow's own `Background` draws: its dots and lines, at the paper's spacing. */
+/** Patterns React Flow's own `Background` draws: its dots (`size` is their radius) and lines, at the paper's spacing. */
 const VARIANTS: Partial<Record<DrawingBackground, { variant: BackgroundVariant; gap: number; size: number }>> = {
-  dots: { variant: BackgroundVariant.Dots, gap: PAPER_SPACING.dots, size: 2.5 },
-  "dots-small": { variant: BackgroundVariant.Dots, gap: PAPER_SPACING["dots-small"], size: 1.8 },
+  dots: { variant: BackgroundVariant.Dots, gap: PAPER_SPACING.dots, size: 1.25 },
+  "dots-small": { variant: BackgroundVariant.Dots, gap: PAPER_SPACING["dots-small"], size: 0.9 },
   "grid-small": { variant: BackgroundVariant.Lines, gap: PAPER_SPACING["grid-small"], size: 1 },
   "grid-large": { variant: BackgroundVariant.Lines, gap: PAPER_SPACING["grid-large"], size: 1 },
 };
