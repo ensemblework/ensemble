@@ -91,6 +91,7 @@ export function InkRoot({ children, mode, defaultMode = "pen", onModeChange, sho
         modeChange.current?.(next);
       },
       setTool: (tool) => store.setTool(tool),
+      toggleTool: () => store.toggleTool(),
       setStyle: (tool, patch) => store.setStyle(tool, patch),
       setFingerDraws: (on) => store.setFingerDraws(on),
       setPencilTypes: (on) => store.setPencilTypes(on),

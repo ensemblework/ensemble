@@ -6,6 +6,10 @@
  *   "Draw with finger". Touches during a pen stroke, and for a short cooldown after the pen lifts, are
  *   swallowed so a palm cannot scroll or tap the page under the pen.
  * - Pen hover (no contact) never starts a stroke.
+ * - A pen's eraser end (Wacom, Surface, USI: `buttons & 32`, or `button` 5 as it goes down) erases, and so does its
+ *   tip while the barrel (side) button is held (`buttons & 2`); letting go of the button goes back to the tool in
+ *   hand. Windows may report a barrel press with contact as the right button alone, so contact is read from the
+ *   pressure as well as from the tip's button.
  * - A mouse draws only while the host's Draw mode is on.
  */
 
@@ -17,6 +21,8 @@ export type PointerFacts = {
   button: number;
   buttons: number;
   timeStamp: number;
+  /** 0 for a hovering pen; a contact without a reading counts as pressed. */
+  pressure?: number;
 };
 
 export type Decision =
@@ -30,8 +36,25 @@ export const PALM_COOLDOWN_MS = 300;
 const PEN_SEEN_KEY = "ensemble.ink.penSeen";
 
 const BUTTON_CONTACT = 1;
+const BUTTON_BARREL = 2;
 const BUTTON_ERASER = 32;
+const BARREL_BUTTON = 2;
 const ERASER_BUTTON = 5;
+
+/** What a pen's buttons ask for now: `eraser` while its eraser end is down or its barrel button is held. */
+export function penHeldTool(event: { pointerType: string; buttons: number; button: number }): "eraser" | null {
+  if (event.pointerType !== "pen") return null;
+  const eraserEnd = (event.buttons & BUTTON_ERASER) !== 0 || (event.button === ERASER_BUTTON && event.buttons !== 0);
+  const barrel = (event.buttons & BUTTON_BARREL) !== 0;
+  return eraserEnd || barrel ? "eraser" : null;
+}
+
+/** Whether a pen event touches the surface: the tip's button, or the eraser end or barrel with pressure. */
+export function penContact(event: { buttons: number; button: number; pressure?: number }): boolean {
+  if ((event.buttons & BUTTON_CONTACT) !== 0) return true;
+  const other = (event.buttons & (BUTTON_ERASER | BUTTON_BARREL)) !== 0 || event.button === ERASER_BUTTON || event.button === BARREL_BUTTON;
+  return other && (event.pressure === undefined || event.pressure > 0);
+}
 
 export function penRemembered(): boolean {
   try {
@@ -77,8 +100,9 @@ export class PenSense {
     if (mode === "off") return { action: "pass" };
     if (type === "pen") {
       if (!this.penDraws(mode)) return { action: "pass" };
-      const erase = (event.buttons & BUTTON_ERASER) !== 0 || event.button === ERASER_BUTTON;
-      if (!erase && (event.buttons & BUTTON_CONTACT) === 0) return { action: "pass" };
+      // A barrel press while hovering is a pointer-down without contact: it changes the tool, it draws nothing.
+      if (!penContact(event)) return { action: "pass" };
+      const erase = (event.buttons & (BUTTON_ERASER | BUTTON_BARREL)) !== 0 || event.button === ERASER_BUTTON;
       return { action: "draw", erase };
     }
     if (type === "touch") {

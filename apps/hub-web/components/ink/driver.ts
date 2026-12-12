@@ -1,7 +1,12 @@
-import { EraseGesture, type Gesture, LassoGesture, MoveGesture, type Sample, StrokeGesture, selectionBounds } from "./gestures";
+import { strokeRadius } from "@ensemble/drawing";
+import { inkCursor, wantsCursor } from "./cursor";
+import { FINE_POINTER } from "./fine-pointer";
+import { ERASER_RADIUS_PX, EraseGesture, type Gesture, LassoGesture, MoveGesture, type Sample, StrokeGesture, pixelsPerUnit, selectionBounds } from "./gestures";
 import { containsPoint, padBounds } from "./geometry";
+import { penContact, penHeldTool } from "./input";
 import { penLock } from "./pen-lock";
 import type { InkStore } from "./store";
+import { displayColor } from "./theme";
 
 type CoalescingEvent = PointerEvent & {
   getCoalescedEvents?: () => PointerEvent[];
@@ -78,6 +83,56 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
   const removeFromLock = lock?.add(surface);
   /** A pen pressed on a link or button takes focus from a text field only once it moves: it may be a tap. */
   let blurLater = false;
+  /**
+   * Whether each pen pointer last touched the surface. With a button already held (the barrel, pressed while
+   * hovering), the tip landing is a move, not a pointer-down: the move that first reports contact starts the gesture.
+   */
+  const penTouching = new Map<number, boolean>();
+  // ── The desktop cursor (cursor.ts): the tool's own look where the pointer hovers over a frame ──
+  const desktop = typeof matchMedia === "function" ? matchMedia(FINE_POINTER) : null;
+  let hovering: { x: number; y: number; type: string } | null = null;
+  let cursorFrame = 0;
+  let shownCursor = "";
+  const setCursor = (value: string) => {
+    if (value === shownCursor) return;
+    shownCursor = value;
+    if (value) {
+      surface.style.setProperty("--ink-cursor", value);
+      surface.setAttribute("data-ink-cursor", "");
+    } else {
+      surface.style.removeProperty("--ink-cursor");
+      surface.removeAttribute("data-ink-cursor");
+    }
+  };
+  const paintCursor = () => {
+    cursorFrame = 0;
+    const at = hovering;
+    const ui = store.ui();
+    if (!at || !wantsCursor(at.type, ui.mode, store.sense.penDraws(ui.mode), desktop?.matches ?? false)) return setCursor("");
+    const frameId = store.frameAt(at.x, at.y);
+    const host = frameId ? store.host(frameId) : null;
+    if (!host) return setCursor("");
+    const tool = ui.heldTool ?? ui.tool;
+    let size = 0;
+    let color = "#1e1e1e";
+    if (tool === "pen" || tool === "highlighter") {
+      const style = ui.styles[tool];
+      const units = style.width * (host.widthScale?.(at.x, at.y) ?? 1);
+      size = 2 * strokeRadius(units) * pixelsPerUnit(host, at.x, at.y);
+      color = displayColor(style.color, host.scheme(), tool === "highlighter");
+    }
+    setCursor(inkCursor({ tool, color, size, eraserRadius: ERASER_RADIUS_PX }));
+  };
+  /** At most once a frame: finding the frame under the pointer reads layout. */
+  const queueCursor = () => {
+    if (!cursorFrame && typeof requestAnimationFrame === "function") cursorFrame = requestAnimationFrame(paintCursor);
+  };
+  const unsubscribeCursor = store.subscribeUi(queueCursor);
+
+  /** A pen's eraser end or barrel button holds the eraser for now; the tool row and cursor show it. */
+  const noteHeld = (event: PointerEvent) => {
+    if (event.pointerType === "pen") store.setHeldTool(penHeldTool(event));
+  };
 
   const render = () => {
     raf = 0;
@@ -195,6 +250,10 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
 
   const onPointerDown = (event: PointerEvent) => {
     swallowClick = false;
+    noteHeld(event);
+    hovering = { x: event.clientX, y: event.clientY, type: event.pointerType };
+    queueCursor();
+    if (event.pointerType === "pen") penTouching.set(event.pointerId, penContact(event));
     if (gesture) {
       // The old lift was lost: the same pointer comes down again (pens keep their id on Windows and Android),
       // a new pen or mouse pointer comes down, or a new first finger does. End that gesture and take this one.
@@ -251,8 +310,17 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
   };
 
   const onPointerMove = (event: PointerEvent) => {
+    noteHeld(event);
     if (!gesture) {
+      if (event.pointerType === "pen" && penContact(event) && !penTouching.get(event.pointerId)) {
+        // The tip landed while the barrel was held: no pointer-down comes for it.
+        onPointerDown(event);
+        return;
+      }
+      if (event.pointerType === "pen") penTouching.set(event.pointerId, penContact(event));
       onHover(event);
+      hovering = { x: event.clientX, y: event.clientY, type: event.pointerType };
+      queueCursor();
       return;
     }
     if (event.pointerId !== pointerId) return;
@@ -274,6 +342,10 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
   };
 
   const onPointerUp = (event: PointerEvent) => {
+    if (event.pointerType === "pen") {
+      penTouching.set(event.pointerId, false);
+      noteHeld(event);
+    }
     if (!gesture || event.pointerId !== pointerId) return;
     stop(event);
     finish("up", event);
@@ -319,8 +391,24 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
   };
 
   const onContextMenu = (event: MouseEvent) => {
-    // Pen press-and-hold reads as a right click on Windows.
-    if (gesture || swallowClick) stop(event);
+    // Pen press-and-hold, and a barrel button click, read as a right click on Windows: on ink they are the eraser.
+    const pen = (event as Partial<PointerEvent>).pointerType === "pen" && store.sense.penDraws(store.ui().mode);
+    if (gesture || swallowClick || pen) stop(event);
+  };
+  /** A pointer arrived over the surface: its cursor, and a pen's lock. */
+  const onOver = (event: PointerEvent) => {
+    noteHeld(event);
+    onHover(event);
+    hovering = { x: event.clientX, y: event.clientY, type: event.pointerType };
+    queueCursor();
+  };
+  /** The pointer left: no cursor here, and a pen's buttons hold nothing here any more. */
+  const onLeave = (event: PointerEvent) => {
+    hovering = null;
+    setCursor("");
+    if (event.pointerType !== "pen") return;
+    penTouching.delete(event.pointerId);
+    store.setHeldTool(null);
   };
 
   const onSelectStart = (event: Event) => {
@@ -331,7 +419,8 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
   const active = { capture: true, passive: false } as const;
   surface.addEventListener("pointerdown", onPointerDown, capture);
   surface.addEventListener("pointermove", onPointerMove, capture);
-  surface.addEventListener("pointerover", onHover, capture);
+  surface.addEventListener("pointerover", onOver, capture);
+  surface.addEventListener("pointerleave", onLeave);
   surface.addEventListener("pointerup", onPointerUp, capture);
   surface.addEventListener("pointercancel", onPointerCancel, capture);
   surface.addEventListener("lostpointercapture", onLostCapture, capture);
@@ -345,7 +434,8 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
     finish("abort", null);
     surface.removeEventListener("pointerdown", onPointerDown, capture);
     surface.removeEventListener("pointermove", onPointerMove, capture);
-    surface.removeEventListener("pointerover", onHover, capture);
+    surface.removeEventListener("pointerover", onOver, capture);
+    surface.removeEventListener("pointerleave", onLeave);
     surface.removeEventListener("pointerup", onPointerUp, capture);
     surface.removeEventListener("pointercancel", onPointerCancel, capture);
     surface.removeEventListener("lostpointercapture", onLostCapture, capture);
@@ -355,5 +445,8 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
     surface.removeEventListener("touchstart", onTouch, active);
     surface.removeEventListener("touchmove", onTouch, active);
     removeFromLock?.();
+    unsubscribeCursor();
+    if (cursorFrame) cancelAnimationFrame(cursorFrame);
+    setCursor("");
   };
 }

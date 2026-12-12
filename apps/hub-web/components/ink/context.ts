@@ -9,6 +9,8 @@ import type { DrawingTool, InkScheme, InkTool, ToolStyle } from "./theme";
 export type InkActions = {
   setMode(mode: InkMode): void;
   setTool(tool: InkTool): void;
+  /** Back to the tool picked before the one in hand (tapping the tool in hand again). */
+  toggleTool(): void;
   setStyle(tool: DrawingTool, patch: Partial<ToolStyle>): void;
   setFingerDraws(on: boolean): void;
   /** "Pencil types text here" on this device (offered where Root has `pencilText`). */
