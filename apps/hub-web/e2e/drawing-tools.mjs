@@ -187,7 +187,7 @@ for (const theme of ["light", "dark"]) {
   const laptop = await open({ theme, tools: false, path: "/settings?tab=handwriting", wait: "[data-settings-sidebar]" });
   // Settings moves itself with history.replaceState: no navigation event to wait for.
   await until(async () => /tab=appearance/.test(laptop.page.url()), "Handwriting leads to Appearance");
-  assert.equal(await laptop.page.getByRole("link", { name: /^Handwriting/ }).count(), 0, "no Handwriting tab");
+  assert.equal(await laptop.page.getByRole("tab", { name: /^Handwriting/ }).count(), 0, "no Handwriting tab");
   const toggle = laptop.page.getByRole("switch", { name: "Pen and drawing tools on this device" });
   await toggle.scrollIntoViewIfNeeded();
   assert.equal(await toggle.getAttribute("aria-checked"), "false");
@@ -195,7 +195,7 @@ for (const theme of ["light", "dark"]) {
   if (theme === "dark") {
     await toggle.click();
     assert.equal(await laptop.page.evaluate(() => localStorage.getItem("ensemble.drawing-tools")), null, "on leaves nothing in storage");
-    await laptop.page.getByRole("link", { name: /^Handwriting/ }).first().waitFor();
+    await laptop.page.getByRole("tab", { name: /^Handwriting/ }).first().waitFor();
   }
   await closeView(laptop);
 }
