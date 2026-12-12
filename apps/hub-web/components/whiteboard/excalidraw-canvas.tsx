@@ -9,7 +9,7 @@ import "@excalidraw/excalidraw/index.css";
 import { CaptureUpdateAction, Excalidraw, MainMenu, exportToBlob, newElementWith, restoreElements } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement, ExcalidrawImageElement, ExcalidrawTextElement, FileId, OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFileData, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
-import { orderElements, type StoredElement } from "@ensemble/drawing";
+import { orderElements, randomId, randomInteger, type StoredElement } from "@ensemble/drawing";
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { LAUNCHER_FLOOR_EVENT } from "@/components/assistant/ask-launcher";
@@ -17,7 +17,10 @@ import type { FreedrawElement } from "@/components/ink/element";
 import { InkOverlay } from "@/components/ink/overlay";
 import { plainPicture } from "./images";
 import { CANVAS_ACTIONS, SETTLE_MS, changedHere, isBusy, mergeRemote, settleHeld, sha256Hex, type CanvasCursor, type CanvasFile, type CanvasHandle, type CanvasMenuEntry, type CanvasPointer, type CanvasViewport } from "./canvas-types";
+import { EraserChoice, type EraserKind } from "./eraser-choice";
 import type { LiveStroke } from "./live";
+import { PIXEL_ERASER, PIXEL_ERASER_RADIUS, PixelErasure, type Point, type SceneElement } from "./pixel-eraser";
+import { toolCursor } from "./tool-cursor";
 
 export type ExcalidrawCanvasProps = {
   /** The scene on mount. Later changes come through the handle; remount (`key`) to load another board. */
@@ -137,6 +140,23 @@ const NO_CURSORS: readonly CanvasCursor[] = [];
 
 const generateIdForFile = async (file: File): Promise<string> => sha256Hex(new Uint8Array(await file.arrayBuffer()));
 
+const PIECES = { newId: randomId, randomInteger, now: () => Date.now() };
+
+/** One pixel eraser gesture: the cut so far, where it last was, and the scene waiting for the next frame. */
+type Rubbing = {
+  erasure: PixelErasure;
+  pointerId: number;
+  last: Point;
+  /** The scene with the cuts not yet drawn, so a second move in the same frame cuts the pieces of the first. */
+  working: readonly SceneElement[] | null;
+  frame: number;
+  stop: () => void;
+};
+
+/** The tool in hand, as the chooser and the pointer need it. */
+type Tool = { type: string; customType: string | null };
+const sameTool = (a: Tool, b: { type: string; customType?: string | null }) => a.type === b.type && a.customType === (b.customType ?? null);
+
 /** The canvas's scroll and zoom, for overlays: updated on every scroll without re-rendering the canvas. */
 function viewportStore() {
   let view: CanvasViewport = { scrollX: 0, scrollY: 0, zoom: 1 };
@@ -226,6 +246,18 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
   const view = useMemo(viewportStore, []);
   /** Open on the whole board once its elements are in: zoomed out to fit, never zoomed in past 100%. */
   const fitPending = useRef(liveOnly(initialElements).length > 0);
+  const [tool, setTool] = useState<Tool>({ type: "selection", customType: null });
+  /** The pixel eraser's gesture while one runs: scene changes wait for its end to be settled and sent. */
+  const rubbing = useRef<Rubbing | null>(null);
+  /**
+   * A pixel eraser gesture just ended: Excalidraw puts a custom tool down after each press unless the tool is locked
+   * (and a lock it carries over to every tool picked next), so the change to the selection tool that follows within
+   * the same frame picks the pixel eraser up again instead.
+   */
+  const keepPixelEraser = useRef(false);
+  /** The circle under a pen or finger while the pixel eraser runs (a mouse has the pointer for it). */
+  const rubDot = useRef<HTMLDivElement>(null);
+  const cursorKey = useRef("");
 
   // initialData applies once, on mount: elements, the board's background, and pen-first tools on a device that drew with a pen.
   const initialData = useMemo(
@@ -249,6 +281,8 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
   const settle = (excalidraw: ExcalidrawImperativeAPI) => {
     if (settleTimer.current) clearTimeout(settleTimer.current);
     settleTimer.current = null;
+    // A pixel eraser gesture writes its cuts once, when it ends.
+    if (rubbing.current) return;
     let elements = excalidraw.getSceneElementsIncludingDeleted();
     // Copies from elsewhere that waited for this settle: theirs where this tab did not change the element after
     // all, or this tab's copy lifted above theirs where it did.
@@ -512,6 +546,155 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
     return () => node.removeEventListener("pointerdown", onDown, true);
   }, [api, readOnly]);
 
+  // The pixel eraser (pixel-eraser.ts), Excalidraw's custom tool `PIXEL_ERASER`: a press starts a gesture that cuts
+  // pen strokes along the pointer's path. The cuts show at once (each frame's scene goes in without an undo step);
+  // when the pointer lifts, the scene goes back to how it was and the whole cut goes in again as one undo step, so
+  // Undo takes back the gesture, not its last move, and the settle that follows sends it once: the strokes it cut,
+  // erased one version up, and the pieces left, new. Changes from elsewhere meanwhile stay: they are merged into
+  // the scene as usual, and the strokes it cut are held as this tab's own (`mergeRemote`).
+  useEffect(() => {
+    if (!api || readOnly) return;
+    const scene = () => api.getSceneElementsIncludingDeleted() as unknown as readonly SceneElement[];
+    const put = (elements: readonly SceneElement[], captureUpdate: (typeof CaptureUpdateAction)[keyof typeof CaptureUpdateAction]) =>
+      api.updateScene({ elements: elements as unknown as ExcalidrawElement[], captureUpdate });
+    const toScene = (clientX: number, clientY: number): Point => {
+      const state = api.getAppState();
+      return { x: (clientX - state.offsetLeft) / state.zoom.value - state.scrollX, y: (clientY - state.offsetTop) / state.zoom.value - state.scrollY };
+    };
+    let box: DOMRect | null = null;
+    const showDot = (event: PointerEvent | null) => {
+      const dot = rubDot.current;
+      if (!dot) return;
+      if (!event || event.pointerType === "mouse" || !box) {
+        dot.style.display = "none";
+        return;
+      }
+      dot.style.display = "block";
+      dot.style.transform = `translate(${event.clientX - box.left}px, ${event.clientY - box.top}px)`;
+    };
+    const draw = () => {
+      const run = rubbing.current;
+      if (!run) return;
+      run.frame = 0;
+      if (!run.working) return;
+      run.working = null;
+      put(run.erasure.compose(scene()), CaptureUpdateAction.NEVER);
+    };
+    const rub = (run: Rubbing, to: Point) => {
+      const base = run.working ?? scene();
+      if (run.erasure.erase(base, run.last, to, PIXEL_ERASER_RADIUS / api.getAppState().zoom.value)) {
+        run.working = run.erasure.compose(base);
+        if (!run.frame) run.frame = requestAnimationFrame(draw);
+      }
+      run.last = to;
+    };
+    const finish = () => {
+      const run = rubbing.current;
+      if (!run) return;
+      rubbing.current = null;
+      run.stop();
+      cancelAnimationFrame(run.frame);
+      showDot(null);
+      keepPixelEraser.current = true;
+      requestAnimationFrame(() => (keepPixelEraser.current = false));
+      if (!run.erasure.changed) return;
+      put(run.erasure.revert(scene()), CaptureUpdateAction.NEVER);
+      put(run.erasure.compose(scene()), CaptureUpdateAction.IMMEDIATELY);
+      settle(api);
+    };
+    const offDown = api.onPointerDown((active, _state, event) => {
+      if (active.type !== "custom" || active.customType !== PIXEL_ERASER || rubbing.current) return;
+      const pointerId = event.pointerId;
+      const onMove = (move: PointerEvent) => {
+        const run = rubbing.current;
+        if (!run || move.pointerId !== pointerId) return;
+        const moves = typeof move.getCoalescedEvents === "function" ? move.getCoalescedEvents() : [];
+        for (const each of moves.length ? moves : [move]) rub(run, toScene(each.clientX, each.clientY));
+        showDot(move);
+      };
+      const onEnd = (end: PointerEvent) => {
+        if (end.pointerId === pointerId) finish();
+      };
+      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointerup", onEnd, true);
+      window.addEventListener("pointercancel", onEnd, true);
+      window.addEventListener("blur", finish);
+      const stop = () => {
+        window.removeEventListener("pointermove", onMove, true);
+        window.removeEventListener("pointerup", onEnd, true);
+        window.removeEventListener("pointercancel", onEnd, true);
+        window.removeEventListener("blur", finish);
+      };
+      box = frame.current?.getBoundingClientRect() ?? null;
+      const start = toScene(event.clientX, event.clientY);
+      const run: Rubbing = { erasure: new PixelErasure(PIECES), pointerId, last: start, working: null, frame: 0, stop };
+      rubbing.current = run;
+      showDot(event.nativeEvent);
+      rub(run, start);
+    });
+    return () => {
+      offDown();
+      finish();
+    };
+  }, [api, readOnly]);
+
+  // The desktop pointer for the pen and the erasers (tool-cursor.ts) gives way while the view is panned with the
+  // space bar or the middle button, so Excalidraw's grab hand shows.
+  useEffect(() => {
+    const node = frame.current;
+    if (!node) return;
+    let space = false;
+    let middle = false;
+    const show = () => {
+      if (space || middle) node.dataset.panning = "";
+      else delete node.dataset.panning;
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.code !== "Space") return;
+      space = event.type === "keydown";
+      show();
+    };
+    const onDown = (event: PointerEvent) => {
+      if (event.button !== 1) return;
+      middle = true;
+      show();
+    };
+    const onUp = () => {
+      if (!middle) return;
+      middle = false;
+      show();
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", onKey, true);
+    node.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("pointerup", onUp, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", onKey, true);
+      node.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("pointerup", onUp, true);
+    };
+  }, []);
+
+  /** The pointer for the tool in hand, set on the frame without re-rendering (whiteboard.css applies it on a desktop). */
+  const showCursor = (state: AppState) => {
+    const node = frame.current;
+    if (!node) return;
+    const active = state.activeTool;
+    const zoom = state.zoom.value;
+    const key = `${active.type}|${active.customType ?? ""}|${state.currentItemStrokeColor}|${state.currentItemStrokeWidth}|${zoom}|${theme}|${readOnly}`;
+    if (key === cursorKey.current) return;
+    cursorKey.current = key;
+    const cursor = readOnly ? null : toolCursor({ tool: active, strokeColor: state.currentItemStrokeColor, strokeWidth: state.currentItemStrokeWidth, zoom, theme });
+    if (cursor) {
+      node.style.setProperty("--wb-tool-cursor", cursor);
+      node.dataset.toolCursor = "";
+    } else {
+      node.style.removeProperty("--wb-tool-cursor");
+      delete node.dataset.toolCursor;
+    }
+  };
+
   const onChange = (elements: readonly OrderedExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
     const excalidraw = api;
     if (!excalidraw) return;
@@ -532,8 +715,13 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
       lastBackground.current = appState.viewBackgroundColor;
       callbacks.current.onBackground?.(appState.viewBackgroundColor);
     }
+    if (keepPixelEraser.current && appState.activeTool.type === "selection") {
+      keepPixelEraser.current = false;
+      excalidraw.setActiveTool({ type: "custom", customType: PIXEL_ERASER });
+    } else if (!sameTool(tool, appState.activeTool)) setTool({ type: appState.activeTool.type, customType: appState.activeTool.customType ?? null });
+    showCursor(appState);
     if (readOnly) return;
-    if (isBusy(appState)) {
+    if (isBusy(appState) || rubbing.current) {
       if (settleTimer.current) clearTimeout(settleTimer.current);
       settleTimer.current = null;
       return;
@@ -543,8 +731,11 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
     settleTimer.current = setTimeout(() => settle(excalidraw), SETTLE_MS);
   };
 
+  const pixelEraser = tool.type === "custom" && tool.customType === PIXEL_ERASER;
+  const chooseEraser = (kind: EraserKind) => api?.setActiveTool(kind === "pixel" ? { type: "custom", customType: PIXEL_ERASER } : { type: "eraser" });
+
   return (
-    <div ref={frame} className="wb-canvas" data-pen-first={penFirst || undefined}>
+    <div ref={frame} className="wb-canvas" data-pen-first={penFirst || undefined} data-pixel-eraser={pixelEraser || undefined}>
       <Excalidraw
         excalidrawAPI={setApi}
         initialData={initialData as never}
@@ -587,6 +778,8 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
       </Excalidraw>
       {floor > 0 ? <div className="wb-floor" data-launcher-floor style={{ height: floor }} aria-hidden /> : null}
       <LiveLayer strokes={props.liveStrokes ?? NO_STROKES} cursors={props.liveCursors ?? NO_CURSORS} view={view} theme={theme} />
+      {!readOnly && (pixelEraser || tool.type === "eraser") ? <EraserChoice frame={frame.current} kind={pixelEraser ? "pixel" : "object"} onChoose={chooseEraser} /> : null}
+      <div ref={rubDot} className="wb-rub-dot" aria-hidden="true" />
       {props.children}
     </div>
   );

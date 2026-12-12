@@ -150,6 +150,93 @@ input.wb-title:focus {
 .wb-canvas .default-sidebar-trigger {
   display: none !important;
 }
+/* The tools' shortcut numbers (1, 2, 3 …) are for a keyboard: hidden where the screen is touched (no hover, or a
+   coarse pointer), as Excalidraw already hides them on its phone bar. By class name: check it on an upgrade. */
+@media (hover: none), (pointer: coarse) {
+  .wb-canvas .excalidraw .ToolIcon__keybinding {
+    display: none;
+  }
+}
+/* On a desktop the pen shows a dot as wide as its line and the erasers the circle they erase with (tool-cursor.ts).
+   Excalidraw sets its pointer inline on its canvas, so this one needs !important; it gives way while panning. */
+@media (hover: hover) and (pointer: fine) {
+  .wb-canvas[data-tool-cursor]:not([data-panning]) .excalidraw .excalidraw__canvas.interactive {
+    cursor: var(--wb-tool-cursor) !important;
+  }
+}
+/* The pixel eraser is an Excalidraw custom tool, which its tool bar has no button for: the eraser button shows it
+   in hand, and the chooser beside it says which eraser (eraser-choice.tsx). */
+.wb-canvas[data-pixel-eraser] .excalidraw .ToolIcon [data-testid="toolbar-eraser"] + .ToolIcon__icon {
+  background: var(--color-surface-primary-container);
+  --keybinding-color: var(--color-on-primary-container);
+}
+.wb-canvas[data-pixel-eraser] .excalidraw .ToolIcon [data-testid="toolbar-eraser"] + .ToolIcon__icon svg {
+  color: var(--color-on-primary-container);
+}
+.wb-eraser-choice {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 8px 22px -12px rgb(0 0 0 / 0.45);
+  transform: translateX(-50%);
+}
+.wb-eraser-choice[data-above] {
+  transform: translate(-50%, -100%);
+}
+.wb-eraser-option {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 8px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+.wb-eraser-option[aria-checked="true"] {
+  background: rgb(var(--accent-rgb) / 0.14);
+  color: var(--ink);
+}
+.wb-eraser-option:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb));
+  outline-offset: 1px;
+}
+@media (hover: hover) {
+  .wb-eraser-option[aria-checked="false"]:hover {
+    background: rgb(var(--accent-rgb) / 0.07);
+    color: var(--ink);
+  }
+}
+@media (pointer: coarse) {
+  .wb-eraser-option {
+    min-height: 40px;
+    padding: 0 12px 0 10px;
+  }
+}
+/* Where the pixel eraser rubs under a pen or a finger, which have no pointer on screen. */
+.wb-rub-dot {
+  position: absolute;
+  left: -10px;
+  top: -10px;
+  z-index: 3;
+  display: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.25px solid var(--ink);
+  background: rgb(var(--accent-rgb) / 0.08);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.6);
+  pointer-events: none;
+}
 /* Other people's strokes in progress and cursors, over the canvas (excalidraw-canvas.tsx, LiveLayer). */
 .wb-live {
   position: absolute;

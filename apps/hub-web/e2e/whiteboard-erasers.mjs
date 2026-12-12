@@ -1,0 +1,181 @@
+/**
+ * The whiteboard's erasers and desktop pointer on a running Hub: a pen stroke drawn with the mouse, the object and
+ * pixel erasers offered beside Excalidraw's eraser button, the pixel eraser cutting the stroke in two (saved as the
+ * erased stroke and two new pieces, one undo step, and seen by a second tab), shapes left alone, the pen's dot and
+ * the erasers' circles as the canvas pointer on a desktop, and the tools' shortcut numbers hidden on a touch
+ * screen. Screenshots in light and dark on a desktop, an iPad and a phone.
+ *
+ *   HUB_API=http://127.0.0.1:4000 HUB_WEB=http://localhost:3000 node apps/hub-web/e2e/whiteboard-erasers.mjs
+ *
+ * Accounts are made as in whiteboard.mjs (the `drawings` preview module through the operator script). Pictures go
+ * to SHOTS (default /tmp/whiteboard-erasers-shots). Hand-run, like the other scripts here; not in CI.
+ */
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { account, contextFor, launch, openBoard, pickTool, stage, stroke } from "./whiteboard.mjs";
+
+const SHOTS = process.env.SHOTS ?? "/tmp/whiteboard-erasers-shots";
+mkdirSync(SHOTS, { recursive: true });
+
+/** The board's live elements as the server has them. */
+async function liveElements(who, boardId) {
+  const { document } = await who.call(`/api/drawings/whiteboard/${boardId}`);
+  const read = await who.call(`/api/drawings/whiteboard/${boardId}/pages/${document.pages[0].id}`);
+  return read.elements.filter((element) => !element.isDeleted);
+}
+
+/** Waits until the server's live elements pass `check`, and returns them. */
+async function serverHas(who, boardId, check, what, timeout = 20_000) {
+  const until = Date.now() + timeout;
+  for (;;) {
+    const elements = await liveElements(who, boardId);
+    if (check(elements)) return elements;
+    if (Date.now() > until) throw new Error(`timed out: ${what} (${elements.length} live: ${elements.map((element) => `${element.type}:${element.id}`).join(", ")})`);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+}
+
+const canvasCursor = (page) => page.evaluate(() => getComputedStyle(document.querySelector(".excalidraw .excalidraw__canvas.interactive")).cursor);
+const chooser = (page) => page.locator(".wb-eraser-choice");
+const pixelEraser = async (page) => {
+  await pickTool(page, "eraser");
+  await chooser(page).waitFor();
+  await page.getByRole("radio", { name: "Pixel eraser" }).click();
+  await page.waitForSelector(".wb-canvas[data-pixel-eraser]");
+};
+
+async function main() {
+  const browser = await launch();
+  try {
+    const pia = await account("Pia");
+    const { whiteboard } = await pia.call("/api/whiteboards", { method: "POST", body: JSON.stringify({ title: "Erasers" }) });
+
+    // A desktop: draw, then rub through the middle with the pixel eraser.
+    const { context, blocked } = await contextFor(browser, pia, { theme: "light" });
+    const page = await context.newPage();
+    await openBoard(page, whiteboard.id);
+    assert.equal(await page.evaluate(() => matchMedia("(hover: hover) and (pointer: fine)").matches), true, "a desktop pointer");
+    const labels = await page.locator(".excalidraw .ToolIcon__keybinding").first().evaluate((node) => getComputedStyle(node).display);
+    assert.notEqual(labels, "none", "the shortcut numbers show on a desktop");
+
+    await pickTool(page, "freedraw");
+    assert.match(await canvasCursor(page), /data:image\/svg\+xml/, "the pen shows its dot");
+    await stroke(page, [[0.3, 0.5], [0.5, 0.5], [0.7, 0.5]], 20);
+    const [original] = await serverHas(pia, whiteboard.id, (elements) => elements.length === 1, "the stroke is saved");
+
+    // A second tab on the same board sees the cut once it is saved.
+    const other = await context.newPage();
+    await openBoard(other, whiteboard.id);
+
+    await page.bringToFront();
+    await pickTool(page, "eraser");
+    await chooser(page).waitFor();
+    assert.equal(await page.getByRole("radio", { name: "Object eraser" }).getAttribute("aria-checked"), "true", "Excalidraw's eraser is the object eraser");
+    const objectCursor = await canvasCursor(page);
+    assert.match(objectCursor, /data:image\/svg\+xml/, "the object eraser shows its circle");
+
+    await page.getByRole("radio", { name: "Pixel eraser" }).click();
+    await page.waitForSelector(".wb-canvas[data-pixel-eraser]");
+    assert.equal(await page.getByRole("radio", { name: "Pixel eraser" }).getAttribute("aria-checked"), "true");
+    assert.notEqual(await canvasCursor(page), objectCursor, "the pixel eraser's circle is its own");
+    const highlighted = await page.locator('.excalidraw .ToolIcon input[data-testid="toolbar-eraser"] + .ToolIcon__icon').evaluate((node) => getComputedStyle(node).backgroundColor);
+    assert.notEqual(highlighted, "rgba(0, 0, 0, 0)", "the eraser button shows the pixel eraser in hand");
+    await stroke(page, [[0.5, 0.35], [0.5, 0.65]], 12);
+    const cut = await serverHas(pia, whiteboard.id, (elements) => elements.length === 2, "two pieces left");
+    assert.ok(cut.every((element) => element.id !== original.id && element.type === "freedraw" && element.version === 1), "the pieces are new strokes");
+    const [left, right] = [...cut].sort((a, b) => a.x - b.x);
+    assert.ok(left.x + left.width < right.x, "with a gap where the eraser passed");
+    assert.equal(left.strokeColor, original.strokeColor);
+    await other.waitForTimeout(1_500);
+    await other.screenshot({ path: join(SHOTS, "desktop-light-second-tab.png") });
+
+    // One undo step takes back the whole gesture; redo puts it back.
+    await page.locator('.excalidraw [aria-label="Undo"]').first().click();
+    await serverHas(pia, whiteboard.id, (elements) => elements.length === 1 && elements[0].id === original.id, "undo brings the stroke back whole");
+    await page.locator('.excalidraw [aria-label="Redo"]').first().click();
+    await serverHas(pia, whiteboard.id, (elements) => elements.length === 2 && !elements.some((element) => element.id === original.id), "redo cuts it again");
+
+    // A shape is never cut.
+    await pickTool(page, "rectangle");
+    await stroke(page, [[0.2, 0.2], [0.3, 0.3]], 6);
+    await serverHas(pia, whiteboard.id, (elements) => elements.length === 3, "the rectangle is saved");
+    await pixelEraser(page);
+    await stroke(page, [[0.18, 0.25], [0.32, 0.25]], 10);
+    await page.waitForTimeout(1_500);
+    assert.equal((await liveElements(pia, whiteboard.id)).length, 3, "the pixel eraser leaves shapes alone");
+    await page.close({ runBeforeUnload: true });
+    await other.close({ runBeforeUnload: true });
+    assert.deepEqual(blocked, [], "nothing but this computer was asked for");
+    await context.close();
+
+    // Light and dark on a desktop, with the pointer pictures beside (a screenshot does not show the pointer).
+    for (const theme of ["light", "dark"]) {
+      const { context: themed } = await contextFor(browser, pia, { theme });
+      const shot = await themed.newPage();
+      await openBoard(shot, whiteboard.id);
+      const cursors = {};
+      await pickTool(shot, "freedraw");
+      cursors.pen = await canvasCursor(shot);
+      await pickTool(shot, "eraser");
+      await chooser(shot).waitFor();
+      cursors.object = await canvasCursor(shot);
+      await shot.screenshot({ path: join(SHOTS, `desktop-${theme}-object-eraser.png`) });
+      await shot.getByRole("radio", { name: "Pixel eraser" }).click();
+      cursors.pixel = await canvasCursor(shot);
+      await shot.screenshot({ path: join(SHOTS, `desktop-${theme}-pixel-eraser.png`) });
+      await shot.evaluate((all) => {
+        const sheet = document.createElement("div");
+        sheet.style.cssText = "position:fixed;left:24px;bottom:80px;z-index:99999;display:flex;gap:28px;align-items:center;padding:16px 20px;border-radius:10px;background:var(--raised);box-shadow:0 0 0 1px var(--line);font:12px var(--font-app);color:var(--ink)";
+        for (const [name, value] of Object.entries(all)) {
+          const url = /url\("(.+?)"\)/.exec(value)?.[1];
+          const cell = document.createElement("div");
+          cell.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:6px";
+          const img = document.createElement("img");
+          img.src = url;
+          img.style.transform = "scale(2)";
+          img.style.margin = "12px";
+          const label = document.createElement("span");
+          label.textContent = name;
+          cell.append(img, label);
+          sheet.append(cell);
+        }
+        document.body.append(sheet);
+      }, cursors);
+      await shot.waitForTimeout(300);
+      await shot.screenshot({ path: join(SHOTS, `cursors-${theme}.png`) });
+      await shot.close({ runBeforeUnload: true });
+      await themed.close();
+    }
+
+    // Touch screens: no shortcut numbers, and the chooser under (iPad) or over (phone) the tool bar.
+    for (const [device, viewport] of [["ipad", { width: 1024, height: 768 }], ["phone", { width: 390, height: 844 }]]) {
+      for (const theme of ["light", "dark"]) {
+        const { context: touch } = await contextFor(browser, pia, { theme, viewport, touch: true, scale: 2 });
+        const shot = await touch.newPage();
+        await openBoard(shot, whiteboard.id);
+        assert.equal(await shot.evaluate(() => matchMedia("(hover: none), (pointer: coarse)").matches), true, `${device}: a touch screen`);
+        const shown = await shot.locator(".excalidraw .ToolIcon__keybinding").evaluateAll((nodes) => nodes.filter((node) => getComputedStyle(node).display !== "none").length);
+        assert.equal(shown, 0, `${device} ${theme}: no shortcut numbers on a touch screen`);
+        await shot.locator('.excalidraw label:has(input[data-testid="toolbar-eraser"])').first().tap();
+        await chooser(shot).waitFor();
+        await shot.getByRole("radio", { name: "Pixel eraser" }).tap();
+        await shot.waitForSelector(".wb-canvas[data-pixel-eraser]");
+        await shot.waitForTimeout(300);
+        const box = await chooser(shot).boundingBox();
+        const frame = await stage(shot);
+        assert.ok(box && box.x >= frame.x - 1 && box.x + box.width <= frame.x + frame.width + 1, `${device}: the chooser stays on screen`);
+        await shot.screenshot({ path: join(SHOTS, `${device}-${theme}-pixel-eraser.png`) });
+        await shot.close({ runBeforeUnload: true });
+        await touch.close();
+      }
+    }
+    console.log(`whiteboard erasers ok; screenshots in ${SHOTS}`);
+  } finally {
+    await browser.close();
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  await main();
+}
