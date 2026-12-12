@@ -165,6 +165,7 @@ export function DiagramMoreMenu({
       <Popover
         align="right"
         width={216}
+        maxHeight={520}
         trigger={(open, toggle) => (
           <ToolButton ref={moreRef} label="More actions" tipAlign="end" aria-haspopup="menu" aria-expanded={open} active={open} onClick={toggle}>
             <MoreHorizontal size={17} aria-hidden />

@@ -64,7 +64,7 @@ export function ProjectPage({ id, variant = "page" }: { id: string; variant?: "p
     <div data-project-page data-ink-area className={`project-page mx-auto w-full max-w-[860px] px-4 pb-24 ${variant === "peek" ? "pt-6 sm:px-8" : "pt-10 sm:px-14"}`}>
       <div className="mb-4 flex items-center justify-between gap-2 text-[12.5px] text-muted">
         <span className="flex min-w-0 items-center gap-1.5"><Link href="/context?tab=projects" className="hover:text-ink">Projects</Link><span className="text-faint">/</span><span className="truncate">{data.name === UNTITLED_PROJECT ? "Untitled" : data.name}</span></span>
-        {access.canEdit ? <span className="flex items-center gap-1"><DrawButton page={{ kind: "project", id }} /><Popover align="right" trigger={(open, toggle) => <button type="button" className="icon-btn" aria-label="More project actions" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></button>}>{close => <div onClick={close}>
+        {access.canEdit ? <span className="flex items-center gap-1"><DrawButton page={{ kind: "project", id }} /><Popover align="right" maxHeight={520} trigger={(open, toggle) => <button type="button" className="icon-btn" aria-label="More project actions" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></button>}>{close => <div onClick={close}>
           <MenuItem onClick={() => save.mutate({ status: data.status === "active" ? "done" : "active" })}>{data.status === "active" ? "Mark project done" : "Reopen project"}</MenuItem>
           <MakeDiagramButton prompt={(tool) => projectDiagramPrompt(id, data.name, tool)} subject={`the project “${data.name}”`} />
           <DrawingToolsMenuItem close={() => undefined} />

@@ -442,7 +442,7 @@ export function TaskPage({
             <DrawButton page={{ kind: "task", id: taskId }} editable={canEdit} />
           )}
           {shared || !canEdit ? null : (
-            <Popover align="right" trigger={(open, toggle) => <button type="button" className="icon-btn" aria-label="More task actions" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></button>}>
+            <Popover align="right" maxHeight={520} trigger={(open, toggle) => <button type="button" className="icon-btn" aria-label="More task actions" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></button>}>
               {close => <>
                 <MenuItem onClick={() => { close(); update.mutate({ todayFocus: pinned ? "auto" : "keep" }); }}>{pinned ? <PinOff size={13} /> : <Pin size={13} />}{pinned ? "Unpin from Today" : "Pin to Today"}</MenuItem>
                 <MenuItem onClick={() => { close(); window.dispatchEvent(new CustomEvent("ensemble:page-comment")); }}><MessageSquare size={13} />Comment</MenuItem>
