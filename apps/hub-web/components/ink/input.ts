@@ -52,6 +52,11 @@ export function rememberPen(): void {
 export class PenSense {
   penSeen: boolean;
   fingerDraws = false;
+  /**
+   * The person turned on "Pencil types text here" on a host with text (a page): in `pen` mode a pen is not taken,
+   * so the system's handwriting (iPadOS Scribble) types with it. The host's Draw mode still draws with it.
+   */
+  penTypes = false;
   private lastPenUp = -Infinity;
   private active: string | null = null;
 
@@ -71,6 +76,7 @@ export class PenSense {
     if (this.active !== null) return type === "touch" ? { action: "swallow" } : { action: "pass" };
     if (mode === "off") return { action: "pass" };
     if (type === "pen") {
+      if (!this.penDraws(mode)) return { action: "pass" };
       const erase = (event.buttons & BUTTON_ERASER) !== 0 || event.button === ERASER_BUTTON;
       if (!erase && (event.buttons & BUTTON_CONTACT) === 0) return { action: "pass" };
       return { action: "draw", erase };
@@ -82,6 +88,11 @@ export class PenSense {
     }
     if (mode === "draw" && event.button === 0) return { action: "draw", erase: false };
     return { action: "pass" };
+  }
+
+  /** Whether a pen draws in `mode`, so the text under it must not take its strokes as handwriting (`pen-lock.ts`). */
+  penDraws(mode: InkMode): boolean {
+    return mode !== "off" && !(this.penTypes && mode === "pen");
   }
 
   /** Touches are refused for drawing while this returns true: a pen stroke or its cooldown. */

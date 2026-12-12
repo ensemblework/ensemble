@@ -1,5 +1,6 @@
 import { EraseGesture, type Gesture, LassoGesture, MoveGesture, type Sample, StrokeGesture, selectionBounds } from "./gestures";
 import { containsPoint, padBounds } from "./geometry";
+import { penLock } from "./pen-lock";
 import type { InkStore } from "./store";
 
 type CoalescingEvent = PointerEvent & {
@@ -54,6 +55,9 @@ export type InputOptions = {
  * `touchmove` are cancelled. Those listeners are not passive: while the layer owns a gesture (and for a
  * moment after a pen stroke) they cancel and stop touches, so neither the page nor a host's own touch
  * handlers (React Flow's d3-zoom) see the stroke or a palm. Touches the layer did not take pass untouched.
+ *
+ * A pen that hovers over the surface or draws on it locks the page's text against the system's handwriting
+ * (iPadOS Scribble), so a stroke is never ink and typed text at once (`pen-lock.ts`).
  */
 /** Every changed touch is a stylus (iPad Safari's `Touch.touchType`). */
 function stylusOnly(event: TouchEvent): boolean {
@@ -70,6 +74,10 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
   let swallowClick = false;
   let tap: { target: HTMLElement; x: number; y: number; time: number; moved: number } | null = null;
   let layer: SVGSVGElement | null = null;
+  const lock = penLock();
+  const removeFromLock = lock?.add(surface);
+  /** A pen pressed on a link or button takes focus from a text field only once it moves: it may be a tap. */
+  let blurLater = false;
 
   const render = () => {
     raf = 0;
@@ -147,6 +155,7 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
         ? tap.target
         : null;
     tap = null;
+    blurLater = false;
     let ended = false;
     try {
       if (tapped) current.cancel();
@@ -173,6 +182,12 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
       }
     }
     swallowClick = how === "up";
+    if (pointerType === "pen") {
+      // A tap's control may focus the editor: text is text again before its click. After a stroke the lock
+      // stays a moment, for the next stroke of a word.
+      if (tapped) lock?.release();
+      else lock?.releaseSoon();
+    }
     // A tap on a link, checkbox, button, or mention goes to it (or to the host's onTap), not to a dot. The
     // browser's own click for this pointer-up is swallowed either way.
     if (tapped) (options.onTap?.() ?? defaultInkTap)(tapped);
@@ -201,6 +216,10 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
     pointerType = event.pointerType;
     const target = event.target instanceof Element ? event.target.closest<HTMLElement>(TAPPABLE) : null;
     tap = target && surface.contains(target) && !(next instanceof MoveGesture) ? { target, x: event.clientX, y: event.clientY, time: event.timeStamp, moved: 0 } : null;
+    if (pointerType === "pen") {
+      blurLater = tap !== null;
+      lock?.hold(surface, true, !blurLater);
+    }
     store.sense.begin(pointerType);
     store.setBusy(true);
     // Only the frame being drawn on gets its own compositing layer, and only while the gesture runs.
@@ -223,8 +242,20 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
     schedule();
   };
 
+  /** A pen hovering over the surface (no contact): text is locked before the tip lands. */
+  const onHover = (event: PointerEvent) => {
+    if (event.pointerType !== "pen" || event.buttons !== 0 || !lock) return;
+    if (!store.sense.penDraws(store.ui().mode)) return;
+    lock.hold(surface, false);
+    lock.releaseSoon();
+  };
+
   const onPointerMove = (event: PointerEvent) => {
-    if (!gesture || event.pointerId !== pointerId) return;
+    if (!gesture) {
+      onHover(event);
+      return;
+    }
+    if (event.pointerId !== pointerId) return;
     stop(event);
     if (event.buttons === 0) {
       // Nothing is pressed any more: the lift was lost.
@@ -232,6 +263,10 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
       return;
     }
     if (tap) tap.moved = Math.max(tap.moved, Math.hypot(event.clientX - tap.x, event.clientY - tap.y));
+    if (blurLater && tap && tap.moved > TAP_SLOP_PX) {
+      blurLater = false;
+      lock?.blurNear(surface);
+    }
     const coalesced = (event as CoalescingEvent).getCoalescedEvents?.() ?? [];
     const predicted = (event as CoalescingEvent).getPredictedEvents?.() ?? [];
     gesture.move((coalesced.length ? coalesced : [event]).map(sample), predicted.map(sample));
@@ -296,6 +331,7 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
   const active = { capture: true, passive: false } as const;
   surface.addEventListener("pointerdown", onPointerDown, capture);
   surface.addEventListener("pointermove", onPointerMove, capture);
+  surface.addEventListener("pointerover", onHover, capture);
   surface.addEventListener("pointerup", onPointerUp, capture);
   surface.addEventListener("pointercancel", onPointerCancel, capture);
   surface.addEventListener("lostpointercapture", onLostCapture, capture);
@@ -309,6 +345,7 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
     finish("abort", null);
     surface.removeEventListener("pointerdown", onPointerDown, capture);
     surface.removeEventListener("pointermove", onPointerMove, capture);
+    surface.removeEventListener("pointerover", onHover, capture);
     surface.removeEventListener("pointerup", onPointerUp, capture);
     surface.removeEventListener("pointercancel", onPointerCancel, capture);
     surface.removeEventListener("lostpointercapture", onLostCapture, capture);
@@ -317,5 +354,6 @@ export function attachInput(surface: HTMLElement, store: InkStore, options: Inpu
     surface.removeEventListener("selectstart", onSelectStart, capture);
     surface.removeEventListener("touchstart", onTouch, active);
     surface.removeEventListener("touchmove", onTouch, active);
+    removeFromLock?.();
   };
 }
