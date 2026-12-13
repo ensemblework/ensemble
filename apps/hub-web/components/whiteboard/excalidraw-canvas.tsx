@@ -19,7 +19,7 @@ import { plainPicture } from "./images";
 import { CANVAS_ACTIONS, SETTLE_MS, changedHere, isBusy, mergeRemote, settleHeld, sha256Hex, type CanvasCursor, type CanvasFile, type CanvasHandle, type CanvasMenuEntry, type CanvasPointer, type CanvasViewport } from "./canvas-types";
 import { EraserChoice, type EraserKind } from "./eraser-choice";
 import type { LiveStroke } from "./live";
-import { PIXEL_ERASER, PIXEL_ERASER_RADIUS, PixelErasure, type Point, type SceneElement } from "./pixel-eraser";
+import { PIXEL_ERASER, PIXEL_ERASER_RADIUS, PixelErasure, isEraserEnd, type Point, type SceneElement } from "./pixel-eraser";
 import { toolCursor } from "./tool-cursor";
 import type { DrawingBackground } from "@ensemble/shared-types/drawing-backgrounds";
 import { BoardPaper } from "./board-paper";
@@ -155,7 +155,19 @@ type Rubbing = {
   working: readonly SceneElement[] | null;
   frame: number;
   stop: () => void;
+  /** Started by a pen's eraser end with another tool in hand: that tool stays in hand afterwards. */
+  eraserEnd: boolean;
 };
+
+/** The eraser last taken up on this device, Excalidraw's or the pixel eraser: a pen's eraser end uses it. */
+const ERASER_KEY = "ensemble.whiteboard.eraser";
+function storedEraser(): EraserKind {
+  try {
+    return window.localStorage.getItem(ERASER_KEY) === "pixel" ? "pixel" : "object";
+  } catch {
+    return "object";
+  }
+}
 
 /** The tool in hand, as the chooser and the pointer need it. */
 type Tool = { type: string; customType: string | null };
@@ -264,6 +276,11 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
    * the same frame picks the pixel eraser up again instead.
    */
   const keepPixelEraser = useRef(false);
+  /** Which eraser a pen's eraser end uses: the one last taken up here (`storedEraser`). */
+  const eraserKind = useRef<EraserKind>("object");
+  useEffect(() => {
+    eraserKind.current = storedEraser();
+  }, []);
   /** The circle under a pen or finger while the pixel eraser runs (a mouse has the pointer for it). */
   const rubDot = useRef<HTMLDivElement>(null);
   const cursorKey = useRef("");
@@ -608,15 +625,16 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
       run.stop();
       cancelAnimationFrame(run.frame);
       showDot(null);
-      keepPixelEraser.current = true;
-      requestAnimationFrame(() => (keepPixelEraser.current = false));
+      if (!run.eraserEnd) {
+        keepPixelEraser.current = true;
+        requestAnimationFrame(() => (keepPixelEraser.current = false));
+      }
       if (!run.erasure.changed) return;
       put(run.erasure.revert(scene()), CaptureUpdateAction.NEVER);
       put(run.erasure.compose(scene()), CaptureUpdateAction.IMMEDIATELY);
       settle(api);
     };
-    const offDown = api.onPointerDown((active, _state, event) => {
-      if (active.type !== "custom" || active.customType !== PIXEL_ERASER || rubbing.current) return;
+    const start = (event: PointerEvent, eraserEnd: boolean) => {
       const pointerId = event.pointerId;
       const onMove = (move: PointerEvent) => {
         const run = rubbing.current;
@@ -639,14 +657,32 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
         window.removeEventListener("blur", finish);
       };
       box = frame.current?.getBoundingClientRect() ?? null;
-      const start = toScene(event.clientX, event.clientY);
-      const run: Rubbing = { erasure: new PixelErasure(PIECES), pointerId, last: start, working: null, frame: 0, stop };
+      const from = toScene(event.clientX, event.clientY);
+      const run: Rubbing = { erasure: new PixelErasure(PIECES), pointerId, last: from, working: null, frame: 0, stop, eraserEnd };
       rubbing.current = run;
-      showDot(event.nativeEvent);
-      rub(run, start);
+      showDot(event);
+      rub(run, from);
+    };
+    const offDown = api.onPointerDown((active, _state, event) => {
+      if (active.type !== "custom" || active.customType !== PIXEL_ERASER || rubbing.current) return;
+      start(event.nativeEvent, false);
     });
+    // A pen's eraser end on the canvas rubs with the pixel eraser when that is the eraser chosen here, whatever is
+    // in hand, and leaves the tool in hand as it was. Taken before Excalidraw, which would switch to its own eraser.
+    const node = frame.current;
+    const onEraserEnd = (event: PointerEvent) => {
+      if (!isEraserEnd(event) || eraserKind.current !== "pixel" || rubbing.current) return;
+      if (!(event.target instanceof Element) || !event.target.closest(".excalidraw__canvas")) return;
+      const active = api.getAppState().activeTool;
+      if (active.type === "custom" && active.customType === PIXEL_ERASER) return;
+      event.preventDefault();
+      event.stopPropagation();
+      start(event, true);
+    };
+    node?.addEventListener("pointerdown", onEraserEnd, true);
     return () => {
       offDown();
+      node?.removeEventListener("pointerdown", onEraserEnd, true);
       finish();
     };
   }, [api, readOnly]);
@@ -733,7 +769,18 @@ export default function ExcalidrawCanvas(props: ExcalidrawCanvasProps) {
     if (keepPixelEraser.current && appState.activeTool.type === "selection") {
       keepPixelEraser.current = false;
       excalidraw.setActiveTool({ type: "custom", customType: PIXEL_ERASER });
-    } else if (!sameTool(tool, appState.activeTool)) setTool({ type: appState.activeTool.type, customType: appState.activeTool.customType ?? null });
+    } else if (!sameTool(tool, appState.activeTool)) {
+      setTool({ type: appState.activeTool.type, customType: appState.activeTool.customType ?? null });
+      const kind: EraserKind | null = appState.activeTool.type === "eraser" ? "object" : appState.activeTool.type === "custom" && appState.activeTool.customType === PIXEL_ERASER ? "pixel" : null;
+      if (kind && kind !== eraserKind.current) {
+        eraserKind.current = kind;
+        try {
+          window.localStorage.setItem(ERASER_KEY, kind);
+        } catch {
+          // A private window: the choice holds until the board closes.
+        }
+      }
+    }
     showCursor(appState);
     if (readOnly) return;
     if (isBusy(appState) || rubbing.current) {

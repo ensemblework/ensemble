@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { darkInk, newFreedraw, validateElement } from "@ensemble/drawing";
-import { PIXEL_ERASER, PixelErasure, absolutePoints, cutStroke, distanceToSegment, erasable, pieceOf, type SceneElement } from "./pixel-eraser.js";
+import { PIXEL_ERASER, PixelErasure, absolutePoints, cutStroke, distanceToSegment, erasable, isEraserEnd, pieceOf, type SceneElement } from "./pixel-eraser.js";
 import { OBJECT_ERASER_RADIUS, dotSize, toolCursor } from "./tool-cursor.js";
 
 let next = 0;
@@ -140,4 +140,12 @@ test("the desktop pointer: a dot as wide as the pen's line in its colour, circle
   const pixel = decodeURIComponent(toolCursor({ tool: { type: "custom", customType: PIXEL_ERASER }, strokeColor: "#000", strokeWidth: 1, zoom: 3, theme: "light" })!);
   assert.ok(pixel.includes('r="10"'), "the pixel eraser's circle keeps its size on screen at any zoom");
   for (const type of ["selection", "hand", "rectangle", "text"]) assert.equal(toolCursor({ tool: { type }, strokeColor: "#000", strokeWidth: 1, zoom: 1, theme: "light" }), null, type);
+});
+
+test("a pen's eraser end is button 5 going down, or the eraser bit while it moves; never a mouse or the tip", () => {
+  assert.equal(isEraserEnd({ pointerType: "pen", button: 5, buttons: 32 }), true);
+  assert.equal(isEraserEnd({ pointerType: "pen", button: -1, buttons: 32 }), true);
+  assert.equal(isEraserEnd({ pointerType: "pen", button: 0, buttons: 1 }), false);
+  assert.equal(isEraserEnd({ pointerType: "pen", button: 2, buttons: 2 }), false);
+  assert.equal(isEraserEnd({ pointerType: "mouse", button: 5, buttons: 32 }), false);
 });
