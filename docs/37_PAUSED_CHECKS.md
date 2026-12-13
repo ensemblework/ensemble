@@ -24,7 +24,7 @@ A type error or a regression can reach production. A Hub build error appears dur
 
 The removed workflows are in Git at commit `f7e1d0839`: `.github/workflows/ci.yml` (the fast checks in four parallel parts, then *Typecheck and unit tests*), `.github/actions/fast-checks` (the steps they ran), `.github/workflows/full-checks.yml` (the slower suites, by hand) and `.github/workflows/desktop-windows-smoke.yml`.
 
-1. **The workflows.** `git checkout f7e1d0839 -- .github/workflows/ci.yml .github/actions/fast-checks .github/workflows/full-checks.yml .github/workflows/desktop-windows-smoke.yml .github/workflows/deploy.yml .github/workflows/test-web.yml`. That also restores `deploy.yml` starting on a successful `ci` run of a push to `main`, and `test-web.yml`'s check jobs that `promote` waits for.
+1. **The workflows.** `git checkout f7e1d0839 -- .github/workflows/ci.yml .github/actions/fast-checks .github/workflows/full-checks.yml .github/workflows/desktop-windows-smoke.yml .github/workflows/deploy.yml .github/workflows/test-web.yml`. That also restores `deploy.yml` starting on a successful `ci` run of a push to `main`, and `test-web.yml`'s check jobs that `promote` waits for. Then re-apply what changed in those two files since, including `ref: ${{ github.sha }}` on `test-web.yml`'s `promote` checkout (without it, `origin/testing` is this commit and the newest-commit check always passes).
 2. **Required again.** On `main`:
 
    ```bash
