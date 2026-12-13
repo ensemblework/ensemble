@@ -7,6 +7,7 @@ import { api, currentLink, currentShare } from "../api";
 import { drawApi, type DrawApi, type DrawingChangedNotice, type DrawingRouteKind } from "../api-draw";
 import { DRAWING_CHANGED_EVENT, LIVE_REOPENED_EVENT } from "../events";
 import { useLeaveGuard } from "../leave-guard";
+import { rememberBackground } from "./background";
 import { openOutbox } from "./outbox";
 import { DrawingSync, type SyncSnapshot } from "./sync";
 
@@ -126,6 +127,11 @@ export function useDrawingSync(kind: DrawingRouteKind | null, id: string | null,
   }, [sync]);
 
   const snapshot = useSyncExternalStore(sync?.subscribe ?? idle, sync?.getSnapshot ?? empty, empty);
+  // The paper behind the ink, for this screen's backgrounds and pickers (`useDrawingBackground`).
+  const background = snapshot.loaded ? (snapshot.document?.background ?? "none") : null;
+  useEffect(() => {
+    if (kind && id && background && pageIndex === 0) rememberBackground({ kind, id }, background);
+  }, [kind, id, background, pageIndex]);
   // The outbox is what keeps unsent marks when the tab goes; without one, or when it cannot be written (full, private mode), leaving asks first.
   const atRisk = (outboxMissing || snapshot.outboxFailed) && snapshot.unsent > 0;
   useLeaveGuard(`drawing:${kind ?? ""}:${id ?? ""}:${pageIndex}`, atRisk ? "Some of your marks are not saved yet. Leave anyway?" : null);

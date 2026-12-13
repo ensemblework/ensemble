@@ -133,7 +133,7 @@ Optional features and tabs can be hidden without deleting data. A typed URL stil
 | `/context`, `/projects`, `/projects/[id]` | People, projects, repositories, graph and profile records |
 | `/meetings`, `/files`, `/files/[id]` | Notes shelf, file library and original-file preview |
 | `/diagrams`, `/diagrams/[id]`, `/plots`, `/plots/[id]` | Diagrams (cards with their drawings, then the editor; [21](21_BLOCK_DIAGRAMS_DSL.md#editor)), datasets and figures ([20](20_PLOTS_DESIGN.md)) |
-| `/whiteboard`, `/whiteboard/[boardId]` | Whiteboards with the `drawings` module: cards with their thumbnails, then the Excalidraw editor (`components/whiteboard/`, [stylus plan](stylus-drawing-feature-plan.md#whiteboard)) |
+| `/whiteboard`, `/whiteboard/[boardId]` | Whiteboards with the `drawings` module: cards with their thumbnails, then the Excalidraw editor (`components/whiteboard/`, [stylus plan](stylus-drawing-feature-plan.md#whiteboard)); its top bar's Background picks the paper pattern under the canvas ([stylus build](stylus-drawing-build.md#backgrounds)) |
 | `/needs-me`, `/runs`, `/code`, `/code/review` | Decisions, live agent queue and run history, the agents with their projects and code review (the shelf's Agents). `/workspace` opens `/runs` |
 | `/nodes`, `/nodes/[...path]` | Ensemble Node in the Hub, the page of that path on Node ([The Nodes tab](#the-nodes-tab)) |
 | `/skills`, `/routines`, `/recap`, `/metrics` | Personal instructions, scheduled assistant work, weekly review and usage |

@@ -77,6 +77,7 @@ import { openContextMenu } from "../context-menu/menu-store";
 import { PageMenuContext, type PageMenuValue } from "../context-menu/page-menu";
 import { DrawButton } from "../editor/page-ink/draw-button";
 import { DrawingToolsMenuItem } from "../drawing-tools";
+import { BackgroundMenuItem } from "../paper/background-picker";
 
 function useBlockEditor() {
   const [Editor, setEditor] = useState(() => blockEditor);
@@ -441,7 +442,7 @@ export function TaskPage({
             <DrawButton page={{ kind: "task", id: taskId }} editable={canEdit} />
           )}
           {shared || !canEdit ? null : (
-            <Popover align="right" trigger={(open, toggle) => <button type="button" className="icon-btn" aria-label="More task actions" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></button>}>
+            <Popover align="right" maxHeight={520} trigger={(open, toggle) => <button type="button" className="icon-btn" aria-label="More task actions" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></button>}>
               {close => <>
                 <MenuItem onClick={() => { close(); update.mutate({ todayFocus: pinned ? "auto" : "keep" }); }}>{pinned ? <PinOff size={13} /> : <Pin size={13} />}{pinned ? "Unpin from Today" : "Pin to Today"}</MenuItem>
                 <MenuItem onClick={() => { close(); window.dispatchEvent(new CustomEvent("ensemble:page-comment")); }}><MessageSquare size={13} />Comment</MenuItem>
@@ -450,6 +451,7 @@ export function TaskPage({
                 <div className="px-2 py-1"><PageBoardPicker kind="task" id={taskId} /></div>
                 <MakeDiagramButton prompt={(tool) => taskDiagramPrompt(taskId, record.title, tool)} subject={`the task “${record.title}”`} onPick={close} />
                 <DrawingToolsMenuItem close={close} />
+                <BackgroundMenuItem target={{ kind: "task", id: taskId }} close={close} />
                 <MenuItem disabled={remove.isPending} onClick={() => { close(); remove.mutate(); }}><Trash2 size={13} />Move to Trash</MenuItem>
               </>}
             </Popover>

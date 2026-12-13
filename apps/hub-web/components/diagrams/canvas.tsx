@@ -1,8 +1,6 @@
 "use client";
 
 import {
-  Background,
-  BackgroundVariant,
   ConnectionLineType,
   ConnectionMode,
   ReactFlow,
@@ -35,6 +33,7 @@ import {
 import { groupContents, isLocked, labelSpots, refitGroups } from "@ensemble/block-diagrams/layout";
 import { groupAt } from "@ensemble/block-diagrams";
 import { GRID, nextGridLine, setGridSnap, toGrid, useGridSnap } from "./grid";
+import { DiagramPaper } from "./diagram-paper";
 import { Grid3x3, Minus, Plus, Scan } from "lucide-react";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import "@xyflow/react/dist/style.css";
@@ -635,7 +634,7 @@ function Surface(props: SurfaceProps) {
       <Guides guides={guides} />
       <DiagramInkFrame />
       {diagramId ? <LiveCursors diagramId={diagramId} /> : null}
-      <Background variant={BackgroundVariant.Dots} gap={GRID} size={grid ? 1.6 : 1.15} color="var(--diagram-dot)" />
+      <DiagramPaper diagramId={diagramId ?? null} grid={grid} />
     </ReactFlow>
     </DiagramInkSurface>
   );
