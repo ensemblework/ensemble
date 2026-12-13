@@ -376,7 +376,7 @@ test("over a light page in a dark app, width samples use the row's own foregroun
 test("with a host history, ink announces each step and the tool row's Undo and the keys are the host's", async () => {
   const changes: Change[] = [];
   const calls: string[] = [];
-  let undoInk: (() => boolean) | null = null;
+  let undoInk: (() => boolean | "refused") | null = null;
   function Bridge() {
     const ink = useInk();
     undoInk = ink.undoInk;
@@ -432,7 +432,7 @@ test("with a host history, ink announces each step and the tool row's Undo and t
     assert.equal(changes.length, 1, "the host decides whose step is next; the layer changed nothing yet");
     await act(async () => window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "z", ctrlKey: true, shiftKey: true })));
     assert.deepEqual(calls.at(-1), "host redo");
-    let undone = false;
+    let undone: boolean | "refused" = false;
     await act(async () => {
       undone = undoInk!();
     });
@@ -440,6 +440,48 @@ test("with a host history, ink announces each step and the tool row's Undo and t
     assert.equal(changes[1]!.changed[0]!.isDeleted, true, "undoInk takes the stroke back");
     assert.equal(calls.filter((call) => call === "recorded").length, 1, "an undo is not a new step");
     assert.equal(undoInk!(), false, "nothing of ink's own is left");
+  } finally {
+    await act(async () => mounted.root.unmount());
+    mounted.host.remove();
+  }
+});
+
+test("a host part that holds the frame's sync gets an undo while the Frame is unmounted (useInkOutlet)", async () => {
+  const { useInkOutlet } = load("./index") as typeof import("./index");
+  const changes: Change[] = [];
+  const outlet: Change[] = [];
+  let ink: ReturnType<typeof useInk> | null = null;
+  let showFrame: ((shown: boolean) => void) | null = null;
+  function Body() {
+    const [elements, setElements] = useState<InkElement[]>([]);
+    const [shown, setShown] = useState(true);
+    showFrame = setShown;
+    ink = useInk();
+    const send = (changed: InkElement[], meta: InkChangeMeta) => {
+      setElements((list) => [...list.filter((element) => !changed.some((next) => next.id === element.id)), ...changed]);
+      return meta;
+    };
+    useInkOutlet("page", (changed, meta) => outlet.push({ changed, meta: send(changed, meta) }));
+    return (
+      <InkLayer.Surface>
+        {shown ? <InkLayer.Frame id="page" elements={elements} onChange={(changed, meta) => changes.push({ changed, meta: send(changed, meta) })} /> : null}
+      </InkLayer.Surface>
+    );
+  }
+  const mounted = await mount(
+    <InkLayer.Root defaultMode="draw">
+      <Body />
+    </InkLayer.Root>,
+  );
+  try {
+    await stroke(document.querySelector(".ink-surface")!, "mouse", [[10, 50], [60, 50], [110, 52]]);
+    assert.equal(changes.length, 1);
+    await act(async () => showFrame!(false));
+    await act(async () => ink!.undo());
+    assert.equal(ink!.canRedo, true);
+    assert.equal(outlet.length, 1, "the undo went to the sync's holder");
+    assert.equal(outlet[0]!.changed[0]!.isDeleted, true);
+    assert.equal(changes.length, 1, "not to a Frame");
   } finally {
     await act(async () => mounted.root.unmount());
     mounted.host.remove();

@@ -70,22 +70,32 @@ export class EditHistory {
 
   /**
    * The text to go back to, or null when there is none or the step was ink only: then `ink` undid it. `current`
-   * becomes the redo. An ink step the layer no longer has (or that changes nothing now) is passed over.
+   * becomes the redo. An ink step the layer no longer has (or that changes nothing now) is passed over. An ink
+   * step the layer refuses (its ink can be sent nowhere now) stops the undo: it and what is under it stay.
    */
-  undo(current: string, ink?: () => boolean): string | null {
+  undo(current: string, ink?: () => boolean | "refused"): string | null {
     return this.move(this.undos, this.redos, current, ink);
   }
 
-  redo(current: string, ink?: () => boolean): string | null {
+  redo(current: string, ink?: () => boolean | "refused"): string | null {
     return this.move(this.redos, this.undos, current, ink);
   }
 
-  private move(from: Entry[], to: Entry[], current: string, ink?: () => boolean): string | null {
+  private move(from: Entry[], to: Entry[], current: string, ink?: () => boolean | "refused"): string | null {
     this.last = { kind: null, at: 0 };
     this.joining = null;
     for (let entry = from.pop(); entry !== undefined; entry = from.pop()) {
       let moved = 0;
-      for (let i = 0; i < entry.ink; i += 1) if (ink?.()) moved += 1;
+      for (let i = 0; i < entry.ink; i += 1) {
+        const done = ink?.();
+        if (done === "refused") {
+          // The ink steps taken so far are one entry on the other stack; the rest of this one waits, its text with it.
+          if (moved) to.push({ text: null, ink: moved });
+          from.push({ text: entry.text, ink: entry.ink - i });
+          return null;
+        }
+        if (done) moved += 1;
+      }
       if (entry.text !== null) {
         to.push({ text: current, ink: moved });
         return entry.text;

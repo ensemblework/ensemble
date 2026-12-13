@@ -4,7 +4,7 @@ import { ViewportPortal, useNodes, useStore, useStoreApi, type Node } from "@xyf
 import { frameBounds, nodeAnchorFor, type AnchorFrame, type StoredElement } from "@ensemble/drawing";
 import { useQuery } from "@tanstack/react-query";
 import { createContext, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
-import { InkLayer, useInk, useLostInk, type InkAnchor, type InkChangeMeta, type InkElement, type InkMode, type InkStrokeShape } from "@/components/ink";
+import { InkLayer, useInk, useInkOutlet, useLostInk, type InkAnchor, type InkChangeMeta, type InkElement, type InkMode, type InkStepResult, type InkStrokeShape } from "@/components/ink";
 import { useToast } from "@/components/toast";
 import { canvasKey, type SaveStatus } from "@/lib/draw/sync";
 import { loadDiagramInk } from "./ink-data";
@@ -42,8 +42,8 @@ export type DiagramInkHandle = {
   setMode(mode: InkMode): void;
   clearSelection(): void;
   deleteSelection(): void;
-  undoInk(): boolean;
-  redoInk(): boolean;
+  undoInk(): InkStepResult;
+  redoInk(): InkStepResult;
   /**
    * The ink layer's own undo and redo, for the editor where blocks are read only (a small window): there is no host
    * history there, so these are the ink's steps alone.
@@ -123,6 +123,8 @@ export function DiagramInkProvider({
     () => ({ frameId, elements, onChange: editable ? onChange : null, enabled }),
     [editable, elements, enabled, frameId, onChange],
   );
+  // The sync outlives the canvas's Frame: an undo or redo of the ink while the Frame is not mounted is sent here.
+  useInkOutlet(frameId, editable ? onChange : undefined);
 
   const lost = useLostInk(frameId);
   const elementsRef = useRef(elements);

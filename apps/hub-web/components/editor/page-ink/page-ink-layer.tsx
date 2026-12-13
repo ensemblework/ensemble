@@ -7,7 +7,7 @@ import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { anchorElement, blockAnchorFor, classifyStroke, findLineMatch, framePoints, placeElement, strokeGroupGap, touch, type AnchorFrame, type AnchorLine, type Extent, type LineMatch, type StoredElement, type TextAnchor } from "@ensemble/drawing";
 import { BLOCK_ID_ATTR, SPACE_ATTR, SPACE_MAX, SPACE_MIN, newBlockId, spaceHeight } from "@ensemble/shared-types/page-blocks";
 import type { PageMention } from "@ensemble/shared-types";
-import { InkLayer, defaultInkTap, useInk, useInkSurface, useLostInk, type FreedrawElement, type InkAnchor, type InkElement, type InkMode, type InkStrokeShape } from "../../ink";
+import { InkLayer, defaultInkTap, useInk, useInkOutlet, useInkSurface, useLostInk, type FreedrawElement, type InkAnchor, type InkElement, type InkMode, type InkStrokeShape } from "../../ink";
 import type { InkAnchorFrame } from "../../ink/store";
 import { isFreedraw } from "../../ink/element";
 import { currentLink } from "@/lib/api";
@@ -173,6 +173,9 @@ function PageInkBody({ kind, frameId, id, editable, slots, editor, onMention, na
     () => ({ frameId, active: true, editable, elements: snapshot.loaded ? (snapshot.elements as unknown as InkElement[]) : [], loaded: snapshot.loaded, update }),
     [frameId, editable, snapshot.loaded, snapshot.elements, update],
   );
+  // The sync outlives the page's Frame (which waits for the editor body and the ink's first read): an undo or redo
+  // of the page's ink while the Frame is not mounted is sent here.
+  useInkOutlet(frameId, editable && snapshot.loaded ? (changed, meta) => update(changed, meta.input) : undefined);
   const lost = useLostInk(frameId);
   const routes = useRef<TapRoutes>({ onMention, navigate });
   routes.current = { onMention, navigate };
