@@ -1,7 +1,7 @@
 /**
  * The Linux and Windows backends, checked on every OS by the arguments they
  * build. The live escape tests that need the real sandbox are in
- * `os-escape.test.ts` and run on Linux and Windows in CI.
+ * `os-escape.test.ts`.
  */
 import assert from "node:assert/strict";
 import test from "node:test";

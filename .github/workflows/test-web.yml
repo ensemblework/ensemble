@@ -25,6 +25,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          # A commit, not the branch: checking out a branch at github.sha would point origin/testing at
+          # this commit and hide a newer tip from the check below.
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - name: Advance only the newest testing commit
         env:

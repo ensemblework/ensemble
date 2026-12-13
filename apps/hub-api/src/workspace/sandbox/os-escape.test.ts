@@ -2,8 +2,7 @@
  * Live escapes against this computer's real sandbox: bubblewrap or Landlock
  * on Linux, the sandbox account on Windows, Seatbelt on macOS. Each case
  * starts a real child under `startSandboxed` and checks the OS refused it.
- * When this computer has no sandbox the cases are skipped with the reason;
- * CI runs them on Linux (both backends) and Windows.
+ * When this computer has no sandbox the cases are skipped with the reason.
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

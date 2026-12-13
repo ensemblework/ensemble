@@ -24,13 +24,13 @@ A type error or a regression can reach production. A Hub build error appears dur
 
 The removed workflows are in Git at commit `f7e1d0839`: `.github/workflows/ci.yml` (the fast checks in four parallel parts, then *Typecheck and unit tests*), `.github/actions/fast-checks` (the steps they ran), `.github/workflows/full-checks.yml` (the slower suites, by hand) and `.github/workflows/desktop-windows-smoke.yml`.
 
-1. **The workflows.** `git checkout f7e1d0839 -- .github/workflows/ci.yml .github/actions/fast-checks .github/workflows/full-checks.yml .github/workflows/desktop-windows-smoke.yml`. Put `test-web.yml`'s `checks` and `checked` jobs and its `pull_request` trigger back, with `needs: checked` on `promote`, and make `deploy.yml` start on `workflow_run` of `ci` (succeeded, on a push to `main`) instead of a push.
+1. **The workflows.** `git checkout f7e1d0839 -- .github/workflows/ci.yml .github/actions/fast-checks .github/workflows/full-checks.yml .github/workflows/desktop-windows-smoke.yml .github/workflows/deploy.yml .github/workflows/test-web.yml`. That also restores `deploy.yml` starting on a successful `ci` run of a push to `main`, and `test-web.yml`'s check jobs that `promote` waits for.
 2. **Required again.** On `main`:
 
    ```bash
    gh api -X PUT repos/ensemblework/ensemble/branches/main/protection --input - <<'EOF'
-   {"required_status_checks":{"strict":false,"contexts":["Typecheck and unit tests"]},"enforce_admins":false,"required_pull_request_reviews":null,"restrictions":null}
+   {"required_status_checks":{"strict":false,"checks":[{"context":"Typecheck and unit tests","app_id":15368}]},"enforce_admins":false,"required_pull_request_reviews":null,"restrictions":null}
    EOF
    ```
 
-   On `production`: Settings → Rules → *production: forward only (deploy.yml moves it)* → *Require status checks to pass*, *Typecheck and unit tests*. A name that is required but no longer reported blocks every merge and every deploy, so change the workflows and the protections together.
+   On `production`: Settings → Rules → *production: forward only (deploy.yml moves it)* → *Require status checks to pass*, *Typecheck and unit tests* from GitHub Actions. A name that is required but no longer reported blocks every merge and every deploy, so change the workflows and the protections together.
