@@ -104,7 +104,7 @@ What each part of Ensemble does today, and its limits.
 | Nodes tab | Ensemble Node inside the Hub, below Agents: chats with deep links (`/nodes/r/<room>`), Node settings in Settings › Nodes, shared Routines, links to Ensemble records and the Hub's light or dark mode; one frame kept alive across these surfaces | Hosted web and the desktop app with an account: not local-only nor in a space shared with you; Node is live in one window at a time, here or on its own site | [02](02_MODULE_INTERACTION_HUB_UI.md#the-nodes-tab) |
 | Search and navigation | Compact search, Jump to, shortcuts, phone navigation | Bounded, access-scoped results | [02](02_MODULE_INTERACTION_HUB_UI.md) |
 | Landing site | Home page with an interactive walk from a meeting note to a reviewed agent change, a product tour (a page visitors can draw on), Ensemble Node, connected apps, roles and trust; topic pages, downloads and hosted policies with a support contact | Public, no sign-in; the home page says only what this table says works | [ensemblework.com](https://ensemblework.com) |
-| Testing | Isolated live Hub/API and `ensemble-test` CLI, open signup, fast checks and `testing` → `main` promotion | Test CLI uses only the test backend with separate state/updates; no testing native, landing or Node website | [36](36_WEB_TESTING.md) |
+| Testing | Isolated live Hub/API and `ensemble-test` CLI, open signup and `testing` → `main` promotion | Test CLI uses only the test backend with separate state/updates; no testing native, landing or Node website | [36](36_WEB_TESTING.md) |
 
 ### Planning and writing
 

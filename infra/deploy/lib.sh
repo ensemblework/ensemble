@@ -43,7 +43,7 @@ load_env_file() {
   done <"$file"
 }
 
-# The branch this VM runs. deploy.yml moves `production` only after CI passed on main.
+# The branch this VM runs. deploy.yml moves `production` on every push to main.
 deploy_branch() {
   local branch="${ENSEMBLE_DEPLOY_BRANCH:-main}"
   case "$branch" in

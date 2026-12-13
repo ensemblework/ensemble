@@ -91,7 +91,7 @@ corepack pnpm install --frozen-lockfile --filter @ensemble/docs && corepack pnpm
 npx wrangler deploy --name ensemble-docs --assets apps/docs/out --compatibility-date 2026-11-01
 ```
 
-The [fast checks](37_PAUSED_CHECKS.md#what-runs-now) build and test the site, the helper and the existing lookup. GitHub Actions does not publish the docs Worker. Operator account values stay in `private/`.
+`pnpm --filter @ensemble/docs build` and `pnpm --filter @ensemble/docs test` build and test the site locally; no workflow runs them ([37](37_PAUSED_CHECKS.md)). GitHub Actions does not publish the docs Worker. Operator account values stay in `private/`.
 
 ## 3. Lookup through the Context Bridge
 

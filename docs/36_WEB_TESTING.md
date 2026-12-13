@@ -4,17 +4,16 @@ The test Hub and the separate `ensemble-test` CLI try changes with isolated acco
 
 **The testing environment is paused.** Changes go to `main` through pull requests ([AGENTS.md](../AGENTS.md)). `testing`, `testing-live`, the test site, the testing API and `cli-testing-latest` stay at the last commit synced from `main`, and nothing deploys there until someone pushes `testing`. A test round, when one is wanted, starts from `main` (below).
 
-Both branches run the same focused checks. The slower suites are available through **full-checks**; run them before a risky change ([37](37_PAUSED_CHECKS.md)). Testing CLI packages build after the test site publishes, so they do not delay the web deployment. Desktop and cross-platform sandbox builds are separate.
+Neither branch runs checks before it deploys; run the local checks for the area you changed ([37](37_PAUSED_CHECKS.md)). Testing CLI packages build after the test site publishes, so they do not delay the web deployment. Desktop and cross-platform sandbox builds are separate.
 
 ## A test round
 
-- **Start** from the released code: fast-forward `testing` to `main` (`git push origin <main sha>:refs/heads/testing`, never a force push). Then push to `testing`, or open feature PRs against it; both run `test-web.yml`.
+- **Start** from the released code: fast-forward `testing` to `main` (`git push origin <main sha>:refs/heads/testing`, never a force push). Then push to `testing`; each push runs `test-web.yml`.
 - **Finish** by bringing the tested work to `main` with a PR, as below.
 - **Vercel uploads:** each push that changes what the Hub is built from publishes the test site, which uses the same Vercel upload allowance as production ([AGENTS.md](../AGENTS.md)). Batch website changes during a round.
-- The fast checks (`.github/actions/fast-checks`, also production's `ci.yml`) are listed step by step in [37](37_PAUSED_CHECKS.md#what-runs-now). The Vercel build remains a real production frontend build.
-- A successful push advances `testing-live` without force. The isolated API pulls that pointer; the workflow waits for its exact commit and readiness before publishing only the test Vercel project. That publish is skipped when nothing the Hub is built from changed since the test project's live deployment, so a push that changes only the API, the CLI or docs uploads nothing to Vercel. A manual run of `test-web.yml` always publishes. How the skip works: [01 §8](01_TECH_STACK_AND_ENVIRONMENT.md#8-ci-and-deploys).
+- The Vercel build remains a real production frontend build.
+- Each push advances `testing-live` without force. The isolated API pulls that pointer; the workflow waits for its exact commit and readiness before publishing only the test Vercel project. That publish is skipped when nothing the Hub is built from changed since the test project's live deployment, so a push that changes only the API, the CLI or docs uploads nothing to Vercel. A manual run of `test-web.yml` always publishes. How the skip works: [01 §8](01_TECH_STACK_AND_ENVIRONMENT.md#8-ci-and-deploys).
 - After the frontend publishes or is skipped, `test-web.yml` calls `test-cli.yml` for macOS (Apple silicon/Intel), Linux (x64/arm64) and Windows (x64/arm64) packages. It packages and smoke-tests the CLI/runner, not a native desktop UI. Publication rechecks `testing` and `testing-live` so an older build cannot replace a newer test snapshot.
-- PRs targeting `testing` run checks but do not deploy. Production CI skips this PR target.
 - Testing has no docs site of its own: `docs.ensemblework.com` is published only from `main` ([40](40_PUBLIC_DOCUMENTATION.md#2-build-and-hosting)).
 - Testing is shared integration work: changes can briefly interrupt the test site. Do not treat it as a backup or as a place for production customer data.
 
@@ -46,7 +45,7 @@ Production uses `ensemble login` and the production website. A code, account or 
 
 ## Promotion to production
 
-Open a PR from a feature branch (or from `testing` after a test round) to `main`. That PR runs `ci.yml`, the same fast checks as testing ([37](37_PAUSED_CHECKS.md)). Merging runs them again on `main`; `deploy.yml` advances `production` and publishes the production API, Hub and landing page only after CI succeeds, and Cloudflare publishes the docs site from the same push.
+Open a PR from a feature branch (or from `testing` after a test round) to `main`. The PR runs no checks ([37](37_PAUSED_CHECKS.md)). Merging runs `deploy.yml`, which advances `production` and publishes the production API, Hub and landing page, and Cloudflare publishes the docs site from the same push.
 
 A release sets the new version in root `release.json` and runs `pnpm version:sync` in one commit, merged to `main` in its own PR. After the merge, the tags `cli-v<version>` and `desktop-v<version>` on the merge commit publish the CLI ([26 §7](26_CLI.md#7-releases)) and the desktop app ([DESKTOP §7](DESKTOP.md#7-releases-and-updates)) for every supported platform. A release that changes nothing a paired computer runs (no protocol or Code API change) may tag only `desktop-v<version>`: the CLI channel stays on its last release, which keeps working.
 
@@ -81,7 +80,7 @@ The testing channel uses separate deployment, cookie and runtime configuration. 
 
 ## Implementation and safeguards
 
-`.github/workflows/test-web.yml` owns fast checks and test deployment. Deployment is enabled by `TEST_DEPLOY_ENABLED=true`; it uses `ENSEMBLE_TEST_API_URL`, `VERCEL_PROJECT_ID_TEST` and the existing Vercel account credentials. No server secrets are uploaded to Vercel or GitHub.
+`.github/workflows/test-web.yml` owns test deployment (no checks). Deployment is enabled by `TEST_DEPLOY_ENABLED=true`; it uses `ENSEMBLE_TEST_API_URL`, `VERCEL_PROJECT_ID_TEST` and the existing Vercel account credentials. No server secrets are uploaded to Vercel or GitHub.
 
 `infra/deploy/testing/compose.yml` owns distinct Postgres/Redis containers and volume plus the test tunnel; `TEST_HOST_UID`/`TEST_HOST_GID` let the tunnel read its owner's private credential files. The `ensemble-test-api` user unit runs the API; `ensemble-test-deploy.timer` checks the reviewed deployment pointer every 30 seconds. `deploy.mjs` refuses production database/Redis endpoints, a missing cookie namespace, the production file container, shared state paths, enabled server execution or a Node website other than `node-test.ensemblework.com`.
 

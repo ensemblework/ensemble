@@ -249,6 +249,6 @@ A prompt or argv allowlist alone is not a sandbox. The API and runtime are trust
 
 `lib/sandbox-beta-pglite.test.ts` checks the one-time switch-off (§1) on PGlite, and `assistant/assign-agent.integration.test.ts` that a task assigned with the defaults, Antigravity from the assistant included, reaches its computer without the sandbox. `workspace/sandbox/os-escape.test.ts` runs live escape tests; `workspace/data-denies.test.ts` checks the testing CLI's data folder and one set by `ENSEMBLE_DATA_HOME` against the guard and the live sandbox (the key file and browser cookies unreadable inside a folder the run was given); backend, argv, path, trust and Git tests sit beside their code.
 
-`full-checks.yml` runs them by hand on macOS (Seatbelt), Linux with bubblewrap, Linux with Landlock, and Windows ([37](37_PAUSED_CHECKS.md)); `ENSEMBLE_REQUIRE_OS_SANDBOX=1` makes a missing sandbox fail instead of skip ([01 §8](01_TECH_STACK_AND_ENVIRONMENT.md#8-ci-and-deploys)).
+No workflow runs them ([37](37_PAUSED_CHECKS.md)): run them on the computer whose sandbox they test ([DESKTOP §10](DESKTOP.md#10-tests)); `ENSEMBLE_REQUIRE_OS_SANDBOX=1` makes a missing sandbox fail instead of skip.
 
 Tests cover the configurations they ran on. Landlock's sockets, toolchain grants, running with the sandbox off, code the person runs later, provider side effects and application compromise remain real boundaries.

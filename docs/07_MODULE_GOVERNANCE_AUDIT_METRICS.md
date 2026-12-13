@@ -193,4 +193,4 @@ Clear that history inside the docs chat. Account export includes it; account del
 
 ### 7. Tests
 
-API auth, isolation and public-signup suites send real Fastify requests to an isolated migrated database with mocked providers; Postgres/Redis CI covers integration and constraints; OS tests exercise sandbox boundaries. They do not prove live notifications, calendar writes or provider billing. There is no `eval/` corpus or productivity baseline in the repo.
+API auth, isolation and public-signup suites send real Fastify requests to an isolated migrated database with mocked providers; the full `hub-api` suite against Postgres and Redis covers integration and constraints (run locally; no workflow runs it, [37](37_PAUSED_CHECKS.md)); OS tests exercise sandbox boundaries. They do not prove live notifications, calendar writes or provider billing. There is no `eval/` corpus or productivity baseline in the repo.

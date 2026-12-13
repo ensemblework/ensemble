@@ -103,7 +103,7 @@ function figurePython(): string {
   return candidates[0] ?? "python3";
 }
 
-/** The export tests draw with matplotlib and pandas; where no Python here has them, they skip (full-checks installs them). */
+/** The export tests draw with matplotlib and pandas; where no Python here has them, they skip (`pip install -e apps/agent-runtime` installs them). */
 const figureSkip = spawnSync(figurePython(), ["-c", "import matplotlib, pandas"]).status === 0 ? false : "matplotlib and pandas are not installed for the plots' Python: set PLOTS_PYTHON or install apps/agent-runtime";
 
 function renderFigure(code: string, csv: string): FigureMeta {
