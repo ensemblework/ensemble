@@ -2844,3 +2844,74 @@ test("a command of many glob words is judged in under a second, sharing one list
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+/** Runs `check` as if on `platform` (`process.platform` read at call time), then puts it back. */
+async function onPlatform<T>(platform: NodeJS.Platform, check: () => Promise<T>): Promise<T> {
+  const own = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { ...own, value: platform });
+  try {
+    return await check();
+  } finally {
+    Object.defineProperty(process, "platform", own);
+  }
+}
+
+test("on macOS and Windows the hard floor finds protected names in any case, as their disks do; Linux compares them exactly", async () => {
+  const { caseInsensitiveDisks, foldCase, withinAnyCase } = await import("../path-case.js");
+  const { holdsProtected, inAskpass, knownWorkspace } = await import("../guard.js");
+  const { ensembleDataDenies, isEnsembleData } = await import("../data-denies.js");
+  assert.ok(caseInsensitiveDisks("darwin") && caseInsensitiveDisks("win32") && !caseInsensitiveDisks("linux"));
+  assert.equal(foldCase("/Users/me/.SSH/id_rsa"), "/users/me/.ssh/id_rsa");
+  assert.equal(foldCase("/Users/me/.ſſh"), "/users/me/.ssh", "the long s folds to s, as Unicode folds it");
+  assert.ok(withinAnyCase("/Users/me/.ssh", "/USERS/ME/.Ssh/id_rsa", true, "darwin"));
+  assert.ok(!withinAnyCase("/home/me/.ssh", "/home/me/.SSH/id_rsa", true, "linux"));
+
+  const mac = "/Users/me";
+  const reads = [".SSH/id_rsa", ".Ssh/config", ".AWS/credentials", ".Config/gcloud/credentials.db", ".config/Ensemble/credentials.json", ".GNUPG/private-keys-v1.d/x.key", ".ſſh/id_rsa", ".Claude/.Credentials.json", "Library/Keychains/login.keychain-db".toUpperCase()];
+  for (const name of reads) {
+    assert.match(outsideRefusal(`${mac}/${name}`, false, mac, "darwin") ?? "", /holds keys|own data/, name);
+    assert.match(outsideRefusal(`${mac}/${name}`, false, mac, "win32") ?? "", /holds keys|own data/, `${name} on Windows`);
+    assert.equal(outsideRefusal(`/home/me/${name}`, false, "/home/me", "linux"), null, `${name} on Linux is another folder`);
+  }
+  for (const name of [".ZSHRC", ".Bash_Profile", ".GitConfig", ".Profile", ".CONFIG/git/config"]) {
+    assert.match(outsideRefusal(`${mac}/${name}`, true, mac, "darwin") ?? "", /runs at sign-in or start-up/, name);
+    assert.equal(outsideRefusal(`${mac}/${name}`, false, mac, "darwin"), null, `reading ${name} is fine`);
+    assert.equal(outsideRefusal(`/home/me/${name}`, true, "/home/me", "linux"), null, `${name} on Linux is another file`);
+  }
+  assert.match(outsideRefusal("/USR/local/bin/x", true, mac, "darwin") ?? "", /operating system/);
+  assert.match(outsideRefusal("/library/LaunchDaemons/x.plist", true, mac, "darwin") ?? "", /operating system/);
+  assert.match(outsideRefusal("/USERS/someone-else/notes", false, mac, "darwin") ?? "", /Another account/);
+  // A path in another case is the same folder there, so nothing in the home folder that was fine is refused.
+  for (const name of ["Projects/app/notes.md", ".sshrc-notes", "Documents/.ssh-backup.txt"]) assert.equal(outsideRefusal(`${mac}/${name}`, true, mac, "darwin"), null, name);
+  assert.equal(outsideRefusal("/Users/Shared/notes", true, mac, "darwin"), null, "the folder every account shares");
+
+  // Ensemble's own data and its git helper, named in another case.
+  const data = ensembleDataDenies({ home: mac, platform: "darwin" }).find((path) => path.startsWith(`${mac}/Library`));
+  assert.ok(data, "the desktop app's data folder on macOS");
+  assert.ok(isEnsembleData(`${data!.toUpperCase()}/SECRET.KEY`, { home: mac, platform: "darwin" }));
+  assert.match(outsideRefusal(`${data!.toLowerCase()}/pglite/PG_VERSION`, false, mac, "darwin") ?? "", /Ensemble's own data/);
+  const linuxData = ensembleDataDenies({ home: "/home/me", platform: "linux" })[0]!;
+  assert.ok(!isEnsembleData(`${linuxData.toUpperCase()}/x`, { home: "/home/me", platform: "linux" }));
+  assert.ok(inAskpass(join(knownWorkspace(), ".ASKPASS", "askpass.sh"), "darwin"));
+  assert.ok(!inAskpass(join(knownWorkspace(), ".ASKPASS", "askpass.sh"), "linux"));
+  assert.ok(holdsProtected("/USERS/me", mac, "darwin"), "a search through the home folder in another case reads its keys");
+  assert.ok(!holdsProtected("/HOME/me", "/home/me", "linux"));
+
+  // A glob whose names cannot be listed: a plain component matches in any case there.
+  assert.match(globRefusal(`${mac}/.SSH/*`, false, mac, "darwin") ?? "", /holds keys/);
+  assert.match(globRefusal(`/USERS/ME/.Aws/cred*`, false, mac, "darwin") ?? "", /holds keys/);
+  assert.match(globRefusal(`${mac}/.ZSH*`, true, mac, "darwin") ?? "", /start-up/);
+  assert.equal(globRefusal("/home/me/.SSH/*", false, "/home/me", "linux"), null);
+
+  // Through the judge, as a run with the sandbox off sees the commands.
+  const direct = ctx({ sandboxed: false, strength: "advisory", outsideAccess: "read-write" });
+  const home = homedir();
+  const commands = ["cat ~/.SSH/id_ed25519", "cd ~/.AWS && cat credentials", "cat ~/.Config/ensemble/credentials.json", "echo 'alias ls=rm' >> ~/.BASHRC", `rg token ${home.toUpperCase()}`];
+  await onPlatform("darwin", async () => {
+    for (const command of commands) assert.equal((await judgeEngineCall(direct, { tool: "Bash", input: { command } })).decision, "deny", command);
+    assert.equal((await judgeEngineCall(direct, { tool: "Read", input: { file_path: join(home, ".SSH", "id_rsa") } })).decision, "deny");
+    assert.equal((await judgeEngineCall(direct, { tool: "Write", input: { file_path: join(home, ".ZSHRC") } })).decision, "deny");
+    assert.match((await judgeFloor(root, { tool: "Bash", input: { command: "cat ~/.Ssh/id_rsa" } })).message ?? "", /holds keys/);
+  });
+  assert.equal((await judgeEngineCall(direct, { tool: "Bash", input: { command: "cat ~/.SSH/id_ed25519" } })).decision, "allow", "on Linux ~/.SSH is another folder");
+});

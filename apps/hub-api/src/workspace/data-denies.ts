@@ -21,6 +21,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { desktopDataDir } from "@ensemble/shared-types/desktop-discovery";
 import { browserDeniedPaths, ensembleDataHome } from "../browser/paths.js";
+import { withinAnyCase } from "./path-case.js";
 
 /** This checkout, as guard.ts names it (`ENSEMBLE_SOURCE`): a key file kept in it is denied with the code. */
 const SOURCE = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -121,8 +122,9 @@ export function ensembleDataDenies(options: Options = {}): string[] {
   return paths;
 }
 
-/** Whether a real path is Ensemble's own data (`ensembleDataDenies`). */
+/** Whether a real path is Ensemble's own data (`ensembleDataDenies`), its names in any case where disks find them so (path-case.ts). */
 export function isEnsembleData(real: string, options: Options = {}): boolean {
-  return ensembleDataDenies(options).some((path) => inside(path, real));
+  const platform = options.platform ?? process.platform;
+  return ensembleDataDenies(options).some((path) => withinAnyCase(path, real, true, platform));
 }
 

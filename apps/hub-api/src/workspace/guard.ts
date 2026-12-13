@@ -18,6 +18,7 @@ import { compileSeatbeltProfile, SECRET_HOME_PATHS } from "./sandbox/seatbelt.js
 import { expandWord, globRegex, parseShell, programArgv } from "./shell-parse.js";
 import { capabilities } from "./sandbox/spawn.js";
 import { ensembleDataDenies, isEnsembleData } from "./data-denies.js";
+import { caseInsensitiveDisks, foldCase, withinAnyCase } from "./path-case.js";
 import { dangerousArgv, dangerousMessage } from "../device-tools/dangerous.js";
 
 export class GuardError extends Error {
@@ -205,9 +206,12 @@ export function harmlessPath(real: string): boolean {
   return /^\/dev\/(null|zero|full|random|urandom|tty|stdin|stdout|stderr|fd\/\d+)$/.test(real) || /^\/proc\/(self|thread-self)\/fd\/\d+$/.test(real) || /^nul$/i.test(real);
 }
 
+/** A path compared as written. */
+const same = (path: string) => path;
+
 /** The computer's temporary folders, where tools write scratch files (`/dev/shm` is Linux's in memory). */
-export function inTemp(real: string): boolean {
-  return ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders", "/dev/shm", tmpdir()].some((root) => within(root, real));
+export function inTemp(real: string, fold: (path: string) => string = same): boolean {
+  return ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders", "/dev/shm", tmpdir()].some((root) => within(fold(root), fold(real)));
 }
 
 /**
@@ -244,9 +248,9 @@ const OTHER_PROCESS = /^\/proc\/(?!self\/|thread-self\/)[^/]+\/(task\/[^/]+\/)?(
 const PROCESS_PRIVATE = ["environ", "mem", "auxv", "pagemap", "stack", "syscall", "cwd", "root", "fd", "fdinfo", "map_files", "cmdline"];
 const OTHER_PROCESS_MESSAGE = "That is another program's environment, memory or files, which can hold its keys.";
 
-function underHome(home: string, real: string, names: string[]): string | undefined {
-  const rel = relative(home, real).split(/[\\/]/).join("/");
-  return names.find((name) => rel === name || rel.startsWith(`${name}/`));
+function underHome(home: string, real: string, names: string[], fold: (path: string) => string = same): string | undefined {
+  const rel = relative(fold(home), fold(real)).split(/[\\/]/).join("/");
+  return names.find((name) => rel === fold(name) || rel.startsWith(`${fold(name)}/`));
 }
 
 /**
@@ -261,44 +265,53 @@ const ACCOUNT_FOLDERS = ["/Users", "/home", "/System/Volumes/Data/home"];
  * (`SECRET_PATHS`) or another account's files, and never writes start-up files, system folders,
  * Ensemble's own code or the home folder itself. Everything else is the run's mode to decide:
  * tool caches, other projects, temporary folders and device files like /dev/null included.
+ * Where disks find names in any case (macOS, Windows: path-case.ts), the path is judged again with
+ * names compared in any case, so `~/.SSH/id_rsa` is refused like `~/.ssh/id_rsa`.
  */
-export function outsideRefusal(real: string, write: boolean, home = HOME): string | null {
-  if (harmlessPath(real)) return null;
-  if (throughProcess(real)) return "It names a file through an open file or another process's folder, so which file cannot be told. Name the file itself.";
-  if (OTHER_PROCESS.test(real)) return OTHER_PROCESS_MESSAGE;
+export function outsideRefusal(real: string, write: boolean, home = HOME, platform: string = process.platform): string | null {
+  return pathRefusal(real, write, home, platform, same) ?? (caseInsensitiveDisks(platform) ? pathRefusal(real, write, home, platform, foldCase) : null);
+}
+
+/** `outsideRefusal` with names compared through `fold`. */
+function pathRefusal(real: string, write: boolean, home: string, platform: string, fold: (path: string) => string): string | null {
+  const at = fold(real);
+  const inside = (root: string, path = real, allowEqual = true) => within(fold(root), fold(path), allowEqual);
+  if (harmlessPath(at)) return null;
+  if (throughProcess(at)) return "It names a file through an open file or another process's folder, so which file cannot be told. Name the file itself.";
+  if (OTHER_PROCESS.test(at)) return OTHER_PROCESS_MESSAGE;
   // `/proc/self/../1/environ`, `/proc/net/../root/…`: a `..` the links before it left unresolved (tools.ts `realOutside`).
-  if (/^\/(proc|dev)(\/|$)/.test(real) && real.split("/").includes("..")) return "It climbs out of a process's own files with `..`, so which file cannot be told. Name the file itself.";
+  if (/^\/(proc|dev)(\/|$)/.test(at) && at.split("/").includes("..")) return "It climbs out of a process's own files with `..`, so which file cannot be told. Name the file itself.";
   // The desktop app's data folder and this runtime's own (the testing CLI's, ENSEMBLE_DATA_HOME's): keys, database, browser profiles.
   // A run reads only the skills it was given there, before this floor (tools.ts `runSkillRead`).
-  if (isEnsembleData(real, { home })) return "Ensemble's own data is off limits.";
+  if (isEnsembleData(real, { home, platform })) return "Ensemble's own data is off limits.";
   // Ensemble's git helper runs with the person's GitHub token: nothing a run starts may touch it.
-  if (inAskpass(real)) return ASKPASS_OFF_LIMITS;
+  if (inAskpass(real, platform)) return ASKPASS_OFF_LIMITS;
   // Copies of the files attached to tasks, made for the run to read.
-  if (write && [knownWorkspace(), configuredWorkspace()].some((workspace) => within(join(workspace, "files"), real))) return "Attached files are read-only copies. Save your work in your own folder.";
-  if (write && (within(ENSEMBLE_SOURCE, real) || within(real, ENSEMBLE_SOURCE))) return "This is Ensemble's own code: a run does not change it.";
-  if (within(home, real, false)) {
-    const secret = underHome(home, real, SECRET_PATHS);
+  if (write && [knownWorkspace(), configuredWorkspace()].some((workspace) => inside(join(workspace, "files")))) return "Attached files are read-only copies. Save your work in your own folder.";
+  if (write && (inside(ENSEMBLE_SOURCE) || inside(real, ENSEMBLE_SOURCE))) return "This is Ensemble's own code: a run does not change it.";
+  if (inside(home, real, false)) {
+    const secret = underHome(home, real, SECRET_PATHS, fold);
     if (secret) return `~/${secret} holds keys, sign-ins or browser data.`;
-    const startup = write ? underHome(home, real, STARTUP_PATHS) : undefined;
+    const startup = write ? underHome(home, real, STARTUP_PATHS, fold) : undefined;
     if (startup) return `~/${startup} runs at sign-in or start-up, so a run does not change it.`;
-    const consent = write ? underHome(home, real, CONSENT_PATHS) : undefined;
+    const consent = write ? underHome(home, real, CONSENT_PATHS, fold) : undefined;
     if (consent) return `~/${consent} holds consent and permissions only the owner grants. Ask your owner to allow it themselves.`;
     return null;
   }
-  if (real === home) return write ? "Writing the home folder itself is refused." : null;
-  if (inTemp(real)) return null;
+  if (at === fold(home)) return write ? "Writing the home folder itself is refused." : null;
+  if (inTemp(real, fold)) return null;
   if (write) {
     for (const root of [...SYSTEM_ROOTS, ...windowsSystemRoots()]) {
-      if (within(root, real)) return `${root} holds the operating system or installed apps.`;
+      if (inside(root)) return `${root} holds the operating system or installed apps.`;
     }
   }
   // Homebrew on Linux lives in its own account's folder; reading its programs is fine.
-  if (!write && within("/home/linuxbrew", real)) return null;
+  if (!write && inside("/home/linuxbrew")) return null;
   const accounts = dirname(home) !== home ? [...ACCOUNT_FOLDERS, dirname(home)] : ACCOUNT_FOLDERS;
-  if (accounts.some((folder) => within(folder, real)) && !within(home, real) && !within("/Users/Shared", real)) {
+  if (accounts.some((folder) => inside(folder)) && !inside(home) && !inside("/Users/Shared")) {
     return "Another account's files are off limits.";
   }
-  if (write && (real === "/" || real === dirname(home))) return "Writing at the top of the disk is refused.";
+  if (write && (at === fold("/") || at === fold(dirname(home)))) return "Writing at the top of the disk is refused.";
   return null;
 }
 
@@ -306,14 +319,17 @@ export function outsideRefusal(real: string, write: boolean, home = HOME): strin
  * For a path with glob characters whose names cannot all be listed: why `outsideRefusal` would refuse a name it could
  * reach, matching its components against each protected folder's (keys and sign-ins, Ensemble's data and git helper;
  * for writes also start-up files, Ensemble's code and the system's folders), or a glob where an account's name stands
- * under a folder of accounts. null when it can reach none of them.
+ * under a folder of accounts. A glob component matches in any case; a plain name matches as the disk finds it, in any
+ * case on macOS and Windows (path-case.ts). null when it can reach none of them.
  */
-export function globRefusal(pattern: string, write: boolean, home = HOME): string | null {
+export function globRefusal(pattern: string, write: boolean, home = HOME, platform: string = process.platform): string | null {
   const split = (path: string) => path.split(process.platform === "win32" ? /[\\/]/ : "/").filter(Boolean);
   const parts = split(pattern);
   const glob = (part: string) => /[*?[]/.test(part);
+  // A name without glob characters is opened by the disk, which on macOS and Windows finds it in any case (path-case.ts).
+  const sameName = caseInsensitiveDisks(platform) ? (part: string, name: string) => foldCase(part) === foldCase(name) : (part: string, name: string) => part === name;
   // The words judged here have lost their quotes: every glob character counts, and a backslash is part of a name.
-  const fits = (index: number, name: string) => (glob(parts[index]!) ? (globRegex(parts[index]!.replace(/\\/g, "\\\\"))?.test(name) ?? true) : parts[index] === name);
+  const fits = (index: number, name: string) => (glob(parts[index]!) ? (globRegex(parts[index]!.replace(/\\/g, "\\\\"))?.test(name) ?? true) : sameName(parts[index]!, name));
   // A component that starts with `.` can match `..` (bash before 5.2, or without `globskipdots`): it climbs where the names before it lead.
   if (parts.some((part, index) => glob(part) && part.startsWith(".") && fits(index, ".."))) return "It can climb out of its folder with `..`, so which files it reaches cannot be told. Name the files themselves.";
   /**
@@ -351,10 +367,10 @@ export function globRefusal(pattern: string, write: boolean, home = HOME): strin
 /**
  * A folder that holds something no run may reach (keys and sign-ins, Ensemble's data, its git
  * helper, its own code): reading or writing inside it may be fine, but it is never handed to a run
- * as a whole folder, and never opened for writing in a sandbox.
+ * as a whole folder, and never opened for writing in a sandbox. Names count in any case where disks find them so (path-case.ts).
  */
-export function holdsProtected(real: string, home = HOME): boolean {
-  return protectedPaths(home).some((path) => within(real, path));
+export function holdsProtected(real: string, home = HOME, platform: string = process.platform): boolean {
+  return protectedPaths(home).some((path) => withinAnyCase(real, path, true, platform));
 }
 
 /** What `holdsProtected` looks for: Ensemble's data, its git helper, its own code, and the home folder's keys and sign-ins. */
@@ -411,9 +427,9 @@ export async function resolveWorkFolder(input: string): Promise<string> {
 /** Said of Ensemble's git helper (`<workspace>/.askpass`). */
 export const ASKPASS_OFF_LIMITS = "Ensemble's git sign-in helper is off limits.";
 
-/** A path in Ensemble's git helper folder (`<workspace>/.askpass`), which runs with the person's GitHub token: refused even in a run whose folder is the workspace. */
-export function inAskpass(real: string): boolean {
-  return [knownWorkspace(), configuredWorkspace()].some((workspace) => within(join(workspace, ".askpass"), real));
+/** A path in Ensemble's git helper folder (`<workspace>/.askpass`), in any case where disks find names in any case, which runs with the person's GitHub token: refused even in a run whose folder is the workspace. */
+export function inAskpass(real: string, platform: string = process.platform): boolean {
+  return [knownWorkspace(), configuredWorkspace()].some((workspace) => withinAnyCase(join(workspace, ".askpass"), real, true, platform));
 }
 
 /** A path the agent or terminal named, resolved inside root. Links that leave root are refused. */

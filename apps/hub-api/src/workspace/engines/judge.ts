@@ -19,6 +19,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { ASKPASS_OFF_LIMITS, checkGit, expandHome, GuardError, harmlessPath, inAskpass, isNeverProgram, isRemoteProgram, NETWORK_DEVICE, OTHER_ENVIRONMENTS, outsideRefusal, protectedPaths, shellPath, showsEnvironments, within } from "../guard.js";
 import { gitSubcommand } from "../clone.js";
 import { atEachPlace, braceExpand, everyValue, knownValues, MAX_COMMAND, parseShell } from "../shell-parse.js";
+import { withinAnyCase } from "../path-case.js";
 import { followedWords, searchedWords } from "./search-words.js";
 import {
   allowOrRefuse,
@@ -790,13 +791,14 @@ const searchRefused = (path: string): EngineAnswer => ({
 
 /**
  * A search reads everything under its folder (`real`, its real path), so it never starts from one that holds a folder
- * the run may not read (`protectedPaths`: keys and sign-ins, Ensemble's data and git helper, its own code), in any mode.
+ * the run may not read (`protectedPaths`: keys and sign-ins, Ensemble's data and git helper, its own code, their names in
+ * any case where disks find them so: path-case.ts), in any mode.
  * One in the run's own folder (`realRoot`) does not count, as names there pass; nor one `readable` lets the run read
  * (for a coding agent, what its floor lets it read: the skills it was given, Ensemble's code).
  */
 async function searchHolds(real: string, realRoot: string, readable: (path: string) => Promise<boolean> = async () => false, held: readonly string[] = protectedPaths()): Promise<boolean> {
   for (const path of held) {
-    if (within(real, path) && !within(realRoot, path) && !(await readable(path))) return true;
+    if (withinAnyCase(real, path) && !within(realRoot, path) && !(await readable(path))) return true;
   }
   return false;
 }
@@ -839,7 +841,7 @@ async function linkOut(start: string, realRoot: string, held: readonly string[],
       if (entry.isSymbolicLink()) {
         const target = await realpath(path).catch(() => null);
         if (!target || within(realRoot, target)) continue;
-        const into = held.some((one) => within(one, target)) && !(readable && (await readable(target)));
+        const into = held.some((one) => withinAnyCase(one, target)) && !(readable && (await readable(target)));
         if (into || (await searchHolds(target, realRoot, readable, held))) return path;
       } else if (entry.isDirectory() && entry.name !== ".git") queue.push(path);
     }
