@@ -1,7 +1,7 @@
 /**
  * A Code thread's team as the Agents tab shows it (docs/16 §9 Work as a team): the team strip over the lead's
- * message box, the right panel's Team, the roles' threads nested under their lead in the sessions, and the
- * lead's hand-offs in its turns. The team itself is hub-api's (`roles/team-run.ts` `teamView`).
+ * message box, the right panel's Team, the roles' threads' state and fold in the sessions (nested by `nestThreads` in
+ * `code-tree.ts`), and the lead's hand-offs in its turns. The team itself is hub-api's (`roles/team-run.ts` `teamView`).
  */
 import type { CodeThread, TeamChild, TeamChildState, TeamFinding, TeamReport, TeamSeverity } from "./api";
 import { ensembleTool } from "./code-agent";
@@ -53,22 +53,6 @@ export const CHILD_STATE_LABEL: Record<TeamChildState, string> = { queued: "Queu
 export function bareTitle(role: string, title: string): string {
   const prefix = `${role} · `;
   return title.startsWith(prefix) ? title.slice(prefix.length) : title;
-}
-
-/**
- * The lead's roles' threads, each under its lead, oldest first as the lead made them; every other thread (and a
- * role's thread whose lead is not listed, as when a search leaves it out) stays on its own.
- */
-export function nestTeams(threads: readonly CodeThread[]): { top: CodeThread[]; children: Map<string, CodeThread[]> } {
-  const listed = new Set(threads.map((row) => row.id));
-  const children = new Map<string, CodeThread[]>();
-  const top: CodeThread[] = [];
-  for (const thread of threads) {
-    if (thread.parentId && listed.has(thread.parentId)) children.set(thread.parentId, [...(children.get(thread.parentId) ?? []), thread]);
-    else top.push(thread);
-  }
-  for (const [id, rows] of children) children.set(id, [...rows].sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
-  return { top, children };
 }
 
 /** A team the person folded or opened in the sessions list; a fold keeps who needed them then (`asks`). */

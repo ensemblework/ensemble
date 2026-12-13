@@ -12,7 +12,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isCodeEngine } from "@ensemble/shared-types";
-import { ChevronRight, Copy, ExternalLink, Folder, FolderOpen, FolderPlus, GitBranch, House, MoreHorizontal, PanelLeft, Pin, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { ChevronRight, Copy, ExternalLink, Folder, FolderOpen, FolderPlus, GitBranch, GitFork, House, MoreHorizontal, PanelLeft, Pin, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { copyText } from "@/components/context-menu/builders";
@@ -20,9 +20,10 @@ import { openContextMenu } from "@/components/context-menu/menu-store";
 import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { useToast } from "@/components/toast";
 import { Popover, SkeletonRows, cx } from "@/components/ui";
-import { api, type AgentsProject, type CodeThread, type TeamChildState } from "@/lib/api";
+import { api, type AgentsProject, type CodeSubAgent, type CodeThread, type TeamChildState } from "@/lib/api";
 import { folderName, groupThreads, isLive, shortAgo, type ProjectFolder, type ThreadGroup } from "@/lib/code-agent";
-import { CHILD_STATE_LABEL, childStateOf, childUnfinished, nestTeams, teamFold, teamOpen, type TeamFold } from "@/lib/code-team";
+import { CHILD_STATE_LABEL, childStateOf, childUnfinished, teamFold, teamOpen, type TeamFold } from "@/lib/code-team";
+import { MAX_DEPTH, nestThreads, nestedTitle, subAgentRunning, subAgentTitle, treeRows, treeSummary, treeTitle, type NestedThread } from "@/lib/code-tree";
 import { usePersistentState } from "@/lib/prefs";
 import { useKeyLabel, useLinkNavigate } from "./quick-open";
 import { refreshThreads, threadMenu, threadState, useCodeThreads, useDeleteThread, useRenameThread, useSeenThreads } from "./agent-actions";
@@ -97,8 +98,9 @@ export function AgentSessions({
   const projects = useCodeProjects();
   const [pinned, setPinned] = usePersistentState<string[]>("ensemble.code.pinned", []);
   const [collapsed, setCollapsed] = usePersistentState<string[]>("ensemble.code.closedGroups", []);
-  // A lead's team shows under it while one of its roles is unfinished or it is open; a fold here is kept.
+  // What nests under a thread (its team, forks, sub-agents) shows while one of them is unfinished or it is open; a fold here is kept.
   const [teamsOpen, setTeamsOpen] = usePersistentState<Record<string, TeamFold>>("ensemble.code.teams", {});
+  const [subsOpen, setSubsOpen] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [more, setMore] = useState<string[]>([]);
@@ -112,8 +114,8 @@ export function AgentSessions({
 
   const all = useMemo(() => (threads.data?.threads ?? []).filter((row) => !machine || (row.place.deviceId ?? null) === (machine.deviceId ?? null)), [threads.data, machine?.deviceId]);
   const needle = query.trim().toLowerCase();
-  // A team's roles' threads go under their lead, not in a group of their own.
-  const nested = useMemo(() => nestTeams(needle ? all.filter((row) => row.title.toLowerCase().includes(needle)) : all), [all, needle]);
+  // A team's roles' threads go under their lead and forks under their thread, not in a group of their own (docs/16 §9 The sessions).
+  const nested = useMemo(() => nestThreads(needle ? all.filter((row) => row.title.toLowerCase().includes(needle)) : all, new Set(pinned)), [all, needle, pinned]);
   const groups = useMemo(() => {
     const list = groupThreads(nested.top, new Set(pinned), { projects: needle ? [] : projects.data?.projects ?? [], repos, deviceId, current: needle ? null : (current?.folder ?? null) });
     return needle ? list.filter((group) => group.threads.length) : list;
@@ -160,7 +162,7 @@ export function AgentSessions({
 
   const togglePin = (id: string) => setPinned((list) => (list.includes(id) ? list.filter((row) => row !== id) : [id, ...list].slice(0, 50)));
   const toggleGroup = (key: string) => setCollapsed((list) => (list.includes(key) ? list.filter((row) => row !== key) : [...list, key]));
-  // Folding a team while one of its roles is selected selects the lead, so the fold holds.
+  // Folding a thread while one nested under it is selected selects the thread, so the fold holds.
   const toggleTeam = (lead: CodeThread, team: CodeThread[], open: boolean) => {
     setTeamsOpen((map) => Object.fromEntries([...Object.entries(map).filter(([key]) => key !== lead.id), [lead.id, teamFold(team, !open)]].slice(-100)));
     if (open && team.some((row) => row.id === selected)) onSelect(lead);
@@ -224,7 +226,7 @@ export function AgentSessions({
   const target = deviceId ? ({ kind: "device", deviceId } as const) : ({ kind: "local" } as const);
 
   const renderGroup = (group: ThreadGroup) => {
-    const shut = collapsed.includes(group.key) && !needle && !group.threads.some((row) => row.id === selected || nested.children.get(row.id)?.some((child) => child.id === selected));
+    const shut = collapsed.includes(group.key) && !needle && !group.threads.some((row) => row.id === selected || nested.children.get(row.id)?.some((child) => child.thread.id === selected));
     const open = more.includes(group.key) || Boolean(needle);
     const shown = open ? group.threads : group.threads.slice(0, SHOWN);
     const Icon = group.kind === "pinned" ? Pin : Folder;
@@ -267,10 +269,18 @@ export function AgentSessions({
         {shut ? null : (
           <ul role="group">
             {shown.map((thread) => {
-              const team = nested.children.get(thread.id) ?? [];
-              const open = team.length > 0 && teamOpen(thread, team, selected, teamsOpen[thread.id]);
+              const below = nested.children.get(thread.id) ?? [];
+              const team = below.map((row) => row.thread);
+              const roles = below.filter((row) => row.relation === "role").map((row) => row.thread);
+              const subs = thread.subAgents ?? [];
+              const folds = team.length > 0 || subs.length > 0;
+              const fold = teamsOpen[thread.id];
+              // A sub-agent at work shows under its thread unless the person folded it.
+              const open = folds && (teamOpen(thread, team, selected, fold) || (fold === undefined && subs.some((sub) => subAgentRunning(sub, thread))));
+              // Only roles under it: "its team"; else what folds there ("1 fork, 3 sub-agents").
+              const summary = roles.length === below.length && !subs.length ? "its team" : treeSummary(thread, below);
               return (
-              <li key={thread.id} className={team.length ? "code-session-team" : undefined}>
+              <li key={thread.id} className={folds ? "code-session-team" : undefined}>
                 {renaming === thread.id ? (
                   <RenameRow
                     title={thread.title}
@@ -289,20 +299,28 @@ export function AgentSessions({
                     onRename={viewOnly ? null : () => setRenaming(thread.id)}
                     onDelete={viewOnly ? null : () => remove.mutate(thread.id)}
                     onMenu={(event) => openContextMenu(event, () => rowMenu(thread))}
-                    teamWorking={team.some((row) => childUnfinished(childStateOf(row)))}
+                    teamWorking={roles.some((row) => childUnfinished(childStateOf(row)))}
                   />
                 )}
-                {team.length ? (
+                {folds ? (
                   <>
-                    {renaming === thread.id ? null : <button type="button" className="code-session-fold" aria-expanded={open} aria-label={open ? "Hide its team" : "Show its team"} title={open ? "Hide its team" : "Show its team"} onClick={() => toggleTeam(thread, team, open)}>
+                    {renaming === thread.id ? null : <button type="button" className="code-session-fold" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} ${summary}`} title={`${open ? "Hide" : "Show"} ${summary}`} onClick={() => toggleTeam(thread, team, open)}>
                       <ChevronRight size={11} className={cx("transition-transform", open && "rotate-90")} aria-hidden />
                     </button>}
                     {open ? (
-                      <TeamRows
-                        lead={thread}
-                        team={team}
+                      <TreeRows
+                        root={thread}
+                        below={below}
                         selected={selected}
+                        expanded={subsOpen}
+                        renaming={renaming}
+                        onExpand={(id) => setSubsOpen((list) => (list.includes(id) ? list : [...list, id]))}
                         onOpen={onSelect}
+                        onRename={viewOnly ? null : (row) => setRenaming(row.id)}
+                        onRenamed={(row, title) => {
+                          setRenaming(null);
+                          if (title && title !== row.title) rename.mutate({ id: row.id, title });
+                        }}
                         onMenu={(row, event) => openContextMenu(event, () => rowMenu(row))}
                       />
                     ) : null}
@@ -582,46 +600,131 @@ function SessionRow({ thread, state, selected, onVisible, onOpen, onRename, onDe
 }
 
 /**
- * A lead's roles' threads under it, oldest first: each with its state (as the lead's own thread knows it once read,
- * else from its latest run), its provider, title (including its role) and compact age.
+ * What nests under a thread (docs/16 §9 The sessions): its team's roles' threads and its forks, at any depth, each with
+ * its state (a role's as the lead's own thread knows it once read, else from its latest run), and the sub-agents each
+ * thread's turns started, newest first. A sub-agent opens the thread whose turn started it.
  */
-function TeamRows({ lead, team, selected, onOpen, onMenu }: { lead: CodeThread; team: CodeThread[]; selected: string | null; onOpen: (thread: CodeThread) => void; onMenu: (thread: CodeThread, event: React.MouseEvent) => void }) {
+function TreeRows({ root, below, selected, expanded, renaming, onExpand, onOpen, onRename, onRenamed, onMenu }: {
+  root: CodeThread;
+  below: NestedThread[];
+  selected: string | null;
+  expanded: readonly string[];
+  renaming: string | null;
+  onExpand: (threadId: string) => void;
+  onOpen: (thread: CodeThread) => void;
+  onRename: ((thread: CodeThread) => void) | null;
+  onRenamed: (thread: CodeThread, title: string | null) => void;
+  onMenu: (thread: CodeThread, event: React.MouseEvent) => void;
+}) {
   // The lead's thread, when it has been read: it knows a role waiting on a question. Never fetched from here.
-  const detail = useQuery({ queryKey: ["code-thread", lead.id], queryFn: () => api.codeThread(lead.id), enabled: false });
+  const detail = useQuery({ queryKey: ["code-thread", root.id], queryFn: () => api.codeThread(root.id), enabled: false });
   const known = new Map((detail.data?.children ?? []).map((row) => [row.id, row.state]));
+  const rows = treeRows(root, below, new Set(expanded));
   return (
-    <ul role="group" aria-label={`${lead.title}: its team`} data-testid="agent-session-team">
-      {team.map((row) => (
-        <li key={row.id}>
-          <ChildRow thread={row} state={known.get(row.id) ?? childStateOf(row)} selected={row.id === selected} onOpen={() => onOpen(row)} onMenu={(event) => onMenu(row, event)} />
-        </li>
-      ))}
+    <ul role="group" aria-label={`${root.title}: nested sessions`} data-testid="agent-session-team">
+      {rows.map((item) => {
+        const depth = Math.min(MAX_DEPTH, item.kind === "thread" ? item.row.depth : item.depth);
+        if (item.kind === "more") {
+          return (
+            <li key={item.key} data-depth={depth}>
+              <button type="button" className="agent-more is-nested" onClick={() => onExpand(item.owner.id)}>
+                Show {item.hidden} more {item.hidden === 1 ? "sub-agent" : "sub-agents"}
+              </button>
+            </li>
+          );
+        }
+        if (item.kind === "sub") {
+          return (
+            <li key={item.key} data-depth={depth}>
+              <SubAgentRow sub={item.sub} owner={item.owner} onOpen={() => onOpen(item.owner)} />
+            </li>
+          );
+        }
+        const { thread, relation } = item.row;
+        return (
+          <li key={item.key} data-depth={depth}>
+            {renaming === thread.id && relation === "fork" ? (
+              <RenameRow title={thread.title} onDone={(title) => onRenamed(thread, title)} />
+            ) : (
+              <ChildRow
+                row={item.row}
+                state={(relation === "role" ? known.get(thread.id) : undefined) ?? childStateOf(thread)}
+                selected={thread.id === selected}
+                onOpen={() => onOpen(thread)}
+                onRename={relation === "fork" && onRename ? () => onRename(thread) : null}
+                onMenu={(event) => onMenu(thread, event)}
+              />
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
-function ChildRow({ thread, state, selected, onOpen, onMenu }: { thread: CodeThread; state: TeamChildState; selected: boolean; onOpen: () => void; onMenu: (event: React.MouseEvent) => void }) {
+function ChildRow({ row, state, selected, onOpen, onRename, onMenu }: { row: NestedThread; state: TeamChildState; selected: boolean; onOpen: () => void; onRename: (() => void) | null; onMenu: (event: React.MouseEvent) => void }) {
+  const { thread, relation, parent } = row;
   const ago = shortAgo(thread.updatedAt);
   const age = ago.length <= 3 ? ago : `${Math.min(99, Math.floor((Date.now() - Date.parse(thread.updatedAt)) / 31_536_000_000))}y`;
+  const shown = nestedTitle(row);
   return (
     <button
       type="button"
       className={cx("code-session is-child", selected && "is-selected")}
       aria-current={selected ? "true" : undefined}
-      title={thread.title}
+      title={relation === "fork" ? `${treeTitle(parent.title, shown)} · a fork` : thread.title}
       onClick={onOpen}
+      onDoubleClick={onRename ?? undefined}
       onContextMenu={onMenu}
+      onKeyDown={(event) => {
+        if (event.key === "F2" && onRename) {
+          event.preventDefault();
+          onRename();
+        }
+      }}
       data-testid="agent-session-child"
+      data-relation={relation}
       data-state={state}
     >
       <span className="agent-thread-mark" title={CHILD_STATE_LABEL[state]} data-team-state={state}>
         <ProviderLogo id={thread.last?.engine && isCodeEngine(thread.last.engine) ? thread.last.engine : "ensemble"} size={12} />
       </span>
+      {relation === "fork" ? <GitFork size={11} className="shrink-0 text-faint" aria-hidden /> : null}
       <span className={cx("min-w-0 flex-1 truncate", state === "failed" ? "text-danger" : state === "needs_you" ? "font-medium text-warn" : "text-faint")}>
-        {thread.title}
-        <span className="sr-only">, {CHILD_STATE_LABEL[state]}</span>
+        {shown}
+        <span className="sr-only">, {relation === "fork" ? `a fork of ${parent.title}, ` : ""}{CHILD_STATE_LABEL[state]}</span>
       </span>
       <time className="code-session-time" dateTime={thread.updatedAt} title={thread.updatedAt}>{age}</time>
+    </button>
+  );
+}
+
+const SUB_AGENT_KIND: Record<CodeSubAgent["kind"], string> = { inside: "Ran inside this session", thread: "A thread of its own", chat: "A chat of its own" };
+
+/** A sub-agent a turn started: what it was for, its agent's mark, and the model when its agent named one. */
+function SubAgentRow({ sub, owner, onOpen }: { sub: CodeSubAgent; owner: CodeThread; onOpen: () => void }) {
+  const running = subAgentRunning(sub, owner);
+  const title = subAgentTitle(sub);
+  const ago = shortAgo(sub.at);
+  const model = shortModel(sub.model);
+  return (
+    <button
+      type="button"
+      className="code-session is-child is-sub"
+      title={[treeTitle(owner.title, title), SUB_AGENT_KIND[sub.kind], model].filter(Boolean).join(" · ")}
+      onClick={onOpen}
+      data-testid="agent-session-sub"
+      data-state={running ? "running" : "done"}
+    >
+      <span className="agent-thread-mark" title={running ? "Running" : "Done"} data-team-state={running ? "running" : "done"}>
+        <ProviderLogo id={isCodeEngine(sub.engine) ? sub.engine : "ensemble"} size={11} />
+      </span>
+      <span className="min-w-0 flex-1 truncate text-faint">
+        {title}
+        <span className="sr-only">, a sub-agent of {owner.title}, {running ? "Running" : "Done"}</span>
+      </span>
+      {model ? <span className="code-session-model">{model}</span> : null}
+      <time className="code-session-time" dateTime={sub.at} title={sub.at}>{ago.length <= 3 ? ago : ""}</time>
     </button>
   );
 }
