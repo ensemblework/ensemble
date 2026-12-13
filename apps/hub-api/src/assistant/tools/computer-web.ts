@@ -9,7 +9,7 @@ import { deviceOnline } from "../../devices/constants.js";
 import { CodeAnswer, READ_API, SEARCH_API, WEB_API, type WEB_REQUEST_TOOLS } from "../../remote/contract.js";
 import { deviceOwners } from "../../subscriptions/turn.js";
 import { ensembleWebOn } from "../../node/web-beta.js";
-import type { ToolContext } from "../types.js";
+import type { ToolContext, ToolResult } from "../types.js";
 
 export type ComputerWebAnswer = { computer: string; summary: string; result: Record<string, unknown> };
 
@@ -89,6 +89,33 @@ export const COMPUTER_NOTHING = "This computer's search found nothing about it. 
 /** Nothing found on the computer, in its own words when they say why: no engine could answer, and where else to look. */
 export const computerNothing = (summary: string) => (/^No search engine is available/.test(summary) ? summary : COMPUTER_NOTHING);
 export const LOCAL_ONLY_NOTHING = "No computer of yours answered this search, and this run keeps searches to the computer.";
+
+/**
+ * Why the computer's search found nothing, in its own words: each engine's note that is not a plain "ok" (paused until
+ * a time, a check it showed, found nothing), else its summary when that says why, else that it found nothing about it.
+ */
+export function computerNothingWhy(summary: string, tried: unknown): string {
+  const notes = (Array.isArray(tried) ? (tried as Array<{ status?: unknown; note?: unknown }>) : [])
+    .filter((row) => row.status !== "ok" && typeof row.note === "string" && row.note.trim())
+    .map((row) => String(row.note).trim().replace(/\.$/, ""));
+  if (notes.length) return `its search found nothing (${[...new Set(notes)].join("; ")}).`.slice(0, 600);
+  if (/^No search engine is available/.test(summary)) return summary.split(/(?<=\.)\s/)[0]!;
+  return "its search found nothing about it.";
+}
+
+/** Who answered instead of the computer, and why, in a line ("Searched by Ensemble's server, not Mira's laptop: …"). */
+export const fellBackLine = (what: "searched" | "read", computer: string | null, why: string) => `${what === "searched" ? "Searched" : "Read"} by Ensemble's server, not ${computer ?? "your owner's computer"}: ${why.trim()}`;
+
+/**
+ * A result of the Hub's own path when the computer was asked first and did not answer it: the result as it is, with
+ * who answered and why in its summary and data, so the model, its owner and an eval can tell it from the computer's.
+ * `computer` is the computer's name, or null when none answered (a node's turn: its owner's); `why` is a sentence.
+ */
+export function fellBack(result: ToolResult, what: "searched" | "read", computer: string | null, why: string, tried?: unknown): ToolResult {
+  const line = fellBackLine(what, computer, why);
+  const data = result.data && typeof result.data === "object" && !Array.isArray(result.data) ? (result.data as Record<string, unknown>) : {};
+  return { ...result, summary: `${result.summary.trim()} ${line}`, data: { ...data, fellBack: { ...(computer ? { computer } : {}), why: why.trim(), ...(Array.isArray(tried) && tried.length ? { tried } : {}) } } };
+}
 
 /**
  * A page read the computer answered: its page, or why it was not read. Final either way (no read on the Hub instead):

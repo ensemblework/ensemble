@@ -632,6 +632,8 @@ test("hub_web_search and hub_read_web_page ask the owner's computer first (free,
   const device = computer(laptop.id, key, (request) =>
     request.name === "web_read" && String((request.input as { url?: unknown }).url).includes("private.example")
       ? { status: 200, body: { ok: true, summary: "Read 0 pages.", result: { pages: [], failed: [{ url: (request.input as { url?: unknown }).url, why: "A site your owner never wants captured: not read.", refused: true }] }, evidence: [], refused: [] } }
+      : request.name === "web_search" && String((request.input as { query?: unknown }).query).includes("mediapipe")
+      ? { status: 200, body: { ok: true, summary: "No search engine is available on this computer right now (duckduckgo: paused, mojeek: paused).", result: { query: "site:ai.google.dev mediapipe", hits: [], tried: [{ engine: "duckduckgo", status: "paused", note: "DuckDuckGo is not asked until 19:49 (this computer's time), after a check" }, { engine: "mojeek", status: "paused", note: "Mojeek is not asked until 19:52 (this computer's time), after a check" }], cached: false }, evidence: [], refused: [] } }
       : request.name === "web_search"
       ? { status: 200, body: { ok: true, summary: "2 results.", result: { query: "node.js 24 lts", hits: [{ title: "Node.js 24 (LTS)", url: "https://nodejs.org/en/blog/release/v24.11.0", snippet: "The LTS release.", published: new Date().toISOString().slice(0, 10), source: "nodejs.org", engine: "duckduckgo" }, { title: "Node.js 24 (LTS) is out", url: "https://nodejs.org/en/blog/announcements/v24", snippet: "Older.", published: "2025-10-28", source: "nodejs.org", engine: "duckduckgo" }], tried: [{ engine: "duckduckgo", status: "ok", found: 8, about: 1 }], cached: false }, evidence: [], refused: [] } }
       : { status: 200, body: { ok: true, summary: "Read 1 page.", result: { pages: [{ url: "https://nodejs.org/en/about/previous-releases", landed: "https://nodejs.org/en/about/previous-releases", title: "Node.js Releases", markdown: "# Node.js Releases\n\nv24 is LTS.", truncated: false, chars: 30, metadata: {}, via: "fetch" }], failed: [] }, evidence: [], refused: [] } },
@@ -670,6 +672,15 @@ test("hub_web_search and hub_read_web_page ask the owner's computer first (free,
     const again = (await replies(mira, room.id, nodeId)).at(-1)!.data.tools as Array<{ name: string; summary: string }>;
     assert.equal(again[0]!.name, "hub_web_search");
     assert.doesNotMatch(again[0]!.summary, /this computer's search/i);
+    assert.match(again[0]!.summary, /Searched by Ensemble's server, not your owner's computer: Update Ensemble on Mira's laptop to use web_search/, "the server's answer says why the computer did not answer");
+
+    // The computer answered but found nothing (its engines paused): the server's search answers, and says so with the engines' notes.
+    await h.prisma.device.update({ where: { id: laptop.id }, data: { capabilities: { folders: ["app"], engines: ["claude-code"], nodeTools: 2, browser: 6, capture: { browser: true } } } });
+    script = (turn) => (turn.transcript.includes("look up mediapipe") ? { calls: [{ name: "hub_web_search", arguments: { query: "site:ai.google.dev mediapipe" } }], then: "Done." } : { text: "ok" });
+    await say(mira, room.id, "look up mediapipe");
+    assert.equal(device.heard.length, 4, "the computer was asked");
+    const paused = (await replies(mira, room.id, nodeId)).at(-1)!.data.tools as Array<{ name: string; summary: string }>;
+    assert.match(paused[0]!.summary, /Searched by Ensemble's server, not Mira's laptop: its search found nothing \(DuckDuckGo is not asked until 19:49 \(this computer's time\), after a check; Mojeek is not asked until 19:52/);
   } finally {
     device.stop();
   }

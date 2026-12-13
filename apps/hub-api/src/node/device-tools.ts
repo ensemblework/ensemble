@@ -27,7 +27,7 @@ import { BROWSER_TOOLS } from "../browser/tool-specs.js";
 import { graphTools } from "../assistant/tools/graph.js";
 import { webPageTools } from "../assistant/tools/web-page.js";
 import { trustForIngested } from "../bridge/text.js";
-import { COMPUTER_FOUND, computerNothing, computerReadFailure, computerReadNotRead, computerSearchInput, computerSearchResults, LOCAL_ONLY_NOTHING, webLocalOnly } from "../assistant/tools/computer-web.js";
+import { COMPUTER_FOUND, computerNothing, computerNothingWhy, computerReadFailure, computerReadNotRead, computerSearchInput, computerSearchResults, fellBack, fellBackLine, LOCAL_ONLY_NOTHING, webLocalOnly } from "../assistant/tools/computer-web.js";
 import { findInSnapshot } from "../browser/find.js";
 import { flightQuery, FLIGHTS_NOT_SHOP } from "../browser/flights/parse.js";
 import { moneyClick, moneyClickAt, moneyClickMessage, moneyInForm, moneyOnPage, refLabel, unknownTargetMessage } from "../browser/risky.js";
@@ -1173,25 +1173,32 @@ export function captureTools(scope: NodeScope, folders: readonly string[] = []):
  * whichever agent the node runs on, and none of Ensemble's included search spent. Same names and inputs as the Hub's,
  * so a node uses them as it always has. News stays on the server's feeds; a day range that ends today becomes the
  * computer's freshness (assistant/tools/computer-web.ts). When no computer answers (none online, one too old, a
- * refusal) or it finds nothing, the Hub's own path answers, as before; `ENSEMBLE_WEB_LOCAL_ONLY=1` keeps it to the computer.
+ * refusal) or it finds nothing, the Hub's own path answers, and its result says so and why (`fellBack`: the computer's
+ * reason, or its engines' notes); `ENSEMBLE_WEB_LOCAL_ONLY=1` keeps it to the computer.
  */
 function computerFirstWebTools(send: (ctx: ToolContext, computer: string | undefined, name: string, input: Record<string, unknown>, raw: unknown) => Promise<Called | ToolResult>): AnyHubTool[] {
   const hubSearch = graphTools.find((tool) => tool.name === "hub_web_search")!;
   const hubRead = webPageTools.find((tool) => tool.name === "hub_read_web_page")!;
-  type Asked = { kind: "answer"; summary: string; result: Record<string, unknown> } | { kind: "as-is"; value: ToolResult };
-  /** The computer's answer, a result to give as it is (a card the owner answers), or null when no computer answered. */
-  const ask = async (ctx: ToolContext, name: string, input: Record<string, unknown>): Promise<Asked | null> => {
+  type Asked =
+    | { kind: "answer"; computer: string; summary: string; result: Record<string, unknown> }
+    | { kind: "as-is"; value: ToolResult }
+    /** No computer answered: why, in a sentence (none online, too old, its owner's rules, its error). */
+    | { kind: "none"; computer: string | null; why: string };
+  /** The computer's answer, a result to give as it is (a card the owner answers), or why no computer answered. */
+  const ask = async (ctx: ToolContext, name: string, input: Record<string, unknown>): Promise<Asked> => {
     try {
       const done = await send(ctx, undefined, name, input, input);
       if (isResult(done)) return { kind: "as-is", value: done };
       const answer = NodeCaptureAnswer.safeParse(done.body);
-      if (!answer.success || !answer.data.ok) return null;
-      return { kind: "answer", summary: answer.data.summary ?? "", result: (answer.data.result ?? {}) as Record<string, unknown> };
+      if (!answer.success) return { kind: "none", computer: done.device.name, why: "it gave no answer Ensemble could read." };
+      if (!answer.data.ok) return { kind: "none", computer: done.device.name, why: sentence(answer.data.error?.message ?? "it could not do it.") };
+      return { kind: "answer", computer: done.device.name, summary: answer.data.summary ?? "", result: (answer.data.result ?? {}) as Record<string, unknown> };
     } catch (error) {
-      if (error instanceof ToolBlockedError && !webLocalOnly()) return null;
+      if (error instanceof ToolBlockedError && !webLocalOnly()) return { kind: "none", computer: null, why: sentence(error.message) };
       throw error;
     }
   };
+  const sentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
   // The Hub's own path, without asking the computer a second time.
   const hubPath = (tool: AnyHubTool, ctx: ToolContext, raw: unknown) => tool.run({ ...ctx, noComputerWeb: true }, raw as never);
   const search = defineTool({
@@ -1202,12 +1209,14 @@ function computerFirstWebTools(send: (ctx: ToolContext, computer: string | undef
       const local = computerSearchInput(raw as Parameters<typeof computerSearchInput>[0]);
       if (local) {
         const answer = await ask(ctx, "web_search", local);
-        if (answer?.kind === "as-is") return answer.value;
-        const results = answer?.kind === "answer" ? computerSearchResults(answer.result, raw as { date_after?: string; date_before?: string }) : [];
-        if (answer?.kind === "answer" && (results.length || webLocalOnly())) {
+        if (answer.kind === "as-is") return answer.value;
+        const results = answer.kind === "answer" ? computerSearchResults(answer.result, raw as { date_after?: string; date_before?: string }) : [];
+        if (answer.kind === "answer" && (results.length || webLocalOnly())) {
           return toolOk(results.length ? COMPUTER_FOUND(results.length) : computerNothing(answer.summary), { results, provider: "computer", tried: answer.result.tried, note: answer.summary, ...trustForIngested("web") });
         }
-        if (webLocalOnly()) return toolOk(LOCAL_ONLY_NOTHING, { results: [], provider: "unavailable" });
+        if (webLocalOnly()) return toolOk(LOCAL_ONLY_NOTHING, { results: [], provider: "unavailable", ...(answer.kind === "none" ? { why: answer.why } : {}) });
+        const server = await hubPath(hubSearch, ctx, raw);
+        return answer.kind === "answer" ? fellBack(server, "searched", answer.computer, computerNothingWhy(answer.summary, answer.result.tried), answer.result.tried) : fellBack(server, "searched", answer.computer, answer.why);
       }
       return hubPath(hubSearch, ctx, raw);
     },
@@ -1219,17 +1228,23 @@ function computerFirstWebTools(send: (ctx: ToolContext, computer: string | undef
       const input = raw as { url: string; focus?: string; archive?: boolean };
       if (!input.archive) {
         const answer = await ask(ctx, "web_read", { url: input.url, ...(input.focus ? { focus: input.focus } : {}) });
-        if (answer?.kind === "as-is") return answer.value;
-        const page = answer?.kind === "answer" ? ((answer.result.pages as Array<Record<string, unknown>> | undefined) ?? [])[0] : undefined;
+        if (answer.kind === "as-is") return answer.value;
+        const page = answer.kind === "answer" ? ((answer.result.pages as Array<Record<string, unknown>> | undefined) ?? [])[0] : undefined;
         if (page) {
           return toolOk(`Read “${String(page.title || page.landed)}” on this computer (${String(page.via)}).`, { url: page.landed, title: page.title, text: page.markdown, truncated: page.truncated, chars: page.chars, metadata: page.metadata, provider: "computer", ...trustForIngested("web") });
         }
         // The computer answered without the page: its reason is final, and an owner's refusal is never read on the Hub instead.
-        if (answer?.kind === "answer") {
+        if (answer.kind === "answer") {
           const told = computerReadNotRead("This computer", computerReadFailure(answer.result));
           throw new ToolBlockedError(told.message, told.remedy);
         }
-        if (webLocalOnly()) return toolOk("No computer answered, and this run keeps page reads to the computer.", { provider: "unavailable" });
+        if (webLocalOnly()) return toolOk("No computer answered, and this run keeps page reads to the computer.", { provider: "unavailable", why: answer.why });
+        try {
+          return fellBack(await hubPath(hubRead, ctx, raw), "read", answer.computer, answer.why);
+        } catch (error) {
+          if (error instanceof ToolBlockedError) throw new ToolBlockedError(`${error.message.trim()} ${fellBackLine("read", answer.computer, answer.why)}`, error.remedy);
+          throw error;
+        }
       }
       return hubPath(hubRead, ctx, raw);
     },
