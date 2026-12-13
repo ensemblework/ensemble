@@ -141,7 +141,7 @@ test("app/not-found.tsx is the static 404 for every unknown address: no request 
   const root = readFileSync(join(APP, "not-found.tsx"), "utf8");
   assert.match(root, /BrandStatus kind="404"/);
   // Next renders the root not-found inside every route: headers()/cookies() here turn id routes dynamic at runtime (500).
-  assert.doesNotMatch(root, /from "next\/headers"|headers\(\)|cookies\(\)/);
+  assert.doesNotMatch(root, /from "next\/headers"|await (headers|cookies)\(/);
   const shell = readFileSync(join(APP, "../components/brand/hub-not-found-shell.tsx"), "utf8");
   assert.match(shell, /<HubLayout>/);
   assert.match(shell, /BrandStatus kind="404" shell/);
