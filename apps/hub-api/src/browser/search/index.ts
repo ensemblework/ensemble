@@ -13,7 +13,8 @@
  * sparingly: the same search is answered from a cache for 15 minutes, and so is a search in the same family
  * (most of its words in a recent one's, whose results are enough about it); one engine is asked at most every
  * 10 seconds and 20 times an hour, all of them 60 times an hour; and an engine that shows a check pauses for
- * 30 minutes, doubling to 6 hours, kept across restarts (`<data>/web/engines.json`). A check is never passed,
+ * 30 minutes, doubling to 6 hours, kept across restarts (`<data>/web/engines.json`), back to 30 minutes when the
+ * check comes 6 hours or more after its last pause ended (`STRIKES_DECAY_MS`). A check is never passed,
  * waited out or clicked. Each engine's outcome is said in plain words the model can quote (`EngineTry.note`).
  */
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -40,6 +41,12 @@ export const ENGINE_PER_HOUR = 20;
 export const ALL_PER_HOUR = 60;
 const PAUSE_MS = 30 * 60_000;
 const MAX_PAUSE_MS = 6 * 60 * 60_000;
+/**
+ * A check that comes this long after the engine's last pause ended starts a new run of checks (30 minutes again).
+ * Counted from the pause's end, not from the check: a computer still flagged meets a check on its first search after
+ * each pause, and that run keeps doubling.
+ */
+export const STRIKES_DECAY_MS = 6 * 60 * 60_000;
 const CACHE_MS = 15 * 60_000;
 const CACHE_SIZE = 500;
 /** At most this many engines answer one search. */
@@ -147,12 +154,18 @@ export class SearchState {
     await this.save();
   }
 
-  /** A check: paused 30 minutes, doubling with each check in a row, at most 6 hours. */
+  /**
+   * A check: paused 30 minutes, doubling with each check in a row, at most 6 hours. A check 6 hours or more after the
+   * last pause ended (`STRIKES_DECAY_MS`) is the first of a new run.
+   */
   async pause(family: string, why: string): Promise<number> {
+    await this.load();
     const state = this.family(family);
+    const now = this.now();
+    if (state.pausedUntil !== undefined && now - state.pausedUntil >= STRIKES_DECAY_MS) delete state.strikes;
     state.strikes = (state.strikes ?? 0) + 1;
     const ms = Math.min(MAX_PAUSE_MS, PAUSE_MS * 2 ** (state.strikes - 1));
-    state.pausedUntil = this.now() + ms;
+    state.pausedUntil = now + ms;
     state.why = why.slice(0, 120);
     await this.save();
     return ms;
