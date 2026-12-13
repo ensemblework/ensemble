@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api, type AgentDecisionRecord } from "@/lib/api";
 import { ToastProvider } from "@/components/toast";
 import { DecidedForYou } from "./decided-for-you";
+import { decidedSeenKey, decidedUnread } from "@/lib/needs-me";
 (globalThis as { React?: typeof React }).React = React;
 // Next's Link schedules its prefetch with `self.requestIdleCallback`.
 (globalThis as { self?: unknown }).self ??= globalThis;
@@ -43,9 +44,10 @@ async function mount(rows: AgentDecisionRecord[]) {
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
   const dismissed: string[] = [];
-  const old = { decidedForYou: api.decidedForYou, dismissDecided: api.dismissDecided };
+  const old = { decidedForYou: api.decidedForYou, dismissDecided: api.dismissDecided, shell: api.shell };
   let list = rows;
   api.decidedForYou = async () => ({ decisions: list });
+  api.shell = (async () => ({ space: { id: "space-1" } })) as unknown as typeof api.shell;
   api.dismissDecided = async (id: string) => {
     dismissed.push(id);
     list = list.filter((row) => row.id !== id);
@@ -58,6 +60,7 @@ async function mount(rows: AgentDecisionRecord[]) {
     async done() {
       api.decidedForYou = old.decidedForYou;
       api.dismissDecided = old.dismissDecided;
+      api.shell = old.shell;
       await act(async () => root.unmount());
       host.remove();
     },
@@ -112,5 +115,21 @@ test("Dismiss clears one at once; with none left the section is gone", async () 
     assert.equal(view.host.querySelector('[data-testid="decided-for-you"]'), null);
   } finally {
     await view.done();
+  }
+});
+
+test("opening Decided for you marks its newest question read, so the sidebar's dot goes", async () => {
+  const key = decidedSeenKey("space-1");
+  window.localStorage.removeItem(key);
+  const newest = new Date(Date.now() - 60_000).toISOString();
+  const view = await mount([decided({ id: "d2", autoDecidedAt: newest }), decided()]);
+  try {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    const seen = JSON.parse(window.localStorage.getItem(key) ?? "null") as string | null;
+    assert.equal(seen, newest);
+    assert.equal(decidedUnread(newest, seen), false);
+  } finally {
+    await view.done();
+    window.localStorage.removeItem(key);
   }
 });

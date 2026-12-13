@@ -20,6 +20,7 @@ import { defaultSpaceName } from "../spaces/store.js";
 import { accountIdOf, ownsOpenSpace } from "../lib/auth.js";
 import { displayName, initialsOf } from "../sharing/store.js";
 import { needsMeCounts } from "../node/needs-me.js";
+import { newestDecidedForYou } from "../workspace/ask-timers.js";
 
 async function countOrZero(query: Promise<number>): Promise<number> {
   try {
@@ -35,7 +36,7 @@ export async function viewRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/shell", async (request, reply) => {
     const userId = request.userId;
     const accountId = accountIdOf(request);
-    const [user, needs, settings, sync, undo, members, recipients, hostCode, publicLinks] = await Promise.all([
+    const [user, needs, settings, sync, undo, members, recipients, hostCode, publicLinks, decidedAt] = await Promise.all([
       prisma.user.findUnique({ where: { id: userId } }),
       // Ensemble Node's cards are the account's own: they count in its own space only (node/needs-me.ts).
       needsMeCounts(prisma, userId, accountId),
@@ -47,6 +48,7 @@ export async function viewRoutes(app: FastifyInstance): Promise<void> {
       // The same check as `requireHostAccess` in front of `/api/code/*`.
       canUseHostCredentials(userId).catch(() => false),
       countOrZero(prisma.publicLink.count({ where: { spaceId: userId } })),
+      newestDecidedForYou(prisma, userId).catch(() => null),
     ]);
     if (!user && request.authVia !== "bypass") return reply.code(401).send({ error: "Sign in." });
     // Inside a space, `user` is the space. Who you are (name, email, verification) is the signed-in account.
@@ -99,6 +101,8 @@ export async function viewRoutes(app: FastifyInstance): Promise<void> {
       needsMe: needs.total,
       /** Ensemble Node cards its sessions raise, waiting for this account (GET /api/node/approvals). */
       nodeApprovals: needs.nodeApprovals,
+      /** When Needs me's Decided for you last got a question (null: it holds none): the sidebar's unread dot. */
+      decidedForYouAt: decidedAt?.toISOString() ?? null,
       attention: owner ? flags.filter(Boolean).length : 0,
       canUndo: undo.canUndo,
       canRedo: undo.canRedo,

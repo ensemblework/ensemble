@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { basename } from "node:path";
 import type { FastifyInstance } from "fastify";
-import { MODULE_DENIED, moduleForPath, hasModule, runPlanUsageOf, usageChanges, type SubscriptionProvider, type UsageChange } from "@ensemble/shared-types";
+import { ENGINE_LABELS, isCodeEngine, MODULE_DENIED, moduleForPath, hasModule, runPlanUsageOf, usageChanges, type SubscriptionProvider, type UsageChange } from "@ensemble/shared-types";
 import { appendLedger } from "../lib/ledger.js";
 import { hasPrice, providerFor, shownCost, UNPRICED_PROVIDERS } from "../lib/pricing.js";
 import { loadSettings } from "../lib/settings.js";
@@ -57,7 +57,7 @@ const JOB_FACTS = {
   finishedAt: true,
 } as const;
 
-type JobFactsRow = {
+export type JobFactsRow = {
   context: unknown;
   id: string;
   kind: string;
@@ -99,15 +99,13 @@ type JobFactsRow = {
 /** How many of the period's calls Metrics lists under Most recent calls. */
 const RECENT_CALLS = 40;
 
-const ENGINES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "cursor-agent": "Cursor", "copilot-cli": "GitHub Copilot" };
-
 /**
  * The agent job behind a run, as the run page shows it: which harness ran it, the model asked for and
  * the one that answered, where it ran and under what limits, and what it cost. No paths on this server.
  */
-function jobFacts(job: JobFactsRow) {
+export function jobFacts(job: JobFactsRow) {
   const evidence = (job.evidence && typeof job.evidence === "object" && !Array.isArray(job.evidence) ? job.evidence : {}) as Record<string, unknown>;
-  const engine = job.kind === "code" && job.provider && ENGINES[job.provider] ? job.provider : "ensemble";
+  const engine = job.kind === "code" && isCodeEngine(job.provider) ? job.provider : "ensemble";
   const mine = (job.runnerAccountId ?? null) === actorFor(job.userId);
   const prepared = job.events[0]?.data;
   const reportedRoot = typeof prepared === "object" && prepared !== null && "root" in prepared && typeof prepared.root === "string" ? prepared.root : null;
@@ -119,7 +117,7 @@ function jobFacts(job: JobFactsRow) {
     kind: job.kind,
     status: job.status,
     engine,
-    engineName: ENGINES[engine] ?? "Ensemble agent",
+    engineName: engine === "ensemble" ? "Ensemble agent" : ENGINE_LABELS[engine],
     provider: engine === "ensemble" ? job.provider : null,
     model: job.model,
     modelUsed: typeof evidence.model === "string" && evidence.model ? evidence.model : null,
@@ -500,7 +498,7 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
       ...recorded,
       ...steps
         // External-engine Result carries the whole run; intermediate Message snapshots overlap it.
-        .filter(step => !ENGINES[step.run.workspaceJob?.provider ?? ""] || step.title === "Result")
+        .filter(step => !isCodeEngine(step.run.workspaceJob?.provider) || step.title === "Result")
         .filter((step) => !runsWithCalls.has(step.run.id) && !covered(step.startedAt ?? new Date(0), "Delegated tasks"))
         .map((step) => priced(step.model ?? "", step.tokensIn, step.tokensOut, step.startedAt ?? new Date(0), step.run.task.title, "Delegated tasks", step.run.workspaceJob?.provider, step.credits)),
       ...notes

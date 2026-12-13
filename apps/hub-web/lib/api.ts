@@ -1876,6 +1876,8 @@ export const api = bindClient({
       nodeApprovals?: number;
       /** Everything Needs me holds (requests you can answer, waiting tasks, Node cards): read it with `needsMeCount` (lib/needs-me.ts). */
       needsMe?: number;
+      /** When Needs me's Decided for you last got a question, null when it holds none: the sidebar's unread dot (lib/needs-me.ts `decidedUnread`). */
+      decidedForYouAt?: string | null;
       attention: number;
       canUndo: boolean;
       canRedo: boolean;
@@ -2453,7 +2455,8 @@ export const api = bindClient({
       /** `detail`: for a comment, the page it was on. `href`: where the item opens once restored. */
       items: Array<{ kind: string; id: string; label: string; detail?: string | null; href?: string | null; deletedAt: string }>;
     }>("/api/deleted"),
-  restoreDeleted: (data: { kind?: string; id?: string } = {}) => post<{ restored: number }>("/api/deleted/restore", data),
+  /** `rolesLeft`: restoring all of Trash brings back the roles that fit the space's limit and leaves these. */
+  restoreDeleted: (data: { kind?: string; id?: string } = {}) => post<{ restored: number; rolesLeft?: number }>("/api/deleted/restore", data),
   emptyDeleted: () => post<{ removed: number }>("/api/deleted/empty"),
   deleteMyData: (scope: "context" | "everything", confirm: string) => request("/api/data/delete", { method: "POST", json: { scope, confirm }, direct: true, surviveNavigation: true }),
   activity: () => get<{ activities: Array<{ id: string; kind: string; label: string; detail?: string }> }>("/api/activity"),
