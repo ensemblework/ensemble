@@ -61,6 +61,8 @@ export const SHAPE_COLOR: Record<ShapeId, PaletteColor> = {
   subroutine: "blue",
   browser: "indigo",
   delay: "orange",
+  start: "slate",
+  end: "slate",
 };
 
 /**

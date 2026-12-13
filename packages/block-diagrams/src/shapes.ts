@@ -1,4 +1,4 @@
-import { textStyle, type PortName, type ShapeId, type TextStyle } from "./model.js";
+import { LABEL_WRAP_LIMITS, textStyle, type PortName, type ShapeId, type TextStyle } from "./model.js";
 
 export interface Point {
   x: number;
@@ -14,6 +14,8 @@ export interface ShapeGeometry {
   details: string;
   ports: Ports;
   filled: boolean;
+  /** Marks filled solid in the stroke colour (a state machine's start and end dots). */
+  solid?: string;
 }
 
 const n = (value: number) => Math.round(value * 100) / 100;
@@ -395,6 +397,33 @@ function delay(w: number, h: number): ShapeGeometry {
   };
 }
 
+function circlePath(cx: number, cy: number, r: number): string {
+  return `M ${n(cx - r)} ${n(cy)} A ${n(r)} ${n(r)} 0 1 1 ${n(cx + r)} ${n(cy)} A ${n(r)} ${n(r)} 0 1 1 ${n(cx - r)} ${n(cy)} Z`;
+}
+
+/**
+ * A state machine's start (a solid dot) or end (a dot inside a ring). Both stay round in any box,
+ * centred, so the lines meet the dot and not the corners of a stretched box.
+ */
+function pseudoState(kind: "start" | "end", w: number, h: number): ShapeGeometry {
+  const r = Math.max(3, Math.min(w, h) / 2 - 1);
+  const cx = w / 2;
+  const cy = h / 2;
+  const outline = circlePath(cx, cy, r);
+  return {
+    outline,
+    details: "",
+    filled: true,
+    solid: kind === "start" ? outline : circlePath(cx, cy, r * 0.58),
+    ports: ellipsePorts(cx, cy, r, r),
+  };
+}
+
+/** Pseudo-states draw no label: the name is for lines, Explain and the text, not the picture. */
+export function showsLabel(shape: ShapeId): boolean {
+  return shape !== "start" && shape !== "end";
+}
+
 /** Outline path plus the 8 connection points that sit on that outline. */
 export function shapeGeometry(shape: ShapeId, w: number, h: number): ShapeGeometry {
   const width = Math.max(8, w);
@@ -537,6 +566,9 @@ export function shapeGeometry(shape: ShapeId, w: number, h: number): ShapeGeomet
       return browser(width, height);
     case "delay":
       return delay(width, height);
+    case "start":
+    case "end":
+      return pseudoState(shape, width, height);
     default: {
       const _exhaustive: never = shape;
       return _exhaustive;
@@ -572,6 +604,8 @@ export const DEFAULT_SIZE: Record<ShapeId, { w: number; h: number }> = {
   subroutine: { w: 132, h: 48 },
   browser: { w: 140, h: 84 },
   delay: { w: 112, h: 52 },
+  start: { w: 28, h: 28 },
+  end: { w: 32, h: 32 },
 };
 
 /** Average advance of the 13px medium label face. Keeps sizing free of a DOM. */
@@ -610,6 +644,24 @@ export function wrapWords(label: string, maxWidth: number, char = LABEL_CHAR): s
   }
   if (current) lines.push(current);
   return lines;
+}
+
+/** A line's label wraps at this width (the text, without the pill's padding), unless the line says `wrap`. */
+export const LABEL_WRAP: number = LABEL_WRAP_LIMITS.default;
+
+/** The rows a line's label is drawn on: wrapped at `wrap` px, a long word kept whole. */
+export function edgeLabelLines(label: string, font?: Partial<TextStyle> | null, wrap: number = LABEL_WRAP): string[] {
+  const text = label.replace(/\s+/g, " ").trim();
+  if (!text) return [];
+  return wrapWords(text, wrap, labelMetrics(font, LABEL_SIZE.edge).char);
+}
+
+/** The pill a line's label is drawn in: its rows, 7 px padding each side, a 1 px border. Layout reserves this much room. */
+export function edgeLabelSize(label: string, font?: Partial<TextStyle> | null, wrap: number = LABEL_WRAP): { w: number; h: number } {
+  const metrics = labelMetrics(font, LABEL_SIZE.edge);
+  const rows = edgeLabelLines(label, font, wrap);
+  const longest = Math.max(1, ...rows.map((row) => row.length));
+  return { w: Math.round(longest * metrics.char + 16), h: Math.round(metrics.line * Math.max(1, rows.length) + 5) };
 }
 
 /** Wrapped label lines, at most `maxLines`. A single long word stays intact so the block can grow for it. */
@@ -696,6 +748,7 @@ function sizeLimits(shape: ShapeId): { maxW: number; maxH: number } {
 /** The size a new block gets: the default for its shape, grown until the label fits on two lines. */
 export function nodeSize(shape: ShapeId, label: string, font?: Partial<TextStyle> | null): { w: number; h: number } {
   const base = DEFAULT_SIZE[shape];
+  if (!showsLabel(shape)) return { ...base };
   const metrics = labelMetrics(font);
   const grow = Math.max(1, metrics.size / LABEL_SIZE.block);
   const limits = sizeLimits(shape);
@@ -729,6 +782,7 @@ const MIN_LINES = 3;
  */
 export function minNodeSize(shape: ShapeId, label: string, font?: Partial<TextStyle> | null): { w: number; h: number } {
   const base = DEFAULT_SIZE[shape];
+  if (!showsLabel(shape)) return { w: 16, h: 16 };
   const metrics = labelMetrics(font);
   const floor = { w: Math.round(base.w * 0.5), h: Math.round(shape === "actor" ? 64 + metrics.line : base.h * 0.55) };
   const text = labelText(label);
@@ -878,6 +932,15 @@ const SHAPE_ALIAS: Record<string, ShapeId> = {
   delay: "delay",
   wait: "delay",
   dshape: "delay",
+  state: "rounded",
+  start: "start",
+  initial: "start",
+  "initial-state": "start",
+  "start-state": "start",
+  end: "end",
+  final: "end",
+  "final-state": "end",
+  "end-state": "end",
 };
 
 export const SHAPE_ALIASES: Readonly<Record<string, ShapeId>> = SHAPE_ALIAS;

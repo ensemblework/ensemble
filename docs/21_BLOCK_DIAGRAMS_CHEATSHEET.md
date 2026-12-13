@@ -37,7 +37,7 @@ edge ID <> ID                  arrows both ends
 edge ID < ID                   arrow into the first id
 edge FROM.e > TO.w             ports: n ne e se s sw w nw
 edge ID > ID                   (again) a second line, in its own lane
-edge ID > ID                   (same id twice) a loop
+edge ID > ID                   (same id twice) a loop, drawn above the block
 
 group ID "Label" {
   node ...
@@ -51,9 +51,11 @@ layout
 
 ## Choose shapes and connections
 
-Shapes: `rectangle` `rounded` `diamond` `circle` `ellipse` `cylinder` `server` `triangle` `parallelogram` `document` `cloud` `actor` `hexagon` `note` `trapezoid` `queue` `subroutine` `browser` `delay`.
+Shapes: `rectangle` `rounded` `diamond` `circle` `ellipse` `cylinder` `server` `triangle` `parallelogram` `document` `cloud` `actor` `hexagon` `note` `trapezoid` `queue` `subroutine` `browser` `delay` `start` `end`.
 
-Useful aliases: `db` = cylinder, `decision` = diamond, `doc` = document, `person` = actor, `io` = parallelogram, `box` = rectangle, `kafka` = queue, `web` = browser, `wait` = delay.
+Useful aliases: `db` = cylinder, `decision` = diamond, `doc` = document, `person` = actor, `io` = parallelogram, `box` = rectangle, `kafka` = queue, `web` = browser, `wait` = delay, `state` = rounded, `initial` = start, `final` = end.
+
+State machines: states are `rounded`, the first state comes from a `start` dot and the last goes into an `end` ring (neither draws its name), and each transition is labelled `event [guard] / action`, as in `edge placed > paid : "pay [card ok] / send receipt"`.
 
 Two blocks can have several lines (a request and its answer); each is drawn in its own lane. `at` places a label along its line, 0 at the start to 1 at the end. Text sizes are 8–48 px; line `width` 0.5–8, `head` 6–40.
 

@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { DIAGRAM_TEMPLATES } from "@ensemble/block-diagrams/templates";
 import {
   ArrowLeftRight,
+  CircleDot,
   Database,
   GitBranch,
   ListChecks,
@@ -42,6 +43,7 @@ const TEMPLATE_ICONS: Record<string, LucideIcon> = {
   network: Share2,
   er: Database,
   sequence: ArrowLeftRight,
+  state: CircleDot,
   plan: ListChecks,
 };
 

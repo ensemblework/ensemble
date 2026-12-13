@@ -28,6 +28,8 @@ export const SHAPE_IDS = [
   "subroutine",
   "browser",
   "delay",
+  "start",
+  "end",
 ] as const;
 export type ShapeId = (typeof SHAPE_IDS)[number];
 

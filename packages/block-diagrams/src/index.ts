@@ -69,6 +69,7 @@ export {
   shapeGeometry,
   shapePath,
   shapePorts,
+  showsLabel,
   textFrame,
   textSize,
   wrapLabel,

@@ -33,6 +33,7 @@ One diagram per request, unless they asked for several or it will not fit in 20 
 |---|---|---|---|
 | Flowchart | steps and questions | down | circle start and end, rectangle step, diamond question (edges "yes", "no"), actor person, cylinder store, rounded screen |
 | Architecture | services and the stores they call | right | server, cylinder, cloud (outside), rounded or browser app |
+| State machine | the states one thing goes through and what moves it | right | start dot, rounded state, end ring; each edge label is `event [guard] / action`; a loop for staying in a state |
 | Sequence-style | a few parties and the messages between them | right | one block per party; each edge label is a message |
 | Pipeline | records from a source, through jobs, into a store | right | parallelogram input, server job, cylinder store, document output |
 | Org or decision tree | who reports to whom; one question splitting | down | actor; diamond then a short chain per answer |

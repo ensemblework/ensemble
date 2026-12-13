@@ -170,6 +170,26 @@ edge app <> api : "calls / answers"
 `,
   },
   {
+    id: "state",
+    name: "State machine",
+    blurb: "States and what moves between them",
+    source: `title Order status
+direction right
+
+node begin "Start" shape start
+node placed "Placed" shape rounded
+node paid "Paid" shape rounded
+node shipped "Shipped" shape rounded
+node done "Done" shape end
+
+edge begin > placed
+edge placed > paid : "pay [card ok] / send receipt"
+edge placed > placed : "pay [card declined] / retry"
+edge paid > shipped : "ship / email tracking"
+edge shipped > done : "deliver"
+`,
+  },
+  {
     id: "plan",
     name: "Project plan",
     blurb: "Stages of a piece of work",
