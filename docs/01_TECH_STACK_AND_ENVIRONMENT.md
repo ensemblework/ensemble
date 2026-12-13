@@ -131,11 +131,9 @@ SQL account-lifetime constraints differ from Prisma's relation model on purpose.
 
 Workflow files are authoritative for pinned action and runtime versions.
 
-**`.github/workflows/ci.yml`** runs on pull requests except those targeting `testing` (a feature branch or `testing` into `main`), and every push to `main`. It runs the fast checks shared with testing (`.github/actions/fast-checks`) as four parallel jobs, one per `part` (types, regressions, sessions, rest), about two minutes in all. Then *Typecheck and unit tests*, the required check, passes only when all four passed. Each step, its part and what it covers: [37](37_PAUSED_CHECKS.md#what-runs-now).
+No workflow runs checks: pull requests run nothing, pushes to `main` and `testing` deploy without typechecks, tests or builds first, and no status check is required on `main` or `production`. Run the local checks for the area you changed (`AGENTS.md`). What runs and how to bring the checks back: [37](37_PAUSED_CHECKS.md).
 
-It is the required status check on `main` and `production`. The slower suites (the full hub-api suite against Postgres and Redis, every package's tests, sandbox escapes on four OSes, agent-runtime tests, production builds) are paused in `full-checks.yml`, run by hand ([37](37_PAUSED_CHECKS.md)).
-
-**`.github/workflows/deploy.yml`** runs after `ci` succeeds on a push to `main`, or by hand (Actions → deploy → Run workflow: `all`, `api`, `app` or `landing`). It does nothing unless the repository variable `DEPLOY_ENABLED` is `true`. One deploy runs at a time.
+**`.github/workflows/deploy.yml`** runs on every push to `main`, or by hand (Actions → deploy → Run workflow: `all`, `api`, `app` or `landing`). It does nothing unless the repository variable `DEPLOY_ENABLED` is `true`. One deploy runs at a time.
 
 1. **Promote.** If the commit is still the tip of `main`, the workflow fast-forwards the `production` branch to it (never a force push).
 2. **API.** The API server pulls; nothing connects in. `autodeploy.sh`, run every minute by `ensemble-autodeploy.timer`, fetches `origin/$ENSEMBLE_DEPLOY_BRANCH` and runs `update.sh` when it moved. `update.sh` writes `ENSEMBLE_COMMIT=<sha>` to the commit file, which hub-api reports as `commit` on `GET /health`. The workflow waits up to 25 minutes for `/health` to report the commit and `/health/ready` to return 200. A commit whose update fails is recorded in `autodeploy.failed` and not retried until a newer commit arrives.
@@ -147,13 +145,13 @@ It is the required status check on `main` and `production`. The slower suites (t
 
 Repository secrets: `ENSEMBLE_API_URL`, `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID_APP`, `VERCEL_PROJECT_ID_LANDING`. The Vercel projects hold build settings (root `apps/hub-web` or `apps/landing`) and the Hub's `NEXT_PUBLIC_*` values. Server secrets stay in the server's env file and never go to GitHub or Vercel.
 
-**Testing** uses `test-web.yml` on pushes and PRs to `testing`: the same fast checks as `ci.yml`. The testing environment is paused at the last commit synced from `main`, so it runs only when a test round pushes `testing` ([36](36_WEB_TESTING.md)). Successful pushes advance `testing-live`, wait for the isolated API's exact commit and readiness, then deploy the separate test Vercel project. As in production, the deploy is skipped when nothing the Hub is built from changed since the test project's live deployment, and a manual run always deploys.
+**Testing** uses `test-web.yml` on pushes to `testing`, with no checks first. The testing environment is paused at the last commit synced from `main`, so it runs only when a test round pushes `testing` ([36](36_WEB_TESTING.md)). Each push advances `testing-live`, wait for the isolated API's exact commit and readiness, then deploy the separate test Vercel project. As in production, the deploy is skipped when nothing the Hub is built from changed since the test project's live deployment, and a manual run always deploys.
 
 After publication, reusable `test-cli.yml` packages and smoke-tests `ensemble-test` on six platform/architecture targets, then publishes the separate `cli-testing-latest` prerelease only if its source still matches both testing pointers. The web deployment does not wait for package builds.
 
 `TEST_DEPLOY_ENABLED`, `ENSEMBLE_TEST_API_URL` and `VERCEL_PROJECT_ID_TEST` control it; production CLI/native releases are unchanged. `infra/deploy/testing` owns the isolated backend and refuses production resources. Installation, purpose and promotion: [36](36_WEB_TESTING.md).
 
-**Public documentation** (`apps/docs`) is published outside GitHub Actions: the Cloudflare Worker `ensemble-docs` (Workers Builds, connected to this repository) builds `main` on every push and serves `apps/docs/out` at `docs.ensemblework.com`. Other branches, `testing` included, do not publish. The fast checks build and test the site.
+**Public documentation** (`apps/docs`) is published outside GitHub Actions: the Cloudflare Worker `ensemble-docs` (Workers Builds, connected to this repository) builds `main` on every push and serves `apps/docs/out` at `docs.ensemblework.com`. Other branches, `testing` included, do not publish. Nothing in GitHub Actions builds or tests the site; `pnpm --filter @ensemble/docs build` and `test` do it locally.
 
 Build, hosting and the index read by `ensemble_docs`: [40](40_PUBLIC_DOCUMENTATION.md).
 
@@ -174,8 +172,6 @@ An alternative install of the same pull loop on Ubuntu 24.04 with root: `setup.s
 #### Other workflows
 
 - **`.github/workflows/desktop.yml`** builds and publishes desktop installers on a `desktop-v*` tag, a push to the `desktop` branch, or by hand; it runs no tests and not on pull requests, and a Mac job fails when the app's code signature does not verify ([DESKTOP §7](DESKTOP.md#7-releases-and-updates), [37](37_PAUSED_CHECKS.md)).
-- **`.github/workflows/desktop-windows-smoke.yml`** runs desktop control on GitHub's Windows Server 2022 (x64) and Windows 11 (arm64) runners, in their interactive session, for pull requests that change `apps/hub-api/src/desktop/control/`, the Windows helper, `scripts/fetch-cua-driver.mjs` or the workflow, and by hand: the pinned Cua Driver fetched and checked, then `apps/hub-api/scripts/desktop-windows-smoke.ts` (readiness, Notepad, typing read back through UI Automation, keys, a screenshot kept as an artifact, the floor). On the arm64 runner Windows' first sign-in screen holds the foreground, so the steps that need the owner's screen are reported there as not checked (a warning) and only the background steps are checked. It is not a required check ([25 §11.13](25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#1113-tests-and-limits)).
-- **`.github/workflows/full-checks.yml`** runs the paused suites by hand (Actions → full-checks → Run workflow; [37](37_PAUSED_CHECKS.md)). Its *Export the desktop UI* step retries once, because the Google Fonts download sometimes fails on hosted runners.
 - **`.github/workflows/cli-release.yml`** runs on a `cli-v<version>` tag (matching `apps/cli/package.json`) or by hand as a dry run. It builds and smoke-tests the CLI on macOS (arm64, Intel), Linux (x64, arm64) and Windows (x64, arm64), builds `.deb`/`.rpm`, publishes a GitHub release with `--latest=false`, and pushes the Homebrew formula and Scoop manifest. Secrets: `HOMEBREW_TAP_DEPLOY_KEY`, `SCOOP_BUCKET_DEPLOY_KEY` (write deploy keys on `ensemblework/homebrew-tap` and `ensemblework/scoop-bucket`), optional `WINGET_TOKEN` and `NPM_TOKEN`; a job whose secret is missing is skipped with a notice ([26 §7](26_CLI.md#7-releases)).
 
 ### 9. API regression tests

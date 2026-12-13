@@ -179,7 +179,7 @@ apps/quick-capture/           src-tauri/ + ui/
 | `ensemble-hook.mjs` | Sends Claude Code, Codex, Copilot and Cursor permission prompts and questions to Needs me |
 | `ensemble-ask-mcp.mjs` | Stdio MCP server for agents Ensemble starts: `ask_person`, the run's Ensemble and skill tools, and assistant-turn tools |
 | `build-ensemble-brand.mjs`, `check-icons.mjs` | `pnpm brand:build` / `brand:check` (icons, motion bundles, fallback pages, `design/`); ICO/ICNS validation |
-| `build-brand-logos.mjs` | Connector logo modules from `components/connectors/brands` (`--check` in `full-checks.yml`) |
+| `build-brand-logos.mjs` | Connector logo modules from `components/connectors/brands` (`--check` compares them) |
 | `build-landrun.mjs` | Builds the pinned Landlock helper for the Linux sandbox |
 | `release-version.mjs` | `pnpm version:sync` / `version:check` from `release.json` |
 | `export-desktop-web.mjs`, `assemble-desktop-sidecar.mjs`, `fetch-cua-driver.mjs`, `build-disclaim.mjs` | `pnpm desktop:export` (static Hub export); `pnpm desktop:sidecar` (Node + hub-api into Tauri resources, `--dest` for the CLI; on macOS also Cua Driver and its launcher unless `--no-cua-driver`, on Windows `cua-driver.exe`); the pinned desktop driver, macOS's `CuaDriver.app` or Windows' `cua-driver.exe` (`--windows x64|arm64`), checked by its SHA-256 and signature; `ensemble-disclaim`, the launcher that starts it as its own responsible process (built with clang on a Mac) |

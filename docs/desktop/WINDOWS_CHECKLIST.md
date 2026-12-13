@@ -1,6 +1,6 @@
 # Check desktop control on Windows
 
-Use this checklist to verify desktop control on a Windows 10 or 11 PC with a [desktop build](../DESKTOP.md) or the `ensemble` command line. GitHub's Windows runners run the parts a test can (`.github/workflows/desktop-windows-smoke.yml`, [25 §11.13](../25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#1113-tests-and-limits)); these are the ones that need a real PC, a person at it and a paired account. How it works: [25 §11.11](../25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#1111-windows-setup-and-the-session-probe) and [§11.12](../25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#1112-windows-how-control-works-and-limits).
+Use this checklist to verify desktop control on a Windows 10 or 11 PC with a [desktop build](../DESKTOP.md) or the `ensemble` command line. `apps/hub-api/scripts/desktop-windows-smoke.ts` runs the parts a test can, by hand on a Windows desktop ([25 §11.13](../25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#1113-tests-and-limits)); these are the ones that need a real PC, a person at it and a paired account. How it works: [25 §11.11](../25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#1111-windows-setup-and-the-session-probe) and [§11.12](../25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#1112-windows-how-control-works-and-limits).
 
 Sign in to Windows as a standard user (not an administrator) for the checks, so User Account Control prompts show as they do for most owners.
 

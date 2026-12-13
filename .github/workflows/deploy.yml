@@ -1,6 +1,6 @@
 name: deploy
 
-# Ships main to production after ci passes on it:
+# Ships main to production on every push to main (no checks run first, docs/37_PAUSED_CHECKS.md):
 #   1. moves the `production` branch to that commit (the API server follows it, see
 #      infra/deploy/home/autodeploy.sh, or infra/deploy/autodeploy.sh on a VM),
 #   2. waits until the API reports that commit on /health and is ready,
@@ -11,9 +11,7 @@ name: deploy
 # Repository secrets: ENSEMBLE_API_URL, VERCEL_TOKEN, VERCEL_ORG_ID,
 # VERCEL_PROJECT_ID_APP, VERCEL_PROJECT_ID_LANDING.
 on:
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
+  push:
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -34,14 +32,7 @@ concurrency:
 jobs:
   promote:
     name: Move production to this commit
-    if: >-
-      vars.DEPLOY_ENABLED == 'true' && (
-        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-        (github.event_name == 'workflow_run' &&
-         github.event.workflow_run.conclusion == 'success' &&
-         github.event.workflow_run.event == 'push' &&
-         github.event.workflow_run.head_repository.full_name == github.repository)
-      )
+    if: vars.DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -51,18 +42,17 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
 
       - name: Plan
         id: plan
         env:
-          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          SHA: ${{ github.sha }}
           TARGET: ${{ inputs.target || 'all' }}
         run: |
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "target=$TARGET" >> "$GITHUB_OUTPUT"
-          # CI runs can finish out of order. Only main's newest commit ships;
+          # Pushes can land while an earlier deploy still runs. Only main's newest commit ships;
           # an older one would roll the website back.
           if [ "$(git rev-parse origin/main)" = "$SHA" ]; then
             echo "current=true" >> "$GITHUB_OUTPUT"

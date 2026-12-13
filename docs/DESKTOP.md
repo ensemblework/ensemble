@@ -424,7 +424,7 @@ An override uses that origin's backend and sign-in; local data is not moved (§1
 | WebKit and Chromium clicks against the export | `pnpm desktop:e2e` |
 | Release scripts | `node --test scripts/desktop-release.test.mjs scripts/desktop-targets.test.mjs scripts/package-mac-dmg.test.mjs` |
 | Installed app on a Mac | [desktop/MAC_CHECKLIST.md](desktop/MAC_CHECKLIST.md) |
-| Desktop control on a Windows runner's desktop (Notepad, keys, a screenshot, the floor) | `.github/workflows/desktop-windows-smoke.yml` on pull requests that change it |
+| Desktop control on a Windows desktop (Notepad, keys, a screenshot, the floor) | `apps/hub-api/scripts/desktop-windows-smoke.ts`, by hand ([25 §11.13](25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#1113-tests-and-limits)) |
 | Installed app on a Windows PC | [desktop/WINDOWS_CHECKLIST.md](desktop/WINDOWS_CHECKLIST.md) |
 
-Sandbox escape tests on macOS Seatbelt, Linux Landlock, Linux bubblewrap and the Windows sandbox account, and the macOS escape, trust and git-gate tests with the Mac image packager check, are paused in `full-checks.yml` and run by hand ([37](37_PAUSED_CHECKS.md)).
+Sandbox escape tests on macOS Seatbelt, Linux Landlock, Linux bubblewrap and the Windows sandbox account, and the macOS escape, trust and git-gate tests with the Mac image packager check, are paused: no workflow runs them ([37](37_PAUSED_CHECKS.md)). Run them on the computer whose sandbox they test: `cd apps/hub-api && DATABASE_URL=postgresql://localhost/unused ENSEMBLE_REQUIRE_OS_SANDBOX=1 npx tsx --test src/workspace/sandbox/backends.test.ts src/workspace/sandbox/os-escape.test.ts src/workspace/sandbox/escape.test.ts src/workspace/trust.test.ts src/workspace/planted.test.ts src/workspace/git-gate.test.ts src/workspace/guard-git.test.ts`.

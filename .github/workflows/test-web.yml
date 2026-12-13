@@ -1,9 +1,9 @@
 name: test-web
 
+# A push to testing goes live on the testing environment (no checks run first, docs/37_PAUSED_CHECKS.md):
+# testing-live and the testing API, then the test web app, then the testing CLI.
 on:
   push:
-    branches: [testing]
-  pull_request:
     branches: [testing]
   workflow_dispatch:
 
@@ -12,41 +12,12 @@ permissions:
 
 concurrency:
   group: test-web-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
-  # The fast checks in the same four parallel parts as ci.yml: in one job they outgrow its time limit.
-  checks:
-    name: Web testing checks (${{ matrix.part }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [types, regressions, sessions, rest]
-    steps:
-      - uses: actions/checkout@v5
-      - uses: ./.github/actions/fast-checks
-        with:
-          part: ${{ matrix.part }}
-  # Passes only when every part passed; deployment waits for it.
-  checked:
-    name: Web testing checks
-    needs: checks
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Every part passed
-        env:
-          RESULT: ${{ needs.checks.result }}
-        run: |
-          echo "Fast checks: $RESULT"
-          test "$RESULT" = "success"
   promote:
     name: Promote testing API
-    needs: checked
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/testing' && vars.TEST_DEPLOY_ENABLED == 'true'
+    if: github.ref == 'refs/heads/testing' && vars.TEST_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -55,7 +26,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - name: Advance only the newest tested commit
+      - name: Advance only the newest testing commit
         env:
           SHA: ${{ github.sha }}
           API_URL: ${{ secrets.ENSEMBLE_TEST_API_URL }}

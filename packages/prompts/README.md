@@ -68,7 +68,7 @@ sidecar call it (docs/04 §2.1, docs/26).
 
 After editing a section or a skill, run `pnpm prompts:build` (`pnpm --filter @ensemble/prompts build:sections`)
 and commit the generated modules with it. `pnpm prompts:check` and the package's tests fail while they
-are out of date; CI runs both.
+are out of date; run both before committing.
 
 ## Assembling
 

@@ -2,7 +2,7 @@
  * Every test file under apps/hub-api runs from one of its package scripts (docs/01 §9, docs/37): a file that no
  * script names, by its path or by a glob, fails this check unless SKIPPED says why it runs nowhere. A
  * skipped file that a script runs, or that is gone, fails it too, and so does a script naming a test
- * file that is gone. `pnpm --filter @ensemble/hub-api test:inventory:check`; the fast checks run it.
+ * file that is gone. `pnpm --filter @ensemble/hub-api test:inventory:check`.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
@@ -13,7 +13,7 @@ const TEST_FILE = /\.test\.(ts|tsx|mts|mjs|js)$/;
 
 /** Test files that no package script runs, each with the reason. */
 const SKIPPED: Record<string, string> = {
-  "src/docs-helper/helper.test.ts": "Answers from the built public docs (apps/docs/out/search-index.json): the fast checks' docs step builds them first, then runs it.",
+  "src/docs-helper/helper.test.ts": "Answers from the built public docs (apps/docs/out/search-index.json): build them first (pnpm --filter @ensemble/docs build), then run it.",
 };
 
 function testFiles(dir: string): string[] {

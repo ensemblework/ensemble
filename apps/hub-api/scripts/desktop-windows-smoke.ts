@@ -1,5 +1,5 @@
 /**
- * Desktop control on a real Windows desktop (.github/workflows/desktop-windows-smoke.yml): DesktopService on the
+ * Desktop control on a real Windows desktop, run by hand (docs/25 §11.13): DesktopService on the
  * Windows driver with the pinned cua-driver.exe (in ENSEMBLE_CUA_DRIVER_DIR) and the session probe, on the
  * runner's interactive desktop. It checks readiness, opens Notepad behind the other windows, types into its text
  * there through UI Automation (a packaged Notepad takes it; a classic one's text box drops it, and the step must say
