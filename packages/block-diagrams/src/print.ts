@@ -32,6 +32,10 @@ export function printTitle(title: string): string {
   return `title ${title.trim()}`;
 }
 
+export function printFooter(footer: string): string {
+  return `footer ${quote(footer.trim())}`;
+}
+
 /** ` font 16 bold italic underline`, or nothing for plain text. */
 function fontWords(font: TextStyle | undefined): string {
   if (!font) return "";
@@ -53,6 +57,8 @@ export function printNode(id: string, node: DiagramNode, pad: string, plain = fa
   if (node.align && node.align !== "center") parts.push(`align ${node.align}`);
   if (node.valign && node.valign !== "middle") parts.push(`valign ${node.valign}`);
   if (node.z) parts.push(`z ${node.z}`);
+  if (node.role) parts.push(node.role);
+  if (node.flag) parts.push(`flag ${quote(node.flag)}`);
   if (node.locked) parts.push("locked");
   return parts.join(" ") + fontWords(node.font);
 }
@@ -125,10 +131,12 @@ export function ownLock(model: DiagramModel, id: string): boolean {
 /** Canonical text. Canvas edits go through this so the source stays the thing people and agents edit. */
 export function printDiagram(model: DiagramModel): string {
   const lines: string[] = [];
+  if (model.meta.type && model.meta.type !== "block") lines.push(`type ${model.meta.type}`);
   if (model.meta.title.trim()) lines.push(printTitle(model.meta.title));
   lines.push(`direction ${model.meta.direction}`);
   if (model.meta.curve !== "straight") lines.push(`curve ${model.meta.curve}`);
   if (model.meta.spacing) lines.push(printSpacing(model.meta.spacing));
+  if (model.meta.footer?.trim()) lines.push(printFooter(model.meta.footer));
   lines.push("");
   for (const [id, node] of Object.entries(model.nodes)) {
     if (!node.group) lines.push(printNode(id, node, ""));

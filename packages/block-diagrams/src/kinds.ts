@@ -1,0 +1,68 @@
+import { DIAGRAM_KINDS, kindOf, type DiagramKind, type DiagramModel, type Diagnostic } from "./model.js";
+
+/** Words a `type` line may use for each kind. */
+const KIND_WORDS: Record<string, DiagramKind> = {
+  block: "block",
+  blocks: "block",
+  diagram: "block",
+  flowchart: "flowchart",
+  flow: "flowchart",
+  architecture: "architecture",
+  arch: "architecture",
+  "current-state": "current-state",
+  currentstate: "current-state",
+  current: "current-state",
+  "it-current-state": "current-state",
+  landscape: "current-state",
+  state: "state",
+  states: "state",
+  "state-machine": "state",
+  statemachine: "state",
+};
+
+/** The kind a `type` word names, or null. */
+export function resolveKind(word: string): DiagramKind | null {
+  const key = word.trim().toLowerCase().replace(/[\s_]+/g, "-");
+  if ((DIAGRAM_KINDS as readonly string[]).includes(key)) return key as DiagramKind;
+  return KIND_WORDS[key] ?? null;
+}
+
+/** The kinds a person can name, for messages. */
+export const KIND_LIST = "flowchart, architecture, current-state or state";
+
+/**
+ * How much one diagram of a kind should hold before it reads better split in two, adapted from
+ * diagram-design (cathrynlavery/diagram-design, MIT). Past it, validation warns; nothing is refused.
+ */
+export const KIND_BUDGETS: Partial<Record<DiagramKind, { blocks: number; lines: number }>> = {
+  flowchart: { blocks: 9, lines: 12 },
+  architecture: { blocks: 9, lines: 12 },
+  "current-state": { blocks: 9, lines: 12 },
+  state: { blocks: 9, lines: 12 },
+};
+
+/** More focal blocks than this and nothing stands out. */
+export const FOCAL_LIMIT = 2;
+
+/** Budget and taste warnings for a graph kind. A plain block diagram gets none. */
+export function graphBudget(model: DiagramModel, lineOf: (id: string) => number): Diagnostic[] {
+  const kind = kindOf(model);
+  const budget = KIND_BUDGETS[kind];
+  const found: Diagnostic[] = [];
+  if (!budget) return found;
+  const blocks = Object.keys(model.nodes);
+  const lines = Object.keys(model.edges);
+  if (blocks.length > budget.blocks) {
+    const id = blocks[budget.blocks]!;
+    found.push({ line: lineOf(id), severity: "warning", target: id, message: `A ${kind} diagram reads best with up to ${budget.blocks} blocks; this one has ${blocks.length}. Split it in two, or leave a block out.` });
+  }
+  if (lines.length > budget.lines) {
+    found.push({ line: lineOf(lines[budget.lines]!), severity: "warning", message: `A ${kind} diagram reads best with up to ${budget.lines} lines; this one has ${lines.length}. Split it, or keep only the lines that matter.` });
+  }
+  const focal = blocks.filter((id) => model.nodes[id]!.role === "focal");
+  if (focal.length > FOCAL_LIMIT) {
+    const id = focal[FOCAL_LIMIT]!;
+    found.push({ line: lineOf(id), severity: "warning", target: id, message: `${focal.length} blocks are focal. Keep focal for the one or two that matter most, or nothing stands out.` });
+  }
+  return found;
+}

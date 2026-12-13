@@ -31,7 +31,7 @@ import {
   type Waypoint,
 } from "@ensemble/block-diagrams";
 import { groupContents, isLocked, labelSpots, refitGroups } from "@ensemble/block-diagrams/layout";
-import { groupAt } from "@ensemble/block-diagrams";
+import { flagBox, footerBox, groupAt } from "@ensemble/block-diagrams";
 import { GRID, nextGridLine, setGridSnap, toGrid, useGridSnap } from "./grid";
 import { DiagramPaper } from "./diagram-paper";
 import { Grid3x3, Minus, Plus, Scan } from "lucide-react";
@@ -39,13 +39,13 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import "@xyflow/react/dist/style.css";
 import "./diagrams.css";
 import { DiagramEdgeView, type DiagramEdgeData } from "./edge";
-import { GroupNode, ShapeNode, TextNode, type GroupNodeData, type ShapeNodeData, type TextNodeData } from "./nodes";
+import { FooterNode, GroupNode, ShapeNode, TextNode, type FooterNodeData, type GroupNodeData, type ShapeNodeData, type TextNodeData } from "./nodes";
 import { SNAP_PX, snapResize, snapSelection, type Box, type Guide } from "./snap";
 import { LiveCursors, useCursorBroadcast } from "../sharing/live-cursors";
 import { ToolButton, ToolDivider, shortcutLabel } from "./toolbar";
 import { DiagramInkFrame, DiagramInkSurface } from "./diagram-ink";
 
-const nodeTypes = { shape: ShapeNode, text: TextNode, frame: GroupNode };
+const nodeTypes = { shape: ShapeNode, text: TextNode, frame: GroupNode, footer: FooterNode };
 const edgeTypes = { diagram: DiagramEdgeView };
 
 function isPort(value: string | null | undefined): value is PortName {
@@ -166,6 +166,8 @@ function toFlow(model: DiagramModel, handlers: () => Handlers, markedId: string 
         font: node.font,
         align: node.align,
         valign: node.valign,
+        role: node.role,
+        flag: node.flag,
         locked: node.locked,
         held: isLocked(model, id),
         readOnly,
@@ -200,6 +202,26 @@ function toFlow(model: DiagramModel, handlers: () => Handlers, markedId: string 
         onRename: (label) => handlers().onRename(id, label),
         problem: id === markedId,
       } satisfies TextNodeData,
+    });
+  }
+  // The footer bar, under everything, as exports draw it. It is the text's `footer` line, not a block.
+  const footerText = model.meta.footer?.trim();
+  const footer = footerText
+    ? footerBox([...Object.values(frames), ...Object.values(boxes), ...Object.entries(model.nodes).flatMap(([id, node]) => (node.flag && boxes[id] ? [flagBox(boxes[id]!, node.flag)] : []))])
+    : null;
+  if (footer && footerText) {
+    nodes.push({
+      id: ":footer",
+      type: "footer",
+      position: { x: footer.x, y: footer.y },
+      width: footer.w,
+      height: footer.h,
+      selectable: false,
+      draggable: false,
+      connectable: false,
+      focusable: false,
+      zIndex: 0,
+      data: { text: footerText, width: footer.w, height: footer.h } satisfies FooterNodeData,
     });
   }
   // Lanes for lines between the same blocks, loops, a decision's second branch, and where each
@@ -409,7 +431,7 @@ function Surface(props: SurfaceProps) {
       const threshold = SNAP_PX / Math.max(0.1, flow.getZoom());
       const snapping = !free.current;
       const others = (skip: Set<string>) =>
-        current.filter((node) => node.type !== "frame" && !skip.has(node.id) && !node.hidden).map(boxOf).filter((box) => box.w > 0 && box.h > 0);
+        current.filter((node) => node.type !== "frame" && node.type !== "footer" && !skip.has(node.id) && !node.hidden).map(boxOf).filter((box) => box.w > 0 && box.h > 0);
       let next = changes;
       let shown: Guide[] | null = null;
       const finished: string[] = [];

@@ -23,12 +23,13 @@ edge form -- db : "lookup"
 Use these statements to control the diagram’s direction, shapes, connections and labels.
 
 ```text
+type flowchart|architecture|current-state|state     optional, first line
 title NAME
 direction down|up|left|right
 curve straight|curved|elbow
 spacing BLOCKS ROWS            room layout leaves, px
 
-node ID "Label" shape SHAPE [color COLOR] [align left|right] [valign top|bottom] [z N] [locked] [font PX] [bold] [italic] [underline]
+node ID "Label" [focal|external] [flag "pain point"] shape SHAPE [color COLOR] [align left|right] [valign top|bottom] [z N] [locked] [font PX] [bold] [italic] [underline]
 edge ID > ID [: "label"] [curve straight|curved|elbow] [dotted] [color COLOR] [width PX] [head PX] [bend PX] [at 0-1] [wrap PX] [via X Y, X Y] [font PX] [bold]
 edge ID --> ID [: "label"]     dashed arrow
 edge ID -- ID                  line, no arrow
@@ -43,6 +44,8 @@ group ID "Label" {
   node ...
 }
 
+footer "The one sentence the picture argues"
+
 text ID "Words you can drag" [align center|right] [z N] [font PX] [bold] [italic] [underline]
 
 layout
@@ -56,6 +59,8 @@ Shapes: `rectangle` `rounded` `diamond` `circle` `ellipse` `cylinder` `server` `
 Useful aliases: `db` = cylinder, `decision` = diamond, `doc` = document, `person` = actor, `io` = parallelogram, `box` = rectangle, `kafka` = queue, `web` = browser, `wait` = delay, `state` = rounded, `initial` = start, `final` = end.
 
 State machines: states are `rounded`, the first state comes from a `start` dot and the last goes into an `end` ring (neither draws its name), and each transition is labelled `event [guard] / action`, as in `edge placed > paid : "pay [card ok] / send receipt"`.
+
+Types: with a `type` line, mark the one or two blocks the picture is about `focal` (amber) and anything outside the system `external` (dashed). `flag "words"` pins a red tag on a block. In `current-state` each top-level group is a column, left to right in the order written. A typed diagram warns past 9 blocks, 12 lines or 2 focal blocks.
 
 Two blocks can have several lines (a request and its answer); each is drawn in its own lane. `at` places a label along its line, 0 at the start to 1 at the end. Text sizes are 8–48 px; line `width` 0.5–8, `head` 6–40.
 

@@ -31,9 +31,10 @@ One diagram per request, unless they asked for several or it will not fit in 20 
 
 | Kind | When | Direction | Shapes |
 |---|---|---|---|
-| Flowchart | steps and questions | down | circle start and end, rectangle step, diamond question (edges "yes", "no"), actor person, cylinder store, rounded screen |
-| Architecture | services and the stores they call | right | server, cylinder, cloud (outside), rounded or browser app |
-| State machine | the states one thing goes through and what moves it | right | start dot, rounded state, end ring; each edge label is `event [guard] / action`; a loop for staying in a state |
+| Flowchart (`type flowchart`) | steps and questions | down | circle start and end, rectangle step, diamond question (edges "yes", "no"), actor person, cylinder store, rounded screen |
+| Architecture (`type architecture`) | services and the stores they call | right | server, cylinder, cloud, rounded or browser app; the one or two blocks it is about `focal`, what belongs to someone else `external` |
+| Current state (`type current-state`) | how things work today across teams or systems, and where it hurts | right | a top-level `group` per team or zone, in reading order; `flag "…"` on a block where the pain is; `footer "…"` with the one sentence it argues |
+| State machine (`type state`) | the states one thing goes through and what moves it | right | start dot, rounded state, end ring; each edge label is `event [guard] / action`; a loop for staying in a state |
 | Sequence-style | a few parties and the messages between them | right | one block per party; each edge label is a message |
 | Pipeline | records from a source, through jobs, into a store | right | parallelogram input, server job, cylinder store, document output |
 | Org or decision tree | who reports to whom; one question splitting | down | actor; diamond then a short chain per answer |
@@ -43,7 +44,8 @@ One diagram per request, unless they asked for several or it will not fit in 20 
 
 - `node api "API" shape server`: a short, stable, lowercase id, then the quoted label. Never reuse or rename an id unless asked; never use `straight`, `curved`, `elbow`, `curve`, `shape` or `color` as one.
 - Edges use ids: `edge a > b` solid, `edge a --> b` dashed (optional, async or residual), `edge a -- b` no arrowhead (a lookup), `edge a > b : "yes"` a label of one or two words. One line per edge, so each can have a label.
-- 7 to 20 blocks; past that, a `group` frame around a cluster (`group data "Data" { … }`) or a second diagram. Repeated blocks (N layers): draw one and say "× N" in the group's label.
+- Start with a `type` line when one fits the table; it keeps the picture to 9 blocks, 12 lines and 2 `focal` blocks, and `hub_validate_diagram` warns past that. `focal`, `external` and `flag "…"` go right after the quoted label: `node api "API" focal shape server`. Use each only where what you read says so.
+- Without a type, 7 to 20 blocks; past that, a `group` frame around a cluster (`group data "Data" { … }`) or a second diagram. Repeated blocks (N layers): draw one and say "× N" in the group's label.
 - `direction down` for flows, orgs and decisions; `direction right` for architecture, pipelines and maps, with `curve elbow` for architecture. Leave out `color` (each shape has one) and `layout` (the editor places blocks).
 
 ## Check and save

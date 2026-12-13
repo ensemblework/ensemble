@@ -31,16 +31,42 @@ edge fix > step
     id: "architecture",
     name: "Architecture",
     blurb: "An app, a service, and a store",
-    source: `title Architecture
+    source: `type architecture
+title Architecture
 direction right
 curve elbow
 
 node app "App" shape rounded
-node api "Service" shape server
+node api "Service" shape server focal
 node db "Database" shape cylinder
+node pay "Payments" shape cloud external
 
 edge app > api
 edge api > db
+edge api --> pay : "charge"
+`,
+  },
+  {
+    id: "current-state",
+    name: "Current state",
+    blurb: "Systems by team today, and where it hurts",
+    source: `type current-state
+title How orders work today
+curve elbow
+
+group sales "Sales" {
+  node crm "CRM" shape server
+}
+group ops "Operations" {
+  node sheet "Order sheet" shape document flag "Retyped by hand"
+}
+group finance "Finance" {
+  node ledger "Ledger" shape cylinder
+}
+
+edge crm > sheet : "CSV export"
+edge sheet > ledger : "email"
+footer "Orders take two days to reach the ledger"
 `,
   },
   {
@@ -173,7 +199,8 @@ edge app <> api : "calls / answers"
     id: "state",
     name: "State machine",
     blurb: "States and what moves between them",
-    source: `title Order status
+    source: `type state
+title Order status
 direction right
 
 node begin "Start" shape start

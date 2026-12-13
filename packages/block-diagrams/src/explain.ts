@@ -27,10 +27,20 @@ function sentence(direction: string): string {
   return "It reads from top to bottom.";
 }
 
+const KIND_SENTENCE: Record<string, string> = {
+  flowchart: "It is a flowchart.",
+  architecture: "It is an architecture diagram.",
+  "current-state": "It shows how things work today, zone by zone from left to right.",
+  state: "It is a state machine.",
+};
+
 /** Plain language for someone who does not write software. */
 export function explainDiagram(model: DiagramModel): string {
   const title = model.meta.title.trim() || "This diagram";
-  const lines = [`${title}. ${sentence(model.meta.direction)}`];
+  const kind = model.meta.type ? KIND_SENTENCE[model.meta.type] : undefined;
+  const lines = [`${title}. ${kind && model.meta.type === "current-state" ? kind : [kind, sentence(model.meta.direction)].filter(Boolean).join(" ")}`];
+  const focal = Object.values(model.nodes).filter((node) => node.role === "focal").map((node) => node.label);
+  if (focal.length) lines.push(`The focus is ${focal.join(" and ")}.`);
   const groups = Object.entries(model.groups);
   if (groups.length) {
     for (const [id, group] of groups) {
@@ -61,5 +71,11 @@ export function explainDiagram(model: DiagramModel): string {
   } else if (!Object.keys(model.nodes).length) {
     lines.push("It has no blocks yet.");
   }
+  const outside = Object.values(model.nodes).filter((node) => node.role === "external").map((node) => node.label);
+  if (outside.length) lines.push(`${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} outside the system.`);
+  for (const node of Object.values(model.nodes)) {
+    if (node.flag) lines.push(`Pain point at ${node.label}: ${node.flag}.`);
+  }
+  if (model.meta.footer?.trim()) lines.push(`${model.meta.footer.trim().replace(/[.!?]$/, "")}.`);
   return lines.join(" ");
 }

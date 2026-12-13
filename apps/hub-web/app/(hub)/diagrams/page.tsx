@@ -9,6 +9,7 @@ import {
   ArrowLeftRight,
   CircleDot,
   Database,
+  Flag,
   GitBranch,
   ListChecks,
   Milestone,
@@ -35,6 +36,7 @@ import { DiagramThumb } from "@/components/diagrams/diagram-thumb";
 const TEMPLATE_ICONS: Record<string, LucideIcon> = {
   flowchart: Workflow,
   architecture: Server,
+  "current-state": Flag,
   journey: Route,
   decision: GitBranch,
   timeline: Milestone,

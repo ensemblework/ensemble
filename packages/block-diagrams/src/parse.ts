@@ -20,10 +20,12 @@ import {
   type PortName,
   type TextStyle,
   type Align,
+  type NodeRole,
   type VAlign,
 } from "./model.js";
 import { resolveColor, resolvePort, resolveShape, suggestColor } from "./shapes.js";
 import { importMermaid, looksLikeMermaid } from "./mermaid.js";
+import { KIND_LIST, graphBudget, resolveKind } from "./kinds.js";
 
 const ARROWS = ["<-->", "<--", "-->", "~~>", "<->", "<>", "->", "=>", "→", "<-", "--", "..>", "..", ">", "<"];
 
@@ -399,7 +401,7 @@ function readEndpoint(raw: string): Endpoint | null {
 export interface SourceStatement {
   /** 1-based. */
   line: number;
-  kind: "title" | "direction" | "curve" | "spacing" | "node" | "text" | "group" | "groupEnd" | "edge" | "layout" | "layoutRow" | "layoutEnd" | "other";
+  kind: "type" | "footer" | "title" | "direction" | "curve" | "spacing" | "node" | "text" | "group" | "groupEnd" | "edge" | "layout" | "layoutRow" | "layoutEnd" | "other";
   /** The block, text box or group declared, the lines drawn (edge ids), or the id a layout row places. */
   ids: string[];
   indent: number;
@@ -718,8 +720,36 @@ function bracketFix(ctx: Context, line: number): DiagnosticFix {
   return { title: insert === ")" ? "Add the closing )" : "Add the closing ]", from: span.to, to: span.to, insert };
 }
 
+/**
+ * `focal`, `external` and `flag "…"` after a block's quoted label. Only after a quoted label, so an
+ * unquoted one (`node ext External system`) keeps every word.
+ */
+function takeRole(tokens: Token[]): { tokens: Token[]; role: NodeRole | null; flag: string | null } {
+  const label = tokens.findIndex((token) => token.kind === "string");
+  if (label < 0) return { tokens, role: null, flag: null };
+  const kept = tokens.slice(0, label + 1);
+  let role: NodeRole | null = null;
+  let flag: string | null = null;
+  for (let i = label + 1; i < tokens.length; i += 1) {
+    const token = tokens[i]!;
+    const lower = token.kind === "word" ? token.value.toLowerCase() : "";
+    if (lower === "focal" || lower === "external") {
+      role = lower;
+      continue;
+    }
+    if (lower === "flag" && tokens[i + 1]?.kind === "string") {
+      flag = tokens[i + 1]!.value.trim() || null;
+      i += 1;
+      continue;
+    }
+    kept.push(token);
+  }
+  return { tokens: kept, role, flag };
+}
+
 function defineNode(ctx: Context, body: string, line: number, explicit: boolean) {
-  const { tokens, unclosed } = tokenize(body);
+  const { tokens: written, unclosed } = tokenize(body);
+  const { tokens, role, flag } = takeRole(written);
   if (unclosed) warn(ctx, line, "A quote is missing its closing mark. The text was still used.", { fixes: [quoteFix(ctx, line)] });
   const { props, rest } = takeProps(tokens, true);
   if (props.unclosed) warn(ctx, line, "A closing ) or ] is missing. The shape was still used.", { fixes: [bracketFix(ctx, line)] });
@@ -786,6 +816,8 @@ function defineNode(ctx: Context, body: string, line: number, explicit: boolean)
     if (props.shapeRaw) existing.shape = shaped.shape;
     if (color) existing.color = color;
     if (props.locked) existing.locked = true;
+    if (role) existing.role = role;
+    if (flag) existing.flag = flag;
     if (Object.keys(props.font).length) existing.font = { ...PLAIN_FONT, ...existing.font, ...props.font };
     existing.group = currentGroup(ctx) ?? existing.group;
     ctx.declared.add(existingId);
@@ -802,6 +834,8 @@ function defineNode(ctx: Context, body: string, line: number, explicit: boolean)
     ...(props.align && props.align !== "center" ? { align: props.align } : {}),
     ...(props.valign && props.valign !== "middle" ? { valign: props.valign } : {}),
     ...(props.z ? { z: props.z } : {}),
+    ...(role ? { role } : {}),
+    ...(flag ? { flag } : {}),
   };
   ctx.declared.add(id);
   declares(ctx, "node", id);
@@ -1043,7 +1077,7 @@ function parseStatement(ctx: Context, rawLine: string, lineNo: number): "reproce
     // A row is an id and two numbers, so a block whose id is a keyword (`block 40 80`) stays a row.
     // Without braces, `spacing 56 72` ends the rows unless a block is named spacing: spacing is often written last.
     const row = /^[A-Za-z_][A-Za-z0-9_-]*\s+-?\d/.test(trimmed) && (ctx.layoutBrace || !/^spacing\s/i.test(trimmed) || Boolean(lookupId(ctx.model, "spacing")));
-    if (!row && /^(title|direction|dir|curve|spacing|node|block|edge|connect|link|group|text|textbox|layout)\b/i.test(trimmed)) {
+    if (!row && /^(type|footer|title|direction|dir|curve|spacing|node|block|edge|connect|link|group|text|textbox|layout)\b/i.test(trimmed)) {
       ctx.inLayout = false;
       ctx.layoutBrace = false;
       return "reprocess";
@@ -1085,6 +1119,29 @@ function parseBody(ctx: Context, trimmed: string, lineNo: number, indent: number
   closeIndent(ctx, indent);
   statement.group = currentGroup(ctx);
   for (const frame of ctx.stack) frame.last = lineNo;
+  const typeMatch = /^type\s*[:=]?\s*([A-Za-z][A-Za-z_-]*(?:\s+[A-Za-z][A-Za-z_-]*){0,2})\s*$/i.exec(trimmed);
+  const typeKind = typeMatch && !findArrows(trimmed).length ? resolveKind(typeMatch[1]!) : null;
+  if (typeMatch && !findArrows(trimmed).length) {
+    statement.kind = "type";
+    const raw = typeMatch[1]!;
+    const kind = typeKind;
+    if (!kind) {
+      warn(ctx, lineNo, `I don’t know the diagram type “${raw}”, so this is a plain block diagram. Try ${KIND_LIST}.`, { needle: raw });
+      return;
+    }
+    if (kind === "block") delete ctx.model.meta.type;
+    else ctx.model.meta.type = kind;
+    return;
+  }
+  const footerBody = keyword(trimmed, ["footer"]);
+  if (footerBody !== null && !findArrows(trimmed).length && /^\s*["']/.test(footerBody)) {
+    statement.kind = "footer";
+    const { tokens } = tokenize(footerBody);
+    const text = tokens.filter((token) => token.kind === "string").map((token) => token.value).join(" ").trim();
+    if (text) ctx.model.meta.footer = text;
+    else delete ctx.model.meta.footer;
+    return;
+  }
   const layoutBody = keyword(trimmed, ["layout"]);
   if (layoutBody !== null) {
     statement.kind = "layout";
@@ -1192,7 +1249,7 @@ function parseBody(ctx: Context, trimmed: string, lineNo: number, indent: number
     defineNode(ctx, trimmed, lineNo, false);
     return;
   }
-  error(ctx, lineNo, "I couldn’t read this line, so I skipped it. Start it with node, edge, group, text, title, direction, curve, or layout.");
+  error(ctx, lineNo, "I couldn’t read this line, so I skipped it. Start it with node, edge, group, text, title, direction, curve, footer, or layout.");
 }
 
 /**
@@ -1238,10 +1295,14 @@ export function parseSource(text: string): SourceParse {
       fixes: [{ title: "Add the closing }", from: end, to: end, insert: source.endsWith("\n") ? "}\n" : "\n}\n" }],
     });
   }
+  // Zones of a current-state diagram are columns, read left to right, unless the text says otherwise.
+  if (ctx.model.meta.type === "current-state" && !ctx.statements.some((item) => item.kind === "direction")) ctx.model.meta.direction = "right";
   for (const id of ctx.inheritedEdges) {
     const edge = ctx.model.edges[id];
     if (edge) edge.curve = ctx.model.meta.curve;
   }
+  const lineOf = (id: string) => ctx.statements.find((item) => item.ids.includes(id))?.line ?? 1;
+  ctx.diagnostics.push(...graphBudget(ctx.model, lineOf));
   return { model: ctx.model, diagnostics: ctx.diagnostics, statements: ctx.statements, groupSpans: ctx.groupSpans, inherited: ctx.inheritedEdges, shaped: ctx.shapedNodes };
 }
 
