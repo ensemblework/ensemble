@@ -1491,3 +1491,22 @@
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
+
+/* A chart kind is drawn, not placed: its picture fills the stage and scrolls when it is bigger. */
+.dg-chart-preview {
+  position: relative;
+  height: 100%;
+  overflow: auto;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 24px;
+}
+
+.dg-chart-preview > img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  user-select: none;
+}

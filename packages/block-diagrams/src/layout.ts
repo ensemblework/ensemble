@@ -399,6 +399,8 @@ function gridFallback(model: DiagramModel): DiagramModel {
  * `direction` line stays in sync.
  */
 export async function layoutDiagram(model: DiagramModel, fit?: LayoutFit): Promise<DiagramModel> {
+  // A chart places itself when it is drawn.
+  if (model.chart) return model;
   const working: DiagramModel = fit
     ? { ...model, meta: { ...model.meta, direction: fit === "horizontal" ? "right" : "down" } }
     : model;

@@ -38,8 +38,16 @@ export type ShapeId = (typeof SHAPE_IDS)[number];
  * diagram. Graph kinds are blocks and lines laid out by ELK; each only adds conventions on top.
  */
 export const GRAPH_KINDS = ["block", "flowchart", "architecture", "current-state", "state"] as const;
-export const DIAGRAM_KINDS = [...GRAPH_KINDS] as const;
+/** Kinds with their own fixed geometry: no blocks or lines on a canvas, the whole picture lives in `chart`. */
+export const CHART_KINDS = ["sequence"] as const;
+export type ChartKind = (typeof CHART_KINDS)[number];
+export const DIAGRAM_KINDS = [...GRAPH_KINDS, ...CHART_KINDS] as const;
 export type DiagramKind = (typeof DIAGRAM_KINDS)[number];
+
+/** True for a kind drawn by its own layout rather than on the block canvas. */
+export function isChartKind(kind: string | undefined | null): kind is ChartKind {
+  return (CHART_KINDS as readonly string[]).includes(kind ?? "");
+}
 
 /** The kind a model is, `block` when it names none. */
 export function kindOf(model: { meta: { type?: DiagramKind } }): DiagramKind {
@@ -49,6 +57,36 @@ export function kindOf(model: { meta: { type?: DiagramKind } }): DiagramKind {
 /** `focal` draws a block in the accent colour (one or two per diagram); `external` draws it dashed and muted, outside the system. */
 export const NODE_ROLES = ["focal", "external"] as const;
 export type NodeRole = (typeof NODE_ROLES)[number];
+
+/** One lifeline of a sequence diagram, left to right in the order written. */
+export interface SequenceParticipant {
+  id: string;
+  label: string;
+  /** A person, drawn as a figure rather than a box. */
+  actor?: boolean;
+  role?: NodeRole;
+}
+
+export const MESSAGE_KINDS = ["call", "reply", "async"] as const;
+export type MessageKind = (typeof MESSAGE_KINDS)[number];
+export const FRAME_KINDS = ["alt", "opt", "loop"] as const;
+export type FrameKind = (typeof FRAME_KINDS)[number];
+
+/** One step of a sequence, top to bottom in the order written. Frames open, may split with `else`, and end. */
+export type SequenceStep =
+  | { kind: "message"; from: string; to: string; label: string; style: MessageKind }
+  | { kind: "activate" | "deactivate"; who: string }
+  | { kind: "frame"; frame: FrameKind; label: string }
+  | { kind: "else"; label: string }
+  | { kind: "end" };
+
+export interface SequenceChart {
+  kind: "sequence";
+  participants: SequenceParticipant[];
+  steps: SequenceStep[];
+}
+
+export type DiagramChart = SequenceChart;
 
 export const DIRECTIONS = ["down", "up", "left", "right"] as const;
 export type Direction = (typeof DIRECTIONS)[number];
@@ -245,6 +283,8 @@ export interface DiagramModel {
   edges: Record<string, DiagramEdge>;
   texts: Record<string, DiagramText>;
   layout: Record<string, LayoutBox>;
+  /** The picture of a chart kind (`meta.type` in CHART_KINDS); absent for blocks and lines. */
+  chart?: DiagramChart;
 }
 
 export interface ParseResult {
@@ -255,6 +295,23 @@ export interface ParseResult {
 const PortSchema = z.enum(PORTS);
 const ShapeSchema = z.enum(SHAPE_IDS);
 const TextStyleSchema = z.object({ size: z.number().nullable(), bold: z.boolean(), italic: z.boolean(), underline: z.boolean() });
+
+const SequenceStepSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("message"), from: z.string(), to: z.string(), label: z.string(), style: z.enum(MESSAGE_KINDS) }),
+  z.object({ kind: z.literal("activate"), who: z.string() }),
+  z.object({ kind: z.literal("deactivate"), who: z.string() }),
+  z.object({ kind: z.literal("frame"), frame: z.enum(FRAME_KINDS), label: z.string() }),
+  z.object({ kind: z.literal("else"), label: z.string() }),
+  z.object({ kind: z.literal("end") }),
+]);
+
+const ChartSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("sequence"),
+    participants: z.array(z.object({ id: z.string(), label: z.string(), actor: z.boolean().optional(), role: z.enum(NODE_ROLES).optional() })),
+    steps: z.array(SequenceStepSchema),
+  }),
+]);
 
 export const diagramModelSchema = z.object({
   version: z.literal(1),
@@ -329,6 +386,7 @@ export const diagramModelSchema = z.object({
       h: z.number(),
     }),
   ),
+  chart: ChartSchema.optional(),
 });
 
 export function emptyModel(): DiagramModel {

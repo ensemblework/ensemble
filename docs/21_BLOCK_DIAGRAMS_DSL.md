@@ -306,7 +306,7 @@ text caption "Runs at 02:00. Pages the on-call person if it fails."
 
 ## Diagram types
 
-An optional `type` line, usually the first, says what kind of picture this is. A diagram without one is a plain block diagram, as before. The types here are graph types: the same blocks, lines and groups, with a few conventions and a budget for how much fits.
+An optional `type` line, usually the first, says what kind of picture this is. A diagram without one is a plain block diagram. Each type adds a few conventions and a budget for how much fits.
 
 | `type` | For | Reads |
 |---|---|---|
@@ -314,6 +314,9 @@ An optional `type` line, usually the first, says what kind of picture this is. A
 | `architecture` | services, the stores they call, and what sits outside | right |
 | `current-state` | how things work today, one column per team or zone, with the pain points marked | right |
 | `state` | the states one thing goes through | right |
+| `sequence` | messages between a few parties, in the order they are sent | down |
+
+The first four are graph types: the same blocks, lines and groups as a plain diagram, laid out on the canvas. A sequence diagram has its own layout and statements, described [below](#sequence-diagrams).
 
 `type block` is the same as no type. Short words work too (`flow`, `arch`, `current`, `state-machine`, `it current state`). An unknown word is a warning and the diagram stays a plain block diagram.
 
@@ -352,6 +355,45 @@ footer "Orders take two days to reach the ledger"
 A typed diagram has a budget: up to 9 blocks, 12 lines and 2 `focal` blocks. Past it `hub_validate_diagram` and the editor warn; the diagram still saves and draws. Split a bigger picture in two, or group what repeats. Plain block diagrams have no budget.
 
 The *Architecture* and *Current state* templates start from these types. The types, their conventions and budgets are adapted from [diagram-design](https://github.com/cathrynlavery/diagram-design) (MIT).
+
+## Sequence diagrams
+
+`type sequence` draws lifelines side by side in the order they are declared, and messages from top to bottom in the order they are written.
+
+```udl
+type sequence
+title Token refresh
+
+actor user "Customer"
+participant app "App"
+participant api "API" focal
+participant idp "Identity provider" external
+
+edge user > app : "open items"
+edge app > api : "GET /items"
+edge api --> app : "401"
+alt "token expired" {
+  edge app > idp : "refresh"
+  edge idp --> app : "new token"
+} else "other error" {
+  edge app --> user : "sign in again"
+}
+edge app > app : "cache"
+edge app ~~> api : "usage event"
+footer "One refresh, then retry"
+```
+
+- `participant id "Label"` is a lifeline in a box; `actor id "Label"` is a person, drawn as a figure. `node id "Label"` works as `participant`. `focal` and `external` work as on blocks.
+- A message is `edge from > to : "label"`. `edge` is optional, and so is the colon before a quoted label. The arrow says what kind of message it is: `>` (or `->`, `->>`) is a call, a solid line with a filled head; `-->` is a reply, dashed with a filled head; `~~>` (or `-)`) is sent without waiting, with an open head. `reply` or `async` after the label does the same as the arrow.
+- A message from a lifeline to itself is drawn as a loop to its right.
+- A call opens an activation bar on the lifeline it reaches, and the reply that goes back to the caller closes it. `activate id` and `deactivate id` add or end a bar by hand.
+- `alt "condition" { … } else "otherwise" { … }` draws branches, `opt "condition" { … }` something that only sometimes happens, and `loop "every page" { … }` something that repeats. A frame can hold other frames. `end` closes a frame too. Only `alt` splits with `else`, and two branches read best.
+- `title` and `footer` work as in every diagram. A sequence diagram has no `layout`, `direction`, `curve` or `group`: its places come from the order of the text.
+- Budget: 5 lifelines and 12 messages. Past them `hub_validate_diagram` and the editor warn.
+
+A message to a lifeline that was never declared adds it, with a warning. The editor shows the drawing next to the text, the same picture as cards and exports; change it in the text. The *Sequence* template starts from a sign-in with an `alt` frame.
+
+Message kinds, frames with an operator tab and the lifeline budget are adapted from [diagram-design](https://github.com/cathrynlavery/diagram-design) (MIT).
 
 ## Layout and locked blocks
 
@@ -408,7 +450,7 @@ These are warnings or skipped lines. They do not wipe the diagram.
 9. Declaring the same id twice warns. The later line wins.
 10. Keywords may be uppercase. `block`, `connect`, and `link` mean `node` and `edge`. `pinned` means `locked`.
 11. A `}` with no group, or a layout row for an unknown id, is reported and skipped.
-12. If the first real line is `flowchart` or `graph`, the whole text is read as Mermaid. Style, class, and click lines in Mermaid warn and are ignored.
+12. If the first real line is `flowchart`, `graph` or `sequenceDiagram`, the whole text is read as Mermaid. Style, class, and click lines in Mermaid warn and are ignored.
 
 ```udl-loose
 title Loose reading
@@ -452,7 +494,9 @@ flowchart TD
   login --> db
 ```
 
-Other Mermaid diagram types (sequence, class, ER) are not this importer. Describe them with the statements above. The sequence-style example below is just blocks in a row.
+A text whose first line is `sequenceDiagram` is read as a Mermaid sequence diagram: `participant` and `actor` (with `as`), messages (`->>`, `->`, `-->>`, `-->`, `-)`, `--)`, `-x`; a `+` or `-` after the arrow is dropped, since calls and replies draw their own bars), `alt` / `else` / `opt` / `loop` / `end`, `activate`, `deactivate` and `title`. Notes and the other frames are left out, and the first warning names them. Copy as Mermaid writes a sequence diagram back as `sequenceDiagram`.
+
+Other Mermaid diagram types (class, ER) are not this importer. Describe them with the statements above.
 
 ## More examples
 
@@ -588,26 +632,6 @@ edge paid > shipped : "ship / email tracking"
 edge shipped > done : "deliver"
 ```
 
-### Sequence-style flow
-
-Straight lines only, so this is the order of messages, not a UML lifeline. A request and its answer are two lines, drawn side by side.
-
-```udl
-title Place an order
-direction right
-
-node user "Customer" shape actor
-node shop "Shop" shape rounded
-node pay "Payments" shape rectangle
-node db "Orders" shape cylinder
-
-edge user > shop : "place order"
-edge shop > user : "confirmation"
-edge shop > pay : "charge"
-edge pay > shop : "approved"
-edge shop > db : "save"
-```
-
 ### Shapes on one diagram
 
 ```udl
@@ -670,7 +694,7 @@ comment    = "#" rest-of-line | "//" rest-of-line
 blank      = empty line
 
 type       = "type" [":" | "="] kind-name
-kind-name  = "block" | "flowchart" | "architecture" | "current-state" | "state" | alias
+kind-name  = "block" | "flowchart" | "architecture" | "current-state" | "state" | "sequence" | alias
 title      = "title" [":"] rest-of-line
 footer     = "footer" quoted-label
 direction  = ( "direction" | "dir" ) [":"] direction-name
@@ -715,6 +739,22 @@ align      = "left" | "center" | "centre" | "right"
 valign     = "top" | "middle" | "bottom"
 shape-list = value { "," value } [missing ")" or "]"]
 shape-marker = property that names a shape
+```
+
+A `type sequence` text has its own statements:
+
+```text
+sequence   = { type | title | footer | lifeline | message | frame | else | close | activation | comment | blank }
+lifeline   = ( "participant" | "actor" | "node" ) id [quoted-label] { "focal" | "external" | "actor" }
+message    = [ "edge" ] id message-arrow id [ ":" ] [ label ] [ "reply" | "async" ]
+message-arrow
+           = ">" | "->" | "->>" | "=>" | "→"      call
+           | "-->" | "-->>"                     reply
+           | "~~>" | "~>" | "-)" | "--)"        async
+frame      = ( "alt" | "opt" | "loop" ) [label] "{"
+else       = [ "}" ] "else" [label] [ "{" ]
+close      = "}" | "end"
+activation = ( "activate" | "deactivate" ) id
 ```
 
 Keywords are case-insensitive. A colon right after a keyword is optional (`title: Login`). Comments are whole lines only, so a label may contain `#`.
@@ -779,7 +819,25 @@ Schema version is `1`. Do not author this by hand. It is the contract between th
 }
 ```
 
-`font` (on nodes, texts and edges), `align` and `z` (nodes and texts), `valign` (nodes), and `width`, `head`, `bend`, `at`, `via`, `color` and `wrap` (edges) are optional; a document without them is plain text and default lines. `meta.spacing` is optional. `meta.type` is one of `flowchart`, `architecture`, `current-state` or `state`, and absent for a plain block diagram; `meta.footer`, and a node's `role` (`focal` or `external`) and `flag`, are optional too. `direction` is `down`, `up`, `left`, or `right`. `curve` is `straight`, `curved`, or `elbow`, on the diagram and on each line. A document saved before curves existed is read as `straight`. `line` is `solid`, `dashed` or `dotted`.
+`font` (on nodes, texts and edges), `align` and `z` (nodes and texts), `valign` (nodes), and `width`, `head`, `bend`, `at`, `via`, `color` and `wrap` (edges) are optional; a document without them is plain text and default lines. `meta.spacing` is optional. `meta.type` is one of `flowchart`, `architecture`, `current-state`, `state` or `sequence`, and absent for a plain block diagram; `meta.footer`, and a node's `role` (`focal` or `external`) and `flag`, are optional too. `direction` is `down`, `up`, `left`, or `right`. `curve` is `straight`, `curved`, or `elbow`, on the diagram and on each line. A document saved before curves existed is read as `straight`. `line` is `solid`, `dashed` or `dotted`.
+
+A sequence diagram keeps everything in `chart` and leaves `nodes`, `edges`, `groups`, `texts` and `layout` empty:
+
+```json
+{
+  "chart": {
+    "kind": "sequence",
+    "participants": [{ "id": "app", "label": "App" }, { "id": "api", "label": "API", "role": "focal" }],
+    "steps": [
+      { "kind": "message", "from": "app", "to": "api", "label": "GET /items", "style": "call" },
+      { "kind": "frame", "frame": "alt", "label": "token expired" },
+      { "kind": "message", "from": "api", "to": "app", "label": "401", "style": "reply" },
+      { "kind": "else", "label": "" },
+      { "kind": "end" }
+    ]
+  }
+}
+```
 
 `color` is a palette name, a hex color, or `null`. `port` is one of the eight names, or `null`.
 

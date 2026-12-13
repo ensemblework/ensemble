@@ -18,6 +18,12 @@ const KIND_WORDS: Record<string, DiagramKind> = {
   states: "state",
   "state-machine": "state",
   statemachine: "state",
+  sequence: "sequence",
+  seq: "sequence",
+  "sequence-diagram": "sequence",
+  sequencediagram: "sequence",
+  lifeline: "sequence",
+  lifelines: "sequence",
 };
 
 /** The kind a `type` word names, or null. */
@@ -28,7 +34,7 @@ export function resolveKind(word: string): DiagramKind | null {
 }
 
 /** The kinds a person can name, for messages. */
-export const KIND_LIST = "flowchart, architecture, current-state or state";
+export const KIND_LIST = "flowchart, architecture, current-state, state or sequence";
 
 /**
  * How much one diagram of a kind should hold before it reads better split in two, adapted from
@@ -40,6 +46,9 @@ export const KIND_BUDGETS: Partial<Record<DiagramKind, { blocks: number; lines: 
   "current-state": { blocks: 9, lines: 12 },
   state: { blocks: 9, lines: 12 },
 };
+
+/** Sequence: lifelines and messages before it reads better as two diagrams. */
+export const SEQUENCE_BUDGET = { lifelines: 5, messages: 12 } as const;
 
 /** More focal blocks than this and nothing stands out. */
 export const FOCAL_LIMIT = 2;

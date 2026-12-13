@@ -23,7 +23,7 @@ edge form -- db : "lookup"
 Use these statements to control the diagram’s direction, shapes, connections and labels.
 
 ```text
-type flowchart|architecture|current-state|state     optional, first line
+type flowchart|architecture|current-state|state|sequence     optional, first line
 title NAME
 direction down|up|left|right
 curve straight|curved|elbow
@@ -52,6 +52,24 @@ layout
   ID x y width height [locked]
 ```
 
+## Sequence diagrams
+
+```text
+type sequence
+participant ID "Label" [focal|external]
+actor ID "Person"
+edge FROM > TO : "call"        solid, filled head; opens a bar on TO
+edge FROM --> TO : "reply"     dashed; closes the bar the call opened
+edge FROM ~~> TO : "event"     sent without waiting, open head
+edge ID > ID : "self"          a loop on one lifeline
+alt "condition" { ... } else "otherwise" { ... }
+opt "condition" { ... }
+loop "every item" { ... }
+activate ID / deactivate ID
+```
+
+Lifelines go left to right as declared, messages top to bottom as written. Up to 5 lifelines and 12 messages. Text that starts with `sequenceDiagram` is read as Mermaid.
+
 ## Choose shapes and connections
 
 Shapes: `rectangle` `rounded` `diamond` `circle` `ellipse` `cylinder` `server` `triangle` `parallelogram` `document` `cloud` `actor` `hexagon` `note` `trapezoid` `queue` `subroutine` `browser` `delay` `start` `end`.
@@ -66,7 +84,7 @@ Two blocks can have several lines (a request and its answer); each is drawn in i
 
 Declare blocks before connecting them. A name used only on an arrow becomes a rectangle. An unknown shape also becomes a rectangle. The parser skips a bad line, but keeps a line with a missing `)` or `:` and warns you.
 
-A text that starts with `flowchart` or `graph` is read as Mermaid and then saved as the statements above.
+A text that starts with `flowchart`, `graph` or `sequenceDiagram` is read as Mermaid and then saved as the statements above.
 
 ## Arrange and style the diagram
 

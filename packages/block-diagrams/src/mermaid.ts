@@ -1,3 +1,5 @@
+import { chartToMermaid, parseChart } from "./charts.js";
+import { mermaidSequenceToText } from "./sequence.js";
 import {
   emptyModel,
   nextEdgeId,
@@ -37,6 +39,7 @@ function mermaidLabel(id: string, label: string, shape: string): string {
 
 /** A Mermaid flowchart of the same blocks and arrows. Layout, locks, and groups are dropped. */
 export function toMermaid(model: DiagramModel): string {
+  if (model.chart) return chartToMermaid(model);
   const lines = [`flowchart ${MERMAID_DIR[model.meta.direction] ?? "TD"}`];
   for (const [id, node] of Object.entries(model.nodes)) lines.push(`  ${mermaidLabel(id, node.label, node.shape)}`);
   for (const edge of Object.values(model.edges)) {
@@ -51,7 +54,7 @@ export function looksLikeMermaid(text: string): boolean {
   for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("%%") || trimmed.startsWith("#") || trimmed.startsWith("//")) continue;
-    return /^(flowchart|graph)\b/i.test(trimmed);
+    return /^(flowchart|graph|sequenceDiagram)\b/i.test(trimmed);
   }
   return false;
 }
@@ -304,6 +307,17 @@ export function importMermaid(text: string): ParseResult {
   if (!looksLikeMermaid(text)) {
     diagnostics.push({ line: 1, severity: "error", message: "This is not a Mermaid flowchart. Start it with flowchart or graph." });
     return { model, diagnostics };
+  }
+  const first = text.replace(/^\uFEFF/, "").split(/\r?\n/).map((line) => line.trim()).find((line) => line && !line.startsWith("%%"));
+  if (first && /^sequenceDiagram\b/i.test(first)) {
+    const converted = mermaidSequenceToText(text);
+    const parsed = parseChart(converted.text, "sequence");
+    parsed.diagnostics.unshift({
+      line: 1,
+      severity: "warning",
+      message: `Read as a Mermaid sequence diagram. Saving it writes Ensemble diagram language.${converted.dropped.length ? ` Left out: ${converted.dropped.join(", ")}.` : ""}`,
+    });
+    return parsed;
   }
   const builder: Builder = { model, diagnostics, stack: [], seen: new Set() };
   const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);

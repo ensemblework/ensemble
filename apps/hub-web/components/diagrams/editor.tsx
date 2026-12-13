@@ -56,6 +56,7 @@ import { useModuleState } from "@/lib/use-module";
 import { InkLayer, type InkHostHistory, type InkMode } from "@/components/ink";
 import { isApplePlatform } from "@/lib/platform";
 import { DiagramCanvas, ZoomPill, type DiagramCanvasHandle } from "./canvas";
+import { ChartPreview } from "./chart-preview";
 import { DiagramInkProvider, type DiagramInkHandle } from "./diagram-ink";
 import { useDeviceDrawingTools } from "@/lib/drawing-tools";
 import type { DiagramCodeHandle } from "./diagram-code";
@@ -497,6 +498,8 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
   function commit(next: DiagramModel, kind: StepKind | null = null): boolean {
     // View only: nothing changes, so nothing saves.
     if (readOnlyRef.current) return false;
+    // A chart kind has no blocks to add or move; only its text and title change it.
+    if (next.chart && (Object.keys(next.nodes).length || Object.keys(next.texts).length || Object.keys(next.groups).length)) return false;
     if (parseTimer.current != null) {
       window.clearTimeout(parseTimer.current);
       parseTimer.current = null;
@@ -1023,8 +1026,14 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
         <div ref={stageRef} className="diagram-stage min-h-0 flex-1" data-arranging={arranging || undefined}>
           {/* Blocks are read only here; on a tablet in portrait or Split View a pen still writes. */}
           <DiagramInkRoot {...inkRootProps}>
-            {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" context="diagram" {...inkRowExtras} {...inkRowPaper} />}
-            <DiagramCanvas ref={canvasRef} model={model} readOnly readable fitTick={fitTick} onSelection={select} onRename={() => undefined} onMove={() => undefined} onConnect={() => undefined} overlay={zoomOnly} />
+            {model.chart ? (
+              <ChartPreview model={model} />
+            ) : (
+              <>
+                {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" context="diagram" {...inkRowExtras} {...inkRowPaper} />}
+                <DiagramCanvas ref={canvasRef} model={model} readOnly readable fitTick={fitTick} onSelection={select} onRename={() => undefined} onMove={() => undefined} onConnect={() => undefined} overlay={zoomOnly} />
+              </>
+            )}
           </DiagramInkRoot>
         </div>
       </IdeSpace>
@@ -1302,52 +1311,58 @@ export function DiagramEditor({ id, shared }: { id: string; shared?: { role: "vi
               Arranging blocks…
             </span>
           ) : null}
-          {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" context="diagram" {...inkRowExtras} {...inkRowPaper} />}
-          <DiagramCanvas
-            ref={canvasRef}
-            diagramId={id}
-            readOnly={readOnly}
-            model={model}
-            markedId={markedId}
-            fitTick={fitTick}
-            onSelection={select}
-            onRename={(nodeId, label) => commit(renameItem(model, nodeId, label))}
-            onMove={(moves, nudge) => {
-              // A block dropped into a group's frame joins it; dropped outside its own, it leaves. One undo step.
-              let next = moveItems(model, moves);
-              for (const move of moves) if (move.group !== undefined) next = setGroup(next, [move.id], move.group);
-              // Free ink drawn inside a dragged group's frame goes with the frame, in the same undo step.
-              const frames = refitGroups(model).layout;
-              const carried = moves.flatMap((move) => {
-                const box = model.groups[move.id] ? frames[move.id] : undefined;
-                return box ? [{ box, dx: move.x - box.x, dy: move.y - box.y }] : [];
-              });
-              const changed = commit(next, nudge ? "nudge" : null);
-              if (changed && carried.length && !inkReadOnlyRef.current) {
-                history.current.joinInk();
-                inkRef.current?.carryFree(carried);
-                history.current.endJoin();
+          {model.chart ? (
+            <ChartPreview model={model} />
+          ) : (
+            <>
+            {inkReadOnly ? null : <InkLayer.ToolRow className="dg-ink-dock" context="diagram" {...inkRowExtras} {...inkRowPaper} />}
+            <DiagramCanvas
+              ref={canvasRef}
+              diagramId={id}
+              readOnly={readOnly}
+              model={model}
+              markedId={markedId}
+              fitTick={fitTick}
+              onSelection={select}
+              onRename={(nodeId, label) => commit(renameItem(model, nodeId, label))}
+              onMove={(moves, nudge) => {
+                // A block dropped into a group's frame joins it; dropped outside its own, it leaves. One undo step.
+                let next = moveItems(model, moves);
+                for (const move of moves) if (move.group !== undefined) next = setGroup(next, [move.id], move.group);
+                // Free ink drawn inside a dragged group's frame goes with the frame, in the same undo step.
+                const frames = refitGroups(model).layout;
+                const carried = moves.flatMap((move) => {
+                  const box = model.groups[move.id] ? frames[move.id] : undefined;
+                  return box ? [{ box, dx: move.x - box.x, dy: move.y - box.y }] : [];
+                });
+                const changed = commit(next, nudge ? "nudge" : null);
+                if (changed && carried.length && !inkReadOnlyRef.current) {
+                  history.current.joinInk();
+                  inkRef.current?.carryFree(carried);
+                  history.current.endJoin();
+                }
+              }}
+              onResize={(nodeId, box) => commit(resizeItem(model, nodeId, box))}
+              onLabel={(edgeId, label) => commit(setEdgeLook(model, [edgeId], { label }))}
+              onAt={(edgeId, at) => commit(setEdgeLook(model, [edgeId], { at }))}
+              onVia={(edgeId, via) => commit(setEdgeLook(model, [edgeId], { via }))}
+              onReconnect={(edgeId, end, target) => commit(reconnectEdge(model, edgeId, end, target))}
+              onBend={(edgeId, bend) => commit(setEdgeLook(model, [edgeId], { bend }))}
+              onConnect={(from: { node: string; port: PortName | null }, to: { node: string; port: PortName | null }) => {
+                const next = connectBlocks(model, from, to);
+                if (next) commit(next);
+              }}
+              overlay={
+                <div className="dg-bottom">
+                  {dock}
+                  <ZoomPill />
+                </div>
               }
-            }}
-            onResize={(nodeId, box) => commit(resizeItem(model, nodeId, box))}
-            onLabel={(edgeId, label) => commit(setEdgeLook(model, [edgeId], { label }))}
-            onAt={(edgeId, at) => commit(setEdgeLook(model, [edgeId], { at }))}
-            onVia={(edgeId, via) => commit(setEdgeLook(model, [edgeId], { via }))}
-            onReconnect={(edgeId, end, target) => commit(reconnectEdge(model, edgeId, end, target))}
-            onBend={(edgeId, bend) => commit(setEdgeLook(model, [edgeId], { bend }))}
-            onConnect={(from: { node: string; port: PortName | null }, to: { node: string; port: PortName | null }) => {
-              const next = connectBlocks(model, from, to);
-              if (next) commit(next);
-            }}
-            overlay={
-              <div className="dg-bottom">
-                {dock}
-                <ZoomPill />
-              </div>
-            }
-          />
-          {readOnly ? null : <FormatBar model={model} nodes={selected.nodes} edges={selected.edges} onAction={format} />}
-          {overlapNotice === "shown" && !readOnly ? (
+            />
+            </>
+          )}
+          {readOnly || model.chart ? null : <FormatBar model={model} nodes={selected.nodes} edges={selected.edges} onAction={format} />}
+          {overlapNotice === "shown" && !readOnly && !model.chart ? (
             <div className="dg-float dg-overlap" role="status">
               <LayoutGrid size={15} className="shrink-0 text-accent" aria-hidden />
               <span className="min-w-0">Some blocks overlap.</span>

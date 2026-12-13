@@ -1,3 +1,4 @@
+import { explainChart } from "./charts.js";
 import type { DiagramModel } from "./model.js";
 
 const SHAPE_WORD: Record<string, string> = {
@@ -37,6 +38,7 @@ const KIND_SENTENCE: Record<string, string> = {
 /** Plain language for someone who does not write software. */
 export function explainDiagram(model: DiagramModel): string {
   const title = model.meta.title.trim() || "This diagram";
+  if (model.chart) return [`${title}. It is a ${model.chart.kind} diagram.`, ...explainChart(model)].join(" ");
   const kind = model.meta.type ? KIND_SENTENCE[model.meta.type] : undefined;
   const lines = [`${title}. ${kind && model.meta.type === "current-state" ? kind : [kind, sentence(model.meta.direction)].filter(Boolean).join(" ")}`];
   const focal = Object.values(model.nodes).filter((node) => node.role === "focal").map((node) => node.label);

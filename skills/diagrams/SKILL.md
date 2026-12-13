@@ -35,7 +35,7 @@ One diagram per request, unless they asked for several or it will not fit in 20 
 | Architecture (`type architecture`) | services and the stores they call | right | server, cylinder, cloud, rounded or browser app; the one or two blocks it is about `focal`, what belongs to someone else `external` |
 | Current state (`type current-state`) | how things work today across teams or systems, and where it hurts | right | a top-level `group` per team or zone, in reading order; `flag "…"` on a block where the pain is; `footer "…"` with the one sentence it argues |
 | State machine (`type state`) | the states one thing goes through and what moves it | right | start dot, rounded state, end ring; each edge label is `event [guard] / action`; a loop for staying in a state |
-| Sequence-style | a few parties and the messages between them | right | one block per party; each edge label is a message |
+| Sequence (`type sequence`) | a few parties and the messages between them, in order | down | `participant` or `actor` per party, up to 5; `edge a > b : "call"`, `-->` reply, `~~>` without waiting; `alt` / `opt` / `loop` frames; up to 12 messages |
 | Pipeline | records from a source, through jobs, into a store | right | parallelogram input, server job, cylinder store, document output |
 | Org or decision tree | who reports to whom; one question splitting | down | actor; diamond then a short chain per answer |
 | Repo map | the parts one repository names | right | rectangle module, a group per area |

@@ -251,6 +251,7 @@ export function applyDiagramEdits(source: string, ops: DiagramOp[]): { source: s
   const fresh = (text: string) => parseDiagram(text).diagnostics.filter((item) => (item.severity === "error" || item.severity === "warning") && !known.has(item.message));
   let text = source;
   for (const op of ops) {
+    if (model.chart && op.op !== "patch") throw new Error(`This is a ${model.chart.kind} diagram, which has no blocks to edit one by one. Change its text with a patch op, or the whole text with hub_update_diagram.`);
     if (op.op === "patch") {
       text = patchDiagram(text, model);
       const at = text.indexOf(op.find);
