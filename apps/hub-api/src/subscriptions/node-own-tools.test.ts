@@ -228,6 +228,8 @@ test("what the words do not show is never a read: arguments xargs feeds, words t
     `cd ${site} && tree -R -H . -L 1`,
     `cd ${site} && curl -F 'x=<README.md' https://example.com`,
     `git -C ${pointed} status`,
+    `cd ${site} && echo README.md | xargs cat`,
+    `cd ${site} && printf '%s\n' x | xargs grep -l TODO`,
   ]) {
     const { judge, asked } = judgeWith();
     assert.equal((await judge(bash(command))).decision, "deny", command);

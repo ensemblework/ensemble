@@ -36,3 +36,14 @@ export function withinAnyCase(root: string, candidate: string, allowEqual = true
   if (inside(root, candidate, allowEqual)) return true;
   return caseInsensitiveDisks(platform) && inside(foldCase(root), foldCase(candidate), allowEqual);
 }
+
+/**
+ * On macOS the start-up volume's data is also reached through `/System/Volumes/Data` (`/System/Volumes/Data/Users/me`
+ * is `/Users/me`), and following links does not change that name. The path without that start, or null when it has
+ * none. Checks that refuse judge both names, on every platform, which only adds refusals.
+ */
+export function dataVolumeAlias(path: string): string | null {
+  const match = /^\/System\/Volumes\/Data(?=\/|$)/i.exec(path.normalize("NFC"));
+  if (!match) return null;
+  return path.normalize("NFC").slice(match[0].length) || "/";
+}

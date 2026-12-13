@@ -51,7 +51,7 @@ import { capabilities, prepareNetwork } from "./sandbox/spawn.js";
 import { runClaudeCode } from "./engines/claude-code.js";
 import { EngineTrace, outputPreview, preview, TRACE_PREVIEW } from "./engines/trace.js";
 import { codexBinary, runCodex } from "./engines/codex.js";
-import { codexMcpServers, codexRunServerName, cursorMcpServerNames, RUN_SERVER, runServerName, runServerNote } from "../subscriptions/agent-mcp.js";
+import { codexMcpServers, codexRunServerName, cursorMcpServerNames, opencodeRunServerName, RUN_SERVER, runServerName, runServerNote } from "../subscriptions/agent-mcp.js";
 import { withoutHostSession } from "../subscriptions/host-session.js";
 import { ACP_AGENTS, runAcp } from "./engines/acp.js";
 import { runCursor } from "./engines/cursor.js";
@@ -354,7 +354,8 @@ function baseEngineRules(ctx: JobContext): string[] {
 /**
  * What Ensemble's run MCP server is called in this run (subscriptions/agent-mcp.ts): on Codex another name only when the
  * person's own `ensemble` is a `url` entry Codex cannot merge Ensemble's command into; on Cursor's agent whenever theirs
- * has the name, as it would load both under it. Read from the folder the run works in.
+ * has the name, as it would load both under it; on OpenCode always one of the run's own (agent-mcp.ts opencodeRunServerName).
+ * Read from the folder the run works in.
  */
 async function runServerOf(ctx: JobContext): Promise<string> {
   if (ctx.job.provider === "codex") {
@@ -362,6 +363,7 @@ async function runServerOf(ctx: JobContext): Promise<string> {
     return bin ? codexRunServerName(await codexMcpServers(bin, ctx.root, withoutHostSession(process.env))) : RUN_SERVER;
   }
   if (ctx.job.provider === "cursor-agent") return runServerName(await cursorMcpServerNames(ctx.root));
+  if (ctx.job.provider === "opencode") return opencodeRunServerName();
   return RUN_SERVER;
 }
 

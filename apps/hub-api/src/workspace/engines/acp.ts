@@ -24,7 +24,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { ENGINE_LABELS, type AcpEngine } from "@ensemble/shared-types";
-import { homeVariables, linkSignIn } from "../../subscriptions/agent-mcp.js";
+import { homeVariables, judgedTool, linkSignIn, RUN_SERVER } from "../../subscriptions/agent-mcp.js";
 import { opencodeProgram } from "../../subscriptions/agent-apps.js";
 import { antigravityArgs, antigravityAuthLink, antigravityEnv, antigravityInstalled } from "../../subscriptions/antigravity.js";
 import { agentEnv, quickRun } from "../../subscriptions/detect.js";
@@ -36,7 +36,7 @@ import { hostLaunch, type HostLaunch } from "../policy.js";
 import type { JobContext } from "../tools.js";
 import { titledPrompt } from "./app-sessions.js";
 import type { EngineResult } from "./claude-code.js";
-import { refusalMessage, REFUSAL_FOLLOW_UPS, type Refusal } from "./copilot.js";
+import { namesAnyPlace, refusalMessage, REFUSAL_FOLLOW_UPS, type Refusal } from "./copilot.js";
 import { ACP_CLIENT_CAPABILITIES, answerElicitation } from "./elicitation.js";
 import { judgeEngineCall, patchPaths, type EngineAnswer, type EngineCall } from "./judge.js";
 import { engineStarted, engineTrust, EngineTransientError, hookScriptPath, mcpEnv, readOnlyEnv, registerEngineRun, SessionGoneError, SIGNED_OUT, UNREACHABLE, unregisterEngineRun } from "./registry.js";
@@ -96,15 +96,17 @@ export type AcpAgent = {
 
 /**
  * OpenCode asks before everything that is not a plain read (`OPENCODE_PERMISSION` comes last and
- * wins over the person's and the repository's settings), so each edit, command, fetch and outside
- * path reaches Ensemble's judge. Reads, searches and its own bookkeeping go ahead.
+ * wins over the person's and the repository's settings), so each edit, command, fetch, search and
+ * outside path reaches Ensemble's judge. Its searches and listings walk whole folders and may follow
+ * links, so they are judged like the Grep and Glob tools (engines/judge.ts `searchHolds`, `linkOut`).
+ * Reads of single files and its own bookkeeping go ahead.
  */
 export const OPENCODE_PERMISSIONS = {
   "*": "ask",
   read: { "*": "allow", "*.env": "ask", "*.env.*": "ask", "*.env.example": "allow" },
-  glob: "allow",
-  grep: "allow",
-  list: "allow",
+  glob: "ask",
+  grep: "ask",
+  list: "ask",
   lsp: "allow",
   todowrite: "allow",
   todoread: "allow",
@@ -303,9 +305,10 @@ const record = (value: unknown): Record<string, unknown> => (value && typeof val
  * way: a command in `rawInput.command` (a string or argv) or a backticked title, a path in
  * `locations`, a diff's `path`, `rawInput` (`path`, `file_path`, `filePath`, `absolute_path`) or
  * the files a patch in it names, and an MCP tool as `server: tool`, `server-tool` or `mcp__server__tool`.
- * A read or a change it cannot be located by carries what the agent said of it (`described`).
+ * A read or a change it cannot be located by carries what the agent said of it (`described`). `server` is what
+ * Ensemble's server is called in the turn (OpenCode's `<server>_<tool>`: subscriptions/agent-mcp.ts).
  */
-export function acpCalls(toolCall: ToolCall, announced?: string | null): EngineCall[] {
+export function acpCalls(toolCall: ToolCall, announced?: string | null, server: string = RUN_SERVER): EngineCall[] {
   const raw = record(toolCall.rawInput);
   const title = str(toolCall.title) ?? "";
   const quoted = /`((?:[^`\\]|\\.)*)`/.exec(title)?.[1]?.replace(/\\`/g, "`") ?? null;
@@ -342,18 +345,23 @@ export function acpCalls(toolCall: ToolCall, announced?: string | null): EngineC
       const paths = pathsFrom();
       return paths.length ? paths.map((path) => ({ tool: "Read", input: { file_path: path } })) : [{ tool: "Read", input: { described } }];
     }
-    // A search that names no folder looks in the agent's working folder.
+    // A search that names no folder looks in the agent's working folder. A glob's pattern (OpenCode's glob, or any pattern
+    // that names a place: absolute, from `~`, with `..`) is judged for where it looks, as copilot.ts `copilotCalls` does.
     case "search": {
-      const paths = pathsFrom();
-      return [{ tool: "Grep", input: paths.length ? { paths } : {} }];
+      const paths = pathsFrom(...(Array.isArray(raw.paths) ? raw.paths.map(str) : []));
+      const pattern = str(raw.pattern);
+      const glob = pattern && (/\bglob\b/i.test(`${announced ?? ""} ${title}`) || namesAnyPlace(pattern)) ? pattern : null;
+      return [{ tool: glob ? "Glob" : "Grep", input: { ...(paths.length ? { paths } : {}), ...(glob ? { pattern: glob } : {}) } }];
     }
     case "fetch":
       return [{ tool: "WebFetch", input: { url: str(raw.url) ?? quoted ?? title } }];
     default: {
       const name = str(announced) ?? (title || "tool");
       if (/^mcp__/.test(name)) return [{ tool: name, input: raw }];
-      // `ensemble_<tool>` is Ensemble's only with a plain tool name (subscriptions/agent-mcp.ts ENSEMBLE_TOOL_NAME).
-      const pair = /^([\w.-]+)\s*(?::|\/)\s*(.+)$/.exec(name) ?? /^(ensemble)[-_]([a-z][a-z0-9]*(?:_[a-z0-9]+)*)$/.exec(name);
+      // `<server>_<tool>` is Ensemble's only under the turn's name for its server, with a plain tool name
+      // (subscriptions/agent-mcp.ts ENSEMBLE_TOOL_NAME); any other is a tool Ensemble does not know.
+      const ours = new RegExp(`^(${server.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})[-_]([a-z][a-z0-9]*(?:_[a-z0-9]+)*)$`);
+      const pair = /^([\w.-]+)\s*(?::|\/)\s*(.+)$/.exec(name) ?? ours.exec(name);
       if (pair) return [{ tool: `mcp__${pair[1]!.trim()}__${pair[2]!.trim()}`, input: raw }];
       return [{ tool: name, input: raw }];
     }
@@ -378,7 +386,10 @@ export async function answerAcp(
   const options = (Array.isArray(params.options) ? params.options : []) as Option[];
   const toolCall = record(params.toolCall) as ToolCall;
   let verdict: EngineAnswer = { decision: "allow" };
-  for (const call of acpCalls(toolCall, toolCall.toolCallId ? announced.get(toolCall.toolCallId) : null)) {
+  // Ensemble's server by its name in the run: its tools are judged as Ensemble's, a server of the person's called ensemble as theirs.
+  const server = ctx.runServer ?? RUN_SERVER;
+  for (const found of acpCalls(toolCall, toolCall.toolCallId ? announced.get(toolCall.toolCallId) : null, server)) {
+    const call = { ...found, tool: judgedTool(found.tool, server) };
     verdict = await judge(ctx, call);
     if (verdict.decision !== "allow") {
       const reason = verdict.message ?? "Not allowed in this run.";
@@ -558,7 +569,7 @@ export async function runAcp(
       .catch(failed);
     // The sign-in the person already made with the agent's own login; Ensemble never sees it.
     if (launch.authMethod) await rpc.request("authenticate", { methodId: launch.authMethod }).catch(failed);
-    const mcpServers = [{ name: "ensemble", command: process.execPath, args: [hookScriptPath("ensemble-ask-mcp.mjs")], env: Object.entries(ensembleMcp).map(([name, value]) => ({ name, value })) }];
+    const mcpServers = [{ name: ctx.runServer ?? RUN_SERVER, command: process.execPath, args: [hookScriptPath("ensemble-ask-mcp.mjs")], env: Object.entries(ensembleMcp).map(([name, value]) => ({ name, value })) }];
     let session: Record<string, unknown>;
     if (options.resume) {
       replaying = true;

@@ -1208,6 +1208,12 @@ export function fileOperands(argv: readonly string[]): string[] {
   return files;
 }
 
+/** Whether a program opens the files its operands name (`fileOperands`): so the words `xargs` feeds it are files it opens. */
+export function programOpensFiles(argv: readonly string[]): boolean {
+  const program = baseName(argv[0] ?? "");
+  return INTERPRETERS.has(program) || program === "source" || program === "." || program === "dd" || FILE_PROGRAMS.has(program);
+}
+
 export { withValues };
 
 /** A word as written and with the command's own values put in (`withValues`): the shell may change a value the parse does not follow, so both are judged. */

@@ -17,8 +17,9 @@
  * of the person's settings (`othersHome`, acp.ts), where the person's sign-in is reached in place (`linkSignIn`).
  */
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readFile, readlink, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, parse, relative } from "node:path";
 import { stateDir } from "../remote/store.js";
@@ -54,6 +55,35 @@ export function runServerName(taken: Iterable<string>): string {
   }
 }
 
+const OPENCODE_SERVER = /^ensemble_[0-9a-f]{8}$/;
+let opencodeServer: string | null = null;
+
+/**
+ * OpenCode: Ensemble's server under a name no server of the person's can be given ahead of time, as OpenCode names a
+ * server's tools `<server>_<tool>` and a server of theirs called `ensemble_web` would otherwise give its `search` the
+ * name of Ensemble's `web_search`. A tool is Ensemble's only under this name (`isEnsembleTool`, `judgedTool`). The name
+ * is made once on each computer and kept in Ensemble's state folder, so a chat's instructions, and its session, stay
+ * the same from one message to the next.
+ */
+export function opencodeRunServerName(): string {
+  if (opencodeServer) return opencodeServer;
+  const file = join(stateDir(), "opencode-server-name");
+  try {
+    const kept = readFileSync(file, "utf8").trim();
+    if (OPENCODE_SERVER.test(kept)) return (opencodeServer = kept);
+  } catch {
+    // None yet: made below.
+  }
+  const made = `ensemble_${randomBytes(4).toString("hex")}`;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `${made}\n`, { mode: 0o600 });
+  } catch {
+    // Kept for this process only: a later start makes another, and its chats start new sessions once.
+  }
+  return (opencodeServer = made);
+}
+
 /**
  * Codex: Ensemble's server keeps its name unless the person's `ensemble` is reached by a URL, or has a key Ensemble's
  * cannot undo. Codex merges Ensemble's command into a command entry of that name (what `ensemble mcp setup` writes), so
@@ -73,7 +103,7 @@ export function runServerPhrase(name = RUN_SERVER): string {
 
 /** The line that says Ensemble's server has another name: a run's rules (workspace/agent.ts), or a turn whose text had no sentence to rename. */
 export function runServerNote(name: string): string {
-  return `Ensemble's MCP server is called ${name} here, as a server of the person's own is called ensemble: its tools may show as mcp__${name}__<tool>.`;
+  return `Ensemble's MCP server is called ${name} here, so that no server of the person's own shares its tools' names: its tools may show as mcp__${name}__<tool> or ${name}_<tool>.`;
 }
 
 /**
@@ -91,8 +121,9 @@ export function withRunServerName(text: string, name: string): string {
  * How Ensemble's tools are named: lower-case words joined by single underscores (hub_list_tasks). A server of the
  * person's whose name only starts like Ensemble's gives its tools names with more in them where the agent separates the
  * server from the tool with `__`, `-`, `:` or `/` (`ensemble__x`, Copilot's `ensemble_x-tool`, `ensemble_run__x`,
- * `ensemble_run/x`, `ensemble_run: x`), so those are not taken for Ensemble's. An agent that joins them with a single
- * underscore (OpenCode's `ensemble_x_tool`) cannot be told apart by name alone (#564).
+ * `ensemble_run/x`, `ensemble_run: x`), so those are not taken for Ensemble's. OpenCode joins them with a single
+ * underscore (`ensemble_web` and its `search` make `ensemble_web_search`, as Ensemble's `web_search` would), so there
+ * Ensemble's server takes a name of its own for each turn or run (`opencodeRunServerName`).
  */
 export const ENSEMBLE_TOOL_NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 

@@ -123,7 +123,7 @@ export async function answerAcpOwnTools(judge: OwnJudge, method: string, params:
   if (method === "session/request_permission") {
     const options = (Array.isArray(params.options) ? params.options : []) as Array<{ optionId: string; kind?: string }>;
     // Ensemble's server by its name in the turn: its tools are Ensemble's, and a server of the person's called ensemble is theirs (agent-mcp.ts judgedTool).
-    const calls = acpCalls((params.toolCall ?? {}) as Parameters<typeof acpCalls>[0]).map((call) => ({ ...call, tool: judgedTool(call.tool, server) }));
+    const calls = acpCalls((params.toolCall ?? {}) as Parameters<typeof acpCalls>[0], null, server).map((call) => ({ ...call, tool: judgedTool(call.tool, server) }));
     const verdict = await judge(calls);
     const optionId = pickOption(options as Parameters<typeof pickOption>[0], verdict.decision === "allow");
     return optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } };
@@ -256,7 +256,7 @@ export class OwnToolLog {
 export function logAcpTool(log: OwnToolLog, update: Record<string, unknown>): void {
   const id = typeof update.toolCallId === "string" ? update.toolCallId : "";
   if (update.sessionUpdate === "tool_call") {
-    const calls = acpCalls(update as Parameters<typeof acpCalls>[0]);
+    const calls = acpCalls(update as Parameters<typeof acpCalls>[0], null, log.server);
     if (calls.some((call) => isEnsembleTool(call.tool, log.server))) return;
     log.start(id, String(update.title ?? update.kind ?? "tool"), update.rawInput ?? {}, calls[0]);
   } else if (update.sessionUpdate === "tool_call_update" && (update.status === "completed" || update.status === "failed")) {

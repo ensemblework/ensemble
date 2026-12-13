@@ -13,15 +13,18 @@
  * needs the person becomes a Needs me card, answerable from the app, the web,
  * the phone or `ensemble needs`.
  */
+import { readFileSync } from "node:fs";
 import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ASKPASS_OFF_LIMITS, checkGit, expandHome, GuardError, harmlessPath, inAskpass, isNeverProgram, isRemoteProgram, NETWORK_DEVICE, OTHER_ENVIRONMENTS, outsideRefusal, protectedPaths, shellPath, showsEnvironments, within } from "../guard.js";
 import { gitSubcommand } from "../clone.js";
 import { atEachPlace, braceExpand, everyValue, knownValues, MAX_COMMAND, parseShell } from "../shell-parse.js";
-import { withinAnyCase } from "../path-case.js";
-import { followedWords, searchedWords } from "./search-words.js";
+import { dataVolumeAlias, withinAnyCase } from "../path-case.js";
+import { followedWords, linkTargets, searchedWords, searchProgram } from "./search-words.js";
 import {
+  fileOperands,
+  programOpensFiles,
   allowOrRefuse,
   askPerson,
   assignedValues,
@@ -92,6 +95,15 @@ export const HARMLESS: ReadonlySet<string> = new Set([
   "ListMcpResourcesTool", "ReadMcpResourceTool",
   ...ENSEMBLE_OWN_TOOLS.map((name) => `mcp__ensemble__${name}`),
 ]);
+
+/**
+ * Whether the OS sandbox the command runs in closes keys, sign-ins and Ensemble's data to reads: Claude Code's sandbox
+ * (its settings' `denyRead`) and the one Ensemble runs its own commands in (sandbox/spawn.ts). Codex's, Copilot's and
+ * Cursor's sandboxes limit writes only, so a read there is held by this judge alone.
+ */
+function sandboxClosesReads(ctx: JobContext, unsandboxed: boolean): boolean {
+  return ctx.sandboxed && !unsandboxed && (ctx.job.provider === "claude-code" || ctx.ownCommands === true);
+}
 
 const str = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value : null);
 
@@ -417,6 +429,7 @@ async function judgeShell(ctx: JobContext, command: string, withdrawn: AbortSign
   const parsed = parseShell(command, cwd);
   // The hard floor cannot hold paths it cannot tell: refused in every mode, as nobody can judge them on a card either.
   if (parsed.some((segment) => segment.opaque)) return { decision: "deny", message: OPAQUE };
+  if (RIPGREP_CONFIG.test(command)) return RIPGREP_CONFIG_REFUSED;
   const segments = parsed.map((segment) => segment.argv).filter((argv) => argv.length > 0);
   // Claude Code's sandbox does not let git write .git/config or hooks anywhere in the run folder, so a
   // clone there always fails: Ensemble clones for it instead, hooks-free (clone.ts). Only Claude Code:
@@ -495,7 +508,7 @@ async function judgeShell(ctx: JobContext, command: string, withdrawn: AbortSign
     const segment = valuedSegment(each, values);
     // A search through folders (`rg KEY ~`, `grep -r KEY /`) reads every file under them, as the Grep tool does (`searchHolds`):
     // refused in every mode, whatever sandbox the agent has (only Claude Code's closes keys and Ensemble's data to its commands).
-    const searchRefusal = (await shellSearchRefusal(segment, ctx.root, realRoot, held, readable)) ?? (await followRefusal(segment, realRoot, held, roots, readable));
+    const searchRefusal = (await shellSearchRefusal(segment, ctx.root, realRoot, held, readable)) ?? (await followRefusal(segment, realRoot, held, roots, readable)) ?? (await linkRefusal(segment, realRoot, held, readable));
     if (searchRefusal) return searchRefusal;
     // A program the command's own values name (`"${a[0]}" …`) is a file the shell opens; a glob word, with the shell's
     // glob options set, is held to what it could reach.
@@ -576,11 +589,17 @@ async function judgeShell(ctx: JobContext, command: string, withdrawn: AbortSign
       if (message) return { decision: "deny", message };
     }
   }
-  // A file the command opens or redirects to that its words do not show (`cat "$f"`, `> /tmp/$X`): the hard floor cannot
-  // judge it, so outside the OS sandbox it runs only where the person is asked about the command. In the sandbox, the
-  // sandbox holds it to the run's folders and closes keys and Ensemble's data to it.
-  const unseen = ctx.sandboxed && !unsandboxed ? null : placed.map((segment) => unseenPath(segment, known)).find((word) => word !== null);
+  // A file the command opens or redirects to that its words do not show (`cat "$f"`, `> /tmp/$X`, `cat $(echo ~)/.ssh/id_rsa`):
+  // the hard floor cannot judge it, so it runs only where the person is asked about the command, unless an OS sandbox
+  // closes keys and Ensemble's data to reads (`sandboxClosesReads`). Codex's, Copilot's and Cursor's sandboxes limit
+  // writes only, so there the command is held like one outside a sandbox.
+  const unseen = sandboxClosesReads(ctx, unsandboxed) ? null : placed.map((segment) => unseenPath(segment, known)).find((word) => word !== null);
   if (unseen && gate(ctx, "command", true) !== "prompt") return { decision: "deny", message: unseenMessage(unseen) };
+  // A program `xargs` feeds names to: a link among them leads it out (in every mode); names the command does not show
+  // are held like a path it does not show.
+  const fed = sandboxClosesReads(ctx, unsandboxed) ? null : await fedRefusal(placed, realRoot, held, readable);
+  if (fed && "answer" in fed) return fed.answer;
+  if (fed && gate(ctx, "command", true) !== "prompt") return { decision: "deny", message: fedMessage(fed.unseen) };
   let asked = false;
   for (const [path, write] of touched) {
     const verdict = await outside(ctx, path, write, { command, withdrawn });
@@ -703,12 +722,19 @@ async function questions(ctx: JobContext, input: Record<string, unknown>, withdr
  * files, other accounts: `outsideRefusal`). `neverPrograms: false` leaves those programs to the caller
  * (an Ensemble Node's turn asks its owner about them: subscriptions/node-own-tools.ts).
  */
-export function judgeFloor(root: string, call: EngineCall, options: { neverPrograms?: boolean } = {}): Promise<EngineAnswer> {
+export function judgeFloor(root: string, call: EngineCall, options: FloorOptions = {}): Promise<EngineAnswer> {
   // One listing budget for all of a command's glob words (tools.ts `withListings`).
   return withListings(() => floorJudged(root, call, options));
 }
 
-async function floorJudged(root: string, call: EngineCall, options: { neverPrograms?: boolean }): Promise<EngineAnswer> {
+/**
+ * `neverPrograms: false` leaves the privilege, persistence and system-settings programs to the caller; `asksFed: true`
+ * says the caller asks its owner, each call, about a program `xargs` feeds names the command does not show
+ * (node-own-tools.ts), so the floor refuses only the fed names it can see lead to what no run may read.
+ */
+export type FloorOptions = { neverPrograms?: boolean; asksFed?: boolean };
+
+async function floorJudged(root: string, call: EngineCall, options: FloorOptions): Promise<EngineAnswer> {
   const input = call.input ?? {};
   const guarded = async (path: string, write: boolean): Promise<EngineAnswer | null> => {
     const message = await floorRefusal(toolPath(root, path), write, root);
@@ -723,6 +749,7 @@ async function floorJudged(root: string, call: EngineCall, options: { neverProgr
     // Run where the agent says (Codex names its working folder), else in the turn's folder.
     const parsed = parseShell(command, str(input.cwd) ? resolve(root, expandHome(str(input.cwd)!)) : root);
     if (parsed.some((segment) => segment.opaque)) return { decision: "deny", message: OPAQUE };
+    if (RIPGREP_CONFIG.test(command)) return RIPGREP_CONFIG_REFUSED;
     for (const segment of options.neverPrograms === false ? [] : parsed) {
       const program = segment.argv[0];
       if (program && isNeverProgram(program)) return { decision: "deny", message: `${program.split(/[\\/]/).pop()} is not run by agents in Ensemble (privilege, persistence or system settings).` };
@@ -731,7 +758,13 @@ async function floorJudged(root: string, call: EngineCall, options: { neverProgr
     const values = everyValue(parsed);
     const realRoot = await realOutside(root);
     const held = protectedPaths();
-    for (const each of atEachPlace(parsed)) {
+    const placed = atEachPlace(parsed);
+    // Nobody is asked here: names `xargs` feeds a program that opens them are refused unless they come from a listing
+    // in folders with no link out (`fedRefusal`), or the caller asks about them (`asksFed`).
+    const fed = await fedRefusal(placed, realRoot, held);
+    if (fed && "answer" in fed) return fed.answer;
+    if (fed && !options.asksFed) return { decision: "deny", message: fedMessage(fed.unseen) };
+    for (const each of placed) {
       if (showsEnvironments(each.argv)) return { decision: "deny", message: OTHER_ENVIRONMENTS };
       const writes = each.argv.length > 0 && !(await floorReads(each, known));
       // Nobody is asked here: a file the words do not show is refused (`unseenPath`); the others are judged with the command's own values put in.
@@ -741,7 +774,7 @@ async function floorJudged(root: string, call: EngineCall, options: { neverProgr
       const reach = optionGlobRefusal(each, writes);
       if (reach) return { decision: "deny", message: reach };
       // A search through folders (`rg KEY ~`) reads every file under them, as the Grep tool does (`searchHolds`).
-      const searchRefusal = (await shellSearchRefusal(segment, root, realRoot, held)) ?? (await followRefusal(segment, realRoot, held, []));
+      const searchRefusal = (await shellSearchRefusal(segment, root, realRoot, held)) ?? (await followRefusal(segment, realRoot, held, [])) ?? (await linkRefusal(segment, realRoot, held));
       if (searchRefusal) return searchRefusal;
       // Every path a program names (its plain arguments too, in each folder it may run in) and every redirect.
       const named = segment.argv.length
@@ -778,7 +811,12 @@ async function floorJudged(root: string, call: EngineCall, options: { neverProgr
     for (const path of new Set([...named, ...globbed])) {
       const refused = await guarded(path, WRITES.has(call.tool));
       if (refused) return refused;
-      if (SEARCHES.has(call.tool) && searched.includes(path) && (await searchHolds(await realOutside(toolPath(root, path)), realRoot))) return searchRefused(path);
+      if (SEARCHES.has(call.tool) && searched.includes(path)) {
+        const real = await realOutside(toolPath(root, path));
+        if (await searchHolds(real, realRoot)) return searchRefused(path);
+        const link = await linkOut(real, realRoot, protectedPaths());
+        if (link) return linkRefused(link, "this search");
+      }
     }
   }
   return ALLOW;
@@ -797,10 +835,20 @@ const searchRefused = (path: string): EngineAnswer => ({
  * (for a coding agent, what its floor lets it read: the skills it was given, Ensemble's code).
  */
 async function searchHolds(real: string, realRoot: string, readable: (path: string) => Promise<boolean> = async () => false, held: readonly string[] = protectedPaths()): Promise<boolean> {
-  for (const path of held) {
-    if (withinAnyCase(real, path) && !within(realRoot, path) && !(await readable(path))) return true;
+  // `/System/Volumes/Data/Users/me` is `/Users/me` on macOS (path-case.ts `dataVolumeAlias`): both names are judged.
+  for (const place of [real, dataVolumeAlias(real)]) {
+    if (place === null) continue;
+    for (const path of held) {
+      if (withinAnyCase(place, path) && !within(realRoot, path) && !(await readable(path))) return true;
+    }
   }
   return false;
+}
+
+/** Whether `real` is in one of the `held` folders, by its name or its macOS data-volume name (path-case.ts `dataVolumeAlias`). */
+function isHeld(real: string, held: readonly string[]): boolean {
+  const alias = dataVolumeAlias(real);
+  return held.some((one) => withinAnyCase(one, real) || (alias !== null && withinAnyCase(one, alias)));
 }
 
 const GLOB_WORD = /[*?[]/;
@@ -815,15 +863,15 @@ const LINK_LOOK = 10_000;
  * not read (`searchHolds`) is followed there. Null: it may.
  */
 async function followRefusal(segment: Pick<ShellSegment, "argv" | "cwd">, realRoot: string, held: readonly string[], allowed: readonly string[], readable?: (path: string) => Promise<boolean>): Promise<EngineAnswer | null> {
-  const words = followedWords(segment.argv);
+  const words = followedWords(segment.argv) ?? (["rg", "rga"].includes(searchProgram(segment.argv[0] ?? "")) && ripgrepConfigFollows() ? searchedWords(segment.argv) : null);
   if (!words) return null;
   for (const folder of words.length ? words.map((word) => shellPath(segment.cwd, word)) : [segment.cwd]) {
     const real = await realOutside(folder);
     if (!within(realRoot, real) && !allowed.some((one) => within(one, real))) {
-      return { decision: "deny", message: `${folder} is outside the run's folder and this search follows links (-L, -R, --follow), so where it reads cannot be told. Search without following links, or inside the run's folder.` };
+      return { decision: "deny", message: `${folder} is outside the run's folder and this command follows links (rg -L, grep -R, cp -L, tar -h, zip -r without -y), so where it reads cannot be told. Run it without following links, or inside the run's folder.` };
     }
     const link = await linkOut(real, realRoot, held, readable);
-    if (link) return { decision: "deny", message: `${link} is a link to a folder that holds keys, sign-ins or Ensemble's own data, and this search follows links. Search without following links (drop -L, -R or --follow).` };
+    if (link) return linkRefused(link, "this command");
   }
   return null;
 }
@@ -841,7 +889,7 @@ async function linkOut(start: string, realRoot: string, held: readonly string[],
       if (entry.isSymbolicLink()) {
         const target = await realpath(path).catch(() => null);
         if (!target || within(realRoot, target)) continue;
-        const into = held.some((one) => withinAnyCase(one, target)) && !(readable && (await readable(target)));
+        const into = isHeld(target, held) && !(readable && (await readable(target)));
         if (into || (await searchHolds(target, realRoot, readable, held))) return path;
       } else if (entry.isDirectory() && entry.name !== ".git") queue.push(path);
     }
@@ -851,6 +899,137 @@ async function linkOut(start: string, realRoot: string, held: readonly string[],
 
 /** At most this many folders outside the run's for one shell search, each judged by its real path; past it, too wide. */
 export const MAX_COMMAND_SEARCH_PLACES = 32;
+
+const linkRefused = (link: string, what: string): EngineAnswer => ({
+  decision: "deny",
+  message: `${link} is a link to a folder or file that holds keys, sign-ins or Ensemble's own data, and ${what} follows links. ${what === "this command" ? "Run it without following links (drop rg -L, grep -R, cp -L or tar -h; give zip -y), or remove the link." : what === "this search" ? "Search a folder without the link, or remove the link." : "Name the files themselves, or remove the link."}`,
+});
+
+/**
+ * Whether `RIPGREP_CONFIG_PATH` in Ensemble's own environment, which the agents it starts inherit, names a config that
+ * makes every `rg` follow links (`-L`, `--follow`): then each `rg` search is held as one that follows them.
+ */
+function ripgrepConfigFollows(env: NodeJS.ProcessEnv = process.env): boolean {
+  const path = env.RIPGREP_CONFIG_PATH?.trim();
+  if (!path) return false;
+  try {
+    return /^\s*(?:-[A-Za-z]*L[A-Za-z]*|--follow)\s*$/m.test(readFileSync(path, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+/** A command that sets ripgrep's config file, which can make every later `rg` follow links (`--follow`) where the words do not show it. */
+const RIPGREP_CONFIG = /RIPGREP_CONFIG_PATH/;
+const RIPGREP_CONFIG_REFUSED: EngineAnswer = {
+  decision: "deny",
+  message: "Setting RIPGREP_CONFIG_PATH can make rg follow links where the command does not show it. Give rg its options on the command line.",
+};
+
+/**
+ * A link the command makes (`linkTargets`: `ln -s ~/.config cfg`, `cp -s`, `mklink /d`, `New-Item -ItemType
+ * SymbolicLink`) to a file or folder the run may not read, or to one holding them: a later search, copy or archive that
+ * follows links, or a program `xargs` feeds names to, would read through it. Refused in every mode, as the link
+ * outlives the command. A relative target is read both from the folder the command runs in and from where the link is
+ * made, wider either way.
+ */
+async function linkRefusal(segment: Pick<ShellSegment, "argv" | "cwd">, realRoot: string, held: readonly string[], readable?: (path: string) => Promise<boolean>): Promise<EngineAnswer | null> {
+  const made = linkTargets(segment.argv);
+  if (!made) return null;
+  const at = made.at === null ? null : shellPath(segment.cwd, made.at);
+  const bases = [segment.cwd, ...(at === null ? [] : [at, dirname(at)])];
+  for (const target of made.targets) {
+    for (const full of new Set(bases.map((base) => shellPath(base, target)))) {
+      const real = await realOutside(full);
+      if (within(realRoot, real)) continue;
+      const into = isHeld(real, held) && !(readable && (await readable(real)));
+      if (into || (await searchHolds(real, realRoot, readable, held))) {
+        return { decision: "deny", message: `${target} is, or holds, keys, sign-ins or Ensemble's own data, so no link to it is made: a search, copy or archive that follows links would read through it.` };
+      }
+    }
+  }
+  return null;
+}
+
+/** Options that make a listing print words other than the names under its folders (`find -printf`, `fd --format`, `-exec`). */
+const FORMATTED = /^(?:-printf|-fprintf|-fprint0?|-exec|-execdir|-ok|-okdir|--format(?:=.*)?|-x|-X|--exec(?:-batch)?(?:=.*)?|--path-separator(?:=.*)?)$/;
+/** A search's options that print parts of lines or other words (`grep -o`, `rg -r X`), or read files (`grep -r`): no line filter then. */
+const RESHAPES = /^(?:-[A-Za-z]*[orR]|--(?:only|replace|recursive|dereference|files|file=|file$))/;
+
+/**
+ * The folders whose names a program prints, one per line, and nothing else: a listing (`find`, `fd`, `ls`, `tree`,
+ * `du`, `git ls-files`) or a search that prints only file names (`rg --files`, `rg -l`, `grep -rl`). Null for any other
+ * program, or one given an option that prints other words (`FORMATTED`). What it prints lies under these folders, so a
+ * program `xargs` feeds it to opens only files there, or what a link there leads to (`fedRefusal`).
+ */
+function namedFolders(segment: Pick<ShellSegment, "argv" | "cwd">): string[] | null {
+  const argv = segment.argv;
+  const name = searchProgram(argv[0] ?? "");
+  if (argv.slice(1).some((arg) => FORMATTED.test(arg))) return null;
+  if (name === "git") return argv[1] === "ls-files" ? [segment.cwd] : null;
+  const searches = ["rg", "rga", "grep", "egrep", "fgrep", "ggrep", "rgrep", "ugrep", "ug", "ag", "ack"].includes(name);
+  // rg's -L follows links; grep's, ag's and ack's -L prints the files without a match.
+  const letters = name.startsWith("rg") ? "l" : "lL";
+  if (searches && !argv.slice(1).some((arg) => new RegExp(`^(?:-[A-Za-z]*[${letters}][A-Za-z]*|--files(?:-with(?:out)?-match(?:es)?)?)$`).test(arg))) return null;
+  if (searches && !["rg", "rga", "ag", "ack", "rgrep"].includes(name) && searchedWords(argv) === null) return [segment.cwd];
+  if (searchedWords(argv) !== null) return searchedFolders(segment);
+  if (["ls", "gls", "dir", "vdir"].includes(name)) {
+    const words = argv.slice(1).filter((arg) => !arg.startsWith("-"));
+    const folders = words.flatMap((word) => {
+      const full = shellPath(segment.cwd, word);
+      return GLOB_WORD.test(word) ? (globRoots(full, segment.cwd) ?? [full]) : [full];
+    });
+    return folders.length ? folders : [segment.cwd];
+  }
+  return null;
+}
+
+/** Programs that pass on some of the lines they read, unchanged, and print nothing else (with no file of their own to read). */
+const LINE_FILTERS = new Set(["sort", "uniq", "head", "tail", "grep", "egrep", "fgrep", "rg", "cd", "pushd", "popd"]);
+
+/**
+ * A program that `xargs` or `parallel` feeds names to and that opens them (`find . | xargs cat`). The names come from
+ * the command's other programs, which the parse does not pair up: each must print only names under folders it names
+ * (`namedFolders`) or pass lines on unchanged (`LINE_FILTERS`), and none of those folders may hold a link leading to
+ * what the run may not read (`linkOut`, followed, as the fed program opens what a link names). Otherwise the names
+ * cannot be told from the command (`unseen`, the program), nor can a fed word that is absolute, from `~` or climbs
+ * with `..`, which xargs' `-I` can fill in.
+ */
+async function fedRefusal(placed: readonly ShellSegment[], realRoot: string, held: readonly string[], readable?: (path: string) => Promise<boolean>): Promise<{ answer: EngineAnswer } | { unseen: string } | null> {
+  const fed = placed.filter((segment) => segment.fed && programOpensFiles(segment.argv));
+  if (!fed.length) return null;
+  const program = fed[0]!.argv[0]!;
+  if (fed.some((segment) => segment.argv.slice(1).some((arg) => isAbsolute(arg) || arg.startsWith("~") || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(arg)))) return { unseen: program };
+  const folders: string[] = [];
+  for (const segment of placed) {
+    if (segment.fed || !segment.argv.length) continue;
+    const named = namedFolders(segment);
+    if (named) {
+      folders.push(...named);
+      continue;
+    }
+    const name = searchProgram(segment.argv[0]!);
+    const grepLike = ["grep", "egrep", "fgrep", "rg"].includes(name);
+    const filters = LINE_FILTERS.has(name) && !(grepLike && segment.argv.slice(1).some((arg) => RESHAPES.test(arg))) && (fileOperands(segment.argv).length === 0 || ["cd", "pushd", "popd"].includes(name));
+    if (!filters) return { unseen: program };
+  }
+  if (!folders.length) return { unseen: program };
+  for (const folder of new Set(folders)) {
+    const link = await linkOut(await realOutside(folder), realRoot, held, readable);
+    if (link) return { answer: linkRefused(link, `${searchProgram(program)}, fed the names by xargs,`) };
+  }
+  return null;
+}
+
+/** The program `xargs` feeds names the command does not show (`fedRefusal`), for a caller that asks about it (`asksFed`). */
+export async function fedUnseen(placed: readonly ShellSegment[], root: string): Promise<string | null> {
+  const fed = await fedRefusal(placed, await realOutside(root), protectedPaths());
+  return fed && "unseen" in fed ? fed.unseen : null;
+}
+
+/** Why a program `xargs` feeds names the command does not show (`fedRefusal`) is refused where nobody is asked. */
+const fedMessage = (program: string) =>
+  `${program}: the files xargs gives it come from output Ensemble cannot follow, so the hard floor cannot judge them where nobody is asked. Feed it from find, fd, ls or rg -l in the run's folder, or name the files.`;
 
 /**
  * Why a shell search is refused (`searchedFolders`, `searchHolds`): it reads through a folder that holds what the run
@@ -931,6 +1110,14 @@ export async function judgeEngineCall(ctx: JobContext, call: EngineCall): Promis
       const held = protectedPaths();
       for (const { full, real } of paths) {
         if (searched.has(full) && (await searchHolds(real, realRoot, readable, held))) return searchRefused(full);
+      }
+      // An agent's own search may follow links (OpenCode's, ripgrep with --follow): a link under a folder it walks that
+      // leads to what the run may not read is refused, like a shell search that follows links (`linkOut`).
+      // A search that names no folder walks the run's own.
+      const walked = paths.filter(({ full }) => searched.has(full)).map(({ real }) => real);
+      for (const real of walked.length ? walked : [realRoot]) {
+        const link = await linkOut(real, realRoot, held, readable);
+        if (link) return linkRefused(link, "this search");
       }
       // A link in the folder can lead a place out of it too: never more places searched outside it than questions can cover.
       const away = new Set(paths.filter(({ full, real }) => searched.has(full) && !within(realRoot, real)).map(({ real }) => real)).size;
