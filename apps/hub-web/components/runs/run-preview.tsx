@@ -213,6 +213,25 @@ function RunSkills({ ids }: { ids: string[] }) {
   );
 }
 
+const CLOUD_STATUS: Record<NonNullable<NonNullable<RunJob["cloud"]>["status"]>, string> = {
+  starting: "Starting",
+  running: "Running",
+  waiting: "Waiting for you",
+  finished: "Finished",
+  failed: "Failed",
+  stopped: "Stopped",
+  handed_off: "Handed off",
+};
+
+/** Who pays for a run's usage, in the run sheet's words. */
+const BILLING: Record<NonNullable<RunJob["usage"]>["billing"], string> = {
+  plan: "The agent's plan",
+  api: "API key",
+  ensemble: "Ensemble credits",
+  local: "This computer",
+  unknown: "Not known",
+};
+
 function Fact({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
   return (
     <div className="min-w-0 rounded-md bg-raised px-2.5 py-2" title={hint}>
@@ -224,15 +243,19 @@ function Fact({ label, children, hint }: { label: string; children: ReactNode; h
 
 function Facts({ run, job, entries }: { run: RunDetail; job: RunJob | null; entries: TraceEntry[] }) {
   const asked = job?.model?.trim() || run.requestedModel?.trim() || run.plannerModel?.trim() || null;
-  const seen = modelsSeen(run.steps);
-  const answered = job?.modelUsed ?? seen[seen.length - 1] ?? null;
+  // Runs can classify ACP engines as Ensemble while retaining the engine id in provider.
+  const engine = job?.engine === "ensemble" && isCodeEngine(job.provider) ? job.provider : job?.engine;
+  // A coding agent's steps can carry the model it was asked for: with the agent's own report, only that counts.
+  const fromAgent = Boolean(job?.reported && engine && isCodeEngine(engine));
+  const seen = fromAgent ? (job!.reported!.model ? [job!.reported!.model] : []) : modelsSeen(run.steps);
+  const answered = (fromAgent ? job!.reported!.model : job?.modelUsed) ?? seen[seen.length - 1] ?? null;
+  const askedEffort = job?.requested ? job.requested.effort : job?.reasoningEffort && job.reasoningEffort !== "default" ? job.reasoningEffort : null;
+  const reportedEffort = askedEffort && job?.reported?.effort && job.reported.effort.toLowerCase() !== askedEffort.toLowerCase() ? job.reported.effort : null;
   const agentDefault = Boolean(asked && /^(default|auto)$/i.test(asked));
   const differs = Boolean(asked && !agentDefault && answered && !sameModel(asked, answered));
   const reported = [...new Set([...seen, ...(answered ? [answered] : [])])];
   const calls = job?.toolCalls ?? entries.reduce((sum, entry) => sum + entry.calls.length, 0);
   const folder = job?.folder?.split(/[\\/]+/).filter(Boolean).at(-1) ?? null;
-  // Runs can classify ACP engines as Ensemble while retaining the engine id in provider.
-  const engine = job?.engine === "ensemble" && isCodeEngine(job.provider) ? job.provider : job?.engine;
   const engineLabel = engine === "copilot-cli" ? "Copilot" : engine && isCodeEngine(engine) ? ENGINE_LABELS[engine] : job?.engineName ?? "Ensemble";
   const providerLabel = job?.provider === "copilot" ? "Copilot" : job?.provider;
   return (
@@ -249,7 +272,7 @@ function Facts({ run, job, entries }: { run: RunDetail; job: RunJob | null; entr
             <span className={(asked && !agentDefault) || (!asked && answered) ? "font-mono" : "text-muted"}>{agentDefault ? "Agent default" : asked ?? (reported.length > 1 ? reported.join(" · ") : answered) ?? "Not reported"}</span>
           </dd>
         </div>
-        {job?.reasoningEffort && job.reasoningEffort !== "default" ? <div className="flex items-baseline gap-1.5"><dt className="text-muted">Thinking</dt><dd>{job.reasoningEffort}</dd></div> : null}
+        {askedEffort ? <div className="flex items-baseline gap-1.5"><dt className="text-muted">Thinking</dt><dd>{askedEffort}</dd></div> : null}
         {asked && answered && (differs || agentDefault || reported.length > 1) ? (
           <div className="flex min-w-0 basis-full flex-wrap items-baseline gap-x-1.5" data-run-reported-model>
             <dt className="text-muted">{reported.length > 1 ? "Reported models" : "Reported model"}</dt>
@@ -257,6 +280,12 @@ function Facts({ run, job, entries }: { run: RunDetail; job: RunJob | null; entr
               {differs ? <AlertTriangle size={12} className="mr-1 inline" aria-label="Different from requested model" /> : null}
               {reported.join(" · ")}
             </dd>
+          </div>
+        ) : null}
+        {reportedEffort ? (
+          <div className="flex min-w-0 basis-full flex-wrap items-baseline gap-x-1.5" data-run-reported-effort>
+            <dt className="text-muted">Reported thinking</dt>
+            <dd className="text-warn">{reportedEffort}</dd>
           </div>
         ) : null}
       </dl>
@@ -282,6 +311,15 @@ function Facts({ run, job, entries }: { run: RunDetail; job: RunJob | null; entr
             </span>
           </Fact>
         ) : null}
+        {job?.cloud ? (
+          <Fact label="Cloud" hint={job.cloud.modelSkipped ? `${job.cloud.name} does not offer ${job.cloud.modelSkipped}, so it ran its own choice of model.` : undefined}>
+            <span className="flex flex-wrap items-center gap-x-1.5" data-run-cloud>
+              {job.cloud.url ? <a href={job.cloud.url} target="_blank" rel="noreferrer" className="hover:text-accent">{job.cloud.name}</a> : job.cloud.name}
+              {job.cloud.status ? <><span className="text-faint">·</span>{CLOUD_STATUS[job.cloud.status]}</> : null}
+              {job.cloud.modelSkipped ? <span className="basis-full text-[12px] text-muted">Its own model; {job.cloud.modelSkipped} is not offered there</span> : null}
+            </span>
+          </Fact>
+        ) : null}
         <Fact label="Work done" hint={job ? `Limits: ${job.limits.turns ? `${job.limits.turns} turns` : "turns not limited"} · ${job.limits.toolCalls} tool calls · ${job.limits.minutes ? `${job.limits.minutes} min` : "time not limited"}` : undefined}>
           {job ? `${plural(job.turns, "turn")} · ` : ""}
           {plural(calls, "tool call")}
@@ -293,8 +331,12 @@ function Facts({ run, job, entries }: { run: RunDetail; job: RunJob | null; entr
 }
 
 function RunUsage({ run, job, entries }: { run: RunDetail; job: RunJob | null; entries: TraceEntry[] }) {
-  const tokensIn = job?.tokensIn ?? entries.reduce((sum, entry) => sum + (entry.tokensIn ?? 0), 0);
-  const tokensOut = job?.tokensOut ?? entries.reduce((sum, entry) => sum + (entry.tokensOut ?? 0), 0);
+  const counted = { in: entries.reduce((sum, entry) => sum + (entry.tokensIn ?? 0), 0), out: entries.reduce((sum, entry) => sum + (entry.tokensOut ?? 0), 0) };
+  // A newer server says whether tokens were read at all: null is not reported, 0 is a reading of zero.
+  const facts = job?.usage;
+  const tokensIn = facts ? facts.tokensIn : job?.tokensIn || job?.tokensOut ? job.tokensIn : counted.in || counted.out ? counted.in : null;
+  const tokensOut = facts ? facts.tokensOut : job?.tokensIn || job?.tokensOut ? job.tokensOut : counted.in || counted.out ? counted.out : null;
+  const reportedCost = facts?.costFrom === "agent" && run.cost?.costUsd != null && run.cost.costUsd === job?.costUsd;
   const plan = job?.planUsage;
   const planLabel = plan ? plan.agent === "copilot-cli" ? "Copilot" : SUBSCRIPTION_INFO[plan.agent].label : null;
   const planText = plan?.changes.map(change => {
@@ -311,14 +353,15 @@ function RunUsage({ run, job, entries }: { run: RunDetail; job: RunJob | null; e
     <section aria-label="Run usage" className="rounded-md bg-raised px-2.5 py-2 text-[12.5px]" data-run-usage>
       <div className="mb-1.5 flex items-center gap-1.5 font-medium">
         Usage
-        <InfoTip label="About run usage" text="Cost is the run history's estimate, not an invoice. Tokens are input and output counts. Plan changes compare the agent's readings at the start and end, and can include other activity. Percentage points refer to a plan limit. A reset shows only use since that reset; a zero reading does not establish that the run was free." />
+        <InfoTip label="About run usage" text="Cost is what the agent reported, or an estimate at list prices for a run billed per token; it is not an invoice. A run on the agent's plan shows no dollars. Tokens are input and output counts. Plan changes compare the agent's readings at the start and end, and can include other activity. Percentage points refer to a plan limit. A reset shows only use since that reset; a zero reading does not establish that the run was free." />
       </div>
       <dl className="flex flex-wrap gap-x-5 gap-y-1.5 [&>div]:flex [&>div]:min-w-0 [&>div]:flex-wrap [&>div]:gap-x-1.5 [&_dt]:text-muted [&_dd]:tabular-nums">
-        {run.cost?.costUsd != null ? <div><dt>Estimated cost</dt><dd>{usd(run.cost.costUsd)}</dd></div> : null}
+        {run.cost?.costUsd != null ? <div><dt>{reportedCost ? "Reported cost" : "Estimated cost"}</dt><dd>{usd(run.cost.costUsd)}</dd></div> : null}
         {run.cost?.credits != null ? <div><dt>Ensemble</dt><dd>{creditAmount(run.cost.credits)}</dd></div> : null}
-        {run.cost?.costUsd == null && run.cost?.credits == null ? <div><dt>Cost</dt><dd>Not reported</dd></div> : null}
-        <div><dt>Tokens</dt><dd>{tokensIn || tokensOut ? `${tokensIn.toLocaleString()} in · ${tokensOut.toLocaleString()} out` : "Not reported"}</dd></div>
-        {planText ? <div className="basis-full"><dt>{planLabel} plan change</dt><dd data-run-plan-usage>{planText}</dd></div> : null}
+        {run.cost?.costUsd == null && run.cost?.credits == null ? <div><dt>Cost</dt><dd>{facts?.billing === "plan" ? "Covered by the plan" : facts?.billing === "local" ? "None" : "Not reported"}</dd></div> : null}
+        <div><dt>Tokens</dt><dd>{tokensIn != null || tokensOut != null ? `${(tokensIn ?? 0).toLocaleString()} in · ${(tokensOut ?? 0).toLocaleString()} out` : "Not reported"}</dd></div>
+        {facts ? <div data-run-billing><dt>Billed to</dt><dd>{BILLING[facts.billing]}</dd></div> : null}
+        {planText ? <div className="basis-full"><dt>{planLabel} plan change</dt><dd data-run-plan-usage>{planText}</dd>{plan?.otherRuns ? <dd className="basis-full text-[12px] text-muted" data-run-plan-others>Includes {plural(plan.otherRuns, "other run")} of this agent in the same window</dd> : null}</div> : null}
       </dl>
     </section>
   );

@@ -989,6 +989,7 @@ async function runTotals(local: WorkspaceJob): Promise<RunTotals> {
     files?: Array<{ path?: unknown; added?: unknown; removed?: unknown; status?: unknown; binary?: unknown }>;
     model?: unknown;
     costUsd?: unknown;
+    tokensReported?: unknown;
     planUsage?: unknown;
   };
   const files = (Array.isArray(evidence.files) ? evidence.files : [])
@@ -1006,11 +1007,13 @@ async function runTotals(local: WorkspaceJob): Promise<RunTotals> {
     if (identity) Object.assign(file, identity);
   }
   return {
-    model: typeof evidence.model === "string" ? evidence.model.slice(0, 200) : local.model?.slice(0, 200) ?? null,
+    // Only the model the run reported: the one asked for is on the job already.
+    model: typeof evidence.model === "string" ? evidence.model.slice(0, 200) : null,
     turns: local.turns,
     toolCalls: local.toolCalls,
     tokensIn: local.tokensIn,
     tokensOut: local.tokensOut,
+    ...(typeof evidence.tokensReported === "boolean" ? { tokensReported: evidence.tokensReported } : {}),
     costUsd: typeof evidence.costUsd === "number" && evidence.costUsd >= 0 ? evidence.costUsd : null,
     reviewId: (await prisma.codeReview.findUnique({ where: { jobId: local.id }, select: { id: true } }).catch(() => null))?.id ?? null,
     files,

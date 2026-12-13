@@ -987,6 +987,8 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
   let pulled: PreparedPullRequest | null = null;
   let initialHead = "";
   const counts = { turns: 0, tools: 0, tokensIn: 0, tokensOut: 0 };
+  /** The model or agent sent token counts: without them the zeros above are no reading, not a run that used none. */
+  let tokensReported = false;
   /** What an engine reported at the end: the model that answered and its own cost estimate. */
   let engineTotals: { model: string | null; costUsd: number | null } | null = null;
   /** A coding agent's readings of the person's plan before and after the run (plan-usage.ts). */
@@ -1336,6 +1338,7 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
       counts.tools = ran.toolCalls;
       counts.tokensIn = ran.tokensIn;
       counts.tokensOut = ran.tokensOut;
+      tokensReported = ran.usageReported ?? ran.tokensIn + ran.tokensOut > 0;
       await recordMetric(prisma, {
         userId,
         kind: "model.call",
@@ -1360,10 +1363,10 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
         refs: { job: job.id, run: run.id, ...(job.taskId ? { task: job.taskId } : {}) },
         meta: { tokensIn: ran.tokensIn, tokensOut: ran.tokensOut, turns: ran.turns, tools: ran.toolCalls, costUsd: ran.costUsd, ...(restarted ? { restart: restarted } : {}) },
       });
-      if (ran.trace) await ran.trace.finish(finalText, { model: ran.model ?? job.model, tokensIn: ran.tokensIn, tokensOut: ran.tokensOut });
+      if (ran.trace) await ran.trace.finish(finalText, { model: ran.model ?? null, tokensIn: ran.tokensIn, tokensOut: ran.tokensOut });
       else {
         await prisma.runStep.create({
-          data: { runId: run.id, index: 0, title: engineName, status: "done", output: truncateText(finalText, 8000), model: ran.model ?? job.model, tokensIn: ran.tokensIn, tokensOut: ran.tokensOut, startedAt: new Date(), endedAt: new Date() },
+          data: { runId: run.id, index: 0, title: engineName, status: "done", output: truncateText(finalText, 8000), model: ran.model ?? null, tokensIn: ran.tokensIn, tokensOut: ran.tokensOut, startedAt: new Date(), endedAt: new Date() },
         });
       }
     }
@@ -1435,6 +1438,7 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
       counts.turns += 1;
       counts.tokensIn += answer.tokensIn ?? 0;
       counts.tokensOut += answer.tokensOut ?? 0;
+      if (answer.tokensIn != null || answer.tokensOut != null) tokensReported = true;
       await recordMetric(prisma, {
         userId,
         kind: "model.call",
@@ -1769,7 +1773,7 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
   await promptsNote;
   // An interrupted run (the runtime is stopping) does not wait for its reading after; others wait a few seconds.
   const planUsage = outcome === "interrupted" ? null : await planUsageWithin(planWatch, END_WAIT_MS);
-  const evidence = { files: changedFiles, model: engineTotals?.model ?? answeredBy, costUsd: engineTotals?.costUsd ?? estimatedUsd };
+  const evidence = { files: changedFiles, model: engineTotals?.model ?? answeredBy, costUsd: engineTotals?.costUsd ?? estimatedUsd, tokensReported };
   await prisma.workspaceJob.update({
     where: { id: job.id },
     data: {

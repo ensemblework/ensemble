@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Settings, SHORTCUTS, eventMatchesChord, matchShortcut, shortcutProblems } from "@ensemble/shared-types";
+import { CODE_ENGINES, ENGINE_LABELS, Settings, SHORTCUTS, eventMatchesChord, matchShortcut, shortcutProblems } from "@ensemble/shared-types";
 import { composeAskAnswer, searchTerms } from "./ask.js";
 import { formatMorningBrief } from "./brief.js";
 import { parseCapture } from "./capture.js";
 import { weekBounds } from "./dates.js";
 import { extractiveAnswer, meetingPhase, parseCrossMeetingQuestion, participantNames } from "./meetings.js";
 import { nudgeQuestion, nudgeReasons, pathToDone } from "./nudges.js";
-import { apportion, recapHighlights, recapNarrative, renderWeeklyRecap, slippedLinks, weekShape, type RecapStats } from "./recap.js";
+import { agentName, apportion, recapHighlights, recapNarrative, renderWeeklyRecap, slippedLinks, weekShape, type RecapStats } from "./recap.js";
 
 const WEDNESDAY: { date: string; weekday: string } = { date: "2026-09-30", weekday: "Wednesday" };
 
@@ -348,4 +348,10 @@ test("active minutes add up: the days and the areas share one rounded total", ()
   const areas = shape.surfaces.reduce((sum, row) => sum + row.minutes, 0);
   assert.equal(days, 4);
   assert.equal(areas, 4);
+});
+
+test("the weekly recap names every coding agent by its own label", () => {
+  for (const engine of CODE_ENGINES) assert.equal(agentName(engine), engine === "copilot-cli" ? "GitHub Copilot" : ENGINE_LABELS[engine], engine);
+  assert.equal(agentName("openai"), "Ensemble agent");
+  assert.equal(agentName(null), "Ensemble agent");
 });

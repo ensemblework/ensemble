@@ -173,7 +173,7 @@ export async function runCursor(
   );
   // The caller may hold the trace, to close it if the run stops before the engine returns.
   const trace = options.trace ?? new EngineTrace(ctx, "cursor");
-  const result: EngineResult = { text: "", turns: 0, toolCalls: 0, tokensIn: 0, tokensOut: 0, model: options.model && options.model !== "default" ? options.model : null, costUsd: null, trace };
+  const result: EngineResult = { text: "", turns: 0, toolCalls: 0, tokensIn: 0, tokensOut: 0, model: null, costUsd: null, trace };
   // Cursor streams its thinking in chunks: kept until the next tool call or message, then one step.
   let thought = "";
   const flushThought = async () => {
@@ -317,7 +317,9 @@ export async function runCursor(
     ctx.agentSession = sessionId;
     // What Cursor's session says it runs (node/settings.ts observed): its current model, when it reports one.
     const current = (session.models as { currentModelId?: unknown } | undefined)?.currentModelId;
-    await ctx.event("engine", { engine: "cursor", model: result.model, session: sessionId, observed: typeof current === "string" && current ? { model: current } : {} });
+    // The run's model is the one Cursor reports, never the one asked for (Runs shows both).
+    result.model = typeof current === "string" && current ? current : null;
+    await ctx.event("engine", { engine: "cursor", model: result.model, requested: options.model && options.model !== "default" ? options.model : null, session: sessionId, observed: result.model ? { model: result.model } : {} });
     await ctx.progress("Cursor started");
     // The reopened session's history as exchanges: the run brings in what the person said in the agent's own
     // app since its last run there, and its note leads the prompt.
@@ -330,6 +332,7 @@ export async function runCursor(
     result.turns = 1;
     result.tokensIn += done.usage?.inputTokens ?? 0;
     result.tokensOut += done.usage?.outputTokens ?? 0;
+    if (typeof done.usage?.inputTokens === "number" || typeof done.usage?.outputTokens === "number") result.usageReported = true;
     if (fill.window) await ctx.event("engine_context", { used: fill.window.used, size: fill.window.size });
     await options.stopCheck();
     if (ctx.signal.aborted || done.stopReason === "cancelled") throw new DOMException("Stopped", "AbortError");

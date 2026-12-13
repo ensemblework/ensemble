@@ -376,3 +376,60 @@ test("usage keeps unavailable values distinct from measured zero, and supports r
     assert.match(sheet.querySelector("[data-run-model]")?.textContent ?? "", /Reported modelgemini-2.5-flash/);
   });
 });
+
+test("with the agent's own report, the run shows requested next to reported only where both exist, and never a step's asked-for model as the answer", async () => {
+  const requested = { model: "gpt-6", effort: "high", context: null, fast: false } as const;
+  const none = { model: null, effort: null, context: null, contextTokens: null, fast: null } as const;
+  const engineJob: RunJob = { ...job, engine: "codex", engineName: "Codex", provider: null, model: "gpt-6", modelUsed: null, reasoningEffort: "high", requested };
+  // The step carries the model the run asked for; the agent reported none.
+  const steps = [{ ...run.steps[2]!, model: "gpt-6-old" }];
+  await inspectRun({ ...run, requestedModel: "gpt-6", steps }, { ...engineJob, reported: none }, sheet => {
+    const metadata = sheet.querySelector("[data-run-model]")!;
+    assert.match(metadata.textContent ?? "", /Requestedgpt-6Thinkinghigh/);
+    assert.equal(metadata.querySelector("[data-run-reported-model]"), null, "no reported model is invented from a step");
+    assert.equal(metadata.querySelector("[data-run-reported-effort]"), null);
+  });
+  await inspectRun({ ...run, requestedModel: "gpt-6", steps }, { ...engineJob, modelUsed: "gpt-5.5", reported: { ...none, model: "gpt-5.5", effort: "medium" } }, sheet => {
+    const metadata = sheet.querySelector("[data-run-model]")!;
+    assert.equal(metadata.querySelector("[data-run-reported-model]")?.textContent, "Reported modelgpt-5.5");
+    assert.equal(metadata.querySelector("[data-run-reported-effort]")?.textContent, "Reported thinkingmedium");
+    assert.doesNotMatch(metadata.textContent ?? "", /gpt-6-old/);
+  });
+  await inspectRun({ ...run, requestedModel: "gpt-6", steps }, { ...engineJob, requested: { ...requested, effort: null }, reasoningEffort: null, modelUsed: "gpt-6", reported: { ...none, model: "gpt-6", effort: "medium" } }, sheet => {
+    assert.equal(sheet.querySelector("[data-run-reported-effort]"), null, "a reported effort with nothing asked for is not a comparison");
+  });
+});
+
+test("a cloud run names its cloud and status, and says when the picked model was not offered there", async () => {
+  const cloud = { agent: "cursor-agent", name: "Cursor cloud", status: "finished", url: null, repo: "ensemblework/ensemble", branch: null, pullRequest: null, model: null, modelSkipped: "gpt-6" } as const;
+  await inspectRun(run, { ...job, engine: "cursor-agent", engineName: "Cursor", provider: null, cloud }, sheet => {
+    const fact = sheet.querySelector("[data-run-cloud]")!;
+    assert.match(fact.textContent ?? "", /Cursor cloud·Finished/);
+    assert.match(fact.textContent ?? "", /Its own model; gpt-6 is not offered there/);
+  });
+  await inspectRun(run, { ...job, cloud: null }, sheet => assert.equal(sheet.querySelector("[data-run-cloud]"), null));
+});
+
+test("usage from a newer server: zero tokens are a reading, missing tokens are not, plan runs show no dollars, and other runs in the plan window are named", async () => {
+  const usage = { tokensIn: 0, tokensOut: 0, tokensFrom: "agent", billing: "api", costFrom: null } as const;
+  await inspectRun(run, { ...job, tokensIn: 0, tokensOut: 0, usage }, sheet => {
+    const text = sheet.querySelector("[data-run-usage]")?.textContent ?? "";
+    assert.match(text, /Tokens0 in · 0 out/);
+    assert.match(text, /Billed toAPI key/);
+  });
+  await inspectRun({ ...run, cost: { costUsd: null, credits: null } }, { ...job, usage: { ...usage, tokensIn: null, tokensOut: null, tokensFrom: null, billing: "plan" } }, sheet => {
+    const text = sheet.querySelector("[data-run-usage]")?.textContent ?? "";
+    assert.match(text, /CostCovered by the planTokensNot reported/);
+    assert.match(text, /Billed toThe agent's plan/);
+    assert.doesNotMatch(text, /\$/);
+  });
+  await inspectRun({ ...run, cost: { costUsd: 0.5, credits: null } }, { ...job, costUsd: 0.5, usage: { ...usage, tokensIn: 10, tokensOut: 5, billing: "unknown", costFrom: "agent" } }, sheet => {
+    const text = sheet.querySelector("[data-run-usage]")?.textContent ?? "";
+    assert.match(text, /Reported cost\$0\.50?/);
+    assert.match(text, /Billed toNot known/);
+  });
+  const planUsage = { agent: "claude-code" as const, startedAt: at(0), endedAt: at(20), otherRuns: 2, changes: [{ id: "five_hour", label: "5-hour limit", kind: "session" as const, points: 3, startedOver: false }] };
+  await inspectRun(run, { ...job, planUsage }, sheet => {
+    assert.equal(sheet.querySelector("[data-run-plan-others]")?.textContent, "Includes 2 other runs of this agent in the same window");
+  });
+});

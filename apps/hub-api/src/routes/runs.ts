@@ -1,9 +1,12 @@
 import { z } from "zod";
 import { basename } from "node:path";
 import type { FastifyInstance } from "fastify";
-import { ENGINE_LABELS, isCodeEngine, MODULE_DENIED, moduleForPath, hasModule, runPlanUsageOf, usageChanges, type SubscriptionProvider, type UsageChange } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, cloudModel, cloudRunOf, ENGINE_LABELS, isCodeEngine, MODULE_DENIED, moduleForPath, hasModule, runPlanUsageOf, usageChanges, type CloudAgent, type CloudStatus, type SubscriptionProvider, type UsageChange } from "@ensemble/shared-types";
 import { appendLedger } from "../lib/ledger.js";
-import { hasPrice, providerFor, shownCost, UNPRICED_PROVIDERS } from "../lib/pricing.js";
+import { billingOf, hasPrice, providerFor, shownCost, type Billing } from "../lib/pricing.js";
+import { cloudRequestOf } from "../cloud/request.js";
+import { mergeObserved, observedFromEvents, type ObservedSettings } from "../workspace/engines/observed.js";
+import { contextTierOf, fastOf } from "../workspace/trust.js";
 import { loadSettings } from "../lib/settings.js";
 import { sseHub } from "../lib/sse.js";
 import { isHosted } from "../lib/hosted-access.js";
@@ -37,7 +40,10 @@ const JOB_FACTS = {
   folderLabel: true,
   repoPath: true,
   externalRoot: true,
-  events: { where: { kind: "prepared" }, orderBy: { sequence: "desc" }, take: 1, select: { data: true } },
+  // The newest of each: where the run's folder was prepared, what the engine said it started with, the window it used.
+  events: { where: { kind: { in: ["prepared", "engine", "engine_context"] as string[] } }, orderBy: { sequence: "desc" }, distinct: "kind", select: { kind: true, data: true } },
+  observedSettings: true,
+  cloud: true,
   repoUrl: true,
   branch: true,
   turns: true,
@@ -75,7 +81,11 @@ export type JobFactsRow = {
   folderLabel: string | null;
   repoPath: string;
   externalRoot: string | null;
-  events: Array<{ data: unknown }>;
+  events: Array<{ kind: string; data: unknown }>;
+  /** What a paired computer reported its engine ran with (workspace/engines/observed.ts). */
+  observedSettings?: unknown;
+  /** A cloud run's state as its computer last read it (`CloudRunState`). */
+  cloud?: unknown;
   repoUrl: string | null;
   branch: string;
   turns: number;
@@ -96,6 +106,82 @@ export type JobFactsRow = {
   finishedAt: Date | null;
 };
 
+/** What a run asked its agent for: null where it left the choice to the agent (its default). */
+export type RunRequested = { model: string | null; effort: string | null; context: "long_context" | null; fast: boolean };
+
+/** What the agent itself reported it ran with: null for anything it did not report. */
+export type RunReported = { model: string | null; effort: string | null; context: "default" | "long_context" | null; contextTokens: number | null; fast: boolean | null };
+
+/** A run in an agent's own cloud: which one, how it stands, and the model the vendor took or skipped. */
+export type RunCloud = {
+  agent: CloudAgent;
+  /** The vendor's name for it ("Codex cloud", "Copilot cloud"). */
+  name: string;
+  /** Null until its computer has started it there. */
+  status: CloudStatus | null;
+  url: string | null;
+  repo: string | null;
+  branch: string | null;
+  pullRequest: string | null;
+  /** The model the vendor took; null: the cloud's own choice, or not started yet. */
+  model: string | null;
+  /** The model picked in Ensemble that the cloud did not offer, so it ran its own choice. */
+  modelSkipped: string | null;
+};
+
+/**
+ * Where a run's usage figures come from. Tokens are null when nothing reported them (never 0 for
+ * "unknown"); `tokensFrom` says who counted them. `billing` is who pays (lib/pricing.ts `billingOf`), and
+ * `costFrom` whether `costUsd` is the agent's own figure or Ensemble's estimate from list prices.
+ */
+export type RunUsage = {
+  tokensIn: number | null;
+  tokensOut: number | null;
+  tokensFrom: "agent" | "model" | null;
+  billing: Billing;
+  costFrom: "agent" | "estimate" | null;
+};
+
+const text = (value: unknown, max = 200): string | null => (typeof value === "string" && value.trim() ? value.trim().slice(0, max) : null);
+
+/** What the run asked for, from the job's own fields: the model and thinking level sent, the context window and fast mode chosen. */
+export function requestedOf(job: Pick<JobFactsRow, "model" | "reasoningEffort" | "context">): RunRequested {
+  const effort = text(job.reasoningEffort, 40);
+  return { model: cloudModel(job.model), effort: effort && effort !== "default" ? effort : null, context: contextTierOf(job.context), fast: fastOf(job.context) };
+}
+
+/**
+ * What the agent reported it ran with: a paired computer's report on the job first, then the run's own
+ * `engine` and `engine_context` events, and for a cloud run the model its vendor says it took. Nothing
+ * comes from what was asked.
+ */
+export function reportedOf(job: Pick<JobFactsRow, "events" | "observedSettings">, cloud: RunCloud | null): RunReported {
+  const found: ObservedSettings = mergeObserved(job.observedSettings as ObservedSettings | null, observedFromEvents(job.events), cloud?.model ? { model: cloud.model } : null);
+  return { model: found.model ?? null, effort: found.effort ?? null, context: found.context ?? null, contextTokens: found.contextTokens ?? null, fast: typeof found.fast === "boolean" ? found.fast : null };
+}
+
+/** The cloud a run went to, from the state its computer read, else from what the assignment asked for. */
+export function cloudOf(job: Pick<JobFactsRow, "cloud" | "context">): RunCloud | null {
+  const state = cloudRunOf(job.cloud);
+  if (state) {
+    return { agent: state.agent, name: CLOUD_OFFERS[state.agent].name, status: state.status, url: state.url, repo: state.repo ?? null, branch: state.branch ?? null, pullRequest: state.pullRequest ?? null, model: state.model ?? null, modelSkipped: state.modelSkipped ?? null };
+  }
+  const request = cloudRequestOf(job.context);
+  if (!request) return null;
+  return { agent: request.agent, name: CLOUD_OFFERS[request.agent].name, status: null, url: null, repo: null, branch: null, pullRequest: null, model: null, modelSkipped: null };
+}
+
+/**
+ * Whether the run's token counts are a reading. The run says so (`evidence.tokensReported`); a cloud
+ * run's vendor reports none; an older run that does not say counts zero as no reading, because its
+ * agent added nothing when it sent no usage.
+ */
+function tokensRead(job: Pick<JobFactsRow, "tokensIn" | "tokensOut">, evidence: Record<string, unknown>, cloud: RunCloud | null): boolean {
+  if (typeof evidence.tokensReported === "boolean") return evidence.tokensReported;
+  if (cloud) return false;
+  return job.tokensIn + job.tokensOut > 0;
+}
+
 /** How many of the period's calls Metrics lists under Most recent calls. */
 const RECENT_CALLS = 40;
 
@@ -107,7 +193,15 @@ export function jobFacts(job: JobFactsRow) {
   const evidence = (job.evidence && typeof job.evidence === "object" && !Array.isArray(job.evidence) ? job.evidence : {}) as Record<string, unknown>;
   const engine = job.kind === "code" && isCodeEngine(job.provider) ? job.provider : "ensemble";
   const mine = (job.runnerAccountId ?? null) === actorFor(job.userId);
-  const prepared = job.events[0]?.data;
+  const prepared = job.events.find((event) => event.kind === "prepared")?.data;
+  const cloud = cloudOf(job);
+  const reported = reportedOf(job, cloud);
+  // A coding agent that started says what it runs on its `engine` event: the job's own model is only what was asked.
+  const engineStarted = job.events.some((event) => event.kind === "engine");
+  const evidenceModel = typeof evidence.model === "string" && evidence.model ? evidence.model : null;
+  const tokens = tokensRead(job, evidence, cloud);
+  const billing = billingOf(engine === "ensemble" ? job.provider : engine);
+  const costUsd = typeof evidence.costUsd === "number" && Number.isFinite(evidence.costUsd) ? evidence.costUsd : null;
   const reportedRoot = typeof prepared === "object" && prepared !== null && "root" in prepared && typeof prepared.root === "string" ? prepared.root : null;
   const root = job.externalRoot || job.repoPath || reportedRoot;
   const folder = root && mine ? (job.deviceId || !isHosted() ? root : basename(root.replace(/\\/g, "/"))) : null;
@@ -120,8 +214,11 @@ export function jobFacts(job: JobFactsRow) {
     engineName: engine === "ensemble" ? "Ensemble agent" : ENGINE_LABELS[engine],
     provider: engine === "ensemble" ? job.provider : null,
     model: job.model,
-    modelUsed: typeof evidence.model === "string" && evidence.model ? evidence.model : null,
+    modelUsed: reported.model ?? (engine !== "ensemble" && (engineStarted || cloud) ? null : evidenceModel),
     reasoningEffort: job.reasoningEffort,
+    requested: requestedOf(job),
+    reported,
+    cloud,
     where: job.deviceId ? "device" : isHosted() ? "server" : "local",
     deviceName: job.deviceId && mine ? (job.device?.name ?? null) : null,
     runnerAccountId: job.runnerAccountId,
@@ -138,7 +235,14 @@ export function jobFacts(job: JobFactsRow) {
     tokensIn: job.tokensIn,
     tokensOut: job.tokensOut,
     limits: { turns: job.maxTurns, toolCalls: job.maxToolCalls, minutes: job.maxMinutes },
-    costUsd: typeof evidence.costUsd === "number" && Number.isFinite(evidence.costUsd) ? evidence.costUsd : null,
+    costUsd,
+    usage: {
+      tokensIn: tokens ? job.tokensIn : null,
+      tokensOut: tokens ? job.tokensOut : null,
+      tokensFrom: tokens ? (engine === "ensemble" ? "model" : "agent") : null,
+      billing,
+      costFrom: costUsd == null ? null : engine === "ensemble" ? "estimate" : "agent",
+    } satisfies RunUsage,
     files: (Array.isArray(evidence.files) ? evidence.files : []).slice(0, 200) as Array<{ path: string; added: number; removed: number }>,
     results: Array.isArray(job.results) ? job.results : [],
     planUsage: runPlanUsage(evidence.planUsage),
@@ -181,15 +285,18 @@ const RETRYABLE = ["interrupted", "failed", "cancelled", "blocked"];
  * A run's cost as Metrics shows it (`shownCost`): credits the steps reported, only for a provider that
  * counts them, and dollars only for a provider billed per token.
  */
-function runCost(input: { provider: string | null; model: string | null; tokensIn: number; tokensOut: number; plannerCredits: number | null; steps: Array<{ credits: number | null }>; reportedUsd: number | null }): { costUsd: number | null; credits: number | null } {
+function runCost(input: { provider: string | null; model: string | null; tokensIn: number | null; tokensOut: number | null; plannerCredits: number | null; steps: Array<{ credits: number | null }>; reportedUsd: number | null }): { costUsd: number | null; credits: number | null } {
+  // A coding agent's steps carry its own units (Copilot's requests), never Ensemble credits: only the planner's count there.
+  const engineRun = isCodeEngine(input.provider);
   // plannerCredits is 0 when the planner reported none.
-  const reported = [input.plannerCredits || null, ...input.steps.map((step) => step.credits)].filter((value): value is number => value != null);
+  const reported = [input.plannerCredits || null, ...(engineRun ? [] : input.steps.map((step) => step.credits))].filter((value): value is number => value != null);
   const credits = reported.length ? reported.reduce((sum, value) => sum + value, 0) : null;
-  const provider = providerFor(input.model, credits != null ? "ensemble" : input.provider);
+  const provider = credits != null && !engineRun ? "ensemble" : providerFor(input.model, input.provider);
   // No tokens reported is no estimate, not a cost of $0.
-  const reportedTokens = input.tokensIn + input.tokensOut > 0;
+  const reportedTokens = (input.tokensIn ?? 0) + (input.tokensOut ?? 0) > 0;
   const cost = shownCost({ provider, model: input.model ?? "", tokensIn: reportedTokens ? input.tokensIn : null, tokensOut: reportedTokens ? input.tokensOut : null, credits, reportedUsd: input.reportedUsd });
-  return { costUsd: cost.estimatedUsd, credits: cost.credits };
+  // The planner's credits are Ensemble's whoever ran the rest.
+  return { costUsd: cost.estimatedUsd, credits: engineRun ? (credits ?? null) : cost.credits };
 }
 
 function sum<K extends string>(rows: Array<Partial<Record<K, number | null>>>, key: K): number {
@@ -242,7 +349,7 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
           outcome: run.outcome,
           error: run.error,
           model,
-          ...runCost({ provider: run.workspaceJob?.provider ?? null, model, tokensIn: job?.tokensIn ?? sum(run.steps, "tokensIn"), tokensOut: job?.tokensOut ?? sum(run.steps, "tokensOut"), plannerCredits: run.plannerCredits, steps: run.steps, reportedUsd: job?.costUsd ?? null }),
+          ...runCost({ provider: run.workspaceJob?.provider ?? null, model, tokensIn: job ? job.usage.tokensIn : sum(run.steps, "tokensIn"), tokensOut: job ? job.usage.tokensOut : sum(run.steps, "tokensOut"), plannerCredits: run.plannerCredits, steps: run.steps, reportedUsd: job?.costUsd ?? null }),
           engineName: job?.engineName ?? null,
           where: job?.where ?? null,
           deviceName: job?.deviceName ?? null,
@@ -256,7 +363,8 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
           // What Ensemble's runs of its checks showed (workspace/completion.ts): a finished run is not done work.
           verified: verifiedOf(parseCompletion(run.completion)?.checks),
           toolCalls: job?.toolCalls ?? null,
-          tokens: job ? job.tokensIn + job.tokensOut : null,
+          // Null when nothing reported tokens: no reading is not zero.
+          tokens: job ? (job.usage.tokensIn == null ? null : job.usage.tokensIn + (job.usage.tokensOut ?? 0)) : null,
           startedAt: run.startedAt.toISOString(),
           endedAt: run.endedAt?.toISOString() ?? null,
           stepCount: run.steps.length,
@@ -305,7 +413,8 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     });
     if (!run) return reply.code(404).send({ error: "Run not found." });
     const { workspaceJob, ...rest } = run;
-    const job = workspaceJob ? jobFacts(workspaceJob) : null;
+    const facts = workspaceJob ? jobFacts(workspaceJob) : null;
+    const job = facts?.planUsage ? { ...facts, planUsage: { ...facts.planUsage, otherRuns: await otherRunsDuring(request.userId, facts.id, facts.planUsage) } } : facts;
     const model = job?.model ?? run.requestedModel ?? run.plannerModel ?? run.steps.find((step) => step.model)?.model ?? null;
     const actions = runActions(run, await latestJobs([run.taskId], request.userId));
     return {
@@ -313,12 +422,23 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
         ...rest,
         sourceRunId: job?.sourceRunId ?? null,
         verified: verifiedOf(parseCompletion(run.completion)?.checks),
-        cost: runCost({ provider: workspaceJob?.provider ?? null, model: job?.modelUsed ?? model, tokensIn: job?.tokensIn ?? sum(run.steps, "tokensIn"), tokensOut: job?.tokensOut ?? sum(run.steps, "tokensOut"), plannerCredits: run.plannerCredits, steps: run.steps, reportedUsd: job?.costUsd ?? null }),
+        cost: runCost({ provider: workspaceJob?.provider ?? null, model: job?.modelUsed ?? model, tokensIn: job ? job.usage.tokensIn : sum(run.steps, "tokensIn"), tokensOut: job ? job.usage.tokensOut : sum(run.steps, "tokensOut"), plannerCredits: run.plannerCredits, steps: run.steps, reportedUsd: job?.costUsd ?? null }),
         ...actions,
       },
       job,
     };
   });
+
+  /**
+   * The space's other runs of the same agent between the plan's two readings: the plan is the account's,
+   * so its change includes theirs. Use of the agent outside Ensemble cannot be counted.
+   */
+  async function otherRunsDuring(userId: string, jobId: string, usage: { agent: SubscriptionProvider; startedAt: string; endedAt: string }): Promise<number> {
+    const start = new Date(usage.startedAt);
+    const end = new Date(usage.endedAt);
+    if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) return 0;
+    return prisma.workspaceJob.count({ where: { userId, id: { not: jobId }, provider: usage.agent, startedAt: { lt: end }, OR: [{ finishedAt: null }, { finishedAt: { gt: start } }] } }).catch(() => 0);
+  }
 
   app.post("/api/runs/:id/feedback", async (request, reply) => {
     const { id } = z.object({ id: z.string().min(1) }).parse(request.params);
@@ -522,9 +642,9 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     const providers = [...new Set(inWindow.map(call => call.provider))].sort();
     const calls = inWindow.filter(call => !query.provider || query.provider === "all" || call.provider === query.provider);
     const days: Array<{ day: string; calls: number; tokensIn: number; tokensOut: number; estimatedUsd: number | null; credits: number | null; unpriced: number; unreported: number }> = dayKeys.map((day) => ({ day, calls: 0, tokensIn: 0, tokensOut: 0, estimatedUsd: null, credits: null, unpriced: 0, unreported: 0 }));
-    // A call on a priced provider with no dollar figure, left out of its row's total: its model has no
+    // A call billed to an API key with no dollar figure, left out of its row's total: its model has no
     // list price (`unpriced`), or it has one and the provider sent no token counts (`unreported`).
-    const noDollars = (call: Call) => call.estimatedUsd == null && !UNPRICED_PROVIDERS.has(call.provider);
+    const noDollars = (call: Call) => call.estimatedUsd == null && billingOf(call.provider) === "api";
     const unpriced = (call: Call) => (noDollars(call) && !hasPrice(call.model) ? 1 : 0);
     const unreported = (call: Call) => (noDollars(call) && hasPrice(call.model) ? 1 : 0);
     // Keyed by provider too: the same model on an included deployment and on the person's own key are two rows.
