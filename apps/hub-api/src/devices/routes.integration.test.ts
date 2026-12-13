@@ -1334,7 +1334,8 @@ test("a computer's steps and totals become the run's trace, redacted, with the m
     assert.equal(body.job.files.length, 1);
     const list = await app.inject({ method: "GET", url: "/api/runs", headers: cookie(session) });
     const row = (list.json() as { runs: Array<{ id: string; model: string; engineName: string; costUsd: number }> }).runs.find((item) => item.id === runId);
-    assert.deepEqual([row?.model, row?.engineName, row?.costUsd], ["claude-sonnet-4-6", "Claude Code", 0.21]);
+    // The board shows no dollars for a run on the person's own Claude plan (shownCost); the job's sheet keeps what the computer reported.
+    assert.deepEqual([row?.model, row?.engineName, row?.costUsd], ["claude-sonnet-4-6", "Claude Code", null]);
   } finally {
     await app.close();
     await cleanup(user.id);

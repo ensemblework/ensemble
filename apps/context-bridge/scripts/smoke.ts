@@ -10,7 +10,7 @@ import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotoc
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createHubClient } from "../src/hub.js";
 import { startHttpServer } from "../src/http.js";
-import { TOOL_NAMES } from "../src/server.js";
+import { ACTION_TOOL_NAMES, TOOL_NAMES } from "../src/server.js";
 import { startMockHub } from "../test/mock-hub.js";
 
 function textOf(result: unknown): string {
@@ -39,8 +39,11 @@ const stdio = new StdioClientTransport({
 const stdioClient = new Client({ name: "bridge-smoke", version: "0.0.0" });
 await stdioClient.connect(stdio);
 const tools = await stdioClient.listTools();
-if (tools.tools.length !== TOOL_NAMES.length) {
-  throw new Error(`expected ${TOOL_NAMES.length} tools, got ${tools.tools.map((tool) => tool.name).join(", ")}`);
+// The mock hub's key only reads: the read tools and Ensemble's actions, no write tools.
+const expected = [...TOOL_NAMES, ...ACTION_TOOL_NAMES].sort();
+const listed = tools.tools.map((tool) => tool.name).sort();
+if (listed.join(",") !== expected.join(",")) {
+  throw new Error(`expected ${expected.join(", ")}; got ${listed.join(", ")}`);
 }
 const brief = await stdioClient.callTool({ name: "ensemble_brief", arguments: { repo: "acme/app", branch: "feature" } });
 if (brief.isError || !/untrusted/i.test(textOf(brief))) {

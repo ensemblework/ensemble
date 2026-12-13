@@ -26,7 +26,7 @@ const { decisionBus } = await import("../lib/decisions.js");
 const { sseHub } = await import("../lib/sse.js");
 after(async () => {
   delete process.env.ENSEMBLE_NODE_WEB_ORIGIN;
-  await h.close();
+  await h.close({ endRuns: true });
 });
 
 setAskRuntimeStreamForTests(async (args) => {

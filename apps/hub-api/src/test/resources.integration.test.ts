@@ -177,9 +177,15 @@ test("plot spaces retain their tiles, stay independently addressable, and reject
   assert.equal((await check(a, "GET", `/api/plots/workspace?id=${first}`, 200, "happy-path")).workspace.title, "Training");
   assert.equal((await b.inject({ method: "GET", url: `/api/plots/workspace?id=${first}` })).statusCode, 404);
   const foreign = (await check(b, "POST", "/api/plots/datasets", 201, "happy-path", { text: "epoch,accuracy\n1,0.5" })).dataset.id;
+  // Another account's table never stays in a space: it is dropped on save (liveDatasets), as a deleted one is.
   const bad = { ...emptyWorkspace(), datasetIds: [foreign] };
-  assert.equal((await a.inject({ method: "POST", url: "/api/plots", payload: { config: bad } })).statusCode, 404);
-  assert.equal((await a.inject({ method: "PUT", url: "/api/plots/workspace", payload: { id: first, config: bad } })).statusCode, 404);
+  const posted = await a.inject({ method: "POST", url: "/api/plots", payload: { config: bad } });
+  assert.equal(posted.statusCode, 201, posted.body);
+  assert.deepEqual(posted.json().plot.config.datasetIds, []);
+  const mixed = { ...config, datasetIds: [datasetId, foreign] };
+  const put = await a.inject({ method: "PUT", url: "/api/plots/workspace", payload: { id: first, config: mixed } });
+  assert.equal(put.statusCode, 200, put.body);
+  assert.deepEqual(put.json().workspace.config.datasetIds, [datasetId]);
   const entities = await check(a, "GET", "/api/entities", 200, "happy-path");
   assert.ok(entities.entities.some((row: { kind: string; id: string }) => row.kind === "dataset" && row.id === datasetId));
   assert.ok(entities.entities.some((row: { kind: string; id: string }) => row.kind === "plot" && row.id === `${first}/accuracy`));
@@ -277,7 +283,9 @@ test("projects, people and repos reject foreign reads/writes and preserve CRUD",
     await check(a, "PATCH", `${family.path}/${id}`, 400, "invalid-input", family.path === "/api/repos" ? { tracked: "wrong" } : { name: 4 });
     await check(a, "POST", family.path, 400, "invalid-input", family.bad);
     await hidden("DELETE", `${family.path}/${id}`);
-    await check(a, "DELETE", `${family.path}/${id}`, family.path === "/api/repos" ? 200 : 204, "happy-path");
+    // A project or person goes to Trash and answers with its Undo entry; a repo answers with what it removed.
+    const removed = await check(a, "DELETE", `${family.path}/${id}`, 200, "happy-path");
+    if (family.path !== "/api/repos") assert.equal(typeof removed.undoEntryId, "string");
   }
 });
 
@@ -924,6 +932,33 @@ test("real paired-device tokens reach only their own job handlers and can be rev
   await check(deviceUser, "POST", `/api/devices/self/jobs/${MISSING_ID}/progress`, 404, "unknown-id", progress);
   await check(deviceUser, "POST", `/api/devices/self/jobs/${job.id}/progress`, 400, "invalid-input", { leaseToken: false });
   await check(deviceUser, "POST", `/api/devices/self/jobs/${job.id}/progress`, 200, "happy-path", progress);
+  const cloudState = { agent: "copilot-cli", ref: "task-1", via: "web", url: "https://github.com/fictional/app/tasks/task-1", status: "running", repo: "fictional/app", startedAt: new Date().toISOString(), syncedAt: new Date().toISOString() };
+  const cloudJob = await harness.prisma.workspaceJob.create({
+    data: { userId: a.id, taskId, deviceId: registered.device.id, kind: "code", executionMode: "native", model: "default", status: "running", leaseToken: "cloud-lease", leaseUntil: new Date(Date.now() + 60_000), context: { cloudRun: { agent: "copilot-cli", environment: "fictional/app", base: "main" } }, cloud: cloudState },
+  });
+  assert.ok((await check(deviceUser, "GET", "/api/devices/self/cloud-runs", 200, "happy-path")).runs.some((run: { id: string }) => run.id === cloudJob.id));
+  assert.deepEqual((await check(foreignDevice, "GET", "/api/devices/self/cloud-runs", 200, "isolation")).runs, []);
+  assert.equal((await check(deviceUser, "GET", "/api/devices/self/cloud/github", 200, "happy-path")).ready, false, "no GitHub connection on this account");
+  const copilot = `/api/devices/self/jobs/${cloudJob.id}/copilot`;
+  const read = { leaseToken: "cloud-lease", op: "read", repo: "fictional/app", task: "task-1" };
+  await check(foreignDevice, "POST", copilot, 404, "isolation", read);
+  await check(deviceUser, "POST", copilot, 400, "invalid-input", { leaseToken: "cloud-lease", op: "read", repo: "not a repo" });
+  const { saveAccount } = await import("../connectors/accounts.js");
+  await saveAccount(a.id, "github", { accessToken: "gho_fixture", scopes: ["repo"], account: "fictional" });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    if (url.hostname !== "api.github.com") return realFetch(input, init);
+    const found = url.pathname === "/agents/repos/fictional/app/tasks/task-1";
+    return new Response(JSON.stringify(found ? { id: "task-1", state: "in_progress", artifacts: [], sessions: [] } : { message: "Not Found" }), { status: found ? 200 : 404, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const copilotRead = await check(deviceUser, "POST", copilot, 200, "happy-path", read);
+    assert.equal(copilotRead.task.id, "task-1");
+    assert.doesNotMatch(JSON.stringify(copilotRead), /gho_fixture/, "the token stays on the web");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
   await hidden("DELETE", `/api/devices/${registered.device.id}`);
   await check(a, "DELETE", `/api/devices/${registered.device.id}`, 204, "happy-path");
   const denied = await deviceUser.inject({ method: "POST", url: "/api/devices/self/heartbeat", payload: {} });

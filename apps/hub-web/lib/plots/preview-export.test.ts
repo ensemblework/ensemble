@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -102,6 +102,9 @@ function figurePython(): string {
   ].filter((bin): bin is string => Boolean(bin) && existsSync(bin!));
   return candidates[0] ?? "python3";
 }
+
+/** The export tests draw with matplotlib and pandas; where no Python here has them, they skip (full-checks installs them). */
+const figureSkip = spawnSync(figurePython(), ["-c", "import matplotlib, pandas"]).status === 0 ? false : "matplotlib and pandas are not installed for the plots' Python: set PLOTS_PYTHON or install apps/agent-runtime";
 
 function renderFigure(code: string, csv: string): FigureMeta {
   const python = figurePython();
@@ -257,7 +260,7 @@ function assertShared(source: string, option: Record<string, unknown>, dark: boo
   return { xTicks, yTicks, major, minor };
 }
 
-test("scaling preview and matplotlib export share log limits, decade ticks, and grid", () => {
+test("scaling preview and matplotlib export share log limits, decade ticks, and grid", { skip: figureSkip }, () => {
   const { table, view } = sampleView("scaling");
   const option = chartOption(view.frame, view.config, DARK);
   const source = matplotlibSource({
@@ -297,7 +300,7 @@ test("scaling preview and matplotlib export share log limits, decade ticks, and 
   assertGlyphs(lightSource, renderFigure(lightSource, table.csv));
 });
 
-test("training export derives the seed mean instead of reading a missing column", () => {
+test("training export derives the seed mean instead of reading a missing column", { skip: figureSkip }, () => {
   const { table, parsed, view } = sampleView("runs");
   const option = chartOption(view.frame, view.config, LIGHT);
   const summary = seedSummaryFor({
