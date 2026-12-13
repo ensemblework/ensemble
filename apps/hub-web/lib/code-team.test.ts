@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CodeThread, TeamChild } from "./api";
-import { askLabel, bareTitle, worktreeLine, childLine, childStateOf, findingCounts, findingPlace, nestTeams, rankFindings, reportState, stripRows, stripSummary, teamFold, teamOpen, teamPoll, teamRound, teamToolLine, teamWorking } from "./code-team";
+import { nestThreads } from "./code-tree";
+import { askLabel, bareTitle, worktreeLine, childLine, childStateOf, findingCounts, findingPlace, rankFindings, reportState, stripRows, stripSummary, teamFold, teamOpen, teamPoll, teamRound, teamToolLine, teamWorking } from "./code-team";
 
 const at = (minute: number) => `2026-12-03T10:${String(minute).padStart(2, "0")}:00.000Z`;
 const PLACE = { deviceId: "d1", deviceName: "Studio", folder: "/work/app", workdir: "/work/app" };
@@ -18,9 +19,9 @@ test("a lead's roles' threads go under it, oldest first; one whose lead is not l
   const builder = thread("b", "Builder · Retry wrapper", { parentId: "lead", role: { id: "r1", name: "Builder" }, createdAt: at(2) });
   const orphan = thread("o", "Reviewer · Review", { parentId: "gone", role: { id: "r2", name: "Reviewer" } });
   const other = thread("x", "Fix the flaky board test");
-  const { top, children } = nestTeams([tester, lead, orphan, builder, other]);
+  const { top, children } = nestThreads([tester, lead, orphan, builder, other]);
   assert.deepEqual(top.map((row) => row.id), ["lead", "o", "x"]);
-  assert.deepEqual(children.get("lead")?.map((row) => row.id), ["b", "t"]);
+  assert.deepEqual(children.get("lead")?.map((row) => row.thread.id), ["b", "t"]);
   assert.equal(bareTitle("Builder", builder.title), "Retry wrapper");
   assert.equal(bareTitle("Builder", "Something else"), "Something else");
 });

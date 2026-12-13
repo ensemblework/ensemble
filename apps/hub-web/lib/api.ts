@@ -1279,7 +1279,17 @@ export type CodeThread = {
   /** A role's child thread: its lead's thread, to nest it under, and the role it works as (null for any other thread). */
   parentId?: string | null;
   role?: { id: string; name: string } | null;
+  /** A fork: the thread it was forked from, to nest it under. */
+  forkOf?: string | null;
+  /** The sub-agents its turns started, newest first (hub-api `threadSubAgents`). */
+  subAgents?: CodeSubAgent[];
 };
+
+/**
+ * A sub-agent a thread's turn started: inside the session's own files (`inside`: Claude Code, Copilot), or a session
+ * of its own (`thread`: a Codex thread; `chat`: a Cursor chat). Its title is what it was started for.
+ */
+export type CodeSubAgent = { id: string; kind: "inside" | "thread" | "chat"; engine: string; title: string | null; model: string | null; jobId: string; at: string };
 
 /** A role's child thread as its lead's thread lists it (the team strip and Team panel): its state now. */
 export type TeamChildState = "queued" | "running" | "needs_you" | "done" | "failed" | "stopped";
@@ -2290,7 +2300,7 @@ export const api = bindClient({
    */
   codeThread: (id: string) =>
     get<{
-      thread: { id: string; title: string; place: CodeThreadPlace; toolsOff?: string[]; team?: TeamChoice | null; parent?: { id: string; title: string } | null; role?: { id: string; name: string } | null; roleTitle?: string };
+      thread: { id: string; title: string; place: CodeThreadPlace; toolsOff?: string[]; team?: TeamChoice | null; parent?: { id: string; title: string } | null; forkedFrom?: { id: string; title: string } | null; role?: { id: string; name: string } | null; roleTitle?: string };
       turns: CodeTurn[];
       asks?: AgentDecisionRecord[];
       children?: TeamChild[];

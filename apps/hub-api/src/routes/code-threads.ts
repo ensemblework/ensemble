@@ -35,11 +35,14 @@ import { codeTurnOf, steerOf } from "../workspace/trust.js";
 import { parseCompletion } from "../workspace/completion.js";
 import { parseHandoff, renderHandoff } from "../workspace/handoff-record.js";
 import { forkOf } from "../workspace/sessions.js";
+import type { SubAgentKind } from "../workspace/engines/sub-agents.js";
 import { PacketSummarySchema } from "../workspace/turn-packet.js";
 import { binStart, deleteFromBin, restoreTeam } from "../workspace/thread-bin.js";
 import { stopJob } from "../workspace/worker.js";
 import { leftAskPlace } from "../workspace/ask-timers.js";
 import { card, onCurrentDevices } from "./agents.js";
+
+const SUB_AGENT_KINDS: readonly SubAgentKind[] = ["inside", "thread", "chat"];
 
 /** The run event that records where a turn's reply was kept. */
 export const SAVED_EVENT = "code_saved";
@@ -138,6 +141,81 @@ export function amendedMessage(before: string, more: string): string {
 
 const LIVE_TURN = new Set(["claimed", "running", "waiting_approval", "stopping"]);
 
+/**
+ * A fork's title: "parent title › its task", the task named from the fork's first message as a new thread's is
+ * (`threadTitle`), or "Fork: parent title" when the message names none. Set once; a rename later is the person's.
+ */
+export function forkTitle(parent: string, message: string): string {
+  const task = threadTitle(askedText(withoutAttached(message)));
+  const named = task && task !== threadTitle("") ? `${parent} › ${task}` : `Fork: ${parent}`;
+  return named.slice(0, 200);
+}
+
+/** A child its agent started in one of a thread's turns (workspace/engines/sub-agents.ts), as the sessions list nests it. */
+export type ThreadSubAgent = { id: string; kind: SubAgentKind; engine: string; title: string | null; model: string | null; jobId: string; at: string };
+
+/** The most sub-agents listed per thread, newest first. */
+export const THREAD_SUB_AGENTS = 30;
+
+type Db = Pick<FastifyInstance["prisma"], "workspaceJob" | "workspaceEvent">;
+
+/**
+ * The thread each fork came from: a fork's first turn names the turn it forked (`context.fork.from`), whose task is
+ * that thread. Keyed by the fork's turn; a turn whose source is gone is left out.
+ */
+export async function forkSources(prisma: Db, userId: string, jobs: ReadonlyArray<{ id: string; taskId: string; context: unknown }>): Promise<Map<string, string>> {
+  const taskOf = new Map(jobs.map((job) => [job.id, job.taskId]));
+  const wanted = new Map<string, string>();
+  for (const job of jobs) {
+    const from = forkOf(job.context)?.from;
+    if (from) wanted.set(job.id, from);
+  }
+  const missing = [...new Set([...wanted.values()].filter((id) => !taskOf.has(id)))];
+  if (missing.length) {
+    const rows = await prisma.workspaceJob.findMany({ where: { userId, id: { in: missing.slice(0, 500) } }, select: { id: true, taskId: true } });
+    for (const row of rows) taskOf.set(row.id, row.taskId);
+  }
+  const found = new Map<string, string>();
+  for (const [job, from] of wanted) {
+    const source = taskOf.get(from);
+    if (source && source !== taskOf.get(job)) found.set(job, source);
+  }
+  return found;
+}
+
+/**
+ * The sub-agents each thread's turns started, from their runs' `sub_agent` events (docs/41 §6), newest first and
+ * at most `THREAD_SUB_AGENTS` a thread. A child noted twice (its title came later) is listed once, with its title.
+ */
+export async function threadSubAgents(prisma: Db, jobs: ReadonlyArray<{ id: string; taskId: string }>): Promise<Map<string, ThreadSubAgent[]>> {
+  const result = new Map<string, ThreadSubAgent[]>();
+  if (!jobs.length) return result;
+  const taskOf = new Map(jobs.map((job) => [job.id, job.taskId]));
+  const rows = await prisma.workspaceEvent.findMany({ where: { jobId: { in: [...taskOf.keys()] }, kind: "sub_agent" }, select: { jobId: true, data: true, createdAt: true }, orderBy: { sequence: "desc" }, take: 3000 });
+  const seen = new Map<string, ThreadSubAgent>();
+  for (const row of rows) {
+    const data = (row.data && typeof row.data === "object" && !Array.isArray(row.data) ? row.data : {}) as Record<string, unknown>;
+    const task = taskOf.get(row.jobId);
+    if (!task || typeof data.id !== "string" || !data.id || typeof data.engine !== "string" || !SUB_AGENT_KINDS.includes(data.kind as SubAgentKind)) continue;
+    const key = `${task}:${data.engine}:${data.id}`;
+    const title = typeof data.title === "string" && data.title.trim() ? data.title.trim() : null;
+    const known = seen.get(key);
+    if (known) {
+      // Events come newest first: the earlier note is when it started.
+      known.at = row.createdAt.toISOString();
+      known.title ??= title;
+      continue;
+    }
+    const list = result.get(task) ?? [];
+    if (list.length >= THREAD_SUB_AGENTS) continue;
+    const made: ThreadSubAgent = { id: data.id, kind: data.kind as SubAgentKind, engine: data.engine, title, model: typeof data.model === "string" && data.model ? data.model : null, jobId: row.jobId, at: row.createdAt.toISOString() };
+    seen.set(key, made);
+    result.set(task, [...list, made]);
+  }
+  for (const [task, list] of result) result.set(task, [...list].sort((a, b) => b.at.localeCompare(a.at)));
+  return result;
+}
+
 export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
   app.addHook("preHandler", async (request, reply) => {
     if (!hasModule(request.modules, "workspace")) return reply.code(404).send({ error: MODULE_DENIED });
@@ -166,6 +244,8 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     const byTask = new Map<string, typeof jobs>();
     for (const job of jobs) byTask.set(job.taskId, [...(byTask.get(job.taskId) ?? []), job]);
     const paths = await canUseHostCredentials(request.userId);
+    const forks = await forkSources(prisma, request.userId, jobs);
+    const subAgents = query.bin ? new Map<string, ThreadSubAgent[]>() : await threadSubAgents(prisma, jobs);
     return {
       threads: tasks
         .map((task) => {
@@ -178,6 +258,9 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
             title: task.title,
             parentId: task.parentTaskId,
             role: role ? { id: role.id, name: role.name } : null,
+            // A fork: the thread it was forked from, for nesting under it (docs/16 §9 The sessions).
+            forkOf: forks.get(turns[0]?.id ?? "") ?? null,
+            subAgents: subAgents.get(task.id) ?? [],
             createdAt: task.createdAt.toISOString(),
             updatedAt: (last && last.createdAt > task.updatedAt ? last.createdAt : task.updatedAt).toISOString(),
             turns: turns.length,
@@ -246,9 +329,13 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     const role = parentTaskId ? childRoleOf(jobs.at(-1)?.context ?? jobs[0]?.context) : null;
     const lead = parentTaskId ? await prisma.task.findFirst({ where: { id: parentTaskId, userId: request.userId, deletedAt: null }, select: { id: true, title: true } }) : null;
     const team = parentTaskId ? null : await teamView(prisma, request.userId, id, jobs);
+    // A fork: the thread it came from, while that thread is not deleted.
+    const forkedJob = forkOf(first?.context)?.from;
+    const forkSource = forkedJob ? await prisma.workspaceJob.findFirst({ where: { id: forkedJob, userId: request.userId }, select: { taskId: true } }) : null;
+    const forkedFrom = forkSource && forkSource.taskId !== id ? await prisma.task.findFirst({ where: { id: forkSource.taskId, userId: request.userId, deletedAt: null, sourceRef: { startsWith: CODE_THREAD_PREFIX } }, select: { id: true, title: true } }) : null;
     return {
       // The latest turn's switches and team carry on to the next: reopening or continuing keeps them (tool-policy.ts, roles/team.ts).
-      thread: { ...own, place: threadPlace(first, paths), toolsOff: jobToolsOff(jobs.at(-1)?.context), team: jobTeam(jobs.at(-1)?.context), parent: lead, role: role ? { id: role.id, name: role.name } : null, ...(role ? { roleTitle: bareTitle(role.name, task.title) } : {}) },
+      thread: { ...own, place: threadPlace(first, paths), toolsOff: jobToolsOff(jobs.at(-1)?.context), team: jobTeam(jobs.at(-1)?.context), parent: lead, forkedFrom, role: role ? { id: role.id, name: role.name } : null, ...(role ? { roleTitle: bareTitle(role.name, task.title) } : {}) },
       turns: jobs.map((job) => ({ ...card(job, undefined, { paths }), reviewId: job.review?.id ?? null, saved: saved.get(job.id) ?? [], steer: Boolean(steerOf(job.context)), steeredBy: steeredBy.get(job.id) ?? null, fork: Boolean(forkOf(job.context)), wake: Boolean(teamWakeOf(job.context)), ...turnHarness(job) })),
       asks: asks.map(publicDecision),
       children: team?.children ?? [],
@@ -384,7 +471,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     const probe = Assign.safeParse({ ...body.turn, taskId: id, continueFromJobId: source.id, fork: true });
     if (!probe.success || !probe.data.chat || probe.data.surface !== "code") return reply.code(400).send({ error: "A fork starts with a message to the Code tab's agent." });
     const task = await prisma.task.create({
-      data: { userId: request.userId, title: `Fork: ${thread.title}`.slice(0, 200), owner: "agent", status: "todo", sourceKind: "other", sourceRef: thread.sourceRef, createdBy: "me", projectId: thread.projectId },
+      data: { userId: request.userId, title: forkTitle(thread.title, probe.data.instructions), owner: "agent", status: "todo", sourceKind: "other", sourceRef: thread.sourceRef, createdBy: "me", projectId: thread.projectId },
       select: { id: true, title: true, createdAt: true, updatedAt: true },
     });
     const created = await createJob(prisma, request.userId, { ...probe.data, taskId: task.id }).catch(async (error: unknown) => {

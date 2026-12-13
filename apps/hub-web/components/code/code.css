@@ -2382,7 +2382,7 @@ html[data-ide-resizing="horizontal"] * {
   -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent);
   mask-image: linear-gradient(to bottom, #000 60%, transparent);
 }
-/* A lead's roles' threads, under it in the sessions (agent-sessions.tsx): its fold sits in the row's gutter. */
+/* What nests under a thread in the sessions (agent-sessions.tsx): its team, forks and sub-agents; its fold sits in the row's gutter. */
 .code-session-team {
   position: relative;
 }
@@ -2418,6 +2418,41 @@ html[data-ide-resizing="horizontal"] * {
   left: 26px;
   width: 1px;
   background: var(--line-strong);
+}
+/* Deeper in the tree (a fork of a fork, a nested thread's sub-agents): 12px more a level, the guide line with it. */
+[data-depth="2"] > .code-session.is-child {
+  padding-left: 50px;
+}
+[data-depth="2"] > .code-session.is-child::before {
+  left: 38px;
+}
+[data-depth="3"] > .code-session.is-child {
+  padding-left: 62px;
+}
+[data-depth="3"] > .code-session.is-child::before {
+  left: 50px;
+}
+.code-session.is-sub {
+  height: 24px;
+  font-size: 11.5px;
+}
+.code-session-model {
+  flex-shrink: 1;
+  max-width: 7rem;
+  overflow: hidden;
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+}
+.agent-more.is-nested {
+  padding-left: 38px;
+}
+[data-depth="2"] > .agent-more.is-nested {
+  padding-left: 50px;
+}
+[data-depth="3"] > .agent-more.is-nested {
+  padding-left: 62px;
 }
 /* A record the reply names that this space does not have (Trash, another space): quiet, not a link. */
 .agent-record[data-state="missing"],

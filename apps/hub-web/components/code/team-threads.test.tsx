@@ -400,3 +400,35 @@ test("a role's ask in its lead's thread opens the role's own thread too", async 
     fake.restore();
   }
 });
+
+test("a fork nests under the thread it came from with its own task, and a thread's sub-agents list under it", async (t) => {
+  t.mock.method(Date, "now", () => Date.parse(later));
+  const FORK = "9f1c2a7c-5b3c-4f4e-9a21-3d1c2b4a5e6f";
+  const sub = (id: string, title: string | null, jobId: string, over: Record<string, unknown> = {}) => ({ id, kind: "inside", engine: "claude-code", title, model: null, jobId, at, ...over });
+  const threads = [
+    row(OTHER, "Fix the flaky board test", { last: last("jo", "running"), subAgents: [sub("s2", "Read the board tests", "jo", { model: "claude-haiku-5-5" }), sub("s1", null, "j0")] }),
+    row(FORK, "Fix the flaky board test › Try a fake clock", { forkOf: OTHER, last: last("jf", "succeeded"), createdAt: "2026-12-03T10:05:00.000Z" }),
+  ];
+  const fake = server({ "/api/agent/threads": { threads } });
+  const view = await mount();
+  try {
+    assert.equal(view.host.querySelectorAll('[data-testid="agent-session"]').length, 1, "the fork is not listed on its own");
+    const nested = view.host.querySelector('[data-testid="agent-session-team"]');
+    assert.ok(nested, "open while a sub-agent works");
+    const subs = [...nested.querySelectorAll<HTMLElement>('[data-testid="agent-session-sub"]')];
+    assert.deepEqual(subs.map((node) => [node.querySelector(".truncate")?.firstChild?.textContent, node.dataset.state]), [["Read the board tests", "running"], ["Sub-agent", "done"]]);
+    assert.equal(subs[0]!.querySelector(".code-session-model")?.textContent, "haiku-5-5");
+    assert.match(subs[0]!.title, /^Fix the flaky board test › Read the board tests/);
+    const fork = nested.querySelector<HTMLElement>('[data-testid="agent-session-child"]')!;
+    assert.equal(fork.dataset.relation, "fork");
+    assert.equal(fork.querySelector(".truncate")?.firstChild?.textContent, "Try a fake clock");
+    assert.match(fork.querySelector(".sr-only")?.textContent ?? "", /a fork of Fix the flaky board test/);
+    const fold = view.host.querySelector<HTMLButtonElement>('button[aria-label="Hide 1 fork, 2 sub-agents"]');
+    assert.ok(fold, "the fold says what it hides");
+    await view.click(fold);
+    assert.equal(view.host.querySelector('[data-testid="agent-session-team"]'), null);
+  } finally {
+    await view.done();
+    fake.restore();
+  }
+});

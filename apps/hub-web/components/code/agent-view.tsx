@@ -254,6 +254,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
   const teamAtWork = teamWorking(team);
   const round = useMemo(() => teamRound(thread.data?.wakes, teamAtWork), [thread.data?.wakes, teamAtWork]);
   const lead = threadId ? (thread.data?.thread.parent ?? null) : null;
+  const forkedFrom = threadId && !lead ? (thread.data?.thread.forkedFrom ?? null) : null;
   const roleNames = useMemo(() => new Map(team.map((row) => [row.id, row.role.name])), [team]);
 
   // A finished turn changed the folder: the sessions list, source control and open files read it again.
@@ -369,6 +370,15 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
               <span className="shrink-0">Working for the lead:</span>
               <button type="button" className="min-w-0 truncate text-accent hover:underline" onClick={() => onThread(lead.id)} title={`Open ${lead.title}`}>
                 {lead.title}
+              </button>
+            </p>
+          ) : null}
+          {forkedFrom ? (
+            <p className="agent-lead-line" data-testid="agent-fork-line">
+              <GitFork size={12} className="shrink-0" aria-hidden />
+              <span className="shrink-0">Forked from:</span>
+              <button type="button" className="min-w-0 truncate text-accent hover:underline" onClick={() => onThread(forkedFrom.id)} title={`Open ${forkedFrom.title}`}>
+                {forkedFrom.title}
               </button>
             </p>
           ) : null}
