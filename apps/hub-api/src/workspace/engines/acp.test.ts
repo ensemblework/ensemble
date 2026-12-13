@@ -18,14 +18,21 @@ test("ACP tool calls in the judge's terms, however each agent names them", () =>
     assert.equal(acpCalls({ kind: "other", title })[0]!.tool, "mcp__ensemble__ask_person", title);
   }
   assert.equal(acpCalls({ kind: "other", title: "github: create_issue" })[0]!.tool, "mcp__github__create_issue");
+  // OpenCode's `<server>_<tool>`: Ensemble's only under the name its server has in the run; a server of the person's
+  // called ensemble_web gives its search a name Ensemble does not know.
+  assert.equal(acpCalls({ kind: "other", title: "ensemble_1a2b3c4d_web_search" }, null, "ensemble_1a2b3c4d")[0]!.tool, "mcp__ensemble_1a2b3c4d__web_search");
+  assert.equal(acpCalls({ kind: "other", title: "ensemble_web_search" }, null, "ensemble_1a2b3c4d")[0]!.tool, "ensemble_web_search");
+  // OpenCode's grep, glob and list reach the judge: a glob's pattern is judged for where it looks, a grep's folders as searched.
+  assert.deepEqual(acpCalls({ kind: "search", title: "glob", rawInput: { pattern: "**/id_*", path: "/Users/me" } }), [{ tool: "Glob", input: { paths: ["/Users/me"], pattern: "**/id_*" } }]);
+  assert.deepEqual(acpCalls({ kind: "search", title: "Search", rawInput: { pattern: "~/.ssh/*" } }), [{ tool: "Glob", input: { pattern: "~/.ssh/*" } }]);
+  assert.deepEqual(acpCalls({ kind: "search", title: "grep", rawInput: { pattern: "TOKEN", path: "src" } }), [{ tool: "Grep", input: { paths: ["src"] } }]);
   const options = [{ optionId: "allow-always", kind: "allow_always" }, { optionId: "allow-once", kind: "allow_once" }, { optionId: "reject", kind: "reject_once" }];
   assert.equal(pickOption(options, true), "allow-once", "once, never always");
   assert.equal(pickOption(options, false), "reject");
 });
 
-test("OpenCode asks before every edit, command, fetch and outside path, so each reaches the judge", () => {
-  for (const key of ["*", "bash", "edit", "webfetch", "external_directory", "task"] as const) assert.equal(OPENCODE_PERMISSIONS[key], "ask", key);
-  assert.equal(OPENCODE_PERMISSIONS.grep, "allow");
+test("OpenCode asks before every edit, command, fetch, search and outside path, so each reaches the judge", () => {
+  for (const key of ["*", "bash", "edit", "webfetch", "external_directory", "task", "grep", "glob", "list"] as const) assert.equal(OPENCODE_PERMISSIONS[key], "ask", key);
 });
 
 test("an ACP agent's models and thinking levels from its session options", () => {

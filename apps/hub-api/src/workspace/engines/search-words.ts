@@ -283,6 +283,279 @@ function findFollowing(argv: string[]): string[] | null {
   return follows ? folders : null;
 }
 
+
+/**
+ * Programs that walk whole folders for something other than a pattern: listings that name every file under a folder
+ * (`find ~ -name 'id_*'`, `ls -R ~`, `tree`, `du`, PowerShell's `Get-ChildItem -Recurse`), copies and archives that
+ * read every file under one (`cp -r`, `rsync -a`, `scp -r`, `tar -c`, `zip -r`, `7z a`), and Windows' `findstr /s`.
+ * Each is held like a search: the folders it walks may not hold keys, sign-ins or Ensemble's data, and one that follows
+ * links (`cp -rL`, `tar -h`, `zip -r` without `-y`, `rsync -L`) may not reach them through a link either.
+ *
+ * `Walk` gives the words that name the folders walked (none: the folder it runs in) and whether it follows links to
+ * folders. Options are read as the program reads them where that matters, and wider where unsure: a short option that
+ * takes a value is listed so its value is not taken for a folder; any other word that does not start with `-` counts.
+ */
+type Walk = { words: string[]; follows: boolean };
+
+type Scanned = { flags: Set<string>; longs: string[]; values: Array<{ name: string; value: string }>; plain: string[] };
+
+/**
+ * The words of a GNU-style command line: short letters (bundled, `-rL`), long options (`--recursive`, `--x=y`), the
+ * values of the options in `short` (attached or next) and `long` (after `=` or next), and every other word as plain.
+ */
+function scanArgs(args: readonly string[], short: string, long: readonly string[] = []): Scanned {
+  const flags = new Set<string>();
+  const longs: string[] = [];
+  const values: Array<{ name: string; value: string }> = [];
+  const plain: string[] = [];
+  let options = true;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]!;
+    if (options && arg === "--") {
+      options = false;
+      continue;
+    }
+    if (options && arg.startsWith("--")) {
+      const equals = arg.indexOf("=");
+      const name = arg.slice(2, equals < 0 ? undefined : equals).toLowerCase();
+      longs.push(name);
+      if (equals >= 0) values.push({ name, value: arg.slice(equals + 1) });
+      else if (long.includes(name) && index + 1 < args.length) values.push({ name, value: args[++index]! });
+      continue;
+    }
+    if (options && arg.startsWith("-") && arg.length > 1) {
+      for (let at = 1; at < arg.length; at += 1) {
+        const letter = arg[at]!;
+        flags.add(letter);
+        if (short.includes(letter)) {
+          const attached = arg.slice(at + 1);
+          const value = attached || args[++index];
+          if (value !== undefined) values.push({ name: letter, value });
+          break;
+        }
+      }
+      continue;
+    }
+    plain.push(arg);
+  }
+  return { flags, longs, values, plain };
+}
+
+/** A long option given as written (`longs`) matches one of `names`: exactly or as a prefix (GNU reads prefixes). */
+const longGiven = (scanned: Scanned, names: readonly string[]): boolean => scanned.longs.some((given) => given.length > 0 && names.some((name) => name.startsWith(given)));
+const letterGiven = (scanned: Scanned, letters: string): boolean => [...letters].some((letter) => scanned.flags.has(letter));
+const valuesOf = (scanned: Scanned, names: readonly string[]): string[] => scanned.values.filter(({ name }) => names.includes(name)).map(({ value }) => value);
+
+/** A word naming a file on another computer (`host:path`, `user@host:path`), not one this command reads here. */
+const REMOTE = /^[^/\\:]+:(?![\\/])|^[^/\\:]+@[^/\\:]+:/;
+
+/** The sources of a copy: every plain word but the last (where it goes), or all of them when `-t` names where. */
+const sources = (plain: string[], target: boolean): string[] => (target ? plain : plain.slice(0, -1)).filter((word) => !REMOTE.test(word));
+
+/** `tar`'s letters that take a value, in the old form (`tar czf out.tgz dir`) and after a `-`. */
+const TAR_VALUES = "fbCTXgNVKIF";
+
+/** `tar` creating, appending or updating an archive: the files and folders it reads, each from the folder `-C` names before it. */
+function tarWalk(args: readonly string[]): Walk | null {
+  let creates = false;
+  let follows = false;
+  const words: string[] = [];
+  let at: string | null = null;
+  const place = (word: string) => words.push(at === null || /^(?:~|[\\/]|[A-Za-z]:[\\/])/.test(word) ? word : `${at}/${word}`);
+  const into = (value: string) => {
+    at = at === null || /^(?:~|[\\/]|[A-Za-z]:[\\/])/.test(value) ? value : `${at}/${value}`;
+  };
+  const letters = (bundle: string, rest: string[], index: number): number => {
+    for (let position = 0; position < bundle.length; position += 1) {
+      const letter = bundle[position]!;
+      if ("cru".includes(letter)) creates = true;
+      if ("hLH".includes(letter)) follows = true;
+      if (TAR_VALUES.includes(letter)) {
+        const attached = bundle.slice(position + 1);
+        const value = attached || rest[++index];
+        if (letter === "C" && value !== undefined) into(value);
+        if (attached) break;
+      }
+    }
+    return index;
+  };
+  let index = 0;
+  // The old form: the first word is a bundle of letters with no `-`, its values the words after it, in order.
+  if (args[0] !== undefined && !args[0].startsWith("-") && /^[A-Za-z]+$/.test(args[0])) {
+    const bundle = args[0];
+    let next = 1;
+    for (const letter of bundle) {
+      if ("cru".includes(letter)) creates = true;
+      if ("hLH".includes(letter)) follows = true;
+      if (TAR_VALUES.includes(letter)) {
+        const value = args[next++];
+        if (letter === "C" && value !== undefined) into(value);
+      }
+    }
+    index = next;
+  }
+  let options = true;
+  for (; index < args.length; index += 1) {
+    const arg = args[index]!;
+    if (options && arg === "--") {
+      options = false;
+      continue;
+    }
+    if (options && arg.startsWith("--")) {
+      const equals = arg.indexOf("=");
+      const name = arg.slice(2, equals < 0 ? undefined : equals);
+      const value = equals >= 0 ? arg.slice(equals + 1) : undefined;
+      if (name.length > 1 && ["create", "append", "update"].some((full) => full.startsWith(name))) creates = true;
+      if (name.length > 2 && "dereference".startsWith(name)) follows = true;
+      const takes = ["file", "directory", "files-from", "exclude-from", "exclude", "listed-incremental", "newer", "label", "use-compress-program", "format", "blocking-factor", "owner", "group", "mode", "mtime", "transform", "xform"];
+      if (value === undefined && takes.includes(name)) {
+        const next = args[++index];
+        if (name === "directory" && next !== undefined) into(next);
+      } else if (name === "directory" && value !== undefined) into(value);
+      continue;
+    }
+    if (options && arg.startsWith("-") && arg.length > 1) {
+      index = letters(arg.slice(1), args as string[], index);
+      continue;
+    }
+    place(arg);
+  }
+  return creates ? { words, follows } : null;
+}
+
+/** `Get-ChildItem -Recurse`, `Copy-Item -Recurse` (PowerShell, any case, any prefix of a parameter): what they walk. */
+function powershellWalk(args: readonly string[], copies: boolean): Walk | null {
+  let recurse = false;
+  let follows = false;
+  const words: string[] = [];
+  const plain: string[] = [];
+  const takes = ["path", "literalpath", "filter", "include", "exclude", "depth", "destination", "attributes", "credential"];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]!;
+    if (!/^-[A-Za-z]/.test(arg)) {
+      plain.push(arg);
+      continue;
+    }
+    const colon = arg.indexOf(":");
+    const name = arg.slice(1, colon < 0 ? undefined : colon).toLowerCase();
+    const prefixOf = (full: string) => name.length > 0 && full.startsWith(name);
+    if (prefixOf("recurse") || prefixOf("depth")) recurse = true;
+    if (prefixOf("followsymlink")) follows = true;
+    const exact = takes.find((full) => full === name) ?? (takes.filter(prefixOf).length === 1 ? takes.find(prefixOf) : undefined);
+    if (exact && !prefixOf("recurse") && !prefixOf("followsymlink")) {
+      const value = colon >= 0 ? arg.slice(colon + 1) : args[++index];
+      if (value !== undefined && (exact === "path" || exact === "literalpath")) words.push(...value.split(","));
+    }
+  }
+  words.push(...(copies ? plain.slice(0, 1) : plain));
+  return recurse ? { words, follows } : null;
+}
+
+/** Windows' `findstr /s`: the folders named by `/d:` and by its file words, below the folder it runs in. */
+function findstrWalk(args: readonly string[]): Walk | null {
+  let recurse = false;
+  let patternGiven = false;
+  const words: string[] = [];
+  const plain: string[] = [];
+  for (const arg of args) {
+    const option = /^[/-]([A-Za-z]+)(?::([\s\S]*))?$/.exec(arg);
+    if (option) {
+      const name = option[1]!.toLowerCase();
+      if (name.includes("s") && option[2] === undefined) recurse = true;
+      if (name === "c" || name === "g") patternGiven = true;
+      if (name === "d" && option[2] !== undefined) words.push(...option[2].split(";").filter(Boolean));
+      continue;
+    }
+    plain.push(arg);
+  }
+  words.push(...(patternGiven ? plain : plain.slice(1)));
+  return recurse ? { words, follows: false } : null;
+}
+
+/** What a listing, copy or archive walks (see `Walk`), or null for one that walks no folder. */
+function walkOf(argv: string[]): Walk | null {
+  let words = argv;
+  let name = searchProgram(words[0] ?? "");
+  if (name === "busybox" && words.length > 1) {
+    words = words.slice(1);
+    name = searchProgram(words[0]!);
+  }
+  const args = words.slice(1);
+  switch (name) {
+    case "find":
+    case "gfind": {
+      let index = 0;
+      for (; index < args.length && FIND_OPTIONS.test(args[index]!); index += 1) if (args[index] === "-D") index += 1;
+      const folders: string[] = [];
+      for (; index < args.length && !/^[-(!]/.test(args[index]!); index += 1) folders.push(args[index]!);
+      return { words: folders, follows: findFollowing(words) !== null };
+    }
+    case "ls":
+    case "gls":
+    case "dir":
+    case "vdir": {
+      if (name === "dir" && args.some((arg) => /^\/s$/i.test(arg))) return { words: args.filter((arg) => !/^\/[A-Za-z](?::.*)?$/.test(arg)), follows: false };
+      const scanned = scanArgs(args, "ITw", ["hide", "ignore", "tabsize", "width", "block-size", "format", "sort", "time", "time-style", "quoting-style", "indicator-style", "color"]);
+      if (!letterGiven(scanned, "R") && !longGiven(scanned, ["recursive"])) return null;
+      return { words: scanned.plain, follows: letterGiven(scanned, "L") || longGiven(scanned, ["dereference"]) };
+    }
+    case "tree": {
+      const scanned = scanArgs(args, "LPIoHT", ["filelimit", "charset", "timefmt", "sort", "fromfile", "hintro", "houtro", "infile"]);
+      return { words: scanned.plain, follows: letterGiven(scanned, "l") };
+    }
+    case "du":
+    case "gdu": {
+      const scanned = scanArgs(args, "dBtX", ["max-depth", "block-size", "threshold", "exclude-from", "time-style", "files0-from"]);
+      return { words: scanned.plain, follows: letterGiven(scanned, "L") || longGiven(scanned, ["dereference"]) };
+    }
+    case "cp":
+    case "gcp": {
+      const scanned = scanArgs(args, "tS", ["target-directory", "suffix", "backup", "reflink", "sparse", "preserve", "no-preserve"]);
+      if (!letterGiven(scanned, "rRa") && !longGiven(scanned, ["recursive", "archive"])) return null;
+      const target = letterGiven(scanned, "t") || longGiven(scanned, ["target-directory"]);
+      return { words: sources(scanned.plain, target), follows: letterGiven(scanned, "L") || longGiven(scanned, ["dereference"]) };
+    }
+    case "rsync": {
+      const long = ["exclude", "include", "exclude-from", "include-from", "files-from", "filter", "rsh", "rsync-path", "temp-dir", "partial-dir", "compare-dest", "copy-dest", "link-dest", "backup-dir", "suffix", "chmod", "log-file", "password-file", "timeout", "bwlimit", "max-size", "min-size", "block-size", "port", "out-format", "info", "debug", "chown", "usermap", "groupmap"];
+      const scanned = scanArgs(args, "efTB@", long);
+      if (!letterGiven(scanned, "ra") && !longGiven(scanned, ["recursive", "archive"])) return null;
+      return { words: sources(scanned.plain, false), follows: letterGiven(scanned, "Lk") || longGiven(scanned, ["copy-links", "copy-dirlinks", "copy-unsafe-links"]) };
+    }
+    case "scp": {
+      const scanned = scanArgs(args, "cFilJoPSDX");
+      if (!letterGiven(scanned, "r")) return null;
+      return { words: sources(scanned.plain, false), follows: true };
+    }
+    case "zip": {
+      const scanned = scanArgs(args, "bntOPZs", ["temp-path", "suffixes", "password", "compression-method", "split-size", "output-file"]);
+      if (!letterGiven(scanned, "rR") && !longGiven(scanned, ["recurse-paths", "recurse-patterns"])) return null;
+      return { words: scanned.plain.slice(1), follows: !letterGiven(scanned, "y") && !longGiven(scanned, ["symlinks"]) };
+    }
+    case "7z":
+    case "7za":
+    case "7zz":
+    case "7zr": {
+      const plain = args.filter((arg) => !arg.startsWith("-"));
+      if (!["a", "u"].includes((plain[0] ?? "").toLowerCase())) return null;
+      return { words: plain.slice(2), follows: !args.some((arg) => arg.toLowerCase() === "-snl") };
+    }
+    case "tar":
+    case "gtar":
+    case "bsdtar":
+      return tarWalk(args);
+    case "findstr":
+      return findstrWalk(args);
+    case "get-childitem":
+    case "gci":
+      return powershellWalk(args, false);
+    case "copy-item":
+    case "cpi":
+      return powershellWalk(args, true);
+    default:
+      return null;
+  }
+}
+
 /**
  * The words naming the folders a search walks following links (`rg -L`, `rg --follow`, `grep -R`, `grep
  * --dereference-recursive`, `ag -f`, `fd -L`, `find -L`, `find … -follow`): none when it walks the folder it runs in.
@@ -297,7 +570,10 @@ export function followedWords(argv: string[]): string[] | null {
   }
   if (name === "find" || name === "gfind") return findFollowing(words);
   const tool = TOOLS[name];
-  if (!tool) return null;
+  if (!tool) {
+    const walk = walkOf(words);
+    return walk?.follows ? walk.words : null;
+  }
   const { folders, recursive, follows } = readSearch(tool, words.slice(1));
   return recursive && follows ? folders : null;
 }
@@ -323,7 +599,56 @@ export function searchedWords(argv: string[]): string[] | null {
     return folders.length ? folders.map((word) => (/^(?:~|[\\/]|[A-Za-z]:[\\/])/.test(word) ? word : `${at}/${word}`)) : [at];
   }
   const tool = TOOLS[name];
-  if (!tool) return null;
+  if (!tool) return walkOf(words)?.words ?? null;
   const { folders, recursive } = readSearch(tool, words.slice(1));
   return recursive ? folders : null;
+}
+
+/**
+ * The targets of the links a command makes, and where it makes them (to read a relative target from): `ln` (with `-s` or
+ * without), `cp -s`/`cp -l`/`--symbolic-link`/`--link`, Windows' `mklink`, PowerShell's `New-Item -ItemType
+ * SymbolicLink|Junction|HardLink -Target …`. A link to a folder holding keys lets a later search, copy or archive that
+ * follows links read through it (engines/judge.ts `linkRefusal`). `at` is the word naming the link or the folder it is
+ * made in; null: the folder the command runs in. Null for a command that makes no link.
+ */
+export function linkTargets(argv: string[]): { targets: string[]; at: string | null } | null {
+  let words = argv;
+  let name = searchProgram(words[0] ?? "");
+  if (name === "busybox" && words.length > 1) {
+    words = words.slice(1);
+    name = searchProgram(words[0]!);
+  }
+  const args = words.slice(1);
+  if (name === "ln" || name === "gln" || name === "cp" || name === "gcp") {
+    const scanned = scanArgs(args, "tSB", ["target-directory", "suffix", "backup"]);
+    if (name.endsWith("cp") && !letterGiven(scanned, "sl") && !longGiven(scanned, ["symbolic-link", "link"])) return null;
+    const directory = valuesOf(scanned, ["t", "target-directory"])[0];
+    if (directory !== undefined) return { targets: scanned.plain, at: `${directory}/x` };
+    if (scanned.plain.length === 1) return { targets: scanned.plain, at: null };
+    return { targets: scanned.plain.slice(0, -1), at: scanned.plain[scanned.plain.length - 1] ?? null };
+  }
+  if (name === "mklink") {
+    const plain = args.filter((arg) => !/^\/[A-Za-z]$/.test(arg));
+    return plain.length >= 2 ? { targets: [plain[plain.length - 1]!], at: plain[0]! } : null;
+  }
+  if (name === "new-item" || name === "ni") {
+    let link = false;
+    const targets: string[] = [];
+    let at: string | null = null;
+    for (let index = 0; index < args.length; index += 1) {
+      const arg = args[index]!;
+      const option = /^-([A-Za-z]+)(?::([\s\S]*))?$/.exec(arg);
+      if (!option) {
+        at ??= arg;
+        continue;
+      }
+      const given = option[1]!.toLowerCase();
+      const value = option[2] ?? args[++index] ?? "";
+      if ("itemtype".startsWith(given) || given === "type") link ||= /^(symboliclink|junction|hardlink)$/i.test(value);
+      else if ("target".startsWith(given) || "value".startsWith(given)) targets.push(...value.split(","));
+      else if ("path".startsWith(given) || given === "name") at ??= value;
+    }
+    return link ? { targets, at } : null;
+  }
+  return null;
 }

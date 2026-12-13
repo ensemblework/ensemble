@@ -18,7 +18,7 @@ import { compileSeatbeltProfile, SECRET_HOME_PATHS } from "./sandbox/seatbelt.js
 import { expandWord, globRegex, parseShell, programArgv } from "./shell-parse.js";
 import { capabilities } from "./sandbox/spawn.js";
 import { ensembleDataDenies, isEnsembleData } from "./data-denies.js";
-import { caseInsensitiveDisks, foldCase, withinAnyCase } from "./path-case.js";
+import { caseInsensitiveDisks, dataVolumeAlias, foldCase, withinAnyCase } from "./path-case.js";
 import { dangerousArgv, dangerousMessage } from "../device-tools/dangerous.js";
 
 export class GuardError extends Error {
@@ -269,7 +269,11 @@ const ACCOUNT_FOLDERS = ["/Users", "/home", "/System/Volumes/Data/home"];
  * names compared in any case, so `~/.SSH/id_rsa` is refused like `~/.ssh/id_rsa`.
  */
 export function outsideRefusal(real: string, write: boolean, home = HOME, platform: string = process.platform): string | null {
-  return pathRefusal(real, write, home, platform, same) ?? (caseInsensitiveDisks(platform) ? pathRefusal(real, write, home, platform, foldCase) : null);
+  const refusal = pathRefusal(real, write, home, platform, same) ?? (caseInsensitiveDisks(platform) ? pathRefusal(real, write, home, platform, foldCase) : null);
+  if (refusal) return refusal;
+  // `/System/Volumes/Data/Users/me/.ssh` is `~/.ssh` on macOS (path-case.ts `dataVolumeAlias`).
+  const alias = dataVolumeAlias(real);
+  return alias === null ? null : outsideRefusal(alias, write, home, platform);
 }
 
 /** `outsideRefusal` with names compared through `fold`. */

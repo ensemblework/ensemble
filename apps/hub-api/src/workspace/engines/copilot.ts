@@ -44,7 +44,7 @@ const str = (value: unknown): string | null => (typeof value === "string" && val
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 
 /** Whether any brace word of a pattern names a place; one with too many to expand might. */
-function namesAnyPlace(pattern: string): boolean {
+export function namesAnyPlace(pattern: string): boolean {
   const words = braceExpand(pattern);
   return words === null || words.some(namesPlace);
 }

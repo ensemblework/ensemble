@@ -45,7 +45,7 @@ import { announce, answerOwnWeb, type Announced } from "./own-web.js";
 import { RpcConnection } from "../workspace/engines/rpc.js";
 import { hookScriptPath, localApiUrl } from "../workspace/engines/registry.js";
 import { openBridge, type OwnAnswer, type OwnAsk, type OwnJudge, type OwnToolEvent, type ToolAnswer, type ToolSpec } from "./bridge.js";
-import { codexMcpServers, codexRunServerName, copilotMcpServers, cursorMcpServerNames, cursorWithoutOwnMcp, isEnsembleTool, othersHome, RUN_SERVER, runServerName, withRunServerName, type AgentMcpServer } from "./agent-mcp.js";
+import { codexMcpServers, codexRunServerName, copilotMcpServers, cursorMcpServerNames, cursorWithoutOwnMcp, isEnsembleTool, opencodeRunServerName, othersHome, RUN_SERVER, runServerName, withRunServerName, type AgentMcpServer } from "./agent-mcp.js";
 import { agentBinary, agentEnv, codexEnv, refreshAgent } from "./detect.js";
 import { copilotEnv, copilotHasSession } from "./copilot.js";
 import { acpReply } from "./acp-output.js";
@@ -981,11 +981,11 @@ const runCopilot: Driver = async ({ spec, io, bin, folder, own, mcp, files, sess
 };
 
 /** An ACP agent's own requests during an assistant turn: only Ensemble's tools may run. */
-export function answerAcpTurn(method: string, params: Record<string, unknown>): unknown {
+export function answerAcpTurn(method: string, params: Record<string, unknown>, server: string = RUN_SERVER): unknown {
   if (method === "session/request_permission") {
     const options = (Array.isArray(params.options) ? params.options : []) as Array<{ optionId: string; kind?: string }>;
     // Ensemble's only with a plain tool name: a server of the person's called ensemble__x is not (agent-mcp.ts isEnsembleTool).
-    const ours = acpCalls((params.toolCall ?? {}) as Parameters<typeof acpCalls>[0]).every((call) => isEnsembleTool(call.tool));
+    const ours = acpCalls((params.toolCall ?? {}) as Parameters<typeof acpCalls>[0], null, server).every((call) => isEnsembleTool(call.tool, server));
     const optionId = pickOption(options, ours);
     return optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } };
   }
@@ -995,7 +995,7 @@ export function answerAcpTurn(method: string, params: Record<string, unknown>): 
 /** Grok Build, OpenCode, Gemini CLI or Antigravity for one assistant turn, in an empty folder with only Ensemble's tools. */
 const runAcpTurn =
   (id: AcpEngine): Driver =>
-  async ({ spec, io, folder, mcp, files, session, judge, verdicts, took }) => {
+  async ({ spec, io, folder, mcp, files, session, judge, verdicts, took, server = RUN_SERVER }) => {
     const model = chosen(spec.model);
     // A turn someone else can steer runs with none of the person's own MCP servers (acp.ts), or not at all.
     const home = spec.others ? othersHome(id) : null;
@@ -1015,10 +1015,10 @@ const runAcpTurn =
     let overflow = false;
     /** The message this turn sent to the agent, which the session holds however the turn then ends. */
     let sent = 0;
-    const tools = new OwnToolLog(id, io.onOwnTool, verdicts);
+    const tools = new OwnToolLog(id, io.onOwnTool, verdicts, server);
     // Its own web search and page reading, when the turn turns them on, each call checked (own-web.ts); every other tool of its own is refused.
     const announced: Announced = new Map();
-    rpc.onRequest = async (method, params) => (judge ? answerAcpOwnTools(judge, method, params) : ((spec.ownWeb ? await answerOwnWeb(id, method, params, announced) : null) ?? answerAcpTurn(method, params)));
+    rpc.onRequest = async (method, params) => (judge ? answerAcpOwnTools(judge, method, params, server) : ((spec.ownWeb ? await answerOwnWeb(id, method, params, announced) : null) ?? answerAcpTurn(method, params, server)));
     rpc.onNotification = (method, params) => {
       if (method !== "session/update") return;
       if (replaying) {
@@ -1050,7 +1050,7 @@ const runAcpTurn =
       const init = await rpc.request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "ensemble", version: "1" }, ...(launch.initializeMeta ? { _meta: launch.initializeMeta } : {}) });
       const caps = acpPromptCaps(init);
       if (launch.authMethod) await rpc.request("authenticate", { methodId: launch.authMethod });
-      const mcpServers = [{ name: "ensemble", command: mcp.command, args: mcp.args, env: Object.entries(mcp.env).map(([name, value]) => ({ name, value })) }];
+      const mcpServers = [{ name: server, command: mcp.command, args: mcp.args, env: Object.entries(mcp.env).map(([name, value]) => ({ name, value })) }];
       if (session && launch.resume === "session/load" && !loadsSessions(init)) throw new SessionUnsupported(`${SUBSCRIPTION_INFO[id].label} cannot reopen a session`);
       const started = session?.resume ? await reopen(rpc, launch.resume, session.id, folder, mcpServers, (on) => (replaying = on)) : await rpc.request("session/new", { cwd: folder, mcpServers });
       sessionId = typeof started.sessionId === "string" ? started.sessionId : null;
@@ -1202,10 +1202,17 @@ async function runTurn(spec: AgentTurnSpec, io: AgentTurnIO, key: string | null,
   // Turned off only where the turn has Ensemble's tools only, or is a node's: a chat with all of Codex's own tools keeps them.
   const servers = spec.agent === "codex" && !restricted ? [] : (listing?.servers ?? []);
   // What Ensemble's server is called in the turn: `ensemble`, unless a server of the person's own for this agent has that
-  // name and the two cannot share it (agent-mcp.ts: on Codex a `url` entry, on Cursor's agent any). The instructions
-  // then name that one, and so does a resumed session's update.
+  // name and the two cannot share it (agent-mcp.ts: on Codex a `url` entry, on Cursor's agent any), and on OpenCode always
+  // one of the turn's own, as OpenCode names a server's tools `<server>_<tool>`. The instructions then name that one, and so
+  // does a resumed session's update.
   const runServer =
-    spec.agent === "codex" ? codexRunServerName(listing) : spec.agent === "cursor-agent" && !spec.others ? runServerName(await cursorMcpServerNames(folder)) : RUN_SERVER;
+    spec.agent === "codex"
+      ? codexRunServerName(listing)
+      : spec.agent === "cursor-agent" && !spec.others
+        ? runServerName(await cursorMcpServerNames(folder))
+        : spec.agent === "opencode"
+          ? opencodeRunServerName()
+          : RUN_SERVER;
   if (runServer !== RUN_SERVER) spec = { ...spec, system: withRunServerName(spec.system, runServer) };
   // With its own tools, each of the agent's calls is judged from the turn's folder: by the hard floor, or a node's folder
   // policy (loaded only for a node's turn: it reads this computer's own settings and rules).

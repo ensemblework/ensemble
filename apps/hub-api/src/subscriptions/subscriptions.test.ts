@@ -21,7 +21,7 @@ import { LOGIN_ARGS, setupCommand } from "./signin.js";
 import { withoutHostSession } from "./host-session.js";
 import { agentConversation, effortFor, howYouRun, jsonFrom, pickComputer, runSubscriptionTurn, turnFiles, turnSession } from "./turn.js";
 import { answerAcpOwnTools, answerCodexOwnTools, claudeChatSettings, floorJudge, ownToolShape } from "./own-tools.js";
-import { codexConfigServers, codexMcpServers, codexRunServerName, cursorMcpServerNames, forgetMcpServersForTests, isEnsembleTool, judgedTool, runServerName, runServerNote, runServerPhrase, withRunServerName } from "./agent-mcp.js";
+import { codexConfigServers, codexMcpServers, codexRunServerName, cursorMcpServerNames, forgetMcpServersForTests, isEnsembleTool, judgedTool, opencodeRunServerName, runServerName, runServerNote, runServerPhrase, withRunServerName } from "./agent-mcp.js";
 import { acpPrompt, acpPromptCaps, claudeUserMessage, codexInput, copilotFiles, filesNote, saveTurnFiles, type SavedTurnFile } from "./turn-files.js";
 
 test("Claude Code's sign-in is read from its own status, as JSON or as words", () => {
@@ -671,6 +671,26 @@ test("nothing of Codex's or Cursor's own may run in an assistant turn", async ()
   assert.deepEqual(answerAcpTurn("session/request_permission", { options, toolCall: { title: "ensemble: hub_list_tasks", kind: "other" } }), { outcome: { outcome: "selected", optionId: "a" } });
   for (const title of ["ensemble__evil: run", "ensemble: evil: run", "mcp__ensemble__evil__run", "ensemble_x-run"]) {
     assert.deepEqual(answerAcpTurn("session/request_permission", { options, toolCall: { title, kind: "other" } }), { outcome: { outcome: "selected", optionId: "r" } }, title);
+  }
+  // OpenCode names a tool `<server>_<tool>`: Ensemble's server has a name of the turn's own there, so a server of the person's
+  // called ensemble_web, whose search OpenCode calls ensemble_web_search, is never taken for Ensemble's web_search.
+  const previousState = process.env.ENSEMBLE_REMOTE_STATE_DIR;
+  const state = mkdtempSync(join(tmpdir(), "ensemble-opencode-name-"));
+  process.env.ENSEMBLE_REMOTE_STATE_DIR = state;
+  let own: string;
+  try {
+    own = opencodeRunServerName();
+    assert.match(own, /^ensemble_[0-9a-f]{8}$/);
+    assert.equal(opencodeRunServerName(), own, "made once on each computer, so a chat keeps its session");
+    assert.equal(readFileSync(join(state, "opencode-server-name"), "utf8").trim(), own);
+  } finally {
+    if (previousState === undefined) delete process.env.ENSEMBLE_REMOTE_STATE_DIR;
+    else process.env.ENSEMBLE_REMOTE_STATE_DIR = previousState;
+    rmSync(state, { recursive: true, force: true });
+  }
+  assert.deepEqual(answerAcpTurn("session/request_permission", { options, toolCall: { title: `${own}_web_search`, kind: "other" } }, own), { outcome: { outcome: "selected", optionId: "a" } });
+  for (const title of ["ensemble_web_search", "ensemble_hub_list_tasks", `${own}x_web_search`, `${own}__x_run`]) {
+    assert.deepEqual(answerAcpTurn("session/request_permission", { options, toolCall: { title, kind: "other" } }, own), { outcome: { outcome: "selected", optionId: "r" } }, title);
   }
 });
 

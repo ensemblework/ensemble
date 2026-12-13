@@ -48,7 +48,7 @@ import { publicWebAddress } from "../device-tools/http.js";
 import { loadSettings } from "../remote/store.js";
 import { expandHome, harmlessPath, inTemp, isNeverProgram, NETWORK_DEVICE, outsideRefusal, reachesOut, shellPath, within, workspaceRoot } from "../workspace/guard.js";
 import { gitWrites } from "../workspace/git-read.js";
-import { GLOB_TOO_WIDE, HARMLESS, judgeFloor, pathsOf, searchRoots, type EngineAnswer, type EngineCall } from "../workspace/engines/judge.js";
+import { fedUnseen, GLOB_TOO_WIDE, HARMLESS, judgeFloor, pathsOf, searchRoots, type EngineAnswer, type EngineCall } from "../workspace/engines/judge.js";
 import { atEachPlace, parseShell } from "../workspace/shell-parse.js";
 import { gitReadSafeAt, outsideArgs, realOutside, segmentReadsOnly } from "../workspace/tools.js";
 import { isEnsembleTool, type AgentMcpServer } from "./agent-mcp.js";
@@ -448,6 +448,9 @@ export function nodeOwnJudge(input: NodeJudgeInput): OwnJudge {
       // A program that changes the system (its scheduler, its settings, other programs) is asked about wherever it runs.
       if (isNeverProgram(program)) add({ kind: "program", capability: "run", target: `program:${program}`, label: program, scope: "folder", operation, what, folder: false });
     }
+    // Names `xargs` feeds a program that opens them, from output the floor cannot follow: asked each call, as a read
+    // that names no path (the floor refuses those it sees lead to keys: judge.ts `fedRefusal`).
+    if (await fedUnseen(atEachPlace(parsed), input.folder)) add(unnamed({ tool: "Bash", input: { command } }, false));
     for (const segment of atEachPlace(parsed)) {
       if (!segment.argv.length) continue;
       const named = outsideArgs(segment.cwd, segment.argv, segment.cwd);
@@ -482,7 +485,7 @@ export function nodeOwnJudge(input: NodeJudgeInput): OwnJudge {
 
   const one = async (call: EngineCall): Promise<EngineAnswer> => {
     if (ensembleTool(call.tool)) return ALLOW;
-    const floor = await judgeFloor(input.folder, call, { neverPrograms: false });
+    const floor = await judgeFloor(input.folder, call, { neverPrograms: false, asksFed: true });
     if (floor.decision !== "allow") return floor;
     const given = call.input ?? {};
     const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
@@ -495,7 +498,7 @@ export function nodeOwnJudge(input: NodeJudgeInput): OwnJudge {
       const needs: Need[] = [];
       for (const [index, place] of places.entries()) {
         if (index > 0) {
-          const floor = await judgeFloor(input.folder, { tool: call.tool, input: { command, cwd: place } }, { neverPrograms: false });
+          const floor = await judgeFloor(input.folder, { tool: call.tool, input: { command, cwd: place } }, { neverPrograms: false, asksFed: true });
           if (floor.decision !== "allow") return floor;
         }
         const found = await commandNeeds(command, place);
