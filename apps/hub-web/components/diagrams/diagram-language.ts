@@ -61,7 +61,7 @@ function completions(context: CompletionContext, model: DiagramModel | null): Co
   const line = context.state.doc.lineAt(context.pos);
   const before = line.text.slice(0, context.pos - line.from);
   const ids = model ? [...Object.keys(model.nodes), ...Object.keys(model.groups), ...Object.keys(model.texts)] : [];
-  const keywords = ["type", "title", "footer", "focal", "external", "flag", "direction", "curve", "node", "edge", "group", "text", "layout", "shape", "color", "locked", "font", "bold", "italic", "underline", "width", "head", "bend"].map(
+  const keywords = ["type", "title", "footer", "focal", "external", "flag", "direction", "curve", "node", "edge", "group", "text", "layout", "shape", "color", "locked", "font", "bold", "italic", "underline", "width", "head", "bend", "participant", "actor", "alt", "opt", "loop", "else", "activate", "deactivate", "reply", "async"].map(
     (label) => ({ label, type: "keyword" as const }),
   );
   let options: Completion[] = [];
@@ -118,6 +118,15 @@ function describe(token: DiagramToken, model: DiagramModel | null): string | nul
       type: "At the top: the kind of diagram, such as architecture or current-state. After a block's label: its shape.",
       footer: "A bar across the bottom of the diagram. Example: footer \"Reconciled by hand\"",
       focal: "Draws the block in the accent colour. Keep it for the one or two that matter most.",
+      participant: "A lifeline in a sequence diagram. Example: participant api \"API\"",
+      actor: "A person's lifeline in a sequence diagram, drawn as a figure. Example: actor user \"Customer\"",
+      alt: "Branches in a sequence diagram: alt \"card ok\" { … } else \"declined\" { … }",
+      opt: "Messages that happen only sometimes: opt \"first order\" { … }",
+      loop: "Messages that repeat: loop \"every page\" { … }",
+      activate: "Starts an activation bar on a lifeline. Calls and their replies draw these by themselves.",
+      deactivate: "Ends the lifeline's latest activation bar.",
+      reply: "After a message's label: an answer, drawn dashed. Same as -->",
+      async: "After a message's label: sent without waiting, drawn with an open head. Same as ~~>",
       external: "Draws the block dashed and muted: it is outside the system.",
       flag: "A pain point, drawn as a red tag on the block. Example: node a \"A\" flag \"Manual copy\"",
       direction: "Which way the diagram flows: down, up, left, or right.",

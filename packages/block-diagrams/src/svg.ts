@@ -1,3 +1,4 @@
+import { renderChartSvg } from "./charts.js";
 import { textStyle, type Align, type DiagramModel, type LayoutBox, type ShapeId, type TextStyle, type VAlign } from "./model.js";
 import { DIAGRAM_DOT, DIAGRAM_LINE, DIAGRAM_PAPER, PALETTE, lineColor, type DiagramTheme } from "./palette.js";
 import { edgeLabelLines, edgeLabelSize, labelSpots, refitGroups } from "./layout.js";
@@ -124,6 +125,7 @@ function flagSvg(flag: string, box: LayoutBox, theme: DiagramTheme): string {
 /** Headless SVG. The interactive canvas is a separate renderer; a native app can draw this path data too. */
 export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}): string {
   const theme = options.theme ?? "light";
+  if (model.chart) return renderChartSvg(model, theme);
   const paper = DIAGRAM_PAPER[theme];
   const ink = DIAGRAM_LINE[theme];
   const muted = PALETTE[theme].slate.stroke;

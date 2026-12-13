@@ -33,6 +33,7 @@ function semantic(model: DiagramModel) {
     edges: sort(model.edges),
     texts: sort(model.texts),
     layout: sort(model.layout),
+    chart: model.chart ?? null,
   };
 }
 

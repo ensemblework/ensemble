@@ -11,6 +11,17 @@ export interface DiagramToken {
 }
 
 const KEYWORDS = new Set([
+  "participant",
+  "actor",
+  "alt",
+  "opt",
+  "loop",
+  "else",
+  "end",
+  "activate",
+  "deactivate",
+  "reply",
+  "async",
   "footer",
   "focal",
   "external",

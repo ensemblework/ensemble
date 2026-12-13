@@ -13,7 +13,7 @@ The rules and examples behind the diagrams skill: every shape, edge and style pr
 
 ## Types
 
-A `type` line, first in the text, picks a kind with its own conventions: `flowchart`, `architecture`, `current-state` or `state`. Leave it out for a plain block diagram. Conventions and budgets are adapted from diagram-design (cathrynlavery/diagram-design, MIT).
+A `type` line, first in the text, picks a kind with its own conventions: `flowchart`, `architecture`, `current-state`, `state` or `sequence` (below). Leave it out for a plain block diagram. Conventions and budgets are adapted from diagram-design (cathrynlavery/diagram-design, MIT).
 
 - `focal` after a block's label: the one or two blocks the picture is about, drawn in amber. Never more than two.
 - `external` after a label: something outside the system, drawn dashed.
@@ -36,6 +36,35 @@ node pay "Card processor" external shape cloud
 edge web > api
 edge api > db
 edge api > pay : "charge"
+```
+
+## Sequence diagrams
+
+`type sequence` has its own statements; lifelines read left to right as declared, messages top to bottom as written. Use it when the order of messages is the point (a login, an API call with a retry); a picture of what talks to what is an architecture diagram.
+
+- `participant api "API"` per party, `actor user "Customer"` for a person; `focal` and `external` as on blocks. At most 5.
+- `edge app > api : "GET /items"` is a call, `edge api --> app : "200"` its reply (dashed), `edge app ~~> queue : "event"` sent without waiting. Calls and replies draw the activation bars; add `activate` / `deactivate` only when the source says something stays busy. At most 12 messages.
+- `alt "token expired" { … } else "other error" { … }` for branches (two at most), `opt "first order" { … }` for something that only sometimes happens, `loop "every page" { … }` for repeats.
+- No `layout`, `direction`, `group` or shapes: the text's order is the layout. `hub_edit_diagram` takes only `patch` on a sequence; for bigger changes send the whole text with `hub_update_diagram`.
+- A Mermaid `sequenceDiagram` the person pasted is read as it is and saved in this language.
+
+```udl
+type sequence
+title Place an order
+
+actor user "Customer"
+participant shop "Shop" focal
+participant pay "Card processor" external
+
+edge user > shop : "place order"
+edge shop > pay : "charge"
+alt "approved" {
+  edge pay --> shop : "ok"
+  edge shop --> user : "confirmation"
+} else "declined" {
+  edge pay --> shop : "declined"
+  edge shop --> user : "try another card"
+}
 ```
 
 ## Shapes

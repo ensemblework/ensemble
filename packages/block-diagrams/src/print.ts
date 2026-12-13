@@ -1,3 +1,4 @@
+import { printChart } from "./charts.js";
 import type { DiagramEdge, DiagramGroup, DiagramModel, DiagramNode, DiagramText, LayoutBox, PortName, TextStyle } from "./model.js";
 
 function quote(value: string): string {
@@ -130,6 +131,7 @@ export function ownLock(model: DiagramModel, id: string): boolean {
 
 /** Canonical text. Canvas edits go through this so the source stays the thing people and agents edit. */
 export function printDiagram(model: DiagramModel): string {
+  if (model.chart) return printChart(model);
   const lines: string[] = [];
   if (model.meta.type && model.meta.type !== "block") lines.push(`type ${model.meta.type}`);
   if (model.meta.title.trim()) lines.push(printTitle(model.meta.title));

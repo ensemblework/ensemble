@@ -33,6 +33,7 @@ function meaning(model: DiagramModel): string {
     groups: model.groups,
     texts: model.texts,
     layout,
+    chart: model.chart ?? null,
     edges: Object.values(model.edges).map(stable).sort(),
   });
 }
@@ -324,6 +325,8 @@ function patch(source: string, parsed: SourceParse, next: DiagramModel, everyRef
 export function patchDiagram(source: string, next: DiagramModel): string {
   if (!source.trim() || looksLikeMermaid(source)) return printDiagram(next);
   const parsed = parseSource(source);
+  // A chart's text is its own statements: kept as written while it says the same, printed whole once it changes.
+  if (next.chart || parsed.model.chart) return sameDiagram(parsed.model, next) ? source : printDiagram(next);
   for (const everyRef of [false, true]) {
     const text = patch(source, parsed, next, everyRef);
     if (sameDiagram(parseDiagram(text).model, next)) return text;

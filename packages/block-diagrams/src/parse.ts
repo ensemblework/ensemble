@@ -1,3 +1,4 @@
+import { chartKindOf, parseChart } from "./charts.js";
 import {
   ARROW_HEAD,
   FONT_LIMITS,
@@ -1265,6 +1266,8 @@ export function parseDiagram(text: string): ParseResult {
 export function parseSource(text: string): SourceParse {
   const source = text.replace(/^\uFEFF/, "");
   if (looksLikeMermaid(source)) return { ...importMermaid(source), statements: [], groupSpans: {}, inherited: new Set(), shaped: new Set() };
+  const chart = chartKindOf(source);
+  if (chart) return { ...parseChart(source, chart), statements: [], groupSpans: {}, inherited: new Set(), shaped: new Set() };
   const ctx: Context = {
     model: emptyModel(),
     diagnostics: [],

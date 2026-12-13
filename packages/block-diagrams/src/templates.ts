@@ -184,15 +184,22 @@ edge invoice > line : "has"
     id: "sequence",
     name: "Sequence",
     blurb: "Messages between parties",
-    source: `title Sequence
-direction right
+    source: `type sequence
+title Sign in
 
-node person "Person" shape actor
-node app "App" shape rectangle
-node api "Service" shape server
+actor person "Person"
+participant app "App"
+participant api "Auth service" focal
 
-edge person > app : "asks"
-edge app <> api : "calls / answers"
+edge person > app : "signs in"
+edge app > api : "check password"
+alt "password matches" {
+  edge api --> app : "token"
+  edge app --> person : "dashboard"
+} else "no match" {
+  edge api --> app : "refused"
+  edge app --> person : "try again"
+}
 `,
   },
   {
