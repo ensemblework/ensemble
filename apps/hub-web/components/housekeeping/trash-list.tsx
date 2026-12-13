@@ -7,13 +7,22 @@ import { useRef } from "react";
 import { PageToolbar, SectionCard, Spinner } from "@/components/ui";
 import { LoadError } from "@/components/load-error";
 import { useToast } from "@/components/toast";
+import { ACTION_TOAST_MS } from "@/lib/toast-bus";
 import { api } from "@/lib/api";
 import { plural, relative } from "@/lib/format";
 import { confirmAction } from "@/components/ask-dialog";
+import { ROLES_MAX } from "@ensemble/shared-types";
 
 type TrashItem = { kind: string; id: string; label: string; detail?: string | null; href?: string | null };
 
 const KIND_NAME: Record<string, string> = { document: "file", meeting: "meeting notes", person: "person", repo: "repository" };
+
+/** Restore all's notice: what came back and, when the space's role limit was reached, how many roles stayed. */
+export function restoredAll(result: { restored: number; rolesLeft?: number }): string {
+  const back = result.restored ? `Restored ${plural(result.restored, "item")}.` : "Nothing was restored.";
+  if (!result.rolesLeft) return back;
+  return `${back} ${plural(result.rolesLeft, "role")} stayed in Trash: a space can have up to ${ROLES_MAX} roles. Delete some to make room.`;
+}
 
 export function TrashList({ embedded = false }: { embedded?: boolean }) {
   const client = useQueryClient();
@@ -24,7 +33,7 @@ export function TrashList({ embedded = false }: { embedded?: boolean }) {
   const restore = useMutation({
     mutationFn: (item: TrashItem | null) => api.restoreDeleted(item ? { kind: item.kind, id: item.id } : {}),
     onSuccess: (result, item) => {
-      if (!item) toast(result.restored ? `Restored ${plural(result.restored, "item")}.` : "Nothing was restored.", { tone: "ok" });
+      if (!item) toast(restoredAll(result), result.rolesLeft ? { durationMs: ACTION_TOAST_MS } : { tone: "ok" });
       else if (!result.restored) toast(`“${item.label}” is no longer in Trash.`, { tone: "error" });
       else {
         const href = item.href;

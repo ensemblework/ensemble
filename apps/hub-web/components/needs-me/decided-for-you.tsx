@@ -1,12 +1,15 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { ArrowUpRight, Check, Hourglass, X } from "lucide-react";
 import Link from "next/link";
 import { useToast } from "@/components/toast";
 import { InfoTip, Tag } from "@/components/ui";
 import { api, type AgentDecisionRecord } from "@/lib/api";
 import { relative } from "@/lib/format";
+import { decidedSeenKey, decidedUnread } from "@/lib/needs-me";
+import { usePersistentState } from "@/lib/prefs";
 import { SessionLine } from "./editor-decisions";
 
 type DecidedList = { decisions: AgentDecisionRecord[] };
@@ -98,6 +101,14 @@ function DecidedCard({ decision }: { decision: AgentDecisionRecord }) {
 export function DecidedForYou() {
   const query = useQuery({ queryKey: KEY, queryFn: api.decidedForYou, refetchInterval: 60_000 });
   const rows = query.data?.decisions ?? [];
+  // Shown is read: the sidebar's dot on Needs me goes once the newest question here has been on screen.
+  const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 60_000 });
+  const spaceId = shell.data?.space?.id;
+  const [seen, setSeen, ready] = usePersistentState<string | null>(decidedSeenKey(spaceId ?? "pending"), null);
+  const newest = rows[0] ? (rows[0].autoDecidedAt ?? rows[0].decidedAt) : null;
+  useEffect(() => {
+    if (spaceId && ready && newest && decidedUnread(newest, seen)) setSeen(newest);
+  }, [spaceId, ready, newest, seen, setSeen]);
   if (!rows.length) return null;
   return (
     <section className="review-section" data-testid="decided-for-you">

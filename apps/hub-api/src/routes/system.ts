@@ -359,15 +359,18 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
     const kinds = (body.kind ? [body.kind] : (Object.keys(DELEGATES) as Array<keyof typeof DELEGATES>)).filter(
       (kind) => ((kind !== "skill" && kind !== "role") || hasModule(request.modules, "skills")) && (kind !== "diagram" || hasModule(request.modules, "diagrams")),
     );
-    // Roles first: one that does not fit the space's limit refuses the restore before anything else comes back.
+    // Roles first: one role that does not fit the space's limit refuses the restore before anything else comes back.
     kinds.sort((a, b) => Number(b === "role") - Number(a === "role"));
     let restored = 0;
     let restoredSkills = 0;
+    // Roles left in Trash because the space is full: restoring everything brings back what fits.
+    let rolesLeft = 0;
     for (const kind of kinds) {
       if (kind === "role") {
         const roles = await prisma.$transaction((tx) => restoreRoles(tx, request.userId, body.id));
-        if (roles) sseHub.publish(request.userId, { event: "roles", data: { action: "restore" } });
-        restored += roles;
+        if (roles.restored) sseHub.publish(request.userId, { event: "roles", data: { action: "restore" } });
+        restored += roles.restored;
+        rolesLeft = roles.left;
         continue;
       }
       if (kind === "document") {
@@ -403,7 +406,7 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
     sseHub.publish(request.userId, { event: "task", data: { action: "restore" } });
     sseHub.publish(request.userId, { event: "page", data: { action: "restore" } });
     if (restoredSkills) notifySkillsChanged(request.userId);
-    return { restored };
+    return rolesLeft ? { restored, rolesLeft } : { restored };
   });
 
   app.post("/api/deleted/empty", async (request) => {

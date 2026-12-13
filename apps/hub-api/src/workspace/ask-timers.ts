@@ -513,6 +513,20 @@ export async function sweepAskTimers(app: FastifyInstance): Promise<{ surfaced: 
 export const DECIDED_FOR_YOU_DAYS = 7;
 
 /**
+ * When the newest question in Decided for you was answered (the rows `decidedForYou` lists), or null when it
+ * holds none: the shell sends it, and the sidebar shows an unread dot until the person opens the section.
+ */
+export async function newestDecidedForYou(prisma: Db, userId: string): Promise<Date | null> {
+  const rows = await prisma.agentDecision.findMany({
+    where: { userId, source: "ensemble", autoDecidedAt: { gte: new Date(Date.now() - DECIDED_FOR_YOU_DAYS * 86_400_000) }, autoDismissedAt: null },
+    orderBy: { autoDecidedAt: "desc" },
+    take: 50,
+    select: { userId: true, detail: true, autoDecidedAt: true },
+  });
+  return rows.find(canAnswerDecision)?.autoDecidedAt ?? null;
+}
+
+/**
  * Needs me's Decided for you: the questions Ensemble answered for this person in the last
  * `DECIDED_FOR_YOU_DAYS` that they have not dismissed, newest first, each with a `link` to its Code tab
  * thread, else its run, else its task, only to a screen the person has (`modules`: Code for a thread,

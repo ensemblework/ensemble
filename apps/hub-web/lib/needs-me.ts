@@ -17,6 +17,21 @@ export function needsMeCount(shell: ShellCounts): number {
   return shell.needsMe ?? (shell.approvals ?? 0) + (shell.decisions ?? 0) + (shell.nodeApprovals ?? 0);
 }
 
+/** Where this browser keeps when the person last opened Decided for you in a space. */
+export const decidedSeenKey = (spaceId: string) => `ensemble.needs-me.decided-seen.${spaceId}`;
+
+/**
+ * The sidebar's unread dot for Decided for you: a question was answered for the person after they last
+ * opened the section (`newest` is the shell's `decidedForYouAt`, `seen` what `decidedSeenKey` holds).
+ */
+export function decidedUnread(newest: string | null | undefined, seen: string | null | undefined): boolean {
+  if (!newest) return false;
+  const at = Date.parse(newest);
+  if (!Number.isFinite(at)) return false;
+  const last = seen ? Date.parse(seen) : Number.NaN;
+  return !Number.isFinite(last) || at > last;
+}
+
 /** Tools by their own names, as "wants to …" ends. */
 const VERBS: Record<string, string> = {
   outside: "work in a folder outside its own",

@@ -43,20 +43,23 @@ export async function returningRole(tx: Prisma.TransactionClient, userId: string
 }
 
 /**
- * Brings roles back from Trash (one, or every one in it) under the rules above. A lead role whose space
- * leads with another comes back plain. Answers how many came back.
+ * Brings roles back from Trash under the rules above. One role (`id`) that does not fit is refused. Every
+ * role (no `id`) comes back in the person's order up to the limit, and the rest stay in Trash, so running it
+ * again changes nothing until there is room. A lead role whose space leads with another comes back plain.
+ * Answers how many came back and how many stayed in Trash.
  */
-export async function restoreRoles(tx: Prisma.TransactionClient, userId: string, id?: string): Promise<number> {
+export async function restoreRoles(tx: Prisma.TransactionClient, userId: string, id?: string): Promise<{ restored: number; left: number }> {
   await lockUserTransaction(tx, userId);
   const rows = await tx.agentRole.findMany({ where: { userId, deletedAt: { not: null }, ...(id ? { id } : {}) }, orderBy: ROLE_ORDER, select: { id: true, leads: true } });
-  if (!rows.length) return 0;
-  const live = await tx.agentRole.count({ where: { userId, deletedAt: null } });
-  if (live + rows.length > ROLES_MAX) throw new RoleRoomError();
+  if (!rows.length) return { restored: 0, left: 0 };
+  const room = Math.max(0, ROLES_MAX - (await tx.agentRole.count({ where: { userId, deletedAt: null } })));
+  if (id && room < rows.length) throw new RoleRoomError();
+  const back = rows.slice(0, room);
   let leader = Boolean(await tx.agentRole.findFirst({ where: { userId, deletedAt: null, leads: true }, select: { id: true } }));
-  for (const row of rows) {
+  for (const row of back) {
     const leads = row.leads && !leader;
     if (leads) leader = true;
     await tx.agentRole.update({ where: { id: row.id }, data: { deletedAt: null, ...(row.leads && !leads ? { leads: false } : {}) } });
   }
-  return rows.length;
+  return { restored: back.length, left: rows.length - back.length };
 }

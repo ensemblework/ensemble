@@ -49,7 +49,7 @@ import { useToast } from "../toast";
 import { usePersistentState } from "@/lib/prefs";
 import { measureBoxes, motionReduced, perFrame, playFlip, type Box } from "@/lib/motion/drag";
 import { SIDEBAR_ORDER_KEY, arrangeSidebar, isDefaultSidebar, moveSidebarTab, stepSidebarTab } from "@/lib/sidebar-order";
-import { needsMeCount } from "@/lib/needs-me";
+import { decidedSeenKey, decidedUnread, needsMeCount } from "@/lib/needs-me";
 import { DEFAULT_PINS, shelfPins } from "@/lib/shelf-pins";
 import { desktopExport } from "@/lib/desktop-export";
 import { ShelfAgents } from "./shelf-agents";
@@ -109,6 +109,7 @@ function NavItem({
   label,
   icon: Icon,
   badge,
+  dot,
   reorder,
   current,
   mark,
@@ -119,6 +120,8 @@ function NavItem({
   label: string;
   icon: typeof CirclePlay;
   badge?: number;
+  /** Something new to read there, with nothing counted: a dot where the count would be. */
+  dot?: boolean;
   reorder?: Reorder;
   current?: boolean;
   mark?: React.ReactNode;
@@ -158,6 +161,8 @@ function NavItem({
       {hint ? <span className="sr-only">, {hint}</span> : null}
       {badge ? (
         <span className="sidebar-label on-accent rounded-md px-1.5 text-2xs font-semibold">{badge}</span>
+      ) : dot ? (
+        <span className="sidebar-label mr-1 size-1.5 shrink-0 rounded-full bg-accent" data-unread-dot aria-hidden />
       ) : null}
     </Link>
   );
@@ -231,6 +236,10 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
     return hasModule(modules, gate as OptionalModule) && moduleFitsProfile(gate as OptionalModule, shellProfile(shell.data));
   };
   const waiting = needsMeCount(shell.data);
+  // Decided for you holds a question answered since this browser last opened it (components/needs-me/decided-for-you.tsx).
+  const [decidedSeen] = usePersistentState<string | null>(decidedSeenKey(shell.data?.space?.id ?? "pending"), null);
+  const decidedNew = Boolean(shell.data) && decidedUnread(shell.data?.decidedForYouAt, decidedSeen);
+  const needsMeHint = decidedNew && !waiting ? "new in Decided for you" : undefined;
   // Ensemble Node, hosted only: not in the desktop app nor in a space shared with you (components/nodes/node-shelf.ts).
   const nodes = useNodesTab();
   const withMe = useQuery({ queryKey: ["shared-with-me"], queryFn: api.sharedWithMe, staleTime: 60_000, enabled: Boolean(shell.data) });
@@ -366,7 +375,8 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
     const whiteboard = visible("/whiteboard");
     const whiteboardShelved = whiteboard && !deviceTools;
     const tools: ShelfTool[] = [...PINNABLE.filter(shown).map(href => ({ href, ...SHELF_TOOLS[href]!, link: href,
-      badge: href === "/needs-me" ? waiting : href === "/shared" ? unopened : undefined })),
+      badge: href === "/needs-me" ? waiting : href === "/shared" ? unopened : undefined,
+      ...(href === "/needs-me" ? { dot: decidedNew, hint: needsMeHint } : {}) })),
       ...(whiteboardShelved ? [{ href: "/whiteboard", ...SHELF_TOOLS["/whiteboard"]!, link: "/whiteboard", fixed: true }] : [])];
     const toggle = (href: string) => setPins(pins.includes(href) ? pins.filter(key => key !== href) : [...pins, href]);
     return <aside className={cx("app-sidebar shelf-sidebar bg-sidebar", mobile && "sidebar-mobile")} onPointerEnter={reveal} onPointerLeave={hide} onFocusCapture={reveal}
@@ -432,6 +442,8 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
                   icon={TABS[href]!.icon}
                   label={href === "/board" && shell.data?.labels?.board ? shell.data.labels.board : TABS[href]!.label}
                   badge={href === "/needs-me" ? waiting : undefined}
+                  dot={href === "/needs-me" ? decidedNew : undefined}
+                  hint={href === "/needs-me" ? needsMeHint : undefined}
                   reorder={reorderFor(href)}
                 />
               ))}
