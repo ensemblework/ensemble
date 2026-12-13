@@ -23,7 +23,7 @@ edge form -- db : "lookup"
 Use these statements to control the diagram’s direction, shapes, connections and labels.
 
 ```text
-type flowchart|architecture|current-state|state|sequence     optional, first line
+type flowchart|architecture|current-state|state|sequence|gantt|radar|venn|sankey     optional, first line
 title NAME
 direction down|up|left|right
 curve straight|curved|elbow
@@ -69,6 +69,40 @@ activate ID / deactivate ID
 ```
 
 Lifelines go left to right as declared, messages top to bottom as written. Up to 5 lifelines and 12 messages. Text that starts with `sequenceDiagram` is read as Mermaid.
+
+## Charts
+
+```text
+type gantt
+today 2026-03-24                          a dashed "today" line
+phase "Build" { ... }                     a heading over its tasks
+task ID "Label" start 2026-03-02 weeks 2  or days N, or end DATE (counted in)
+task ID "Label" after ID, ID days 10      starts when those end; with no start, after the task above
+milestone ID "Label" after ID [focal]     a diamond on one day
+... [focal] [done]                        accent colour; filled bar with a tick
+```
+
+```text
+type radar
+scale 0 10                                optional; otherwise 0 to a round number
+axis ID "Label", ID "Label"               3 to 5 spokes, first one up
+series ID "Label" 8 6 7 9 5 [focal]       one score per axis, in order; up to 5
+```
+
+```text
+type venn
+set ID "Label" [SIZE] [focal]             2 or 3 circles; sizes make areas honest
+overlap ID ID [ID] "Label" [focal]        where they meet
+```
+
+```text
+type sankey
+unit "k$"                                 shown after each amount
+node ID "Label" [focal]                   optional, for a label
+flow FROM > TO 120 [focal]                "flow" optional; ribbons left to right
+```
+
+Up to 12 Gantt tasks and milestones, 5 radar axes and series, 3 Venn sets, and 3 Sankey stages with 12 flows. Text that starts with `gantt`, `radar-beta` or `sankey-beta` is read as Mermaid.
 
 ## Choose shapes and connections
 

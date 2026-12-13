@@ -39,7 +39,7 @@ export type ShapeId = (typeof SHAPE_IDS)[number];
  */
 export const GRAPH_KINDS = ["block", "flowchart", "architecture", "current-state", "state"] as const;
 /** Kinds with their own fixed geometry: no blocks or lines on a canvas, the whole picture lives in `chart`. */
-export const CHART_KINDS = ["sequence"] as const;
+export const CHART_KINDS = ["sequence", "gantt", "radar", "venn", "sankey"] as const;
 export type ChartKind = (typeof CHART_KINDS)[number];
 export const DIAGRAM_KINDS = [...GRAPH_KINDS, ...CHART_KINDS] as const;
 export type DiagramKind = (typeof DIAGRAM_KINDS)[number];
@@ -86,7 +86,53 @@ export interface SequenceChart {
   steps: SequenceStep[];
 }
 
-export type DiagramChart = SequenceChart;
+/** A Gantt task or milestone. Its start is a date or the end of other tasks; its length is days, weeks or an end date. */
+export interface GanttTask {
+  id: string;
+  label: string;
+  /** YYYY-MM-DD, or absent when it starts after other tasks or right after the one before. */
+  start?: string;
+  after?: string[];
+  /** How long, as written: `days 10` or `weeks 2`. */
+  length?: { count: number; unit: "days" | "weeks" };
+  /** The last day, YYYY-MM-DD, counted in. */
+  end?: string;
+  milestone?: boolean;
+  role?: "focal";
+  done?: boolean;
+}
+
+/** Tasks in the order written; a phase holds the tasks inside its braces, a phase with no label holds tasks outside any. */
+export interface GanttChart {
+  kind: "gantt";
+  today?: string;
+  phases: Array<{ label: string | null; tasks: GanttTask[] }>;
+}
+
+export interface RadarChart {
+  kind: "radar";
+  min: number;
+  max: number;
+  axes: Array<{ id: string; label: string }>;
+  /** Values in the order of the axes. */
+  series: Array<{ id: string; label: string; values: number[]; role?: "focal" }>;
+}
+
+export interface VennChart {
+  kind: "venn";
+  /** A size makes the circles' areas honest to each other; without one they are drawn the same. */
+  sets: Array<{ id: string; label: string; size?: number; role?: "focal" }>;
+  overlaps: Array<{ sets: string[]; label: string; role?: "focal" }>;
+}
+
+export interface SankeyChart {
+  kind: "sankey";
+  unit?: string;
+  nodes: Array<{ id: string; label: string; role?: "focal" }>;
+  flows: Array<{ from: string; to: string; value: number; role?: "focal" }>;
+}
+
+export type DiagramChart = SequenceChart | GanttChart | RadarChart | VennChart | SankeyChart;
 
 export const DIRECTIONS = ["down", "up", "left", "right"] as const;
 export type Direction = (typeof DIRECTIONS)[number];
@@ -310,6 +356,46 @@ const ChartSchema = z.discriminatedUnion("kind", [
     kind: z.literal("sequence"),
     participants: z.array(z.object({ id: z.string(), label: z.string(), actor: z.boolean().optional(), role: z.enum(NODE_ROLES).optional() })),
     steps: z.array(SequenceStepSchema),
+  }),
+  z.object({
+    kind: z.literal("gantt"),
+    today: z.string().optional(),
+    phases: z.array(
+      z.object({
+        label: z.string().nullable(),
+        tasks: z.array(
+          z.object({
+            id: z.string(),
+            label: z.string(),
+            start: z.string().optional(),
+            after: z.array(z.string()).optional(),
+            length: z.object({ count: z.number(), unit: z.enum(["days", "weeks"]) }).optional(),
+            end: z.string().optional(),
+            milestone: z.boolean().optional(),
+            role: z.literal("focal").optional(),
+            done: z.boolean().optional(),
+          }),
+        ),
+      }),
+    ),
+  }),
+  z.object({
+    kind: z.literal("radar"),
+    min: z.number(),
+    max: z.number(),
+    axes: z.array(z.object({ id: z.string(), label: z.string() })),
+    series: z.array(z.object({ id: z.string(), label: z.string(), values: z.array(z.number()), role: z.literal("focal").optional() })),
+  }),
+  z.object({
+    kind: z.literal("venn"),
+    sets: z.array(z.object({ id: z.string(), label: z.string(), size: z.number().optional(), role: z.literal("focal").optional() })),
+    overlaps: z.array(z.object({ sets: z.array(z.string()), label: z.string(), role: z.literal("focal").optional() })),
+  }),
+  z.object({
+    kind: z.literal("sankey"),
+    unit: z.string().optional(),
+    nodes: z.array(z.object({ id: z.string(), label: z.string(), role: z.literal("focal").optional() })),
+    flows: z.array(z.object({ from: z.string(), to: z.string(), value: z.number(), role: z.literal("focal").optional() })),
   }),
 ]);
 

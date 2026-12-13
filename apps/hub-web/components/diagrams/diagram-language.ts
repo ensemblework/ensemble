@@ -61,7 +61,7 @@ function completions(context: CompletionContext, model: DiagramModel | null): Co
   const line = context.state.doc.lineAt(context.pos);
   const before = line.text.slice(0, context.pos - line.from);
   const ids = model ? [...Object.keys(model.nodes), ...Object.keys(model.groups), ...Object.keys(model.texts)] : [];
-  const keywords = ["type", "title", "footer", "focal", "external", "flag", "direction", "curve", "node", "edge", "group", "text", "layout", "shape", "color", "locked", "font", "bold", "italic", "underline", "width", "head", "bend", "participant", "actor", "alt", "opt", "loop", "else", "activate", "deactivate", "reply", "async"].map(
+  const keywords = ["type", "title", "footer", "focal", "external", "flag", "direction", "curve", "node", "edge", "group", "text", "layout", "shape", "color", "locked", "font", "bold", "italic", "underline", "width", "head", "bend", "participant", "actor", "alt", "opt", "loop", "else", "activate", "deactivate", "reply", "async", "phase", "task", "milestone", "today", "after", "weeks", "days", "done", "scale", "axis", "series", "set", "overlap", "flow", "unit"].map(
     (label) => ({ label, type: "keyword" as const }),
   );
   let options: Completion[] = [];
@@ -127,6 +127,18 @@ function describe(token: DiagramToken, model: DiagramModel | null): string | nul
       deactivate: "Ends the lifeline's latest activation bar.",
       reply: "After a message's label: an answer, drawn dashed. Same as -->",
       async: "After a message's label: sent without waiting, drawn with an open head. Same as ~~>",
+      phase: "A group of tasks in a Gantt chart: phase \"Build\" { … }",
+      task: "A bar in a Gantt chart. Example: task api \"API\" start 2026-03-02 weeks 2",
+      milestone: "A diamond on one day in a Gantt chart. Example: milestone ship \"Ship\" after beta",
+      today: "Draws a today line on a Gantt chart. Example: today 2026-03-24",
+      after: "In a Gantt chart: starts this task when the named tasks end. Example: after api, ui",
+      scale: "The lowest and highest score on a radar chart. Example: scale 0 10",
+      axis: "A spoke of a radar chart. Example: axis cost \"Cost\"",
+      series: "One shape on a radar chart, a score per axis. Example: series ours \"Our plan\" 8 6 7",
+      set: "A circle in a Venn diagram, with an optional size. Example: set eng \"Engineering\"",
+      overlap: "Labels where sets meet in a Venn diagram. Example: overlap eng design \"Prototypes\"",
+      flow: "An amount from one node to another in a Sankey diagram. Example: flow budget > eng 120",
+      unit: "The word after every amount in a Sankey diagram. Example: unit \"hours\"",
       external: "Draws the block dashed and muted: it is outside the system.",
       flag: "A pain point, drawn as a red tag on the block. Example: node a \"A\" flag \"Manual copy\"",
       direction: "Which way the diagram flows: down, up, left, or right.",

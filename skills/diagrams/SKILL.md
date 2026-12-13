@@ -36,6 +36,10 @@ One diagram per request, unless they asked for several or it will not fit in 20 
 | Current state (`type current-state`) | how things work today across teams or systems, and where it hurts | right | a top-level `group` per team or zone, in reading order; `flag "…"` on a block where the pain is; `footer "…"` with the one sentence it argues |
 | State machine (`type state`) | the states one thing goes through and what moves it | right | start dot, rounded state, end ring; each edge label is `event [guard] / action`; a loop for staying in a state |
 | Sequence (`type sequence`) | a few parties and the messages between them, in order | down | `participant` or `actor` per party, up to 5; `edge a > b : "call"`, `-->` reply, `~~>` without waiting; `alt` / `opt` / `loop` frames; up to 12 messages |
+| Gantt (`type gantt`) | work on a timeline: tasks, phases, milestones, what waits for what | right | `task id "…" start DATE weeks N` or `after id`; `milestone`; `phase "…" { }`; `done`; `today DATE`; up to 12 tasks and milestones |
+| Radar (`type radar`) | a few options scored on the same axes | round | `axis` 3 to 5, `series id "…"` one score per axis, up to 5; `scale MIN MAX` |
+| Venn (`type venn`) | where two or three groups overlap | none | `set id "…" [size]`, 2 or 3; `overlap a b "…"` |
+| Sankey (`type sankey`) | an amount splitting and merging from stage to stage | right | `flow a > b N`, no cycles, up to 3 stages and 12 flows; `unit "…"` |
 | Pipeline | records from a source, through jobs, into a store | right | parallelogram input, server job, cylinder store, document output |
 | Org or decision tree | who reports to whom; one question splitting | down | actor; diamond then a short chain per answer |
 | Repo map | the parts one repository names | right | rectangle module, a group per area |

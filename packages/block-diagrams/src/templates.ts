@@ -203,6 +203,78 @@ alt "password matches" {
 `,
   },
   {
+    id: "gantt",
+    name: "Gantt",
+    blurb: "Tasks on a timeline, by phase",
+    source: `type gantt
+title Launch plan
+
+phase "Build" {
+  task api "API" start 2026-03-02 weeks 2
+  task app "Web app" after api weeks 3 focal
+}
+
+phase "Launch" {
+  task beta "Beta" after app days 10
+  milestone ship "Ship" after beta focal
+}
+`,
+  },
+  {
+    id: "radar",
+    name: "Radar",
+    blurb: "Options scored on a few axes",
+    source: `type radar
+title Vendor comparison
+
+scale 0 10
+
+axis cost "Cost"
+axis speed "Speed"
+axis support "Support"
+axis security "Security"
+axis fit "Fit"
+
+series ours "Our plan" 8 6 7 9 5 focal
+series them "Competitor" 6 8 5 6 7
+`,
+  },
+  {
+    id: "venn",
+    name: "Venn",
+    blurb: "Where two or three groups overlap",
+    source: `type venn
+title Where we fit
+
+set eng "Engineering"
+set design "Design"
+set product "Product"
+
+overlap eng design "Prototypes"
+overlap design product "Research"
+overlap eng design product "Us" focal
+`,
+  },
+  {
+    id: "sankey",
+    name: "Sankey",
+    blurb: "Amounts flowing from stage to stage",
+    source: `type sankey
+title Where the budget goes
+
+node budget "Budget"
+node eng "Engineering"
+node sales "Sales"
+
+flow budget > eng 120
+flow budget > sales 60
+flow eng > salaries 90 focal
+flow eng > tools 30
+flow sales > salaries 40
+flow sales > ads 20
+`,
+  },
+  {
     id: "state",
     name: "State machine",
     blurb: "States and what moves between them",

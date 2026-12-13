@@ -13,7 +13,7 @@ The rules and examples behind the diagrams skill: every shape, edge and style pr
 
 ## Types
 
-A `type` line, first in the text, picks a kind with its own conventions: `flowchart`, `architecture`, `current-state`, `state` or `sequence` (below). Leave it out for a plain block diagram. Conventions and budgets are adapted from diagram-design (cathrynlavery/diagram-design, MIT).
+A `type` line, first in the text, picks a kind with its own conventions: `flowchart`, `architecture`, `current-state`, `state`, `sequence`, `gantt`, `radar`, `venn` or `sankey` (below). Leave it out for a plain block diagram. Conventions and budgets are adapted from diagram-design (cathrynlavery/diagram-design, MIT).
 
 - `focal` after a block's label: the one or two blocks the picture is about, drawn in amber. Never more than two.
 - `external` after a label: something outside the system, drawn dashed.
@@ -66,6 +66,55 @@ alt "approved" {
   edge shop --> user : "try another card"
 }
 ```
+
+## Charts
+
+`gantt`, `radar`, `venn` and `sankey` have their own statements too, and draw themselves from the text, like a sequence: no `layout`, `direction`, `group` or shapes, and `hub_edit_diagram` takes only `patch`. Mark at most two things `focal`.
+
+**Gantt** (`type gantt`): work on a timeline. Up to 12 tasks and milestones.
+
+- `task api "API" start 2026-03-02 weeks 2`; a length is `weeks N`, `days N` or `end DATE` (the last day counted in). `after api, ui` starts a task when those end; with neither, it starts when the task above it ends. Dates are `YYYY-MM-DD`; with no dates at all the axis counts weeks.
+- `milestone ship "Ship" after beta` is a diamond on one day. `phase "Build" { … }` groups tasks. `done` fills a bar in, `today 2026-03-24` draws a today line.
+
+```udl
+type gantt
+title Launch plan
+today 2026-03-24
+phase "Build" {
+  task api "API" start 2026-03-02 weeks 2 done
+  task ui "Web app" after api weeks 3 focal
+}
+phase "Launch" {
+  task beta "Beta" after ui days 10
+  milestone ship "Ship" after beta focal
+}
+```
+
+**Radar** (`type radar`): a few options scored on the same 3 to 5 axes. Up to 5 series.
+
+- `axis cost "Cost", speed "Speed", fit "Fit"`, then `series ours "Our plan" 8 6 7 focal` with one score per axis in the same order. `scale 0 10` fixes the range; leave it out and it runs from 0 to a round number above the top score.
+
+**Venn** (`type venn`): where two or three groups overlap. Never four.
+
+- `set eng "Engineering" 40`; give every set a size or none, so areas stay honest. `overlap eng design "Prototypes"` labels where two meet, `overlap eng design product "Us" focal` where all three do.
+
+**Sankey** (`type sankey`): an amount splitting and merging from stage to stage. Up to 3 stages and 12 flows.
+
+- `flow budget > eng 120`, one line per flow, no cycles; `node eng "Engineering"` only to give a label or mark `focal`; `unit "k$"` after each amount.
+
+```udl
+type sankey
+title Where the budget goes
+unit "k$"
+flow budget > eng 120
+flow budget > sales 60
+flow eng > salaries 90 focal
+flow eng > tools 30
+flow sales > salaries 40
+flow sales > ads 20
+```
+
+A Mermaid `gantt`, `radar-beta` or `sankey-beta` the person pasted is read as it is and saved in this language.
 
 ## Shapes
 
