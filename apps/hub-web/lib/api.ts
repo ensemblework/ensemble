@@ -960,8 +960,14 @@ export type RunJob = {
   engineName: string;
   provider: string | null;
   model: string;
+  /** The model the agent reported; null when it reported none. */
   modelUsed: string | null;
   reasoningEffort: string | null;
+  /** Older servers leave these out. */
+  requested?: RunRequested;
+  reported?: RunReported;
+  cloud?: RunCloud | null;
+  usage?: RunUsageFacts;
   where: "device" | "server" | "local";
   deviceName: string | null;
   runnerAccountId: string | null;
@@ -1672,7 +1678,39 @@ export type PlanUsage = {
 export type PlanUsageView = { plans: PlanUsage[]; computers: Array<{ id: string; name: string; refresh: boolean }> };
 
 /** What a coding agent's run used of the plan, window by window. */
-export type RunPlanUsage = { agent: SubscriptionProvider; changes: UsageChange[]; startedAt: string; endedAt: string };
+export type RunPlanUsage = {
+  agent: SubscriptionProvider;
+  changes: UsageChange[];
+  startedAt: string;
+  endedAt: string;
+  /** The run sheet only: the space's other runs of the same agent between the two readings, which the change includes. */
+  otherRuns?: number;
+};
+
+/** What a run asked its agent for; null where it left the choice to the agent. */
+export type RunRequested = { model: string | null; effort: string | null; context: "long_context" | null; fast: boolean };
+
+/** What the agent itself reported it ran with; null for anything it did not report. */
+export type RunReported = { model: string | null; effort: string | null; context: "default" | "long_context" | null; contextTokens: number | null; fast: boolean | null };
+
+/** A run in an agent's own cloud (hub-api routes/runs.ts `RunCloud`). */
+export type RunCloud = {
+  agent: "codex" | "copilot-cli" | "cursor-agent" | "claude-code";
+  name: string;
+  status: "starting" | "running" | "waiting" | "finished" | "failed" | "stopped" | "handed_off" | null;
+  url: string | null;
+  repo: string | null;
+  branch: string | null;
+  pullRequest: string | null;
+  model: string | null;
+  modelSkipped: string | null;
+};
+
+/** Who pays for a run's usage (hub-api lib/pricing.ts `billingOf`). */
+export type RunBilling = "plan" | "api" | "ensemble" | "local" | "unknown";
+
+/** Where a run's usage figures come from: tokens are null when nothing reported them. */
+export type RunUsageFacts = { tokensIn: number | null; tokensOut: number | null; tokensFrom: "agent" | "model" | null; billing: RunBilling; costFrom: "agent" | "estimate" | null };
 
 export type ModelCatalog = {
   providers: Array<{

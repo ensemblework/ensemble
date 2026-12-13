@@ -545,6 +545,8 @@ export const RunTotals = z.object({
   toolCalls: z.number().int().min(0).max(1_000_000).optional(),
   tokensIn: z.number().int().min(0).max(1_000_000_000).optional(),
   tokensOut: z.number().int().min(0).max(1_000_000_000).optional(),
+  /** The agent sent token counts. False: the zeros are no reading. Unset (older computers): judged from the counts. */
+  tokensReported: z.boolean().optional(),
   costUsd: z.number().min(0).max(100_000).nullish(),
   /** The run's review on this computer (protocol 4): the web opens it in the Code tab through this computer. */
   reviewId: z.string().uuid().nullish(),

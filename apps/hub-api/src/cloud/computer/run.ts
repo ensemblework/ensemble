@@ -177,6 +177,15 @@ function saveJournal(client: CloudSink): void {
   save(client.journal);
 }
 
+/**
+ * What a cloud run's end reports: the files it changed when the vendor lists them, the model the vendor
+ * says it took, and no token counts (no vendor reports them for a cloud run), so Runs shows them as not
+ * reported rather than zero.
+ */
+export function cloudTotals(state: CloudRunState, files: RunTotals["files"] | undefined): RunTotals {
+  return { files: files ?? [], model: state.model ?? null, tokensReported: false };
+}
+
 /** Sends a state the web does not have, and ends a hand-off there. */
 async function deliver(client: CloudSink, id: string, leaseToken: string, entry: Entry, summary: string, log: (message: string, error?: unknown) => void): Promise<void> {
   const save = () => saveJournal(client);
@@ -186,7 +195,7 @@ async function deliver(client: CloudSink, id: string, leaseToken: string, entry:
     entry.posted = true;
     save();
     if (state.status === "handed_off") {
-      await client.complete(id, leaseToken, { outcome: "succeeded", summary, results: results(state) });
+      await client.complete(id, leaseToken, { outcome: "succeeded", summary, results: results(state), totals: cloudTotals(state, undefined) });
       delete entries(client.journal)[id];
       save();
     }
@@ -318,7 +327,7 @@ async function syncOne(client: CloudSink, run: Listed, reads: Reads, log: (messa
     let stopped = false;
     if (offer.stops && run.request.agent === "cursor-agent") stopped = await stopCursorCloud(state).catch(() => false);
     const summary = stopped ? `Stopped in ${offer.name}. What it already pushed stays.` : `Ensemble stopped following it. ${offer.name} has no way to stop a run from outside its own app, so it may still finish there: ${state.url ?? offer.home}`;
-    await client.complete(run.id, lease, { outcome: "cancelled", summary, results: results(state) });
+    await client.complete(run.id, lease, { outcome: "cancelled", summary, results: results(state), totals: cloudTotals(state, undefined) });
     delete runs[run.id];
     save();
     return;
@@ -366,7 +375,7 @@ async function syncOne(client: CloudSink, run: Listed, reads: Reads, log: (messa
   if (!outcome) return;
   const summary = read.summary ?? `${cloudStatusLabel(next)}.`;
   try {
-    await client.complete(run.id, lease, { outcome, summary: summary.slice(0, 20_000), results: results(next), ...(read.files?.length ? { totals: { files: read.files, model: null } } : {}) });
+    await client.complete(run.id, lease, { outcome, summary: summary.slice(0, 20_000), results: results(next), totals: cloudTotals(next, read.files) });
   } catch (error) {
     if (!(error instanceof RemoteError && error.status === 409)) throw error;
   }

@@ -302,6 +302,7 @@ export async function runCodex(
         if (typeof usage.last?.inputTokens === "number" && usage.last.inputTokens > 0) lastInput = usage.last.inputTokens;
         result.tokensIn = total.inputTokens ?? result.tokensIn;
         result.tokensOut = total.outputTokens ?? result.tokensOut;
+        if (typeof total.inputTokens === "number" || typeof total.outputTokens === "number") result.usageReported = true;
         // The window Codex reports for the model (node/settings.ts observed), once: Codex models have one window.
         if (typeof usage.modelContextWindow === "number" && usage.modelContextWindow > 0 && usage.modelContextWindow !== reportedWindow) {
           reportedWindow = usage.modelContextWindow;

@@ -1,6 +1,6 @@
 /** Weekly recap text. Meeting rows are rolled-up summaries, not the raw notes. */
 
-import { dueDay } from "@ensemble/shared-types";
+import { dueDay, ENGINE_LABELS, isCodeEngine } from "@ensemble/shared-types";
 
 export interface RecapLink {
   title: string;
@@ -99,7 +99,6 @@ export function clipSummary(text: string, max = 280): string {
 
 export const WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
 const HIGH_PRIORITY = new Set(["critical", "p0"]);
-const ENGINES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "cursor-agent": "Cursor", "copilot-cli": "GitHub Copilot" };
 
 export interface RecapStats {
   completed: number;
@@ -196,7 +195,8 @@ export function weekDates(start: string): string[] {
 
 /** An engine's name, else Ensemble's own agent: a worker id ("coder", "workspace") is not a name to show. */
 export function agentName(provider: string | null | undefined): string {
-  if (provider && ENGINES[provider]) return ENGINES[provider]!;
+  if (provider === "copilot-cli") return "GitHub Copilot";
+  if (isCodeEngine(provider)) return ENGINE_LABELS[provider];
   return "Ensemble agent";
 }
 

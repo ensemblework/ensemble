@@ -271,7 +271,7 @@ export async function runCopilot(
     { jsonrpc: true },
   );
   const trace = options.trace ?? new EngineTrace(ctx, "copilot");
-  const result: EngineResult = { text: "", turns: 0, toolCalls: 0, tokensIn: 0, tokensOut: 0, model, costUsd: null, trace };
+  const result: EngineResult = { text: "", turns: 0, toolCalls: 0, tokensIn: 0, tokensOut: 0, model: null, costUsd: null, trace };
   let thought = "";
   const flushThought = async () => {
     if (!thought.trim()) return;
@@ -420,19 +420,20 @@ export async function runCopilot(
       config = await setOption(rpc, sessionId, "model", model);
       if (options.context === "long_context") await ctx.event("engine_note", { note: `GitHub Copilot did not start on ${model}; after switching to it, the run may use its standard context window.` });
     }
-    result.model = model ?? current;
     if (effort) {
       const levels = config.find((option) => option.id === "reasoning_effort")?.options?.map((option) => option.value) ?? [];
       const now = config.find((option) => option.id === "reasoning_effort")?.currentValue ?? null;
       if (now !== effort && levels.includes(effort)) {
         const next = await setOption(rpc, sessionId, "reasoning_effort", effort);
         if (next.length) config = next;
-      } else if (now !== effort) await ctx.event("engine_note", { note: `${result.model ?? "This model"} has no ${effort} thinking level on Copilot; it runs at its default.` });
+      } else if (now !== effort) await ctx.event("engine_note", { note: `${model ?? current ?? "This model"} has no ${effort} thinking level on Copilot; it runs at its default.` });
     }
     // What Copilot's own session options say it runs (node/settings.ts observed); the window comes after the run.
     const reported = (id: string) => config.find((option) => option.id === id)?.currentValue ?? null;
     const observed = { ...(reported("model") ? { model: reported("model") } : {}), ...(reported("reasoning_effort") ? { effort: reported("reasoning_effort") } : {}) };
-    await ctx.event("engine", { engine: "copilot", model: result.model, effort, context: options.context === "long_context" ? "long_context" : "default", session: sessionId, observed });
+    // The run's model is the one Copilot reports, never the one asked for (Runs shows both).
+    result.model = reported("model");
+    await ctx.event("engine", { engine: "copilot", model: result.model, requested: model, effort, context: options.context === "long_context" ? "long_context" : "default", session: sessionId, observed });
     await ctx.progress("GitHub Copilot started");
     // A new task session is named after the task in Copilot's lists (VS Code's sessions too), not after its brief.
     const name = options.resume || options.chat ? null : copilotSessionName(ctx.taskTitle);
@@ -454,6 +455,7 @@ export async function runCopilot(
       result.turns += 1;
       result.tokensIn += done.usage?.inputTokens ?? 0;
       result.tokensOut += done.usage?.outputTokens ?? 0;
+      if (typeof done.usage?.inputTokens === "number" || typeof done.usage?.outputTokens === "number") result.usageReported = true;
       await options.stopCheck();
       if (ctx.signal.aborted) throw new DOMException("Stopped", "AbortError");
       if (done.stopReason === "refusal") throw new Error("GitHub Copilot refused the task.");

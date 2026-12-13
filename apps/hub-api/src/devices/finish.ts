@@ -56,6 +56,12 @@ function runOutcomeFor(outcome: DeviceOutcome): "success" | "failed" | "cancelle
   return "failed";
 }
 
+/** Whether the computer's token counts are a reading: its word, else none when it sent no counts (a cloud run's vendor reports none). */
+function tokensReading(totals: RunTotals): { tokensReported?: boolean } {
+  if (typeof totals.tokensReported === "boolean") return { tokensReported: totals.tokensReported };
+  return totals.tokensIn === undefined && totals.tokensOut === undefined ? { tokensReported: false } : {};
+}
+
 export async function finishDeviceJob(
   prisma: PrismaClient,
   job: WorkspaceJob & { task: { id: string; title: string; status: string; owner: string } },
@@ -111,7 +117,7 @@ export async function finishDeviceJob(
               toolCalls: totals.toolCalls ?? 0,
               tokensIn: totals.tokensIn ?? 0,
               tokensOut: totals.tokensOut ?? 0,
-              evidence: { files: totals.files.map((file) => ({ ...file, path: redactText(file.path).slice(0, 500) })), model: totals.model ?? null, costUsd: totals.costUsd ?? null, ...(totals.reviewId ? { reviewId: totals.reviewId } : {}), ...(runPlanUsageOf(totals.planUsage) ? { planUsage: runPlanUsageOf(totals.planUsage) } : {}) } as Prisma.InputJsonValue,
+              evidence: { files: totals.files.map((file) => ({ ...file, path: redactText(file.path).slice(0, 500) })), model: totals.model ?? null, costUsd: totals.costUsd ?? null, ...tokensReading(totals), ...(totals.reviewId ? { reviewId: totals.reviewId } : {}), ...(runPlanUsageOf(totals.planUsage) ? { planUsage: runPlanUsageOf(totals.planUsage) } : {}) } as Prisma.InputJsonValue,
               ...observedUpdate(totals.observed),
             }
           : {}),

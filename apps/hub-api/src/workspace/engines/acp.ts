@@ -443,7 +443,7 @@ export async function runAcp(
   child.stdin.on("error", () => undefined);
   const rpc = new RpcConnection((line) => child.stdin.writable && void child.stdin.write(line), { jsonrpc: true });
   const trace = options.trace ?? new EngineTrace(ctx, agent.trace);
-  const result: EngineResult = { text: "", turns: 0, toolCalls: 0, tokensIn: 0, tokensOut: 0, model, costUsd: null, trace };
+  const result: EngineResult = { text: "", turns: 0, toolCalls: 0, tokensIn: 0, tokensOut: 0, model: null, costUsd: null, trace };
   let thought = "";
   const flushThought = async () => {
     if (!thought.trim()) return;
@@ -599,7 +599,6 @@ export async function runAcp(
         throw new Error(`${label} does not offer ${model} on this account. Pick another model.`);
       }
     }
-    result.model = model ?? currentModel;
     let legacyModel = legacy.currentModelId ?? null;
     if (model && model !== currentModel && !choices.model && (legacy.availableModels ?? []).some((row) => row.modelId === model)) legacyModel = model;
     const effort = str(options.effort) && options.effort !== "default" ? options.effort!.trim() : null;
@@ -611,14 +610,16 @@ export async function runAcp(
           if (Array.isArray(answer?.configOptions) && answer.configOptions.length) config = answer.configOptions;
         }
       } else {
-        await ctx.event("engine_note", { note: `${result.model ?? label} has no ${effort} thinking level in ${label}; it runs at its default.` });
+        await ctx.event("engine_note", { note: `${model ?? currentModel ?? label} has no ${effort} thinking level in ${label}; it runs at its default.` });
       }
     }
     // What the agent's own session options say it runs (node/settings.ts observed).
     const now = configChoices(config);
     const observedModel = now.model ? (now.model.currentValue ?? null) : legacyModel;
     const observed = { ...(observedModel ? { model: observedModel } : {}), ...(now.thought?.currentValue ? { effort: now.thought.currentValue } : {}) };
-    await ctx.event("engine", { engine: agent.trace, model: result.model, effort, session: sessionId, observed });
+    // The run's model is the one the agent reports, never the one asked for (Runs shows both).
+    result.model = observedModel;
+    await ctx.event("engine", { engine: agent.trace, model: result.model, requested: model, effort, session: sessionId, observed });
     await ctx.progress(`${label} started`);
     // The reopened session's history as exchanges (`session/resume` replays none): the run brings in what the
     // person said in the agent's own app since its last run there, and its note leads the prompt.
@@ -633,6 +634,7 @@ export async function runAcp(
       result.turns += 1;
       result.tokensIn += done.usage?.inputTokens ?? 0;
       result.tokensOut += done.usage?.outputTokens ?? 0;
+      if (typeof done.usage?.inputTokens === "number" || typeof done.usage?.outputTokens === "number") result.usageReported = true;
       await options.stopCheck();
       if (ctx.signal.aborted || done.stopReason === "cancelled") throw new DOMException("Stopped", "AbortError");
       if (done.stopReason === "refusal") throw new Error(`${label} refused the task.`);

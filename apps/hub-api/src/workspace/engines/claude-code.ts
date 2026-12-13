@@ -46,8 +46,11 @@ export type EngineResult = {
   toolCalls: number;
   tokensIn: number;
   tokensOut: number;
+  /** The model the agent itself reported it ran on; null when it reported none (never the model asked for). */
   model: string | null;
   costUsd: number | null;
+  /** The agent sent token counts: false or unset with zero tokens means it sent none, not that the run used none. */
+  usageReported?: boolean;
   /** The run's steps as the engine worked (tool calls, thinking, messages); the caller adds the result. */
   trace?: EngineTrace;
   /**
@@ -379,6 +382,7 @@ export async function runClaudeCode(
         result.costUsd = spend.costUsd;
         result.tokensIn = spend.tokensIn;
         result.tokensOut = spend.tokensOut;
+        if (message.usage && typeof message.usage === "object") result.usageReported = true;
         const window = claudeWindow(message.modelUsage, result.model);
         if (window) await ctx.event("engine_context", { ...window, ...(lastInput ? { used: lastInput } : {}) });
         failure =

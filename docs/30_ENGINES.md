@@ -165,7 +165,7 @@ See how much of each AI plan's limits you have used and when each starts over: t
 | **Agents**, at the foot of the sessions | One aligned meter and percentage for each of the first three plans with usage, showing its most-used window. Open the strip for the full roster, reset times and usage through Ensemble |
 | **Metrics** → *Your AI plans* | Every plan on your computers as a card; the provider filter shows one |
 | **Settings → Assistant → Models** | Each plan's tile; the agent picker shows the same beside its models |
-| Inside a run | *Usage*: available cost estimates, tokens and vendor plan deltas, each in its reported unit |
+| Inside a run | *Usage*: the plan change between the agent's readings before and after the run, in each window's own unit, beside tokens and who the run is billed to |
 
 A bar turns amber at 80% and red at 90%. The part used through Ensemble is drawn solid, the rest lighter.
 
@@ -183,6 +183,10 @@ A bar turns amber at 80% and red at 90%. The part used through Ensemble is drawn
 Claude Code, Codex and Copilot report their own usage. For Cursor, Grok Build, Kimi Code and OpenCode Go, Ensemble on your computer reads the sign-in that agent keeps there and asks the vendor's own usage service with it. The sign-in is only read: it is never changed, refreshed or sent anywhere else, and only the percentages and reset times reach Ensemble on the web.
 
 Usage is read with each agent check (every 10 minutes), before and after each agent run, and when a usage view opens on a reading more than five minutes old. Refresh in the list or on Metrics reads it again.
+
+Inside a run, the change is the plan's, not the run's: the readings are the account's, so anything else on the plan between them counts too. The run sheet says how many of the space's other runs of the same agent overlapped the two readings (`planUsage.otherRuns` from `GET /api/runs/:id`); use of the agent outside Ensemble cannot be counted. A change is shown in the unit the vendor reports: percentage points of a limit, or Copilot's premium requests and AI credits as counts. Percentage points are never turned into dollars or credits, and a run billed to a plan shows no dollar figure, even when the agent reports one: Claude Code's figure is what the same tokens would cost on the API, not a charge (`billingOf` and `shownCost` in `lib/pricing.ts`).
+
+Ensemble cannot tell whether Grok Build, OpenCode, Gemini CLI, Mistral Vibe or Qwen Code bill the person's plan or an API key they gave the agent: a run on one of them shows the agent's own dollar figure when it reports one, never a list-price estimate, and *Billed to: Not known*.
 
 *Through Ensemble* is what the agent runs Ensemble started on that plan's computers used (tasks, Code threads, Ensemble Node sessions), from the agent's readings before and after each run; runs at the same time count once. Anything else on the plan during a run counts toward it, and assistant chats, Ask Ensemble and routines on a plan are not measured apart.
 
