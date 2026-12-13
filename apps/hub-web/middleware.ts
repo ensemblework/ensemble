@@ -2,7 +2,7 @@ import { AppColorTheme } from "@ensemble/shared-types";
 import { BadPathError, normalizePath } from "@ensemble/shared-types/modules";
 import { NextResponse, type NextRequest } from "next/server";
 import { isAnonymousAsset } from "@/lib/anonymous-asset";
-import { isAppRoute, isDevOnlyRoute, isDevRoute } from "@/lib/app-routes";
+import { NOT_FOUND_SHELL_HEADER, isAppRoute, isDevOnlyRoute, isDevRoute } from "@/lib/app-routes";
 import { isExcalidrawAsset } from "@/lib/excalidraw-assets";
 import { cleanContextHref } from "@/lib/context-href";
 import { resolveHubApi } from "./lib/hub-origin";
@@ -35,24 +35,17 @@ function unavailable(request: NextRequest, commitUrl: boolean) {
   return NextResponse.rewrite(url, { status: 404 });
 }
 
-const STANDALONE_404 = "/missing";
-const SHELL_404 = "/lost";
-
-/** Signed-out unknown URLs stay on the requested path and render the standalone page. */
-function standaloneNotFound(request: NextRequest, pathname: string) {
-  if (pathname === STANDALONE_404) return NextResponse.next();
-  const url = request.nextUrl.clone();
-  url.pathname = STANDALONE_404;
-  url.search = "";
-  return NextResponse.rewrite(url, { status: 404 });
-}
-
-/** Signed-in unknown URLs stay on the requested path and render inside the hub. */
-function shellNotFound(request: NextRequest, carry?: NextResponse) {
-  const url = request.nextUrl.clone();
-  url.pathname = SHELL_404;
-  url.search = "";
-  const response = NextResponse.rewrite(url, { status: 404 });
+/**
+ * An unknown address goes on to Next untouched. It reaches no page, so Next answers 404 with `app/not-found.tsx`
+ * and the address bar keeps the URL. No rewrite: under `next start` bound to a host name (`-H`, or a container),
+ * a rewrite's address no longer matches the server's own and Next proxies it, which loses the 404 (a 200, or a 500).
+ * Signed in, a request header asks the page for the card inside the hub.
+ */
+function notFoundPage(request: NextRequest, shell: boolean, carry?: NextResponse) {
+  const headers = new Headers(request.headers);
+  headers.delete(NOT_FOUND_SHELL_HEADER);
+  if (shell) headers.set(NOT_FOUND_SHELL_HEADER, "1");
+  const response = NextResponse.next({ request: { headers } });
   for (const name of ["ensemble_accent", "ensemble_color_theme"]) {
     const cookie = carry?.cookies.get(name);
     if (cookie) response.cookies.set(name, cookie.value, { path: "/", sameSite: "lax", maxAge: 60 * 60 * 24 * 400 });
@@ -108,9 +101,7 @@ export async function middleware(request: NextRequest) {
   ) {
     return NextResponse.next();
   }
-  // A development-only page in a build that leaves it out: a real 404 from here. A rewrite to the not-found page
-  // loses its status under `next start` (for every unknown URL, not only these: they answer 200 with the
-  // not-found page's HTML), so the status is set here.
+  // A development-only page in a build that leaves it out: a plain 404 from here.
   if (isDevOnlyRoute(pathname) && !isDevRoute(pathname)) {
     return new NextResponse("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" } });
   }
@@ -123,17 +114,19 @@ export async function middleware(request: NextRequest) {
   if (/^\/p\/[A-Za-z0-9_-]{20,64}$/.test(pathname)) return NextResponse.next();
   const session = request.cookies.get(SESSION_COOKIE)?.value;
   const unknown = !isAppRoute(pathname);
-  // Unknown URLs are not login walls. No session rewrites to the standalone
-  // page. A session rewrites to the in-shell card with status 404. Calling
-  // notFound() under the client hub layout does not keep that status.
-  if (unknown && !session) return standaloneNotFound(request, pathname);
+  // Unknown URLs are not login walls. No session gets the standalone 404, a
+  // session the card inside the hub; both answer 404 (notFoundPage). There is
+  // no catch-all page under the hub layout: notFound() there answers 200,
+  // because (hub)/loading.tsx sends the response before the page runs.
+  if (unknown && !session) return notFoundPage(request, false);
   if (!session) return loginRedirect(request, false);
   // RSC and prefetch must not wait on /api/auth/me. A slow auth check (the
   // fetch below is capped at 1.2s) aborts the in-flight prefetch when the
   // person clicks, and Next then drops that first click on gated routes
   // such as Metrics. Document loads still check the session. An unknown URL
   // is treated as a document even when Accept is */*, so curl gets a 404.
-  if (isDataRequest(request) || (!unknown && !wantsHtml(request))) return NextResponse.next();
+  if (isDataRequest(request)) return unknown ? notFoundPage(request, true) : NextResponse.next();
+  if (!unknown && !wantsHtml(request)) return NextResponse.next();
   try {
     const me = await fetch(`${API}/api/auth/me`, {
       headers: { cookie: `${SESSION_COOKIE}=${session}` },
@@ -143,7 +136,7 @@ export async function middleware(request: NextRequest) {
     // Only an explicit 401 means the session is invalid. A restart, a network
     // blip, or a 5xx must not delete the cookie or bounce the user to login.
     if (me.status === 401) return loginRedirect(request, true);
-    if (!me.ok) return unknown ? shellNotFound(request) : NextResponse.next();
+    if (!me.ok) return unknown ? notFoundPage(request, true) : NextResponse.next();
     const response = NextResponse.next();
     let devTools = false;
     try {
@@ -178,16 +171,16 @@ export async function middleware(request: NextRequest) {
         response.cookies.set("ensemble_accent", `${value}@${stamp}`, { path: "/", sameSite: "lax", maxAge: 60 * 60 * 24 * 400 });
       }
     } catch {
-      return unknown ? shellNotFound(request) : NextResponse.next();
+      return unknown ? notFoundPage(request, true) : NextResponse.next();
     }
     if (pathname === "/marketplace" || pathname.startsWith("/marketplace/")) {
       response.headers.set("x-robots-tag", "noindex, nofollow");
       if (!devTools) return unavailable(request, !wantsHtml(request));
     }
-    if (unknown) return shellNotFound(request, response);
+    if (unknown) return notFoundPage(request, true, response);
     return response;
   } catch {
-    return unknown ? shellNotFound(request) : NextResponse.next();
+    return unknown ? notFoundPage(request, true) : NextResponse.next();
   }
 }
 

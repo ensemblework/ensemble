@@ -277,6 +277,10 @@ jobs:
           NEXT_PUBLIC_SITE_URL: https://app.example.com
         run: pnpm --filter @ensemble/hub-web build
 
+      # Unknown addresses must answer 404 under `next start`, not only in the middleware's unit tests.
+      - name: Hub unknown addresses under next start
+        run: pnpm --filter @ensemble/hub-web check:not-found
+
       - name: Landing page (apps/landing)
         run: pnpm --filter @ensemble/landing build
 

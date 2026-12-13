@@ -144,6 +144,8 @@ Optional features and tabs can be hidden without deleting data. A typed URL stil
 
 Public routes: `/login`, `/signup`, `/forgot`, `/reset`, `/verify` and computer approval `/link`. `/p/[token]` serves public item links; `/shared/[id]` opens an item shared with a signed-in person.
 
+An unknown address answers 404 and keeps its URL (`middleware.ts`, the list in `lib/app-routes.ts`). The middleware hands it on to Next untouched, so it reaches no page and Next renders `app/not-found.tsx` with a real 404: the standalone page signed out, and, signed in, the card inside the hub (the middleware marks the request with a header). A client navigation to one gets a 404 too, and the router loads the document. No rewrite: under `next start` bound to a host name (`-H`, or a container), Next turns a middleware rewrite into a proxy to its own address, which loses the 404. There is no catch-all page under `(hub)`: `notFound()` there answers 200, because `(hub)/loading.tsx` sends the response before the page runs. The desktop app serves `(hub)/lost` for an address it does not have. `pnpm --filter @ensemble/hub-web check:not-found` checks the statuses against `next start`, on its default host and bound to one, after a build.
+
 ## 3. Screens
 
 ### 3.1 Today (Morning Briefing)
@@ -436,7 +438,7 @@ Guides and field labels use the vendor's name for the credential (Notion interna
 
 Google detail also shows its productivity use, selected-provider AI processing and Limited Use notice before consent and while connected, with a public privacy/deletion link (`connector-detail.tsx`; [31](31_CONNECTORS_IN_USE.md)).
 
-**Connect your apps** (`components/connect/connect-page.tsx`) also shows the shared MCP URL and OAuth app connections (`oauth-connections.tsx`). The standalone web `/oauth` consent page (`components/mcp-consent.tsx`) is a known public route in `middleware.ts` and `lib/app-routes.ts`; middleware serves it without an unknown-page rewrite or onboarding detour.
+**Connect your apps** (`components/connect/connect-page.tsx`) also shows the shared MCP URL and OAuth app connections (`oauth-connections.tsx`). The standalone web `/oauth` consent page (`components/mcp-consent.tsx`) is a known public route in `middleware.ts` and `lib/app-routes.ts`; middleware serves it without the unknown-address 404 or an onboarding detour.
 
 Its session-protected API displays the app's name/domains and the signed-in account, requested read/write/app permissions and default owned space. Extra explanations use `InfoTip`. Disconnect ends the app's access and refresh token family; static editor keys remain in their own list. Sign-in and email signup retain the consent return; provider returns are bound to the browser's signed login state.
 

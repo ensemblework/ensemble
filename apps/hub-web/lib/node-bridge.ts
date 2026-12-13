@@ -92,10 +92,10 @@ export const OPEN_EXACT: ReadonlySet<string> = new Set([
 /** One record under a page of the same group (`/files/<id>`). */
 export const OPEN_RECORDS: readonly string[] = ["/tasks/", "/pages/", "/files/", "/projects/", "/plots/", "/diagrams/", "/whiteboard/", "/connect/", "/marketplace/"];
 /**
- * `(hub)` pages `open` does not show in this tab: setup, the not-found pages and the catch-all open in a new tab, and
+ * `(hub)` pages `open` does not show in this tab: setup and the not-found pages open in a new tab, and
  * the Nodes tab is where the link came from (its own pages move the frame instead).
  */
-export const OPEN_EXCLUDED: ReadonlySet<string> = new Set(["/start", "/welcome", "/spaces/new", "/lost", "/unavailable", "/[...slug]", "/nodes", "/nodes/[...path]"]);
+export const OPEN_EXCLUDED: ReadonlySet<string> = new Set(["/start", "/welcome", "/spaces/new", "/lost", "/unavailable", "/nodes", "/nodes/[...path]"]);
 /** Sign-in, sign-up, recovery, device approval and consent: never opened from Node, in any tab. */
 export const OPEN_REFUSED: readonly string[] = ["/login", "/signup", "/forgot", "/reset", "/verify", "/link", "/oauth"];
 
