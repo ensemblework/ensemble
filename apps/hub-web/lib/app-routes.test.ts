@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
 import { NextRequest } from "next/server";
-import { APP_CATCH_ALL_PREFIXES, APP_DYNAMIC_PREFIXES, APP_EXACT_ROUTES, isAppRoute } from "./app-routes";
+import { APP_CATCH_ALL_PREFIXES, APP_DYNAMIC_PREFIXES, APP_EXACT_ROUTES, NOT_FOUND_SHELL_HEADER, isAppRoute } from "./app-routes";
 import { middleware } from "../middleware";
 
 const APP = join(import.meta.dirname, "../app");
@@ -25,11 +25,19 @@ function routeOf(file: string): string | null {
   return route === "/" ? "/" : route.replace(/\/$/, "");
 }
 
+/** The middleware handed the request on to Next untouched, with the not-found shell header set or not. */
+function handedOn(response: Response, shell: boolean, label = "") {
+  assert.equal(response.headers.get("location"), null, label);
+  assert.equal(response.headers.get("x-middleware-rewrite"), null, `${label}: no rewrite, which a host-bound next start turns into a proxy`);
+  assert.equal(response.headers.get("x-middleware-next"), "1", label);
+  assert.equal(response.headers.get(`x-middleware-request-${NOT_FOUND_SHELL_HEADER}`), shell ? "1" : null, label);
+}
+
 test("the middleware route list matches the pages on disk", () => {
   const seen = new Set<string>();
   for (const file of pageFiles(APP)) {
     const route = routeOf(file);
-    if (!route || route === "/missing") continue;
+    if (!route) continue;
     seen.add(route);
     if (route.includes(":id")) {
       const prefix = route.slice(0, route.indexOf(":id"));
@@ -64,11 +72,17 @@ test("the index of a section without its own list sends you to where that list l
   }
 });
 
-test("a signed-out unknown URL is the standalone 404, and a real page still asks for login", async () => {
-  const unknown = await middleware(new NextRequest("http://localhost:3000/no-such-page"));
-  assert.equal(unknown.status, 404);
-  assert.equal(unknown.headers.get("location"), null);
-  assert.match(unknown.headers.get("x-middleware-rewrite") ?? "", /\/missing$/);
+test("a signed-out unknown URL goes on to the standalone 404, and a real page still asks for login", async () => {
+  for (const path of ["/no-such-page", "/missing", "/lost-and-found/x"]) {
+    handedOn(await middleware(new NextRequest(`http://localhost:3000${path}`)), false, path);
+  }
+  // A shell header sent by the browser is dropped.
+  const spoofed = await middleware(new NextRequest("http://localhost:3000/no-such-page", { headers: { [NOT_FOUND_SHELL_HEADER]: "1" } }));
+  // The override list names every header the page gets; a header left off it is removed.
+  const kept = spoofed.headers.get("x-middleware-override-headers");
+  assert.notEqual(kept, null);
+  assert.equal(kept?.split(",").includes(NOT_FOUND_SHELL_HEADER), false);
+  assert.equal(spoofed.headers.get(`x-middleware-request-${NOT_FOUND_SHELL_HEADER}`), null);
   const today = await middleware(new NextRequest("http://localhost:3000/today"));
   assert.match(today.headers.get("location") ?? "", /\/login\?next=%2Ftoday$/);
 });
@@ -98,28 +112,49 @@ test("MCP consent is a standalone public page and never loses its request to log
       assert.equal(response.headers.get("x-middleware-next"), "1");
     }
     assert.equal(authReads, 0);
-    const unknown = await middleware(new NextRequest("http://localhost:3000/oauth/not-a-page"));
-    assert.equal(unknown.status, 404);
+    handedOn(await middleware(new NextRequest("http://localhost:3000/oauth/not-a-page")), false);
   } finally {
     globalThis.fetch = original;
   }
 });
 
-test("a signed-in data request for an unknown URL stays in the app", async () => {
-  const response = await middleware(
-    new NextRequest("http://localhost:3000/no-such-page", {
-      headers: { rsc: "1", cookie: "ensemble_session=present" },
-    }),
-  );
-  assert.equal(response.headers.get("location"), null);
-  assert.equal(response.headers.get("x-middleware-rewrite"), null);
-  assert.equal(response.headers.get("x-middleware-next"), "1");
-  const hub = readFileSync(join(APP, "(hub)/not-found.tsx"), "utf8");
-  const shell = readFileSync(join(APP, "(hub)/lost/page.tsx"), "utf8");
-  const catchAll = readFileSync(join(APP, "(hub)/[...slug]/page.tsx"), "utf8");
-  assert.match(hub, /BrandStatus kind="404" shell/);
+test("a signed-in data request for an unknown URL goes on to the hub's 404 without an auth read", async () => {
+  const original = globalThis.fetch;
+  let authReads = 0;
+  globalThis.fetch = (async () => {
+    authReads++;
+    return Response.json({ onboardingComplete: true });
+  }) as typeof fetch;
+  try {
+    for (const header of ["rsc", "next-router-prefetch"]) {
+      const response = await middleware(new NextRequest("http://localhost:3000/no-such-page", { headers: { [header]: "1", cookie: "ensemble_session=present" } }));
+      handedOn(response, true, header);
+    }
+    handedOn(await middleware(new NextRequest("http://localhost:3000/today", { headers: { rsc: "1", cookie: "ensemble_session=present" } })), false, "/today");
+    assert.equal(authReads, 0);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("app/not-found.tsx is the 404 for every unknown address: the hub's card when the middleware marks the request", () => {
+  const root = readFileSync(join(APP, "not-found.tsx"), "utf8");
+  assert.match(root, /BrandStatus kind="404"/);
+  assert.match(root, /NOT_FOUND_SHELL_HEADER/);
+  assert.match(root, /desktopExport\(\)/, "the static desktop export has no request headers");
+  const shell = readFileSync(join(APP, "../components/brand/hub-not-found-shell.tsx"), "utf8");
+  assert.match(shell, /<HubLayout>/);
   assert.match(shell, /BrandStatus kind="404" shell/);
-  assert.match(catchAll, /notFound\(\)/);
+  assert.match(readFileSync(join(APP, "(hub)/not-found.tsx"), "utf8"), /BrandStatus kind="404" shell/);
+  // The desktop app serves lost/index.html for an address it does not have.
+  assert.match(readFileSync(join(APP, "(hub)/lost/page.tsx"), "utf8"), /BrandStatus kind="404" shell/);
+});
+
+test("no catch-all page sits under the hub layout, where notFound() answers 200 behind loading.tsx", () => {
+  const catchAlls = pageFiles(APP)
+    .map((file) => relative(APP, file).replace(/\\/g, "/"))
+    .filter((file) => /^(\([^/]+\)\/)*\[\.\.\./.test(file));
+  assert.deepEqual(catchAlls, []);
 });
 
 test("a signed-in document for an unknown URL is a 404 inside the hub", async () => {
@@ -135,9 +170,7 @@ test("a signed-in document for an unknown URL is a 404 inside the hub", async ()
         headers: { cookie: "ensemble_session=present" },
       }),
     );
-    assert.equal(response.status, 404);
-    assert.equal(response.headers.get("location"), null);
-    assert.match(response.headers.get("x-middleware-rewrite") ?? "", /\/lost$/);
+    handedOn(response, true);
     assert.match(response.headers.get("set-cookie") ?? "", /ensemble_accent=violet(?:@|%40)1/);
     assert.match(response.headers.get("set-cookie") ?? "", /ensemble_color_theme=lagoon(?:@|%40)1/);
   } finally {

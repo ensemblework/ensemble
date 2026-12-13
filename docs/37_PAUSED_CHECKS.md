@@ -46,7 +46,7 @@ Actions → **full-checks** → *Run workflow* runs all of these on any branch.
 | *Sandbox escapes* (macOS Seatbelt, Linux Landlock, Linux bubblewrap, Windows) | Live escape attempts against each OS sandbox | ~1–2 min each, on four runners |
 | *CLI tests and package smoke* | The CLI suite and a Linux package smoke | <1 min |
 | *agent-runtime tests* | The Python runtime's `pytest` | ~2 min |
-| *Production builds (Hub and landing)* | `next build` of both sites; Vercel builds them again at deploy | ~3 min |
+| *Production builds (Hub and landing)* | `next build` of both sites, then the Hub's unknown-address statuses under `next start` (`check:not-found`); Vercel builds them again at deploy | ~4 min |
 | *macOS sandbox escapes* (`desktop-seatbelt`) | Escape, trust, planted-file and git-gate tests on macOS, and the Mac disk-image packager test | ~1.5 min |
 | Desktop builds on pull requests | Every desktop target's installers built for every PR into `main` | 12–26 min |
 

@@ -1,7 +1,7 @@
 /**
- * Pages that exist on their own, apart from the hub catch-all.
- * An unknown URL is not in this set: signed-in visitors get the in-shell 404,
- * signed-out visitors get the standalone page.
+ * Pages that exist on their own.
+ * An unknown URL is not in this set: it answers 404 with `app/not-found.tsx`, the card inside the hub for a
+ * signed-in visitor and the standalone page otherwise.
  */
 const EXACT = new Set([
   "/",
@@ -81,3 +81,6 @@ export function isAppRoute(pathname: string): boolean {
 export const APP_EXACT_ROUTES: readonly string[] = [...EXACT];
 export const APP_DYNAMIC_PREFIXES: readonly string[] = ONE_SEGMENT;
 export const APP_CATCH_ALL_PREFIXES: readonly string[] = ANY_DEPTH;
+
+/** Set by the middleware on a signed-in request for an unknown address; `app/not-found.tsx` then shows the hub around its card. */
+export const NOT_FOUND_SHELL_HEADER = "x-ensemble-not-found-shell";
