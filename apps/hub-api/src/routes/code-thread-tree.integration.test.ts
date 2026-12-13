@@ -53,7 +53,7 @@ test("each thread lists the sub-agents its turns started, once each with its tit
   const lead = await thread("Map the retry code");
   const one = await turn(lead.id);
   const two = await turn(lead.id);
-  const note = (jobId: string, data: Record<string, unknown>, ms: number) => h.prisma.workspaceEvent.create({ data: { jobId, kind: "sub_agent", data, createdAt: new Date(Date.UTC(2026, 11, 13, 10, 0, 0, ms)) } });
+  const note = (jobId: string, data: Record<string, string>, ms: number) => h.prisma.workspaceEvent.create({ data: { jobId, kind: "sub_agent", data, createdAt: new Date(Date.UTC(2026, 11, 13, 10, 0, 0, ms)) } });
   await note(one.id, { engine: "claude-code", session: "s1", id: "toolu_1", kind: "inside" }, 1);
   await note(one.id, { engine: "claude-code", session: "s1", id: "toolu_1", kind: "inside", title: "Find the retry helpers" }, 2);
   await note(two.id, { engine: "codex", session: "s2", id: "thread-2", kind: "thread", title: "Read the tests", model: "gpt-6" }, 3);
