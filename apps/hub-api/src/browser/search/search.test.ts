@@ -10,7 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { leadingDate, SEARCH_ENGINES, unwrapLink, type EngineHit, type SearchEngine } from "./engines.js";
 import { KEYLESS_SOURCES, type KeylessSource } from "./sources.js";
-import { ENGINE_PER_HOUR, queryWords, sameMarks, SearchState, searchEngines, webSearchSummary, type LoadPage } from "./index.js";
+import { ENGINE_PER_HOUR, queryWords, sameMarks, SearchState, searchEngines, STRIKES_DECAY_MS, webSearchSummary, type LoadPage } from "./index.js";
 
 const engine = (id: string) => SEARCH_ENGINES.find((row) => row.id === id)!;
 const read = (id: string, html: string, url: string, status: number | null = 200, query = "") => engine(id).read({ html, url, status, query });
@@ -115,6 +115,35 @@ test("a second check in a row doubles the pause, at most 6 hours, kept across re
     assert.equal(await restarted.paused("duckduckgo"), null);
     await restarted.answered("duckduckgo");
     assert.equal(await restarted.pause("duckduckgo", "a check"), 30 * 60_000, "an answer ends the run of checks");
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("strikes decay: a check 6 hours or more after the last pause ended starts again at 30 minutes; a check sooner keeps doubling", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "web-search-"));
+  try {
+    const file = join(folder, "engines.json");
+    let now = Date.parse("2026-11-30T10:00:00Z");
+    const state = new SearchState(file, () => now);
+    for (let index = 0; index < 5; index += 1) await state.pause("mojeek", "a check");
+    assert.equal(await state.pause("mojeek", "a check"), 6 * 60 * 60_000, "a run of checks reaches 6 hours");
+    // Still flagged: the first search after the pause meets a check again, and the run goes on at 6 hours.
+    now += 6 * 60 * 60_000 + 60_000;
+    assert.equal(await state.pause("mojeek", "a check"), 6 * 60 * 60_000);
+    // Quiet for a while after that pause, but not long enough: the run goes on.
+    now += 6 * 60 * 60_000 + STRIKES_DECAY_MS - 60_000;
+    assert.equal(await state.pause("mojeek", "a check"), 6 * 60 * 60_000);
+    // Quiet for the whole stretch after the pause ended, kept across a restart: a new run, 30 minutes.
+    now += 6 * 60 * 60_000 + STRIKES_DECAY_MS;
+    const restarted = new SearchState(file, () => now);
+    assert.equal(await restarted.pause("mojeek", "a check"), 30 * 60_000);
+    assert.match(await readFile(file, "utf8"), /"strikes":1[,}]/);
+    // The new run doubles again.
+    now += 30 * 60_000 + 60_000;
+    assert.equal(await restarted.pause("mojeek", "a check"), 60 * 60_000);
+    // Each engine decays on its own.
+    assert.equal(await restarted.pause("duckduckgo", "a check"), 30 * 60_000);
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
