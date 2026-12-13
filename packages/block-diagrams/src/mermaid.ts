@@ -26,7 +26,8 @@ function mermaidLabel(id: string, label: string, shape: string): string {
   const text = label.replace(/"/g, "#quot;");
   if (shape === "rounded" || shape === "ellipse") return `${id}("${text}")`;
   if (shape === "diamond") return `${id}{"${text}"}`;
-  if (shape === "circle") return `${id}(("${text}"))`;
+  if (shape === "circle" || shape === "start") return `${id}(("${text}"))`;
+  if (shape === "end") return `${id}((("${text}")))`;
   if (shape === "cylinder") return `${id}[("${text}")]`;
   if (shape === "hexagon") return `${id}{{"${text}"}}`;
   if (shape === "parallelogram") return `${id}[/"${text}"/]`;
@@ -92,6 +93,7 @@ interface MermaidNode {
 function readShape(input: string, index: number, id: string): MermaidNode {
   const rest = input.slice(index);
   const wrapped: Array<{ open: string; close: string; shape: ShapeId }> = [
+    { open: "(((", close: ")))", shape: "end" },
     { open: "([", close: "])", shape: "rounded" },
     { open: "[[", close: "]]", shape: "subroutine" },
     { open: "[(", close: ")]", shape: "cylinder" },
@@ -150,6 +152,14 @@ function mermaidShapeName(raw: string): ShapeId | null {
     subroutine: "subroutine",
     "fr-rect": "subroutine",
     delay: "delay",
+    "sm-circ": "start",
+    "small-circle": "start",
+    start: "start",
+    "dbl-circ": "end",
+    "double-circle": "end",
+    "fr-circ": "end",
+    "framed-circle": "end",
+    stop: "end",
     "h-cyl": "queue",
     das: "queue",
   };

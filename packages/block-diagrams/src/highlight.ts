@@ -52,7 +52,8 @@ const KEYWORDS = new Set([
 const ARROWS = ["<-->", "<--", "-->", "~~>", "<->", "<>", "->", "=>", "→", "<-", "--", "..>", "..", ">", "<"];
 
 const COLORS_SET = new Set<string>(COLORS);
-const SHAPE_SET = new Set<string>(SHAPE_IDS);
+/** Shapes marked even without `shape` before them. `start` and `end` are common block names, so they need the word. */
+const SHAPE_SET = new Set<string>(SHAPE_IDS.filter((shape) => shape !== "start" && shape !== "end"));
 
 function knownShape(value: string): boolean {
   return resolveShape(value).warning === null;

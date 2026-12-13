@@ -25,6 +25,8 @@ const SHAPE_HELP: Record<string, string> = {
   subroutine: "A step defined elsewhere (a predefined process).",
   browser: "A web app or site, drawn as a browser window.",
   delay: "A wait or delay.",
+  start: "A state machine's start: a solid dot. Its name is not drawn.",
+  end: "A state machine's end: a dot in a ring. Its name is not drawn.",
 };
 
 const lineCache = new Map<string, DiagramToken[]>();

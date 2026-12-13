@@ -1,7 +1,7 @@
 "use client";
 
 import { Handle, NodeResizer, Position, type Node, type NodeProps } from "@xyflow/react";
-import { LABEL_SIZE, labelMetrics, labelPadding, outlineSize, paintFor, shapeGeometry, textFrame, textStyle, type Align, type PortName, type ShapeId, type TextStyle, type VAlign } from "@ensemble/block-diagrams";
+import { LABEL_SIZE, labelMetrics, labelPadding, outlineSize, paintFor, shapeGeometry, showsLabel, textFrame, textStyle, type Align, type PortName, type ShapeId, type TextStyle, type VAlign } from "@ensemble/block-diagrams";
 import { Lock } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
 import { useDiagramTheme } from "./glyph";
@@ -118,8 +118,12 @@ export function ShapeNode({ data, selected, width, height }: NodeProps<Node<Shap
     else setDraft(data.label);
   };
   return (
-    <div className={["diagram-shape", selected ? "is-selected" : "", data.problem ? "is-problem" : "", data.held ? "is-held" : ""].filter(Boolean).join(" ")} style={{ width: w, height: h }}>
-      <Resizer data={data} selected={selected} keepAspectRatio={data.shape === "circle"} />
+    <div
+      className={["diagram-shape", selected ? "is-selected" : "", data.problem ? "is-problem" : "", data.held ? "is-held" : ""].filter(Boolean).join(" ")}
+      style={{ width: w, height: h }}
+      title={showsLabel(data.shape) ? undefined : data.label}
+    >
+      <Resizer data={data} selected={selected} keepAspectRatio={data.shape === "circle" || !showsLabel(data.shape)} />
       <svg width={w} height={h} className="block overflow-visible" aria-hidden>
         <path
           d={geometry.outline}
@@ -130,49 +134,52 @@ export function ShapeNode({ data, selected, width, height }: NodeProps<Node<Shap
           strokeLinecap="round"
         />
         {geometry.details ? <path d={geometry.details} fill="none" stroke={paint.stroke} strokeWidth={1.15} strokeLinecap="round" /> : null}
+        {geometry.solid ? <path d={geometry.solid} fill={selected ? "var(--accent)" : paint.stroke} /> : null}
       </svg>
-      <div
-        className="absolute inset-0 flex overflow-hidden"
-        style={{
-          padding: labelPadding(data.shape, w, h),
-          color: paint.text,
-          ...fontCss(data.font, LABEL_SIZE.block, 500),
-          // The label's place in the block: across (align) and down (valign), as in exports.
-          justifyContent: data.align === "left" ? "flex-start" : data.align === "right" ? "flex-end" : "center",
-          alignItems: data.valign === "top" ? "flex-start" : data.valign === "bottom" ? "flex-end" : "center",
-          textAlign: data.align ?? "center",
-        }}
-        onDoubleClick={(event) => {
-          event.stopPropagation();
-          if (!data.readOnly) setEditing(true);
-        }}
-      >
-        {editing ? (
-          <input
-            autoFocus
-            className="nodrag nopan w-full bg-transparent text-center outline-none"
-            style={{ font: "inherit", textDecoration: "inherit" }}
-            value={draft}
-            aria-label="Block label"
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={commit}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                commit();
-              }
-              if (event.key === "Escape") {
-                setDraft(data.label);
-                setEditing(false);
-              }
-            }}
-          />
-        ) : (
-          <span className="diagram-label max-h-full w-full break-words" style={{ WebkitLineClamp: lines }}>
-            {data.label}
-          </span>
-        )}
-      </div>
+      {showsLabel(data.shape) ? (
+        <div
+          className="absolute inset-0 flex overflow-hidden"
+          style={{
+            padding: labelPadding(data.shape, w, h),
+            color: paint.text,
+            ...fontCss(data.font, LABEL_SIZE.block, 500),
+            // The label's place in the block: across (align) and down (valign), as in exports.
+            justifyContent: data.align === "left" ? "flex-start" : data.align === "right" ? "flex-end" : "center",
+            alignItems: data.valign === "top" ? "flex-start" : data.valign === "bottom" ? "flex-end" : "center",
+            textAlign: data.align ?? "center",
+          }}
+          onDoubleClick={(event) => {
+            event.stopPropagation();
+            if (!data.readOnly) setEditing(true);
+          }}
+        >
+          {editing ? (
+            <input
+              autoFocus
+              className="nodrag nopan w-full bg-transparent text-center outline-none"
+              style={{ font: "inherit", textDecoration: "inherit" }}
+              value={draft}
+              aria-label="Block label"
+              onChange={(event) => setDraft(event.target.value)}
+              onBlur={commit}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  commit();
+                }
+                if (event.key === "Escape") {
+                  setDraft(data.label);
+                  setEditing(false);
+                }
+              }}
+            />
+          ) : (
+            <span className="diagram-label max-h-full w-full break-words" style={{ WebkitLineClamp: lines }}>
+              {data.label}
+            </span>
+          )}
+        </div>
+      ) : null}
       {data.locked ? <span className="diagram-lock">Locked</span> : null}
       {PORTS.map((port) => {
         const point = geometry.ports[port];

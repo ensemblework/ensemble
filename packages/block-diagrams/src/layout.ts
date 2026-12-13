@@ -1,7 +1,7 @@
-import { LABEL_WRAP_LIMITS, type DiagramModel, type LayoutBox, type TextStyle } from "./model.js";
-import { drawLine, pointAlong, routeAll, routeHints, type RouteHint } from "./route.js";
+import type { DiagramModel, LayoutBox } from "./model.js";
+import { LOOP_LABEL_OVERLAP, drawLine, pointAlong, routeAll, routeHints, type RouteHint } from "./route.js";
 import type { Point } from "./shapes.js";
-import { LABEL_SIZE, labelMetrics, nodeSize, textSize, wrapWords } from "./shapes.js";
+import { edgeLabelSize, nodeSize, textSize } from "./shapes.js";
 
 /**
  * elkjs is EPL-2.0 OR GPL-3.0-or-later. Ensemble uses it unmodified under EPL-2.0.
@@ -37,23 +37,7 @@ export function groupMinWidth(label: string): number {
   return Math.round(Math.max(44, label.trim().length * 6.6 + 18) + 20);
 }
 
-/** A line's label wraps at this width (the text, without the pill's padding), unless the line says `wrap`. */
-export const LABEL_WRAP = LABEL_WRAP_LIMITS.default;
-
-/** The rows a line's label is drawn on: wrapped at `wrap` px, a long word kept whole. */
-export function edgeLabelLines(label: string, font?: Partial<TextStyle> | null, wrap: number = LABEL_WRAP): string[] {
-  const text = label.replace(/\s+/g, " ").trim();
-  if (!text) return [];
-  return wrapWords(text, wrap, labelMetrics(font, LABEL_SIZE.edge).char);
-}
-
-/** The pill a line's label is drawn in: its rows, 7 px padding each side, a 1 px border. Layout reserves this much room. */
-export function edgeLabelSize(label: string, font?: Partial<TextStyle> | null, wrap: number = LABEL_WRAP): { w: number; h: number } {
-  const metrics = labelMetrics(font, LABEL_SIZE.edge);
-  const rows = edgeLabelLines(label, font, wrap);
-  const longest = Math.max(1, ...rows.map((row) => row.length));
-  return { w: Math.round(longest * metrics.char + 16), h: Math.round(metrics.line * Math.max(1, rows.length) + 5) };
-}
+export { LABEL_WRAP, edgeLabelLines, edgeLabelSize } from "./shapes.js";
 
 /** Two boxes closer than this count as touching when layout separates them. */
 const TOUCH = 6;
@@ -453,9 +437,25 @@ export async function layoutDiagram(model: DiagramModel, fit?: LayoutFit): Promi
     // A loop is broken at its edge back to a block already on the path from the start.
     "elk.layered.cycleBreaking.strategy": "DEPTH_FIRST",
   };
+  // A line from a block back to itself is drawn outside the block (above it in a diagram that
+  // reads across, beside it in one that reads down), not by ELK; the block takes that room with it,
+  // on both sides so it stays in line with the blocks it is joined to.
+  const across = working.meta.direction === "right" || working.meta.direction === "left";
+  const loopRoom = new Map<string, { top: number; right: number }>();
+  for (const edge of Object.values(working.edges)) {
+    if (edge.from.node !== edge.to.node || !working.nodes[edge.from.node]) continue;
+    const room = loopRoom.get(edge.from.node) ?? { top: 0, right: 0 };
+    const pill = edge.label.trim() ? edgeLabelSize(edge.label, edge.font, edge.wrap) : null;
+    const reach = room.top || room.right ? 22 : 26;
+    // A label sits on the loop's far end, pushed out past it on a side (see `drawLine`).
+    if (across) room.top += reach + (pill && !room.top ? pill.h / 2 + 4 : 0);
+    else room.right += reach + (pill && !room.right ? Math.max(pill.w / 2, pill.w - LOOP_LABEL_OVERLAP) : 0);
+    loopRoom.set(edge.from.node, room);
+  }
   const leaf = (id: string): ElkNode => {
     const size = sizeOf(id);
-    return { id, width: size.w, height: size.h };
+    const room = loopRoom.get(id);
+    return { id, width: size.w + 2 * Math.round(room?.right ?? 0), height: size.h + 2 * Math.round(room?.top ?? 0) };
   };
   const compound = (id: string): ElkNode | null => {
     const children = [
@@ -513,7 +513,8 @@ export async function layoutDiagram(model: DiagramModel, fit?: LayoutFit): Promi
       for (const child of node.children ?? []) {
         if (working.nodes[child.id] || working.texts[child.id]) {
           const size = sizeOf(child.id);
-          placed[child.id] = { x: Math.round(child.x ?? 0), y: Math.round(child.y ?? 0), w: size.w, h: size.h };
+          const room = loopRoom.get(child.id);
+          placed[child.id] = { x: Math.round(child.x ?? 0) + Math.round(room?.right ?? 0), y: Math.round(child.y ?? 0) + Math.round(room?.top ?? 0), w: size.w, h: size.h };
         }
         collect(child);
       }

@@ -16,6 +16,8 @@ const SHAPE_WORD: Record<string, string> = {
   hexagon: "a step",
   note: "a note",
   trapezoid: "a step",
+  start: "where it starts",
+  end: "where it ends",
 };
 
 function sentence(direction: string): string {
@@ -51,6 +53,7 @@ export function explainDiagram(model: DiagramModel): string {
         .map((edge) => {
           const from = model.nodes[edge.from.node]?.label ?? edge.from.node;
           const to = model.nodes[edge.to.node]?.label ?? edge.to.node;
+          if (edge.from.node === edge.to.node) return edge.label ? `${from} stays at ${from} (${edge.label}).` : `${from} can stay at ${from}.`;
           return edge.label ? `${from} goes to ${to} (${edge.label}).` : `${from} goes to ${to}.`;
         })
         .join(" "),

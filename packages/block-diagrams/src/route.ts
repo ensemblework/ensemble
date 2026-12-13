@@ -1,6 +1,6 @@
 import { ARROW_HEAD, LINE_WIDTH, type Curve, type DiagramEdge, type DiagramModel, type LayoutBox, type PortName, type ShapeId } from "./model.js";
 import { DRAWING_STEPS, STUB, routeAround, simplify, type RouteBudget } from "./avoid.js";
-import { closestPorts, outlineSize, shapeGeometry, type Point } from "./shapes.js";
+import { closestPorts, edgeLabelSize, outlineSize, shapeGeometry, type Point } from "./shapes.js";
 
 /**
  * How a line is drawn between two ports: its path, where its label and bend handle sit, and its
@@ -344,6 +344,17 @@ export function edgeRoute(input: RouteInput): EdgeRoute {
   };
   const via = !input.loop && input.via?.length ? input.via : null;
 
+  if (input.loop && input.fromPort === input.toPort) {
+    // Both ends on one side (above the block unless that side is taken): out on one side of the
+    // port, round, and back in on the other, flaring out so it reads as a loop and not a hairpin.
+    const out = DIRECTION[input.fromPort];
+    const across = unit(sub(b, a), { x: -out.y, y: out.x });
+    const reach = 30 + Math.abs(lane) * 1.6;
+    const c1 = add(a, add(scale(out, reach), scale(across, -reach * 0.55)));
+    const c2 = add(b, add(scale(out, reach), scale(across, reach * 0.55)));
+    return cubic(c1, c2, cubicAt(a, c1, c2, b, 0.5));
+  }
+
   if (input.loop) {
     // Out of one port and back into the other, around the outside of the block.
     const reach = 34 + Math.abs(lane) * 1.6 + Math.max(0, length(sub(b, a)) * 0.25);
@@ -411,19 +422,48 @@ function sideways(port: PortName, from: LayoutBox, toward: LayoutBox): PortName 
   return dy >= 0 ? "s" : "n";
 }
 
+/** The ports clockwise round a block, so a loop's two ends sit either side of one port. */
+const CLOCKWISE: PortName[] = ["n", "ne", "e", "se", "s", "sw", "w", "nw"];
+
+/** How far either side of its port a loop's ends sit, in px, at most. */
+const LOOP_GAP = 14;
+
+/** A loop's two ends on one side: just before `port` (going clockwise) and just after it. */
+function loopEnds(shape: ShapeId, box: LayoutBox, port: PortName): { from: Point; to: Point } {
+  const index = CLOCKWISE.indexOf(port);
+  const at = portPoint(shape, box, port);
+  const before = portPoint(shape, box, CLOCKWISE[(index + 7) % 8]!);
+  const after = portPoint(shape, box, CLOCKWISE[(index + 1) % 8]!);
+  const toward = (other: Point) => {
+    const span = length(sub(other, at));
+    const t = span < 1e-6 ? 0 : Math.min(0.6, LOOP_GAP / span);
+    return { x: r2(at.x + (other.x - at.x) * t), y: r2(at.y + (other.y - at.y) * t) };
+  };
+  return { from: toward(before), to: toward(after) };
+}
+
 /**
- * Both ends of a line: the ports it names, or the facing sides of the two blocks. A loop leaves
- * the top and comes back into the right side unless it names its ports. `spread` sends a line out
- * of the side next to the facing one (a decision's second branch).
+ * Both ends of a line: the ports it names, or the facing sides of the two blocks. A loop (a line
+ * from a block back to itself) sits on one side, `loopSide` (above unless said otherwise), with
+ * its ends either side of that port; one named port puts it on that side, and two different named
+ * ports run it from one to the other. `spread` sends a line out of the side next to the facing
+ * one (a decision's second branch).
  */
 export function edgeEnds(
   from: { shape: ShapeId; box: LayoutBox; port: PortName | null },
   to: { shape: ShapeId; box: LayoutBox; port: PortName | null },
-  options: { loop?: boolean; spread?: boolean; toward?: { from: Point; to: Point } } = {},
+  options: { loop?: boolean; loopSide?: PortName; spread?: boolean; toward?: { from: Point; to: Point } } = {},
 ): { from: Point; to: Point; fromPort: PortName; toPort: PortName } {
-  const picked = options.loop ? { from: "n" as PortName, to: "e" as PortName } : closestPorts({ shape: from.shape, ...from.box }, { shape: to.shape, ...to.box });
+  if (options.loop) {
+    const side = from.port ?? to.port ?? options.loopSide ?? "n";
+    const fromPort = from.port ?? side;
+    const toPort = to.port ?? side;
+    if (fromPort === toPort) return { ...loopEnds(from.shape, from.box, fromPort), fromPort, toPort };
+    return { from: portPoint(from.shape, from.box, fromPort), to: portPoint(to.shape, to.box, toPort), fromPort, toPort };
+  }
+  const picked = closestPorts({ shape: from.shape, ...from.box }, { shape: to.shape, ...to.box });
   // A line with waypoints leaves towards its first one and arrives from its last one.
-  const auto = options.toward ? facing(from.box, options.toward.from) : options.spread && !options.loop ? sideways(picked.from, from.box, to.box) : picked.from;
+  const auto = options.toward ? facing(from.box, options.toward.from) : options.spread ? sideways(picked.from, from.box, to.box) : picked.from;
   const fromPort = from.port ?? auto;
   const toPort = to.port ?? (options.toward ? facing(to.box, options.toward.to) : picked.to);
   return { from: portPoint(from.shape, from.box, fromPort), to: portPoint(to.shape, to.box, toPort), fromPort, toPort };
@@ -437,6 +477,9 @@ function facing(box: LayoutBox, point: Point): PortName {
   return dx >= 0 ? "e" : "w";
 }
 
+/** How far a loop's label reaches back over the loop's far end, in px. */
+export const LOOP_LABEL_OVERLAP = 12;
+
 /** Room between two lines that join the same two blocks. */
 export const LANE = 14;
 
@@ -446,6 +489,16 @@ export interface RouteHint {
   loop: boolean;
   /** A decision's second branch out of the same side leaves from the side next to it. */
   spread: boolean;
+  /** A loop's side: above the block, or the first of right, left and below that no other line uses. */
+  side?: PortName;
+}
+
+/** Where a loop goes, in order of preference: above, then right, left, below. */
+const LOOP_SIDES: PortName[] = ["n", "e", "w", "s"];
+
+/** The main sides a port touches: a corner touches two. */
+function sidesOf(port: PortName): PortName[] {
+  return port.length === 1 ? [port] : [port[0] as PortName, port[1] as PortName];
 }
 
 /**
@@ -476,6 +529,27 @@ export function routeHints(model: DiagramModel, boxes: Record<string, LayoutBox>
       // The same side for both ways round: measured from the block that sorts first.
       hints[id]!.lane = edge.from.node <= edge.to.node ? offset : -offset;
     });
+  }
+  // A loop goes above its block unless another line meets the block there.
+  const looped = new Set(ids.filter((id) => hints[id]!.loop).map((id) => model.edges[id]!.from.node));
+  for (const nodeId of looped) {
+    const node = model.nodes[nodeId];
+    const box = boxes[nodeId];
+    if (!node || !box) continue;
+    const used = new Set<PortName>();
+    for (const id of ids) {
+      const edge = model.edges[id]!;
+      if (hints[id]!.loop) continue;
+      const mine = edge.from.node === nodeId ? edge.from : edge.to.node === nodeId ? edge.to : null;
+      const otherId = edge.from.node === nodeId ? edge.to.node : edge.from.node;
+      const other = model.nodes[otherId];
+      const otherBox = boxes[otherId];
+      if (!mine) continue;
+      const port = mine.port ?? (other && otherBox ? closestPorts({ shape: node.shape, ...box }, { shape: other.shape, ...otherBox }).from : null);
+      if (port) for (const side of sidesOf(port)) used.add(side);
+    }
+    const side = LOOP_SIDES.find((candidate) => !used.has(candidate)) ?? "n";
+    for (const id of ids) if (hints[id]!.loop && model.edges[id]!.from.node === nodeId) hints[id]!.side = side;
   }
   for (const [nodeId, node] of Object.entries(model.nodes)) {
     const box = boxes[nodeId];
@@ -522,7 +596,8 @@ export function drawLine(
   const via = extra.via !== undefined ? extra.via : edge.via ?? null;
   const loop = hint?.loop ?? edge.from.node === edge.to.node;
   const toward = via?.length && !loop ? { from: via[0]!, to: via[via.length - 1]! } : undefined;
-  const ends = edgeEnds({ shape: from.shape, box: from.box, port: edge.from.port }, { shape: to.shape, box: to.box, port: edge.to.port }, { loop, spread: hint?.spread, toward });
+  const ends = edgeEnds({ shape: from.shape, box: from.box, port: edge.from.port }, { shape: to.shape, box: to.box, port: edge.to.port }, { loop, loopSide: hint?.side, spread: hint?.spread, toward });
+  const at = extra.at !== undefined ? extra.at : edge.at;
   const route = edgeRoute({
     ...ends,
     curve: edge.curve,
@@ -530,12 +605,20 @@ export function drawLine(
     width: edge.width,
     head: edge.head,
     arrows: edge.arrow,
-    at: extra.at !== undefined ? extra.at : edge.at,
+    at,
     lane: hint?.lane,
     loop,
     via,
     path: extra.path,
   });
+  // A loop's label at its far end: centred on it above or below the block, and pushed out past it
+  // on the left or right, so a wide label never covers the block.
+  if (loop && ends.fromPort === ends.toPort && edge.label.trim() && (at ?? 0.5) === 0.5) {
+    const pill = edgeLabelSize(edge.label, edge.font, edge.wrap);
+    const out = DIRECTION[ends.fromPort];
+    const push = Math.max(0, Math.abs(out.x) * pill.w / 2 + Math.abs(out.y) * pill.h / 2 - LOOP_LABEL_OVERLAP);
+    route.label = { x: r2(route.label.x + out.x * push), y: r2(route.label.y + out.y * push) };
+  }
   return { ends, route };
 }
 

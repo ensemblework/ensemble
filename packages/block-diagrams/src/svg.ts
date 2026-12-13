@@ -2,7 +2,7 @@ import { textStyle, type Align, type DiagramModel, type LayoutBox, type ShapeId,
 import { DIAGRAM_DOT, DIAGRAM_LINE, DIAGRAM_PAPER, PALETTE, lineColor, paintFor, type DiagramTheme } from "./palette.js";
 import { edgeLabelLines, edgeLabelSize, labelSpots, refitGroups } from "./layout.js";
 import { drawLine, routeAll, routeHints } from "./route.js";
-import { LABEL_SIZE, labelMetrics, nodeSize, outlineSize, shapeGeometry, textFrame, textSize, wrapLabel } from "./shapes.js";
+import { LABEL_SIZE, labelMetrics, nodeSize, outlineSize, shapeGeometry, showsLabel, textFrame, textSize, wrapLabel } from "./shapes.js";
 
 function escapeXml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -88,6 +88,25 @@ export interface SvgOverlay {
   bounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
 }
 
+/** The room a line from a block back to itself takes outside the block, with its label, so the picture takes it in. */
+function loopBoxes(model: DiagramModel, layout: Record<string, LayoutBox>, hints: ReturnType<typeof routeHints>): LayoutBox[] {
+  const boxes: LayoutBox[] = [];
+  for (const [id, edge] of Object.entries(model.edges)) {
+    const node = model.nodes[edge.from.node];
+    const box = layout[edge.from.node];
+    if (!hints[id]?.loop || !node || !box) continue;
+    const { route } = drawLine(edge, { shape: node.shape, box }, { shape: node.shape, box }, hints[id]);
+    const xs = route.points.map((point) => point.x);
+    const ys = route.points.map((point) => point.y);
+    boxes.push({ x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) });
+    if (edge.label) {
+      const pill = edgeLabelSize(edge.label, edge.font, edge.wrap);
+      boxes.push({ x: route.label.x - pill.w / 2, y: route.label.y - pill.h / 2, w: pill.w, h: pill.h });
+    }
+  }
+  return boxes;
+}
+
 /** Headless SVG. The interactive canvas is a separate renderer; a native app can draw this path data too. */
 export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}): string {
   const theme = options.theme ?? "light";
@@ -95,7 +114,8 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
   const ink = DIAGRAM_LINE[theme];
   const muted = PALETTE[theme].slate.stroke;
   const layout = boxesFor(model);
-  const values = Object.values(layout);
+  const hints = routeHints(model, layout);
+  const values = [...Object.values(layout), ...loopBoxes(model, layout, hints)];
   const overlay = options.overlay?.(layout) ?? null;
   const marks = overlay?.bounds;
   let minX = (values.length ? Math.min(...values.map((box) => box.x)) : 0) - 36;
@@ -134,7 +154,6 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
     parts.push(`<text x="${box.x + 10 + chip / 2}" y="${box.y + 17.5}" text-anchor="middle" dominant-baseline="middle" font-size="11" font-weight="650" fill="${muted}">${escapeXml(group.label)}</text>`);
   }
   // Lines under the blocks; their labels over everything, as on the canvas.
-  const hints = routeHints(model, layout);
   const paths = routeAll(model, layout, hints);
   const spots = labelSpots(model, layout, hints, paths);
   const labels: string[] = [];
@@ -188,8 +207,9 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
     parts.push(`<g transform="translate(${box.x} ${box.y})" filter="url(#udl-shadow)"${marked}>`);
     parts.push(`<path d="${geometry.outline}" fill="${fill}" stroke="${tone.stroke}" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round" />`);
     if (geometry.details) parts.push(`<path d="${geometry.details}" fill="none" stroke="${tone.stroke}" stroke-width="1.15" stroke-linecap="round" />`);
+    if (geometry.solid) parts.push(`<path d="${geometry.solid}" fill="${tone.stroke}" stroke="none" />`);
     parts.push(`</g>`);
-    parts.push(labelBlock(node.label, node.shape, box, tone.text, node.font, node.align, node.valign));
+    if (showsLabel(node.shape)) parts.push(labelBlock(node.label, node.shape, box, tone.text, node.font, node.align, node.valign));
   }
   function textBox(text: DiagramModel["texts"][string], box: LayoutBox, marked: string): string {
     const metrics = labelMetrics(text.font, LABEL_SIZE.text);

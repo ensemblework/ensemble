@@ -214,7 +214,7 @@ function toFlow(model: DiagramModel, handlers: () => Handlers, markedId: string 
     const fromBox = boxes[edge.from.node];
     const toBox = boxes[edge.to.node];
     if (!from || !to || !fromBox || !toBox) return [];
-    const picked = hints[id]?.loop ? { from: "n", to: "e" } : closestPorts({ shape: from.shape, ...fromBox }, { shape: to.shape, ...toBox });
+    const picked = hints[id]?.loop ? { from: hints[id]!.side ?? "n", to: hints[id]!.side ?? "n" } : closestPorts({ shape: from.shape, ...fromBox }, { shape: to.shape, ...toBox });
     return [
       {
         id,

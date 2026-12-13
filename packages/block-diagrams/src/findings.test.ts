@@ -42,10 +42,13 @@ test("a loop is drawn outside its block, and parallel lines get their own lanes"
   const hints = routeHints(model, model.layout);
   assert.equal(hints.e1!.loop, true);
   assert.notEqual(hints.e2!.lane, 0);
+  assert.equal(hints.e1!.side, "n", "the loop sits above, where no other line meets the block");
   const ends = edgeEnds({ shape: "rectangle", box: box(0, 0), port: null }, { shape: "rectangle", box: box(0, 0), port: null }, { loop: true });
-  assert.deepEqual([ends.fromPort, ends.toPort], ["n", "e"]);
+  assert.deepEqual([ends.fromPort, ends.toPort], ["n", "n"]);
+  assert.ok(ends.from.x < ends.to.x && ends.from.y === ends.to.y, "its ends sit either side of the top's middle");
   const loop = edgeRoute({ ...ends, curve: "straight", loop: true, arrows: { start: "none", end: "arrow" } });
-  assert.ok(loop.label.y < 0 && loop.label.x > 80, "the loop's middle is outside the top-right corner");
+  assert.ok(loop.label.y < -18, "the loop's middle is above the block");
+  assert.ok(Math.abs(loop.label.x - (ends.from.x + ends.to.x) / 2) < 1, "and centred over its ends");
   const answer = edgeRoute({ ...edgeEnds({ shape: "rectangle", box: model.layout.b!, port: null }, { shape: "rectangle", box: model.layout.a!, port: null }), curve: "straight", lane: hints.e3!.lane, arrows: { start: "none", end: "arrow" } });
   const ask = edgeRoute({ ...edgeEnds({ shape: "rectangle", box: model.layout.a!, port: null }, { shape: "rectangle", box: model.layout.b!, port: null }), curve: "straight", lane: hints.e2!.lane, arrows: { start: "none", end: "arrow" } });
   assert.notEqual(ask.label.y, answer.label.y, "the two lines do not sit on each other");

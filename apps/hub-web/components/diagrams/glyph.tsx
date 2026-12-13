@@ -29,6 +29,7 @@ export function ShapeGlyph({ shape, size = 28 }: { shape: ShapeId; size?: number
   return (
     <svg width={size} height={Math.round(size * 0.72)} viewBox={`${-pad} ${-pad} ${GLYPH_W + pad * 2} ${GLYPH_H + pad * 2}`} aria-hidden className="shrink-0">
       <path d={geometry.outline} fill={geometry.filled ? paint.fill : "none"} stroke={paint.stroke} strokeWidth={1.25} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+      {geometry.solid ? <path d={geometry.solid} fill={paint.stroke} /> : null}
     </svg>
   );
 }
@@ -54,4 +55,6 @@ export const SHAPES: Array<{ shape: ShapeId; label: string }> = [
   { shape: "subroutine", label: "Subroutine" },
   { shape: "browser", label: "Web app" },
   { shape: "delay", label: "Delay" },
+  { shape: "start", label: "Start" },
+  { shape: "end", label: "End" },
 ];

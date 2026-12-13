@@ -34,6 +34,8 @@ Leave `color` off. The shape already has a colour.
 | subroutine | a step defined elsewhere (a predefined process) |
 | browser | a web app or website |
 | delay | a wait |
+| start | where a state machine starts (a solid dot; its label is not drawn) |
+| end | where a state machine ends (a dot in a ring; its label is not drawn) |
 
 `text` is a caption, not a block. It cannot take an arrow.
 
@@ -45,7 +47,8 @@ Colour overrides are rare. `color red` on an error step is enough. Do not paint 
 - `edge a --> b` is dashed.
 - `edge a -- b` has no arrowhead. Use it for a lookup or a relationship that is not a step.
 - `edge a > b : "yes"` labels the line. Keep labels to one or two words.
-- Two blocks can have several lines between them, drawn side by side: write a request and its reply as two lines, `edge app > api : "calls"` and `edge api > app : "answers"`, when both are in the source. `edge a > a : "retry"` is a loop.
+- Two blocks can have several lines between them, drawn side by side: write a request and its reply as two lines, `edge app > api : "calls"` and `edge api > app : "answers"`, when both are in the source. `edge a > a : "retry"` is a loop, drawn above the block.
+- In a state machine the states are `rounded`, and a transition's label is `event [guard] / action`, each part only when it applies: `edge placed > paid : "pay [card ok] / send receipt"`. These labels may be longer than two words. Start from a `start` block and finish in an `end` block.
 - A chain `edge a > b > c` is two edges. Prefer separate lines so each can have a label.
 
 ## Edit operations and styling

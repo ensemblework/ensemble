@@ -100,12 +100,12 @@ When the work a diagram was drawn from has changed, a notice under the top bar o
 
 ## Shapes
 
-Choose one of the nineteen shapes below. You can use any alias in the first column; saving writes the canonical name from the second column.
+Choose one of the twenty-one shapes below. You can use any alias in the first column; saving writes the canonical name from the second column.
 
 | Write this | Means | Typical use |
 |---|---|---|
 | `rectangle`, `rect`, `box`, `square`, `process` | rectangle | a step, a service, a default block |
-| `rounded`, `round`, `pill`, `stadium` | rounded | a screen or a softer step |
+| `rounded`, `round`, `pill`, `stadium`, `state` | rounded | a screen, a softer step, or a state |
 | `diamond`, `decision`, `choice`, `if`, `rhombus` | diamond | a question |
 | `circle` | circle | start or end |
 | `ellipse`, `oval` | ellipse | start or end when you want it wider |
@@ -123,6 +123,8 @@ Choose one of the nineteen shapes below. You can use any alias in the first colu
 | `subroutine`, `subprocess`, `predefined`, `function` | subroutine | a step defined elsewhere (flowchart "predefined process") |
 | `browser`, `web`, `webapp`, `website`, `window`, `frontend`, `ui` | browser | a web app or site (a browser window) |
 | `delay`, `wait`, `dshape` | delay | a wait (flat on the left, round on the right) |
+| `start`, `initial`, `initial-state`, `start-state` | start | where a state machine starts: a solid dot, its name not drawn |
+| `end`, `final`, `final-state`, `end-state` | end | where a state machine ends: a dot in a ring, its name not drawn |
 
 Unknown names become a rectangle, with a warning. A close miss (`dimond`) becomes the nearest shape, with a warning. Names shorter than 4 letters are not guessed, so `box` stays an alias and `red` stays a color.
 
@@ -143,6 +145,7 @@ Leave `color` off and the shape picks its own soft fill, with a stronger border 
 | cloud | purple | an outside system |
 | actor | pink | a person |
 | hexagon | red | a gate or a check |
+| start, end | slate | where a state machine starts and ends |
 
 ### Ports
 
@@ -190,7 +193,7 @@ Rectangle points are the midpoints of the four sides and the four corners. Cylin
 | `edge a > b color red` | the line and its arrowheads in a palette colour (or `color #336699`); the label stays in the diagram's ink |
 | `edge a > b : "a longer label" wrap 240` | the label wraps at 240 px instead of 160 (40 to 480) |
 | `edge a > b via 120 40, 120 200` | the line passes through these points (canvas px), in order; `bend` is ignored while it has any |
-| `edge a > a : "retry"` | a loop: out of the top of `a` and back into its right side, outside the block (`a.w > a.s` picks other points) |
+| `edge a > a : "retry"` | a loop: out of the top of `a` and back into it, outside the block, with its label above; when another line already meets the top it moves to the right, the left or the bottom (`a.e > a.e` puts it on the right, `a.w > a.s` runs between two points) |
 | `edge a > b : "yes" font 12 bold` | the label's size and emphasis (see [Text size and emphasis](#text-size-and-emphasis)) |
 
 A chain `edge a > b > c` is two lines. The label, if you add one, belongs to the last hop. A fan `edge a > b, c` is two lines that share the label.
@@ -510,6 +513,27 @@ node chen "Chen" shape actor
 edge lead > alex
 edge lead > blair
 edge lead > chen
+```
+
+### State machine
+
+States are `rounded` blocks (`shape state` is the same), with a `start` dot where it begins and an `end` ring where it finishes; neither draws its name, which still shows on hover, in Explain and in references. A line is a transition, labelled `event [guard] / action`: what happens, the condition in square brackets, and what the system does after a slash. Leave out any part that does not apply (`deliver`, `pay [card ok]`, `/ send receipt`). A transition back into the same state is a loop, drawn above the state. These conventions are adapted from [diagram-design](https://github.com/cathrynlavery/diagram-design) (MIT). The *State machine* template starts from this diagram.
+
+```udl
+title Order status
+direction right
+
+node begin "Start" shape start
+node placed "Placed" shape rounded
+node paid "Paid" shape rounded
+node shipped "Shipped" shape rounded
+node done "Done" shape end
+
+edge begin > placed
+edge placed > paid : "pay [card ok] / send receipt"
+edge placed > placed : "pay [card declined] / retry"
+edge paid > shipped : "ship / email tracking"
+edge shipped > done : "deliver"
 ```
 
 ### Sequence-style flow
