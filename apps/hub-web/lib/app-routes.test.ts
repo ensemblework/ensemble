@@ -137,11 +137,11 @@ test("a signed-in data request for an unknown URL goes on to the hub's 404 witho
   }
 });
 
-test("app/not-found.tsx is the 404 for every unknown address: the hub's card when the middleware marks the request", () => {
+test("app/not-found.tsx is the static 404 for every unknown address: no request API, which would make every id route answer 500", () => {
   const root = readFileSync(join(APP, "not-found.tsx"), "utf8");
   assert.match(root, /BrandStatus kind="404"/);
-  assert.match(root, /NOT_FOUND_SHELL_HEADER/);
-  assert.match(root, /desktopExport\(\)/, "the static desktop export has no request headers");
+  // Next renders the root not-found inside every route: headers()/cookies() here turn id routes dynamic at runtime (500).
+  assert.doesNotMatch(root, /from "next\/headers"|await (headers|cookies)\(/);
   const shell = readFileSync(join(APP, "../components/brand/hub-not-found-shell.tsx"), "utf8");
   assert.match(shell, /<HubLayout>/);
   assert.match(shell, /BrandStatus kind="404" shell/);
