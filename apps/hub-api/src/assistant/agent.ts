@@ -2076,6 +2076,7 @@ function toolContext(args: AssistantTurnArgs): ToolContext {
     // A node's turn may research at length; the Hub chat's searches are counted (graph.ts, hub_web_search).
     ...(args.agentPersona === undefined && args.nodeInstructions === undefined ? { turn: { webSearches: 0, webSearchLimit: webSearchLimit(args.message) } } : {}),
     ...(isSubscriptionProvider(args.provider) ? { ownPlan: true } : {}),
+    ...(args.agentPersona !== undefined || args.nodeInstructions !== undefined ? { nodeTurn: true } : {}),
   };
 }
 

@@ -55,6 +55,8 @@ export interface ToolContext {
   noComputerWeb?: boolean;
   /** The turn runs on the person's own AI plan (an agent on their computer): its tools spend none of Ensemble's included credits. */
   ownPlan?: boolean;
+  /** An Ensemble Node's turn, on any model: its web searches spend none of Ensemble's included search credits either. */
+  nodeTurn?: boolean;
   /** The turn can read a live page in a browser on the person's computer (browser_extract): hub_read_web_page sends a refused page there before the archive. */
   liveBrowser?: boolean;
   /**
