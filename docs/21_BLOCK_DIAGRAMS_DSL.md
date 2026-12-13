@@ -315,10 +315,14 @@ An optional `type` line, usually the first, says what kind of picture this is. A
 | `current-state` | how things work today, one column per team or zone, with the pain points marked | right |
 | `state` | the states one thing goes through | right |
 | `sequence` | messages between a few parties, in the order they are sent | down |
+| `gantt` | tasks and milestones on a timeline, by phase | right |
+| `radar` | a few options scored on the same axes | round |
+| `venn` | where two or three groups overlap | none |
+| `sankey` | amounts flowing from stage to stage | right |
 
-The first four are graph types: the same blocks, lines and groups as a plain diagram, laid out on the canvas. A sequence diagram has its own layout and statements, described [below](#sequence-diagrams).
+The first four are graph types: the same blocks, lines and groups as a plain diagram, laid out on the canvas. The last five are chart types: each has its own statements and draws itself from them, described below from [Sequence diagrams](#sequence-diagrams) to [Sankey diagrams](#sankey-diagrams). A chart has no blocks to drag; the editor shows the drawing next to the text, the same picture as cards and exports, and `hub_edit_diagram` changes it only with `patch`.
 
-`type block` is the same as no type. Short words work too (`flow`, `arch`, `current`, `state-machine`, `it current state`). An unknown word is a warning and the diagram stays a plain block diagram.
+`type block` is the same as no type. Short words work too (`flow`, `arch`, `current`, `state-machine`, `it current state`, `seq`, `timeline`, `roadmap`, `spider`). An unknown word is a warning and the diagram stays a plain block diagram.
 
 Three words after a block's quoted label change how it reads:
 
@@ -395,6 +399,111 @@ A message to a lifeline that was never declared adds it, with a warning. The edi
 
 Message kinds, frames with an operator tab and the lifeline budget are adapted from [diagram-design](https://github.com/cathrynlavery/diagram-design) (MIT).
 
+## Gantt charts
+
+`type gantt` draws one row per task, in the order written, against a time axis.
+
+```udl
+type gantt
+title Launch plan
+today 2026-03-24
+
+phase "Build" {
+  task api "API" start 2026-03-02 weeks 2 done
+  task ui "Web app" after api weeks 3 focal
+}
+phase "Launch" {
+  task beta "Beta" after ui days 10
+  task docs "Docs" start 2026-03-23 end 2026-04-10
+  milestone ship "Ship" after beta, docs focal
+}
+footer "Ship by late April"
+```
+
+- `task id "Label"` is a bar. It starts on `start DATE`, or `after` one or more tasks (when the last of them ends), or, with neither, when the task written above it ends. Its length is `weeks N`, `days N` or `end DATE`, the last day counted in. Dates are written `YYYY-MM-DD`.
+- `milestone id "Label"` is a diamond on one day: a date, or `after` tasks.
+- `phase "Label" { … }` groups tasks under a heading. Tasks outside any phase are fine.
+- `focal` draws a task or milestone in the accent colour, `done` fills its bar in and adds a tick.
+- `today DATE` draws a dashed line with a *today* tag.
+- A plan with no dates at all counts in weeks from its start (*Week 1*, *Week 2*).
+- A line joins each task to the tasks it waits for.
+- Budget: 12 tasks and milestones together, 2 focal.
+
+## Radar charts
+
+`type radar` puts the axes round a centre, the first pointing up, and draws each series as a closed shape.
+
+```udl
+type radar
+title Vendor comparison
+scale 0 10
+
+axis cost "Cost"
+axis speed "Speed"
+axis support "Support"
+axis security "Security"
+axis fit "Fit"
+
+series ours "Our plan" 8 6 7 9 5 focal
+series them "Competitor" 6 8 5 6 7
+```
+
+- `axis id "Label"` adds a spoke; several can share a line, separated by commas.
+- `series id "Label"` then one score per axis, in the order of the axes. Too few scores are drawn at the lowest score, extra ones are left out, both with a warning.
+- `scale MIN MAX` sets the range. Without it the range runs from 0 to a round number above the highest score.
+- Rings mark each fifth of the range, and their values sit on the top spoke only. Only a `focal` series has dots at its scores, so the one to read stands out.
+- Budget: 3 to 5 axes and up to 5 series.
+
+## Venn diagrams
+
+`type venn` draws two or three overlapping circles.
+
+```udl
+type venn
+title Where we fit
+set eng "Engineering"
+set design "Design"
+set product "Product"
+
+overlap eng design "Prototypes"
+overlap design product "Research"
+overlap eng design product "Us" focal
+```
+
+- `set id "Label"` is a circle. A number after the label is its size: give every set a size and the circles' areas compare honestly; give none and they are drawn the same.
+- `overlap a b "Label"` names where two sets meet, and `overlap a b c "Label"` where all three do. A `focal` overlap is filled in the accent colour, a `focal` set drawn in it.
+- A fourth set is an error: four circles cannot show every overlap.
+- Copy as Mermaid gives a flowchart with a block for each set and overlap, since Mermaid has no Venn diagram.
+
+## Sankey diagrams
+
+`type sankey` draws amounts as ribbons, each as wide as its amount, from stage to stage left to right.
+
+```udl
+type sankey
+title Where the budget goes
+unit "k$"
+
+node budget "Budget"
+node eng "Engineering"
+node sales "Sales"
+
+flow budget > eng 120
+flow budget > sales 60
+flow eng > salaries 90 focal
+flow eng > tools 30
+flow sales > salaries 40
+flow sales > ads 20
+```
+
+- `flow a > b 120` moves an amount from one node to another; `flow` is optional, and `->` works too. A node needs no line of its own: `node id "Label"` only gives it a label or makes it `focal`.
+- Nodes that only send are the first stage; every other node sits one stage past the furthest node that flows into it. Within a stage, nodes are ordered so ribbons cross as little as they can.
+- Each node is as tall as the larger of what comes in and what goes out, and shows that amount, followed by the `unit` if there is one.
+- A flow that would go round in a circle is an error and is left out. Ribbons have no arrowheads: the direction is left to right.
+- Budget: 3 stages and 12 flows.
+
+Gantt bars, radar rings and spokes, honest Venn radii and Sankey ribbons follow [diagram-design](https://github.com/cathrynlavery/diagram-design) (MIT). The *Gantt*, *Radar*, *Venn* and *Sankey* templates start from these examples.
+
 ## Layout and locked blocks
 
 Positions are not part of the story of the diagram. They live in `layout`, one block per line:
@@ -450,7 +559,7 @@ These are warnings or skipped lines. They do not wipe the diagram.
 9. Declaring the same id twice warns. The later line wins.
 10. Keywords may be uppercase. `block`, `connect`, and `link` mean `node` and `edge`. `pinned` means `locked`.
 11. A `}` with no group, or a layout row for an unknown id, is reported and skipped.
-12. If the first real line is `flowchart`, `graph` or `sequenceDiagram`, the whole text is read as Mermaid. Style, class, and click lines in Mermaid warn and are ignored.
+12. If the first real line is `flowchart`, `graph`, `sequenceDiagram`, `gantt`, `radar-beta` or `sankey-beta`, the whole text is read as Mermaid. Style, class, and click lines in Mermaid warn and are ignored.
 
 ```udl-loose
 title Loose reading
@@ -495,6 +604,14 @@ flowchart TD
 ```
 
 A text whose first line is `sequenceDiagram` is read as a Mermaid sequence diagram: `participant` and `actor` (with `as`), messages (`->>`, `->`, `-->>`, `-->`, `-)`, `--)`, `-x`; a `+` or `-` after the arrow is dropped, since calls and replies draw their own bars), `alt` / `else` / `opt` / `loop` / `end`, `activate`, `deactivate` and `title`. Notes and the other frames are left out, and the first warning names them. Copy as Mermaid writes a sequence diagram back as `sequenceDiagram`.
+
+Three more Mermaid chart types are read the same way, each with a warning that names what was left out:
+
+- `gantt`: `title`, `section` (a phase), and tasks with `done`, `crit` (focal) and `milestone`, an id, a start date or `after`, and a length in days or weeks or an end date. Dates must be `YYYY-MM-DD`; `excludes`, `axisFormat` and other settings are left out.
+- `radar-beta`: `title`, `axis`, `curve` with a list of scores, `min` and `max`.
+- `sankey-beta`: one `source,target,value` row per flow; a name that is not a plain id becomes a node with that label.
+
+Copy as Mermaid writes a Gantt, radar or Sankey diagram back the same way.
 
 Other Mermaid diagram types (class, ER) are not this importer. Describe them with the statements above.
 
@@ -694,7 +811,8 @@ comment    = "#" rest-of-line | "//" rest-of-line
 blank      = empty line
 
 type       = "type" [":" | "="] kind-name
-kind-name  = "block" | "flowchart" | "architecture" | "current-state" | "state" | "sequence" | alias
+kind-name  = "block" | "flowchart" | "architecture" | "current-state" | "state" | "sequence"
+           | "gantt" | "radar" | "venn" | "sankey" | alias
 title      = "title" [":"] rest-of-line
 footer     = "footer" quoted-label
 direction  = ( "direction" | "dir" ) [":"] direction-name
@@ -757,6 +875,33 @@ close      = "}" | "end"
 activation = ( "activate" | "deactivate" ) id
 ```
 
+The other chart types:
+
+```text
+gantt      = { type | title | footer | today | phase | close | task | milestone | comment | blank }
+today      = "today" date
+phase      = ( "phase" | "section" ) label [ "{" ]
+close      = "}"
+task       = "task" id [quoted-label] [ "start" date | date | "after" id { [","] id } ]
+             [ ( "weeks" | "days" ) number | number ( "weeks" | "days" ) | "end" date ] { "focal" | "done" }
+milestone  = "milestone" id [quoted-label] [ date | "after" id { [","] id } ] { "focal" | "done" }
+date       = YYYY "-" MM "-" DD
+
+radar      = { type | title | footer | scale | axis | series | comment | blank }
+scale      = "scale" number [ number ]
+axis       = "axis" id [quoted-label] { "," id [quoted-label] }
+series     = ( "series" | "curve" ) id [quoted-label] { number } [ "focal" ]
+
+venn       = { type | title | footer | set | overlap | comment | blank }
+set        = ( "set" | "circle" ) id [quoted-label] [number] [ "focal" ]
+overlap    = "overlap" id id [id] [quoted-label] [ "focal" ]
+
+sankey     = { type | title | footer | unit | node | flow | comment | blank }
+unit       = "unit" quoted-label
+node       = "node" id [quoted-label] [ "focal" ]
+flow       = [ "flow" ] id ( ">" | "->" | "=>" ) id [":"] number [ "focal" ]
+```
+
 Keywords are case-insensitive. A colon right after a keyword is optional (`title: Login`). Comments are whole lines only, so a label may contain `#`.
 
 Ids are the map keys. Matching is case-insensitive. If a line names a label instead of an id and two blocks share that label, the first one wins and the parser warns.
@@ -774,7 +919,7 @@ text  →  parse  →  model (JSON)  →  layout  →  render
 3. **Layout.** ELK layered layout, with crossing minimisation (`packages/block-diagrams/src/layout.ts`). Groups are laid out as frames around their members, nested groups inside their parent, so sibling frames never cover each other or a block outside them. Line labels get room between layers. Layout never changes a line: where a label sits along its line is worked out when it is drawn. Locked blocks keep their x,y. This runs in a web worker when the browser allows it.
 4. **Render.** The Hub draws with React Flow. The same geometry (SVG paths and the 8 ports) lives in a DOM-free package, so another renderer can replace it.
 
-`parseDiagram(text)` also accepts a Mermaid `flowchart` or `graph`. The editor then rewrites it as Ensemble text.
+`parseDiagram(text)` also accepts a Mermaid `flowchart`, `graph`, `sequenceDiagram`, `gantt`, `radar-beta` or `sankey-beta`. The editor then rewrites it as Ensemble text. Chart types skip layout: `src/charts.ts` sends each to its own module (`sequence.ts`, `gantt.ts`, `radar.ts`, `venn.ts`, `sankey.ts`), which parses, prints, places, draws, explains and converts to and from Mermaid.
 
 `src/diagnostics.test.ts` checks a 500-node input against a 250 ms CPU-time budget. Parallel-process preemption is not counted as parser work; browser/UI responsiveness is a separate measurement.
 
@@ -819,9 +964,9 @@ Schema version is `1`. Do not author this by hand. It is the contract between th
 }
 ```
 
-`font` (on nodes, texts and edges), `align` and `z` (nodes and texts), `valign` (nodes), and `width`, `head`, `bend`, `at`, `via`, `color` and `wrap` (edges) are optional; a document without them is plain text and default lines. `meta.spacing` is optional. `meta.type` is one of `flowchart`, `architecture`, `current-state`, `state` or `sequence`, and absent for a plain block diagram; `meta.footer`, and a node's `role` (`focal` or `external`) and `flag`, are optional too. `direction` is `down`, `up`, `left`, or `right`. `curve` is `straight`, `curved`, or `elbow`, on the diagram and on each line. A document saved before curves existed is read as `straight`. `line` is `solid`, `dashed` or `dotted`.
+`font` (on nodes, texts and edges), `align` and `z` (nodes and texts), `valign` (nodes), and `width`, `head`, `bend`, `at`, `via`, `color` and `wrap` (edges) are optional; a document without them is plain text and default lines. `meta.spacing` is optional. `meta.type` is one of `flowchart`, `architecture`, `current-state`, `state`, `sequence`, `gantt`, `radar`, `venn` or `sankey`, and absent for a plain block diagram; `meta.footer`, and a node's `role` (`focal` or `external`) and `flag`, are optional too. `direction` is `down`, `up`, `left`, or `right`. `curve` is `straight`, `curved`, or `elbow`, on the diagram and on each line. A document saved before curves existed is read as `straight`. `line` is `solid`, `dashed` or `dotted`.
 
-A sequence diagram keeps everything in `chart` and leaves `nodes`, `edges`, `groups`, `texts` and `layout` empty:
+A chart type keeps everything in `chart`, whose `kind` is the type, and leaves `nodes`, `edges`, `groups`, `texts` and `layout` empty. A Gantt chart's `chart` holds `today` and `phases` (each a `label`, or `null` for tasks outside a phase, and its `tasks`, each with `id`, `label` and any of `start`, `after`, `length` as `{ count, unit }`, `end`, `milestone`, `role`, `done`); a radar chart's `min`, `max`, `axes` and `series` (`values` in axis order); a Venn diagram's `sets` (with an optional `size`) and `overlaps` (`sets`, `label`); a Sankey diagram's `unit`, `nodes` and `flows` (`from`, `to`, `value`). A sequence diagram looks like this:
 
 ```json
 {

@@ -5,7 +5,7 @@ import { explainDiagram } from "./explain.js";
 import { layoutDiagram } from "./layout.js";
 import { FOCAL_PAINT } from "./look.js";
 import { looksLikeMermaid, toMermaid } from "./mermaid.js";
-import { diagramModelSchema } from "./model.js";
+import { diagramModelSchema, type SequenceChart } from "./model.js";
 import { parseDiagram } from "./parse.js";
 import { patchDiagram } from "./patch.js";
 import { printDiagram } from "./print.js";
@@ -46,7 +46,7 @@ test("a sequence text parses into lifelines and ordered steps, and prints back t
   const { model } = parsed;
   assert.equal(model.meta.type, "sequence");
   assert.deepEqual(Object.keys(model.nodes), []);
-  const chart = model.chart!;
+  const chart = model.chart as SequenceChart;
   assert.deepEqual(chart.participants.map((person) => person.id), ["user", "app", "api", "idp"]);
   assert.equal(chart.participants[0]!.actor, true);
   assert.equal(chart.participants[2]!.role, "focal");
@@ -62,7 +62,7 @@ test("message words, other arrows and short forms read the same", () => {
   const text = 'type sequence\nparticipant a "A"\nparticipant b "B"\na->>b: plain words\nb-->>a : "done"\na -) b : "fire"\nedge a > b : "ok" reply\nedge a > b : "later" async\nb->a\n';
   const parsed = parseDiagram(text);
   assert.deepEqual(parsed.diagnostics, []);
-  const steps = parsed.model.chart!.steps;
+  const steps = (parsed.model.chart as SequenceChart).steps;
   assert.deepEqual(
     steps.map((step) => (step.kind === "message" ? [step.from, step.to, step.label, step.style] : step.kind)),
     [["a", "b", "plain words", "call"], ["b", "a", "done", "reply"], ["a", "b", "fire", "async"], ["a", "b", "ok", "reply"], ["a", "b", "later", "async"], ["b", "a", "", "call"]],
@@ -73,8 +73,8 @@ test("mistakes are named and the rest still draws", () => {
   const parsed = parseDiagram('type sequence\nparticipant a "A"\na > ghost : "hi"\nelse\n}\nopt "x" {\n  a > a : "think"\nwhat is this\n');
   const messages = parsed.diagnostics.map((item) => `${item.line} ${item.severity}`);
   assert.deepEqual(messages, ["3 warning", "4 error", "5 error", "8 error", "6 warning"]);
-  assert.deepEqual(parsed.model.chart!.participants.map((person) => person.id), ["a", "ghost"]);
-  assert.equal(parsed.model.chart!.steps.at(-1)!.kind, "end");
+  assert.deepEqual((parsed.model.chart as SequenceChart).participants.map((person) => person.id), ["a", "ghost"]);
+  assert.equal((parsed.model.chart as SequenceChart).steps.at(-1)!.kind, "end");
 });
 
 test("budgets warn past five lifelines, twelve messages, two focal lifelines and two alt branches", () => {
@@ -88,7 +88,7 @@ test("budgets warn past five lifelines, twelve messages, two focal lifelines and
 });
 
 test("layout keeps the written order, opens a bar on each call and closes it on the reply", () => {
-  const geometry = sequenceGeometry(parseDiagram(REFRESH).model.chart!);
+  const geometry = sequenceGeometry(parseDiagram(REFRESH).model.chart as SequenceChart);
   const x = geometry.heads.map((item) => item.center);
   assert.deepEqual([...x].sort((a, b) => a - b), x, "lifelines left to right as written");
   const ys = geometry.messages.map((message) => message.points[0]!.y);
@@ -161,8 +161,8 @@ test("Mermaid sequenceDiagram converts both ways", () => {
   assert.ok(looksLikeMermaid(mermaid));
   const back = parseDiagram(mermaid);
   assert.equal(back.diagnostics.length, 1, "only the note that it was read as Mermaid");
-  assert.deepEqual(back.model.chart!.steps, model.chart!.steps);
+  assert.deepEqual((back.model.chart as SequenceChart).steps, (model.chart as SequenceChart).steps);
   const imported = parseDiagram("sequenceDiagram\n  participant A as Alice\n  A->>+B: Hi\n  B-->>-A: Hello\n  Note over A,B: talk\n");
-  assert.deepEqual(imported.model.chart!.participants.map((person) => person.label), ["Alice", "B"]);
+  assert.deepEqual((imported.model.chart as SequenceChart).participants.map((person) => person.label), ["Alice", "B"]);
   assert.match(imported.diagnostics[0]!.message, /Left out: notes\./);
 });

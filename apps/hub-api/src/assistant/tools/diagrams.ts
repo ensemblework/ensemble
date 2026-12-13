@@ -140,7 +140,7 @@ export const diagramTools = [
     name: "hub_create_diagram",
     area: "context",
     description:
-      "Create a block diagram from Ensemble diagram text; a first `type` line makes it a flowchart, architecture, current-state, state or sequence diagram. Call hub_validate_diagram first and only send text with ok true. links attach it to a task, deliverable, project, repo, or standalone page. Use ids you already read. For diagrams of workspace records, use only their facts. For a conceptual diagram the person explicitly requested, explain that concept. A write normally waits for Apply; inline page requests can authorize creation immediately.",
+      "Create a block diagram from Ensemble diagram text; a first `type` line makes it a flowchart, architecture, current-state, state, sequence, gantt, radar, venn or sankey diagram. Call hub_validate_diagram first and only send text with ok true. links attach it to a task, deliverable, project, repo, or standalone page. Use ids you already read. For diagrams of workspace records, use only their facts. For a conceptual diagram the person explicitly requested, explain that concept. A write normally waits for Apply; inline page requests can authorize creation immediately.",
     input: z.object({
       title: z.string().min(1).max(200),
       text: z.string().min(1).max(200_000),
@@ -256,7 +256,7 @@ export const diagramTools = [
     name: "hub_edit_diagram",
     area: "context",
     description:
-      "Refine a diagram with a few semantic edits: add_node, remove_node, rename_node, add_edge, remove_edge, move_to_group, set_node (shape, colour, align, valign), set_curve, set_edge (an arrow's label, curve, line style, arrows, width, head, lineColor, wrap, autoSides, via waypoints; by id or from/to), or patch (one unique find/replace). Two blocks can have several arrows: add_edge adds one unless the same arrow (same way round, same label) is there, which it then changes; set_edge by from/to needs the id when several join them. set_curve moves the arrows drawn the old default way. Keeps ids, locks, layout and the text's comments. Re-validates. A locked block cannot be removed or moved. A sequence diagram takes only patch. A write waits for Apply.",
+      "Refine a diagram with a few semantic edits: add_node, remove_node, rename_node, add_edge, remove_edge, move_to_group, set_node (shape, colour, align, valign), set_curve, set_edge (an arrow's label, curve, line style, arrows, width, head, lineColor, wrap, autoSides, via waypoints; by id or from/to), or patch (one unique find/replace). Two blocks can have several arrows: add_edge adds one unless the same arrow (same way round, same label) is there, which it then changes; set_edge by from/to needs the id when several join them. set_curve moves the arrows drawn the old default way. Keeps ids, locks, layout and the text's comments. Re-validates. A locked block cannot be removed or moved. A sequence, gantt, radar, venn or sankey diagram takes only patch. A write waits for Apply.",
     input: z.object({
       diagramId: z.string().uuid(),
       ops: z

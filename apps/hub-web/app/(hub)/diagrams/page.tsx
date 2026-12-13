@@ -7,6 +7,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { DIAGRAM_TEMPLATES } from "@ensemble/block-diagrams/templates";
 import {
   ArrowLeftRight,
+  Blend,
+  ChartGantt,
   CircleDot,
   Database,
   Flag,
@@ -15,11 +17,13 @@ import {
   Milestone,
   Network,
   Plus,
+  Radar,
   Route,
   Search,
   Server,
   Shapes,
   Share2,
+  Split,
   Waypoints,
   Workflow,
   X,
@@ -45,6 +49,10 @@ const TEMPLATE_ICONS: Record<string, LucideIcon> = {
   network: Share2,
   er: Database,
   sequence: ArrowLeftRight,
+  gantt: ChartGantt,
+  radar: Radar,
+  venn: Blend,
+  sankey: Split,
   state: CircleDot,
   plan: ListChecks,
 };

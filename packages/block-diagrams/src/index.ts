@@ -56,6 +56,11 @@ export type {
   FrameKind,
   MessageKind,
   SequenceChart,
+  GanttChart,
+  GanttTask,
+  RadarChart,
+  VennChart,
+  SankeyChart,
   SequenceParticipant,
   SequenceStep,
   PaletteColor,
@@ -114,9 +119,13 @@ export type { EdgeRoute, RouteHint, RouteInput } from "./route.js";
 export type { DiagramTheme, Paint } from "./palette.js";
 export { lineDash, renderDiagramSvg } from "./svg.js";
 export { EXTERNAL_DASH, FLAG_PAINT, FOCAL_PAINT, FOOTER_GAP, FOOTER_HEIGHT, blockLook, flagBox, flagMark, flagText, footerBox } from "./look.js";
-export { FOCAL_LIMIT, KIND_BUDGETS, SEQUENCE_BUDGET, resolveKind } from "./kinds.js";
+export { FOCAL_LIMIT, GANTT_BUDGET, KIND_BUDGETS, RADAR_BUDGET, SANKEY_BUDGET, SEQUENCE_BUDGET, VENN_BUDGET, resolveKind } from "./kinds.js";
 export { chartKindOf, chartToMermaid, explainChart, parseChart, printChart, renderChartSvg } from "./charts.js";
 export { mermaidSequenceToText, sequenceGeometry, type SequenceGeometry } from "./sequence.js";
+export { ganttGeometry, mermaidGanttToText, resolveGantt, type GanttGeometry, type GanttTimes } from "./gantt.js";
+export { mermaidRadarToText, radarGeometry, type RadarGeometry } from "./radar.js";
+export { vennGeometry, type VennGeometry } from "./venn.js";
+export { mermaidSankeyToText, sankeyGeometry, sankeyStages, type SankeyGeometry } from "./sankey.js";
 export type { SvgOptions, SvgOverlay } from "./svg.js";
 export {
   addBlock,

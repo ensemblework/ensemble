@@ -35,10 +35,18 @@ const KIND_SENTENCE: Record<string, string> = {
   state: "It is a state machine.",
 };
 
+const CHART_SENTENCE: Record<string, string> = {
+  sequence: "It is a sequence diagram.",
+  gantt: "It is a Gantt chart.",
+  radar: "It is a radar chart.",
+  venn: "It is a Venn diagram.",
+  sankey: "It is a Sankey diagram.",
+};
+
 /** Plain language for someone who does not write software. */
 export function explainDiagram(model: DiagramModel): string {
   const title = model.meta.title.trim() || "This diagram";
-  if (model.chart) return [`${title}. It is a ${model.chart.kind} diagram.`, ...explainChart(model)].join(" ");
+  if (model.chart) return [`${title}. ${CHART_SENTENCE[model.chart.kind]}`, ...explainChart(model)].join(" ");
   const kind = model.meta.type ? KIND_SENTENCE[model.meta.type] : undefined;
   const lines = [`${title}. ${kind && model.meta.type === "current-state" ? kind : [kind, sentence(model.meta.direction)].filter(Boolean).join(" ")}`];
   const focal = Object.values(model.nodes).filter((node) => node.role === "focal").map((node) => node.label);

@@ -24,6 +24,20 @@ const KIND_WORDS: Record<string, DiagramKind> = {
   sequencediagram: "sequence",
   lifeline: "sequence",
   lifelines: "sequence",
+  gantt: "gantt",
+  "gantt-chart": "gantt",
+  timeline: "gantt",
+  roadmap: "gantt",
+  schedule: "gantt",
+  radar: "radar",
+  "radar-chart": "radar",
+  spider: "radar",
+  "spider-chart": "radar",
+  venn: "venn",
+  "venn-diagram": "venn",
+  sankey: "sankey",
+  "sankey-diagram": "sankey",
+  "sankey-beta": "sankey",
 };
 
 /** The kind a `type` word names, or null. */
@@ -34,7 +48,7 @@ export function resolveKind(word: string): DiagramKind | null {
 }
 
 /** The kinds a person can name, for messages. */
-export const KIND_LIST = "flowchart, architecture, current-state, state or sequence";
+export const KIND_LIST = "flowchart, architecture, current-state, state, sequence, gantt, radar, venn or sankey";
 
 /**
  * How much one diagram of a kind should hold before it reads better split in two, adapted from
@@ -49,6 +63,18 @@ export const KIND_BUDGETS: Partial<Record<DiagramKind, { blocks: number; lines: 
 
 /** Sequence: lifelines and messages before it reads better as two diagrams. */
 export const SEQUENCE_BUDGET = { lifelines: 5, messages: 12 } as const;
+
+/** Gantt: tasks and milestones together. */
+export const GANTT_BUDGET = { tasks: 12 } as const;
+
+/** Radar: axes and series. Fewer than three axes is not a shape. */
+export const RADAR_BUDGET = { axes: 5, series: 5, minAxes: 3 } as const;
+
+/** Venn: two or three sets; four circles cannot show every overlap. */
+export const VENN_BUDGET = { sets: 3 } as const;
+
+/** Sankey: columns of nodes and flows between them. */
+export const SANKEY_BUDGET = { stages: 3, flows: 12 } as const;
 
 /** More focal blocks than this and nothing stands out. */
 export const FOCAL_LIMIT = 2;

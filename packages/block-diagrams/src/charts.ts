@@ -4,7 +4,36 @@ import { resolveKind } from "./kinds.js";
 import { footerBox } from "./look.js";
 import { emptyModel, isChartKind, type ChartKind, type DiagramModel, type ParseResult } from "./model.js";
 import { DIAGRAM_DOT, DIAGRAM_LINE, DIAGRAM_PAPER, PALETTE, type DiagramTheme } from "./palette.js";
+import { explainGantt, ganttSvg, ganttToMermaid, parseGantt, printGantt } from "./gantt.js";
+import { explainRadar, parseRadar, printRadar, radarSvg, radarToMermaid } from "./radar.js";
+import { explainSankey, parseSankey, printSankey, sankeySvg, sankeyToMermaid } from "./sankey.js";
 import { explainSequence, parseSequence, printSequence, sequenceSvg, sequenceToMermaid } from "./sequence.js";
+import { explainVenn, parseVenn, printVenn, vennSvg, vennToMermaid } from "./venn.js";
+import type { ChartLine } from "./chart-text.js";
+import type { DiagramChart } from "./model.js";
+
+type Box = { x: number; y: number; w: number; h: number };
+
+/** What each chart kind brings: its statements, its drawing, its words and its Mermaid. */
+interface ChartKit<C extends DiagramChart> {
+  parse(lines: ChartLine[], model: DiagramModel, report: ChartReport): C;
+  print(chart: C): string[];
+  svg(chart: C, theme: DiagramTheme, paper: string): { markup: string; bounds: Box };
+  explain(chart: C): string[];
+  mermaid(model: DiagramModel, chart: C): string;
+}
+
+const KITS: { [K in ChartKind]: ChartKit<Extract<DiagramChart, { kind: K }>> } = {
+  sequence: { parse: parseSequence, print: printSequence, svg: sequenceSvg, explain: explainSequence, mermaid: sequenceToMermaid },
+  gantt: { parse: parseGantt, print: printGantt, svg: ganttSvg, explain: explainGantt, mermaid: ganttToMermaid },
+  radar: { parse: parseRadar, print: printRadar, svg: radarSvg, explain: explainRadar, mermaid: radarToMermaid },
+  venn: { parse: parseVenn, print: printVenn, svg: vennSvg, explain: explainVenn, mermaid: vennToMermaid },
+  sankey: { parse: parseSankey, print: printSankey, svg: sankeySvg, explain: explainSankey, mermaid: sankeyToMermaid },
+};
+
+function kit(kind: ChartKind): ChartKit<DiagramChart> {
+  return KITS[kind] as unknown as ChartKit<DiagramChart>;
+}
 
 /** The chart kind a text's `type` line names, or null for blocks and lines. Only lines before the first statement count. */
 export function chartKindOf(source: string): ChartKind | null {
@@ -35,7 +64,7 @@ export function parseChart(source: string, kind: ChartKind): ParseResult {
       else report.error(line, 'Write the footer in quotes: footer "One sentence the picture argues".', text);
     }
   }
-  model.chart = parseSequence(lines, model, report);
+  model.chart = kit(kind).parse(lines, model, report);
   return { model, diagnostics: report.diagnostics };
 }
 
@@ -44,7 +73,7 @@ export function printChart(model: DiagramModel): string {
   const chart = model.chart!;
   const lines = [`type ${chart.kind}`];
   if (model.meta.title.trim()) lines.push(`title ${model.meta.title.trim()}`);
-  const body = printSequence(chart);
+  const body = kit(chart.kind).print(chart);
   if (body.length) lines.push("", ...body);
   if (model.meta.footer?.trim()) lines.push("", `footer ${quoteText(model.meta.footer.trim())}`);
   return `${lines.join("\n")}\n`;
@@ -54,7 +83,7 @@ export function printChart(model: DiagramModel): string {
 export function renderChartSvg(model: DiagramModel, theme: DiagramTheme): string {
   const paper = DIAGRAM_PAPER[theme];
   const ink = DIAGRAM_LINE[theme];
-  const drawn = sequenceSvg(model.chart!, theme, paper);
+  const drawn = kit(model.chart!.kind).svg(model.chart!, theme, paper);
   const footer = model.meta.footer?.trim() ? footerBox([drawn.bounds]) : null;
   const boxes = [drawn.bounds, ...(footer ? [footer] : [])];
   let minX = Math.min(...boxes.map((box) => box.x)) - 36;
@@ -83,12 +112,12 @@ export function renderChartSvg(model: DiagramModel, theme: DiagramTheme): string
 
 /** Explain's sentences for a chart, after its title. */
 export function explainChart(model: DiagramModel): string[] {
-  const sentences = explainSequence(model.chart!);
+  const sentences = kit(model.chart!.kind).explain(model.chart!);
   if (model.meta.footer?.trim()) sentences.push(`${model.meta.footer.trim().replace(/[.!?]$/, "")}.`);
   return sentences;
 }
 
 /** Copy as Mermaid for a chart. */
 export function chartToMermaid(model: DiagramModel): string {
-  return sequenceToMermaid(model, model.chart!);
+  return kit(model.chart!.kind).mermaid(model, model.chart!);
 }

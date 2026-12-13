@@ -1,4 +1,5 @@
 import type { Diagnostic } from "./model.js";
+import { labelMetrics } from "./shapes.js";
 
 /** One word or quoted string on a chart line, with where it sits in the whole text. */
 export interface ChartToken {
@@ -118,4 +119,41 @@ export function escapeXml(value: string): string {
 
 export function round(value: number): number {
   return Math.round(value * 100) / 100;
+}
+
+/** "a", "a and b", "a, b and c". */
+export function listNames(names: string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/** An id made from any name, unique among those already made. */
+export function slugId(raw: string, used: Map<string, string>, fallback = "item"): string {
+  const known = used.get(raw);
+  if (known) return known;
+  let id = raw.trim().replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^[^A-Za-z_]+/, "").replace(/[_-]+$/, "");
+  if (!id) id = fallback;
+  let unique = id;
+  let n = 2;
+  const taken = new Set(used.values());
+  while (taken.has(unique)) unique = `${id}_${n++}`;
+  used.set(raw, unique);
+  return unique;
+}
+
+/** A plain number for text and labels: no trailing zeros, at most two decimals. */
+export function numberText(value: number): string {
+  return String(Math.round(value * 100) / 100);
+}
+
+/** A number token, or null. */
+export function readNumber(token: ChartToken | undefined): number | null {
+  if (!token || token.quoted) return null;
+  const value = Number(token.value);
+  return /^-?\d+(?:\.\d+)?$/.test(token.value) && Number.isFinite(value) ? value : null;
+}
+
+/** Width of text at a font size, as the block labels measure it. */
+export function textWidth(text: string, size: number): number {
+  return text.length * labelMetrics({ size }, size).char;
 }

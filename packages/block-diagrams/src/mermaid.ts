@@ -1,4 +1,7 @@
 import { chartToMermaid, parseChart } from "./charts.js";
+import { mermaidGanttToText } from "./gantt.js";
+import { mermaidRadarToText } from "./radar.js";
+import { mermaidSankeyToText } from "./sankey.js";
 import { mermaidSequenceToText } from "./sequence.js";
 import {
   emptyModel,
@@ -50,11 +53,21 @@ export function toMermaid(model: DiagramModel): string {
   return `${lines.join("\n")}\n`;
 }
 
+const MERMAID_FIRST = /^(flowchart|graph|sequenceDiagram|gantt|radar-beta|sankey-beta|sankey)\b(?![-\w])/i;
+
+/** Mermaid chart types read as Ensemble chart kinds: the first word, the kind and how its text is rewritten. */
+const MERMAID_CHARTS = [
+  { first: /^sequenceDiagram\b/i, kind: "sequence", name: "sequence diagram", convert: mermaidSequenceToText },
+  { first: /^gantt\b/i, kind: "gantt", name: "Gantt chart", convert: mermaidGanttToText },
+  { first: /^radar(-beta)?\b/i, kind: "radar", name: "radar chart", convert: mermaidRadarToText },
+  { first: /^sankey(-beta)?\b/i, kind: "sankey", name: "Sankey diagram", convert: mermaidSankeyToText },
+] as const;
+
 export function looksLikeMermaid(text: string): boolean {
   for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("%%") || trimmed.startsWith("#") || trimmed.startsWith("//")) continue;
-    return /^(flowchart|graph|sequenceDiagram)\b/i.test(trimmed);
+    return MERMAID_FIRST.test(trimmed);
   }
   return false;
 }
@@ -309,13 +322,14 @@ export function importMermaid(text: string): ParseResult {
     return { model, diagnostics };
   }
   const first = text.replace(/^\uFEFF/, "").split(/\r?\n/).map((line) => line.trim()).find((line) => line && !line.startsWith("%%"));
-  if (first && /^sequenceDiagram\b/i.test(first)) {
-    const converted = mermaidSequenceToText(text);
-    const parsed = parseChart(converted.text, "sequence");
+  const chart = first ? MERMAID_CHARTS.find((entry) => entry.first.test(first)) : undefined;
+  if (chart) {
+    const converted = chart.convert(text);
+    const parsed = parseChart(converted.text, chart.kind);
     parsed.diagnostics.unshift({
       line: 1,
       severity: "warning",
-      message: `Read as a Mermaid sequence diagram. Saving it writes Ensemble diagram language.${converted.dropped.length ? ` Left out: ${converted.dropped.join(", ")}.` : ""}`,
+      message: `Read as a Mermaid ${chart.name}. Saving it writes Ensemble diagram language.${converted.dropped.length ? ` Left out: ${converted.dropped.join(", ")}.` : ""}`,
     });
     return parsed;
   }
