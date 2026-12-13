@@ -25,7 +25,7 @@ after(async () => {
       for (const check of checks) assert.ok(covered.get(route)?.has(check), `Unexecuted coverage claim: ${check} ${route}`);
     }
   } finally {
-    await harness.close();
+    await harness.close({ endRuns: true });
   }
 });
 

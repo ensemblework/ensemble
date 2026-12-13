@@ -31,13 +31,14 @@ test("a thread the ChatGPT app held is resumed once the app lets go", async () =
 test("a thread the app holds for the whole wait is busy, not gone; any other refusal is thrown at once", async () => {
   const held = server(Number.POSITIVE_INFINITY);
   const started = Date.now();
-  await assert.rejects(resumeCodexThread(held.request, { threadId: "thread-1" }, { signal: new AbortController().signal, everyMs: 10, limitMs: 60 }), (error: unknown) => {
+  // A wait of 30 tries of 10 ms: a loaded runner that stretches each pause still fits five in it.
+  await assert.rejects(resumeCodexThread(held.request, { threadId: "thread-1" }, { signal: new AbortController().signal, everyMs: 10, limitMs: 300 }), (error: unknown) => {
     assert.ok(error instanceof CodexThreadBusy);
     assert.match(error.message, ACTIVE_WRITER);
-    assert.ok(error.waitedMs >= 60);
+    assert.ok(error.waitedMs >= 300);
     return true;
   });
-  assert.ok(Date.now() - started < 1_000);
+  assert.ok(Date.now() - started < 5_000, "the limit ends the wait");
   assert.ok(held.calls.length >= 5, "tried again until the limit");
 
   const gone = server(0, "no rollout found for thread id thread-1");

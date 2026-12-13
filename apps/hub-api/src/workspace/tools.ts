@@ -270,7 +270,13 @@ const CODE: ToolSpec[] = [
  * `opens`: Ensemble's own model loop, so view_attachment is offered. read_attachment (a file's
  * extracted text) is off while EXTRACTED_TEXT_TO_MODELS is off (files/extracted-text-policy.ts).
  */
-const CONTEXT: ToolSpec[] = CONTEXT_TOOL_SPECS.map((spec) => ({ name: spec.name, description: spec.description, parameters: spec.parameters as unknown as Record<string, unknown> }));
+/**
+ * Built on first use: context-tools.ts imports modules that import this file back, so reading
+ * CONTEXT_TOOL_SPECS while this module loads throws when an entry point reaches this file first.
+ */
+let contextSpecs: ToolSpec[] | undefined;
+const CONTEXT = (): ToolSpec[] =>
+  (contextSpecs ??= CONTEXT_TOOL_SPECS.map((spec) => ({ name: spec.name, description: spec.description, parameters: spec.parameters as unknown as Record<string, unknown> })));
 
 /** Ensemble's own web search and page reading: left out of a run whose owner has that beta off (`webOff`, node/web-beta.ts). */
 const RUN_WEB: ReadonlySet<string> = new Set(["web_search", "fetch_url"]);
@@ -278,8 +284,8 @@ const RUN_WEB: ReadonlySet<string> = new Set(["web_search", "fetch_url"]);
 export function toolSpecs(kind: string, network: boolean, opens = false, webOff = false): ToolSpec[] {
   const files = [...(EXTRACTED_TEXT_TO_MODELS ? [READ_ATTACHMENT] : []), ...(opens ? [VIEW_ATTACHMENT] : [])];
   const research = webOff ? RESEARCH.filter((spec) => !RUN_WEB.has(spec.name)) : RESEARCH;
-  if (kind === "research") return [...research, SAVE_ATTACHMENT, READ_PAGE, READ_DIAGRAM, ...files, ...CONTEXT, ...COMMON];
-  return [...CODE, SAVE_ATTACHMENT, READ_PAGE, READ_DIAGRAM, ...files, ...CONTEXT, ...(network ? research : []), ...COMMON];
+  if (kind === "research") return [...research, SAVE_ATTACHMENT, READ_PAGE, READ_DIAGRAM, ...files, ...CONTEXT(), ...COMMON];
+  return [...CODE, SAVE_ATTACHMENT, READ_PAGE, READ_DIAGRAM, ...files, ...CONTEXT(), ...(network ? research : []), ...COMMON];
 }
 
 export const chatSpecs = (specs: ToolSpec[]) => specs.map((spec) => ({ type: "function", function: spec }));
