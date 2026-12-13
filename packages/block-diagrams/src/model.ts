@@ -33,6 +33,23 @@ export const SHAPE_IDS = [
 ] as const;
 export type ShapeId = (typeof SHAPE_IDS)[number];
 
+/**
+ * What kind of diagram the text is (`type architecture`). A diagram with no `type` is a plain block
+ * diagram. Graph kinds are blocks and lines laid out by ELK; each only adds conventions on top.
+ */
+export const GRAPH_KINDS = ["block", "flowchart", "architecture", "current-state", "state"] as const;
+export const DIAGRAM_KINDS = [...GRAPH_KINDS] as const;
+export type DiagramKind = (typeof DIAGRAM_KINDS)[number];
+
+/** The kind a model is, `block` when it names none. */
+export function kindOf(model: { meta: { type?: DiagramKind } }): DiagramKind {
+  return model.meta.type ?? "block";
+}
+
+/** `focal` draws a block in the accent colour (one or two per diagram); `external` draws it dashed and muted, outside the system. */
+export const NODE_ROLES = ["focal", "external"] as const;
+export type NodeRole = (typeof NODE_ROLES)[number];
+
 export const DIRECTIONS = ["down", "up", "left", "right"] as const;
 export type Direction = (typeof DIRECTIONS)[number];
 
@@ -125,6 +142,10 @@ export interface DiagramNode {
   valign?: VAlign;
   /** Stacking order among blocks and text boxes: higher is drawn over lower. Absent is 0. */
   z?: number;
+  /** Accent (`focal`) or outside the system (`external`). Absent is an ordinary block. */
+  role?: NodeRole;
+  /** A pain point, drawn as a small red tag on the block's corner. */
+  flag?: string;
 }
 
 export interface DiagramGroup {
@@ -214,8 +235,11 @@ export interface LayoutBox {
  */
 export interface DiagramModel {
   version: typeof DIAGRAM_VERSION;
-  /** `spacing`: room between blocks in a row and between rows, in px, for layout. Absent is the default. */
-  meta: { title: string; direction: Direction; curve: Curve; spacing?: Spacing };
+  /**
+   * `spacing`: room between blocks in a row and between rows, in px, for layout. Absent is the default.
+   * `type`: the kind of diagram; absent is a plain block diagram. `footer`: a bar across the bottom of the diagram.
+   */
+  meta: { title: string; direction: Direction; curve: Curve; spacing?: Spacing; type?: DiagramKind; footer?: string };
   nodes: Record<string, DiagramNode>;
   groups: Record<string, DiagramGroup>;
   edges: Record<string, DiagramEdge>;
@@ -239,6 +263,8 @@ export const diagramModelSchema = z.object({
     direction: z.enum(DIRECTIONS),
     curve: z.enum(CURVES).default("straight"),
     spacing: z.object({ node: z.number(), layer: z.number() }).optional(),
+    type: z.enum(DIAGRAM_KINDS).optional(),
+    footer: z.string().optional(),
   }),
   nodes: z.record(
     z.string(),
@@ -252,6 +278,8 @@ export const diagramModelSchema = z.object({
       align: z.enum(ALIGNS).optional(),
       valign: z.enum(VALIGNS).optional(),
       z: z.number().int().optional(),
+      role: z.enum(NODE_ROLES).optional(),
+      flag: z.string().optional(),
     }),
   ),
   groups: z.record(

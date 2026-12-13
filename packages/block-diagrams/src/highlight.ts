@@ -11,6 +11,10 @@ export interface DiagramToken {
 }
 
 const KEYWORDS = new Set([
+  "footer",
+  "focal",
+  "external",
+  "flag",
   "title",
   "direction",
   "spacing",

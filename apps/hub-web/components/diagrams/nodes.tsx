@@ -1,7 +1,7 @@
 "use client";
 
 import { Handle, NodeResizer, Position, type Node, type NodeProps } from "@xyflow/react";
-import { LABEL_SIZE, labelMetrics, labelPadding, outlineSize, paintFor, shapeGeometry, showsLabel, textFrame, textStyle, type Align, type PortName, type ShapeId, type TextStyle, type VAlign } from "@ensemble/block-diagrams";
+import { FLAG_PAINT, LABEL_SIZE, PALETTE, blockLook, flagBox, flagText, labelMetrics, labelPadding, outlineSize, shapeGeometry, showsLabel, textFrame, textStyle, type Align, type NodeRole, type PortName, type ShapeId, type TextStyle, type VAlign } from "@ensemble/block-diagrams";
 import { Lock } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
 import { useDiagramTheme } from "./glyph";
@@ -22,6 +22,10 @@ export type ShapeNodeData = Sizing & {
   font?: TextStyle;
   align?: Align;
   valign?: VAlign;
+  /** Accent or outside the system. */
+  role?: NodeRole;
+  /** A pain point, drawn as a red tag on the corner. */
+  flag?: string;
   locked: boolean;
   /** Locked itself or inside a locked group: it cannot be dragged or resized. */
   held?: boolean;
@@ -105,7 +109,7 @@ export function ShapeNode({ data, selected, width, height }: NodeProps<Node<Shap
   const h = height || data.height;
   const drawn = outlineSize(data.shape, w, h);
   const geometry = shapeGeometry(data.shape, drawn.w, drawn.h);
-  const paint = paintFor(data.shape, data.color, theme);
+  const paint = blockLook(data, theme);
   const metrics = labelMetrics(data.font);
   const lines = Math.max(1, Math.floor(textFrame(data.shape, w, h).h / metrics.line));
   const [editing, setEditing] = useState(false);
@@ -129,7 +133,8 @@ export function ShapeNode({ data, selected, width, height }: NodeProps<Node<Shap
           d={geometry.outline}
           fill={geometry.filled ? paint.fill : "none"}
           stroke={selected ? "var(--accent)" : paint.stroke}
-          strokeWidth={selected ? 1.75 : 1.35}
+          strokeWidth={selected || data.role === "focal" ? 1.75 : 1.35}
+          strokeDasharray={paint.dash}
           strokeLinejoin="round"
           strokeLinecap="round"
         />
@@ -181,6 +186,7 @@ export function ShapeNode({ data, selected, width, height }: NodeProps<Node<Shap
         </div>
       ) : null}
       {data.locked ? <span className="diagram-lock">Locked</span> : null}
+      {data.flag ? <DiagramFlag flag={data.flag} w={w} h={h} theme={theme} /> : null}
       {PORTS.map((port) => {
         const point = geometry.ports[port];
         return (
@@ -195,6 +201,40 @@ export function ShapeNode({ data, selected, width, height }: NodeProps<Node<Shap
           />
         );
       })}
+    </div>
+  );
+}
+
+/** A pain point's red tag on the block's top right corner, where exports draw it. */
+function DiagramFlag({ flag, w, h, theme }: { flag: string; w: number; h: number; theme: "light" | "dark" }) {
+  const tag = flagBox({ x: 0, y: 0, w, h }, flag);
+  const paint = FLAG_PAINT[theme];
+  return (
+    <span
+      className="pointer-events-none absolute flex items-center gap-[5px] whitespace-nowrap font-semibold"
+      style={{ left: tag.x, top: tag.y, width: tag.w, height: tag.h, borderRadius: tag.h / 2, background: paint.fill, border: `1px solid ${paint.stroke}`, color: paint.text, fontSize: 10.5, paddingLeft: 4 }}
+      title={flag}
+    >
+      <span aria-hidden className="flex items-center justify-center rounded-full" style={{ width: 10, height: 10, background: paint.text, color: paint.fill, fontSize: 8.5, fontWeight: 800 }}>
+        !
+      </span>
+      {flagText(flag)}
+    </span>
+  );
+}
+
+export type FooterNodeData = { text: string; width: number; height: number };
+
+/** The diagram's footer bar. It is written in the text, so it is not selected or moved on the canvas. */
+export function FooterNode({ data }: NodeProps<Node<FooterNodeData>>) {
+  const theme = useDiagramTheme();
+  const slate = PALETTE[theme].slate;
+  return (
+    <div
+      className="pointer-events-none flex items-center justify-center truncate px-3 font-semibold"
+      style={{ width: data.width, height: data.height, borderRadius: 6, background: slate.fill, border: `1px solid ${slate.stroke}`, color: slate.text, fontSize: 12 }}
+    >
+      {data.text}
     </div>
   );
 }

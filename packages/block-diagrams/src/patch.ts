@@ -1,7 +1,7 @@
 import { looksLikeMermaid } from "./mermaid.js";
 import type { DiagramModel } from "./model.js";
 import { parseDiagram, parseSource, type SourceParse, type SourceStatement } from "./parse.js";
-import { ownLock, printDiagram, printEdge, printGroup, printGroupHeader, printLayoutRow, printNode, printSpacing, printText, printTitle } from "./print.js";
+import { ownLock, printDiagram, printEdge, printFooter, printGroup, printGroupHeader, printLayoutRow, printNode, printSpacing, printText, printTitle } from "./print.js";
 
 /** JSON with sorted keys and no undefined values, so two equal objects give the same string. */
 function stable(value: unknown): string {
@@ -28,7 +28,7 @@ function meaning(model: DiagramModel): string {
     if (owners.has(id)) layout[id] = { x: round(box.x), y: round(box.y), w: round(box.w), h: round(box.h) };
   }
   return stable({
-    meta: { ...model.meta, title: model.meta.title.trim() },
+    meta: { ...model.meta, title: model.meta.title.trim(), type: model.meta.type === "block" ? undefined : model.meta.type, footer: model.meta.footer?.trim() || undefined },
     nodes: model.nodes,
     groups: model.groups,
     texts: model.texts,
@@ -122,7 +122,7 @@ function patch(source: string, parsed: SourceParse, next: DiagramModel, everyRef
   const lastOf = (list: SourceStatement[]) => list[list.length - 1];
 
   // Title, direction and the diagram's curve.
-  const meta = (kind: "title" | "direction" | "curve" | "spacing", text: string | null, after: SourceStatement | undefined) => {
+  const meta = (kind: "type" | "footer" | "title" | "direction" | "curve" | "spacing", text: string | null, after: SourceStatement | undefined) => {
     const found = of(kind);
     if (found.length) {
       for (const item of found.slice(0, -1)) plan.drop(item.line);
@@ -130,6 +130,10 @@ function patch(source: string, parsed: SourceParse, next: DiagramModel, everyRef
       plan.set(last.line, text == null ? [] : [`${plan.pad(last.line)}${text}`]);
     } else if (text != null) plan.insert(after ? after.line : 0, [text]);
   };
+  const kindOf = (model: DiagramModel) => (model.meta.type && model.meta.type !== "block" ? model.meta.type : null);
+  if (kindOf(next) !== kindOf(before)) meta("type", kindOf(next) ? `type ${kindOf(next)}` : null, undefined);
+  const footer = next.meta.footer?.trim() ?? "";
+  if (footer !== (before.meta.footer?.trim() ?? "")) meta("footer", footer ? printFooter(footer) : null, lastOf(of("spacing")) ?? lastOf(of("curve")) ?? lastOf(of("direction")) ?? lastOf(of("title")));
   const title = next.meta.title.trim();
   if (title !== before.meta.title.trim()) meta("title", title ? printTitle(title) : null, undefined);
   if (next.meta.direction !== before.meta.direction) meta("direction", `direction ${next.meta.direction}`, lastOf(of("title")));

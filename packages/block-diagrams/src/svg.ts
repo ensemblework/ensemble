@@ -1,7 +1,8 @@
 import { textStyle, type Align, type DiagramModel, type LayoutBox, type ShapeId, type TextStyle, type VAlign } from "./model.js";
-import { DIAGRAM_DOT, DIAGRAM_LINE, DIAGRAM_PAPER, PALETTE, lineColor, paintFor, type DiagramTheme } from "./palette.js";
+import { DIAGRAM_DOT, DIAGRAM_LINE, DIAGRAM_PAPER, PALETTE, lineColor, type DiagramTheme } from "./palette.js";
 import { edgeLabelLines, edgeLabelSize, labelSpots, refitGroups } from "./layout.js";
 import { drawLine, routeAll, routeHints } from "./route.js";
+import { blockLook, FLAG_PAINT, flagBox, flagMark, flagText, footerBox } from "./look.js";
 import { LABEL_SIZE, labelMetrics, nodeSize, outlineSize, shapeGeometry, showsLabel, textFrame, textSize, wrapLabel } from "./shapes.js";
 
 function escapeXml(value: string): string {
@@ -107,6 +108,19 @@ function loopBoxes(model: DiagramModel, layout: Record<string, LayoutBox>, hints
   return boxes;
 }
 
+/** A pain point's red tag on a block's corner. */
+function flagSvg(flag: string, box: LayoutBox, theme: DiagramTheme): string {
+  const tag = flagBox(box, flag);
+  const paint = FLAG_PAINT[theme];
+  const mark = flagMark(tag);
+  return [
+    `<rect x="${n(tag.x)}" y="${n(tag.y)}" width="${n(tag.w)}" height="${n(tag.h)}" rx="${n(tag.h / 2)}" fill="${paint.fill}" stroke="${paint.stroke}" stroke-width="1" />`,
+    `<circle cx="${n(mark.cx)}" cy="${n(mark.cy)}" r="${mark.r}" fill="${paint.text}" />`,
+    `<text x="${n(mark.cx)}" y="${n(mark.cy + 0.5)}" text-anchor="middle" dominant-baseline="middle" font-size="8.5" font-weight="800" fill="${paint.fill}">!</text>`,
+    `<text x="${n(tag.x + 18)}" y="${n(tag.y + tag.h / 2 + 0.5)}" dominant-baseline="middle" font-size="10.5" font-weight="650" fill="${paint.text}">${escapeXml(flagText(flag))}</text>`,
+  ].join("");
+}
+
 /** Headless SVG. The interactive canvas is a separate renderer; a native app can draw this path data too. */
 export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}): string {
   const theme = options.theme ?? "light";
@@ -115,7 +129,10 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
   const muted = PALETTE[theme].slate.stroke;
   const layout = boxesFor(model);
   const hints = routeHints(model, layout);
-  const values = [...Object.values(layout), ...loopBoxes(model, layout, hints)];
+  const drawn = [...Object.values(layout), ...loopBoxes(model, layout, hints)];
+  const flags = Object.entries(model.nodes).flatMap(([id, node]) => (node.flag && layout[id] ? [flagBox(layout[id]!, node.flag)] : []));
+  const footer = model.meta.footer?.trim() ? footerBox([...drawn, ...flags]) : null;
+  const values = [...drawn, ...flags, ...(footer ? [footer] : [])];
   const overlay = options.overlay?.(layout) ?? null;
   const marks = overlay?.bounds;
   let minX = (values.length ? Math.min(...values.map((box) => box.x)) : 0) - 36;
@@ -202,14 +219,21 @@ export function renderDiagramSvg(model: DiagramModel, options: SvgOptions = {}):
     if (!node) continue;
     const drawn = outlineSize(node.shape, box.w, box.h);
     const geometry = shapeGeometry(node.shape, drawn.w, drawn.h);
-    const tone = paintFor(node.shape, node.color, theme);
+    const tone = blockLook(node, theme);
     const fill = geometry.filled ? tone.fill : "none";
+    const dash = tone.dash ? ` stroke-dasharray="${tone.dash}"` : "";
     parts.push(`<g transform="translate(${box.x} ${box.y})" filter="url(#udl-shadow)"${marked}>`);
-    parts.push(`<path d="${geometry.outline}" fill="${fill}" stroke="${tone.stroke}" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round" />`);
+    parts.push(`<path d="${geometry.outline}" fill="${fill}" stroke="${tone.stroke}" stroke-width="${node.role === "focal" ? 1.75 : 1.35}" stroke-linejoin="round" stroke-linecap="round"${dash} />`);
     if (geometry.details) parts.push(`<path d="${geometry.details}" fill="none" stroke="${tone.stroke}" stroke-width="1.15" stroke-linecap="round" />`);
     if (geometry.solid) parts.push(`<path d="${geometry.solid}" fill="${tone.stroke}" stroke="none" />`);
     parts.push(`</g>`);
     if (showsLabel(node.shape)) parts.push(labelBlock(node.label, node.shape, box, tone.text, node.font, node.align, node.valign));
+    if (node.flag) parts.push(flagSvg(node.flag, box, theme));
+  }
+  if (footer) {
+    const slate = PALETTE[theme].slate;
+    parts.push(`<rect x="${n(footer.x)}" y="${n(footer.y)}" width="${n(footer.w)}" height="${n(footer.h)}" rx="6" fill="${slate.fill}" stroke="${slate.stroke}" stroke-width="1" />`);
+    parts.push(`<text x="${n(footer.x + footer.w / 2)}" y="${n(footer.y + footer.h / 2)}" text-anchor="middle" dominant-baseline="middle" font-size="12" font-weight="600" fill="${slate.text}">${escapeXml(model.meta.footer!.trim())}</text>`);
   }
   function textBox(text: DiagramModel["texts"][string], box: LayoutBox, marked: string): string {
     const metrics = labelMetrics(text.font, LABEL_SIZE.text);

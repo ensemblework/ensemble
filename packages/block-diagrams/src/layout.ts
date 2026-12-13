@@ -457,7 +457,10 @@ export async function layoutDiagram(model: DiagramModel, fit?: LayoutFit): Promi
     const room = loopRoom.get(id);
     return { id, width: size.w + 2 * Math.round(room?.right ?? 0), height: size.h + 2 * Math.round(room?.top ?? 0) };
   };
+  // A current-state diagram keeps its zones (top-level groups) as columns in the order written.
+  const zones = working.meta.type === "current-state" ? (tree.groups.get(null) ?? []) : [];
   const compound = (id: string): ElkNode | null => {
+    const zone = zones.indexOf(id);
     const children = [
       ...(tree.groups.get(id) ?? []).map(compound).filter((child): child is ElkNode => child !== null),
       ...(tree.items.get(id) ?? []).map(leaf),
@@ -470,6 +473,7 @@ export async function layoutDiagram(model: DiagramModel, fit?: LayoutFit): Promi
         "elk.padding": `[top=${GROUP_PAD.top},left=${GROUP_PAD.x},bottom=${GROUP_PAD.bottom},right=${GROUP_PAD.x}]`,
         "elk.nodeSize.constraints": "MINIMUM_SIZE",
         "elk.nodeSize.minimum": `(${groupMinWidth(working.groups[id]?.label ?? id)}, 40)`,
+        ...(zone >= 0 ? { "elk.partitioning.partition": String(zone + 1) } : {}),
       },
       children,
     };
@@ -498,10 +502,12 @@ export async function layoutDiagram(model: DiagramModel, fit?: LayoutFit): Promi
       "elk.json.edgeCoords": "ROOT",
       "elk.padding": "[top=24,left=24,bottom=24,right=24]",
       ...(elbow ? { "elk.edgeRouting": "ORTHOGONAL" } : {}),
+      ...(zones.length ? { "elk.partitioning.activate": "true" } : {}),
     },
     children: [
       ...(tree.groups.get(null) ?? []).map(compound).filter((child): child is ElkNode => child !== null),
-      ...(tree.items.get(null) ?? []).map(leaf),
+      // Blocks outside every zone come before the first one.
+      ...(tree.items.get(null) ?? []).map((id) => (zones.length ? { ...leaf(id), layoutOptions: { "elk.partitioning.partition": "0" } } : leaf(id))),
     ],
     edges,
   };

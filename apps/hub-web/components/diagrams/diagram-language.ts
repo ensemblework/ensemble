@@ -3,7 +3,7 @@ import { foldService, LanguageSupport, StreamLanguage } from "@codemirror/langua
 import type { EditorState } from "@codemirror/state";
 import { hoverTooltip, type Tooltip } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { COLORS, SHAPE_IDS, scanLine, type DiagramModel, type DiagramToken } from "@ensemble/block-diagrams";
+import { COLORS, DIAGRAM_KINDS, SHAPE_IDS, scanLine, type DiagramModel, type DiagramToken } from "@ensemble/block-diagrams";
 
 const SHAPE_HELP: Record<string, string> = {
   rectangle: "A plain block.",
@@ -61,11 +61,13 @@ function completions(context: CompletionContext, model: DiagramModel | null): Co
   const line = context.state.doc.lineAt(context.pos);
   const before = line.text.slice(0, context.pos - line.from);
   const ids = model ? [...Object.keys(model.nodes), ...Object.keys(model.groups), ...Object.keys(model.texts)] : [];
-  const keywords = ["title", "direction", "curve", "node", "edge", "group", "text", "layout", "shape", "color", "locked", "font", "bold", "italic", "underline", "width", "head", "bend"].map(
+  const keywords = ["type", "title", "footer", "focal", "external", "flag", "direction", "curve", "node", "edge", "group", "text", "layout", "shape", "color", "locked", "font", "bold", "italic", "underline", "width", "head", "bend"].map(
     (label) => ({ label, type: "keyword" as const }),
   );
   let options: Completion[] = [];
-  if (/(?:shape|type|\(|\[)\s*[A-Za-z_]*$/i.test(before)) {
+  if (/^\s*type\s+[A-Za-z-]*$/i.test(before)) {
+    options = DIAGRAM_KINDS.map((label) => ({ label, type: "keyword", detail: "diagram type" }));
+  } else if (/(?:shape|type|\(|\[)\s*[A-Za-z_]*$/i.test(before)) {
     options = SHAPE_IDS.map((label) => ({ label, type: "type", detail: SHAPE_HELP[label] }));
   } else if (/(?:color|colour)\s*[#A-Za-z_]*$/i.test(before)) {
     options = COLORS.map((label) => ({ label, type: "constant", detail: "colour" }));
@@ -113,6 +115,11 @@ function describe(token: DiagramToken, model: DiagramModel | null): string | nul
       edge: "A line between blocks. Example: edge start > next : \"yes\"",
       group: "A frame around blocks. Close it with }.",
       title: "The name shown on the diagram.",
+      type: "At the top: the kind of diagram, such as architecture or current-state. After a block's label: its shape.",
+      footer: "A bar across the bottom of the diagram. Example: footer \"Reconciled by hand\"",
+      focal: "Draws the block in the accent colour. Keep it for the one or two that matter most.",
+      external: "Draws the block dashed and muted: it is outside the system.",
+      flag: "A pain point, drawn as a red tag on the block. Example: node a \"A\" flag \"Manual copy\"",
       direction: "Which way the diagram flows: down, up, left, or right.",
       curve: "How lines bend: straight, curved, or elbow (right angles).",
       straight: "A straight line from port to port.",

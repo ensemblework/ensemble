@@ -304,6 +304,55 @@ text caption "Runs at 02:00. Pages the on-call person if it fails."
 
 `textbox` is the same keyword as `text`. The note *shape* (`shape note`) is a block with a folded corner. Use `text` when you only want words.
 
+## Diagram types
+
+An optional `type` line, usually the first, says what kind of picture this is. A diagram without one is a plain block diagram, as before. The types here are graph types: the same blocks, lines and groups, with a few conventions and a budget for how much fits.
+
+| `type` | For | Reads |
+|---|---|---|
+| `flowchart` | steps and questions | down |
+| `architecture` | services, the stores they call, and what sits outside | right |
+| `current-state` | how things work today, one column per team or zone, with the pain points marked | right |
+| `state` | the states one thing goes through | right |
+
+`type block` is the same as no type. Short words work too (`flow`, `arch`, `current`, `state-machine`, `it current state`). An unknown word is a warning and the diagram stays a plain block diagram.
+
+Three words after a block's quoted label change how it reads:
+
+- `focal` marks the one or two blocks the picture is about. They are drawn in amber with a heavier border, in light and dark.
+- `external` marks something outside the system (a vendor, a partner, a bank). It is drawn dashed on a paler fill.
+- `flag "words"` pins a short red tag to the block's top-right corner, for a pain point. The tag shows up to 32 characters.
+
+`footer "words"` draws a bar under the whole diagram: the one sentence the picture argues.
+
+In a `current-state` diagram each top-level group is a column (a team, a system or a zone), kept left to right in the order the groups are written, even when a line runs back. It reads `right` unless a `direction` line says otherwise.
+
+```udl
+type current-state
+title Orders today
+curve elbow
+
+group sales "Sales" {
+  node crm "CRM" shape server
+}
+group ops "Operations" {
+  node sheet "Order sheet" shape document flag "Retyped by hand"
+}
+group finance "Finance" {
+  node ledger "Ledger" shape cylinder
+  node bank "Bank" shape cloud external
+}
+
+edge crm > sheet
+edge sheet > ledger
+edge bank > ledger : "statement"
+footer "Orders take two days to reach the ledger"
+```
+
+A typed diagram has a budget: up to 9 blocks, 12 lines and 2 `focal` blocks. Past it `hub_validate_diagram` and the editor warn; the diagram still saves and draws. Split a bigger picture in two, or group what repeats. Plain block diagrams have no budget.
+
+The *Architecture* and *Current state* templates start from these types. The types, their conventions and budgets are adapted from [diagram-design](https://github.com/cathrynlavery/diagram-design) (MIT).
+
 ## Layout and locked blocks
 
 Positions are not part of the story of the diagram. They live in `layout`, one block per line:
@@ -409,7 +458,10 @@ Other Mermaid diagram types (sequence, class, ER) are not this importer. Describ
 
 ### System architecture
 
+The billing API is what the picture is about, so it is `focal`; the email provider belongs to someone else, so it is `external`.
+
 ```udl
+type architecture
 title Billing system
 direction right
 
@@ -418,13 +470,13 @@ node web "Billing site" shape rounded
 node gw "Gateway" shape hexagon
 
 group platform "Platform" {
-  node api "Billing API" shape server
+  node api "Billing API" shape server focal
   node pay "Payments" shape rectangle
   node db "Ledger" shape cylinder
   node bus "Events" shape parallelogram
 }
 
-node mail "Email provider" shape cloud
+node mail "Email provider" shape cloud external
 
 edge user > web
 edge web > gw
@@ -612,12 +664,15 @@ start > form
 
 ```text
 document   = { statement }
-statement  = title | direction | curve | spacing | node | edge | group | text | layout | comment | blank
+statement  = type | title | direction | curve | spacing | node | edge | group | text | footer | layout | comment | blank
 
 comment    = "#" rest-of-line | "//" rest-of-line
 blank      = empty line
 
+type       = "type" [":" | "="] kind-name
+kind-name  = "block" | "flowchart" | "architecture" | "current-state" | "state" | alias
 title      = "title" [":"] rest-of-line
+footer     = "footer" quoted-label
 direction  = ( "direction" | "dir" ) [":"] direction-name
 direction-name
            = "down" | "up" | "left" | "right"
@@ -628,7 +683,7 @@ spacing    = "spacing" number [ number ]
 curve      = "curve" curve-name
 curve-name = "straight" | "curved" | "elbow"
 
-node       = ( "node" | "block" ) id quoted-label { property }
+node       = ( "node" | "block" ) id quoted-label { role } { property }
            | id quoted-label shape-marker
            | label shape-marker
 
@@ -654,6 +709,7 @@ arrow      = ">" | "->" | "=>" | "→" | "-->" | "~~>"
            | "<" | "<-" | "<--"
 property   = "shape" shape | "color" color | "align" align | "valign" valign | "z" number | "locked" | "pinned" | text-style
            | "(" [shape-list] | "[" [shape-list]
+role       = "focal" | "external" | "flag" quoted-label
 text-style = "font" number | "bold" | "italic" | "underline"
 align      = "left" | "center" | "centre" | "right"
 valign     = "top" | "middle" | "bottom"
@@ -689,10 +745,10 @@ Schema version is `1`. Do not author this by hand. It is the contract between th
 ```json
 {
   "version": 1,
-  "meta": { "title": "Login flow", "direction": "down", "curve": "straight", "spacing": { "node": 32, "layer": 40 } },
+  "meta": { "type": "architecture", "title": "Login flow", "direction": "down", "curve": "straight", "spacing": { "node": 32, "layer": 40 }, "footer": "One login for every app" },
   "nodes": {
     "start": { "label": "Start", "shape": "circle", "color": null, "group": null, "locked": false, "font": { "size": 16, "bold": true, "italic": false, "underline": false } },
-    "db": { "label": "Users DB", "shape": "cylinder", "color": null, "group": "backend", "locked": false, "align": "left", "valign": "top", "z": 1 }
+    "db": { "label": "Users DB", "shape": "cylinder", "color": null, "group": "backend", "locked": false, "align": "left", "valign": "top", "z": 1, "role": "focal", "flag": "Slow at peak" }
   },
   "groups": {
     "backend": { "label": "Backend", "parent": null, "locked": false }
@@ -723,7 +779,7 @@ Schema version is `1`. Do not author this by hand. It is the contract between th
 }
 ```
 
-`font` (on nodes, texts and edges), `align` and `z` (nodes and texts), `valign` (nodes), and `width`, `head`, `bend`, `at`, `via`, `color` and `wrap` (edges) are optional; a document without them is plain text and default lines. `meta.spacing` is optional. `direction` is `down`, `up`, `left`, or `right`. `curve` is `straight`, `curved`, or `elbow`, on the diagram and on each line. A document saved before curves existed is read as `straight`. `line` is `solid`, `dashed` or `dotted`.
+`font` (on nodes, texts and edges), `align` and `z` (nodes and texts), `valign` (nodes), and `width`, `head`, `bend`, `at`, `via`, `color` and `wrap` (edges) are optional; a document without them is plain text and default lines. `meta.spacing` is optional. `meta.type` is one of `flowchart`, `architecture`, `current-state` or `state`, and absent for a plain block diagram; `meta.footer`, and a node's `role` (`focal` or `external`) and `flag`, are optional too. `direction` is `down`, `up`, `left`, or `right`. `curve` is `straight`, `curved`, or `elbow`, on the diagram and on each line. A document saved before curves existed is read as `straight`. `line` is `solid`, `dashed` or `dotted`.
 
 `color` is a palette name, a hex color, or `null`. `port` is one of the eight names, or `null`.
 

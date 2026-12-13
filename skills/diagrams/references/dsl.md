@@ -11,6 +11,33 @@ The rules and examples behind the diagrams skill: every shape, edge and style pr
 - Add `curve` on a single edge only when that edge should differ: `edge api > cache curve curved : "optional"`.
 - `spacing 56 72` gives layout more room between blocks and between rows; add it only when the person asks for a looser or tighter diagram.
 
+## Types
+
+A `type` line, first in the text, picks a kind with its own conventions: `flowchart`, `architecture`, `current-state` or `state`. Leave it out for a plain block diagram. Conventions and budgets are adapted from diagram-design (cathrynlavery/diagram-design, MIT).
+
+- `focal` after a block's label: the one or two blocks the picture is about, drawn in amber. Never more than two.
+- `external` after a label: something outside the system, drawn dashed.
+- `flag "Retyped by hand"` after a label: a pain point, a short red tag on the block. Keep it under 32 characters.
+- `footer "Orders take two days to reach the ledger"`: a bar under the diagram with the one sentence it argues. Only a claim the source makes.
+- `current-state`: one top-level `group` per team, system or zone, written in the order they should read left to right; lines may run back.
+- Budget for every typed diagram: 9 blocks, 12 lines, 2 focal blocks. Past it is a warning that `hub_validate_diagram` reports; cut or split rather than save it.
+
+```udl
+type architecture
+title Checkout
+direction right
+curve elbow
+
+node web "Shop" shape browser
+node api "Checkout API" focal shape server
+node db "Orders" shape cylinder
+node pay "Card processor" external shape cloud
+
+edge web > api
+edge api > db
+edge api > pay : "charge"
+```
+
 ## Shapes
 
 Leave `color` off. The shape already has a colour.

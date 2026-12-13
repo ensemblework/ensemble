@@ -8,8 +8,12 @@ export {
   LINE_STYLES,
   LINE_WIDTH,
   PLAIN_TEXT,
+  DIAGRAM_KINDS,
   DIAGRAM_VERSION,
   DIRECTIONS,
+  GRAPH_KINDS,
+  NODE_ROLES,
+  kindOf,
   MIN_VIEWPORT,
   PORTS,
   SHAPE_IDS,
@@ -33,6 +37,7 @@ export type {
   DiagramEdge,
   DiagramEndpoint,
   DiagramGroup,
+  DiagramKind,
   DiagramModel,
   DiagramNode,
   DiagramText,
@@ -41,6 +46,7 @@ export type {
   Direction,
   LayoutBox,
   LineStyle,
+  NodeRole,
   PaletteColor,
   ParseResult,
   PortName,
@@ -96,6 +102,8 @@ export { routeAround } from "./avoid.js";
 export type { EdgeRoute, RouteHint, RouteInput } from "./route.js";
 export type { DiagramTheme, Paint } from "./palette.js";
 export { lineDash, renderDiagramSvg } from "./svg.js";
+export { EXTERNAL_DASH, FLAG_PAINT, FOCAL_PAINT, FOOTER_GAP, FOOTER_HEIGHT, blockLook, flagBox, flagMark, flagText, footerBox } from "./look.js";
+export { FOCAL_LIMIT, KIND_BUDGETS, resolveKind } from "./kinds.js";
 export type { SvgOptions, SvgOverlay } from "./svg.js";
 export {
   addBlock,
