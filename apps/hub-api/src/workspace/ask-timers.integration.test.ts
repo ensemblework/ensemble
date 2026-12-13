@@ -286,11 +286,16 @@ test("away from the thread an ask reaches Needs me at once; at its deadline Ense
   assert.equal(shown?.recommendedByAgent, true);
   assert.deepEqual(shown?.detail.options, QUESTION.options);
   assert.equal(shown?.link, `/code?view=agent&thread=${encodeURIComponent(task.id)}`);
+  // The shell says when it last got a question, for the sidebar's unread dot; a dismissed one no longer counts.
+  const shell = async (who: typeof user) => (await who.inject({ method: "GET", url: "/api/shell" })).json<{ decidedForYouAt: string | null }>().decidedForYouAt;
+  assert.equal(await shell(user), decided.autoDecidedAt!.toISOString());
 
   const other = await h.asUser();
+  assert.equal(await shell(other), null, "another person's answers are not theirs");
   assert.equal((await other.inject({ method: "POST", url: `/api/decisions/${row.id}/dismiss` })).statusCode, 404, "someone else's record is not theirs to dismiss");
   assert.equal((await user.inject({ method: "POST", url: `/api/decisions/${row.id}/dismiss` })).statusCode, 204);
   assert.deepEqual(await decidedList(user), []);
+  assert.equal(await shell(user), null);
   assert.equal((await user.inject({ method: "POST", url: `/api/decisions/${randomUUID()}/dismiss` })).statusCode, 404);
   await endRuns(user);
 });

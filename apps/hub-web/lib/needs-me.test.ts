@@ -1,11 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inputFields, leftLabel, needsMeCount, toolVerb } from "./needs-me";
+import { decidedSeenKey, decidedUnread, inputFields, leftLabel, needsMeCount, toolVerb } from "./needs-me";
 
 test("one Needs me count for every surface: the API's total, or its parts from an older API", () => {
   assert.equal(needsMeCount({ needsMe: 3, approvals: 1, decisions: 1 }), 3, "waiting tasks are in the total");
   assert.equal(needsMeCount({ approvals: 1, decisions: 2, nodeApprovals: 1 }), 4);
   assert.equal(needsMeCount(undefined), 0);
+});
+
+test("Decided for you is unread when a question was answered after the person last opened it", () => {
+  const at = "2026-12-13T09:00:00.000Z";
+  assert.equal(decidedUnread(null, null), false, "nothing there, no dot");
+  assert.equal(decidedUnread(at, null), true, "never opened");
+  assert.equal(decidedUnread(at, "2026-12-13T08:59:59.000Z"), true, "a newer answer since");
+  assert.equal(decidedUnread(at, at), false, "seen");
+  assert.equal(decidedUnread(at, "2026-12-13T10:00:00.000Z"), false);
+  assert.equal(decidedUnread("not a date", null), false);
+  assert.equal(decidedUnread(at, "garbage"), true, "an unreadable mark counts as never opened");
+  assert.notEqual(decidedSeenKey("a"), decidedSeenKey("b"), "each space keeps its own");
 });
 
 test("a request's tool reads as a plain verb, never its developer name", () => {

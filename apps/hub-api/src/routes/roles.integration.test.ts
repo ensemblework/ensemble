@@ -408,7 +408,8 @@ test("Trash and Undo keep the hundred-role limit", async () => {
   assert.equal(restore.statusCode, 409);
   assert.match(restore.json<{ error: string }>().error, /up to 100 roles/);
   const all = await user.inject({ method: "POST", url: "/api/deleted/restore", payload: {} });
-  assert.equal(all.statusCode, 409, "restoring everything is refused before anything comes back");
+  assert.equal(all.statusCode, 200, all.body);
+  assert.deepEqual(all.json(), { restored: 0, rolesLeft: 1 }, "restoring everything leaves the role that does not fit in Trash");
   const undo = await user.inject({ method: "POST", url: "/api/undo", payload: { entryId: undoEntryId } });
   assert.equal(undo.statusCode, 409);
   assert.match(undo.json<{ error: string }>().error, /up to 100 roles/);
@@ -417,6 +418,33 @@ test("Trash and Undo keep the hundred-role limit", async () => {
   await db.agentRole.updateMany({ where: { userId: user.id, slug: "role-0" }, data: { deletedAt: new Date() } });
   assert.equal((await user.inject({ method: "POST", url: "/api/undo", payload: { entryId: undoEntryId } })).statusCode, 200);
   assert.ok((await list(user)).some((row) => row.id === role.id));
+});
+
+test("Restore all brings back the roles that fit, the rest of Trash too, and is safe to run twice", async () => {
+  const user = await h.asUser();
+  const spares = [await create(user, { name: "Spare A" }), await create(user, { name: "Spare B" }), await create(user, { name: "Spare C" })];
+  for (const role of spares) await user.inject({ method: "DELETE", url: `/api/roles/${role.id}` });
+  const task = (await user.inject({ method: "POST", url: "/api/tasks", payload: { title: "Write the brief" } })).json<{ task: { id: string } }>().task;
+  assert.equal((await user.inject({ method: "DELETE", url: `/api/tasks/${task.id}` })).statusCode, 200);
+  await db.agentRole.createMany({ data: Array.from({ length: 98 }, (_, n) => ({ userId: user.id, slug: `role-${n}`, name: `Role ${n}`, position: n + 10 })) });
+
+  const first = await user.inject({ method: "POST", url: "/api/deleted/restore", payload: {} });
+  assert.equal(first.statusCode, 200, first.body);
+  assert.deepEqual(first.json(), { restored: 3, rolesLeft: 1 }, "two roles and the task come back; one role stays");
+  assert.equal(await db.agentRole.count({ where: { userId: user.id, deletedAt: null } }), 100);
+  assert.equal((await db.task.findUniqueOrThrow({ where: { id: task.id } })).deletedAt, null);
+  const left = await db.agentRole.findMany({ where: { userId: user.id, deletedAt: { not: null } }, select: { id: true } });
+  assert.deepEqual(left.map((row) => row.id), [spares[2]!.id], "roles come back in the person's order");
+
+  const again = await user.inject({ method: "POST", url: "/api/deleted/restore", payload: {} });
+  assert.equal(again.statusCode, 200, again.body);
+  assert.deepEqual(again.json(), { restored: 0, rolesLeft: 1 }, "a second run changes nothing");
+  assert.equal(await db.agentRole.count({ where: { userId: user.id, deletedAt: null } }), 100);
+
+  // With room again, the last one comes back and nothing is left.
+  await db.agentRole.updateMany({ where: { userId: user.id, slug: "role-0" }, data: { deletedAt: new Date() } });
+  const rest = await user.inject({ method: "POST", url: "/api/deleted/restore", payload: { kind: "role" } });
+  assert.deepEqual(rest.json(), { restored: 1, rolesLeft: 1 }, "role-0 stays: only one fits");
 });
 
 test("in a shared space an editor works with the owner's roles and a viewer only reads them", async () => {
