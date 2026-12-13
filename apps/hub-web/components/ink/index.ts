@@ -25,7 +25,7 @@ export const InkLayer = {
   ToolRow: InkToolRow,
 };
 
-export { useInk, useInkBusy, useLostInk } from "./context";
+export { useInk, useInkBusy, useInkOutlet, useLostInk } from "./context";
 export { useInkSurface } from "./surface";
 export { defaultInkTap } from "./driver";
 export { FINE_POINTER, useFinePointer } from "./fine-pointer";
@@ -38,7 +38,7 @@ export type { InkRootProps } from "./root";
 export type { InkSurfaceProps } from "./surface";
 export type { InkToolRowProps } from "./tool-row";
 export type { InkMode } from "./input";
-export type { InkAnchorFrame, InkChangeMeta, InkStrokeShape, InkUiState } from "./store";
+export type { InkAnchorFrame, InkChangeMeta, InkStepResult, InkStrokeShape, InkUiState } from "./store";
 export type { Placement } from "./geometry";
 export type { EnsembleData } from "./element";
 export type { Bounds, FreedrawElement, InkAnchor, InkElement, Point } from "./element";

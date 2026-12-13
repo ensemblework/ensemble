@@ -91,6 +91,30 @@ test("ink steps take their turn among text steps, and a step the ink layer lost 
   assert.equal(history.undo("d", undoInk), "c", "typing after a stroke is its own step");
 });
 
+test("an ink step the layer refuses stops undo: it and the text it goes with wait", () => {
+  const history = new EditHistory();
+  const taken: string[] = [];
+  const undoInk = () => {
+    taken.push("undo");
+    return true;
+  };
+  history.record("a", null, 0);
+  // Two ink steps a canvas edit carried along (free ink inside a dragged group's frame) join its step.
+  history.joinInk();
+  history.recordInk();
+  history.joinInk();
+  history.recordInk();
+  assert.equal(history.undo("b", () => "refused"), null, "refused: nothing undone");
+  assert.equal(history.canRedo, false);
+  let calls = 0;
+  assert.equal(history.undo("b", () => (calls++ === 0 ? undoInk() : "refused")), null, "one ink step goes, the other waits with the text");
+  assert.deepEqual(taken, ["undo"]);
+  assert.equal(history.canRedo, true);
+  assert.equal(history.undo("b", undoInk), "a", "then the rest: the ink, and the text");
+  assert.deepEqual(taken, ["undo", "undo"]);
+  assert.equal(history.canUndo, false);
+});
+
 test("a no-op ink step is passed over in order, never by undoing an older ink step below a text step", () => {
   const history = new EditHistory();
   // Stroke A, a block move, stroke B; another tab erases B. The layer's single-step undo says B changes nothing.

@@ -48,6 +48,19 @@ export class InkHistory {
   private done: InkStep[] = [];
   private undone: InkStep[] = [];
 
+  /**
+   * `left` hears the frames that steps leaving the history mentioned (the oldest past the limit, redo steps a new
+   * step clears, a step dropped because it changed nothing), so a frame undo was keeping can be let go.
+   */
+  constructor(private readonly left?: (frameIds: ReadonlySet<string>) => void) {}
+
+  private leave(steps: readonly InkStep[]): void {
+    if (!this.left || !steps.length) return;
+    const frameIds = new Set<string>();
+    for (const step of steps) for (const change of step) frameIds.add(change.frameId);
+    this.left(frameIds);
+  }
+
   get canUndo(): boolean {
     return this.done.length > 0;
   }
@@ -64,8 +77,10 @@ export class InkHistory {
   record(step: InkStep): void {
     if (!step.length) return;
     this.done.push(step);
-    if (this.done.length > LIMIT) this.done.shift();
+    const gone = this.done.length > LIMIT ? this.done.splice(0, this.done.length - LIMIT) : [];
+    gone.push(...this.undone);
     this.undone = [];
+    this.leave(gone);
   }
 
   /**
@@ -94,12 +109,26 @@ export class InkHistory {
 
   /** Forgets the step `undo` just moved to redo: applying it changed nothing anyone could see. */
   dropRedo(): void {
-    this.undone.pop();
+    const step = this.undone.pop();
+    if (step) this.leave([step]);
   }
 
   /** Forgets the step `redo` just moved back to undo, for the same reason. */
   dropUndo(): void {
-    this.done.pop();
+    const step = this.done.pop();
+    if (step) this.leave([step]);
+  }
+
+  /** Puts the step `undo` just moved to redo back where it was: it could not be applied now, and waits. */
+  keepUndo(): void {
+    const step = this.undone.pop();
+    if (step) this.done.push(step);
+  }
+
+  /** Puts the step `redo` just moved back to undo where it was, for the same reason. */
+  keepRedo(): void {
+    const step = this.done.pop();
+    if (step) this.undone.push(step);
   }
 
   /** The step to apply again, moved back to the undo list. Apply each change's `after`. */

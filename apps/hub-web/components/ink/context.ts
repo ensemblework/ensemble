@@ -1,9 +1,9 @@
 "use client";
 
-import { createContext, use, useCallback, useMemo, useSyncExternalStore } from "react";
+import { createContext, use, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { FreedrawElement, InkAnchor, InkElement } from "./element";
 import type { InkMode } from "./input";
-import type { InkStore, InkUiState } from "./store";
+import type { InkSend, InkStepResult, InkStore, InkUiState } from "./store";
 import type { DrawingTool, EraseMode, InkScheme, InkTool, ToolStyle } from "./theme";
 
 export type InkActions = {
@@ -22,10 +22,12 @@ export type InkActions = {
   redo(): void;
   /**
    * The layer's own last step only, for a host that keeps one history with its edits. False when there was none
-   * or it changes nothing now (it is then forgotten, so the host passes over it).
+   * or it changes nothing now (it is then forgotten, so the host passes over it); `"refused"` when its frame's
+   * changes can go nowhere now (no Frame mounted, no outlet): nothing changed and the step waits, so the host
+   * keeps its entry.
    */
-  undoInk(): boolean;
-  redoInk(): boolean;
+  undoInk(): InkStepResult;
+  redoInk(): InkStepResult;
   /** Moves elements by frame-unit offsets in one undo step (free ink carried by a host's own move). */
   moveElements(frameId: string, moves: ReadonlyArray<{ id: string; dx: number; dy: number }>): void;
   deleteSelection(): void;
@@ -100,6 +102,21 @@ function themeNow(): InkScheme {
 /** The Hub's light or dark theme (`data-theme` on the root element, set by `applyAppearance`). */
 export function useHubScheme(): InkScheme {
   return useSyncExternalStore(subscribeTheme, themeNow, () => "light");
+}
+
+/**
+ * Where a frame's changes go while its Frame is not mounted: the sync's `update`, from the host part that holds
+ * the sync and outlives the Frame (a page's body, a diagram's provider). An undo or redo of that frame's ink is
+ * then sent there instead of refused. Pass undefined where the person cannot write.
+ */
+export function useInkOutlet(frameId: string, send: InkSend | undefined): void {
+  const { store } = useInkContext();
+  const latest = useRef(send);
+  useLayoutEffect(() => {
+    latest.current = send;
+  });
+  const on = send !== undefined;
+  useLayoutEffect(() => (on ? store.connect(frameId, (changed, meta) => latest.current?.(changed, meta)) : undefined), [frameId, on, store]);
 }
 
 /** A frame's lost ink, kept current as the host's layout changes. For a "N marks lost their place" notice. */

@@ -5,6 +5,7 @@ import { sanitizeForSave, toTombstone, validateElement } from "@ensemble/drawing
 import { fractionInside, framePoints, pointInPolygon } from "./geometry";
 import { EraseGesture, MAX_POINTS, StrokeGesture } from "./gestures";
 import { type InkAnchorFrame, type InkChangeMeta, type InkFrameHost, type InkStrokeShape, InkStore } from "./store";
+import { EditHistory } from "../diagrams/history";
 
 /** Where a freshly drawn stroke is: its own position, unscaled. */
 const own = (element: FreedrawElement) => ({ x: element.x, y: element.y, scaleX: 1, scaleY: 1 });
@@ -715,6 +716,167 @@ test("a frame nobody shows, watches, or can undo into is dropped from memory; on
   store.commit("page-2", [mine], { input: "pen" });
   store.detach("page-2", page2);
   assert.ok(store.element("page-2", mine.id), "undo still mentions it: kept");
+});
+
+test("a frame the sync changes while nobody shows it is dropped once it is idle", () => {
+  const store = new InkStore();
+  const scrolledPast = stroke([[0, 0], [40, 0]]);
+  // A collaborator's stroke on a page that was scrolled past, a page read again, a refused stroke: no Frame shows them.
+  store.replace("page-7", [scrolledPast]);
+  assert.equal(store.element("page-7", scrolledPast.id), undefined, "replace keeps nothing nobody needs");
+  store.reset("page-8", [scrolledPast]);
+  assert.equal(store.element("page-8", scrolledPast.id), undefined, "nor does reset");
+  store.drop("page-9", [scrolledPast.id]);
+  assert.equal(store.frameSnapshot("page-9").ordered.length, 0);
+
+  // Watched (a lost-ink notice), the record stays until the watcher goes.
+  const unsubscribe = store.subscribeFrame("page-7", () => undefined);
+  store.replace("page-7", [scrolledPast]);
+  assert.ok(store.element("page-7", scrolledPast.id), "watched: kept");
+  unsubscribe();
+  assert.equal(store.element("page-7", scrolledPast.id), undefined, "unwatched: dropped");
+
+  // A frame undo still mentions keeps its record through the sync's changes; once reset forgets its steps, it goes.
+  const page = host();
+  store.attach("page-1", page);
+  const mine = stroke([[0, 10], [40, 10]], "a1");
+  store.commit("page-1", [mine], { input: "pen" });
+  store.detach("page-1", page);
+  store.replace("page-1", [bump(mine, { strokeColor: "#e03131" })]);
+  assert.equal(live(store.element("page-1", mine.id)).strokeColor, "#e03131", "undo mentions it: kept");
+  store.drop("page-1", ["someone-else"]);
+  assert.ok(store.element("page-1", mine.id), "a drop of other ids leaves its step: kept");
+  store.reset("page-1", [mine]);
+  assert.equal(store.element("page-1", mine.id), undefined, "its steps forgotten: dropped");
+});
+
+test("a frame kept only by undo is let go when its last step leaves the history", () => {
+  const store = new InkStore();
+  const first = host();
+  store.attach("page-1", first);
+  const old = stroke([[0, 0], [40, 0]]);
+  store.commit("page-1", [old], { input: "pen" });
+  store.detach("page-1", first);
+  const second = host();
+  store.attach("page-2", second);
+  for (let index = 0; index < 199; index += 1) store.commit("page-2", [stroke([[0, index], [40, index]], `b${index}`)], { input: "pen" });
+  assert.ok(store.element("page-1", old.id), "its step is still the oldest of 200: kept");
+  store.commit("page-2", [stroke([[0, 300], [40, 300]], "c0")], { input: "pen" });
+  assert.equal(store.element("page-1", old.id), undefined, "its step fell off the history: dropped");
+  assert.equal(store.ui().undoDepth, 200);
+
+  // A redo step goes too when a new step clears redo.
+  const third = host();
+  store.attach("page-3", third);
+  const undone = stroke([[0, 0], [40, 0]], "d0");
+  store.commit("page-3", [undone], { input: "pen" });
+  assert.equal(store.undo(), true);
+  store.detach("page-3", third);
+  assert.ok(store.element("page-3", undone.id), "redo mentions it: kept");
+  store.commit("page-2", [stroke([[0, 400], [40, 400]], "e0")], { input: "pen" });
+  assert.equal(store.element("page-3", undone.id), undefined, "a new step cleared redo: dropped");
+
+  // So does a step dropped because it changes nothing now.
+  const fourth = host();
+  store.attach("page-4", fourth);
+  const theirs = stroke([[0, 0], [40, 0]], "f0");
+  store.commit("page-4", [theirs], { input: "pen" });
+  store.sync("page-4", [bump(store.element("page-4", theirs.id)!, { isDeleted: true })]);
+  store.connect("page-4", () => undefined);
+  store.detach("page-4", fourth);
+  assert.ok(store.element("page-4", theirs.id), "undo mentions it: kept");
+  store.undo();
+  assert.equal(store.element("page-4", theirs.id), undefined, "its only step changed nothing and was forgotten: dropped");
+});
+
+test("on a long page, an undo or redo with the page's Frame unmounted is sent through its sync, or refused and kept", () => {
+  // A page's one frame, keyed as its canvas is; the ink beside a block follows the block.
+  const frameId = "page:p1:0";
+  const block = { x: 0, y: 2400, w: 600 };
+  const sent: Emitted[] = [];
+  const page = host({ anchorFor: () => ({ kind: "block", id: "b40" }), frameFor: () => ({ ...block }), out: sent });
+  {
+    const store = new InkStore();
+    store.attach(frameId, page);
+    const note = store.anchored(page, stroke([[620, 2410], [660, 2440]]), own(stroke([[620, 2410], [660, 2440]])));
+    store.commit(frameId, [note], { input: "pen" });
+    assert.equal(sent.length, 1);
+    // The page's Frame unmounts (the editor body is replaced), while the page's sync stays with the page.
+    store.detach(frameId, page);
+    const synced: Emitted[] = [];
+    const disconnect = store.connect(frameId, (changed, meta) => synced.push({ changed, meta }));
+    assert.equal(store.undo(), true);
+    assert.equal(synced.length, 1, "the undo is sent through the page's sync");
+    assert.equal(synced[0]!.changed[0]!.isDeleted, true);
+    assert.equal(synced[0]!.meta.source, "undo");
+    assert.equal(store.redo(), true);
+    assert.equal(synced[1]!.changed[0]!.isDeleted, false);
+    assert.equal(synced[1]!.meta.source, "redo");
+    assert.equal(sent.length, 1, "nothing went to the unmounted Frame's host");
+
+    // With no sync either, the undo is refused: nothing changes, and the step waits on top.
+    disconnect();
+    const before = store.element(frameId, note.id);
+    assert.equal(store.undo(), false);
+    assert.equal(store.element(frameId, note.id), before, "the store did not change");
+    assert.equal(synced.length, 2, "and nothing was sent");
+    assert.equal(store.ui().canUndo, true, "the step is still there");
+    assert.equal(store.ui().undoDepth, 1);
+    assert.ok(store.element(frameId, note.id), "and keeps the frame's record");
+
+    // An older step on another frame is not undone past it.
+    const other = host();
+    store.attach("page:p2:0", other);
+    store.commit("page:p2:0", [stroke([[0, 0], [10, 0]], "z0")], { input: "pen" });
+    assert.equal(store.undo(), true, "the newest step, on the page on screen, undoes");
+    assert.equal(store.undo(), false, "the next is the unmounted page's: refused");
+    assert.equal(store.ui().undoDepth, 1);
+    assert.equal(store.redo(), true, "redo is untouched by the refusal");
+    assert.equal(store.undo(), true);
+
+    // Back on screen, the same step undoes and goes to the Frame's host.
+    store.attach(frameId, page);
+    assert.equal(store.undo(), true);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[1]!.changed[0]!.isDeleted, true);
+    assert.equal(sent[1]!.meta.source, "undo");
+  }
+});
+
+test("on a diagram, ink's undo with the canvas's Frame unmounted goes through the diagram's sync, or is refused and the shared history waits", () => {
+  const frameId = "diagram:d1";
+  const node = { x: 100, y: 50, w: 200, h: 80 };
+  const sent: Emitted[] = [];
+  const canvas = host({ anchorFor: () => ({ kind: "node", id: "n1", w: node.w, h: node.h }), frameFor: () => ({ ...node }), out: sent });
+  const store = new InkStore();
+  const history = new EditHistory();
+  store.onRecord = () => history.recordInk();
+  store.attach(frameId, canvas);
+  history.record("a", null, 0);
+  const drawn = stroke([[110, 60], [130, 70]]);
+  store.commit(frameId, [store.anchored(canvas, drawn, own(drawn))], { input: "pen" });
+  store.detach(frameId, canvas);
+
+  // No Frame and no sync: the ink step is refused, and the text step under it is not undone past it.
+  assert.equal(history.undo("b", () => store.undoOne()), null);
+  assert.equal(store.element(frameId, drawn.id)?.isDeleted, false, "the stroke is untouched");
+  assert.equal(history.undo("b", () => store.undoOne()), null, "still refused: the typing under it stays");
+  assert.equal(store.ui().undoDepth, 1);
+  assert.equal(sent.length, 1);
+
+  // The diagram's sync outlives the canvas: connected, the same undo is sent through it.
+  const synced: Emitted[] = [];
+  store.connect(frameId, (changed, meta) => synced.push({ changed, meta }));
+  assert.equal(history.undo("b", () => store.undoOne()), null, "ink's step first");
+  assert.equal(synced.length, 1);
+  assert.equal(synced[0]!.changed[0]!.isDeleted, true);
+  assert.equal(synced[0]!.meta.source, "undo");
+  assert.equal(history.undo("b", () => store.undoOne()), "a", "then the typing");
+  assert.equal(history.redo("a", () => store.redoOne()), "b");
+  assert.equal(history.redo("b", () => store.redoOne()), null);
+  assert.equal(synced[1]!.changed[0]!.isDeleted, false);
+  assert.equal(synced[1]!.meta.source, "redo");
+  assert.equal(sent.length, 1, "nothing went to the unmounted Frame's host");
 });
 
 test("tapping the tool in hand goes back to the one before it; the pen's buttons hold the eraser without changing the pick", () => {
