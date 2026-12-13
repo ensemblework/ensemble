@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInScope } from "../../sharing/context.js";
-import { agentOwnWeb, askComputerWeb, computerSearchInput, computerSearchResults, setComputerWebForTests } from "./computer-web.js";
+import { agentOwnWeb, askComputerWeb, computerNothingWhy, computerSearchInput, computerSearchResults, fellBack, setComputerWebForTests } from "./computer-web.js";
 
 const { graphTools } = await import("./graph.js");
 const { webPageTools } = await import("./web-page.js");
@@ -168,4 +168,26 @@ test("a run that keeps the web to the computer turns the agent's own web tools o
   assert.equal(agentOwnWeb(false), false);
   process.env.ENSEMBLE_WEB_LOCAL_ONLY = "1";
   assert.equal(agentOwnWeb(true), false);
+});
+
+test("a search the server answered after the computer says so and why: the computer's reason, or its engines' notes", () => {
+  const tried = [
+    { engine: "duckduckgo", status: "paused", note: "DuckDuckGo is not asked until 19:49 (this computer's time), after a check" },
+    { engine: "mojeek", status: "challenge", note: "Mojeek showed a check; it is not asked again until 19:52 (this computer's time)" },
+    { engine: "wikipedia", status: "ok", found: 3, about: 0, note: "3 not about the query" },
+  ];
+  assert.equal(computerNothingWhy("No search engine is available on this computer right now.", tried), "its search found nothing (DuckDuckGo is not asked until 19:49 (this computer's time), after a check; Mojeek showed a check; it is not asked again until 19:52 (this computer's time)).");
+  assert.equal(computerNothingWhy("No search engine is available on this computer right now (duckduckgo: challenge). Don't search here again for a while.", []), "No search engine is available on this computer right now (duckduckgo: challenge).");
+  assert.equal(computerNothingWhy("No results about “x”.", [{ engine: "duckduckgo", status: "ok", found: 0 }]), "its search found nothing about it.");
+
+  const server = { summary: "Found 8 source(s).", data: { results: [{ url: "https://example.org" }], provider: "fallback" } };
+  const after = fellBack(server, "searched", "Mira's laptop", computerNothingWhy("", tried), tried);
+  assert.equal(after.summary, "Found 8 source(s). Searched by Ensemble's server, not Mira's laptop: its search found nothing (DuckDuckGo is not asked until 19:49 (this computer's time), after a check; Mojeek showed a check; it is not asked again until 19:52 (this computer's time)).");
+  const data = after.data as { provider: string; results: unknown[]; fellBack: { computer?: string; why: string; tried?: unknown[] } };
+  assert.equal(data.provider, "fallback", "who answered stays the server's");
+  assert.equal(data.results.length, 1);
+  assert.deepEqual({ computer: data.fellBack.computer, tried: data.fellBack.tried?.length }, { computer: "Mira's laptop", tried: 3 });
+  const none = fellBack({ summary: "Read “Docs”." }, "read", null, "None of your owner's computers is online.");
+  assert.equal(none.summary, "Read “Docs”. Read by Ensemble's server, not your owner's computer: None of your owner's computers is online.");
+  assert.deepEqual(none.data, { fellBack: { why: "None of your owner's computers is online." } });
 });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { batteryMessages, capabilityKind, datePlaceholders, detailOf, fillIn, V2, V2_SPECS, V2_TASKS } from "./v2.js";
+import { batteryMessages, capabilityKind, datePlaceholders, detailOf, fillIn, V2, V2_SPECS, V2_TASKS, webProvider } from "./v2.js";
 
 test("every v2 task has its exact owner message in battery.md", () => {
   const battery = batteryMessages(readFileSync(join(V2, "battery.md"), "utf8"));
@@ -49,4 +49,16 @@ test("capability detail: the query, address or pages a call was about", () => {
   assert.equal(detailOf(JSON.stringify({ query: "node lts" })), "node lts");
   assert.equal(detailOf(JSON.stringify({ url: "https://nodejs.org" })), "https://nodejs.org");
   assert.equal(detailOf(JSON.stringify({ urls: ["https://a.example", "https://b.example"], focus: "hours" })), "https://a.example https://b.example");
+});
+
+test("who answered a web call: the owner's computer or the server, from what the call said", () => {
+  assert.equal(webProvider("hub_web_search", "Found 3 results with this computer's search (free, in its own browser)."), "computer");
+  assert.equal(webProvider("hub_web_search", "Found 8 source(s)."), "server");
+  assert.equal(webProvider("hub_web_search", "Found 8 source(s). Searched by Ensemble's server, not Mira's laptop: its search found nothing (DuckDuckGo is not asked until 19:49)."), "server");
+  assert.equal(webProvider("hub_web_search", "No computer of yours answered this search, and this run keeps searches to the computer."), "computer");
+  assert.equal(webProvider("hub_read_web_page", "Read “Node.js Releases” on Mira's laptop (fetch)."), "computer");
+  assert.equal(webProvider("hub_read_web_page", "Read “Node.js Releases”. Read by Ensemble's server, not your owner's computer: None of your owner's computers is online."), "server");
+  assert.equal(webProvider("hub_read_web_page", "Not read: A site your owner never wants captured."), "computer");
+  assert.equal(webProvider("web_search", ""), "computer");
+  assert.equal(webProvider("computer_run", "ok"), null);
 });

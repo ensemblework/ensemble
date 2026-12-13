@@ -111,7 +111,7 @@ async function saveArtifacts(ctx: TaskContext, ev: Evidence, dir: string): Promi
 
 // ── capabilities ───────────────────────────────────────────────────────────────────────────────
 
-type Capability = { t: string | null; kind: string; detail: string; by: string; ok?: boolean };
+type Capability = { t: string | null; kind: string; detail: string; by: string; ok?: boolean; provider?: "computer" | "server" };
 
 /** The kind of capability a tool call is (BUNDLE.md), or null for bookkeeping (Ensemble's own lookups, plans, notes). */
 export function capabilityKind(name: string): string | null {
@@ -130,6 +130,20 @@ export function capabilityKind(name: string): string | null {
   if (/^(node_remember|hub_[a-z_]*memor[a-z_]*)$/i.test(bare)) return "memory";
   if (/^(node_plan[a-z_]*|node_ask_[a-z_]*|node_peer[a-z_]*|node_delegate[a-z_]*|node_assign[a-z_]*)$/i.test(bare)) return "delegate";
   return null;
+}
+
+/**
+ * Who answered a web search or page read of Ensemble's: the owner's `computer` (its own browser) or the `server`
+ * (Ensemble's own search or reader), told from the words the call answered with; null for any other call. The Hub's
+ * `hub_web_search` and `hub_read_web_page` ask the computer first and say when the server answered instead.
+ */
+export function webProvider(name: string, output: string): "computer" | "server" | null {
+  const bare = name.replace(/^(mcp__)?[a-z]+[-.](?=[a-z])/i, "");
+  if (/^(web_search|web_read|web_map)$/i.test(bare)) return "computer";
+  if (!/^(hub_web_search|hub_read_web_page)$/i.test(bare)) return null;
+  if (/ by Ensemble's server, not /.test(output)) return "server";
+  if (/with this computer's search|^This computer's search found nothing|^No search engine is available on this computer|^No computer of yours answered|^No computer answered|^Read “[\s\S]*” on [^\n]+ \([a-z]+\)\.|could not read that page|^Not read:/.test(output)) return "computer";
+  return "server";
 }
 
 /** What a tool call was about, from its input: the query, address, command or path, short. */
@@ -153,7 +167,8 @@ function capabilities(ev: Evidence, roles: Record<string, string>): Capability[]
   const out: Capability[] = [];
   for (const call of ev.tools) {
     const kind = capabilityKind(call.name);
-    if (kind) out.push({ t: null, kind, detail: detailOf(call.input), by: role(call.node), ok: call.ok });
+    const provider = kind === "search" || kind === "fetch" ? webProvider(call.name, call.output) : null;
+    if (kind) out.push({ t: null, kind, detail: detailOf(call.input), by: role(call.node), ok: call.ok, ...(provider ? { provider } : {}) });
   }
   // The agent's own tools (its shell, files and web), named in its session logs; Ensemble's tools it called over MCP are counted above.
   const sessionRole = new Map((ev.agentSessions ?? []).map((row) => [row.id, row.node ? role(row.node) : row.kind === "run" ? "coding agent" : "assistant"]));
