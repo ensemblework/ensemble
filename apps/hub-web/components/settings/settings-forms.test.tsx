@@ -145,7 +145,7 @@ test("when nobody answers a decision: one row, 1 hour by default, the waits Sett
     assert.equal(select.value, "never");
     await act(async () => choose(select, "1440"));
     assert.deepEqual(patches.at(-1), { orchestration: { decisionWaitMinutes: 1440 } });
-    assert.match(view.host.textContent ?? "", /After this long in Needs me, Ensemble picks the agent's recommended option\./);
+    assert.match(view.host.textContent ?? "", /After this long from its alert, Ensemble picks the agent's recommended option\./);
     assert.equal(Settings.safeParse({ orchestration: { decisionWaitMinutes: 45 } }).success, false, "only the waits Settings offers");
     assert.equal(Settings.parse({ orchestration: { decisionWaitMinutes: null } }).orchestration.decisionWaitMinutes, null);
   } finally {

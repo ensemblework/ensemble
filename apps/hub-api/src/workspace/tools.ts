@@ -338,8 +338,8 @@ export async function askPerson(
   });
   // A node's run on this server asks in its node's chat too (node/run-decisions.ts); elsewhere there is none.
   const card = await postRunDecisionCard({ prisma: ctx.prisma }, row).catch(() => null);
-  // An ask waits in its chat while the person is there (a Code tab thread, or the Node room with its card), then
-  // Needs me with an alert that opens it; a question Ensemble may answer gets its deadline there (workspace/ask-timers.ts).
+  // An ask is in its chat and in Needs me at once; its alert (which opens it) waits while the person is in that chat
+  // (a Code tab thread, or the Node room with its card); a question Ensemble may answer gets its deadline then (workspace/ask-timers.ts).
   await placeAsk(ctx.prisma, row, { card, alertFor: (threadUrl) => ({ userId: ctx.userId, body: ctx.taskTitle, url: (card && cardUrl(card)) ?? threadUrl ?? "/needs-me" }) });
   await ctx.event("needs_me", { decisionId: row.id, title: input.title });
   const onAbort = () => decisionBus.emit(row.id);

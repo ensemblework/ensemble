@@ -1879,9 +1879,9 @@ export type AgentDecisionRecord = {
   requestedAt: string;
   decidedAt: string | null;
   expiresAt: string;
-  /** While ahead, it waits in its Code tab thread and not in Needs me (hub-api workspace/ask-timers.ts). */
+  /** While ahead, its alert waits as the person is in its chat; it is in Needs me all the same (hub-api workspace/ask-timers.ts). */
   holdUntil?: string | null;
-  /** When it reached Needs me. */
+  /** When it alerted the person (at once, or when its hold ended): its deadline counts from then. */
   surfacedAt?: string | null;
   /** When Ensemble answers it if nobody has. Null: it waits for you. */
   decideAt?: string | null;
@@ -2318,7 +2318,7 @@ export const api = bindClient({
   watchCodeThread: (id: string, open = true) => post<void>(`/api/agent/threads/${id}/watch`, { open, client: windowClient() }),
   /**
    * One browser tab of Code is in front of the person, or no longer, by its own `tab` id: a thread's finished turn notifies
-   * only while no tab is; on the Agents tab (`surface: "agents"`) a thread's ask also waits in the thread first.
+   * only while no tab is; on the Agents tab (`surface: "agents"`) a thread's ask also holds its alert in the thread.
    */
   codePresence: (present: boolean, tab: string, surface: "agents" | "editor") => post<void>("/api/agent/code-presence", { present, tab, surface }),
   /** A message while a turn works: taken into a turn not started yet, else it steers the one at work. */

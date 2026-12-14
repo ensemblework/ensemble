@@ -318,7 +318,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
       const list = (saved.get(event.jobId) ?? []).filter((row) => !(row.kind === place.kind && row.id === place.id));
       saved.set(event.jobId, [...list, place]);
     }
-    // The thread's own requests, answered in place; asked while the person is here, they wait here first (workspace/ask-timers.ts).
+    // The thread's own requests, answered in place (in Needs me too); asked while the person is here, their alert waits (workspace/ask-timers.ts).
     const asks = jobs.length
       ? await prisma.agentDecision.findMany({ where: { userId: request.userId, status: "pending", sessionId: { in: jobs.map((job) => job.id) }, expiresAt: { gt: new Date() } }, orderBy: { requestedAt: "asc" }, take: 20 })
       : [];

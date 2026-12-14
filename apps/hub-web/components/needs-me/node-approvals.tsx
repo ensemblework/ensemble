@@ -214,7 +214,7 @@ function LoginForm({ card, nodeUrl, onDone }: { card: NodeApprovalCard; nodeUrl:
 }
 
 /**
- * What waits for the person in their Ensemble Node chats, once it is in Needs me (`GET /api/node/approvals`). Ensemble on
+ * What waits for the person in their Ensemble Node chats, from the moment it is asked (`GET /api/node/approvals`). Ensemble on
  * a computer has no Node, so a refusal there is an empty list.
  */
 export function useNodeApprovals() {

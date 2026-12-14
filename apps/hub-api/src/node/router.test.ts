@@ -252,7 +252,7 @@ test("a posted reply drops the outcome lines that its tool chips already show, n
   assert.equal(cleanReply("Done: Added 1 task(s): “A”.", true), "Done: Added 1 task(s): “A”.", "only facts: they stay");
 });
 
-test("Needs me changes on the person's channel nudge their Node stream, without the card's content", () => {
+test("Needs me changes on the person's channel nudge their Node stream with the ask's id, without the card's content", () => {
   const seen: Array<{ userId: string; frame: Frame }> = [];
   const stop = sseHub.onFrame((event) => seen.push(event));
   try {
@@ -262,7 +262,12 @@ test("Needs me changes on the person's channel nudge their Node stream, without 
     sseHub.publish("acct-1", { event: "task", data: { id: "t1" } });
     sseHub.publish("acct-1", { event: "decision", data: { id: "d2" }, to: "someone-else" });
     const nudges = seen.filter((row) => row.userId === nodeChannel("acct-1"));
-    assert.deepEqual(nudges.map((row) => row.frame), [{ event: "node.needs", data: { kind: "decision" } }], "once, for the decision only, with no title");
+    // The id names which ask changed, so Node re-reads only that card; it is not the card's content (no title, no body).
+    assert.deepEqual(nudges.map((row) => row.frame), [{ event: "node.needs", data: { kind: "decision", id: "d1" } }], "once, for the decision only, with no title");
+    sseHub.publish("acct-1", { event: "approval", data: { source: "node", id: "card-1", status: "held" } });
+    sseHub.publish("acct-1", { event: "decision", data: { status: "expired" } });
+    const later = seen.filter((row) => row.userId === nodeChannel("acct-1")).slice(1).map((row) => row.frame);
+    assert.deepEqual(later, [{ event: "node.needs", data: { kind: "approval", id: "card-1" } }, { event: "node.needs", data: { kind: "decision" } }], "a card's id, and none when the change names no ask");
   } finally {
     stop();
   }

@@ -59,7 +59,7 @@ export function AutonomySection({ settings, patch }: Props) {
         <TrustSharingRow />
         <SettingRow
           title="When nobody answers a decision"
-          description="After this long in Needs me, Ensemble picks the agent's recommended option."
+          description="After this long from its alert, Ensemble picks the agent's recommended option."
           info="Only an agent's questions with options. Permissions always wait for you, and so do questions about permissions, security, cost, deleting things or anything that leaves your computer. When the agent marked no option, Ensemble leaves the choice to it. The agent is told it was not your answer, and each one shows in Needs me under Decided for you. A longer wait, or Always wait, also applies to questions already waiting. With 24 hours, Ensemble answers 2 minutes before the question would expire."
         >
           <select
