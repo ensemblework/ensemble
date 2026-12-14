@@ -571,7 +571,8 @@ test("the owner's rule: an ask is in its chat until answered and in Needs me the
   assert.equal((await shell(env.mira)).needsMe, 2);
   assert.ok(placed.some((frame) => frame.to === env.mira.id && frame.event === "decision" && frame.data.id === asked.id), "the Hub hears of the question");
   assert.ok(placed.some((frame) => frame.to === env.mira.id && frame.event === "approval" && frame.data.id === card.id), "the Hub hears of the card");
-  assert.ok(placed.some((frame) => frame.to === `node:${env.mira.id}` && frame.event === "node.needs"), "Node and the phone hear of it");
+  assert.ok(placed.some((frame) => frame.to === `node:${env.mira.id}` && frame.event === "node.needs" && frame.data.id === asked.id), "Node and the phone hear of the question, by its id");
+  assert.ok(placed.some((frame) => frame.to === `node:${env.mira.id}` && frame.event === "node.needs" && frame.data.id === card.id), "and of the card");
   assert.ok(placed.some((frame) => frame.to === `node:${env.mira.id}` && frame.event === "node.message" && (frame.data as { id?: string }).id === card.id), "the chat gets the card live");
   // Only the alert waits while the owner is in the chat.
   assert.equal(await alerts(`decision:${asked.id}`), 0);
@@ -592,7 +593,7 @@ test("the owner's rule: an ask is in its chat until answered and in Needs me the
     assert.equal(answered.statusCode, 200, answered.body);
   });
   assert.ok(fromChat.some((frame) => frame.to === env.mira.id && frame.event === "approval" && frame.data.id === card.id), "the Hub's Needs me hears it");
-  assert.ok(fromChat.some((frame) => frame.to === `node:${env.mira.id}` && frame.event === "node.needs"), "Node's and the phone's Needs me hear it");
+  assert.ok(fromChat.some((frame) => frame.to === `node:${env.mira.id}` && frame.event === "node.needs" && frame.data.id === card.id), "Node's and the phone's Needs me hear it");
   lists = await countsMatch(env.mira);
   assert.deepEqual([lists.decisions.length, lists.cards.length], [0, 0], "nothing is left in Needs me");
   assert.equal((await shell(env.mira)).needsMe, 0);
