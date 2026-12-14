@@ -120,14 +120,16 @@ const NEEDS_EVENTS = new Set(["decision", "approval"]);
 let mirroring = false;
 
 /**
- * Needs me changes reach the person's Node stream too, as `node.needs` with no content (Node
- * re-reads its lists), so its badge and cards update at once instead of on the next poll.
+ * Needs me changes reach the person's Node stream too, as `node.needs` with no content but the id it is about (a
+ * decision's id, or a node card's), when there is one: Node re-reads its lists and that card, so its badge and cards
+ * update at once instead of on the next poll.
  */
 export function mirrorNeedsMe(): void {
   if (mirroring) return;
   mirroring = true;
   sseHub.onFrame(({ userId, frame }) => {
     if (!NEEDS_EVENTS.has(frame.event) || userId.startsWith("node:") || frame.to) return;
-    sseHub.publish(nodeChannel(userId), { event: "node.needs", data: { kind: frame.event } });
+    const id = (frame.data as { id?: unknown } | null)?.id;
+    sseHub.publish(nodeChannel(userId), { event: "node.needs", data: { kind: frame.event, ...(typeof id === "string" ? { id } : {}) } });
   });
 }

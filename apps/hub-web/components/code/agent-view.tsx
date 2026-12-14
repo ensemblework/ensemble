@@ -150,9 +150,9 @@ function useNow(active: boolean): number {
 }
 
 /**
- * While the thread is on screen it says so every few seconds: what its agent asks meanwhile waits here for
- * 1 minute before it also goes to Needs me. Hidden or closed, it says so once, and an ask still held goes to
- * Needs me shortly unless the person is on the Agents tab (hub-api workspace/ask-timers.ts).
+ * While the thread is on screen it says so every few seconds: what its agent asks meanwhile is in Needs me at
+ * once, and its alert waits here 1 minute. Hidden or closed, it says so once, and an ask still held alerts shortly
+ * unless the person is on the Agents tab (hub-api workspace/ask-timers.ts).
  */
 function useThreadWatch(threadId: string | null, visible: boolean) {
   const client = useQueryClient();
@@ -933,7 +933,7 @@ function TeamAsks({ asks, threadId, viewOnly, onOpen }: { asks: TeamAsk[]; threa
         <UsersRound size={12} className="shrink-0" aria-hidden />
         <span className="font-medium text-ink">Your team asks</span>
         {asks.length > 1 ? <span className="text-faint">· {asks.length}</span> : null}
-        <InfoTip label="About your team's asks" text="Your roles ask you here, as in their own threads, and an answer in either place counts once. While this thread is open they wait here; then they go to Needs me. The lead is told who waits, and never answers for you." />
+        <InfoTip label="About your team's asks" text="Your roles ask you here, as in their own threads, and an answer in either place counts once. They are in Needs me too from the moment they ask; while this thread is open, their alert waits a minute. The lead is told who waits, and never answers for you." />
       </h3>
       {asks.map((ask) => (
         <AskCard key={ask.id} decision={ask} threadId={threadId} viewOnly={viewOnly} asker={{ label: askLabel(ask.role.name, ask), role: ask.role.name, threadId: ask.thread.id, title: ask.thread.title, onOpen }} />

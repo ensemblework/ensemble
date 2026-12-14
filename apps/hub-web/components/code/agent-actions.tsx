@@ -457,9 +457,9 @@ const PRESENCE_MS = 20_000;
 
 /**
  * While Code is visible in this browser tab it says so every 20 s under the tab's own id, so a thread's finished
- * turn does not notify: the thread list shows it instead. `agents`: the Agents tab, where a thread's ask also
- * waits in the thread first; `editor`: a folder's window, where only the thread it shows holds its asks. Hidden
- * or left, it says so once: notifications come back, and asks held for the person go to Needs me (hub-api
+ * turn does not notify: the thread list shows it instead. `agents`: the Agents tab, where a thread's ask holds
+ * its alert in the thread; `editor`: a folder's window, where only the thread it shows holds its asks' alerts. Hidden
+ * or left, it says so once: notifications come back, and asks held for the person alert them (hub-api
  * workspace/ask-timers.ts). Another tab's mark is its own.
  */
 export function useCodePresence(surface: "agents" | "editor") {
