@@ -17,7 +17,7 @@ import { INCLUDED_PROVIDER, SHARING_CAPS } from "@ensemble/shared-types";
 import { deviceOnline } from "../devices/constants.js";
 import { abortAssistantTurn } from "../assistant/agent.js";
 import { ApprovalError, settleApproval } from "./approvals.js";
-import { mirrorNeedsMe, nodeEventStream, publishTo } from "./events.js";
+import { mirrorNeedsMe, nodeEventStream, publishTo, rememberStatuses } from "./events.js";
 import { NODE_DEFAULT_MODEL, includedOptions, modelProblem, nodeModelOptions } from "./model.js";
 import { dispatchMessage, inBackground, stopTurns } from "./queue.js";
 import { pausedNotice, stopNodeRuns } from "./sessions.js";
@@ -453,6 +453,7 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
   });
 
   mirrorNeedsMe();
+  rememberStatuses();
   app.get("/api/node/events", async (request, reply) => {
     const accountId = nodeAccount(request);
     await nodeEventStream(request, reply, accountId);
