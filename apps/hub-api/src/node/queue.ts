@@ -440,6 +440,18 @@ export function interruptTurns(nodeIds: readonly string[], lane: string, why: "i
   return stopped;
 }
 
+/** Whether a turn runs in this process now and was not stopped (a new event stream's snapshot, node/events.ts). */
+export function turnRunning(turnId: string): boolean {
+  const entry = live.get(turnId);
+  return Boolean(entry && !entry.controller.signal.aborted);
+}
+
+/** Whether a node has a turn running in a room now that was not stopped. */
+export function nodeRunningIn(nodeId: string, roomId: string): boolean {
+  for (const entry of live.values()) if (entry.nodeId === nodeId && entry.roomId === roomId && !entry.controller.signal.aborted) return true;
+  return false;
+}
+
 /** The turns of these nodes running now, in one lane or one room (null: anywhere), as steering and a stop read them. */
 export function liveTurnsIn(nodeIds: readonly string[], where: { lane: string } | { roomId: string | null }): Array<{ turnId: string; nodeId: string; acted: boolean; steerable: boolean; interruptible: boolean }> {
   return [...live.values()]

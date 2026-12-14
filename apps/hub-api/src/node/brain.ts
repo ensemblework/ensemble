@@ -553,7 +553,8 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
   // Someone in the room asked for ids: the reply shows them as written.
   const showIds = transcriptRows.some((row) => row.authorKind === "human" && asksForIds(row.body));
   // Which thread the live reply belongs to: My crew (only its owner reads it) or the shared one, and its root message.
-  const where = { private: Boolean(privateTo), threadRootId: lineage.rootMessageId };
+  // `turnId` on node.status: a new stream's snapshot keeps one row per turn (node/events.ts `statusSnapshot`).
+  const where = { private: Boolean(privateTo), threadRootId: lineage.rootMessageId, turnId: turn.id };
   publishTo(audience, "node.status", { roomId: room.id, nodeId: node.id, state: "thinking", ...where });
   let result: AssistantTurnResult;
   /** Tools this turn ran: a turn that did something is never run again from the start. */
@@ -838,7 +839,7 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
                         const state = event.ok === false ? "failed" : "ok";
                         void addReceipt(app, turn.id, { name: event.name, state, summary: event.summary || null }).catch(() => undefined);
                         // The agent's own calls show to its owner only, like Ensemble's tool chips.
-                        publishTo([owner], "node.frame", { roomId: room.id, nodeId: node.id, turnId: turn.id, ...where, frame: { type: "tool", call: { id: event.id, name: event.name, state, ...(event.summary ? { summary: event.summary } : {}) } } });
+                        publishTo([owner], "node.frame", { roomId: room.id, nodeId: node.id, ...where, frame: { type: "tool", call: { id: event.id, name: event.name, state, ...(event.summary ? { summary: event.summary } : {}) } } });
                       },
                       parking: () => parkedFor(turn.id)[0] ?? null,
                       park: () => parkIfAsked(turn.id),
@@ -866,13 +867,13 @@ async function takeTurn(app: FastifyInstance, turn: NodeTurn, deps: TurnDeps, tr
         if (frame.type === "status" && isWaitingLine(frame.text)) {
           if (step) void stepProgress(prisma, step.planId, step.stepId, frame.text).catch(() => undefined);
           else if (turn.planId) void notePlan(app, turn.planId, frame.text).catch(() => undefined);
-          else publishTo([owner], "node.frame", { roomId: room.id, nodeId: node.id, turnId: turn.id, ...where, frame });
+          else publishTo([owner], "node.frame", { roomId: room.id, nodeId: node.id, ...where, frame });
           return;
         }
         // A step's words are its report, not a message: nothing is written out live.
         if (step && frame.type === "delta") return;
         if (frame.type === "delta" || frame.type === "tool" || frame.type === "pending" || frame.type === "refs") {
-          publishTo([owner], "node.frame", { roomId: room.id, nodeId: node.id, turnId: turn.id, ...where, frame, ...(showIds ? { showIds } : {}) });
+          publishTo([owner], "node.frame", { roomId: room.id, nodeId: node.id, ...where, frame, ...(showIds ? { showIds } : {}) });
         }
       },
     });
