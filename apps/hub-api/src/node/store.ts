@@ -138,7 +138,7 @@ export async function postMessage(prisma: PrismaClient, input: PostInput): Promi
 /**
  * A node's approval card is in Needs me everywhere (the Hub, Node, the CLI): a change to one goes to
  * the owner's own Ensemble stream as `approval`, like a run approval, without its content; `held` while
- * it waits in its chat first.
+ * its alert waits as the owner is in its chat (it is in Needs me all the same).
  */
 function needsMeChanged(card: Pick<NodeMessage, "id" | "userId">, status?: "held"): void {
   sseHub.publish(card.userId, { event: "approval", data: { source: "node", id: card.id, ...(status ? { status } : {}) } });

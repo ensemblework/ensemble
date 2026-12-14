@@ -4,7 +4,7 @@
  * (`POST /api/node/rooms/:id/watch {open, client}`), and `open: false` when it no longer is. Each screen (`client`, a
  * browser window or an app launch) has its own mark `node:watch:<account>:<room>:<client>` (40 s, listed in
  * `node:watch-clients:<account>:<room>`), so one closing never clears another's. An ask whose card is in a room the
- * owner has open on any screen waits in that chat before it goes to Needs me (workspace/ask-timers.ts).
+ * owner has open on any screen holds its urgent alert there (it is in Needs me at once, workspace/ask-timers.ts).
  */
 import type { NodeMessage, PrismaClient } from "@prisma/client";
 import { DEFAULT_CLIENT, markPlace, placeOpen, type PlaceMarks } from "./code-watch.js";

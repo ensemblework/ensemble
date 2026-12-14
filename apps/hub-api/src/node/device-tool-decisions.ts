@@ -5,8 +5,8 @@
  * the same folder in the same conversation or plan while it waits does not ask again. The question is
  * an inline card in the chat where the node is talking (`data.type: "computer"`, owner only), and an
  * Ensemble decision behind it, so Needs me (the Hub, the phone, `ensemble needs`) can answer it too; any
- * answer updates the card. Asked while the owner has that chat open, it waits there first
- * (workspace/ask-timers.ts `placeAsk`), then reaches Needs me with its alert.
+ * answer updates the card. It is in Needs me at once; asked while the owner has that chat open, its alert waits
+ * there first (workspace/ask-timers.ts `placeAsk`).
  *
  * The node's tool call waits in its turn for the answer (`awaitAnswer`), then makes the call again with
  * it. When the owner does not answer in time, the turn parks on the question, and the answer wakes each

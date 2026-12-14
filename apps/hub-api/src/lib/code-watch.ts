@@ -2,8 +2,8 @@
  * Where the person is on the Code tab (docs/16 §9): which of its agent's threads they have open now, and
  * whether the tab itself is in front of them. An open thread says so every few seconds, per screen
  * (`POST /api/agent/threads/:id/watch`, `client`), each browser tab of Code every 20 s (`POST /api/agent/code-presence`).
- * A thread's question or permission asked while they have that thread open or are on the Agents tab waits in
- * the thread before it goes to Needs me (workspace/ask-timers.ts); any Code tab also quiets a finished turn's
+ * A thread's question or permission asked while they have that thread open or are on the Agents tab holds its
+ * urgent alert there (it is in Needs me at once, workspace/ask-timers.ts); any Code tab also quiets a finished turn's
  * notice (workspace/review-notice.ts).
  */
 import type { PrismaClient } from "@prisma/client";
