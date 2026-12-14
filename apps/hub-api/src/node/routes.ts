@@ -524,6 +524,9 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
           createNodes: z.enum(["ask", "auto"]).optional(),
           // Helpers working at once (0: no limit); the account allows twice this.
           helpers: z.number().int().min(0).max(100).optional(),
+          // How its agent's tool calls are answered (Node's permission mode): every permission asks,
+          // only decisions ask (the default), or it runs unattended. Stored so every surface shows the same.
+          permissionMode: z.enum(["ask", "review", "unattended"]).optional(),
         })
         .optional(),
       status: z.enum(["active", "paused"]).optional(),
