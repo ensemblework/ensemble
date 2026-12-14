@@ -17,9 +17,9 @@ import { INCLUDED_PROVIDER, SHARING_CAPS } from "@ensemble/shared-types";
 import { deviceOnline } from "../devices/constants.js";
 import { abortAssistantTurn } from "../assistant/agent.js";
 import { ApprovalError, settleApproval } from "./approvals.js";
-import { mirrorNeedsMe, nodeEventStream, publishTo } from "./events.js";
+import { mirrorNeedsMe, nodeEventStream, publishTo, rememberStatuses } from "./events.js";
 import { NODE_DEFAULT_MODEL, includedOptions, modelProblem, nodeModelOptions } from "./model.js";
-import { dispatchMessage, inBackground, stopTurns } from "./queue.js";
+import { dispatchMessage, inBackground, nodeRunningIn, stopTurns, turnRunning } from "./queue.js";
 import { pausedNotice, stopNodeRuns } from "./sessions.js";
 import { registerSessionRoutes } from "./session-routes.js";
 import { saveSecret, SecretAnswer, SecretError, secretStuck, secretTarget } from "./node-secrets.js";
@@ -451,9 +451,11 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
   });
 
   mirrorNeedsMe();
+  rememberStatuses();
   app.get("/api/node/events", async (request, reply) => {
     const accountId = nodeAccount(request);
-    await nodeEventStream(request, reply, accountId);
+    // Its first frame says who is thinking now: only turns that still run here (queue.ts), never a status no turn ended.
+    await nodeEventStream(request, reply, accountId, { turn: turnRunning, node: nodeRunningIn });
     // Their first stream opening, or last closing, is a presence change for their rooms (node/status-cards.ts).
     followPresence(app, reply, accountId);
   });

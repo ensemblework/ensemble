@@ -1644,7 +1644,7 @@ test("web #2: a turn's live status and frames say which thread it is in, and its
     const asked = await say(ben, room.id, "@manager a public check");
     const shared = frames.filter((row) => row.data.roomId === room.id && row.event === "node.status");
     assert.ok(shared.length && shared.every((row) => row.data.private === false && row.data.threadRootId === asked.id), "the shared thread");
-    assert.deepEqual(Object.keys(shared[0]!.data).sort(), ["nodeId", "private", "roomId", "state", "threadRootId"], "still no content");
+    assert.deepEqual(Object.keys(shared[0]!.data).sort(), ["nodeId", "private", "roomId", "state", "threadRootId", "turnId"], "still no content: ids only");
   } finally {
     stop();
   }

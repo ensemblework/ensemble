@@ -127,7 +127,7 @@ type Waiting = { turnId: string; ownerId: string; nodeId: string; roomId: string
  * (`node.status` "waiting", with the card), and its turn gives its slot back meanwhile (queue.ts).
  */
 export async function waitForOwner<T>(where: Waiting, cardId: string, wait: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const frame = { roomId: where.roomId, nodeId: where.nodeId, private: where.private, threadRootId: where.threadRootId };
+  const frame = { roomId: where.roomId, nodeId: where.nodeId, private: where.private, threadRootId: where.threadRootId, turnId: where.turnId };
   publishTo([where.ownerId], "node.status", { ...frame, state: "waiting", cardId });
   try {
     return await waitingForOwner(where.turnId, wait);
