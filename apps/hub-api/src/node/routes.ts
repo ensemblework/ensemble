@@ -562,7 +562,9 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       await prisma.nodeRoom.updateMany({ where: { userId: accountId, kind: "dm", members: { some: { nodeId: node.id } } }, data: { title: body.name.trim() } });
     }
     if (body.status === "paused" && node.status !== "paused") await pause(updated);
-    if (slug || body.name !== undefined || body.status) publishTo([accountId], "node.room", { nodeId: node.id });
+    // Any change reaches every open Node page and phone at once: the rooms list (name, handle, status) and the
+    // node's settings (model, thinking, permissions, instructions, look) read the bootstrap again.
+    if (Object.keys(body).length) publishTo([accountId], "node.room", { nodeId: node.id });
     return { node: wireNode(updated) };
   });
 

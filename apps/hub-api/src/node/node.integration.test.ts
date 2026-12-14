@@ -910,6 +910,37 @@ test("a node's permission mode is stored with its other settings, so the web and
   assert.equal((await mira.inject({ method: "PATCH", url: `/api/node/nodes/${node.id}`, payload: { autonomy: { permissionMode: "everything" } } })).statusCode, 400);
 });
 
+test("every change to a node tells the owner's open Node pages and phone at once (node.room), settings included", async () => {
+  const mira = await person("Mira");
+  const { node } = await createNode(mira, "assistant");
+  const told: Array<{ channel: string; data: { nodeId?: string } }> = [];
+  const stop = sseHub.onFrame(({ userId, frame }) => {
+    if (frame.event === "node.room") told.push({ channel: userId, data: frame.data as { nodeId?: string } });
+  });
+  try {
+    const changes: Record<string, unknown>[] = [
+      { effort: "high" },
+      { autonomy: { permissionMode: "unattended" } },
+      { autonomy: { computerWork: "ask" } },
+      { charter: "Answer in one line." },
+      { role: "researcher" },
+      { status: "paused" },
+    ];
+    for (const payload of changes) {
+      const before = told.length;
+      const saved = await mira.inject({ method: "PATCH", url: `/api/node/nodes/${node.id}`, payload });
+      assert.equal(saved.statusCode, 200, saved.body);
+      assert.equal(told.length, before + 1, `one event for ${JSON.stringify(payload)}`);
+      assert.deepEqual(told.at(-1), { channel: `node:${mira.id}`, data: { nodeId: node.id } }, "to the owner only, with no content");
+    }
+    const before = told.length;
+    assert.equal((await mira.inject({ method: "PATCH", url: `/api/node/nodes/${node.id}`, payload: {} })).statusCode, 200);
+    assert.equal(told.length, before, "nothing changed, nothing sent");
+  } finally {
+    stop();
+  }
+});
+
 test("a new node's handle, charter and look: a chosen handle is kept or refused, a template's only with its name, nothing from a template it was not made from", async () => {
   const { NODE_TEMPLATES, CREW_TEMPLATES } = await import("./templates.js");
   const { makeNode } = await import("./helpers.js");
