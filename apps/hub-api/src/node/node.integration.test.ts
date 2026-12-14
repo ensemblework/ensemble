@@ -897,6 +897,19 @@ test("a node's handle and name change everywhere it is, and stay unique", async 
   assert.equal(dm.members.find((row: { kind: string }) => row.kind === "node").handle, "helper");
 });
 
+test("a node's permission mode is stored with its other settings, so the web and the phone show the same; an unknown mode is refused", async () => {
+  const mira = await person("Mira");
+  const { node } = await createNode(mira, "assistant");
+  assert.equal((await mira.inject({ method: "PATCH", url: `/api/node/nodes/${node.id}`, payload: { autonomy: { computerWork: "ask" } } })).statusCode, 200);
+  const saved = await mira.inject({ method: "PATCH", url: `/api/node/nodes/${node.id}`, payload: { autonomy: { permissionMode: "ask" } } });
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.equal(json(saved).node.autonomy.permissionMode, "ask");
+  assert.equal(json(saved).node.autonomy.computerWork, "ask", "other settings stay as they were");
+  const nodes = json(await mira.inject({ method: "GET", url: "/api/node/bootstrap" })).nodes as Array<{ id: string; autonomy: { permissionMode?: string } }>;
+  assert.equal(nodes.find((row) => row.id === node.id)!.autonomy.permissionMode, "ask", "read back by every surface");
+  assert.equal((await mira.inject({ method: "PATCH", url: `/api/node/nodes/${node.id}`, payload: { autonomy: { permissionMode: "everything" } } })).statusCode, 400);
+});
+
 test("a new node's handle, charter and look: a chosen handle is kept or refused, a template's only with its name, nothing from a template it was not made from", async () => {
   const { NODE_TEMPLATES, CREW_TEMPLATES } = await import("./templates.js");
   const { makeNode } = await import("./helpers.js");
