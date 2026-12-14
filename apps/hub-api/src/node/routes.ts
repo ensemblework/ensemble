@@ -280,13 +280,12 @@ const HUB_CARD_LIMIT = 50;
 
 /**
  * The owner's waiting cards the Hub's Needs me lists, newest first, as `pendingApprovals` reads them: every card but
- * `computer` and `run_decision` ones (their decision is listed instead) and those still held in their chat
- * (`data.holdUntil` ahead, not yet `data.surfacedAt`: workspace/ask-timers.ts). Left out in the query, before its
- * limit, so no number of them pushes a card out. None when the account keeps its nodes' requests on Node.
+ * `computer` and `run_decision` ones (their decision is listed instead), left out in the query, before its limit, so
+ * no number of them pushes a card out. A card whose alert is held while its owner is in its chat (`data.holdUntil`:
+ * workspace/ask-timers.ts) is listed at once. None when the account keeps its nodes' requests on Node.
  */
 async function hubApprovalRows(prisma: PrismaClient, accountId: string) {
   if (!(await nodeNeedsInEnsemble(prisma, accountId))) return [];
-  const now = new Date().toISOString();
   const ids = await prisma.$queryRaw<Array<{ id: string }>>`
     SELECT "id" FROM "node_messages"
     WHERE "user_id" = ${accountId} AND "kind" = 'approval' AND "visible_to" = ARRAY[${accountId}]::text[]
@@ -294,7 +293,6 @@ async function hubApprovalRows(prisma: PrismaClient, accountId: string) {
         OR (("data"->>'type') = 'secret' AND ("data"->>'status') = 'saving')
         OR (("data"->>'type') = 'login' AND ("data"->>'status') IN ('working', 'needs_code')))
       AND COALESCE("data"->>'type', '') NOT IN ('computer', 'run_decision')
-      AND NOT (("data"->>'holdUntil') IS NOT NULL AND ("data"->>'surfacedAt') IS NULL AND ("data"->>'holdUntil') > ${now})
     ORDER BY "created_at" DESC LIMIT ${HUB_CARD_LIMIT}`;
   if (!ids.length) return [];
   const rows = await prisma.nodeMessage.findMany({ where: { id: { in: ids.map((row) => row.id) } }, orderBy: { createdAt: "desc" } });
@@ -1166,9 +1164,10 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
   /**
    * This room is in front of the person now on this screen (`open: true`, sent at once and every 15 s while its page
    * is visible or its phone screen is focused), or no longer (`open: false`). `client` names the screen (a browser
-   * window, an app launch): its close clears only its own mark (lib/node-watch.ts). An ask whose card is here waits in
-   * the chat first while any screen has it open (workspace/ask-timers.ts); leaving moves held asks of rooms the person
-   * no longer watches to Needs me after `LEFT_GRACE_MS`. A person in the room only.
+   * window, an app launch): its close clears only its own mark (lib/node-watch.ts). An ask whose card is here holds its
+   * urgent alert while any screen has it open (it is in Needs me at once all the same, workspace/ask-timers.ts);
+   * leaving sends the alerts of held asks in rooms the person no longer watches after `LEFT_GRACE_MS`. A person in the
+   * room only.
    */
   app.post("/api/node/rooms/:id/watch", async (request) => {
     const accountId = nodeAccount(request);
@@ -1416,7 +1415,7 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  /** The Hub's Needs me: my nodes' cards no longer held in their chat, with the node, conversation, a link to the card and, for a run's card, the run (node/needs-me.ts). */
+  /** The Hub's Needs me: my nodes' cards from the moment they are asked, with the node, conversation, a link to the card and, for a run's card, the run (node/needs-me.ts). */
   // The account's own cards, in its own space only: another space's Needs me never lists them, as its count does not (node/needs-me.ts).
   app.get("/api/node/approvals", async (request) => {
     const accountId = nodeAccount(request);

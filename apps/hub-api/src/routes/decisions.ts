@@ -315,8 +315,8 @@ export async function decisionRoutes(app: FastifyInstance): Promise<void> {
   });
 
   /**
-   * Requests waiting for this person. `surface=hub` (the Hub's Needs me): no ask still held in its chat, and
-   * each run's request names its session, each node's computer-tool question its node and computer, with a link
+   * Requests waiting for this person. `surface=hub` (the Hub's Needs me): every ask from the moment it is asked
+   * (its alert may wait while the person is in its chat), and each run's request names its session, each node's computer-tool question its node and computer, with a link
    * to its card in the Node chat (`origin`, node/needs-me.ts).
    * `status=auto`: Needs me's Decided for you, the questions Ensemble answered because nobody did, each
    * with a `link` to its thread, run or task, among the screens this person has (workspace/ask-timers.ts).

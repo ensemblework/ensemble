@@ -5,8 +5,8 @@ import type { AgentDecisionRecord } from "@/lib/api";
 import { askTimerNote } from "@/lib/needs-me";
 
 /**
- * When a run's ask moves on by itself (hub-api workspace/ask-timers.ts): to Needs me once its wait in the
- * thread ends, or Ensemble's answer to a question at its deadline. Nothing when it waits for you.
+ * When a run's ask moves on by itself (hub-api workspace/ask-timers.ts): Ensemble's answer to a question at its
+ * deadline. Nothing when it waits for you (it is in Needs me from the moment it is asked).
  */
 export function AskTimerLine({ decision, className = "mt-1 text-[12px] text-faint" }: { decision: AgentDecisionRecord; className?: string }) {
   const [now, setNow] = useState(() => Date.now());

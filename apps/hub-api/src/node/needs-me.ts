@@ -1,8 +1,8 @@
 /**
  * What of Ensemble Node the Hub's Needs me shows (docs/35 §8.6, docs/02 §3.3). The rule: every ask waiting on
- * the owner is in its Node chat, and in Needs me too once it is no longer held there (workspace/ask-timers.ts:
- * an ask made while the owner has that chat open waits there `ASK_HOLD_MS` first). Answered anywhere, it
- * leaves both. The Hub lists:
+ * the owner is in its Node chat until answered, and in Needs me from the moment it is asked (workspace/ask-timers.ts:
+ * only its urgent alert waits `ASK_HOLD_MS` while the owner has that chat open). Answered anywhere, it leaves both
+ * at once. The Hub lists:
  *
  * - **Decisions** (`GET /api/decisions?surface=hub`): the questions and permissions of a node run's agent
  *   (`agent_decisions` of the run's job), named by the agent that asks (GitHub Copilot, Claude Code…), its
@@ -239,15 +239,16 @@ export const HUB_DECISION_LIMIT = 500;
 
 /**
  * Requests the Hub's Needs me lists (`GET /api/decisions?surface=hub`), oldest first: someone a space is shared
- * with sees its runs' questions, not the owner's own editors' prompts nor a node's computer-tool questions, and an
- * ask still held in its chat (a Code tab thread, a Node room) waits there (workspace/ask-timers.ts).
+ * with sees its runs' questions, not the owner's own editors' prompts nor a node's computer-tool questions. An ask
+ * whose alert is held while the person is in its chat (a Code tab thread, a Node room) is listed at once all the same
+ * (workspace/ask-timers.ts).
  */
 export async function hubDecisionRows(prisma: PrismaClient, userId: string): Promise<AgentDecision[]> {
   await closeStaleRunDecisions(prisma, userId);
   const now = new Date();
   // A request past its time is closed on the next sweep: it no longer waits.
   const rows = await prisma.agentDecision.findMany({
-    where: { userId, status: "pending", expiresAt: { gt: now }, OR: [{ holdUntil: null }, { holdUntil: { lte: now } }], ...ownerOnlyDecisionsWhere(userId), ...(isGuestIn(userId) ? { source: "ensemble" } : {}) },
+    where: { userId, status: "pending", expiresAt: { gt: now }, ...ownerOnlyDecisionsWhere(userId), ...(isGuestIn(userId) ? { source: "ensemble" } : {}) },
     orderBy: { requestedAt: "asc" },
     take: HUB_DECISION_LIMIT,
   });

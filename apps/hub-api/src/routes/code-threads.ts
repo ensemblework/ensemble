@@ -384,8 +384,8 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
   });
 
   /**
-   * The thread is open on a screen now: what its agent asks meanwhile, and a lead's roles, waits here first. Closed:
-   * its asks held here go to Needs me shortly unless the person is still on the Agents tab or on another thread that
+   * The thread is open on a screen now: what its agent asks meanwhile, and a lead's roles, holds its urgent alert here
+   * (it is in Needs me at once all the same). Closed: its asks held here alert shortly unless the person is still on the Agents tab or on another thread that
    * shows them, a role's thread or its lead's (`watchingAsk` in workspace/ask-timers.ts). `client` names the screen (a
    * browser window, an app launch): its close clears only its own mark, so another screen with the thread keeps it.
    */
@@ -402,7 +402,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
   /**
    * One browser tab of Code is in front of the person (`present`), or no longer, by its own `tab` id: the Agents
    * tab (`surface: "agents"`) or a folder's editor window. Any tab quiets a thread's finished turn; only the
-   * Agents tab holds a thread's ask there first, and leaving it moves held asks to Needs me shortly
+   * Agents tab holds a thread's ask's alert there, and leaving it sends the held asks' alerts shortly
    * (lib/code-watch.ts, workspace/ask-timers.ts).
    */
   app.post("/api/agent/code-presence", async (request, reply) => {

@@ -1,8 +1,8 @@
 /**
  * Runs' asks against an in-memory database, or a dedicated Postgres with ENSEMBLE_TEST_DATABASE_URL
- * (workspace/ask-timers.ts, docs/16 §9, docs/02 §3.3): an ask of a Code tab thread waits in the thread
- * while the person is there, then reaches Needs me with its alert; elsewhere, or soon after they leave, it
- * reaches Needs me at once. A question nobody answered is answered at its deadline with the agent's own
+ * (workspace/ask-timers.ts, docs/16 §9, docs/02 §3.3): an ask of a Code tab thread is in its thread and in
+ * Needs me at once; while the person is in the thread only its alert waits, then comes; elsewhere, or soon after
+ * they leave, it alerts at once. A question nobody answered is answered at its deadline with the agent's own
  * recommended option, and the agent hears it was not the person's; or the agent is told to choose.
  * Permissions, questions that amount to consent, Ensemble Node's runs and Always wait are never answered,
  * and the setting is read again at the deadline. One answer and one record however often the sweep runs;
@@ -124,7 +124,7 @@ const pastHold = (id: string) => db.agentDecision.update({ where: { id }, data: 
 const pastDeadline = (id: string) => db.agentDecision.update({ where: { id }, data: { surfacedAt: new Date(Date.now() - 61 * MINUTE), decideAt: new Date(Date.now() - MINUTE) } });
 const deny = (user: HttpUser, id: string) => user.inject({ method: "POST", url: `/api/decisions/${id}/decide`, payload: { decision: "deny" } });
 
-test("an ask in the thread the person has open waits there a minute, then reaches Needs me with an alert, once", async () => {
+test("an ask in the thread the person has open is in Needs me at once; its alert waits a minute, then comes once", async () => {
   const user = await h.asUser();
   const { task, job, ctx } = await run(user, { thread: true });
   await watchThread(user.id, task.id);
@@ -132,15 +132,15 @@ test("an ask in the thread the person has open waits there a minute, then reache
   const row = await asked(job);
   near(row.holdUntil, row.requestedAt.getTime() + ASK_HOLD_MS);
   assert.equal(row.surfacedAt, null);
-  assert.equal(row.decideAt, null, "the deadline counts from Needs me");
+  assert.equal(row.decideAt, null, "the deadline counts from the alert");
   assert.equal(row.recommendedByAgent, true);
   assert.equal(await alerts(row.id), 0, "no alert while the person is on the thread");
-  assert.deepEqual(await needsMe(user), [], "held asks stay out of Needs me");
-  assert.equal(await badge(user), 0);
+  assert.deepEqual(await needsMe(user), [row.id], "in Needs me at once, though its alert waits");
+  assert.equal(await badge(user), 1);
   const thread = await user.inject({ method: "GET", url: `/api/agent/threads/${task.id}` });
   assert.deepEqual((thread.json() as { asks: Array<{ id: string; holdUntil: string }> }).asks.map((ask) => [ask.id, Boolean(ask.holdUntil)]), [[row.id, true]], "the thread shows its held card");
 
-  // Still on the thread when the hold ends: it goes to Needs me anyway, and notifies.
+  // Still on the thread when the hold ends: it alerts anyway, and stays listed once.
   await pastHold(row.id);
   assert.deepEqual(await sweepAskTimers(h.app), { surfaced: 1, decided: 0 });
   const surfaced = await db.agentDecision.findUniqueOrThrow({ where: { id: row.id } });
@@ -178,7 +178,7 @@ test("on the Agents tab a thread's ask waits in the thread; a board task's run, 
     assert.ok(boardRow.surfacedAt);
     assert.equal(await alerts(boardRow.id), 1);
     assert.equal((await db.notification.findFirstOrThrow({ where: { subject: `decision:${boardRow.id}` } })).url, "/needs-me");
-    assert.deepEqual(await needsMe(user), [boardRow.id]);
+    assert.deepEqual(await needsMe(user), [heldRow.id, boardRow.id], "both are in Needs me: only the thread's alert waits");
 
     for (const [id, pending] of [[heldRow.id, held], [boardRow.id, now]] as const) {
       await deny(user, id);
@@ -196,7 +196,7 @@ test("on the Agents tab a thread's ask waits in the thread; a board task's run, 
     const elsewhere = await run(user, { thread: true });
     const pending = askPerson(elsewhere.ctx, QUESTION);
     const row = await asked(elsewhere.job);
-    assert.deepEqual([row.holdUntil, Boolean(row.surfacedAt)], [null, true], "another thread's ask goes to Needs me at once");
+    assert.deepEqual([row.holdUntil, Boolean(row.surfacedAt)], [null, true], "another thread's ask alerts at once");
     await deny(user, row.id);
     await pending;
 
@@ -213,7 +213,7 @@ test("on the Agents tab a thread's ask waits in the thread; a board task's run, 
   await endRuns(user);
 });
 
-test("presence counts each browser tab; when the person leaves, the asks held for them go to Needs me shortly", async () => {
+test("presence counts each browser tab; when the person leaves, the asks held for them alert shortly", async () => {
   const user = await h.asUser();
   const presence = (tab: string, present: boolean) => user.inject({ method: "POST", url: "/api/agent/code-presence", payload: { present, tab, surface: "agents" } });
   assert.equal((await presence("tab-a", true)).statusCode, 204);
@@ -223,14 +223,15 @@ test("presence counts each browser tab; when the person leaves, the asks held fo
   const answer = askPerson(ctx, QUESTION);
   const row = await asked(job);
   assert.ok(row.holdUntil);
+  assert.deepEqual(await needsMe(user), [row.id]);
 
-  // One of two tabs closes: the person is still on the Agents tab, so the ask stays in the thread.
+  // One of two tabs closes: the person is still on the Agents tab, so the ask's alert still waits (it is listed all along).
   await presence("tab-a", false);
   assert.equal(await onAgentsTab(user.id), true);
   assert.equal(await releaseHeldAsks(db, user.id), 0);
   assert.equal((await db.agentDecision.findUniqueOrThrow({ where: { id: row.id } })).surfacedAt, null);
 
-  // The last one goes: shortly after, the ask is in Needs me with its alert, without waiting the rest of its minute.
+  // The last one goes: shortly after, the ask alerts, without waiting the rest of its minute.
   const left = Date.now();
   await presence("tab-b", false);
   assert.equal(await onAgentsTab(user.id), false);

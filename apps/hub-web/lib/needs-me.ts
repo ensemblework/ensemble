@@ -180,13 +180,12 @@ export function leftLabel(seconds: number): string {
 type Timed = Pick<AgentDecisionRecord, "status" | "holdUntil" | "surfacedAt" | "decideAt" | "recommendedByAgent"> & { detail: Pick<AgentDecisionRecord["detail"], "recommended" | "form"> };
 
 /**
- * When a run's ask moves on by itself, in words (hub-api workspace/ask-timers.ts): to Needs me once its
- * wait in the thread ends, or Ensemble's answer to a question at its deadline. Null: it waits for you.
+ * When a run's ask moves on by itself, in words (hub-api workspace/ask-timers.ts): Ensemble's answer to a question
+ * at its deadline. Null: it waits for you. An ask is in Needs me from the moment it is asked, so a wait for its alert
+ * while you are in its thread is not a timer to show.
  */
 export function askTimerNote(decision: Timed, now = Date.now()): string | null {
   if (decision.status !== "pending") return null;
-  const held = decision.holdUntil && !decision.surfacedAt ? Date.parse(decision.holdUntil) : Number.NaN;
-  if (held > now) return `Goes to Needs me in ${untilLabel((held - now) / 1000)} if you don't answer here`;
   const decideAt = decision.decideAt ? Date.parse(decision.decideAt) : Number.NaN;
   if (!(decideAt > now)) return null;
   const left = untilLabel((decideAt - now) / 1000);
