@@ -270,7 +270,7 @@ export async function surfaceAsk(prisma: Db, id: string, options: { early?: bool
   forget(`hold:${id}`);
   const now = new Date();
   const decideAt = await decideAtFor(prisma, row, now);
-  // Early, its hold ends now, so the card's timer line does not count down past the alert.
+  // Early (the person left), its hold ends now: `holdUntil` and `surfacedAt` agree on when it alerted.
   const won = await prisma.agentDecision.updateMany({ where: { id, status: "pending", surfacedAt: null }, data: { surfacedAt: now, decideAt, ...(options.early ? { holdUntil: now } : {}) } });
   if (won.count !== 1) return false;
   await alert(prisma, row, await heldAlert(prisma, row));

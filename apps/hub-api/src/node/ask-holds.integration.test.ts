@@ -300,7 +300,9 @@ test("leaving the chat alerts about the asks and cards held there after a moment
   assert.ok((await decision(asked.id)).holdUntil);
   for (const id of [card.id, kept.id]) near(String((await cardData(id)).holdUntil), Date.now() + ASK_HOLD_MS);
   let lists = await countsMatch(env.mira);
-  assert.deepEqual([lists.decisions.map((item) => item.id), lists.cards.map((item) => item.id)], [[asked.id], [kept.id, card.id]], "everything held is listed at once");
+  // Two cards posted in the same millisecond have no order between them: compared as sets.
+  const ids = (rows: Array<{ id: string }>) => rows.map((item) => item.id).sort();
+  assert.deepEqual([ids(lists.decisions), ids(lists.cards)], [[asked.id], [kept.id, card.id].sort()], "everything held is listed at once");
   const heldUntil = (await decision(asked.id)).holdUntil!;
 
   const left = Date.now();
@@ -321,7 +323,7 @@ test("leaving the chat alerts about the asks and cards held there after a moment
   assert.equal(await alerts(`node-card:${kept.id}`), 0);
   lists = await countsMatch(env.mira);
   assert.deepEqual(lists.decisions.map((item) => item.id), [asked.id]);
-  assert.deepEqual(lists.cards.map((item) => item.id), [kept.id, card.id]);
+  assert.deepEqual(ids(lists.cards), [kept.id, card.id].sort());
 
   // The other room's hold ends with the person still there: it alerts anyway, once.
   await pastCardHold(kept.id);

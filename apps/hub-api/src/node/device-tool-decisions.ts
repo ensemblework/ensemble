@@ -281,9 +281,9 @@ async function openQuestion(prisma: Pick<PrismaClient, "agentDecision">, owner: 
 }
 
 /**
- * A new question reaches the owner (workspace/ask-timers.ts `placeAsk`): while they have the chat with its card open
- * it waits there first; otherwise, and once that wait ends, it is in Needs me everywhere with a notification that opens
- * its card in the Node chat (or Needs me). The ledger has it either way.
+ * A new question reaches the owner (workspace/ask-timers.ts `placeAsk`): it is in Needs me everywhere at once, and its
+ * notification, which opens its card in the Node chat (or Needs me), comes at once, or a minute later while they have
+ * the chat with its card open. The ledger has it either way.
  */
 export async function noticeAsked(app: Pick<FastifyInstance, "prisma">, row: AgentDecision, roomId: string, cardId: string | null): Promise<void> {
   const card = detailOf(row).nodeTool;
