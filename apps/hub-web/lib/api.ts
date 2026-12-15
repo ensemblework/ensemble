@@ -2354,6 +2354,8 @@ export const api = bindClient({
         sealKey?: { kid: string; fingerprint: string } | null;
         sealKeyMismatch?: boolean;
       }>;
+      /** On the desktop app's own Hub: the agents' clouds this computer can start runs in (docs/43). Null elsewhere. */
+      localCloud?: { cloudAgents: import("@ensemble/shared-types").CloudAgentState[] } | null;
     }>("/api/devices"),
   /** The person's AI subscriptions on their computers (docs/30 §8). */
   subscriptions: () => get<SubscriptionsView>("/api/subscriptions"),

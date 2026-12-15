@@ -216,6 +216,42 @@ test("a cloud run of this computer's own Hub starts at once, ends with why when 
   }
 });
 
+test("the desktop app's own Hub lists this computer's clouds beside the paired computers; any other Hub lists none", async (t) => {
+  if (!(await databaseReady())) return t.skip("Postgres is not reachable");
+  const { forgetCloudAgentsForTests, setCloudAgentsForTests } = await import("./computer/detect.js");
+  const user = await prisma.user.create({ data: { email: `cloud-desk-${Date.now()}-${randomBytes(3).toString("hex")}@ensemble.test`, name: "Desk" } });
+  const raw = randomBytes(32).toString("base64url");
+  await prisma.session.create({ data: { id: sha256(raw), userId: user.id, expiresAt: new Date(Date.now() + DAY), modules: "code,diagrams,metrics,runs,skills,workspace" } });
+  const headers = { cookie: `ensemble_session=${raw}` };
+  const app = Fastify();
+  app.decorate("prisma", prisma);
+  install(app);
+  await app.register(deviceRoutes);
+  const saved = process.env.ENSEMBLE_DESKTOP;
+  const rows = [
+    { id: "codex" as const, ready: true, environments: [{ id: "env_1", label: "octo/app" }], checkedAt: now() },
+    { id: "cursor-agent" as const, ready: false, problem: "Add a Cursor API key.", checkedAt: now() },
+  ];
+  try {
+    delete process.env.ENSEMBLE_DESKTOP;
+    const hosted = (await app.inject({ method: "GET", url: "/api/devices", headers })).json() as { localCloud: unknown };
+    assert.equal(hosted.localCloud, null);
+
+    process.env.ENSEMBLE_DESKTOP = "1";
+    setCloudAgentsForTests(rows);
+    const desktop = (await app.inject({ method: "GET", url: "/api/devices", headers })).json() as { serverRunner: boolean; localCloud: { cloudAgents: typeof rows } };
+    assert.equal(desktop.serverRunner, true);
+    assert.deepEqual(desktop.localCloud.cloudAgents.map((row) => [row.id, row.ready]), [["codex", true], ["cursor-agent", false]]);
+  } finally {
+    if (saved === undefined) delete process.env.ENSEMBLE_DESKTOP;
+    else process.env.ENSEMBLE_DESKTOP = saved;
+    forgetCloudAgentsForTests();
+    await app.close();
+    await prisma.session.deleteMany({ where: { userId: user.id } });
+    await prisma.user.delete({ where: { id: user.id } }).catch(() => undefined);
+  }
+});
+
 test("a tier set to its agent's cloud sends Auto's tasks there when the computer can start it, and an Agents-tab message runs there with its thread", async (t) => {
   if (!(await databaseReady())) return t.skip("Postgres is not reachable");
   const { codeThreadRoutes } = await import("../routes/code-threads.js");

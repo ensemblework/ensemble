@@ -67,6 +67,54 @@ export function npmShimTarget(text: string, shim: string): string | null {
   return resolve(dirname(shim), found[1]!.replace(/\\/g, "/"));
 }
 
+/**
+ * The native Codex an npm install carries on Windows. There `codex` is a `codex.cmd` shim for Node and the package's
+ * `bin/codex.js`, which starts `codex.exe` from the platform package (`@openai/codex-win32-x64` or `-arm64`, inside the
+ * package or beside it) or, in older releases, from the package's own `vendor` folder. Null when none is there.
+ * Exported for tests.
+ */
+export function codexBesideScript(script: string, arch: string, exists: (path: string) => boolean = existsSync): string | null {
+  const triple = arch === "x64" ? "x86_64-pc-windows-msvc" : arch === "arm64" ? "aarch64-pc-windows-msvc" : null;
+  if (!triple) return null;
+  // <node_modules>/@openai/codex/bin/codex.js
+  const root = dirname(dirname(script));
+  const platformPackage = `codex-win32-${arch}`;
+  const candidates = [
+    join(root, "node_modules", "@openai", platformPackage, "vendor", triple, "bin", "codex.exe"),
+    join(dirname(root), platformPackage, "vendor", triple, "bin", "codex.exe"),
+    join(root, "vendor", triple, "bin", "codex.exe"),
+    join(root, "vendor", triple, "codex", "codex.exe"),
+  ];
+  return candidates.find((candidate) => exists(candidate)) ?? null;
+}
+
+/**
+ * Codex installed with npm on Windows, found through its `codex.cmd` shim on the trusted PATH, as the native program
+ * the shim's script starts, so every caller runs one program with Codex's own arguments. Null elsewhere.
+ */
+export async function npmCodexProgram(platform: NodeJS.Platform = process.platform, arch: string = process.arch): Promise<string | null> {
+  if (platform !== "win32") return null;
+  const root = expandHome(env.ENSEMBLE_WORKSPACE_ROOT);
+  for (const shim of npmShims("codex")) {
+    const target = npmShimTarget(await readFile(shim, "utf8").catch(() => ""), shim);
+    if (!target || isWithin(root, target, true)) continue;
+    const program = /\.exe$/i.test(target) ? (existsSync(target) ? target : null) : codexBesideScript(target, arch);
+    if (program && !isWithin(root, program, true)) return program;
+  }
+  return null;
+}
+
+/** An npm command's `.cmd` shims on the trusted PATH, in PATH order; none inside the workspace. */
+function npmShims(name: string): string[] {
+  const root = expandHome(env.ENSEMBLE_WORKSPACE_ROOT);
+  const pathVar = process.env.PATH ?? process.env.Path ?? "";
+  return pathVar
+    .split(delimiter)
+    .filter((directory) => isAbsolute(directory))
+    .map((directory) => join(directory, `${name}.cmd`))
+    .filter((shim) => existsSync(shim) && !isWithin(root, shim, true));
+}
+
 export type HostLaunch = { program: string; args: string[] };
 
 /**
@@ -80,11 +128,8 @@ export async function hostLaunch(name: string, platform: NodeJS.Platform = proce
   } catch (error) {
     if (platform !== "win32") throw error;
   }
-  const pathVar = process.env.PATH ?? process.env.Path ?? "";
-  for (const directory of pathVar.split(delimiter)) {
-    if (!isAbsolute(directory)) continue;
-    const shim = join(directory, `${name}.cmd`);
-    if (!existsSync(shim) || isWithin(expandHome(env.ENSEMBLE_WORKSPACE_ROOT), shim, true)) continue;
+  for (const shim of npmShims(name)) {
+    const directory = dirname(shim);
     const target = npmShimTarget(await readFile(shim, "utf8").catch(() => ""), shim);
     if (!target || !existsSync(target) || isWithin(expandHome(env.ENSEMBLE_WORKSPACE_ROOT), target, true)) continue;
     if (/\.exe$/i.test(target)) return { program: target, args: [] };

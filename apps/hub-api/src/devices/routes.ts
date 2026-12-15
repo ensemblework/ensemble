@@ -373,7 +373,9 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/devices", async (request) => {
     requireBrowserOrPhone(request);
     const devices = await prisma.device.findMany({ where: { userId: request.userId, revokedAt: null }, orderBy: { createdAt: "asc" } });
-    return { serverRunner: serverRunnerEnabled(), devices: devices.map((device) => deviceJson(device)) };
+    // The desktop app's own Hub starts cloud runs from this computer too (docs/43): which clouds it can start now.
+    const localCloud = process.env.ENSEMBLE_DESKTOP === "1" && serverRunnerEnabled() ? { cloudAgents: (await (await import("../cloud/computer/detect.js")).localCloudAgents()) ?? [] } : null;
+    return { serverRunner: serverRunnerEnabled(), devices: devices.map((device) => deviceJson(device)), localCloud };
   });
 
   app.patch("/api/devices/:id", async (request, reply) => {

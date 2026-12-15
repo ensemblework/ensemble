@@ -20,6 +20,20 @@ test("the computers that start an agent's cloud: ones that can now and are onlin
   assert.equal(cloudBlocker({ agent: "codex", starter: null, folderLabel: "", repo: "", place: {} })?.field, "run-on");
 });
 
+test("on the desktop app's own Hub, this computer starts cloud runs too, with the clouds it reports, before the paired ones", () => {
+  const devices = [{ id: "here", name: "Here", online: true, capabilities: { cloudRuns: 1, cloudAgents: [ready("codex")] } }];
+  const local = { cloudAgents: [ready("codex"), { id: "cursor-agent", ready: false, problem: "Add a Cursor API key.", checkedAt: "x" }] };
+  assert.deepEqual(cloudStarters("codex", devices, local).map((row) => [row.id, row.name, row.state?.ready]), [["server", "This computer", true], ["here", "Here", true]]);
+  // One it cannot start now goes after the ones that can, with why, as for a paired computer.
+  const cursor = cloudStarters("cursor-agent", devices, local);
+  assert.deepEqual(cursor.map((row) => row.id), ["here", "server"]);
+  assert.match(cloudBlocker({ agent: "cursor-agent", starter: cursor[1]!, folderLabel: "", repo: "", place: {} })?.text ?? "", /^This computer cannot start Cursor cloud yet: Add a Cursor API key\.$/);
+  // Not checked yet: offered, unknown, as the web lets it try.
+  assert.deepEqual(cloudStarters("claude-code", [], { cloudAgents: [] }).map((row) => [row.id, row.state]), [["server", null]]);
+  // Any other Hub: the paired computers only.
+  assert.deepEqual(cloudStarters("codex", devices, null).map((row) => row.id), ["here"]);
+});
+
 test("a cloud run's card follows the cloud, and says how long ago its computer last synced it", () => {
   const cloud = { agent: "codex" as const, ref: "t", url: "https://chatgpt.com/codex/tasks/t", status: "running" as const, startedAt: new Date().toISOString(), syncedAt: new Date(Date.now() - 2 * 3600_000).toISOString() };
   assert.deepEqual(cloudJobTone({ status: "queued", cloudAgent: "codex", cloud: null, deviceName: "Studio", deviceOnline: false }), { label: "Waiting for Studio to start it in Codex cloud", tone: "gray" });
