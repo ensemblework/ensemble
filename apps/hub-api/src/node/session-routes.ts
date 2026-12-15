@@ -19,6 +19,9 @@ import { stepLive } from "./plans.js";
 import { sessionOwners, sessionSnapshot } from "./session-queue.js";
 import { deleteAgentSession } from "../workspace/delete-session.js";
 import { editSessionQueue, moveSession, ownerContext, sendToSession, stopSession, type SessionEnv } from "./sessions.js";
+import { agentsTabNodes, continueInAgents, handThreadToNode } from "./agents-tab.js";
+import { hasModule, MODULE_DENIED } from "@ensemble/shared-types/modules";
+import { isPaused } from "../lib/activity.js";
 
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 
@@ -39,10 +42,14 @@ const Control = z
     prompt: z.string().trim().min(1).max(6000).optional(),
     title: z.string().trim().min(1).max(120).optional(),
     queued: z.enum(["keep", "drop"]).optional(),
+    /** Sent from the Hub's Agents tab (node/agents-tab.ts) rather than the session card: the node's work board says so. */
+    from: z.enum(["agents"]).optional(),
   })
   .strict();
 const Reorder = z.object({ order: z.array(z.string().uuid()).max(100) }).strict();
 const HandOver = z.object({ nodeId: z.string().uuid() }).strict();
+const Continue = z.object({ message: z.string().trim().min(1).max(8000) }).strict();
+const HandThread = z.object({ nodeId: z.string().uuid(), mode: z.enum(["take_over", "watch"]), note: z.string().trim().max(2000).optional() }).strict();
 const ListQuery = z.object({ q: z.string().trim().max(200).optional(), limit: z.coerce.number().int().min(1).max(50).default(20) }).strict();
 
 /**
@@ -204,7 +211,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
     const accountId = owner(request);
     const { id } = Params.parse(request.params);
     const body = Control.parse(request.body);
-    const env = await cardEnv(app, accountId, id);
+    const env = { ...(await cardEnv(app, accountId, id)), ...(body.from ? { from: body.from } : {}) };
     if (body.action === "stop") {
       await acting(() => stopSession(env, { session: env.sessionId, queued: body.queued ?? "drop" }));
       return { ok: true };
@@ -242,6 +249,34 @@ export function registerSessionRoutes(app: FastifyInstance): void {
       await moveSession(prisma, { accountId, sessionId: session.id, to, from, actor: "owner", via: "card" });
     }
     return { ok: true, nodeId: to.id };
+  });
+
+  /**
+   * The Hub's Agents tab (node/agents-tab.ts): the sessions my nodes manage that are not Agents-tab threads,
+   * and the Agents-tab threads a node manages, each with the node's face and the chat its link opens.
+   */
+  app.get("/api/node/agents-tab", async (request) => {
+    const accountId = owner(request);
+    return agentsTabNodes(prisma, accountId);
+  });
+
+  /** "Continue in the Agents tab": a new Agents-tab thread whose first turn continues the session; the node lets it go. */
+  app.post("/api/node/sessions/:id/continue", async (request, reply) => {
+    const accountId = owner(request);
+    if (!hasModule(request.modules, "workspace")) return reply.code(404).send({ error: MODULE_DENIED });
+    const { id } = Params.parse(request.params);
+    const body = Continue.parse(request.body);
+    if (await isPaused(app.redis, accountId)) throw fail(409, "The agent is paused. Resume it before assigning work to a computer.");
+    return reply.code(201).send(await continueInAgents(app, accountId, id, body.message));
+  });
+
+  /** "Hand this thread to a node": the node takes the thread's session over, or watches its turn at work and reports. */
+  app.post("/api/node/agent-threads/:id/hand-over", async (request, reply) => {
+    const accountId = owner(request);
+    if (!hasModule(request.modules, "workspace")) return reply.code(404).send({ error: MODULE_DENIED });
+    const { id } = Params.parse(request.params);
+    const body = HandThread.parse(request.body);
+    return handThreadToNode(app, accountId, id, body);
   });
 
   /** Takes one queued message out of the session; it never starts. */

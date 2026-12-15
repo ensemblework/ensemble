@@ -29,6 +29,8 @@ import { AgentIcon } from "@/components/agent-icon";
 import { AgentSessions, useCodeProjects, type ThreadPlace } from "@/components/code/agent-sessions";
 import { AgentView, type FolderChoice, type PlaceChoice } from "@/components/code/agent-view";
 import { SessionPanel } from "@/components/code/session-panel";
+import { NodeSessionView, useAgentsTabNodes } from "@/components/code/node-sessions";
+import { NodeFace } from "@/components/task/node-face";
 import { TeamSessionPanel, useThreadTeam } from "@/components/code/team-panel";
 import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { agentHref, sessionsMinWidth, type IdeView } from "@/lib/code-agent";
@@ -80,7 +82,9 @@ export function CodeHome({
   const [panelPick, setPanel] = usePersistentState<string>("ensemble.code.homePanel", "session");
   const [picking, setPicking] = useState(false);
   // What the middle shows: a thread, the run's files, or a terminal.
-  const [tab, setTab] = useState<"thread" | "run" | "terminal">(jobId && initialView !== "agent" ? "run" : "thread");
+  const [tab, setTab] = useState<"thread" | "run" | "terminal" | "node">(jobId && initialView !== "agent" ? "run" : "thread");
+  // A session one of the person's nodes manages, open read-only in its own tab (docs/16 §9 Nodes' sessions).
+  const [nodeSession, setNodeSession] = useState<string | null>(null);
   const [full, setFull] = useFullscreen();
   const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, staleTime: 30_000 });
   const [, setView] = usePersistentState<IdeView>("ensemble.code.view", "agent");
@@ -180,6 +184,22 @@ export function CodeHome({
   // While the Agents tab is in front of the person, a thread's finished turn shows in the list instead of notifying, and its asks wait in the thread first.
   useCodePresence("agents");
   const threadRows = threadList.data?.threads ?? [];
+  const nodesQuery = useAgentsTabNodes(!viewOnly);
+  const nodes = nodesQuery.nodes;
+  const nodeRow = nodeSession ? nodes.sessions.find((row) => row.id === nodeSession) ?? null : null;
+  const closeNodeSession = () => {
+    setNodeSession(null);
+    if (tab === "node") setTab("thread");
+  };
+  // A node's session that stops being one (continued here, or let go) closes its tab.
+  useEffect(() => {
+    if (nodesQuery.data && nodeSession && !nodeRow) {
+      setNodeSession(null);
+      setTab((current) => (current === "node" ? "thread" : current));
+    }
+    // Only when the list answers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nodesQuery.data]);
   const threadTitles = new Map(threadRows.map((row) => [row.id, row]));
   const sessionsMin = sessionsMinWidth(threadRows.filter((row) => (row.place.deviceId ?? null) === selectedId).map((row) => row.title));
   const needs = home.reviews.filter((review) => !review.completedAt);
@@ -290,8 +310,8 @@ export function CodeHome({
       kind: "thread",
       title,
       hint: live ? `${title} · working` : title,
-      // A team role's thread shows the agent it runs on.
-      icon: row?.parentId && row.last?.engine && isCodeEngine(row.last.engine) ? <ProviderLogo id={row.last.engine} size={12} /> : <AgentIcon size={13} className={live ? "text-accent" : "text-muted"} aria-hidden />,
+      // A team role's thread shows the agent it runs on; a thread a node manages, the node's face.
+      icon: nodes.threads[key] ? <NodeFace look={nodes.threads[key]!.node.avatar} paused={nodes.threads[key]!.node.paused} size={13} /> : row?.parentId && row.last?.engine && isCodeEngine(row.last.engine) ? <ProviderLogo id={row.last.engine} size={12} /> : <AgentIcon size={13} className={live ? "text-accent" : "text-muted"} aria-hidden />,
       data: { "thread-tab": key },
       closeLabel: "Close the thread's tab",
       onClose: threadTabs.length > 1 || key !== NEW_THREAD ? () => closeThread(key) : undefined,
@@ -303,15 +323,17 @@ export function CodeHome({
   });
   const tabs: WorkTab[] = [
     ...threadWorkTabs,
+    ...(nodeRow ? [{ key: "node", kind: "thread" as const, title: nodeRow.title, hint: `${nodeRow.title} · ${nodeRow.node.name}'s session`, icon: <NodeFace look={nodeRow.node.avatar} paused={nodeRow.node.paused} size={13} />, closeLabel: "Close the node's session", onClose: closeNodeSession }] : []),
     ...(jobId ? [{ key: "run", kind: "run" as const, title: job.data?.job.title ?? "Run", icon: <FileCode2 size={14} className="text-muted" aria-hidden />, closeLabel: "Close the run's files", onClose: onCloseRun }] : []),
     ...terminals.map((id) => {
       const number = Number(id.split("-").pop());
       return { key: `term:${id}`, kind: "terminal" as const, title: number > 1 ? `Terminal ${number}` : "Terminal", hint: `A terminal on ${selected?.name ?? "this computer"}`, icon: <TerminalSquare size={14} className="text-muted" aria-hidden />, closeLabel: "Close the terminal", onClose: () => closeTerminal(id) };
     }),
   ];
-  const activeTab = tab === "run" && jobId ? "run" : tab === "terminal" && activeTerminal ? `term:${activeTerminal}` : `thread:${activeKey}`;
+  const activeTab = tab === "node" && nodeRow ? "node" : tab === "run" && jobId ? "run" : tab === "terminal" && activeTerminal ? `term:${activeTerminal}` : `thread:${activeKey}`;
   const selectTab = (key: string) => {
     if (key === "run") setTab("run");
+    else if (key === "node") setTab("node");
     else if (key.startsWith("term:")) {
       setActiveTerminal(key.slice(5));
       setTab("terminal");
@@ -355,6 +377,12 @@ export function CodeHome({
         onOpenFolder={(place) => (place.folder ? navigate.go(agentHref(place, {})) : openThread(homeThread))}
         onBrowse={selected?.usable ? () => setPicking(true) : null}
         onHide={() => layout.setSessionsOpen(false)}
+        selectedNodeSession={tab === "node" ? nodeSession : null}
+        onOpenNodeSession={(row) => {
+          setNodeSession(row.id);
+          setTab("node");
+          layout.closeOverlay();
+        }}
       />
     </SessionsAside>
   );
@@ -475,6 +503,17 @@ export function CodeHome({
           </div>
         );
       })}
+      {tab === "node" && nodeRow ? (
+        <NodeSessionView
+          key={nodeRow.id}
+          row={nodeRow}
+          onThread={(id) => {
+            setNodeSession(null);
+            openThread(id);
+          }}
+          onClose={closeNodeSession}
+        />
+      ) : null}
       {tab === "run" && jobId ? (
         job.isLoading ? (
           <div className="p-8"><Spinner /></div>

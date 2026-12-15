@@ -462,6 +462,15 @@ Select lines and use the quote action or **Alt+Enter** to ask the node or sessio
 
 The computer must allow file browsing, and web editing for saves. Update it when Node asks. Opening files and keeping unsent drafts uses browser memory only. Your editor theme restores with your account.
 
+### 8.19 Sessions in the Agents tab
+
+The agent sessions your nodes start show in the Hub's Agents tab, with the node's face and name, and so do their runs in Runs. Both link to the node's chat.
+
+- **Read and stop.** A session a node manages reads only in the Agents tab: its state, recent turns and summary. Stop it there and the node sees that you did. To send it something, write in the node's chat.
+- **Take it back.** *Continue in the Agents tab* makes a stopped session a thread of yours with your message as its next turn. The node lets the session go and leaves it alone.
+- **Hand one over.** On a thread of yours, *Hand to a node* asks one of your nodes to take its session over, or to watch the turn at work and tell you in its chat when it ends. Watching leaves the session yours.
+- **Crew steps.** A session working on a crew's plan step shows under its node, with a link to the crew's room.
+
 ## 10. Limits
 
 | Area | Limit or boundary |
@@ -1441,10 +1450,13 @@ The owner controls a session from its card with the same functions the node's to
 | `GET /api/node/sessions?q=&limit=` | The owner's sessions, most recently active first (20 by default, at most 50): `{ sessions: [{ id, nodeId, card, status, agent, agentName, model, computer, folder, title, latestTask, summary, runs, children, lastActiveAt, usedBy, files }] }`. `nodeId` is the current manager or null; `children` counts the sessions of their own the session's agent started, which are deleted with it ([41 §6](41_AGENT_SESSIONS.md#6-deleting-and-cleaning-up-implementation-reference)); `card` is the newest accessible run card. `usedBy` records actual node and optional crew/room usage; direct usage has no group. `files` are deduplicated exact-job original references with deletion state and edit time, never bytes. Search covers displayed title, agent/model, location, state/count, node/group and paths, not hidden work summaries; it searches the most recent 100 session candidates before applying the response limit. |
 | `GET /api/node/sessions/:id` | `{ session: { id, nodeId, status, agent, agentName, model, computer, folder, running, queue, runs } }`; `runs` are the 20 newest with their status, position, prompt, summary, settings and card (`messageId`, `roomId`) |
 | `DELETE /api/node/sessions/:id {confirmed:true}` | Owner's browser only. Stops running work, cancels the queue and deletes each recorded native agent session on its computer, with the sessions of their own its agent started, before removing the session from inventories. Keeps project files, tasks, chat messages and original-file references. Offline, outdated or failed native deletion stays visible with a retryable error. |
-| `POST /api/node/sessions/:id/control {action, prompt?, title?, queued?}` | `queue`, `amend`, `steer` or `replace` with `prompt` (as `node_session_send`), or `stop` with `queued: keep \| drop` (as `node_session_stop`); `{ ok, jobId? }` |
+| `POST /api/node/sessions/:id/control {action, prompt?, title?, queued?, from?}` | `queue`, `amend`, `steer` or `replace` with `prompt` (as `node_session_send`), or `stop` with `queued: keep \| drop` (as `node_session_stop`); `from: "agents"` when sent from the Agents tab (§8.19); `{ ok, jobId? }` |
 | `POST /api/node/sessions/:id/queue {order}` | Every queued message's `jobId` in the new order |
 | `DELETE /api/node/sessions/:id/queue/:jobId` | Takes one queued message out: it is cancelled and never starts (204) |
 | `POST /api/node/sessions/:id/hand-over {nodeId}` | Hands the session to another of the owner's nodes, not a helper (or gives a session no node manages to one); `{ ok, nodeId }` |
+| `GET /api/node/agents-tab` | The sessions the owner's nodes manage, for the Hub's Agents tab: `{ sessions, threads }` (§8.19) |
+| `POST /api/node/sessions/:id/continue {message}` | Owner's browser only. The session becomes an Agents-tab thread with `message` as its next turn; its node lets it go. `{ thread, jobId }` (201) |
+| `POST /api/node/agent-threads/:id/hand-over {nodeId, mode, note?}` | Owner's browser only. `take_over`: the node manages the thread's session; `watch`: the node reports when the turn at work ends. `{ nodeId, roomId, href, sessionId, watching }` |
 
 A refusal (the computer's agent cannot honour a setting, Stop everything is on, a message already started) is a 409 with what to do instead.
 
@@ -1921,6 +1933,16 @@ The Node website offers a floating quote action beside an editor selection (Alt+
 
 Opening files and unsent drafts keep contents in browser memory only. Explicitly sending selected lines is the exception: those lines are part of the message the person chose to send.
 
+### 8.19 Sessions in the Agents tab: implementation reference
+
+`node/agents-tab.ts` puts a node's sessions in the Hub's Agents tab (#493). Who manages a session is `sessionOwners` (`node/session-queue.ts`): node runs and `adopt`/`release` events in time order, so a run sets an owner only where none is set, `adopt` always does and `release` clears it.
+
+- **List:** `GET /api/node/agents-tab` returns `{sessions, threads}`. `sessions` are the account's recent agent sessions (`listSessionGroups`, 100 at most) a node manages that are not an Agents-tab thread, each with `id, title, agent, agentName, model, status, lastStatus, computer, deviceId, folder, summary, runs, lastActiveAt` and the node (`id, name, slug, avatar, paused`). `href` is the room of the node's latest run in the session (a crew's room for a plan step, `room.kind` `crew`), else the node's DM. `threads` maps an Agents-tab thread (a live `code:` task among the session's runs) to its node and `sessionId`; a thread in the Bin is left out.
+- **Stop:** the card's `POST /api/node/sessions/:id/control` takes `from: "agents"`; the event's `via` is then `agents` and the node's work board reads "… from the Agents tab".
+- **Continue:** `POST /api/node/sessions/:id/continue {message}` (workspace module; 409 while the account is paused, while its last job is going, or when no node manages it) makes a `code:` thread on the session's computer with the session's title, its first turn continuing the session (`createJob` with `session`). It records a `release` event (`actor: owner`, `via: agents`; "took this session back … leave it alone"), refreshes the session's cards, ledger `node.session_continued_in_agents`, and returns `{thread, jobId}`.
+- **Hand-over:** `POST /api/node/agent-threads/:id/hand-over {nodeId, mode: take_over|watch, note?}` (workspace module; the node must be the account's own and not paused; 409 for a thread with no session). `take_over` moves the session (`moveSession`, `via: agents`), posts a status line in the node's DM and enqueues a `handoff` turn there naming the session, its state and the note; ledger `node.thread_handed_over`. `watch` (409 when another node manages the session or nothing is going) keeps a `NodeWatch` row (`node_watches`: node, task, job, session, note, `reportedAt`; unique per node and job), records a `watch` event and posts a status line; ledger `node.thread_watched`. `pollWatches`, on the node runs interval (`startNodeRuns`), wakes the node in its DM once the job ends, through a `wake` outbox row (`watch:<id>:end`) claimed in the same transaction as `reportedAt`. Its note says the session is the person's, never the node's to use. Returns `{nodeId, roomId, href, sessionId, watching}`.
+- **Runs:** `GET /api/runs` and `GET /api/runs/:id` add `node: {node: {id, name, avatar, paused}, href} | null` (`nodeJobs` in `node/shelf.ts`).
+
 ## 9. Routes
 
 | Route | Purpose |
@@ -1990,6 +2012,7 @@ Opening files and unsent drafts keep contents in browser memory only. Explicitly
 | `GET /api/node/runs`, `GET /api/node/activity` | Runs; pending approvals, runs, recent turns, computers, credits, and board tasks waiting for me (`waitingTasks`) |
 | `GET /api/node/turns/:turnId/trace` | One turn of my own nodes: `{turn, trace, decisions}`, with its outcome and placement, its trace and the decisions about it; 404 for anyone else's turn (§5.7) |
 | `GET /api/node/sessions/:id`, `POST …/control`, `POST …/queue`, `DELETE …/queue/:jobId` | One of my sessions: read it, queue, steer, replace or stop, reorder its queue, take a message out (§8.9) |
+| `GET /api/node/agents-tab`, `POST /api/node/sessions/:id/continue`, `POST /api/node/agent-threads/:id/hand-over` | My nodes' sessions in the Agents tab: list them, take one back as a thread, hand a thread to a node (§8.19) |
 | `GET /api/bridge/node` | The CLI's read-only overview (bridge key); its `approvals` name the node and conversation |
 
 ### 10. Limits: implementation reference

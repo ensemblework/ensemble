@@ -65,7 +65,7 @@ export async function assignable(prisma: PrismaClient, accountId: string) {
 }
 
 /** The node's DM with its owner, made again like a new node's when it has none. */
-async function dmOf(prisma: PrismaClient, node: NodeAgent): Promise<NodeRoom> {
+export async function dmOf(prisma: PrismaClient, node: NodeAgent): Promise<NodeRoom> {
   const found = await prisma.nodeRoom.findFirst({ where: { kind: "dm", userId: node.userId, archivedAt: null, members: { some: { nodeId: node.id } } } });
   if (found) return found;
   const room = await prisma.$transaction(async (tx) => {
