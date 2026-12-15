@@ -19,6 +19,8 @@ Today's onboarding roles (`apps/hub-web/components/onboarding/roles.ts`) are **S
 | 9 | **Journalists and writers** | Research trail, sources, drafts | Low | Medium (sources) | Templates only (Research trail already fits) |
 
 > **12 December 2026:** CA and tax firms are now a wave-1 segment in India. Full playbook: `../go-to-market/ca-firms/ca-and-tax-firms.md`.
+>
+> **15 December 2026:** researchers (split into tech and non-tech), consultants and freelancers, product managers, company secretaries, patent and IP professionals and seven more profiles now have full files in `../new-profiles/`, ranked by how easy they are to reach. How each profession is monetized is in `../monetization/`.
 
 ## Onboarding changes (Recommendation)
 1. Split **"Engineer"** into **"Software engineer"** (current desks) and **"Design and site engineer"** (new desks). Update `roleFromProfession`, since "civil", "mechanical", "structural", "electrical", "architect" and "MEP" currently fall through to `null`, or to "engineer" if the typed text contains "engineer".

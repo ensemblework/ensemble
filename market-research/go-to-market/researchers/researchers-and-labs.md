@@ -1,6 +1,6 @@
 # Playbook: researchers, research labs and R&D teams
 
-*Wave 1 for labs that write code (AI/ML, computational science); wave 2–3 for other labs. Free for PhD students, Team (Academic) for labs. Researchers spread tools to students and then to industry. Background: `../../professions/03-students-and-universities.md`.*
+*Wave 1 for labs that write code (AI/ML, computational science); wave 2–3 for other labs. Free for PhD students, Team (Academic) for labs. Researchers spread tools to students and then to industry. Background: `../../professions/03-students-and-universities.md`. Detailed profiles (15 December 2026): `../../new-profiles/01-researchers-tech.md` and `../../new-profiles/02-researchers-non-tech.md`.*
 
 ## 1. Who exactly
 | Sub-segment | Profile | Fit |
