@@ -68,6 +68,8 @@ export type SessionEnv = {
   plan?: PlanLink | null;
   /** chat: the node's own tool call (or a card of it its owner approved). card: its owner, on the session card. */
   via?: "chat" | "card";
+  /** With `card`: the owner acted from the Hub's Agents tab rather than the session card (node/agents-tab.ts); the work board says so. */
+  from?: "agents";
 };
 
 const Agent = z.enum(["ensemble", ...CODE_ENGINES]);
@@ -677,7 +679,7 @@ export async function startSession(env: SessionEnv, input: StartInput): Promise<
 
 const ranOnComputer = (run: SessionRun) => Boolean(run.startedAt || run.claimedAt);
 const ON_COMPUTER = new Set(["claimed", "running", "waiting_approval", "stopping"]);
-const by = (env: SessionEnv) => (env.via === "card" ? { actor: "owner" as const, via: "card" as const } : { actor: "node" as const, via: "chat" as const });
+const by = (env: SessionEnv) => (env.via === "card" ? { actor: "owner" as const, via: env.from === "agents" ? ("agents" as const) : ("card" as const) } : { actor: "node" as const, via: "chat" as const });
 
 /** Records the action for the node's work board and brings the session's cards up to date. */
 async function noteAction(env: SessionEnv, sessionId: string, action: SessionAction, jobId: string | null, detail: Record<string, unknown> = {}): Promise<void> {

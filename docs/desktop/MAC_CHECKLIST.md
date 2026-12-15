@@ -63,6 +63,17 @@ These steps pair an app kept local only from an earlier version; an app with an 
 
 - [ ] **Removal.** Signing out or `ensemble runner uninstall` ends remote access. With a packaged app, deleting its executable is noticed by a surviving runtime on its next heartbeat.
 
+## Cloud runs
+
+Sign in to Codex (or Claude Code) and gh in a terminal first; push the test folder's branch to GitHub.
+
+- [ ] **Starts from This computer.** Kept local only: Assign task → Codex → Runs on: Codex cloud. **Starts from** shows This computer; Where it works: Choose… a folder whose `origin` is on GitHub. Assign. The run starts in Codex cloud and its link shows on the task.
+- [ ] **Tools from a GUI launch.** Open the app from the Dock, not a terminal. Settings → Agents → Your agents' clouds shows Codex and Copilot ready (gh and codex found from Homebrew or npm folders).
+- [ ] **Claude Code hand-off.** Assign the same folder to Claude Code cloud. A Terminal window opens with Claude Code's hand-off; the task stays open.
+- [ ] **Quit and reopen.** Quit the app while a run is going (or let the Mac sleep), then open it. The run is followed again and ends on the task.
+- [ ] **Cursor key.** Settings → Models → Cursor: paste a key. Your agents' clouds shows Cursor ready; a Cursor cloud run starts.
+- [ ] **After an update.** Install the next build over this one. Runs started before the update still show and are followed.
+
 ## Desktop control
 
 Desktop control works from the app's own runtime and from a runner the `ensemble` command line started, both through the installed app's Cua Driver ([25 §11.9](../25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#119-macos-setup-and-permissions)). Start with Ensemble, Cua Driver and your terminal off under both lists below.

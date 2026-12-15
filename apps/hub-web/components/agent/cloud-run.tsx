@@ -4,7 +4,7 @@
  * Cloud runs in the Hub (docs/43): in Assign, the computer that starts the run, what it costs and where it
  * works; on a run's card, where to open it and when its computer last read it from the agent's cloud.
  */
-import { ArrowUpRight, Cloud, GitPullRequest } from "lucide-react";
+import { ArrowUpRight, Cloud, FolderOpen, GitPullRequest } from "lucide-react";
 import { CLOUD_OFFERS, type CloudAgent, type CloudPlace, type UsageWindow } from "@ensemble/shared-types";
 import type { AgentJob } from "@/lib/api";
 import type { CloudStarter } from "@/lib/cloud-runs";
@@ -78,7 +78,7 @@ export function CloudRunNote({
 export function CloudSetupNote({ agent, devices }: { agent: CloudAgent; devices: ReadonlyArray<{ name: string; appVersion: string | null }> }) {
   const offer = CLOUD_OFFERS[agent];
   const need = cloudSetupNeed(devices);
-  const tip = `A cloud run starts from one of your computers, with ${offer.name}'s own sign-in there, then keeps going when that computer is off. That needs Ensemble ${CLOUD_RUNS_SINCE} or later there. The desktop app starts cloud runs after its next update: until then, run the Ensemble CLI on that computer.`;
+  const tip = `A cloud run starts from one of your computers, with ${offer.name}'s own sign-in there, then keeps going when that computer is off. That needs Ensemble ${CLOUD_RUNS_SINCE} or later there: the desktop app or the CLI.`;
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-[var(--line)] bg-panel px-2.5 py-2 text-[12px] leading-[17px] text-muted" data-testid="assign-cloud-setup" role="status">
       <Cloud size={13} className="shrink-0 text-accent" aria-hidden />
@@ -108,6 +108,7 @@ export function CloudPlaceFields({
   value,
   onChange,
   environments,
+  localFolder,
 }: {
   agent: CloudAgent;
   computer: string;
@@ -119,9 +120,12 @@ export function CloudPlaceFields({
   value: CloudPlace;
   onChange: (value: CloudPlace) => void;
   environments: Array<{ id: string; label: string | null }>;
+  /** Started by this computer (the desktop app's own Hub): any folder here, by its path, in place of a shared one. */
+  localFolder?: { path: string; onPath: (path: string) => void; onChoose?: () => void };
 }) {
   const offer = CLOUD_OFFERS[agent];
   const folderOnly = offer.where === "folder";
+  const folderTip = folderOnly ? "Claude Code starts the cloud session from this folder: its GitHub remote and current branch. Push your commits first." : "Optional. Its GitHub remote and current branch are used when no repository or branch is named.";
   return (
     <div className="space-y-2.5" data-testid="assign-cloud-place">
       {agent === "codex" ? (
@@ -155,20 +159,43 @@ export function CloudPlaceFields({
             <input aria-label="Repository" value={repo} onChange={(event) => onRepo(event.target.value)} placeholder="owner/repo" className="field w-full font-mono text-[12.5px]" />
           </label>
         ) : null}
-        <label className="block">
-          <span className="mb-1 flex items-center gap-1.5 text-[12px] text-muted">
-            Folder on {computer}
-            <InfoTip text={folderOnly ? "Claude Code starts the cloud session from this folder: its GitHub remote and current branch. Push your commits first." : "Optional. Its GitHub remote and current branch are used when no repository or branch is named."} />
-          </span>
-          <select aria-label="Folder for the cloud run" value={folderLabel} onChange={(event) => onFolder(event.target.value)} className="field w-full">
-            <option value="">{folders.length ? (folderOnly ? "Choose a shared folder…" : "None") : `${computer} has not shared a folder`}</option>
-            {folders.map((label) => (
-              <option key={label} value={label}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+        {localFolder ? (
+          <div className="block">
+            <span className="mb-1 flex items-center gap-1.5 text-[12px] text-muted">
+              Folder on this computer
+              <InfoTip text={folderTip} />
+            </span>
+            <div className="flex gap-2">
+              <input
+                aria-label="Folder for the cloud run"
+                value={localFolder.path}
+                onChange={(event) => localFolder.onPath(event.target.value)}
+                placeholder={folderOnly ? "/Users/you/projects/my-app" : "None"}
+                className="field min-w-0 flex-1 font-mono text-[12.5px]"
+              />
+              {localFolder.onChoose ? (
+                <button type="button" className="btn shrink-0" onClick={localFolder.onChoose}>
+                  <FolderOpen size={13} /> Choose…
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : (
+          <label className="block">
+            <span className="mb-1 flex items-center gap-1.5 text-[12px] text-muted">
+              Folder on {computer}
+              <InfoTip text={folderTip} />
+            </span>
+            <select aria-label="Folder for the cloud run" value={folderLabel} onChange={(event) => onFolder(event.target.value)} className="field w-full">
+              <option value="">{folders.length ? (folderOnly ? "Choose a shared folder…" : "None") : `${computer} has not shared a folder`}</option>
+              {folders.map((label) => (
+                <option key={label} value={label}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
       <label className="block">
         <span className="mb-1 flex items-center gap-1.5 text-[12px] text-muted">

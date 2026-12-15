@@ -18,7 +18,7 @@ import { createInterface } from "node:readline";
 import { claudeCodeModelsFrom, ENGINE_LABELS, isAcpEngine, UsageWindow as UsageWindowShape, type SubscriptionAgent, type UsageWindow, type SubscriptionModel, type SubscriptionProvider } from "@ensemble/shared-types";
 import { loginShellVariable } from "../desktop/user-path.js";
 import { bundledCodex } from "../workspace/handoff.js";
-import { hostExecutable, hostLaunch } from "../workspace/policy.js";
+import { hostExecutable, hostLaunch, npmCodexProgram } from "../workspace/policy.js";
 import { RpcConnection } from "../workspace/engines/rpc.js";
 import { acpProbe } from "./acp-probe.js";
 import { copilotProgram, cursorAgentProgram, opencodeProgram } from "./agent-apps.js";
@@ -216,7 +216,7 @@ export async function claudeBinary(): Promise<AgentBinary | null> {
 }
 
 export async function codexAgentBinary(): Promise<AgentBinary | null> {
-  const cli = await hostExecutable("codex").catch(() => null);
+  const cli = (await hostExecutable("codex").catch(() => null)) ?? (await npmCodexProgram());
   if (cli) return { path: cli, via: "cli" };
   const app = bundledCodex();
   return app ? { path: app, via: "app" } : null;

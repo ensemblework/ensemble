@@ -499,6 +499,10 @@ export const routeCoverage: Readonly<Record<string, readonly RouteCheck[]>> = {
   "POST /api/docs/logout": ["happy-path", "isolation"],
   "POST /api/docs/ask": ["happy-path", "isolation", "invalid-input"],
   "DELETE /api/node/sessions/:id": ["happy-path", "isolation", "invalid-input"],
+  // The Hub's Agents tab and the sessions nodes manage (node/agents-tab.integration.test.ts).
+  "GET /api/node/agents-tab": ["happy-path", "isolation"],
+  "POST /api/node/sessions/:id/continue": ["happy-path", "isolation", "invalid-input"],
+  "POST /api/node/agent-threads/:id/hand-over": ["happy-path", "isolation", "invalid-input"],
   "GET /api/node/turns/:turnId/trace": ["happy-path", "isolation", "unknown-id"],
   // The Hub's Nodes shelf item (node/shelf.integration.test.ts).
   "GET /api/node/shelf": ["happy-path", "isolation"],

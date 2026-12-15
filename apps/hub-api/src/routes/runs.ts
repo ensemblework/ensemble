@@ -20,6 +20,8 @@ import { parseCompletion, verifiedOf } from "../workspace/completion.js";
 import { childRoleOf, teamSnapshotOf } from "../roles/orchestration.js";
 import { pendingApprovalsWhere } from "../lib/needs-me.js";
 import { calendarDays, usageDays } from "../lib/usage-days.js";
+import { accountIdOf } from "../lib/auth.js";
+import { nodeJobs, type NodeJob } from "../node/shelf.js";
 
 
 const JOB_FACTS = {
@@ -329,10 +331,12 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     });
     // A role's step nests under the lead's turn that handed it out (roles/team-run.ts): that turn's run.
     const parentIds = [...new Set(runs.flatMap((run) => (run.workspaceJob?.parentJobId ? [run.workspaceJob.parentJobId] : [])))];
-    const [total, latest, parents] = await Promise.all([
+    const [total, latest, parents, started] = await Promise.all([
       prisma.run.count({ where: { userId, deletedAt: null } }),
       latestJobs(runs.map((run) => run.taskId), userId),
       parentIds.length ? prisma.workspaceJob.findMany({ where: { userId, id: { in: parentIds } }, select: { id: true, runId: true } }) : Promise.resolve([]),
+      // The node that started a run (its own session or a crew step's): its face, and the chat it opens in the Nodes tab.
+      nodeJobs(prisma, accountIdOf(request), runs.flatMap((run) => (run.workspaceJob ? [run.workspaceJob.id] : []))).catch(() => new Map<string, NodeJob>()),
     ]);
     const parentRun = new Map(parents.map((row) => [row.id, row.runId]));
     return {
@@ -355,6 +359,7 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
           deviceName: job?.deviceName ?? null,
           jobId: job?.id ?? null,
           jobStatus: job?.status ?? null,
+          node: (job ? started.get(job.id) : null) ?? null,
           parentRunId: run.workspaceJob?.parentJobId ? (parentRun.get(run.workspaceJob.parentJobId) ?? null) : null,
           // A role's step names its role; a lead's turn says it led a team.
           role: childRoleOf(run.workspaceJob?.context)?.name ?? null,
@@ -417,9 +422,11 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     const job = facts?.planUsage ? { ...facts, planUsage: { ...facts.planUsage, otherRuns: await otherRunsDuring(request.userId, facts.id, facts.planUsage) } } : facts;
     const model = job?.model ?? run.requestedModel ?? run.plannerModel ?? run.steps.find((step) => step.model)?.model ?? null;
     const actions = runActions(run, await latestJobs([run.taskId], request.userId));
+    const started = workspaceJob ? await nodeJobs(prisma, accountIdOf(request), [workspaceJob.id]).catch(() => new Map<string, NodeJob>()) : new Map<string, NodeJob>();
     return {
       run: {
         ...rest,
+        node: (workspaceJob ? started.get(workspaceJob.id) : null) ?? null,
         sourceRunId: job?.sourceRunId ?? null,
         verified: verifiedOf(parseCompletion(run.completion)?.checks),
         cost: runCost({ provider: workspaceJob?.provider ?? null, model: job?.modelUsed ?? model, tokensIn: job ? job.usage.tokensIn : sum(run.steps, "tokensIn"), tokensOut: job ? job.usage.tokensOut : sum(run.steps, "tokensOut"), plannerCredits: run.plannerCredits, steps: run.steps, reportedUsd: job?.costUsd ?? null }),

@@ -9,16 +9,27 @@ import { relative } from "./format";
 
 export type CloudStarter = { id: string; name: string; online: boolean; state: CloudAgentState | null };
 
+/** On the desktop app's own Hub, the computer it runs on: the starter Assign sends with no `deviceId`. */
+export const LOCAL_STARTER = "server";
+
 /**
- * The paired computers that start `agent`'s cloud runs: those whose Ensemble starts cloud runs at all, the
- * ones that can start this one now first, then online ones. A computer that never checked this cloud is kept,
- * marked unknown (null), as the web lets it try.
+ * The computers that start `agent`'s cloud runs: on the desktop app's own Hub this computer (`local`, its clouds as
+ * the API reports them), and the paired computers whose Ensemble starts cloud runs at all; the ones that can start
+ * this one now first, then online ones. A computer that never checked this cloud is kept, marked unknown (null), as
+ * the web lets it try.
  */
-export function cloudStarters(agent: CloudAgent, devices: ReadonlyArray<{ id: string; name: string; online: boolean; capabilities: unknown }>): CloudStarter[] {
-  return devices
-    .filter((device) => computerStartsCloudRuns(device.capabilities))
-    .map((device) => ({ id: device.id, name: device.name, online: device.online, state: parseCloudAgents(device.capabilities).find((row) => row.id === agent) ?? null }))
-    .sort((a, b) => Number(b.state?.ready !== false) - Number(a.state?.ready !== false) || Number(b.online) - Number(a.online));
+export function cloudStarters(
+  agent: CloudAgent,
+  devices: ReadonlyArray<{ id: string; name: string; online: boolean; capabilities: unknown }>,
+  local?: { cloudAgents: unknown } | null,
+): CloudStarter[] {
+  const here: CloudStarter[] = local ? [{ id: LOCAL_STARTER, name: "This computer", online: true, state: parseCloudAgents({ cloudRuns: 1, cloudAgents: local.cloudAgents }).find((row) => row.id === agent) ?? null }] : [];
+  return [
+    ...here,
+    ...devices
+      .filter((device) => computerStartsCloudRuns(device.capabilities))
+      .map((device) => ({ id: device.id, name: device.name, online: device.online, state: parseCloudAgents(device.capabilities).find((row) => row.id === agent) ?? null })),
+  ].sort((a, b) => Number(b.state?.ready !== false) - Number(a.state?.ready !== false) || Number(b.online) - Number(a.online));
 }
 
 /**

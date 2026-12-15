@@ -7,7 +7,7 @@
  * (an agent block that says where it came from, hub-api pages/agent-output.ts).
  */
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { CheckSquare, Copy, ExternalLink, FilePlus2, FileText, Flag, FolderKanban, FolderOpen, GitFork, Link2, NotebookPen, Pencil, Pin, PinOff, Plus, Search, Square, Trash2, Users } from "lucide-react";
+import { CheckSquare, Copy, ExternalLink, FilePlus2, FileText, Flag, FolderKanban, FolderOpen, GitFork, Hand, Link2, NotebookPen, Pencil, Pin, PinOff, Plus, Search, Square, Trash2, Users } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { copyText } from "@/components/context-menu/builders";
 import type { MenuSpec } from "@/components/context-menu/menu-store";
@@ -17,6 +17,7 @@ import { api, type CodeThread, type KeepTarget } from "@/lib/api";
 import { usePersistentState } from "@/lib/prefs";
 import { isLive, shortAgo } from "@/lib/code-agent";
 import { ProjectPicker, type ProjectChoice } from "./project-picker";
+import { HandToNodePicker } from "./node-sessions";
 
 /** Every thread, kept fresh while one works. */
 export function useCodeThreads() {
@@ -253,6 +254,8 @@ export type ThreadMenuDeps = {
   remove: (() => void) | null;
   stop: (() => void) | null;
   viewOnly: boolean;
+  /** Offers "Hand to a node" (docs/16 §9): the person has nodes and the thread's session is theirs, not a node's. */
+  handToNode?: boolean;
 };
 
 /** A thread's right-click menu, in the sessions list and on its tab. A team role's thread is its lead's: open, stop, link. */
@@ -319,6 +322,9 @@ export function threadMenu(thread: CodeThread, deps: ThreadMenuDeps): MenuSpec {
       },
       {
         items: [
+          ...(deps.handToNode && thread.last && !deps.viewOnly
+            ? [{ id: "hand-to-node", label: "Hand to a node", icon: Hand, submenu: () => ({ width: 300, render: (close: () => void) => <HandToNodePicker threadId={thread.id} onDone={close} /> }) }]
+            : []),
           ...(live && deps.stop && !deps.viewOnly ? [{ id: "stop", label: "Stop the agent", icon: Square, run: deps.stop }] : []),
           ...(deps.remove && !deps.viewOnly && !live
             ? [{ id: "delete", label: "Delete thread", icon: Trash2, danger: true, hint: "Del", run: deps.remove }]

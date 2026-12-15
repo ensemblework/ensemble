@@ -38,6 +38,7 @@ import Link from "next/link";
 import { createPortal } from "react-dom";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { MarkdownText } from "@/components/markdown-text";
+import { NodeByline } from "@/components/nodes/node-byline";
 import { LinkifiedText } from "@/components/linkified-text";
 import { InfoTip, Spinner, Tag, Tabs, cx } from "@/components/ui";
 import { api, type RunDetail, type RunJob } from "@/lib/api";
@@ -272,6 +273,12 @@ function Facts({ run, job, entries }: { run: RunDetail; job: RunJob | null; entr
             <span className={(asked && !agentDefault) || (!asked && answered) ? "font-mono" : "text-muted"}>{agentDefault ? "Agent default" : asked ?? (reported.length > 1 ? reported.join(" · ") : answered) ?? "Not reported"}</span>
           </dd>
         </div>
+        {run.node ? (
+          <div className="flex min-w-0 items-baseline gap-1.5" data-run-node>
+            <dt className="text-muted">Started by</dt>
+            <dd className="min-w-0"><NodeByline entry={run.node} size={13} className="font-medium" /></dd>
+          </div>
+        ) : null}
         {askedEffort ? <div className="flex items-baseline gap-1.5"><dt className="text-muted">Thinking</dt><dd>{askedEffort}</dd></div> : null}
         {asked && answered && (differs || agentDefault || reported.length > 1) ? (
           <div className="flex min-w-0 basis-full flex-wrap items-baseline gap-x-1.5" data-run-reported-model>

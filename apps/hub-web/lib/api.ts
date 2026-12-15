@@ -417,6 +417,36 @@ export type NodeShelf = {
 };
 /** The node behind a row of the top bar's activity, and the chat it opens in the Nodes tab. */
 export type ActivityNode = { id: string; name: string; avatar?: NodeLook | null; paused?: boolean };
+/** The node behind a run in Runs (hub-api node/shelf.ts `nodeJobs`), and its chat in the Nodes tab (`/nodes/r/<room>`). */
+export type RunNode = { node: ActivityNode; href: string };
+/** A node that manages an agent session, as the Agents tab shows it (hub-api node/agents-tab.ts). */
+export type AgentsTabNode = {
+  node: ActivityNode & { slug: string };
+  /** The chat in the Nodes tab: the room of the node's latest run in the session, else the node's own chat. */
+  href: string;
+  /** The node's own chat ("dm"), or the crew ("crew") whose plan step the session works on. */
+  room: { id: string; kind: string; title: string } | null;
+};
+/** A session a node manages that is not an Agents-tab thread: a row of the Agents tab's Nodes group. */
+export type NodeSessionRow = AgentsTabNode & {
+  id: string;
+  title: string;
+  agent: string;
+  agentName: string;
+  model: string | null;
+  status: "working" | "waiting" | "queued" | "idle";
+  lastStatus: string;
+  computer: string | null;
+  deviceId: string | null;
+  folder: string;
+  summary: string;
+  runs: number;
+  lastActiveAt: string;
+};
+/** `GET /api/node/agents-tab`: the nodes' own sessions, and the Agents-tab threads (by id) a node manages. */
+export type AgentsTabNodes = { sessions: NodeSessionRow[]; threads: Record<string, AgentsTabNode & { sessionId: string }> };
+/** A turn of a node's session (`GET /api/node/sessions/:id`), newest first. */
+export type NodeSessionRun = { jobId: string; title: string; prompt: string | null; status: string; summary: string | null; error: string | null; createdAt: string; finishedAt: string | null };
 export type NodeAssignable = {
   nodes: Array<{ id: string; slug: string; name: string; role: string; avatar?: NodeLook | null; paused?: boolean }>;
   crews: Array<{ roomId: string; title: string; lead: { id: string; slug: string; name: string } | null; members: number }>;
@@ -889,6 +919,8 @@ export type RunSummary = {
   startedAt: string;
   endedAt: string | null;
   stepCount: number;
+  /** The node that started the run's agent session, and its chat in the Nodes tab; null for the person's own runs. */
+  node?: RunNode | null;
 };
 
 /** One tool call inside a run step, as harnesses record them (older rows may carry args as an object). */
@@ -946,6 +978,8 @@ export type RunDetail = {
   skillIds?: string[];
   completion?: TurnCompletion | null;
   verified?: RunVerified | null;
+  /** The node that started the run's agent session; null for the person's own runs. */
+  node?: RunNode | null;
 };
 
 /** What Ensemble's own runs of a run's checks showed (hub-api workspace/completion.ts `verifiedOf`). */
@@ -2279,6 +2313,17 @@ export const api = bindClient({
   assign: (data: AssignInput) => post<{ jobId: string; threadId?: string }>("/api/agent/assign", data),
   /** Every thread of the Code tab's agent, newest first (each with its place). */
   codeThreads: () => get<{ threads: CodeThread[] }>("/api/agent/threads"),
+  /** The sessions the person's nodes manage, for the Agents tab (#493). */
+  agentsTabNodes: () => get<AgentsTabNodes>("/api/node/agents-tab"),
+  /** One of those sessions, with its recent turns. */
+  nodeSession: (id: string) => get<{ session: { id: string; runs: NodeSessionRun[] } }>(`/api/node/sessions/${encodeURIComponent(id)}`),
+  /** Stops a node's session from the Agents tab: its node hears it on its work board. */
+  stopNodeSession: (id: string) => post<{ ok: true }>(`/api/node/sessions/${encodeURIComponent(id)}/control`, { action: "stop", from: "agents" }),
+  /** Takes a node's session back as a new Agents-tab thread, with this message as its next turn; the node lets it go. */
+  continueNodeSession: (id: string, message: string) => post<{ thread: { id: string; title: string; createdAt: string; updatedAt: string }; jobId: string }>(`/api/node/sessions/${encodeURIComponent(id)}/continue`, { message }),
+  /** Hands an Agents-tab thread to a node: it takes the session over, or watches the turn at work and reports. */
+  handThreadToNode: (threadId: string, data: { nodeId: string; mode: "take_over" | "watch"; note?: string }) =>
+    post<{ nodeId: string; roomId: string; href: string; sessionId: string; watching: string | null }>(`/api/node/agent-threads/${encodeURIComponent(threadId)}/hand-over`, data),
   /** The threads deleted in the last 7 days, the Bin. */
   codeThreadBin: () => get<{ threads: CodeThread[] }>("/api/agent/threads?bin=1"),
   restoreCodeThread: (id: string) => post<{ ok: true }>(`/api/agent/threads/${id}/restore`),
@@ -2358,6 +2403,8 @@ export const api = bindClient({
         sealKey?: { kid: string; fingerprint: string } | null;
         sealKeyMismatch?: boolean;
       }>;
+      /** On the desktop app's own Hub: the agents' clouds this computer can start runs in (docs/43). Null elsewhere. */
+      localCloud?: { cloudAgents: import("@ensemble/shared-types").CloudAgentState[] } | null;
     }>("/api/devices"),
   /** The person's AI subscriptions on their computers (docs/30 §8). */
   subscriptions: () => get<SubscriptionsView>("/api/subscriptions"),

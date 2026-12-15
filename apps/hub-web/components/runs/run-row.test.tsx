@@ -19,8 +19,9 @@ const base: RunSummary = {
   jobId: "job-1", jobStatus: "cancelled", canRetry: true, deletable: true, startedAt: at(21), endedAt: at(23), stepCount: 2, toolCalls: 0,
 };
 
-async function render(run: RunSummary) {
+async function render(run: RunSummary, seed?: (client: QueryClient) => void) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
+  seed?.(client);
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -113,5 +114,31 @@ test("the row shows the server's cost: dollars or credits, never both, nothing f
     assert.doesNotMatch(plan.host.textContent ?? "", /\$|credits/);
   } finally {
     await plan.done();
+  }
+});
+
+test("a run a node started shows the node's face and name, linking to its chat in the Nodes tab (#493)", async () => {
+  const node = { node: { id: "node-1", name: "Scout", avatar: { shape: "orb", color: "#3366ff" }, paused: false }, href: "/nodes/r/room-1" };
+  const view = await render({ ...base, node }, (client) => {
+    client.setQueryData(["shell"], { user: { id: "user-1" }, space: { id: "space-1", shared: false } });
+    client.setQueryData(["node-shelf"], { nodeUrl: "https://node.ensemblework.com", nodes: [], total: 1, needsYou: 0, working: 0 });
+  });
+  try {
+    const mark = view.host.querySelector('[data-testid="run-node"]');
+    assert.ok(mark, "the row names the node");
+    assert.match(mark!.textContent ?? "", /Scout/);
+    assert.ok(mark!.querySelector("svg.node-face"), "with its face");
+    const link = mark!.querySelector("a");
+    assert.equal(link?.getAttribute("href"), "/nodes/r/room-1", "opening the node's chat in the Nodes tab");
+    await act(async () => link!.click());
+    assert.equal(view.opened(), 0, "the link does not open the run's sheet");
+  } finally {
+    await view.done();
+  }
+  const own = await render(base);
+  try {
+    assert.equal(own.host.querySelector('[data-testid="run-node"]'), null, "a run of the person's own names no node");
+  } finally {
+    await own.done();
   }
 });
