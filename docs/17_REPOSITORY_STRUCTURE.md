@@ -1,12 +1,12 @@
 # 17 · Repository structure
 
-Find the application or package responsible for a change before editing. Start with the guide for the product area, then use the ownership map below. The [overview](00_PROJECT_OVERVIEW.md) explains current capabilities and the domain model. Operator runbooks stay in the git-ignored `private/` folder.
+Find the application or package responsible for a change before editing. Start with the guide for the product area, then use the ownership map below. Each app and package also has its own `README.md` with its commands and layout. The [overview](00_PROJECT_OVERVIEW.md) explains current capabilities and the domain model. Operator runbooks stay in the git-ignored `private/` folder.
 
 
 
 ## In the code
 
-### 4. Where a change usually belongs
+### Where a change usually belongs
 
 | Change | Start here |
 |---|---|
@@ -33,7 +33,11 @@ Find the application or package responsible for a change before editing. Start w
 | Ensemble's bundled skills; what a node turn is given from the workspace, its memories and the skills catalogue | `skills/<name>/SKILL.md`, then `pnpm prompts:build` ([04 §2.1](04_MODULE_SKILL_FORGE.md#21-ensembles-bundled-skills)); `apps/hub-api/src/context/retrieve.ts`, `context/config.ts`, `src/node/memory.ts`, `src/node/skills.ts` ([35 §5.6](35_ENSEMBLE_NODE.md#56-context-db-memory-and-skills-implementation-reference)) |
 | Local infrastructure, home-server or VM deploy; isolated web testing | `infra/`, `infra/deploy/testing/` ([36](36_WEB_TESTING.md)) |
 | CI, deploys, CLI releases | `.github/workflows/` |
-| Documentation | `docs/`, in the same change ([AGENTS.md](../AGENTS.md)) |
+| Documentation | `docs/`, the app or package `README.md`, in the same change ([AGENTS.md](../AGENTS.md)) |
+| Instructions for coding agents (Claude Code, Codex, Copilot) | `AGENTS.md` (the shared source), `CLAUDE.md` (imports it), `.github/copilot-instructions.md` (a short summary for Copilot); MCP configs `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` |
+| Calendar merge and feeds | `apps/hub-api/src/calendar/` ([03](03_MODULE_CONTEXT_ENGINE.md)) |
+| Drawings, whiteboards, handwriting | `apps/hub-api/src/drawings/`, `packages/drawing/`, `apps/hub-web/components/{ink,whiteboard,handwriting,paper}/` ([stylus build notes](stylus-drawing-build.md)) |
+| Roles and team turns | `apps/hub-api/src/roles/` ([16](16_CODE_TAB.md), [04](04_MODULE_SKILL_FORGE.md)) |
 | Public docs site and search | `apps/docs/`, `apps/hub-api/src/bridge/docs.ts`, `apps/context-bridge/src/server.ts` ([40](40_PUBLIC_DOCUMENTATION.md)) |
 
 `node_modules/`, `.next/`, `out/`, `dist/`, `.venv/`, `__pycache__/`, `*.egg-info/`, `.turbo/`, `target/`, test caches, `docs/screenshots/` and `.ensemble/` are outputs or local state. They are git-ignored; do not put source code there.
@@ -77,8 +81,8 @@ ensemble/
 ├── docs/                  Current guides; index in docs/README.md
 ├── .agents/skills/        Coding agents' UI/UX skills (Copilot cloud, Codex); sources pinned in skills-lock.json,
 │                          restore with `npx skills install`, refresh with `npx skills update`
-├── .github/               workflows/ (ci, deploy, desktop, cli-release), actions/vercel-deploy,
-│                          agents/, copilot-instructions.md
+├── .github/               workflows/ (ci, full-checks, deploy, desktop, desktop-windows-smoke, cli-release,
+│                          test-cli, test-web), actions/ (fast-checks, vercel-deploy), copilot-instructions.md
 ├── data/import/           Git-ignored local import drop zone
 ├── eval/node/             Ensemble Node task suite, harness and results (docs/42)
 ├── market-research/       Competitor, positioning and open-source research notes (not product docs;
@@ -86,7 +90,10 @@ ensemble/
 ├── skills/                Ensemble's own skills: <name>/SKILL.md and references/, built by packages/prompts (docs/04 §2.1)
 ├── private/               Git-ignored operator runbooks; never publish secrets
 ├── release.json           Canonical version for every surface
-├── AGENTS.md              Instructions for coding agents (CLAUDE.md and .github/copilot-instructions.md point here)
+├── ROADMAP.md             Index of open GitHub issues by area (not a plan; refresh from the issues)
+├── AGENTS.md              Instructions for coding agents (CLAUDE.md imports it; .github/copilot-instructions.md summarises it)
+├── CLAUDE.md              Claude Code entry point
+├── .mcp.json              Context Bridge for Claude Code (also .cursor/mcp.json, .vscode/mcp.json)
 └── README.md              How to run it
 ```
 
@@ -108,7 +115,7 @@ apps/hub-web/
 └── e2e/                      Playwright scripts run by hand; assistant-tile-catalog.ts runs in `test`
 
 apps/hub-api/src/
-├── app.ts, index.ts          HTTP app factory (used by tests) and server entry
+├── app.ts, index.ts          HTTP app factory (used by tests) and server entry; config.ts holds the env schema
 ├── routes/                   REST + SSE, one module per area
 ├── assistant/                Hub action layer: loop, registry, tools/; its guides come from skills/ensemble/references (docs/11)
 ├── bridge/                   Context Bridge resolution and briefs (docs/CONTEXT_BRIDGE.md)
@@ -136,15 +143,28 @@ apps/hub-api/src/
 ├── ensemble/                 @ensemble surfaces, citations, watchers
 ├── themes/                   Open VSX theme fetch for the Code tab
 ├── node/                     Ensemble Node: rooms, routing, node turns, approvals, run reports (docs/35)
+├── device-tools/, credentials/, logins/, takeover/   The computer's side of node tool calls, sealed secrets,
+│                             sign-in cards and the encrypted takeover channel (docs/25, docs/35 §8)
+├── evidence/                 Browser and capture tools on a coding run; the run's evidence folder (docs/30 §9)
+├── cloud/                    Cloud runs in the agents' own clouds (docs/43)
+├── roles/                    Roles and team turns: a lead agent handing steps to its roles (docs/16)
+├── routines/                 Routines: assistant turns on a schedule (docs/02)
+├── skills/                   Skill library, versions, manifest and hosted find-skill (docs/04)
+├── calendar/                 One calendar from Google, Outlook and ICS feeds (docs/03)
+├── drawings/                 Drawings, whiteboards, handwriting reading and style learning
+├── research/                 Research tools: deep research, papers, GitHub, quotes (docs/11)
+├── docs-helper/              Public docs helper answering from the published docs (docs/40)
+├── mcp-oauth/                OAuth for the hosted /mcp
+├── labels/, notifications/, prompts/   Board labels; Needs me notifications; Settings → Prompts registry
 ├── services/                 Shared task and record writes
 ├── test/                     HTTP harness, route coverage, temporary folders
 └── lib/                      auth, undo, ledger, redis, sse, prisma, secrets, blob store, office, …
 apps/hub-api/prisma/          schema.prisma, migrations/, seed.ts, demo-branch.ts, demo/
-apps/hub-api/scripts/         migrate-deploy.mjs, route-inventory.ts, assistant-eval.ts, secret and deletion-log tools
+apps/hub-api/scripts/         migrate-deploy.mjs, route-inventory.ts, test-inventory.ts, assistant-eval.ts, secret and deletion-log tools
 
 apps/agent-runtime/ensemble_agent/
 ├── main.py                   FastAPI app: health, chat/tools (+ stream), search, complete, models, credentials, plots
-├── models.py                 Provider adapters (Gemini, OpenAI, Anthropic, Copilot, Mistral, OpenRouter, Ollama)
+├── models.py                 Provider adapters (Gemini, OpenAI, Anthropic, Copilot, Mistral, OpenRouter, Ollama, Kimi, Qwen)
 ├── credentials.py, vault.py  Per-user encrypted keys; included.py, hosted_access.py, redact.py beside them
 ├── orchestrator/             Planner, executor and task-type plans; not used by workspace assignment
 ├── tools/, audit/            Tool catalog and guarded writes; ledger writer
@@ -165,7 +185,7 @@ apps/docs/                    scripts/build.mjs (tracked docs → out/), src/ (M
                               shared search.js and its types), test/; exports @ensemble/docs/search for the API lookup
 apps/cli/                     src/ (commands, tui/, login, sidecar, editors, services), scripts/build.mjs
                               (esbuild → dist/ensemble.mjs), bin/ensemble (POSIX launcher), launcher/ (Go, Windows)
-apps/desktop/                 src-tauri/ (Rust shell: sidecar, site, assets, diagnostics), ui/ (offline page)
+apps/desktop/                 src-tauri/ (Rust shell: sidecar, site, assets, diagnostics), ui/ (start page: first run, sign-in, offline)
 apps/quick-capture/           src-tauri/ + ui/
 ```
 
@@ -186,3 +206,5 @@ apps/quick-capture/           src-tauri/ + ui/
 | `desktop-*.mjs`, `build-mac-dmg.sh`, `package-mac-dmg.mjs`, `verify-mac-signature.mjs`, `publish-desktop-recovery.mjs`, `verify-desktop-signatures.*` | Desktop API discovery and process spawning, build matrix, signed update manifest, Mac disk images (`pnpm desktop:dmg`) and their code signature checks, recovery publishing, updater signature checks ([DESKTOP](DESKTOP.md)) |
 | `package-cli.mjs`, `smoke-cli-package.mjs`, `smoke-install-ps1.mjs` | `pnpm cli:package --target <t>`; smoke test of an extracted archive; `install.ps1` against a Windows archive ([26 §7](26_CLI.md#7-releases)) |
 | `measure-*.mjs`, `ui-walk.mjs`, `verify-followup.mjs` | Playwright performance and UI probes ([CACHING](CACHING.md)) |
+| `testing-cli.mjs` | Installers that point at the testing CLI release (`test-cli.yml`) |
+| `mac-test-app.mjs` | Test helper: a small Mac app bundle for the packaging and signature tests |

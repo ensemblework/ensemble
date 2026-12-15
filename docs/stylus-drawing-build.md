@@ -1,6 +1,6 @@
 # Stylus drawing: build decisions and work split
 
-Status: the decisions the build follows. Where this file and [stylus-drawing-feature-plan.md](stylus-drawing-feature-plan.md) disagree, this file wins, and [Plan sections this replaces](#plan-sections-this-replaces) lists every such place. The plan's research (Excalidraw 0.18.1 facts, the element store, autosave and outbox, element validation, the collaboration transport, Format X) still holds unless a section below changes it.
+Status: the decisions the build followed. Steps W1 to W8 below are built in this repository (`packages/drawing`, `apps/hub-api/src/drawings/`, `apps/hub-web/components/{ink,whiteboard,handwriting,paper}/`, `components/files/annotate.tsx`); A1 and A2 are in `ensemblework/ensemble-app`. Fixes since then are in the pull request history, so check the code before relying on a detail here. Where this file and [stylus-drawing-feature-plan.md](stylus-drawing-feature-plan.md) disagree, this file wins, and [Plan sections this replaces](#plan-sections-this-replaces) lists every such place. The plan's research (Excalidraw 0.18.1 facts, the element store, autosave and outbox, element validation, the collaboration transport, Format X) still holds unless a section below changes it.
 
 The owner's asks, condensed:
 

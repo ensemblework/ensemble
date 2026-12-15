@@ -6,6 +6,14 @@ A workspace for your tasks, pages, files and connected context, with an assistan
 
 Guides live in [`docs/`](docs/README.md); [`docs/00_PROJECT_OVERVIEW.md`](docs/00_PROJECT_OVERVIEW.md) maps what works today and its limits. Coding agents (and people) changing the code should read [`AGENTS.md`](AGENTS.md) first.
 
+## Working with coding agents
+
+- **Codex, Cursor and most agents** read [`AGENTS.md`](AGENTS.md): repo map, commands, conventions, which doc to update with each change, and guardrails.
+- **Claude Code** reads [`CLAUDE.md`](CLAUDE.md), which imports `AGENTS.md`. [`.mcp.json`](.mcp.json) connects it to a local Context Bridge (`pnpm bridge:build` first).
+- **GitHub Copilot** reads [`.github/copilot-instructions.md`](.github/copilot-instructions.md), a short summary of the same rules.
+- Every app and package has a `README.md` with its own commands and layout; start there for a change in that folder.
+- [`ROADMAP.md`](ROADMAP.md) lists the open GitHub issues by area. It is an index of open work, not a commitment.
+
 ## Run locally
 
 | Tool | Version | Check |
@@ -100,16 +108,16 @@ infra/                  local docker-compose; deploy/ (VM), deploy/home/ (produc
 design/                 generated brand assets (pnpm brand:build)
 docs/                   current guides
 eval/node/              Ensemble Node task suite and results (docs/42)
-market-research/         competitor and open-source research notes (not product docs; start at market-research/README.md)
+market-research/        competitor and open-source research notes (not product docs; start at market-research/README.md)
 ```
 
-More: [docs/17_REPOSITORY_STRUCTURE.md](docs/17_REPOSITORY_STRUCTURE.md).
+Each folder under `apps/` and `packages/` has a `README.md`. More: [docs/17_REPOSITORY_STRUCTURE.md](docs/17_REPOSITORY_STRUCTURE.md).
 
 ## CI, deploys and releases
 
 Changes go to `main` through pull requests. The testing environment (`testing`, `test.ensemblework.com` and the separate `ensemble-test` CLI, with a separate API, accounts, database, sessions and file storage) is paused at the last commit synced from `main`; a test round fast-forwards `testing` first. When `testing` is pushed, `test-web.yml` runs focused checks and publishes the testing web app, and `test-cli.yml` then publishes matching test-only CLI packages without changing production CLI/native release channels. PRs targeting `testing` skip production CI. Installation, isolation and test rounds: [docs/36](docs/36_WEB_TESTING.md).
 
-Pull requests to `main` run `.github/workflows/ci.yml`: the same fast checks as testing, in four parallel jobs (about two minutes). The slower suites are paused and run by hand (`full-checks.yml`, [docs/37](docs/37_PAUSED_CHECKS.md)); `desktop.yml` builds only on release tags. A pull request that changes desktop control also runs `desktop-windows-smoke.yml` on Windows runners ([docs/01 §8](docs/01_TECH_STACK_AND_ENVIRONMENT.md#8-ci-and-deploys)). After CI passes on `main`, `deploy.yml` moves the `production` branch; the API server (`infra/deploy/home`) pulls it, then the Hub and landing page are published on Vercel, each only when something it is built from changed. The Vercel account allows 5,000 file uploads a day across all its projects ([AGENTS.md](AGENTS.md)). Cloudflare Workers Builds publishes the docs site from the same push. Details: [docs/01 §8](docs/01_TECH_STACK_AND_ENVIRONMENT.md#8-ci-and-deploys).
+Pull requests to `main` run `.github/workflows/ci.yml`: the same fast checks as testing, in four parallel jobs (about two minutes). The slower suites are paused and run by hand (`full-checks.yml`, [docs/37](docs/37_PAUSED_CHECKS.md)); `desktop.yml` builds on a `desktop-v*` tag (which publishes the installers), a push to the `desktop` branch, or by hand. A pull request that changes desktop control also runs `desktop-windows-smoke.yml` on Windows runners ([docs/01 §8](docs/01_TECH_STACK_AND_ENVIRONMENT.md#8-ci-and-deploys)). After CI passes on `main`, `deploy.yml` moves the `production` branch; the API server (`infra/deploy/home`) pulls it, then the Hub and landing page are published on Vercel, each only when something it is built from changed. The Vercel account allows 5,000 file uploads a day across all its projects ([AGENTS.md](AGENTS.md)). Cloudflare Workers Builds publishes the docs site from the same push. Details: [docs/01 §8](docs/01_TECH_STACK_AND_ENVIRONMENT.md#8-ci-and-deploys).
 
 `apps/docs/out` is the public documentation at `docs.ensemblework.com`, a Cloudflare Worker built from `main`, not a Hub route; the fast checks build it and test its read-only MCP lookup ([docs/40](docs/40_PUBLIC_DOCUMENTATION.md)).
 
