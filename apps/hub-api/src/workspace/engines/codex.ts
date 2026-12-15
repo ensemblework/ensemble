@@ -21,7 +21,7 @@ import { ensembleDataDenies } from "../data-denies.js";
 import { askpassPath, ENSEMBLE_SOURCE, SECRET_PATHS, workspaceRoot } from "../guard.js";
 import { bundledCodex } from "../handoff.js";
 import { appendLive, touchLive } from "../live-log.js";
-import { hostExecutable } from "../policy.js";
+import { hostExecutable, npmCodexProgram } from "../policy.js";
 import { askPerson, type JobContext } from "../tools.js";
 import { heldElsewhere, noteChanges, writtenOutside } from "../folder-claims.js";
 import { claudeFilesystem, engineSandboxPaths, openRoots, type EngineResult } from "./claude-code.js";
@@ -43,7 +43,7 @@ const KEY_VARIABLES = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"];
 
 /** The person's Codex: the standalone CLI first (stable path on the trusted PATH), else the ChatGPT app's. */
 export async function codexBinary(): Promise<string | null> {
-  return (await hostExecutable("codex").catch(() => null)) ?? bundledCodex();
+  return (await hostExecutable("codex").catch(() => null)) ?? (await npmCodexProgram()) ?? bundledCodex();
 }
 
 export async function detectCodex(): Promise<{ path: string; version: string; fromApp: boolean } | null> {

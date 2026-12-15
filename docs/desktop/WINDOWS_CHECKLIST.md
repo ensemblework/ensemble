@@ -11,6 +11,14 @@ Sign in to Windows as a standard user (not an administrator) for the checks, so 
 - [ ] **One title bar.** The window has no white Windows title bar or menu bar: Ensemble's top bar runs to the window's edges with ⋮, minimise, maximise and close at its right end, in light and dark. Hovering close turns it red; maximise becomes restore while maximised; dragging the bar moves the window, double-clicking it maximises, Windows+arrow keys snap it, and every edge resizes it. ⋮ opens the Ensemble menu (Export diagnostics, Check for updates, Reload, Quit) and Edit; Ctrl+R reloads and Ctrl+Q quits. The start page and the sign-in page have the same buttons. Open a file in full screen, a run (its sheet, then full screen) and Code in full screen: each starts below a band with the window's buttons, its own Close and Exit full screen are clickable and do not close the app, and the band moves the window. In Windows 10's dark theme, check the 1 px border the undecorated window's shadow draws.
 - [ ] **Pair.** Sign in with an Ensemble account (or pair as in the [Mac checklist](MAC_CHECKLIST.md#pairing): Settings → Connections → Connected computers → Connect a computer, then the code in the app). Settings → Connections → Connected computers lists the PC once.
 
+## Cloud runs
+
+- [ ] **Codex installed with npm.** `npm install -g @openai/codex`, `codex login` and `gh auth login` in a terminal. Open the app from the Start menu. Settings → Agents → Your agents' clouds shows Codex and Copilot ready.
+- [ ] **Starts from This computer.** Kept local only: Assign task → Codex → Runs on: Codex cloud, Starts from This computer, Choose… a folder whose `origin` is on GitHub. The run starts and its link shows on the task.
+- [ ] **Claude Code hand-off.** Assign that folder to Claude Code cloud. A terminal window opens with Claude Code's hand-off.
+- [ ] **Quit and reopen.** Quit the app (⋮ → Quit) while a run is going, or let the PC sleep, then open it. The run is followed again and ends on the task.
+- [ ] **Cursor key.** Settings → Models → Cursor: paste a key; a Cursor cloud run starts.
+
 ## Ensemble Node and other pages inside the window
 
 - [ ] **Nodes tab.** With an account, open **Nodes**: Ensemble Node's chats load inside the window, and no browser window opens. Open a chat, then Node's own menu: it has no *Open in a new window*.

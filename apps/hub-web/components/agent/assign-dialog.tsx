@@ -25,7 +25,7 @@ import { plural } from "@/lib/format";
 import { TEAM_OFF, leadChoice, teamIsOn, teamLead, teamMembers, teamToSend } from "@/lib/roles";
 import { assignTeamBlock, projectFolderFor, teamFolderFor } from "@/lib/team-assign";
 import { CloudPlaceFields, CloudRunNote, CloudSetupNote } from "./cloud-run";
-import { cleanCloudPlace, cloudBlocker, cloudSetupNeed, cloudStarters, suggestedCloudAgent } from "@/lib/cloud-runs";
+import { LOCAL_STARTER, cleanCloudPlace, cloudBlocker, cloudSetupNeed, cloudStarters, suggestedCloudAgent } from "@/lib/cloud-runs";
 import { FolderPicker } from "../code/folder-picker";
 
 type Place = "fresh" | "continue" | "folder";
@@ -456,11 +456,15 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
   const codeEngine: CodeEngine | null = effective && isCodeEngine(effective.provider) ? effective.provider : null;
   // The agent's own cloud: offered for every agent whose vendor has one; a computer here starts it.
   const cloudEngine = codeEngine && isCloudAgent(codeEngine) ? codeEngine : null;
-  const starters = cloudEngine ? cloudStarters(cloudEngine, devices) : [];
+  // On the desktop app's own Hub, this computer starts cloud runs too: the run goes with no computer named (docs/43).
+  const localCloud = desktopShell() && serverRunner ? (computers.data?.localCloud ?? null) : null;
+  const starters = cloudEngine ? cloudStarters(cloudEngine, devices, localCloud) : [];
   // Chosen under Runs on (the form is the cloud's), and sendable once a computer here can start it.
   const cloudPick = target === "cloud" && cloudEngine ? cloudEngine : null;
   const cloudAgent = cloudPick && starters.length ? cloudPick : null;
   const starter = cloudAgent ? (starters.find((row) => row.id === runOn) ?? null) : null;
+  // This computer starts it: its folder goes by its path, as for a run here.
+  const localStarter = starter?.id === LOCAL_STARTER;
   // A cloud profile saved without a computer, or one no longer paired: the computer that can start it now.
   const bestStarter = cloudAgent && !starter ? (starters.find((row) => row.state?.ready !== false && row.online) ?? starters[0])?.id ?? null : null;
   useEffect(() => {
@@ -758,7 +762,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
           const need = cloudSetupNeed(devices);
           return { text: need.kind === "pair" ? `${CLOUD_OFFERS[cloudPick].name} starts from one of your computers. Pair one first.` : `Update Ensemble on ${need.computers} to start ${CLOUD_OFFERS[cloudPick].name}: run \`ensemble update\` there.`, field: "run-on" };
         })()
-    : cloudAgent ? cloudBlocker({ agent: cloudAgent, starter, folderLabel, repo, place: cloudPlace }) : assignBlocker({
+    : cloudAgent ? cloudBlocker({ agent: cloudAgent, starter, folderLabel: localStarter ? folder.trim() : folderLabel, repo, place: cloudPlace }) : assignBlocker({
     taskId,
     kind,
     serverRunner,
@@ -797,11 +801,11 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
           instructions,
           ...(named ? engineAssign(cloudAgent, { model: named.model, effort: named.effort, context: named.context, fast: named.fast }, chosenModel ? { model: null, efforts: chosenModel.levels, defaultEffort: chosenModel.defaultEffort, contexts: chosenModel.contexts, fast: chosenModel.fast } : undefined) : { engine: cloudAgent }),
           markDone: cloudAgent === "claude-code" ? false : markDone,
-          deviceId: runOn,
+          ...(localStarter ? {} : { deviceId: runOn }),
           target: "cloud",
           cloud: cleanCloudPlace(cloudAgent, cloudPlace),
           ...(repo.trim() && CLOUD_OFFERS[cloudAgent].where !== "folder" ? { repoUrl: repo.trim() } : {}),
-          ...(folderLabel ? { folderLabel } : {}),
+          ...(localStarter ? (folder.trim() ? { folder: folder.trim() } : {}) : folderLabel ? { folderLabel } : {}),
         });
       }
       // Auto: nothing is named, so the server uses the team's lead role or the task's tier (its agent, model and thinking
@@ -859,7 +863,9 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
     onSuccess: (result) => {
       toast(
         cloudAgent
-          ? `Sent to ${starter?.name ?? "your computer"}, which starts it in ${CLOUD_OFFERS[cloudAgent].name}${starter?.online === false ? " when it is back" : ""}.`
+          ? localStarter
+            ? `Starting it in ${CLOUD_OFFERS[cloudAgent].name} from this computer.`
+            : `Sent to ${starter?.name ?? "your computer"}, which starts it in ${CLOUD_OFFERS[cloudAgent].name}${starter?.online === false ? " when it is back" : ""}.`
           : result.threadId
           ? `The team's lead is queued${selectedDevice ? ` for ${selectedDevice.name}` : ""}. Follow it on the task.`
           : selectedDevice
@@ -1067,7 +1073,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                       const next = cloudEngine ?? suggestedCloudAgent(devices, subscriptions.data?.computers ?? []);
                       if (!cloudEngine) setAgent({ provider: next, model: "", effort: "default" });
                       // The computer that starts it: one that can now and is online, else the first.
-                      const from = cloudStarters(next, devices);
+                      const from = cloudStarters(next, devices, localCloud);
                       const pick = from.find((row) => row.state?.ready !== false && row.online) ?? from[0];
                       if (pick) setRunOn(pick.id);
                     } else {
@@ -1103,6 +1109,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                 onStarter={(id) => {
                   setRunOn(id);
                   setFolderLabel("");
+                  setFolder("");
                 }}
                 limits={[...(reportedAgent?.limits ?? []), ...(starter?.state?.limits ?? [])]}
                 startedToday={subscriptions.data?.cloudStarted?.[cloudAgent]}
@@ -1133,7 +1140,23 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
               value={cloudPlace}
               onChange={setCloudPlace}
               environments={starter?.state?.environments ?? []}
+              localFolder={localStarter ? { path: folder, onPath: setFolder, onChoose: hostCode ? () => setPickingFolder(true) : undefined } : undefined}
             />
+            {localStarter ? (
+              <FolderPicker
+                open={pickingFolder && hostCode}
+                onClose={() => setPickingFolder(false)}
+                target={{ kind: "local" }}
+                computerName="this computer"
+                title="Choose where it starts from"
+                action="Choose"
+                share={false}
+                onPick={(picked) => {
+                  setFolder(picked.path);
+                  setPickingFolder(false);
+                }}
+              />
+            ) : null}
           </div>
         ) : codeRun ? (
           <div {...attentionProps("place")}>

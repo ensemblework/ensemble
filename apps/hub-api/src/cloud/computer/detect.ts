@@ -47,6 +47,22 @@ export function cachedCloudAgents(): CloudAgentState[] | null {
   return held?.rows ?? null;
 }
 
+/**
+ * The clouds this runtime can start for its own Hub (the desktop app's Assign, docs/43): the last check, kept fresh in
+ * the background; the first one waits a little, then answers null (not checked yet) rather than hold the page.
+ */
+export async function localCloudAgents(waitMs = 3000): Promise<CloudAgentState[] | null> {
+  const checking = detectCloudAgents().catch(() => null);
+  const cached = cachedCloudAgents();
+  if (cached) return cached;
+  return Promise.race([checking, new Promise<null>((resolve) => setTimeout(() => resolve(null), waitMs).unref())]);
+}
+
 export function forgetCloudAgentsForTests(): void {
   held = null;
+}
+
+/** A check as if just made, for tests. */
+export function setCloudAgentsForTests(rows: CloudAgentState[]): void {
+  held = { at: Date.now(), rows };
 }
