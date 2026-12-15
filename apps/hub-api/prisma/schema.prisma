@@ -3045,6 +3045,7 @@ model NodeAgent {
   decisions    NodeDecision[]
   routines     NodeRoutine[]
   sessionEvents NodeSessionEvent[]
+  watches       NodeWatch[]
   toolJournal  NodeToolJournal[]
   steers       NodeSteer[]
 
@@ -3235,11 +3236,11 @@ model NodeSessionEvent {
   sessionId String    @map("session_id")
   /// The run it concerns, when one: the new run, the stopped one, the one taken out of the queue.
   jobId     String?   @map("job_id")
-  /// queue | amend | steer | replace | stop | reorder | cancel | answer | attention | adopt
+  /// queue | amend | steer | replace | stop | reorder | cancel | answer | attention | adopt | release | watch
   action    String
   /// owner | node | watchdog
   actor     String
-  /// chat | card | watchdog
+  /// chat | card | watchdog | agents (the Hub's Agents tab)
   via       String
   detail    Json      @default("{}")
   createdAt DateTime  @default(now()) @map("created_at")
@@ -3248,6 +3249,30 @@ model NodeSessionEvent {
   @@index([nodeId, createdAt])
   @@index([sessionId, createdAt])
   @@map("node_session_events")
+}
+
+/// A person asked one of their nodes, from the Hub's Agents tab, to watch a turn at work in an Agents-tab thread
+/// (node/agents-tab.ts): when the turn ends the node is woken once, with what it did, and tells them. The session
+/// stays the person's; the node never uses it.
+model NodeWatch {
+  id         String    @id @default(uuid())
+  userId     String    @map("user_id")
+  nodeId     String    @map("node_id")
+  /// The Agents-tab thread (its task), the turn watched and the session it is in.
+  taskId     String    @map("task_id")
+  jobId      String    @map("job_id")
+  sessionId  String    @map("session_id")
+  /// What the person asked the node to look out for.
+  note       String?
+  /// Set when the node was woken (or the watch ended because the node took the session over).
+  reportedAt DateTime? @map("reported_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  node       NodeAgent @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+
+  @@unique([nodeId, jobId])
+  @@index([reportedAt])
+  @@index([userId, sessionId])
+  @@map("node_watches")
 }
 
 /// One node turn: why it ran, how it ended. Queued rows left by a restart run again.

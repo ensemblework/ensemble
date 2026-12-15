@@ -37,26 +37,38 @@ export type SessionSnapshot = {
 const ON_COMPUTER = new Set(["claimed", "running", "waiting_approval", "stopping"]);
 const scopeOf = (accountId: string): SessionScope => ({ space: accountId, runner: null });
 
-/** The node that manages each session: the node of the session's first node run. Sessions no node manages are missing. */
+/**
+ * The node that manages each session: the node of the session's first node run, or the node it was handed
+ * or taken over to last (`adopt`, node/sessions.ts moveSession). A session the person took back into the
+ * Agents tab (`release`, node/agents-tab.ts) has no node until a node runs in it or takes it over again.
+ * Sessions no node manages are missing.
+ */
 export async function sessionOwners(prisma: PrismaClient, accountId: string, sessionIds: string[]): Promise<Map<string, string>> {
   const owners = new Map<string, string>();
   if (!sessionIds.length) return owners;
-  const rows = await prisma.nodeRun.findMany({
-    where: { userId: accountId, OR: [{ sessionId: { in: sessionIds } }, { sessionId: null, jobId: { in: sessionIds } }] },
-    orderBy: { createdAt: "asc" },
-    select: { sessionId: true, jobId: true, nodeId: true },
-  });
-  for (const row of rows) {
-    const id = row.sessionId ?? row.jobId;
-    if (!owners.has(id)) owners.set(id, row.nodeId);
+  const [rows, moved] = await Promise.all([
+    prisma.nodeRun.findMany({
+      where: { userId: accountId, OR: [{ sessionId: { in: sessionIds } }, { sessionId: null, jobId: { in: sessionIds } }] },
+      orderBy: { createdAt: "asc" },
+      select: { sessionId: true, jobId: true, nodeId: true, createdAt: true },
+    }),
+    prisma.nodeSessionEvent.findMany({
+      where: { userId: accountId, action: { in: ["adopt", "release"] }, sessionId: { in: sessionIds } },
+      orderBy: { createdAt: "asc" },
+      select: { sessionId: true, nodeId: true, action: true, createdAt: true },
+    }),
+  ]);
+  // In the order they happened: a run makes its node the owner of a session no node has; a move always does; a release ends it.
+  const steps = [
+    ...rows.map((row) => ({ at: row.createdAt.getTime(), order: 0, sessionId: row.sessionId ?? row.jobId, nodeId: row.nodeId, kind: "run" as const })),
+    ...moved.map((row) => ({ at: row.createdAt.getTime(), order: 1, sessionId: row.sessionId, nodeId: row.nodeId, kind: row.action as "adopt" | "release" })),
+  ].sort((a, b) => a.at - b.at || a.order - b.order);
+  for (const step of steps) {
+    if (step.kind === "run") {
+      if (!owners.has(step.sessionId)) owners.set(step.sessionId, step.nodeId);
+    } else if (step.kind === "adopt") owners.set(step.sessionId, step.nodeId);
+    else owners.delete(step.sessionId);
   }
-  // A session handed over or taken over belongs to the node it went to last (node/sessions.ts moveSession).
-  const moved = await prisma.nodeSessionEvent.findMany({
-    where: { userId: accountId, action: "adopt", sessionId: { in: sessionIds } },
-    orderBy: { createdAt: "asc" },
-    select: { sessionId: true, nodeId: true },
-  });
-  for (const row of moved) owners.set(row.sessionId, row.nodeId);
   return owners;
 }
 
@@ -161,9 +173,10 @@ export async function refreshSessionCards(prisma: PrismaClient, accountId: strin
   return view.snapshot;
 }
 
-export type SessionAction = "queue" | "amend" | "steer" | "replace" | "stop" | "reorder" | "cancel" | "answer" | "attention" | "adopt";
+export type SessionAction = "queue" | "amend" | "steer" | "replace" | "stop" | "reorder" | "cancel" | "answer" | "attention" | "adopt" | "release" | "watch";
 export type SessionActor = "owner" | "node" | "watchdog";
-export type SessionVia = "chat" | "card" | "watchdog";
+/** Where it was done: the node's chat, a session card, the watchdog, or the Hub's Agents tab (node/agents-tab.ts). */
+export type SessionVia = "chat" | "card" | "watchdog" | "agents";
 
 /** Records what was done to a session, for the node's work board. */
 export async function recordSessionEvent(
@@ -199,7 +212,7 @@ export function sessionEventLine(event: Pick<NodeSessionEvent, "action" | "actor
   // A handover is recorded on the node it went to: the node that gave it acted, not this one.
   const handed = event.action === "adopt" && (event.actor === "owner" || Boolean(detail.fromHandle));
   const who = event.actor === "owner" ? "Your owner" : event.actor === "watchdog" ? "The watchdog" : handed ? `@${detail.fromHandle}` : "You";
-  const from = event.via === "card" ? " from the session card" : "";
+  const from = event.via === "card" ? " from the session card" : event.via === "agents" ? " from the Agents tab" : "";
   const what: Record<string, string> = {
     queue: `queued “${detail.title ?? "a message"}”`,
     amend: `added a change for the run going on${detail.title ? ` (“${detail.title}”)` : ""}, for its next turn`,
@@ -213,6 +226,8 @@ export function sessionEventLine(event: Pick<NodeSessionEvent, "action" | "actor
     adopt: handed
       ? `handed you this session${event.actor === "owner" && detail.fromHandle ? ` (@${detail.fromHandle} had it)` : ""}${detail.note ? `: “${detail.note}”` : ""}`
       : "took the session over",
+    release: "took this session back to go on with it themselves; it is no longer yours, so leave it alone",
+    watch: `asked you to watch “${detail.title ?? "a run"}” and report when it ends${detail.note ? `: “${detail.note}”` : ""}`,
   };
   return `${who} ${what[event.action] ?? event.action}${from} (${event.createdAt.toISOString()}).`;
 }

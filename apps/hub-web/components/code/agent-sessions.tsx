@@ -20,7 +20,7 @@ import { openContextMenu } from "@/components/context-menu/menu-store";
 import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { useToast } from "@/components/toast";
 import { Popover, SkeletonRows, cx } from "@/components/ui";
-import { api, type AgentsProject, type CodeSubAgent, type CodeThread, type TeamChildState } from "@/lib/api";
+import { api, type AgentsProject, type AgentsTabNode, type CodeSubAgent, type NodeSessionRow, type CodeThread, type TeamChildState } from "@/lib/api";
 import { folderName, groupThreads, isLive, shortAgo, type ProjectFolder, type ThreadGroup } from "@/lib/code-agent";
 import { CHILD_STATE_LABEL, childStateOf, childUnfinished, teamFold, teamOpen, type TeamFold } from "@/lib/code-team";
 import { MAX_DEPTH, nestThreads, nestedTitle, subAgentRunning, subAgentTitle, treeRows, treeSummary, treeTitle, type NestedThread } from "@/lib/code-tree";
@@ -32,6 +32,7 @@ import { ShortcutsButton } from "./ide-chrome";
 import { PlanUsageStrip } from "@/components/usage/plan-usage";
 import { FontsControl, ThemeControl } from "./ide-theme";
 import { ProjectPicker, type ProjectChoice } from "./project-picker";
+import { NodeSessionsGroup, NodeThreadMark, useAgentsTabNodes } from "./node-sessions";
 
 /** Where a thread works, and the Ensemble project it is in. */
 export type ThreadPlace = { deviceId: string | null; folder: string | null; project?: { id: string; name: string } | null };
@@ -63,6 +64,8 @@ export function AgentSessions({
   onBrowse = null,
   onHide,
   viewOnly,
+  selectedNodeSession = null,
+  onOpenNodeSession,
 }: {
   selected: string | null;
   onVisibleSelected?: (id: string | null) => void;
@@ -89,6 +92,10 @@ export function AgentSessions({
   onBrowse?: (() => void) | null;
   onHide: () => void;
   viewOnly: boolean;
+  /** The node's session open in the middle (docs/16 §9 Nodes' sessions). */
+  selectedNodeSession?: string | null;
+  /** Opens a session a node manages, read-only; without it the Nodes group does not show. */
+  onOpenNodeSession?: (row: NodeSessionRow) => void;
 }) {
   const client = useQueryClient();
   const toast = useToast();
@@ -111,6 +118,8 @@ export function AgentSessions({
     if (id === selected) onNew(null);
   });
   const deviceId = machine?.deviceId ?? current?.deviceId ?? null;
+  // The sessions the person's nodes manage: their own in the Nodes group, a thread's as the node's face on it.
+  const { nodes } = useAgentsTabNodes(!viewOnly);
 
   const all = useMemo(() => (threads.data?.threads ?? []).filter((row) => !machine || (row.place.deviceId ?? null) === (machine.deviceId ?? null)), [threads.data, machine?.deviceId]);
   const needle = query.trim().toLowerCase();
@@ -180,6 +189,7 @@ export function AgentSessions({
       remove: () => remove.mutate(thread.id),
       stop: thread.last ? () => void api.stopJob(thread.last!.id).finally(() => refreshThreads(client, thread.id)) : null,
       viewOnly,
+      handToNode: !nodes.threads[thread.id],
     });
 
   const groupMenu = (group: ThreadGroup) => {
@@ -300,6 +310,7 @@ export function AgentSessions({
                     onDelete={viewOnly ? null : () => remove.mutate(thread.id)}
                     onMenu={(event) => openContextMenu(event, () => rowMenu(thread))}
                     teamWorking={roles.some((row) => childUnfinished(childStateOf(row)))}
+                    node={nodes.threads[thread.id] ?? null}
                   />
                 )}
                 {folds ? (
@@ -381,6 +392,13 @@ export function AgentSessions({
         ) : null}
         {notice ? <div className="px-3 py-1 text-[12.5px] text-muted [overflow-wrap:anywhere]">{notice}</div> : null}
         {pinnedGroups.map(renderGroup)}
+        {onOpenNodeSession ? (
+          <NodeSessionsGroup
+            rows={needle ? nodes.sessions.filter((row) => row.title.toLowerCase().includes(needle) || row.node.name.toLowerCase().includes(needle)) : nodes.sessions}
+            selected={selectedNodeSession}
+            onOpen={onOpenNodeSession}
+          />
+        ) : null}
         {projectGroups.length || (!viewOnly && !needle) ? (
           <div className="code-sessions-label">
             <span className="flex-1">Projects</span>
@@ -553,7 +571,7 @@ export function shortModel(model: string | null | undefined): string {
   return model.replace(/^(?:claude|anthropic|openai|google|models)[-/]/i, "").replace(/-\d{8}$/, "");
 }
 
-function SessionRow({ thread, state, selected, onVisible, onOpen, onRename, onDelete, onMenu, teamWorking = false }: { thread: CodeThread; state: keyof typeof STATE_LABEL; selected: boolean; onVisible?: (id: string | null) => void; onOpen: () => void; onRename: (() => void) | null; onDelete: (() => void) | null; onMenu: (event: React.MouseEvent) => void; /** Its team's roles work while it waits. */ teamWorking?: boolean }) {
+function SessionRow({ thread, state, selected, onVisible, onOpen, onRename, onDelete, onMenu, teamWorking = false, node = null }: { thread: CodeThread; state: keyof typeof STATE_LABEL; selected: boolean; onVisible?: (id: string | null) => void; onOpen: () => void; onRename: (() => void) | null; onDelete: (() => void) | null; onMenu: (event: React.MouseEvent) => void; /** Its team's roles work while it waits. */ teamWorking?: boolean; /** The node that manages its session. */ node?: AgentsTabNode | null }) {
   const status = thread.last?.status;
   const live = status && isLive(status);
   const row = useRef<HTMLButtonElement>(null);
@@ -594,6 +612,7 @@ function SessionRow({ thread, state, selected, onVisible, onOpen, onRename, onDe
         {thread.title}
         <span className="sr-only">, {STATE_LABEL[state]}{teamWorking ? ", Team working" : ""}</span>
       </span>
+      {node ? <NodeThreadMark entry={node} /> : null}
       <time className="code-session-time" dateTime={thread.updatedAt} title={thread.updatedAt}>{age}</time>
     </button>
   );

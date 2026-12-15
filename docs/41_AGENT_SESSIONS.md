@@ -51,6 +51,8 @@ Continuing a task keeps its existing folder grant, including across a chain of r
 
 A Code thread working as a team ([16 §9](16_CODE_TAB.md#work-as-a-team)) has child threads, one per step its lead hands to a role: each is a session of its own on the role's agent and model, in the lead's folder or a git worktree of it, and the lead's follow-ups to that role go on in the same session. They are Ensemble's own sessions, apart from the sub-agents an agent starts inside its session (§6).
 
+Sessions your Ensemble Node nodes start are listed in the Agents tab under *Nodes*, with the node's face, and read only there: you can stop one, or continue it as a thread of your own, which the node then leaves alone. A thread of yours can be handed to a node the other way ([35 §8.19](35_ENSEMBLE_NODE.md#819-sessions-in-the-agents-tab)).
+
 ## 2. One folder per project
 
 Leave **Settings → Agents → Agent sessions → One folder per project** on to group eligible project tasks in one working folder. A task with an explicit folder, repository, earlier session or other assigned workspace keeps that choice.

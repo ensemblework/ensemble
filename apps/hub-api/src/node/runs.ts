@@ -31,6 +31,7 @@ import { parseReport, type Provenance, type StepReport } from "./report.js";
 import { startRoutines } from "./routines.js";
 import { refreshRunCard, settingsLine, storedSettings } from "./settings.js";
 import { startWatchdog, stopWatchdog } from "./watchdog.js";
+import { pollWatches } from "./agents-tab.js";
 import { closeRunDecisions } from "./run-decisions.js";
 import { sessionDeletionOf } from "../workspace/sessions.js";
 import { parseCompletion, verifiedOf, verifiedReport, type Completion, type Verified } from "../workspace/completion.js";
@@ -296,6 +297,8 @@ export function startNodeRuns(app: FastifyInstance, everyMs = EVERY_MS): void {
   if (timer) return;
   timer = setInterval(() => {
     void pollRuns(app).catch((error: unknown) => app.log.error({ err: error }, "Node run watcher failed"));
+    // Agents-tab turns a node was asked to watch (node/agents-tab.ts).
+    void pollWatches(app).catch((error: unknown) => app.log.error({ err: error }, "Node watch follower failed"));
   }, everyMs);
   timer.unref?.();
 }

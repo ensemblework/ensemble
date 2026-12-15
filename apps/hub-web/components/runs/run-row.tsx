@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, CircleDot, CircleMinus, CirclePause, CircleX, Clock3, RotateCcw, SquareArrowOutUpRight, Trash2, UsersRound, Wrench, type LucideIcon } from "lucide-react";
 import { ModelLogo } from "@/components/connectors/provider-logo";
+import { NodeByline } from "@/components/nodes/node-byline";
 import { usePeek } from "@/components/shell/peek";
 import { useToast } from "@/components/toast";
 import { Tag } from "@/components/ui";
@@ -79,6 +80,14 @@ export function RunRow({ run, onOpen }: { run: RunSummary; onOpen: () => void })
                 <span>·</span>
                 <span className="inline-flex items-center gap-1" title="The lead of a team">
                   <UsersRound size={12} aria-hidden /> Team
+                </span>
+              </>
+            ) : null}
+            {run.node ? (
+              <>
+                <span>·</span>
+                <span title={`Started by ${run.node.node.name}, one of your nodes`} data-testid="run-node">
+                  <NodeByline entry={run.node} size={13} className="text-ink" />
                 </span>
               </>
             ) : null}
