@@ -9,14 +9,14 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { ENGINE_LABELS, isCodeEngine } from "@ensemble/shared-types";
-import { BookOpen, Check, CircleAlert, CircleDashed, CircleHelp, ExternalLink, GitBranch, GitCommitHorizontal, GitPullRequestArrow, ListChecks, X } from "lucide-react";
+import { BookOpen, Check, CircleAlert, CircleDashed, CircleHelp, ExternalLink, FolderKanban, GitBranch, GitCommitHorizontal, GitPullRequestArrow, ListChecks, X } from "lucide-react";
 import Link from "next/link";
 import { useMemo, type ReactNode } from "react";
 import { AgentIcon } from "@/components/agent-icon";
 import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { Spinner, cx } from "@/components/ui";
 import { api, type CodeTurn, type TurnCompletion } from "@/lib/api";
-import { compactCount, elapsed, isLive, linkedTasks, recordLinks, splitMentions, turnMs, type RecordLink } from "@/lib/code-agent";
+import { compactCount, elapsed, isLive, linkedTasks, projectContextLine, recordLinks, splitMentions, turnMs, type RecordLink } from "@/lib/code-agent";
 import { meaningfulLabel } from "@/lib/ensemble-links";
 import { useRecordLook } from "@/lib/link-records";
 import { SKILL_LIST_KEY } from "@/components/skills/skill-data";
@@ -106,6 +106,9 @@ export function SessionPanel({
   // The owner's skills link to their page; Ensemble's bundled ones (`ensemble-…`) have none.
   const owned = useQuery({ queryKey: SKILL_LIST_KEY, queryFn: api.skillList, staleTime: 60_000, enabled: skills.some((name) => /^(?:owner|library)-/.test(name)) });
   const criteria = [...turns].reverse().find((turn) => turn.packet?.criteria?.length)?.packet?.criteria ?? [];
+  // What the agent was last told of the thread's project: its open tasks, meetings, pages and files, and what was done lately.
+  const project = [...turns].reverse().find((turn) => turn.packet?.project)?.packet?.project ?? null;
+  const projectLine = project ? projectContextLine(project) : "";
   const reviewId = last ? (place.deviceId ? (last.deviceReviewId ?? null) : last.reviewId) : null;
   const reviewHref = reviewId ? `/code/review?${new URLSearchParams({ ...(place.deviceId ? { device: place.deviceId } : {}), review: reviewId, view: "editor" }).toString()}` : null;
   const worked = turns.reduce((sum, turn) => sum + turnMs(turn), 0);
@@ -224,6 +227,18 @@ export function SessionPanel({
                   </li>
                 ))}
               </ul>
+            </Section>
+          ) : null}
+
+          {project && projectLine ? (
+            <Section title="Project context">
+              <div className="code-panel-row is-static" data-testid="session-project-context" title="What the agent was told of the project with its last message. It asks Ensemble for more as it needs it.">
+                <FolderKanban size={13} className="shrink-0 text-muted" aria-hidden />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{project.name}</span>
+                  <span className="block text-[11.5px] text-muted">{projectLine}</span>
+                </span>
+              </div>
             </Section>
           ) : null}
 

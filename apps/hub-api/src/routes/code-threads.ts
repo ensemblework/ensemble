@@ -84,7 +84,7 @@ export function turnHarness(job: { run: { completion: unknown; packet: unknown }
   const record = handoff ? parseHandoff(handoff.record) : null;
   return {
     completion: parseCompletion(job.run?.completion),
-    packet: packet.success ? { mode: packet.data.mode, operation: packet.data.operation ?? null, version: packet.data.version, base: packet.data.base, chars: packet.data.chars, sections: packet.data.sections.length, items: packet.data.items, skills: packet.data.skills, criteria: packet.data.criteria } : null,
+    packet: packet.success ? { mode: packet.data.mode, operation: packet.data.operation ?? null, version: packet.data.version, base: packet.data.base, chars: packet.data.chars, sections: packet.data.sections.length, items: packet.data.items, skills: packet.data.skills, criteria: packet.data.criteria, project: packet.data.project ?? null } : null,
     handoff: handoff && record ? { id: handoff.id, reason: handoff.reason, from: record.from.agent, model: record.from.model.reported ?? record.from.model.requested, chars: renderHandoff(record).length } : null,
   };
 }

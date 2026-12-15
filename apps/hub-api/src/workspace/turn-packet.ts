@@ -24,6 +24,7 @@ import { hasModule, skillKind } from "@ensemble/shared-types";
 import { FIND_MORE } from "./skill-text.js";
 import { purposeOf } from "../lib/skill-purpose.js";
 import { projectBrief } from "./agent-projects.js";
+import { projectContext, projectCounts, PROJECT_KEY } from "./project-context.js";
 import { mentionsIn } from "./mentioned.js";
 import { childRoleOf, MAX_RUNNING_CHILDREN, teamSnapshotOf } from "../roles/orchestration.js";
 
@@ -33,6 +34,11 @@ export const PACKET_SCHEMA = "code.packet.v1";
 export const CONTEXT_BUDGET = 5000;
 /** At most this many records are the slice's focus: the newest the thread names. */
 const MAX_FOCUS = 4;
+/**
+ * Characters of the thread's project's working context (workspace/project-context.ts): its open tasks, last
+ * meetings, linked pages and files, and what was done lately. Its own share, beside the records the thread names.
+ */
+export const PROJECT_CONTEXT_BUDGET = 3000;
 /** The project brief as the packet carries it (its folder's AGENTS.md has it whole). */
 const PROJECT_CHARS = 4000;
 /** Tokens for the context tier: profile, skills, project and the Context DB slice, in that order. */
@@ -74,6 +80,8 @@ export type OwnerSkill = z.infer<typeof OwnerSkill>;
 export const PacketSource = z.object({
   items: z.array(ContextItem).max(300).default([]),
   project: z.object({ id: z.string().max(100), name: z.string().max(300), brief: z.string().max(12_000), hash: z.string().max(64) }).nullable().default(null),
+  /** The project's working context (workspace/project-context.ts), facts of their own: a computer before it leaves them out. */
+  projectItems: z.array(ContextItem).max(60).default([]),
   skills: z.array(OwnerSkill).max(12).default([]),
   /** The skills of the role the turn works as: the lead's own role in a team, or a child thread's role (roles/orchestration.ts). */
   roleSkills: z.array(OwnerSkill).max(24).optional(),
@@ -140,8 +148,19 @@ export type PacketRecord = {
   handoffId: string | null;
   /** How the turn's agent session started (workspace/sessions.ts `SessionOperation`). */
   operation?: "fresh" | "resume" | "handoff" | "fork";
+  /** The thread's project and how many of its records the agent has been told of, by kind, after this packet. */
+  project?: ProjectSummary;
   delivered: Delivered;
 };
+
+export const ProjectSummarySchema = z.object({
+  name: z.string().max(300),
+  tasks: z.number().int().min(0),
+  meetings: z.number().int().min(0),
+  pages: z.number().int().min(0),
+  done: z.number().int().min(0),
+});
+export type ProjectSummary = z.infer<typeof ProjectSummarySchema>;
 
 /** The packet's record a run kept, with what it delivered; null for a run before packets or a malformed one. */
 export function packetRecordOf(value: unknown): PacketRecord | null {
@@ -167,6 +186,7 @@ export const PacketSummarySchema = z.object({
   criteria: z.array(z.object({ id: z.string().max(20), text: z.string().max(600) })).max(12).default([]),
   handoffId: z.string().max(100).nullable(),
   operation: z.enum(["fresh", "resume", "handoff", "fork"]).optional(),
+  project: ProjectSummarySchema.optional(),
 });
 
 export function packetSummary(record: PacketRecord): PacketSummary {
@@ -391,7 +411,9 @@ export async function packetSource(db: Db, userId: string, job: { taskId: string
   const worked = taskIds.length ? await db.task.findMany({ where: { userId, id: { in: taskIds }, deletedAt: null }, select: { id: true, description: true, skillIds: true, projectId: true } }) : [];
   const tasks = taskIds.map((id) => worked.find((row) => row.id === id)).filter((row): row is (typeof worked)[number] => Boolean(row));
   const projectId = [...named.values()].find((row) => row.kind === "project")?.id ?? task?.projectId ?? tasks.find((row) => row.projectId)?.projectId ?? null;
-  const project = projectId ? await projectBrief(db as PrismaClient, userId, projectId).catch(() => null) : null;
+  const project = projectId ? await projectBrief(db as PrismaClient, userId, projectId, { place: "thread" }).catch(() => null) : null;
+  // What is going on in the project: its open tasks, last meetings, pages and files, and what was done lately. The turn's own task is already above.
+  const work = project ? await projectContext(db, userId, project.id, { budget: PROJECT_CONTEXT_BUDGET, exclude: refs.filter((ref) => ref.kind === "task").map((ref) => ref.id) }).catch(() => null) : null;
   // Skills off in the space: none, linked or a role's.
   const skillsOn = hasModule(owner?.moduleSet, "skills");
   const byReference = options.refs === true;
@@ -409,7 +431,7 @@ export async function packetSource(db: Db, userId: string, job: { taskId: string
     for (let next = 1; acceptance.some((known) => known.id === id); next += 1) id = `AC-${next}`;
     acceptance.push({ id, text: row.text });
   }
-  return { items: items.slice(0, 300), project: project ? { ...project, brief: clip(project.brief, 12_000) } : null, skills, ...(roleSkills.length ? { roleSkills } : {}), acceptance, timezone, space: userId };
+  return { items: items.slice(0, 300), project: project ? { ...project, brief: clip(project.brief, 12_000) } : null, projectItems: work?.items.slice(0, 60) ?? [], skills, ...(roleSkills.length ? { roleSkills } : {}), acceptance, timezone, space: userId };
 }
 
 /** A fact as one line: its list, then the line. */
@@ -512,6 +534,8 @@ export function buildPacket(input: PacketInput): BuiltPacket {
   const project = input.source.project;
   const projectText = project && !input.projectInFolder ? clip(`${project.name}\n${project.brief}`, PROJECT_CHARS) : null;
   const facts = uniqueKeys(input.source.items);
+  // The project's working context: facts of their own, in a section of their own, told again only when they change.
+  const work = uniqueKeys(input.source.projectItems ?? []);
   const rulesHash = hash(input.rules.join("\n"));
   const listed = input.skills ?? [];
   const skills = listed.map((skill) => skill.line);
@@ -538,13 +562,17 @@ export function buildPacket(input: PacketInput): BuiltPacket {
   const counts = { sent: 0, changed: 0, added: 0, removed: 0 };
   /** Facts on the slice's lines, to tell which were dropped to fit the budget. */
   let sliceFacts: Array<ContextItem | null> = [];
+  /** Facts on the project section's lines, likewise. */
+  let workFacts: Array<ContextItem | null> = [];
   /** Facts this packet leaves out: the next turn sends them as new or changed. */
   const undelivered = new Set<string>();
   if (!previous) {
     mode = "full";
     const slice = sliceLines(facts);
     sliceFacts = slice.facts;
-    counts.sent = facts.length;
+    const workSlice = sliceLines(work);
+    workFacts = workSlice.facts;
+    counts.sent = facts.length + work.length;
     sections = [
       ...STABLE.map((name) => ({ name, tier: "stable" as const, ...(name === "code/02-rules" ? { vars: { rules: input.rules } } : {}) })),
       ...(profile ? [{ name: "code/10-profile" as const, tier: "context" as const, priority: 0, vars: { profile } }] : []),
@@ -553,6 +581,7 @@ export function buildPacket(input: PacketInput): BuiltPacket {
       ...(role ? [{ name: "code/15-role" as const, tier: "context" as const, priority: -1, vars: { role: role.name, instructions: roleText } }] : []),
       ...(projectText ? [{ name: "code/12-project" as const, tier: "context" as const, priority: 2, vars: { project: projectText } }] : []),
       { name: "code/13-context", tier: "context", priority: 3, vars: { items: slice.lines }, trim: "items" },
+      ...(work.length ? [{ name: "code/16-project-work" as const, tier: "context" as const, priority: 4, vars: { items: workSlice.lines }, trim: "items" }] : []),
       { name: "code/20-acceptance", tier: "volatile", vars: { criteria } },
       { name: "code/21-date", tier: "volatile", vars: { date, timezone: input.timezone } },
       ...(input.handoff ? [{ name: "code/22-earlier" as const, tier: "volatile" as const, vars: { handoff: input.handoff.text } }] : []),
@@ -566,7 +595,7 @@ export function buildPacket(input: PacketInput): BuiltPacket {
     const others = new Map<string, string[]>();
     for (const key of Object.keys(previous.items)) if (!current.has(key)) others.set(keyBase(key), [...(others.get(keyBase(key)) ?? []), key]);
     const matched = new Set<string>();
-    for (const item of facts) {
+    for (const item of [...facts, ...work]) {
       const before = previous.items[item.key];
       if (before) {
         matched.add(item.key);
@@ -620,10 +649,13 @@ export function buildPacket(input: PacketInput): BuiltPacket {
   }
   const assembled = assemble({ surface: "code", sections, vars, budgets: { context: CONTEXT_TOKENS + (team || role ? teamTokens : 0) } });
   // A fact left out to fit the budget was not delivered: the next turn sends it as new.
-  const trimmed = assembled.dropped.find((row) => row.name === "code/13-context");
-  if (trimmed && mode === "full") {
-    const lost = trimmed.items === undefined ? sliceFacts : sliceFacts.slice(sliceFacts.length - trimmed.items);
-    for (const fact of lost) if (fact) undelivered.add(fact.key);
+  if (mode === "full") {
+    for (const [name, lines] of [["code/13-context", sliceFacts], ["code/16-project-work", workFacts]] as const) {
+      const trimmed = assembled.dropped.find((row) => row.name === name);
+      if (!trimmed) continue;
+      const lost = trimmed.items === undefined ? lines : lines.slice(lines.length - trimmed.items);
+      for (const fact of lost) if (fact) undelivered.add(fact.key);
+    }
     counts.sent -= undelivered.size;
   }
   const projectDropped = assembled.dropped.some((row) => row.name === "code/12-project");
@@ -632,7 +664,7 @@ export function buildPacket(input: PacketInput): BuiltPacket {
     rules: rulesHash,
     profile: profile ? hash(profile) : null,
     items: Object.fromEntries([
-      ...facts.flatMap((item) => {
+      ...[...facts, ...work].flatMap((item) => {
         if (!undelivered.has(item.key)) return [[item.key, { h: hash(item.text), label: labelOf(item) }] as const];
         const before = previous?.items[item.key];
         return before ? [[item.key, before] as const] : [];
@@ -662,6 +694,7 @@ export function buildPacket(input: PacketInput): BuiltPacket {
       skills: delivered.skills,
       criteria: input.acceptance,
       handoffId: input.handoff?.id ?? null,
+      ...(project && (work.length || Object.keys(delivered.items).some((key) => key.startsWith(PROJECT_KEY))) ? { project: { name: clip(project.name, 300), ...projectCounts(Object.keys(delivered.items)) } } : {}),
       delivered,
     },
   };

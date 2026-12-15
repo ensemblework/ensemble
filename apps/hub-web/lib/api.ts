@@ -1384,7 +1384,11 @@ export type TurnPacket = {
   items: { sent: number; changed: number; added: number; removed: number };
   skills: string[];
   criteria: Array<{ id: string; text: string }>;
+  /** The thread's Ensemble project and how many of its records the agent was told of, by kind (hub-api workspace/project-context.ts). */
+  project?: ProjectContextCounts | null;
 };
+
+export type ProjectContextCounts = { name: string; tasks: number; meetings: number; pages: number; done: number };
 
 export type CodeTurn = AgentJob & {
   reviewId: string | null;
