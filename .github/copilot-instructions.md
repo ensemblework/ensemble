@@ -9,7 +9,7 @@ Ensemble is a workspace (tasks, pages, files, meetings, code) with a Hub assista
 - `apps/hub-web`: Next.js 15 Hub (:3000). `apps/hub-api`: Fastify + Prisma API (:4000), also the assistant, scheduler, workspace queue, SSE and Ensemble Node's backend. `apps/agent-runtime`: Python FastAPI model and plot service (:5055).
 - `apps/context-bridge`: MCP server for editors. `apps/cli`: the `ensemble` CLI. `apps/desktop`, `apps/quick-capture`: Tauri apps. `apps/landing`, `apps/docs`: static sites.
 - `packages/*`: `shared-types` (Zod), `prompts` (model instructions and bundled skills), `block-diagrams`, `drawing`, `skill-library`, `ide-theme`, `brand`.
-- `skills/`: Ensemble's own skills. `docs/`: guides, published at docs.ensemblework.com.
+- `skills/`: Ensemble's own skills. `docs/`: guides, published at docs.ensemblework.com; `docs/README.md` lists every guide. `ROADMAP.md`: the open GitHub issues by area (an index, not a plan).
 
 ## Rules to check in every change and review
 

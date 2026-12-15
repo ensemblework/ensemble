@@ -11,7 +11,7 @@ This file is for every agent that works in this repo: Claude Code, OpenAI Codex,
 3. Open that guide. Guides put the product behaviour first and the implementation (files, routes, tables) under **In the code**.
 4. Make the change, run the [checks for that area](#checks), and update the docs the [table](#where-a-change-usually-needs-a-doc-update) names.
 
-Shortcuts: [`docs/17_REPOSITORY_STRUCTURE.md`](docs/17_REPOSITORY_STRUCTURE.md) maps changes to folders; [`docs/00_PROJECT_OVERVIEW.md`](docs/00_PROJECT_OVERVIEW.md) says what works today and holds the domain model; [`ROADMAP.md`](ROADMAP.md) lists the open issues by area.
+Shortcuts: [`docs/README.md`](docs/README.md) lists every guide with a line on what it covers; [`docs/17_REPOSITORY_STRUCTURE.md`](docs/17_REPOSITORY_STRUCTURE.md) maps changes to folders; [`docs/00_PROJECT_OVERVIEW.md`](docs/00_PROJECT_OVERVIEW.md) says what works today and holds the domain model; [`ROADMAP.md`](ROADMAP.md) lists the open issues by area.
 
 ## What Ensemble is
 
@@ -198,6 +198,9 @@ Before you finish:
 | Cloud runs in the agents' own clouds (`apps/hub-api/src/cloud`, `packages/shared-types/src/cloud-runs.ts`, `components/agent/cloud-run.tsx`, `components/settings/cloud-runs.tsx`, `lib/cloud-runs.ts`) | [`docs/43`](docs/43_CLOUD_RUNS.md), the device routes in [`docs/25` §4.1](docs/25_REMOTE_TASKS_ON_YOUR_COMPUTER.md) |
 | Agent sessions: continuing, choosing, project folders, the agents' own apps, chat sessions, deletion and clean-up (`src/workspace/sessions.ts`, `session-choice/`, `session-cleanup.ts`, `delete-session.ts`, `agent-projects.ts`, `engines/app-sessions.ts`, `src/subscriptions/turn-sessions.ts`, `src/assistant/ask-sessions.ts`, `delete-chat.ts`) | [`docs/41`](docs/41_AGENT_SESSIONS.md) |
 | Policy, ledger, metrics, retention | [`docs/07`](docs/07_MODULE_GOVERNANCE_AUDIT_METRICS.md) |
+| Included models and Ensemble credits (`apps/hub-api/src/included`, `src/runtime/included.ts`, `packages/shared-types/src/included.ts`, `ensemble_agent/included.py`) | [`docs/33`](docs/33_INCLUDED_AI.md) |
+| How agents and models get files, pictures, plots and diagrams (`src/assistant/attachments.ts`, `src/files/attached.ts`, `src/workspace/agent.ts`, `src/node/brain.ts`) | [`docs/38`](docs/38_AGENT_READABLE_FILES.md) |
+| Which tools the assistant, a node, its runs and MCP editors have (`src/assistant/registry.ts`, `src/bridge/actions.ts`, `src/node/tools.ts`, `scripts/ensemble-ask-mcp.mjs`) | [`docs/39`](docs/39_ENSEMBLE_TOOLS_AUDIT.md), [`docs/34`](docs/34_ASSISTANT_ACTIONS.md) |
 | Skills, the whole system: the Skills page and routes (`routes/skills.ts`, `routes/roles.ts`, `src/skills`, `components/skills`), Ensemble's own skills (root `skills/`, built by `packages/prompts/scripts/generate.mjs`), the finder and library readers (`packages/skill-library`), copies on computers and delivery to agents (`src/remote/skills.ts`, `src/workspace/run-skills.ts`, `src/workspace/skill-leftovers.ts`, `apps/cli/src/skills`), the bridge's skill tools (`apps/context-bridge/src/skills.ts`) | [`docs/04`](docs/04_MODULE_SKILL_FORGE.md) |
 | Context Bridge (`apps/context-bridge`, `apps/hub-api/src/bridge`) | [`docs/CONTEXT_BRIDGE.md`](docs/CONTEXT_BRIDGE.md) |
 | Plots (`app/(hub)/plots`, `src/plots`, `ensemble_agent/plots`) | [`docs/20_PLOTS_DESIGN.md`](docs/20_PLOTS_DESIGN.md) |
