@@ -43,6 +43,8 @@ go-to-market/
     └── researchers-and-labs.md        PhD students, research labs, R&D teams
 ```
 
+> **15 December 2026:** 13 more profiles, ranked by how easy they are to reach, with needs, features, channels and pricing, are in `../new-profiles/` (waves A to C there slot into the waves below). The monetization plan for every segment, including AI credits and limits per plan, is in `../monetization/`.
+
 ---
 
 ## The order to run them in

@@ -8,6 +8,8 @@
 
 **Every plan gets every tab.** Plans differ only in how much you can create, store and ask the included assistant, so a free user sees the whole AI-native workspace and upgrades when they run out of room. Locking the Diagrams or Plots tab would break the "everything together" story.
 
+> **15 December 2026:** `../../monetization/02-usage-and-credits.md` proposes metering included AI in Ensemble credits rather than messages (the code already counts credits, at 1,000 credits per $1 of provider cost), with allowances per plan for India and abroad, transcription minutes, and top-ups at cost. The plan prices below stay the same.
+
 ### 0.1 Plans
 | Plan | Global price | India price | Who it's for |
 |---|---|---|---|
