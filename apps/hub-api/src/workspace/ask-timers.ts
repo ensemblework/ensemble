@@ -24,10 +24,14 @@
  *   agent. The agent is told it was not the person's answer (`autoPickNote`), and the answer stays on the
  *   row for Needs me's Decided for you. Permissions, sign-ins, Ensemble's own questions and questions that
  *   amount to consent (`consentRefusal`, lib/question-topics.ts) are never answered.
+ * - **Ensemble Node's runs too** (docs/35 §8.6). A node's run asks in its Node chat (node/run-decisions.ts) under
+ *   the same setting, read for the run's owner, and the timer's answer settles its card there as Ensemble's
+ *   (`answeredBy: "ensemble"`). A plan step's question its lead takes first (`detail.heldForLead`) has no deadline
+ *   while the lead has it; one the lead leaves gets its deadline when it reaches the owner (`startDecideClock`).
  *
  * A timer per ask keeps both on time; the scheduler's minute sweep (`sweepAskTimers`) covers a restart.
- * Ensemble never answers for the person what Ensemble Node's runs ask. A run a computer took from the
- * web is answered on the web, which tells the computer as for any other answer (remote/loop.ts).
+ * A run a computer took from the web is answered on the web, which tells the computer as for any other
+ * answer (remote/loop.ts).
  */
 import { Prisma, type AgentDecision, type NodeMessage, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
@@ -72,8 +76,8 @@ export function recommendedOf(row: Pick<AgentDecision, "detail">): string | null
 
 const jobOf = (row: Pick<AgentDecision, "detail" | "sessionId">) => text(record(row.detail).jobId) ?? row.sessionId;
 
-/** An Ensemble Node run: Ensemble never answers its asks for the person (node/run-decisions.ts). */
-const nodeRun = async (prisma: Db, jobId: string) => Boolean(await prisma.nodeRun.findUnique({ where: { jobId }, select: { id: true } }));
+/** A plan step's question its lead has first (node/run-decisions.ts `askLead`): no deadline until it reaches the owner. */
+const heldForLead = (row: Pick<AgentDecision, "detail">) => Object.keys(record(record(row.detail).heldForLead)).length > 0;
 
 /**
  * Whether the person is where a Code tab thread's ask shows: that thread open on a screen now (on the Agents tab or
@@ -128,13 +132,13 @@ export function decideTime(from: Date, minutes: number, expiresAt: Date): Date |
 
 /**
  * When Ensemble answers this ask, counted from when it alerted the person. Null: it waits for the person
- * (a permission, a node's run, a run the web answers for this computer, or the setting is Always wait).
+ * (a permission, a question a plan's lead has first, a run the web answers for this computer, or the setting
+ * is Always wait). A node's run counts as any other run.
  */
 export async function decideAtFor(prisma: Db, row: Row, from: Date): Promise<Date | null> {
-  if (!decidable(row)) return null;
+  if (!decidable(row) || heldForLead(row)) return null;
   const jobId = jobOf(row);
   if (jobId) {
-    if (await nodeRun(prisma, jobId)) return null;
     const job = await prisma.workspaceJob.findUnique({ where: { id: jobId }, select: { context: true } });
     if (jobOrigin(job?.context) === "web") return null;
   }
@@ -231,7 +235,13 @@ async function heldAlert(prisma: Db, row: AgentDecision): Promise<AskAlert> {
 export async function placeAsk(
   prisma: Db,
   row: Row,
-  input: { alertFor: (threadUrl: string | null) => AskAlert | null; ownSpace?: boolean; card?: Pick<NodeMessage, "id" | "roomId"> | null },
+  input: {
+    alertFor: (threadUrl: string | null) => AskAlert | null;
+    ownSpace?: boolean;
+    card?: Pick<NodeMessage, "id" | "roomId"> | null;
+    /** A plan's lead has the question first (node/run-decisions.ts): no deadline until the lead leaves it to the owner (`startDecideClock`). */
+    lead?: boolean;
+  },
 ): Promise<"held" | "surfaced"> {
   const taskId = decisionTaskId(row);
   const own = input.ownSpace !== false;
@@ -246,7 +256,7 @@ export async function placeAsk(
     return "held";
   }
   const now = new Date();
-  const decideAt = await decideAtFor(prisma, row, now);
+  const decideAt = input.lead ? null : await decideAtFor(prisma, row, now);
   await prisma.agentDecision.updateMany({ where: { id: row.id, status: "pending" }, data: { surfacedAt: now, decideAt } });
   const to = input.alertFor(thread);
   if (to) await alert(prisma, row, to);
@@ -277,6 +287,24 @@ export async function surfaceAsk(prisma: Db, id: string, options: { early?: bool
   publish(row, "pending");
   if (decideAt) armDecide(id, decideAt);
   return true;
+}
+
+/**
+ * A plan step's question its lead left reached the owner now (node/run-decisions.ts `releaseHeldQuestions`, with
+ * its card and alert): it is counted as alerted from now, and a question Ensemble may answer gets its deadline
+ * from now, as any other. Once: only while nobody answered and it has no deadline. The deadline, or null.
+ */
+export async function startDecideClock(prisma: Db, id: string): Promise<Date | null> {
+  const row = await prisma.agentDecision.findUnique({ where: { id } });
+  if (!row || row.status !== "pending" || row.decideAt || row.autoDecidedAt) return null;
+  const now = new Date();
+  const decideAt = await decideAtFor(prisma, row, now);
+  const won = await prisma.agentDecision.updateMany({ where: { id, status: "pending", decideAt: null }, data: { surfacedAt: now, decideAt } });
+  if (won.count !== 1) return null;
+  forget(`hold:${id}`);
+  publish(row, "pending");
+  if (decideAt) armDecide(id, decideAt);
+  return decideAt;
 }
 
 /**
@@ -532,9 +560,10 @@ export async function newestDecidedForYou(prisma: Db, userId: string): Promise<D
 
 /**
  * Needs me's Decided for you: the questions Ensemble answered for this person in the last
- * `DECIDED_FOR_YOU_DAYS` that they have not dismissed, newest first, each with a `link` to its Code tab
- * thread, else its run, else its task, only to a screen the person has (`modules`: Code for a thread,
- * Runs for a run). Not counted in Needs me: nothing waits on the person.
+ * `DECIDED_FOR_YOU_DAYS` that they have not dismissed, newest first, each with a `link` to its card in its
+ * Ensemble Node chat for a node's run (on Node's site, when there is one), else its Code tab thread, else its
+ * run, else its task, only to a screen the person has (`modules`: Code for a thread, Runs for a run). Not
+ * counted in Needs me: nothing waits on the person.
  */
 export async function decidedForYou(prisma: Db, userId: string, modules: string | null | undefined): Promise<Array<AgentDecision & { link: string | null }>> {
   const codeOn = hasModule(modules, "code");
@@ -548,11 +577,15 @@ export async function decidedForYou(prisma: Db, userId: string, modules: string 
   ).filter(canAnswerDecision);
   const taskIds = [...new Set(rows.map(decisionTaskId).filter((id): id is string => Boolean(id)))];
   const jobIds = [...new Set(rows.map(jobOf).filter((id): id is string => Boolean(id)))];
-  const [tasks, jobs] = await Promise.all([
+  const [tasks, jobs, cards] = await Promise.all([
     taskIds.length ? prisma.task.findMany({ where: { id: { in: taskIds }, userId }, select: { id: true, sourceRef: true, deletedAt: true } }) : [],
     jobIds.length ? prisma.workspaceJob.findMany({ where: { id: { in: jobIds }, userId }, select: { id: true, runId: true } }) : [],
+    nodeRunCards(prisma, userId, rows),
   ]);
   return rows.map((row) => {
+    const card = cards.get(row.id);
+    const nodeLink = card ? nodeCardUrl(card) : null;
+    if (nodeLink) return { ...row, link: nodeLink };
     const found = tasks.find((item) => item.id === decisionTaskId(row));
     const task = found && !found.deletedAt ? found : null;
     const thread = Boolean(task?.sourceRef.startsWith(CODE_THREAD_PREFIX));
@@ -567,4 +600,21 @@ export async function decidedForYou(prisma: Db, userId: string, modules: string 
           : null;
     return { ...row, link };
   });
+}
+
+/** The `run_decision` card of each of these questions in its owner's Ensemble Node chat, whatever it says now (node/run-decisions.ts). */
+async function nodeRunCards(prisma: Db, userId: string, rows: Array<Pick<AgentDecision, "id">>): Promise<Map<string, Pick<NodeMessage, "id" | "roomId">>> {
+  if (!rows.length) return new Map();
+  const found = await prisma.nodeMessage.findMany({
+    where: { userId, kind: "approval", AND: [{ data: { path: ["type"], equals: "run_decision" } }, { OR: rows.map((row) => ({ data: { path: ["decisionId"], equals: row.id } })) }] },
+    select: { id: true, roomId: true, data: true },
+    orderBy: { createdAt: "asc" },
+    take: 200,
+  });
+  const cards = new Map<string, Pick<NodeMessage, "id" | "roomId">>();
+  for (const card of found) {
+    const decisionId = text(record(card.data).decisionId);
+    if (decisionId && !cards.has(decisionId)) cards.set(decisionId, { id: card.id, roomId: card.roomId });
+  }
+  return cards;
 }

@@ -115,6 +115,7 @@ test("a node run's permission is a card in the run's thread for its owner; the H
     options: [],
     allowCustom: false,
     recommended: null,
+    recommendedByAgent: false,
     answer: null,
     decision: null,
     answeredAt: null,
@@ -225,4 +226,73 @@ test("without a Node site the Hub still lists a node run's requests, with no lin
   } finally {
     process.env.ENSEMBLE_NODE_WEB_ORIGIN = NODE_SITE;
   }
+});
+
+test("a node run's decision nobody answered in time takes the agent's recommended option: the card says Ensemble picked it, the computer hears it was not the owner's, and Needs me keeps it under Decided for you", async () => {
+  const { sweepAskTimers, startDecideClock } = await import("../workspace/ask-timers.js");
+  const env = await setup();
+  const { job, leaseToken } = await runningJob(env, "Tidy the reports", true);
+  const question = { title: "Which table keeps the weekly report?", event: "question", toolName: "question", options: ["reports", "summaries"], allowCustom: true, recommended: "reports", recommendedByAgent: true };
+  const id = await ask(env, job, leaseToken, question);
+  const row = await h.prisma.agentDecision.findUniqueOrThrow({ where: { id } });
+  assert.ok(row.surfacedAt, "it reached the owner at once");
+  assert.ok(row.decideAt, "it has a deadline, as on the Agents tab");
+  assert.ok(Math.abs(row.decideAt.getTime() - (row.surfacedAt.getTime() + 60 * 60_000)) < 5_000, "Settings' wait, 1 hour by default");
+  const card = await decisionCard(id);
+  const asked = card!.data as Record<string, unknown>;
+  assert.deepEqual([asked.options, asked.recommended, asked.recommendedByAgent], [["reports", "summaries"], "reports", true], "the card carries every option and the agent's recommendation");
+
+  // A permission from the same run never times out.
+  const permission = await ask(env, job, leaseToken, { title: "Run `npm install` in app?", command: "npm install", event: "permission", tier: "ordinary" });
+  assert.equal((await h.prisma.agentDecision.findUniqueOrThrow({ where: { id: permission } })).decideAt, null);
+  await h.prisma.agentDecision.update({ where: { id: permission }, data: { decideAt: new Date(Date.now() - 60_000) } });
+
+  // The deadline passes.
+  await h.prisma.agentDecision.update({ where: { id }, data: { surfacedAt: new Date(Date.now() - 61 * 60_000), decideAt: new Date(Date.now() - 60_000) } });
+  const frames: string[] = [];
+  const listen = sseHub.onFrame(({ userId, frame }) => {
+    if (userId === `device:${env.laptop.id}`) frames.push(JSON.stringify(frame));
+  });
+  try {
+    assert.deepEqual(await sweepAskTimers(h.app), { surfaced: 0, decided: 1 });
+  } finally {
+    listen();
+  }
+  const decided = await h.prisma.agentDecision.findUniqueOrThrow({ where: { id } });
+  assert.deepEqual([decided.status, decided.decision, decided.scope, decided.autoChoice], ["decided", "allow", "auto", "reports"]);
+  assert.ok(decided.autoDecidedAt);
+  const settled = (await cardWith(id, "answered")).data as Record<string, unknown>;
+  assert.deepEqual([settled.answer, settled.decision, settled.answeredBy], ["reports", "allow", "ensemble"], "the card says Ensemble picked the recommendation, not the owner");
+  assert.ok(frames.some((frame) => frame.includes("decision.answered") && frame.includes(id) && frame.includes('"auto":true')), "the computer hears it was Ensemble's answer");
+  assert.deepEqual(await h.prisma.agentDecision.findUniqueOrThrow({ where: { id: permission }, select: { status: true, decideAt: true } }), { status: "pending", decideAt: null }, "the permission still waits");
+
+  // Needs me keeps the missed decision with every option, linking to its card in the Node chat.
+  const auto = json(await env.mira.inject({ method: "GET", url: "/api/decisions?status=auto&surface=hub" })).decisions as Array<{ id: string; autoChoice: string; recommendedByAgent: boolean; link: string; detail: { options: string[]; recommended: string } }>;
+  const missed = auto.find((item) => item.id === id);
+  assert.ok(missed, "listed under Decided for you");
+  assert.deepEqual([missed.autoChoice, missed.recommendedByAgent, missed.detail.options, missed.detail.recommended], ["reports", true, ["reports", "summaries"], "reports"]);
+  assert.equal(missed.link, `${NODE_SITE}/r/${env.room.id}#m-${card!.id}`);
+  const late = await env.mira.inject({ method: "POST", url: `/api/decisions/${id}/decide`, payload: { decision: "allow", scope: "once", reason: "summaries" } });
+  assert.equal(late.statusCode, 409, "a late answer is told what was picked");
+
+  // An agent that marked no recommendation is told to choose; the card says Ensemble left it to the agent.
+  const open = await ask(env, job, leaseToken, { ...question, title: "Which column sorts the weekly report?", options: ["week", "owner"], recommended: "week", recommendedByAgent: false });
+  await h.prisma.agentDecision.update({ where: { id: open }, data: { surfacedAt: new Date(Date.now() - 61 * 60_000), decideAt: new Date(Date.now() - 60_000) } });
+  assert.deepEqual(await sweepAskTimers(h.app), { surfaced: 0, decided: 1 });
+  const left = (await cardWith(open, "answered")).data as Record<string, unknown>;
+  assert.deepEqual([left.answer, left.decision, left.answeredBy], [null, "deny", "ensemble"]);
+
+  // A plan step's question its lead has first gets no deadline; once the lead leaves it to the owner, its deadline starts then.
+  const held = await ask(env, job, leaseToken, { ...question, title: "Which chart shows the weekly report?", options: ["bars", "lines"], recommended: "bars" });
+  const heldRow = await h.prisma.agentDecision.findUniqueOrThrow({ where: { id: held } });
+  const detail = heldRow.detail as Record<string, unknown>;
+  await h.prisma.agentDecision.update({ where: { id: held }, data: { decideAt: null, detail: { ...detail, heldForLead: { nodeId: env.node.id, turnId: "turn-1", at: new Date().toISOString() } } } });
+  assert.equal(await startDecideClock(h.prisma, held), null, "no deadline while the lead has it");
+  await h.prisma.agentDecision.update({ where: { id: held }, data: { detail: { ...detail, releasedToOwner: new Date().toISOString() } } });
+  const released = Date.now();
+  const deadline = await startDecideClock(h.prisma, held);
+  assert.ok(deadline && Math.abs(deadline.getTime() - (released + 60 * 60_000)) < 5_000, "an hour from when it reached the owner");
+  assert.equal(await startDecideClock(h.prisma, held), null, "once");
+  await env.mira.inject({ method: "POST", url: `/api/decisions/${held}/decide`, payload: { decision: "allow", scope: "once", reason: "lines" } });
+  await env.mira.inject({ method: "POST", url: `/api/decisions/${permission}/decide`, payload: { decision: "deny", scope: "once" } });
 });

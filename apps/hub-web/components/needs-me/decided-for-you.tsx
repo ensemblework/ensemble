@@ -15,8 +15,9 @@ import { SessionLine } from "./editor-decisions";
 type DecidedList = { decisions: AgentDecisionRecord[] };
 const KEY = ["decisions", "auto"] as const;
 
-/** Where a decided question's work is: its Code tab thread, else its run, else its task (the server links only to screens the person has). */
+/** Where a decided question's work is: a node run's card in its Ensemble Node chat, its Code tab thread, else its run, else its task (the server links only to screens the person has). */
 function linkLabel(link: string): string {
+  if (/^https?:\/\//.test(link)) return "Open in the Node chat";
   if (link.startsWith("/code")) return "Open the thread";
   if (link.startsWith("/runs")) return "Open the run";
   return "Open the task";

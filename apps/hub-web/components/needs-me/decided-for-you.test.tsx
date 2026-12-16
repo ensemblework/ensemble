@@ -105,6 +105,18 @@ test("Decided for you shows the question, every option with the agent's recommen
   }
 });
 
+test("a node run's missed decision links to its card in the Node chat", async () => {
+  const view = await mount([decided({ id: "d5", link: "https://node.example.test/r/room1#m-card1" })]);
+  try {
+    const card = view.host.querySelector('[data-testid="decided-card"]')!;
+    assert.match(card.textContent ?? "", /Ensemble picked the recommended option/);
+    assert.equal(card.querySelector("a")?.getAttribute("href"), "https://node.example.test/r/room1#m-card1");
+    assert.equal(card.querySelector("a")?.textContent?.trim(), "Open in the Node chat");
+  } finally {
+    await view.done();
+  }
+});
+
 test("Dismiss clears one at once; with none left the section is gone", async () => {
   const view = await mount([decided()]);
   try {

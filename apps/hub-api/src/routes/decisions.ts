@@ -138,7 +138,7 @@ export async function applyAnswer(
       }
       return { updated, trusted };
     });
-    if (decided) await settleRunDecisionCards(app, decided.updated, "owner").catch((error: unknown) => app.log.warn({ err: error, decisionId: id }, "could not update a run's question in the chat"));
+    if (decided) await settleRunDecisionCards(app, decided.updated, auto ? "ensemble" : "owner").catch((error: unknown) => app.log.warn({ err: error, decisionId: id }, "could not update a run's question in the chat"));
     // A node's computer card says the answer at once, wherever it was given (its node hears it as before).
     if (decided && decided.updated.toolName === NODE_TOOL_DECISION) await settleComputerCards(app, decided.updated).catch((error: unknown) => app.log.warn({ err: error, decisionId: id }, "could not update a computer card in the chat"));
   } finally {

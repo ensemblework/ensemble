@@ -935,6 +935,7 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
     await placeAsk(prisma, row, {
       ownSpace: own,
       card,
+      lead: asked.lead,
       alertFor: (threadUrl) =>
         asked.lead ? null : { userId: device.userId, body: held.job.task.title, url: (card && cardUrl(card)) ?? threadUrl ?? (own ? "/needs-me" : `/needs-me?openSpace=${held.job.userId}`) },
     });

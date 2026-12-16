@@ -12,6 +12,10 @@
  * owner) goes to the plan's lead first (`askLead`): it answers from the owner's words, the plan, the step's
  * brief or the constraints, or takes the agent's own suggestion. Only a question it leaves reaches the owner
  * as a card, once its turn ended (`releaseHeldQuestions`).
+ *
+ * A decision question (options, not a permission or anything that amounts to consent) nobody answered by the
+ * time set in Settings is answered by Ensemble with the agent's own recommended option, as for the Agents tab
+ * (workspace/ask-timers.ts): the card says so (`answeredBy: "ensemble"`) and Needs me keeps it under Decided for you.
  */
 import type { FastifyInstance } from "fastify";
 import type { AgentDecision, NodeMessage, Prisma, PrismaClient } from "@prisma/client";
@@ -33,8 +37,12 @@ export type RunDecisionContext = { prisma: PrismaClient; log?: Log } | FastifyIn
 /** A question held for the plan's lead (`agent_decisions.detail.heldForLead`): the lead and the turn that has it. */
 export type HeldForLead = { nodeId: string; turnId: string; at: string };
 
-/** Who answered: the owner (on the card or anywhere Ensemble's decide route is used), the node (a question of fact it may answer, node/session-questions.ts), or the computer or the tool itself. */
-export type AnsweredBy = "owner" | "node" | "elsewhere";
+/**
+ * Who answered: the owner (on the card or anywhere Ensemble's decide route is used), the node (a question of fact it
+ * may answer, node/session-questions.ts), Ensemble when nobody answered a decision in time (workspace/ask-timers.ts,
+ * the agent's own recommended option or the choice left to it), or the computer or the tool itself.
+ */
+export type AnsweredBy = "owner" | "node" | "ensemble" | "elsewhere";
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value : null);
@@ -62,12 +70,14 @@ function cardState(row: AgentDecision, by?: AnsweredBy): Record<string, unknown>
   // Answered in the tool's own window, before anyone answered here.
   if (row.status !== "decided") return { status: "answered", answer: null, decision: null, answeredAt, answeredBy: "elsewhere" };
   const node = record(row.detail).answeredBy ? "node" : null;
+  // Nobody answered in time: Ensemble's pick (`answer`, the agent's recommendation) or the choice left to the agent (`decision: deny`, no answer).
+  const ensemble = row.autoDecidedAt ? "ensemble" : null;
   return {
     status: "answered",
-    answer: row.reason ?? null,
+    answer: ensemble ? (row.autoChoice ?? null) : (row.reason ?? null),
     decision: row.decision === "allow" ? "allow" : "deny",
     answeredAt,
-    answeredBy: node ?? by ?? (byOwner.has(row.id) ? "owner" : "elsewhere"),
+    answeredBy: ensemble ?? node ?? by ?? (byOwner.has(row.id) ? "owner" : "elsewhere"),
   };
 }
 
@@ -132,6 +142,8 @@ async function postCard(ctx: RunDecisionContext, row: AgentDecision): Promise<No
       options: strings(detail.options),
       allowCustom: detail.allowCustom === true,
       recommended: text(detail.recommended),
+      // The agent itself marked `recommended` (not Ensemble's fallback, the first option): Ensemble picks it when nobody answers in time.
+      recommendedByAgent: row.recommendedByAgent === true,
       answer: null,
       decision: null,
       answeredAt: null,
@@ -241,6 +253,9 @@ export async function releaseHeldQuestions(app: FastifyInstance, where: { turnId
     await prisma.notification.create({
       data: { userId: row.userId, kind: "decision", title: `Agent needs you: ${row.title}`.slice(0, 200), body: text(record(row.detail).taskTitle) ?? "", subject: `decision:${row.id}`, urgent: true, url: cardUrl(card) ?? "/needs-me" },
     });
+    // It reached its owner now: a decision Ensemble may answer gets its deadline from now (workspace/ask-timers.ts).
+    const { startDecideClock } = await import("../workspace/ask-timers.js");
+    await startDecideClock(prisma, row.id).catch((error: unknown) => app.log.warn({ err: error, decisionId: row.id }, "could not start a released question's timer"));
   }
   return posted;
 }

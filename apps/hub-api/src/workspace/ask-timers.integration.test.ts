@@ -4,7 +4,8 @@
  * Needs me at once; while the person is in the thread only its alert waits, then comes; elsewhere, or soon after
  * they leave, it alerts at once. A question nobody answered is answered at its deadline with the agent's own
  * recommended option, and the agent hears it was not the person's; or the agent is told to choose.
- * Permissions, questions that amount to consent, Ensemble Node's runs and Always wait are never answered,
+ * Ensemble Node's runs' questions are answered the same way, but not while a plan's lead has one first.
+ * Permissions, questions that amount to consent and Always wait are never answered,
  * and the setting is read again at the deadline. One answer and one record however often the sweep runs;
  * a paired computer applies Ensemble's answer as Ensemble's; Needs me's Decided for you lists it. Every
  * test ends its runs, so the harness can delete its accounts.
@@ -360,7 +361,7 @@ test("a recommendation that is only Ensemble's first option is not picked: the a
   await endRuns(user);
 });
 
-test("permissions, sign-ins, questions that amount to consent and Ensemble Node's runs are never answered; Always wait waits; 24 hours answers before the card expires", async () => {
+test("permissions, sign-ins and questions that amount to consent are never answered, a node run's question is; Always wait waits; 24 hours answers before the card expires", async () => {
   const user = await h.asUser();
   const permission = await run(user);
   const allow = askPerson(permission.ctx, { event: "permission", toolName: "Bash", title: "Run npm install", command: "npm install" });
@@ -388,7 +389,7 @@ test("permissions, sign-ins, questions that amount to consent and Ensemble Node'
     consent.push({ row, pending });
   }
 
-  // A node's run: as before, Needs me at once with its alert, and never a deadline (Ensemble Node keeps its own path).
+  // A node's run: Needs me at once with its alert, and a deadline like any run's (docs/35 §8.6).
   await markCodePresent(user.id, true);
   const node = await run(user);
   const room = await db.nodeRoom.create({ data: { userId: user.id, kind: "task", title: "Node room", settings: {}, archivedAt: new Date() } });
@@ -396,11 +397,12 @@ test("permissions, sign-ins, questions that amount to consent and Ensemble Node'
   const nodeAsk = askPerson(node.ctx, QUESTION);
   const nodeRow = await asked(node.job);
   await markCodePresent(user.id, false);
-  assert.deepEqual([nodeRow.holdUntil, nodeRow.decideAt], [null, null]);
+  assert.equal(nodeRow.holdUntil, null);
+  near(nodeRow.decideAt, nodeRow.surfacedAt!.getTime() + 60 * MINUTE);
   assert.equal(await alerts(nodeRow.id), 1);
 
   // Even a deadline set by hand answers none of them, and is cleared.
-  const never = [permissionRow.id, signInRow.id, nodeRow.id, ...consent.map((item) => item.row.id)];
+  const never = [permissionRow.id, signInRow.id, ...consent.map((item) => item.row.id)];
   for (const id of never) await pastDeadline(id);
   assert.deepEqual(await sweepAskTimers(h.app), { surfaced: 0, decided: 0 });
   for (const id of never) assert.deepEqual(await db.agentDecision.findUniqueOrThrow({ where: { id }, select: { status: true, decideAt: true } }), { status: "pending", decideAt: null });
