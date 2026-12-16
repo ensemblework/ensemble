@@ -167,7 +167,7 @@ test("the Code tab's agent has Ensemble's actions, the ranked search and its rep
 
 test("a team's lead also has the run tools that hand work to its roles; no other turn has them", () => {
   const lead = { ENSEMBLE_CHAT: "1", ENSEMBLE_CODE_AGENT: "1", ENSEMBLE_TEAM: "1" };
-  assert.deepEqual(toolsFor(lead).map((tool) => tool.name).slice(-3), ["ensemble_delegate", "ensemble_message_role", "ensemble_team"]);
+  assert.deepEqual(toolsFor(lead).map((tool) => tool.name).slice(-4), ["ensemble_delegate", "ensemble_message_role", "ensemble_answer_role", "ensemble_team"]);
   assert.deepEqual(toolsFor(lead).find((tool) => tool.name === "ensemble_delegate")?.inputSchema.required, ["role", "task"]);
   // Ending the turn once a step is handed off is said once, by ensemble_delegate.
   const described = (name: string) => toolsFor(lead).find((tool) => tool.name === name)?.description ?? "";

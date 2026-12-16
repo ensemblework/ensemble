@@ -116,6 +116,9 @@ export const TeamWaiting = z.object({
   thread: z.string().max(100),
   kind: z.enum(["question", "permission"]),
   text: z.string().max(400),
+  /** A decision question's options, and whether the lead may answer it (`ensemble_answer_role`): never a permission. */
+  options: z.array(z.string().max(200)).max(6).optional(),
+  lead: z.boolean().optional(),
 });
 export type TeamWaiting = z.infer<typeof TeamWaiting>;
 
@@ -147,7 +150,10 @@ export function teamWaitingOf(context: unknown): TeamWaiting[] {
 
 /** One line per role that waits for the person, for the lead's packet (`code/35-team-waiting`). */
 export function waitingLines(waiting: readonly TeamWaiting[]): string[] {
-  return waiting.map((row) => `- ${row.role} (thread ${row.thread}) ${row.kind === "question" ? "asks" : "asks to"}: ${row.text.replace(/\s+/g, " ").trim()}`);
+  return waiting.map((row) => {
+    const options = row.options?.length ? ` Options: ${row.options.map((option) => `“${option.replace(/\s+/g, " ").trim()}”`).join(", ")}.` : "";
+    return `- ${row.role} (thread ${row.thread}) ${row.kind === "question" ? "asks" : "asks to"}: ${row.text.replace(/\s+/g, " ").trim()}${options}${row.lead ? " [you may answer]" : ""}`;
+  });
 }
 
 /** A job's team for its claim, or null for a turn outside a team. */
@@ -219,6 +225,22 @@ export type MessageRoleInput = z.infer<typeof MessageRoleInput>;
 
 export const TeamInput = z.object({ plan: TeamPlan.optional() });
 export type TeamInput = z.infer<typeof TeamInput>;
+
+/**
+ * Where the lead found the answer to a role's decision question (`ensemble_answer_role`): the person's own message in
+ * the lead's thread, the plan the lead kept, the role's step as the lead sent it, or the agent's own recommended
+ * option. Each is written before the question was asked; the lead quotes it word for word.
+ */
+export const ANSWER_SOURCES = ["person", "plan", "step", "suggested"] as const;
+export type AnswerSource = (typeof ANSWER_SOURCES)[number];
+
+export const AnswerRoleInput = z.object({
+  id: z.string().trim().uuid(),
+  answer: z.string().trim().min(1).max(500),
+  source: z.enum(ANSWER_SOURCES),
+  quote: z.string().trim().max(1000).optional(),
+});
+export type AnswerRoleInput = z.infer<typeof AnswerRoleInput>;
 
 /** A tool input that does not parse, as one line the agent can act on. */
 export function inputProblem(error: z.ZodError): string {
