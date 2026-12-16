@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { OctagonX, Play, Settings2 } from "lucide-react";
+import { OctagonX, Play, Settings2, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { AssignDialog } from "@/components/agent/assign-dialog";
@@ -9,9 +9,12 @@ import { JobCard } from "@/components/agent/job-card";
 import { useToast } from "@/components/toast";
 import { Held } from "@/components/motion/held";
 import { InfoTip, PageToolbar, QueryError, Skeleton, cx } from "@/components/ui";
-import { ApiError, api, type WorkspaceBoard } from "@/lib/api";
+import { ApiError, api, type AgentJob, type WorkspaceBoard } from "@/lib/api";
 import { plural } from "@/lib/format";
 import { useSpaceAccess } from "@/lib/access";
+import { laneTeams } from "@/lib/run-tree";
+import { useModuleOn } from "@/lib/use-module";
+import { usePeek } from "@/components/shell/peek";
 import { ShareButton } from "@/components/sharing/share-dialog";
 
 /** Up next shows this many cards until the person asks for the rest. */
@@ -33,6 +36,47 @@ function Lane({ title, count, action, order, empty, children }: { title: string;
       </div>
       <div className="space-y-2">{count ? children : <div className="rounded-md border border-dashed border-line px-3 py-2.5 text-[12.5px] text-muted">{empty}</div>}</div>
     </section>
+  );
+}
+
+/** How the lead stands, beside its *Started by* line, when its turn is live in another lane. */
+const LEAD_STATE: Record<string, string> = { waiting_approval: "Lead needs you", running: "Lead working", claimed: "Lead working", stopping: "Lead stopping", queued: "Lead queued" };
+
+/**
+ * A lane's cards, with a team's role steps nested under their lead (`laneTeams`): under the lead's card when it
+ * is in this lane, else under a *Started by* line that opens the lead's thread (and its run's trace).
+ */
+function LaneCards({ jobs }: { jobs: AgentJob[] }) {
+  const peek = usePeek();
+  const historyOn = useModuleOn("runs");
+  return (
+    <>
+      {laneTeams(jobs).map((item) => (
+        <div key={item.key} className="space-y-2">
+          {item.job ? <JobCard job={item.job} /> : null}
+          {item.parent ? (
+            <div className="flex min-w-0 items-center gap-1.5 px-1 text-[12px] text-muted" data-testid="lane-lead">
+              <UsersRound size={12} className="shrink-0" aria-hidden />
+              <span className="shrink-0">Started by</span>
+              <button type="button" className="min-w-0 truncate font-medium text-ink hover:underline" title="Open the lead's task" onClick={() => peek.open(item.parent!.taskId)}>
+                {item.parent.title}
+              </button>
+              {LEAD_STATE[item.parent.status] ? <span className="shrink-0">· {LEAD_STATE[item.parent.status]}</span> : null}
+              {item.parent.runId && historyOn ? (
+                <Link href={`/runs?run=${item.parent.runId}`} scroll={false} className="ml-auto shrink-0 text-accent hover:underline" title="The lead's run: every step and tool call">
+                  Trace
+                </Link>
+              ) : null}
+            </div>
+          ) : null}
+          {item.steps.length ? (
+            <div role="group" aria-label={`Roles of ${item.job?.title ?? item.parent?.title ?? "the team"}`} className="ml-3 space-y-2 border-l border-[var(--line-strong)] pl-3" data-testid="lane-steps">
+              {item.steps.map((step) => <JobCard key={step.id} job={step} />)}
+            </div>
+          ) : null}
+        </div>
+      ))}
+    </>
   );
 }
 
@@ -169,10 +213,10 @@ export function RunQueue() {
               </div>
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 xl:grid-cols-3" data-run-queue>
                 <Lane title="Needs you" count={needs} order={LANE_ORDER.needs} empty="Nothing waiting.">
-                  {data.waiting.map((job) => <JobCard key={job.id} job={job} />)}
+                  <LaneCards jobs={data.waiting} />
                 </Lane>
                 <Lane title="Working now" count={data.running.length} order={LANE_ORDER.working} empty="Nothing is running.">
-                  {data.running.map((job) => <JobCard key={job.id} job={job} />)}
+                  <LaneCards jobs={data.running} />
                 </Lane>
                 <Lane
                   title="Up next"
@@ -198,7 +242,7 @@ export function RunQueue() {
                       </div>
                     </div>
                   ) : null}
-                  {queued.map((job) => <JobCard key={job.id} job={job} />)}
+                  <LaneCards jobs={queued} />
                   {data.queued.length > UP_NEXT_SHOWN ? (
                     <button type="button" className="btn-ghost w-full justify-center py-1 text-[12.5px] text-muted" aria-expanded={allQueued} onClick={() => setAllQueued(!allQueued)}>
                       {allQueued ? "Show fewer" : `Show ${data.queued.length - UP_NEXT_SHOWN} more`}

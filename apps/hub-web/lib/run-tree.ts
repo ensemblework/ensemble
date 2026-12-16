@@ -98,3 +98,40 @@ export function groupRuns<T extends GroupRow>(trees: Array<RunNode<T>>, by: RunG
 export function foldLabel(count: number, folded: boolean): string {
   return `${folded ? "Show" : "Hide"} ${count} ${count === 1 ? "run" : "runs"} it started`;
 }
+
+type LaneRow = { id: string; taskId: string; parent?: { taskId: string } | null };
+
+/** A lane's card, and under it its team's role steps; `job` is null when the lead's turn is not in this lane. */
+export type LaneItem<T extends LaneRow> = { key: string; job: T | null; parent: NonNullable<T["parent"]> | null; steps: T[] };
+
+/**
+ * One live lane (Needs you, Working now, Up next) with each team's role steps nested under their lead: under the
+ * lead's own card when its thread has a job in the same lane, otherwise under one *Started by* line for that lead.
+ * Steps of one team gather whichever of the lead's turns handed them out. An item sits where its first card was.
+ */
+export function laneTeams<T extends LaneRow>(jobs: readonly T[]): Array<LaneItem<T>> {
+  const leads = new Map<string, T>();
+  for (const job of jobs) if (!job.parent && !leads.has(job.taskId)) leads.set(job.taskId, job);
+  const items: Array<LaneItem<T>> = [];
+  const byKey = new Map<string, LaneItem<T>>();
+  const itemFor = (key: string, make: () => LaneItem<T>) => {
+    let item = byKey.get(key);
+    if (!item) {
+      item = make();
+      byKey.set(key, item);
+      items.push(item);
+    }
+    return item;
+  };
+  for (const job of jobs) {
+    const team = job.parent ? job.parent.taskId : leads.get(job.taskId) === job ? job.taskId : null;
+    if (!team) {
+      items.push({ key: job.id, job, parent: null, steps: [] });
+      continue;
+    }
+    const lead = leads.get(team) ?? null;
+    const item = itemFor(`team:${team}`, () => ({ key: `team:${team}`, job: lead, parent: lead ? null : (job.parent as NonNullable<T["parent"]>), steps: [] }));
+    if (job !== lead) item.steps.push(job);
+  }
+  return items;
+}

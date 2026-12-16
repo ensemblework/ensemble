@@ -59,6 +59,33 @@ test("the board lists live jobs and what each waiting one asks, never an Approva
   assert.equal(cli.requests, undefined);
 });
 
+test("the board names the lead's turn behind each role step, so the lanes nest it; another account's job is never named", async () => {
+  const leadTask = await task("Ship the export");
+  const leadTurn = await job(leadTask.id, "succeeded");
+  const leadRun = await h.prisma.run.create({ data: { userId: user.id, taskId: leadTask.id, worker: "workspace", outcome: "success", startedAt: hoursAgo(1) } });
+  await h.prisma.workspaceJob.update({ where: { id: leadTurn.id }, data: { runId: leadRun.id } });
+  const writer = await job((await task("Writer · Ship the export")).id, "running", { parentJobId: leadTurn.id });
+  const tester = await job((await task("Tester · Ship the export")).id, "queued", { parentJobId: leadTurn.id });
+  const other = await h.asUser();
+  const theirTask = await h.prisma.task.create({ data: { userId: other.id, title: "Their lead", createdBy: "me" } });
+  const theirs = await h.prisma.workspaceJob.create({ data: { userId: other.id, taskId: theirTask.id, status: "succeeded", kind: "code", executionMode: "native", model: "m", provider: "claude-code", finishedAt: new Date() } });
+  const stray = await job((await task("Stray step")).id, "running", { parentJobId: theirs.id });
+
+  const board = (await user.inject({ method: "GET", url: "/api/workspace?live=1" })).json();
+  const byId = (id: string) => [...board.running, ...board.queued, ...board.waiting].find((row: { id: string }) => row.id === id);
+  const parent = { jobId: leadTurn.id, taskId: leadTask.id, title: "Ship the export", status: "succeeded", runId: leadRun.id };
+  assert.deepEqual(byId(writer.id).parent, parent);
+  assert.deepEqual(byId(tester.id).parent, parent);
+  assert.equal(byId(stray.id).parent, null, "a parent of another account is never named");
+  assert.ok(!JSON.stringify(board).includes("Their lead"));
+
+  // A deleted lead run keeps the lead named, without a trace to open.
+  await h.prisma.run.update({ where: { id: leadRun.id }, data: { deletedAt: new Date() } });
+  const after = (await user.inject({ method: "GET", url: "/api/workspace?live=1" })).json();
+  assert.equal(after.running.find((row: { id: string }) => row.id === writer.id).parent.runId, null);
+  await h.prisma.workspaceJob.updateMany({ where: { id: { in: [writer.id, tester.id, stray.id] } }, data: { status: "succeeded", finishedAt: new Date() } });
+});
+
 test("Cancel queued cancels only the caller's own queue; running work and a member's queued job keep going", async () => {
   const running = await job((await task("Keep running")).id, "running");
   const first = await job((await task("Queued one")).id, "queued");

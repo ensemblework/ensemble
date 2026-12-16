@@ -146,6 +146,32 @@ test("Up next shows three cards with Show more; Cancel queued asks and counts on
   }
 });
 
+test("a team's role steps nest under their lead: its card in the same lane, else one Started by line with the lead's state and trace", async () => {
+  const lead = job({ title: "Ship the export", taskId: "lead-task" });
+  const parent = { jobId: lead.id, taskId: "lead-task", title: "Ship the export", status: "running", runId: lead.runId ?? null };
+  const writer = job({ title: "Writer · Ship the export", parent, parentJobId: lead.id });
+  const tester = job({ title: "Tester · Ship the export", parent, parentJobId: lead.id });
+  const asking = job({ status: "waiting_approval", title: "Reviewer · Ship the export", parent: { ...parent, status: "succeeded", runId: "run-lead-earlier" }, request: { kind: "question", id: "d2", text: "Delete the old export?" } });
+  const view = await render(boardWith({ running: [writer, job({ title: "Alone" }), lead, tester], waiting: [asking] }));
+  try {
+    const working = view.host.querySelector('section[aria-label="Working now"]') as HTMLElement;
+    const steps = working.querySelector('[data-testid="lane-steps"]') as HTMLElement;
+    assert.equal(steps.getAttribute("aria-label"), "Roles of Ship the export");
+    assert.deepEqual([...steps.querySelectorAll("[data-job-card]")].map((card) => card.getAttribute("data-job-card")), [writer.id, tester.id]);
+    const alone = view.host.querySelectorAll("[data-job-card]");
+    assert.deepEqual([...working.querySelectorAll("[data-job-card]")].map((card) => card.getAttribute("data-job-card")), [lead.id, writer.id, tester.id, [...alone].find((card) => card.textContent?.includes("Alone"))!.getAttribute("data-job-card")], "the lead's card heads its team where the team's first card was");
+    assert.equal(working.querySelector('[data-testid="lane-lead"]'), null, "no Started by line when the lead's card is in the lane");
+
+    const needs = view.host.querySelector('section[aria-label="Needs you"]') as HTMLElement;
+    const line = needs.querySelector('[data-testid="lane-lead"]') as HTMLElement;
+    assert.match(line.textContent ?? "", /^Started by\s*Ship the export\s*Trace$/, "a finished lead's turn shows no state");
+    assert.equal(line.querySelector("a")?.getAttribute("href"), "/runs?run=run-lead-earlier");
+    assert.ok(needs.querySelector('[data-testid="lane-steps"] [data-job-card]'), "the step sits under the line");
+  } finally {
+    await view.done();
+  }
+});
+
 test("an empty board is one line, and Stop everything is off when nothing runs or waits", async () => {
   const view = await render(boardWith());
   try {
