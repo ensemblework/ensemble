@@ -130,7 +130,7 @@ test("a lead's hand-offs read as plain lines, whatever prefix its agent puts on 
   assert.deepEqual(teamToolLine("ensemble_team", JSON.stringify({ plan: [{ title: "a" }, { title: "b" }] }), "{}", roleOf), { label: "Updated the team's plan", detail: "2 steps", failed: false });
   assert.deepEqual(teamToolLine("ensemble_team", "{}", "{}", roleOf), { label: "Checked on the team", detail: null, failed: false });
   assert.deepEqual(teamToolLine("mcp__ensemble__ensemble_answer_role", JSON.stringify({ id: "c1", answer: "postgres", source: "plan" }), JSON.stringify({ answer: "Postgres" }), roleOf), { label: "Answered Builder's question", detail: "Postgres", failed: false });
-  assert.deepEqual(teamToolLine("ensemble_answer_role", JSON.stringify({ id: "c1", answer: "x", source: "plan" }), JSON.stringify({ error: "That quote is not in your plan." }), roleOf).label, "Left Builder's question to you");
+  assert.deepEqual(teamToolLine("ensemble_answer_role", JSON.stringify({ id: "c1", answer: "x", source: "plan" }), JSON.stringify({ error: "That quote is not in your plan." }), roleOf)?.label, "Left Builder's question to you");
   assert.equal(teamToolLine("mcp__ensemble__ensemble_search", "{}", "", roleOf), null);
   assert.equal(teamToolLine("Bash", "{}", "", roleOf), null);
 });
