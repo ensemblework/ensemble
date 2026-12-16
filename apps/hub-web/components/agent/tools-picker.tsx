@@ -209,7 +209,7 @@ function AppRow({
         <button type="button" className="min-w-0 flex-1 text-left" onClick={onExpand} tabIndex={-1}>
           <span className="block truncate text-[12.5px] text-ink">
             {app.name}
-            {app.source === "local" && app.computer ? <span className="text-faint"> · on {app.computer}</span> : null}
+            {(app.source === "local" || app.source === "custom") && app.computer ? <span className="text-faint"> · on {app.computer}</span> : null}
           </span>
           <span className="block truncate text-[11px] text-faint">{readOnly ? `${appSourceLabel(app)} · ${app.blocked ?? `${usable} of ${app.tools.length} ${app.tools.length === 1 ? "tool" : "tools"} usable`}` : app.blocked ?? (on ? (count === usable ? `${usable} ${usable === 1 ? "tool" : "tools"}` : `${count} of ${usable} on`) : "Off")}</span>
         </button>

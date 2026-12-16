@@ -15,6 +15,7 @@ import { expandHome } from "../workspace/guard.js";
 import { wakeRemote } from "../remote/loop.js";
 import { callLocalTool, closeLocalServer, localFailure, refreshLocalServer } from "./mcp.js";
 import { findLocalServer, loadLocalServers, LocalServerError, putLocalServer, removeLocalServer, serverIdFor, type LocalServerRecord } from "./store.js";
+import { customToolProblem, customToolRecord, findCustomTool, loadCustomTools, putCustomTool, removeCustomTool, type CustomToolRecord } from "./custom.js";
 
 const userId = () => env.ENSEMBLE_DEV_USER_ID;
 
@@ -23,7 +24,7 @@ function loopback(ip: string): boolean {
   return host === "127.0.0.1" || host === "::1";
 }
 
-const HERE_ONLY = "Local MCP servers are set up on this computer only.";
+const HERE_ONLY = "Local MCP servers and your own tools are set up on this computer only.";
 
 /** What the owner sees here: the command too (it is theirs), and the names of its environment variables, never their values. */
 export function localServerView(row: LocalServerRecord, full = false) {
@@ -62,7 +63,64 @@ export const AddLocalServer = z
   })
   .strict();
 
+/**
+ * A custom tool as the owner sees it here: its address and method, or its program, and the names of its headers
+ * and environment variables, never their values (a header can hold a token typed in).
+ */
+export function customToolView(row: CustomToolRecord) {
+  const problem = customToolProblem(row);
+  const target =
+    row.target.kind === "http"
+      ? { kind: "http" as const, url: row.target.url, method: row.target.method, headers: Object.keys(row.target.headers ?? {}), ...(row.target.secret ? { secret: row.target.secret } : {}) }
+      : { kind: "script" as const, command: row.target.command, args: row.target.args, ...(row.target.cwd ? { cwd: row.target.cwd } : {}), env: Object.keys(row.target.env ?? {}) };
+  return {
+    id: row.id,
+    name: row.name,
+    ...(row.title ? { title: row.title } : {}),
+    description: row.description,
+    readOnly: row.readOnly,
+    inputSchema: row.inputSchema,
+    target,
+    status: problem ? ("error" as const) : ("ready" as const),
+    ...(problem ? { error: problem } : {}),
+    addedAt: row.addedAt,
+  };
+}
+
 export async function localToolRoutes(app: FastifyInstance): Promise<void> {
+  // The owner's own tools that are not MCP (custom.ts, docs/25 §12.1): `ensemble tools`.
+  app.get("/api/remote/local-tools", async (request, reply) => {
+    if (!loopback(request.ip)) return reply.code(403).send({ error: HERE_ONLY });
+    return { tools: loadCustomTools().map(customToolView) };
+  });
+
+  app.post("/api/remote/local-tools", async (request, reply) => {
+    if (!loopback(request.ip)) return reply.code(403).send({ error: HERE_ONLY });
+    const name = (request.body as { name?: unknown } | null)?.name;
+    const existing = typeof name === "string" ? findCustomTool(name) : null;
+    let record: CustomToolRecord;
+    try {
+      record = await customToolRecord(request.body, existing?.name === name ? existing : null);
+      putCustomTool(record);
+    } catch (error) {
+      if (error instanceof LocalServerError) return reply.code(error.statusCode).send({ error: error.message });
+      throw error;
+    }
+    await appendLedger({ userId: userId(), actor: "me", action: existing ? "localtool.changed" : "localtool.added", payload: { tool: record.id, name: record.name, kind: record.target.kind } }).catch(() => undefined);
+    wakeRemote();
+    return reply.code(existing ? 200 : 201).send({ tool: customToolView(record) });
+  });
+
+  app.delete("/api/remote/local-tools/:id", async (request, reply) => {
+    if (!loopback(request.ip)) return reply.code(403).send({ error: HERE_ONLY });
+    const { id } = z.object({ id: z.string().min(1).max(60) }).parse(request.params);
+    const removed = removeCustomTool(id);
+    if (!removed) return reply.code(404).send({ error: `There is no tool ${id} here.` });
+    await appendLedger({ userId: userId(), actor: "me", action: "localtool.removed", payload: { tool: removed.id, name: removed.name } }).catch(() => undefined);
+    wakeRemote();
+    return reply.code(204).send();
+  });
+
   app.get("/api/remote/local-mcp", async (request, reply) => {
     if (!loopback(request.ip)) return reply.code(403).send({ error: HERE_ONLY });
     const { full } = z.object({ full: z.enum(["0", "1"]).optional() }).parse(request.query ?? {});

@@ -7,7 +7,7 @@
  * The same answer drives listing, prompts, resolution and calls, so a switched-off app is neither
  * shown to the model nor reachable by name, a cached schema or a search across apps.
  */
-import { CONNECTOR_CATALOG, catalogEntry, localMcpAppKey, toolOn } from "@ensemble/shared-types";
+import { CONNECTOR_CATALOG, catalogEntry, customToolAppKey, localMcpAppKey, toolOn } from "@ensemble/shared-types";
 import type { LocalHubTool } from "./local-mcp-tools.js";
 import type { McpHubTool } from "./mcp-tools.js";
 import type { AnyHubTool, ToolContext } from "./types.js";
@@ -43,6 +43,8 @@ export function toolAddress(tool: AnyHubTool): { app: string; tool: string } | n
   if (mcp) return { app: mcpAppKey(mcp), tool: mcp.toolName };
   const local = (tool as Partial<LocalHubTool>).localMcp;
   if (local) return { app: localMcpAppKey(local.deviceId, local.serverId), tool: local.toolName };
+  const custom = (tool as Partial<LocalHubTool>).localCustom;
+  if (custom) return { app: customToolAppKey(custom.toolId), tool: custom.toolName };
   return null;
 }
 

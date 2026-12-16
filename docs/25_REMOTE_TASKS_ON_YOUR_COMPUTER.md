@@ -1138,7 +1138,18 @@ A local (stdio) MCP server runs on one paired computer, which keeps its command,
 
 **A call.** The web checks the computer is the caller's and online, then relays `localmcp.request {server, tool, input, caller, owner}` (`askDeviceFor`, 75 s). The computer checks the server and tool against its own list again (404 for one it does not have, 409 for a server that did not start), calls it, and answers with its text and structured content, at most 60,000 characters; the call is in its AI activity log. A computer revoked after the tools were listed is refused at the next call. An editor on that computer reaches the same servers through `ensemble mcp`, whose `ensemble_local_tools` and `ensemble_local_call` call the runtime's loopback API.
 
-Not in scope: running code on Ensemble's servers, and sharing one computer's server with another computer. Tools that are not MCP (a webhook, a script on the computer) are not supported yet.
+### 12.1 Tools that are not MCP
+
+A tool of the owner's own can also be one web request or one script, declared on the computer with a name, a description, a JSON Schema for its input (checked with `providerSafeSchema`; a schema the models would need trimmed is refused) and whether it only reads (`ensemble tools add-http` / `add-script`, [26](26_CLI.md)). It is kept beside the local servers in `local-tools.json`, at most 30 (`local-tools/custom.ts`).
+
+- **A web request** (`--url`, `--method`, default POST, `--header 'Name: value'`): the input goes as JSON in the body for POST, PUT and PATCH, or as the query for GET and DELETE. The address is https, or http to this computer itself; it never holds a user name, a password or a secret. A header may name one saved secret as `{{NAME}}`; the call then goes through `secret_http` ([35 §8.7](35_ENSEMBLE_NODE.md)): only to the origins the owner allowed for it (`ensemble secrets allow NAME <origin>`), the value never seen by the model and hidden in the answer, and the use is in the ledger as `secret.use` with `via: "custom_tool"`. A redirect is never followed, and an answer is cut at 64 KB.
+- **A script** (`--cwd`, `--env NAME[=VALUE]`, then `--` and the program with its arguments): run on the computer without a shell, with the input as JSON on its stdin and its stdout as the answer; a non-zero exit is an error with the end of its stderr. It is stopped after 60 seconds.
+
+**What the web sees.** `localCustom: 1` and `localCustomTools`: each tool's id (`<name>-<6 hex>`), name, title, description, input schema, whether it only reads, its kind (`http` or `script`) and state (`error` when its program is not found); never its address, headers, secret's name, program, arguments or environment (`reportedCustomTool`).
+
+**Who can use it** is the same as a local server's. It is offered as `local_tool_<hash>_<name>` before the servers' tools, a tool that does not only read asks for approval, and in the Tools picker it is one app, `custom:<id>`, with `source: "custom"` and the computer's name, blocked the same way. A call is relayed as `localtool.request {tool, input, caller, owner}`; the computer checks the tool is still declared with that id (404) and can run (409), runs it, answers with its text (at most 60,000 characters), and ledgers `localtool.call` with the tool and who it was for, never the input or output. Ensemble's servers never run the owner's code.
+
+Not in scope: running code on Ensemble's servers, and sharing one computer's server or tool with another computer.
 
 ## In the code
 
@@ -1186,7 +1197,7 @@ Not in scope: running code on Ensemble's servers, and sharing one computer's ser
 
 ### 4.3 Local routes
 
-`GET /api/remote`, `POST /api/remote/pair`, `/unpair`, `/folders`, `/skills/prune` (`ensemble skills prune`, [04 §2.3](04_MODULE_SKILL_FORGE.md#23-the-skills-block-pointers-not-copies)) and `DELETE /api/remote/folders/:label` manage the runtime locally, and so do `GET`/`POST /api/remote/local-mcp`, `POST /api/remote/local-mcp/:id/refresh`, `/:id/call` and `DELETE /api/remote/local-mcp/:id` for local MCP servers (§12). A hosted job cannot set Code folders, trust or web-control settings. [26](26_CLI.md) lists the CLI commands.
+`GET /api/remote`, `POST /api/remote/pair`, `/unpair`, `/folders`, `/skills/prune` (`ensemble skills prune`, [04 §2.3](04_MODULE_SKILL_FORGE.md#23-the-skills-block-pointers-not-copies)) and `DELETE /api/remote/folders/:label` manage the runtime locally, and so do `GET`/`POST /api/remote/local-mcp`, `POST /api/remote/local-mcp/:id/refresh`, `/:id/call` and `DELETE /api/remote/local-mcp/:id` for local MCP servers (§12), and `GET`/`POST /api/remote/local-tools` and `DELETE /api/remote/local-tools/:id` for the tools that are not MCP (§12.1). A hosted job cannot set Code folders, trust or web-control settings. [26](26_CLI.md) lists the CLI commands.
 
 
 
@@ -1216,9 +1227,9 @@ Flights: `src/browser/flights/flights.test.ts` (airports, dates and the computer
 
 There is no text recognition in images, so a desktop app's captures and pictures of a screen are held for the owner's preview; only a screenshot of a screen the owner's own message asked for, with nothing flagged, skips it ([35 §8.16.5](35_ENSEMBLE_NODE.md#8165-your-screen)). Other desktop apps on macOS, anything on Windows beyond web pages and its real screen, and on macOS the real screen outside the Ensemble app, are not captured.
 
-### 12.1 Tests
+### 12.2 Tests
 
-`src/local-tools/local-tools.test.ts` starts a real stdio server (`test-fixtures/echo-mcp.mjs`) and covers the saved file, capabilities without commands or environment, a relayed call, the computer's own checks and limits; `src/assistant/local-mcp-tools.test.ts` covers who is offered which tools, switches, the relay, offline and revoked computers, the Tools catalog and the Connected apps block; `apps/cli/src/local-mcp.test.ts` covers `ensemble mcp add`. What needs a real paired computer (a server started by the desktop app, a long-running call) is checked by hand.
+`src/local-tools/local-tools.test.ts` starts a real stdio server (`test-fixtures/echo-mcp.mjs`) and covers the saved file, capabilities without commands or environment, a relayed call, the computer's own checks and limits; `src/assistant/local-mcp-tools.test.ts` covers who is offered which tools, switches, the relay, offline and revoked computers, the Tools catalog and the Connected apps block; `apps/cli/src/local-mcp.test.ts` covers `ensemble mcp add`. `src/local-tools/custom-tools.test.ts` covers the tools that are not MCP: what a declaration may hold, what the web is told, a web request with a saved secret (sent only to an allowed origin, its value hidden) and without one (GET input in the query, no redirect followed), a script with its input on stdin and its failures, and the computer's checks of a call; `local-mcp-tools.test.ts` covers offering them, their switches, the relay and the Tools picker; `apps/cli/src/local-tools.test.ts` covers `ensemble tools add-http` and `add-script`. What needs a real paired computer (a server or a script started by the desktop app, a long-running call) is checked by hand.
 
 ### 11.13 Tests and limits
 

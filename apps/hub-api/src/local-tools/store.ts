@@ -56,24 +56,35 @@ function readRecord(value: unknown): LocalServerRecord | null {
   };
 }
 
-export function loadLocalServers(): LocalServerRecord[] {
+/** The file as saved: its servers and its custom tools (custom.ts), each read by its own reader. */
+export function readLocalToolsFile(): { servers: unknown[]; custom: unknown[] } {
   const path = filePath();
-  if (!existsSync(path)) return [];
+  if (!existsSync(path)) return { servers: [], custom: [] };
   try {
-    const saved = JSON.parse(readFileSync(path, "utf8")) as { servers?: unknown };
-    return (Array.isArray(saved.servers) ? saved.servers : []).map(readRecord).filter((row): row is LocalServerRecord => row !== null);
+    const saved = JSON.parse(readFileSync(path, "utf8")) as { servers?: unknown; custom?: unknown };
+    return { servers: Array.isArray(saved.servers) ? saved.servers : [], custom: Array.isArray(saved.custom) ? saved.custom : [] };
   } catch {
-    return [];
+    return { servers: [], custom: [] };
   }
 }
 
-export function saveLocalServers(servers: readonly LocalServerRecord[]): void {
+/** Saves one part of the file, keeping the other as it is. */
+export function writeLocalToolsFile(part: { servers?: readonly unknown[]; custom?: readonly unknown[] }): void {
+  const current = readLocalToolsFile();
   const path = filePath();
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.tmp`;
-  // 0600: a server's environment can hold a token.
-  writeFileSync(temp, `${JSON.stringify({ version: 1, servers }, null, 2)}\n`, { mode: 0o600 });
+  // 0600: a server's environment, or a custom tool's address or headers, can hold a token.
+  writeFileSync(temp, `${JSON.stringify({ version: 1, servers: part.servers ?? current.servers, custom: part.custom ?? current.custom }, null, 2)}\n`, { mode: 0o600 });
   renameSync(temp, path);
+}
+
+export function loadLocalServers(): LocalServerRecord[] {
+  return readLocalToolsFile().servers.map(readRecord).filter((row): row is LocalServerRecord => row !== null);
+}
+
+export function saveLocalServers(servers: readonly LocalServerRecord[]): void {
+  writeLocalToolsFile({ servers });
 }
 
 export function findLocalServer(id: string): LocalServerRecord | null {

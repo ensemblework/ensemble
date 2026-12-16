@@ -98,3 +98,66 @@ export const LocalMcpRequest = z.object({
   owner: z.literal(true),
 });
 export type LocalMcpRequest = z.infer<typeof LocalMcpRequest>;
+
+/**
+ * Tools of the owner's own that are not MCP (docs/25 §12.1): declared on one paired computer (`ensemble tools
+ * add-http`, `ensemble tools add-script`) with a name, a description, a JSON Schema for their input and whether
+ * they only read. An `http` tool sends its input to one web address from that computer, with a saved secret
+ * put in by reference (`secret_http`); a `script` tool runs one program there with its input as JSON on stdin.
+ * The Hub never runs one: a call is relayed to the computer as `localtool.request`. The computer reports only
+ * what is here (`capabilities.localCustom`, `capabilities.localCustomTools`), never the address, headers,
+ * program or environment.
+ */
+export const LOCAL_CUSTOM_API = 1;
+
+/** A custom tool's id: a slug from its name and six hex characters, so `custom:<id>` names one tool across computers. */
+export const CUSTOM_TOOL_ID = /^[a-z0-9][a-z0-9_-]{0,31}-[0-9a-f]{6}$/;
+/** The name the model sees after the computer's prefix: lower case, digits and underscores. */
+export const CUSTOM_TOOL_NAME = /^[a-z][a-z0-9_]{0,39}$/;
+export const CUSTOM_TOOLS_MAX = 30;
+
+export const LocalCustomTool = z.object({
+  id: z.string().regex(CUSTOM_TOOL_ID),
+  name: z.string().regex(CUSTOM_TOOL_NAME),
+  title: text(80).optional(),
+  description: z.string().min(1).max(1_000),
+  inputSchema: z.record(z.string(), z.unknown()).default({ type: "object" }),
+  /** Declared as only reading. Anything else is a change, held for Apply like any app write. */
+  readOnly: z.boolean().default(false),
+  kind: z.enum(["http", "script"]),
+  /** `error`: it cannot run as declared (its program is missing); fix it on the computer. */
+  status: z.enum(["ready", "error"]),
+  error: text(300).optional(),
+});
+export type LocalCustomTool = z.infer<typeof LocalCustomTool>;
+
+/** The custom tools a computer reported, read safely from its capabilities. */
+export function localCustomToolsOf(capabilities: unknown): LocalCustomTool[] {
+  if (!capabilities || typeof capabilities !== "object" || Array.isArray(capabilities)) return [];
+  const caps = capabilities as { localCustom?: unknown; localCustomTools?: unknown };
+  if (typeof caps.localCustom !== "number" || caps.localCustom < LOCAL_CUSTOM_API || !Array.isArray(caps.localCustomTools)) return [];
+  const out: LocalCustomTool[] = [];
+  const seen = new Set<string>();
+  for (const item of caps.localCustomTools.slice(0, CUSTOM_TOOLS_MAX)) {
+    const parsed = LocalCustomTool.safeParse(item);
+    if (!parsed.success || seen.has(parsed.data.id)) continue;
+    seen.add(parsed.data.id);
+    out.push(parsed.data);
+  }
+  return out;
+}
+
+/** A custom tool's key in a session's off list and the Tools picker: `custom:<id>`. */
+export function customToolAppKey(id: string): string {
+  return `custom:${id}`;
+}
+
+/** `localtool.request` on a computer's event stream: one call of one custom tool declared there. */
+export const LocalCustomRequest = z.object({
+  id: z.string().min(1).max(100),
+  tool: z.string().regex(CUSTOM_TOOL_ID),
+  input: z.record(z.string(), z.unknown()).default({}),
+  caller: LocalToolCaller,
+  owner: z.literal(true),
+});
+export type LocalCustomRequest = z.infer<typeof LocalCustomRequest>;

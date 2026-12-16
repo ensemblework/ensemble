@@ -7,10 +7,10 @@
 import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
 import "../runtime/test-env.js";
-import { DEFAULT_SETTINGS, type LocalMcpServer } from "@ensemble/shared-types";
+import { DEFAULT_SETTINGS, type LocalCustomTool, type LocalMcpServer } from "@ensemble/shared-types";
 import { appToolsFor, resolveTool } from "./apps.js";
 import { loadConnections } from "./connections.js";
-import { buildLocalTools, localToolName, localToolsFor, resolveLocalTool, setLocalAskForTests, type LocalDevice } from "./local-mcp-tools.js";
+import { buildLocalTools, customToolName, localToolName, localToolsFor, resolveLocalTool, setLocalAskForTests, type LocalDevice } from "./local-mcp-tools.js";
 import { toolCatalog } from "./tool-catalog.js";
 import { toolAddress } from "./tool-policy.js";
 import { runInScope } from "../sharing/context.js";
@@ -170,4 +170,62 @@ test("names stay inside 64 characters and apart for two computers", () => {
   assert.ok(long.length <= 64);
   assert.notEqual(localToolName("dev-a", "files", "read_file"), localToolName("dev-b", "files", "read_file"));
   assert.equal(buildLocalTools([{ id: "x", name: "X", userId: "u", lastSeenAt: new Date(), capabilities: { localMcpServers: [FILES] } }]).length, 0, "an older computer that does not say it answers local calls has none");
+});
+
+const TICKET: LocalCustomTool = { id: "create-ticket-a1b2c3", name: "create_ticket", title: "Tickets", description: "Opens a ticket in our tracker.", inputSchema: { type: "object", properties: { title: { type: "string" } } }, readOnly: false, kind: "http", status: "ready" };
+const COUNT: LocalCustomTool = { id: "word-count-d4e5f6", name: "word_count", description: "Counts words.", inputSchema: { type: "object" }, readOnly: true, kind: "script", status: "ready" };
+const GONE: LocalCustomTool = { id: "gone-0a0b0c", name: "gone", description: "Cannot run.", inputSchema: { type: "object" }, readOnly: false, kind: "script", status: "error", error: "Its program was not found." };
+
+function withCustom() {
+  const mac = devices.find((row) => row.id === "dev-mac")!;
+  mac.capabilities = { ...caps([FILES]), localCustom: 1, localCustomTools: [TICKET, COUNT, GONE] };
+}
+const TICKET_TOOL = customToolName("dev-mac", TICKET.id, TICKET.name);
+const COUNT_TOOL = customToolName("dev-mac", COUNT.id, COUNT.name);
+
+test("the owner's own tools on a computer (a web request, a script) are offered first, write or read as declared", async () => {
+  withCustom();
+  const tools = await localToolsFor(ctx({ localDevices: "own" }));
+  assert.deepEqual(tools.slice(0, 2).map((tool) => tool.name), [TICKET_TOOL, COUNT_TOOL], "before the servers' tools; the one that cannot run is left out");
+  const ticket = tools[0]!;
+  assert.equal(ticket.isWrite, true);
+  assert.equal(tools[1]!.isWrite, false);
+  assert.match(ticket.description, /^Your own tool on Office Mac \(a web request\): Opens a ticket/);
+  assert.deepEqual(toolAddress(ticket), { app: "custom:create-ticket-a1b2c3", tool: "create_ticket" });
+  assert.ok(TICKET_TOOL.startsWith("local_tool_") && TICKET_TOOL.length <= 64);
+  assert.deepEqual(await localToolsFor(ctx()), [], "not for a caller without local devices");
+  assert.deepEqual(names(await localToolsFor(ctx({ localDevices: "own", toolsOff: ["custom:create-ticket-a1b2c3"] }))).filter((name) => name.startsWith("local_tool_")), [COUNT_TOOL], "switched off by its own key");
+  assert.deepEqual(names(await localToolsFor(ctx({ localDevices: "own", toolsOff: ["custom:word-count-d4e5f6/word_count"] }))).filter((name) => name.startsWith("local_tool_")), [TICKET_TOOL]);
+});
+
+test("a call of the owner's own tool is relayed as localtool.request, and an error it reports is the tool's error", async () => {
+  withCustom();
+  const asked: Array<{ event: string; data: Record<string, unknown> }> = [];
+  setLocalAskForTests(async (_ctx, _device, data, event) => {
+    asked.push({ event, data });
+    return { status: 200, body: { text: "ticket 42", isError: false } };
+  });
+  const tool = (await resolveLocalTool(ctx({ localDevices: "own" }), TICKET_TOOL))!;
+  const result = await tool.run(ctx({ localDevices: "own" }), { title: "Printer jam" });
+  assert.equal((result as { data?: { text?: string } }).data?.text, "ticket 42");
+  assert.deepEqual(asked, [{ event: "localtool.request", data: { tool: "create-ticket-a1b2c3", input: { title: "Printer jam" }, caller: { kind: "chat", conversationId: "chat-1" }, owner: true } }]);
+  setLocalAskForTests(async () => ({ status: 200, body: { text: "HTTP 500", isError: true } }));
+  await assert.rejects(() => tool.run(ctx({ localDevices: "own" }), {}), /Tickets returned an error: HTTP 500/);
+});
+
+test("the Tools picker and the turn's apps show each of the owner's own tools with its computer", async () => {
+  withCustom();
+  const { apps } = await toolCatalog(ctx());
+  const custom = apps.filter((app) => app.source === "custom");
+  const ticket = custom.find((app) => app.key === "custom:create-ticket-a1b2c3")!;
+  assert.equal(ticket.computer, "Office Mac");
+  assert.equal(ticket.name, "Tickets");
+  assert.deepEqual(ticket.tools.map((tool) => [tool.name, tool.write]), [["create_ticket", true]]);
+  assert.equal(custom.find((app) => app.key === "custom:gone-0a0b0c")?.blocked, "Set up on Office Mac");
+
+  const turn = ctx({ localDevices: "own" });
+  const connections = await loadConnections(turn, await appToolsFor(turn));
+  const row = connections.connected.find((app) => app.id === "custom:create-ticket-a1b2c3");
+  assert.equal(row?.name, "Tickets on Office Mac");
+  assert.match(row?.via.join(" ") ?? "", /your own web request on Office Mac/);
 });

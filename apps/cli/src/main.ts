@@ -43,6 +43,7 @@ import { commandWithSubcommand, isExecutableOnPath } from "./launcher.js";
 import { installRunnerService, uninstallRunnerService } from "./services.js";
 import { runMcp } from "./mcp.js";
 import { addedLines, addLocalServer, listLocalServers, localServerLines, parseMcpAdd, refreshLocalServer, removeLocalServer } from "./local-mcp.js";
+import { addCustomTool, customToolLines, listCustomTools, parseToolAdd, removeCustomTool, toolAddedLines, TOOLS_USAGE } from "./local-tools.js";
 import { runSkillsCommand } from "./skills/command.js";
 import { formatSandbox, sandboxSetup, sandboxStatus } from "./sandbox.js";
 import { captureSites, formatCapture, formatSites, parseSitesArgs, runCaptureScript } from "./capture.js";
@@ -82,6 +83,8 @@ Usage:
   ensemble mcp setup [editor...] [--all] [--print] [--hosted]
   ensemble mcp remove <editor>
   ensemble mcp editors
+  ensemble mcp add <name> [--env NAME[=VALUE]]… -- <command> [args…] | mcp local [list] | refresh <id> | remove <id>
+  ensemble tools [list] | add-http <name> --url URL --description TEXT … | add-script <name> --description TEXT … -- <command> [args…] | remove <name>
   ensemble runner [start] [--foreground] | stop | restart | status | logs [-f] | install | uninstall
   ensemble folders [list] | add <path> [--label L] [--read-only] [--repo] | remove <label>
   ensemble keys [list] | set <provider> | remove <provider>
@@ -118,6 +121,8 @@ const HELP_BY_COMMAND: Record<string, string> = Object.fromEntries(Object.entrie
     "Usage: ensemble skills [list] [--space S] [--json] | sync [--json] | where [name] [--space S] | get <name> [--space S] | add <source> [--skill NAME]… [--all] [--yes] [--space S] [--json] | prune [path] [--json]\nYour skills (learned from your work, and added from a library) as this computer keeps them for editors connected through `ensemble mcp`, which find and load them from here. `sync` brings the copy up to date now (Ensemble and `ensemble mcp` also do it themselves); `where` prints the folder; `get` prints one skill's text. `add` reads a GitHub repository, folder or SKILL.md link, a skills.sh link or an `npx skills add` command on this computer (private repositories with your GitHub token or the GitHub CLI's login, which stay here), shows what it holds and adds the skills you pick to your library, turned on, after you say yes; without a terminal, or with --json, it adds only with --yes. --space takes a space's name or id. `prune` takes out the skill folders an older Ensemble wrote into run folders (`ensemble-*`, `owner-*` and `library-*` in `.claude/skills`, `.github/skills` and the like, with their `.ensemble/skills.json` record and `.git/info/exclude` lines), only while they are as it wrote them: in the folder given, or in every folder this computer's runs used. The runner does it by itself when it starts.",
   sessions: "Usage: ensemble sessions [list] [--json]\nThe coding-agent sessions on this computer, newest first: one conversation with Claude Code, Codex, Copilot or another agent, carried across the tasks continued in it (Continue an earlier task resumes it).",
   trust: "Usage: ensemble trust [list] | add [path] | remove <path> | share [on|off]\nTrusted folders on this computer: in Ask, agents run commands there without asking, and coding agents load the folder's own settings. No mode needs one; Ensemble's own workspace is always trusted.\n`share` shows or sets whether they are trusted in Claude Code, Codex, GitHub Copilot CLI, Cursor and Gemini CLI too (on by default).",
+  tools:
+    `${TOOLS_USAGE}\nYour own tools that are not MCP, kept on this computer; your own chats and this computer's runs can call them while it is online, and the web sees only each tool's name, description and input schema.\n  add-http     sends the tool's input as JSON (the query for GET and DELETE) to one address from here. Put {{NAME}} in a header for a saved secret (ensemble secrets set NAME, then ensemble secrets allow NAME <origin>); the model never sees it.\n  add-script   runs one program here, without a shell, with the input as JSON on stdin; what it prints is the answer, and a non-zero exit is an error.\n  --read-only  it only reads, so a chat calls it without asking; otherwise each call asks you first.`,
   hooks:
     "Usage: ensemble hooks [list] | connect <claude|codex|copilot-cli|cursor> | disconnect <tool>\nSends permission prompts and questions from tasks Ensemble opens in these tools to Needs me, while the tool's own prompt still works. The hook signs in with a key that can ask Ensemble but never answer.",
   approvals:
@@ -318,6 +323,34 @@ async function commandMcpLocal(args: string[]): Promise<void> {
   }
   await withAdminApi({ sidecarDir, run: (discovery) => removeLocalServer(discovery, id) });
   console.log(`Removed ${id}. Your chats and runs no longer see it.`);
+}
+
+/** `ensemble tools [list] | add-http | add-script | remove <name>`: your own tools that are not MCP, kept on this computer. */
+async function commandTools(args: string[]): Promise<void> {
+  if (args[0] === "--help" || args[0] === "-h" || (args[0] !== "add-script" && (args.includes("--help") || args.includes("-h")))) return void console.log(HELP_BY_COMMAND.tools);
+  const subcommand = args[0] && !args[0].startsWith("-") ? args[0] : "list";
+  if (!["list", "add-http", "add-script", "remove"].includes(subcommand)) throw new Error(HELP_BY_COMMAND.tools);
+  const rest = subcommand === "list" ? (args[0] === "list" ? args.slice(1) : args) : args.slice(1);
+  const request = subcommand === "add-http" ? parseToolAdd("http", rest) : subcommand === "add-script" ? parseToolAdd("script", rest) : null;
+  const sidecarDir = resolveSidecarDir(import.meta.url);
+  if (!(await sidecarAvailable(sidecarDir))) throw new Error(NO_RUNNER);
+  if (request) {
+    const tool = await withAdminApi({ sidecarDir, run: (discovery) => addCustomTool(discovery, request) });
+    for (const line of toolAddedLines(tool)) console.log(line);
+    return;
+  }
+  if (subcommand === "list") {
+    parsed(rest);
+    const tools = await withAdminApi({ sidecarDir, run: (discovery) => listCustomTools(discovery) });
+    if (!tools.length) return void console.log("No tools of your own on this computer. Add one with `ensemble tools add-http` or `ensemble tools add-script`.");
+    for (const tool of tools) for (const line of customToolLines(tool)) console.log(line);
+    return;
+  }
+  const result = parsed(rest);
+  requirePositionals(result.positionals, "Usage: ensemble tools remove <name>");
+  const name = result.positionals[0]!;
+  await withAdminApi({ sidecarDir, run: (discovery) => removeCustomTool(discovery, name) });
+  console.log(`Removed ${name}. Your chats and runs no longer see it.`);
 }
 
 async function commandMcpEditors(args: string[]): Promise<void> {
@@ -1096,6 +1129,8 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
       return commandEvidence(rest);
     case "web":
       return commandWeb(rest);
+    case "tools":
+      return commandTools(rest);
     case "hooks":
       return commandHooks(rest);
     case "sandbox":
