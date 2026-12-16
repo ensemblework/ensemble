@@ -387,7 +387,7 @@ CLI sign-in and editor `ens_` keys do not consume an open-place slot. They keep 
 
 ### 3.1 Your skills on this computer
 
-Editors connected through `ensemble mcp` find, load, list and read your skills from a copy on this computer, so no skill is fetched from Ensemble while an agent works. The copy holds the enabled skills (learned and library) of every space your account owns, laid out per space (`packages/skill-library/src/local/`):
+Editors connected through `ensemble mcp` find, load, list and read your skills from a copy on this computer, so no skill is fetched from Ensemble while an agent works. A host that lists MCP skills itself (the MCP skills extension, `skills/list` and `skills/get`) is served the same copy, with each file's SHA-256 ([CONTEXT_BRIDGE §5.6](CONTEXT_BRIDGE.md#the-mcp-skills-extension)). The copy holds the enabled skills (learned and library) of every space your account owns, laid out per space (`packages/skill-library/src/local/`):
 
 | Path in `<data>/skills` | What |
 |---|---|

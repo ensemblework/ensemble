@@ -9,6 +9,7 @@ import { readUsage, syncSkills } from "@ensemble/skill-library/local";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
 import type { HubClient } from "@ensemble/context-bridge/hub";
 import { buildMcp } from "../mcp.js";
 import { FIND_OFF, localSkills } from "./local.js";
@@ -403,6 +404,52 @@ test("ensemble_load_skill for a skill the copy lacks: one sync and the copy answ
     const elsewhere = await load("s9");
     assert.equal(elsewhere.structuredContent!.from, "Ensemble", "still missing after a sync: Ensemble loads it");
     assert.deepEqual([fake.asked.api, hubAsked], [["/api/bridge/skills/manifest"], ["/api/bridge/skills/s9/load"]]);
+  } finally {
+    built.stop();
+    await client.close();
+  }
+});
+
+test("ensemble mcp serves the MCP skills extension from the copy and share/skills, and serves none while find-skill is off", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ensemble-cli-mcp-ext-"));
+  temps.push(dir);
+  const shared = await sharedSkills();
+  const fake = world();
+  const clock = { at: new Date("2026-12-02T10:00:00Z") };
+  const hub: HubClient = { get: async (path) => (path === "/api/bridge/whoami" ? { canWrite: false, canUseApps: false, apps: [], spaceId: "space-1", findSkills: true } : {}) };
+  const built = await buildMcp({ hub, dataHome: dir, apiBase: "https://api.test", token: "ens_test", skills: { fetch: fake.fetcher, rawBase: "https://raw.test", now: () => clock.at, shared }, checkMs: 60 * 60_000 });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await built.server.connect(serverTransport);
+  const client = new Client({ name: "ensemble-cli-mcp-test", version: "0" });
+  await client.connect(clientTransport);
+  const Listed = z.object({ skills: z.array(z.object({ uri: z.string(), frontmatter: z.record(z.unknown()), resources: z.array(z.object({ uri: z.string(), digest: z.string(), size: z.number() })) })) }).passthrough();
+  try {
+    await built.skills!.sync();
+    assert.ok(client.getServerCapabilities()?.extensions?.["io.modelcontextprotocol/skills"]);
+    const list = await client.request({ method: "skills/list", params: {} }, Listed);
+    assert.deepEqual(
+      list.skills.map((entry) => [entry.uri, entry.resources.map((row) => row.uri)]),
+      [
+        ["skill://learned/weekly-digest/SKILL.md", ["skill://learned/weekly-digest/SKILL.md"]],
+        ["skill://library/systematic-debugging/SKILL.md", ["skill://library/systematic-debugging/SKILL.md", "skill://library/systematic-debugging/root-cause-tracing.md"]],
+        ["skill://ensemble/block-diagrams/SKILL.md", ["skill://ensemble/block-diagrams/SKILL.md", "skill://ensemble/block-diagrams/references/dsl.md"]],
+      ],
+      "the owner's skills, then Ensemble's own for agents (not one only nodes read)",
+    );
+    assert.equal(list.skills[0]!.frontmatter.description, "The Friday summary.");
+    for (const entry of list.skills) {
+      for (const resource of entry.resources) {
+        const [content] = (await client.readResource({ uri: resource.uri })).contents;
+        assert.equal(resource.digest, `sha256:${sha256((content as { text: string }).text)}`, resource.uri);
+      }
+    }
+    const [tracing] = (await client.readResource({ uri: "skill://library/systematic-debugging/root-cause-tracing.md" })).contents;
+    assert.equal((tracing as { text: string }).text, TRACING);
+
+    fake.spaces[0]!.findSkills = false;
+    await built.skills!.sync();
+    assert.deepEqual((await client.request({ method: "skills/list", params: {} }, Listed)).skills, [], "switched off: none listed");
+    await assert.rejects(client.request({ method: "skills/get", params: { uri: "skill://learned/weekly-digest/SKILL.md" } }, z.object({}).passthrough()), /Unknown skill/);
   } finally {
     built.stop();
     await client.close();

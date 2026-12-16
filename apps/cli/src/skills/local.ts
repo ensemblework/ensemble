@@ -25,12 +25,16 @@ import {
   readLocalCopy,
   readUsage,
   recordUse,
+  servedLocalSkills,
+  servedSharedSkills,
   skillFolderPath,
   spaceOf,
   syncSkills,
   type LocalCopy,
   type LocalSkill,
   type LocalSpace,
+  type ServedSkill,
+  type SharedSkills,
   type SyncResult,
 } from "@ensemble/skill-library/local";
 
@@ -81,6 +85,11 @@ export type LocalSkills = Required<SkillTools> & {
   check(): Promise<void>;
   /** Runs `check` every `everyMs` (5 minutes) without keeping the process alive. Returns the stop. */
   watch(everyMs?: number): () => void;
+  /**
+   * The skills the MCP skills extension serves (`skills/list`): the key's own space's from the copy, then Ensemble's
+   * own for agents. None while the switch is off there, or before the copy holds the space.
+   */
+  served(): Promise<ServedSkill[]>;
 };
 
 /** How often `ensemble mcp` looks at the copy while it runs: a `stat`, and a conditional request at most every `STALE_MS`. */
@@ -128,13 +137,17 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
   let copy: LocalCopy | null = null;
   let finders = new Map<string, SkillFinder>();
   // Ensemble's own skills ship with this install and never change while it runs: read once.
-  let ensemble: Promise<SkillCard[]> | null = null;
-  const ensembleCards = () =>
-    (ensemble ??= (async () => {
+  let shared: Promise<SharedSkills | null> | null = null;
+  const sharedSkills = () =>
+    (shared ??= (async () => {
       const dir = options.shared === undefined ? sharedSkillsDir(import.meta.url) : options.shared;
-      const shared = dir ? await readSharedSkills(dir) : null;
-      return shared ? sharedSkillCards(shared) : [];
+      return dir ? readSharedSkills(dir) : null;
     })());
+  let ensemble: Promise<SkillCard[]> | null = null;
+  const ensembleCards = () => (ensemble ??= sharedSkills().then((read) => (read ? sharedSkillCards(read) : [])));
+  let ensembleServed: Promise<ServedSkill[]> | null = null;
+  // The skills extension's answer, read again only when a sync wrote the copy.
+  let servedAt: { key: string; skills: Promise<ServedSkill[]> } | null = null;
   // Syncs this process starts by itself: after a failure the next waits twice as long (up to an hour);
   // an Ensemble without the skills manifest (an older server) is not asked again while the process runs.
   let failures = 0;
@@ -314,6 +327,20 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
         .sort((a, b) => a.name.localeCompare(b.name))
         .slice(0, args.limit ?? 20);
       return { skills: skills.map((skill) => listed(at.read, at.space, skill)), notes: SKILL_TRUST.listNote, from: FROM_COPY };
+    },
+    async served() {
+      if (refused) return [];
+      const read = await ready();
+      if (!ours(read)) return [];
+      const space = spaceOf(read, undefined, home(read), mine(read)!.spaces);
+      // Off in the copy, or off as Ensemble last said: nothing to list.
+      if (!space?.findSkills || switchOn === false) return [];
+      const key = `${read.stamp}:${space.spaceId}`;
+      if (servedAt?.key !== key) {
+        ensembleServed ??= sharedSkills().then((list) => (list ? servedSharedSkills(list) : []));
+        servedAt = { key, skills: Promise.all([servedLocalSkills(read, space), ensembleServed]).then(([own, ensembles]) => [...own, ...ensembles]) };
+      }
+      return servedAt.skills;
     },
     async read(id, wanted) {
       const at = await listedSpace(wanted);

@@ -13,6 +13,7 @@ import { createHubClient, HubError, type HubClient } from "./hub.js";
 import { assertAllowedWriteNames, assertReadOnlyNames } from "./read-only.js";
 import { scopedHub, spacedRegistrar, spaceResolver } from "./spaces.js";
 import { FIND_SKILL_INSTRUCTION, FIND_SKILL_LATER, hubSkillTools, registerSkillTools, type SkillTools } from "./skills.js";
+import { serveSkillsExtension, type SkillCatalog } from "./skills-extension.js";
 
 type RegisterTool = McpServer["registerTool"];
 
@@ -115,6 +116,11 @@ export interface BridgeDeps {
    * back without a restart.
    */
   skills?: SkillTools;
+  /**
+   * The MCP skills extension (`skills/list`, `skills/get` and `skill://` resources) answered from these skills: the
+   * CLI's copy on the computer. Without one the extension is not declared.
+   */
+  skillCatalog?: SkillCatalog;
   onTool?: (name: string, tool: RegisteredTool) => void;
 }
 
@@ -720,6 +726,7 @@ export function buildServer(deps: BridgeDeps = {}): McpServer {
       skillTools.load.disable();
     }
   }
+  if (deps.skillCatalog) serveSkillsExtension(server, deps.skillCatalog);
   registerFileTools(tool, hub, localFiles, cwd);
   if (!deps.catalog) registerActionTools(tool, hub, Boolean(deps.canWrite));
   if (deps.canWrite) registerWriteTools(tool, hub, localFiles, cwd);
