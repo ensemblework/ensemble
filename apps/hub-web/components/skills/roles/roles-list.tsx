@@ -43,6 +43,11 @@ export function RolesList({ query, roles, selectedId, agents }: { query: UseQuer
                   <span className="shrink-0 text-faint" aria-hidden>·</span>
                   <span className="shrink-0">{plural(role.skills.length, "skill")}</span>
                 </div>
+                {role.threadsThisWeek !== undefined ? (
+                  <p className="mt-0.5 text-[12px] text-muted" data-testid="role-threads-week">
+                    {role.threadsThisWeek ? `Used by ${plural(role.threadsThisWeek, "thread")} this week` : "Not used this week"}
+                  </p>
+                ) : null}
               </div>
             );
           })}

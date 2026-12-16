@@ -102,6 +102,18 @@ test("the list says where each role runs and how many skills it has; the lead's 
   }
 });
 
+test("each role card says how many threads used it this week, and nothing when the list has no counts", async () => {
+  const fetch = stubFetch(() => undefined);
+  const view = await mount([{ ...LEAD, threadsThisWeek: 3 }, { ...REVIEWER, threadsThisWeek: 1 }, role("b", "Builder", { threadsThisWeek: 0 }), role("g", "Guest's view")], null);
+  try {
+    const lines = [...view.host.querySelectorAll<HTMLElement>("[data-item-id]")].map((card) => card.querySelector("[data-testid=role-threads-week]")?.textContent ?? null);
+    assert.deepEqual(lines, ["Used by 3 threads this week", "Used by 1 thread this week", "Not used this week", null]);
+  } finally {
+    fetch.restore();
+    await view.done();
+  }
+});
+
 test("the editor saves the name on blur (Escape puts it back), and Hand-off and Can change files at once", async () => {
   const fetch = stubFetch((call) => (call.method === "PATCH" ? json({ role: { ...REVIEWER, ...call.body } }) : undefined));
   const view = await mount([REVIEWER], "r1");

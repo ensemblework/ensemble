@@ -509,3 +509,43 @@ test("in a shared space an editor works with the owner's roles and a viewer only
   }
   assert.deepEqual((await list(ben)).map((role) => role.id), [], "the editor's own space has none of them");
 });
+
+test("each role says how many threads it worked in this week, as the lead or taking steps; a guest of the space sees none", async () => {
+  const { createSpaceUser, SPACE_COOKIE } = await import("../spaces/store.js");
+  const user = await h.asUser();
+  const lead = await create(user, { templateId: "orchestrator" });
+  const builder = await create(user, { name: "Builder" });
+  const idle = await create(user, { name: "Idle" });
+  const thread = async (title: string) => db.task.create({ data: { userId: user.id, title, createdBy: "me" } });
+  const job = (taskId: string, context: object, daysAgo = 0) =>
+    db.workspaceJob.create({ data: { userId: user.id, taskId, status: "succeeded", kind: "code", executionMode: "native", model: "m", provider: "codex", context: context as never, createdAt: new Date(Date.now() - daysAgo * 24 * 3600_000) } });
+  const teamRoles = { lead: { id: lead.id }, roles: [{ id: builder.id }] };
+  const one = await thread("Add retries");
+  const two = await thread("Fix the export");
+  const old = await thread("Last month's thread");
+  // Two lead turns of one thread and two steps for it count that thread once; another thread's step counts it.
+  await job(one.id, { teamRoles });
+  await job(one.id, { teamRoles });
+  const step = await thread("Builder · Retry wrapper");
+  await job(step.id, { role: { id: builder.id, leadTaskId: one.id }, teamStep: true });
+  await job(step.id, { role: { id: builder.id, leadTaskId: one.id }, teamStep: true });
+  await job(two.id, { teamRoles });
+  await job((await thread("Builder · Export")).id, { role: { id: builder.id, leadTaskId: two.id }, teamStep: true });
+  // Older than a week is not counted.
+  await job(old.id, { teamRoles }, 9);
+  await job((await thread("Builder · Old")).id, { role: { id: builder.id, leadTaskId: old.id }, teamStep: true }, 9);
+
+  const counts = new Map((await list(user)).map((role) => [role.id, role.threadsThisWeek]));
+  assert.deepEqual([counts.get(lead.id), counts.get(builder.id), counts.get(idle.id)], [2, 2, 0]);
+
+  // Another account's runs never count, and its guest's list has no counts.
+  const other = await h.asUser();
+  const space = await createSpaceUser(db, other.id, { name: "Shared", icon: null });
+  await db.spaceMember.create({ data: { spaceId: space, accountId: user.id, role: "editor", addedBy: other.id } });
+  const theirs = await db.agentRole.create({ data: { userId: space, slug: "builder", name: "Builder" } });
+  const theirThread = await db.task.create({ data: { userId: space, title: "Theirs", createdBy: "me" } });
+  await db.workspaceJob.create({ data: { userId: space, taskId: theirThread.id, status: "succeeded", kind: "code", executionMode: "native", model: "m", provider: "codex", context: { role: { id: theirs.id, leadTaskId: theirThread.id } } } });
+  const asGuest = await h.app.inject({ method: "GET", url: "/api/roles", headers: { cookie: `${user.cookie}; ${SPACE_COOKIE}=${space}` } });
+  assert.equal(asGuest.statusCode, 200, asGuest.body);
+  assert.deepEqual(asGuest.json<{ roles: Role[] }>().roles.map((role) => [role.id, role.threadsThisWeek]), [[theirs.id, undefined]]);
+});

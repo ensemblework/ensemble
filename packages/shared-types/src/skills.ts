@@ -177,7 +177,11 @@ export const AgentRoleSkill = z.object({
 export type AgentRoleSkill = z.infer<typeof AgentRoleSkill>;
 
 /** A role as `/api/roles` returns it: `skillIds` and `skills` name the role's skills that still exist, in its order. */
-export const AgentRoleRecord = AgentRole.extend({ skills: z.array(AgentRoleSkill) });
+export const AgentRoleRecord = AgentRole.extend({
+  skills: z.array(AgentRoleSkill),
+  /** The role list only (`GET /api/roles`): threads it worked in during the last 7 days, as their lead or taking steps. Left out for a guest. */
+  threadsThisWeek: z.number().int().min(0).optional(),
+});
 export type AgentRoleRecord = z.infer<typeof AgentRoleRecord>;
 
 /** Create a role; every field but the name has a default. */

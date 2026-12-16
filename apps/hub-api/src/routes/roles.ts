@@ -10,13 +10,14 @@
  */
 import { z } from "zod";
 import type { FastifyInstance } from "fastify";
-import type { AgentRole as AgentRoleRow, Prisma } from "@prisma/client";
+import type { AgentRole as AgentRoleRow, Prisma, PrismaClient } from "@prisma/client";
 import { AgentRoleInput, AgentRolePatch, CODE_ENGINES, ReasoningEffort, ROLE_NAME_MAX, ROLES_MAX, skillKind, type AgentRoleRecord } from "@ensemble/shared-types";
 import { catalogRole, templateRoleInput } from "@ensemble/skill-library";
 import { appendLedger } from "../lib/ledger.js";
 import { declareModule } from "../lib/module-gate.js";
 import { guardedSave, saveBase } from "../lib/save-conflict.js";
 import { sseHub } from "../lib/sse.js";
+import { isGuestIn } from "../sharing/context.js";
 import { recordUndoInTransaction } from "../lib/undo.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
 import { leadClash, ROLE_ORDER, ROLE_ROOM } from "../roles/store.js";
@@ -115,11 +116,38 @@ async function listRoles(db: Db, userId: string): Promise<AgentRoleRecord[]> {
   return roleRecords(db, userId, await db.agentRole.findMany({ where: { userId, deletedAt: null }, orderBy: ROLE_ORDER }));
 }
 
+const WEEK_MS = 7 * 24 * 3600_000;
+
+/**
+ * How many threads each role worked in since `since`: a thread is the lead's (a team's Code tab thread or board
+ * task), counted once whether the role was its lead (`context.teamRoles.lead`) or took steps for it (`context.role`).
+ */
+export async function roleThreadsSince(db: Pick<PrismaClient, "$queryRaw">, userId: string, roleIds: string[], since: Date): Promise<Map<string, number>> {
+  if (!roleIds.length) return new Map();
+  const rows = await db.$queryRaw<Array<{ role_id: string; threads: number }>>`
+    SELECT role_id, count(DISTINCT thread)::int AS threads FROM (
+      SELECT context->'role'->>'id' AS role_id, context->'role'->>'leadTaskId' AS thread
+        FROM workspace_jobs WHERE user_id = ${userId} AND created_at >= ${since} AND context->'role'->>'id' IS NOT NULL
+      UNION ALL
+      SELECT context->'teamRoles'->'lead'->>'id', task_id
+        FROM workspace_jobs WHERE user_id = ${userId} AND created_at >= ${since} AND context->'teamRoles'->'lead'->>'id' IS NOT NULL
+    ) used
+    WHERE role_id = ANY(${roleIds}) AND thread IS NOT NULL
+    GROUP BY role_id`;
+  return new Map(rows.map((row) => [row.role_id, Number(row.threads)]));
+}
+
 export async function roleRoutes(app: FastifyInstance): Promise<void> {
   declareModule(app, "skills");
   const { prisma } = app;
 
-  app.get("/api/roles", async (request) => ({ roles: await listRoles(prisma, request.userId) }));
+  // Each role with how many threads it worked in this week (`threadsThisWeek`; none for a guest of the space).
+  app.get("/api/roles", async (request) => {
+    const roles = await listRoles(prisma, request.userId);
+    if (isGuestIn(request.userId)) return { roles };
+    const counts = await roleThreadsSince(prisma, request.userId, roles.map((role) => role.id), new Date(Date.now() - WEEK_MS));
+    return { roles: roles.map((role) => ({ ...role, threadsThisWeek: counts.get(role.id) ?? 0 })) };
+  });
 
   app.post("/api/roles", async (request, reply) => {
     const { templateId, ...given } = CreateRole.parse(request.body ?? {});
