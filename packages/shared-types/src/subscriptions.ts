@@ -202,6 +202,32 @@ export const UsageWindow = z.object({
 });
 export type UsageWindow = z.infer<typeof UsageWindow>;
 
+/**
+ * Whether an agent's own words say its plan's usage is used up ("Claude AI usage limit reached", "You've hit your usage
+ * limit", "out of credits"). Passing rate limits and 429s are not: they clear in seconds.
+ */
+export function planLimitText(text: string | null | undefined): boolean {
+  return Boolean(text) && /usage limit|limit (is )?reached|hit your (usage )?limit|out of (credits|usage)|quota (exceeded|reached|exhausted)|insufficient_quota|plan'?s limit/i.test(text!);
+}
+
+/**
+ * The usage window that has the agent at its plan's limit now, or null: one at 100% that has not started over yet (or,
+ * with no reset time, read in the last hour), for the whole plan or for the model named (`scope` "Opus" for
+ * `claude-opus-4-6`). A window of one model never counts for the agent's default model, which it cannot be matched to.
+ */
+export function usedUpWindow(agent: Pick<SubscriptionAgent, "limits" | "limitsAt" | "checkedAt"> | null | undefined, model: string | null | undefined, now = Date.now()): UsageWindow | null {
+  const readAt = Date.parse(agent?.limitsAt ?? agent?.checkedAt ?? "");
+  const named = model?.split("::").pop()?.toLowerCase() ?? "";
+  return (
+    (agent?.limits ?? []).find((window) => {
+      if (window.usedPercent < 100) return false;
+      const resets = Date.parse(window.resetsAt ?? "");
+      if (Number.isFinite(resets) ? resets <= now : !(Number.isFinite(readAt) && now - readAt <= 3_600_000)) return false;
+      return !window.scope || (named !== "" && named.includes(window.scope.toLowerCase()));
+    }) ?? null
+  );
+}
+
 /** One agent as a paired computer found it (device capabilities `agents`). */
 export const SubscriptionAgent = z.object({
   id: z.enum(SUBSCRIPTION_PROVIDERS),

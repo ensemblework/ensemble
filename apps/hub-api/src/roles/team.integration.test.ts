@@ -807,3 +807,61 @@ test("a reader steered ahead of its session's older change starts first, then th
   assert.equal(await take(changeB.id), true);
   await end(changeB.id);
 });
+
+test("a role whose agent is out of usage runs its step on the backup the person set, says so, and never swaps without one", async () => {
+  const resetsAt = new Date(Date.now() + 3 * 3_600_000).toISOString();
+  const limited = (scope?: string): SubscriptionAgent[] => [{ ...AGENTS[0]!, limits: [{ id: "weekly", label: "weekly limit", usedPercent: 100, resetsAt, ...(scope ? { scope } : {}) }], limitsAt: new Date().toISOString() }, AGENTS[1]!];
+  const s = await setup({ ...CAPS, agents: limited("MAI") });
+  await db.agentRole.update({ where: { id: s.roles.builder.id }, data: { backupAgent: "copilot-cli", backupModel: "gpt-6.1-terra", backupEffort: "high" } });
+  // The reviewer on the used-up model with no backup: it runs (and fails) there, never on a model the person did not pick.
+  await db.agentRole.update({ where: { id: s.roles.reviewer.id }, data: { model: "mai-code-2" } });
+  const first = await lead(s);
+  const roles = (await db.workspaceJob.findUniqueOrThrow({ where: { id: first.id } })).context as { teamRoles: { roles: Array<{ name: string; backup: unknown }> } };
+  assert.deepEqual(roles.teamRoles.roles[0]!.backup, { agent: "copilot-cli", model: "gpt-6.1-terra", effort: "high" });
+
+  const built = await tool(s, first, "ensemble_delegate", { role: "builder", task: "Add a retry wrapper.", isolation: "worktree" });
+  assert.match(String(built.backup), /^Copilot is out of its plan's usage on Studio: its weekly limit is used up until .* This step runs on Builder's backup, Copilot · gpt-6\.1-terra · high effort\.$/);
+  const job = await db.workspaceJob.findFirstOrThrow({ where: { taskId: built.id as string } });
+  assert.deepEqual([job.provider, job.model, job.reasoningEffort], ["copilot-cli", "gpt-6.1-terra", "high"]);
+  assert.equal((job.context as { role: { backup: { reason: string } } }).role.backup.reason, built.backup);
+  const reviewed = await tool(s, first, "ensemble_delegate", { role: "reviewer", task: "Review it.", isolation: "worktree" });
+  assert.equal(reviewed.backup, undefined);
+  assert.equal((await db.workspaceJob.findFirstOrThrow({ where: { taskId: reviewed.id as string } })).model, "mai-code-2");
+  const view = await tool(s, first, "ensemble_team", {});
+  assert.deepEqual((view.children as Array<{ role: string; backup?: string }>).map((child) => Boolean(child.backup)), [true, false]);
+  const detail = (await s.user.inject({ method: "GET", url: `/api/agent/threads/${s.thread.id}` })).json<{ children: Array<{ backup: string | null }> }>();
+  assert.deepEqual(detail.children.map((child) => Boolean(child.backup)), [true, false]);
+
+  // The whole plan used up: the backup on the same agent is out too, and nothing starts.
+  await db.device.update({ where: { id: s.device.id }, data: { capabilities: { ...CAPS, agents: limited() } as object } });
+  const refused = await tool(s, first, "ensemble_delegate", { role: "builder", task: "Add another wrapper.", isolation: "worktree" });
+  assert.match(String(refused.error), /Builder's backup is out of usage too/);
+  assert.equal(await db.task.count({ where: { parentTaskId: s.thread.id } }), 2);
+});
+
+test("a run that ended on its plan's limit: the wake says so, a follow-up there is refused, and a new step runs on the backup", async () => {
+  const s = await setup();
+  await db.agentRole.update({ where: { id: s.roles.builder.id }, data: { backupAgent: "copilot-cli", backupModel: "gpt-6.1-terra" } });
+  const first = await lead(s);
+  const built = await tool(s, first, "ensemble_delegate", { role: "builder", task: "Add a retry wrapper." });
+  assert.equal(built.backup, undefined, "its own agent has usage left");
+  await complete(s, first, "Delegated the wrapper.");
+  const child = (await claim(s))!;
+  assert.equal(child.model, "mai-code-2");
+  await complete(s, child, "Copilot stopped: You've hit your usage limit for MAI Code 2.", "failed");
+  const [wake] = await wakes(s);
+  assert.match(wake!.instructions, /Builder \(thread .*\): out of usage\.\nIts agent is out of its plan's usage\. Delegate the step again with ensemble_delegate: it runs on the role's backup, Copilot · gpt-6\.1-terra\./);
+
+  const woken = (await claim(s))!;
+  const followUp = await tool(s, woken, "ensemble_message_role", { id: built.id as string, message: "Try again." });
+  assert.match(String(followUp.error), /its last run there ended on the plan's limit at .* Delegate a new step to Builder with ensemble_delegate instead/);
+  const again = await tool(s, woken, "ensemble_delegate", { role: "builder", task: "Add a retry wrapper (the last try stopped on the usage limit)." });
+  assert.match(String(again.backup), /its last run there ended on the plan's limit/);
+  const backupJob = await db.workspaceJob.findFirstOrThrow({ where: { taskId: again.id as string } });
+  assert.deepEqual([backupJob.provider, backupJob.model], ["copilot-cli", "gpt-6.1-terra"]);
+  await complete(s, woken, "Delegated it again on the backup.");
+  const onBackup = (await claim(s))!;
+  await complete(s, onBackup, "Copilot stopped: You've hit your usage limit.", "failed");
+  const later = await wakes(s);
+  assert.match(later[1]!.instructions, /Copilot · gpt-6\.1-terra, its backup\): out of usage\.\nThis step ran on Builder's backup, which is out of its plan's usage too\./);
+});

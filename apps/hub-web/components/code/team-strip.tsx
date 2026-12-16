@@ -47,15 +47,21 @@ export function TeamMark({ state, motion = true, size = 13 }: { state: TeamChild
   );
 }
 
-/** Where a role's thread runs: its agent and model, or "Same as the lead" for a role set to the lead's. */
-export function ChildRunsOn({ child, roles, agents }: { child: Pick<TeamChild, "role" | "agent" | "model">; roles: readonly RoleRecord[]; agents: PickerAgent[] }) {
+/**
+ * Where a role's thread runs: its agent and model, or "Same as the lead" for a role set to the lead's; a step that ran
+ * on the role's backup (its own agent was out of usage there) names the backup's agent and says why on hover.
+ */
+export function ChildRunsOn({ child, roles, agents }: { child: Pick<TeamChild, "role" | "agent" | "model"> & { backup?: string | null }; roles: readonly RoleRecord[]; agents: PickerAgent[] }) {
   const role = roles.find((row) => row.id === child.role.id);
-  const same = role ? !role.agent : !child.agent;
-  const text = same || !child.agent ? "Same as the lead" : choiceLabel(agents, { provider: child.agent, model: child.model ?? "" });
+  const same = !child.backup && (role ? !role.agent : !child.agent);
+  const label = same || !child.agent ? "Same as the lead" : choiceLabel(agents, { provider: child.agent, model: child.model ?? "" });
+  const text = child.backup && child.agent ? `${label} (backup)` : label;
   return (
     <>
       {same || !child.agent ? <AgentIcon size={11} className="shrink-0" aria-hidden /> : <ProviderLogo id={child.agent} size={11} />}
-      <span className="min-w-0 truncate">{text}</span>
+      <span className="min-w-0 truncate" title={child.backup ?? undefined} data-backup={child.backup ? "" : undefined}>
+        {text}
+      </span>
     </>
   );
 }

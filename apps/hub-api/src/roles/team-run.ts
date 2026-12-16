@@ -13,7 +13,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { Prisma, type PrismaClient, type WorkspaceJob } from "@prisma/client";
-import { parseSubscriptionAgents, threadTitle, type CodeEngine, type SubscriptionAgent } from "@ensemble/shared-types";
+import { ENGINE_LABELS, parseSubscriptionAgents, planLimitText, threadTitle, usedUpWindow, type CodeEngine, type SubscriptionAgent } from "@ensemble/shared-types";
 import { jobToolsOff } from "../assistant/tool-policy.js";
 import { deviceEngines } from "../devices/labels.js";
 import { publicDecision } from "../lib/decisions.js";
@@ -28,7 +28,7 @@ import { OUTSIDE_TOOL, RUN_RULE_SOURCE } from "../workspace/tools.js";
 import { codeTurnOf, outsideAccessOf, type OutsideAccess } from "../workspace/trust.js";
 import { prepareWorktree } from "../workspace/worktrees.js";
 import { cloudRequestOf } from "../cloud/request.js";
-import { jobTeam } from "./team.js";
+import { jobTeam, roleRunsOn } from "./team.js";
 import { cleanTeamWorktrees, TEAM_STOP_EVENT, TEAM_WORKTREES_EVENT, type TeamWorktreeState } from "./team-worktrees.js";
 import {
   bareTitle,
@@ -132,6 +132,64 @@ export async function targetProblem(prisma: Db, deviceId: string | null, role: P
     return roleTargetProblem({ role, agents: parseSubscriptionAgents(caps.agents), engines: deviceEngines(device.capabilities), computer: device.name });
   }
   return roleTargetProblem({ role, agents: await localAgents(), computer: "this computer" });
+}
+
+/** A run of an agent that ended on its plan's limit counts as that agent out of usage there for this long. */
+export const LIMIT_EVIDENCE_MS = 5 * 3_600_000;
+
+/** A time as the lead and the team strip read it: "2026-12-16 15:00 UTC". */
+const clock = (at: string | Date) => `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+/**
+ * Why an agent is out of its plan's usage on that computer now, in one sentence, or null when nothing says so: a usage
+ * window at its limit as the computer last read it (`usedUpWindow`), else its latest run there in the last five hours
+ * that ended on the plan's limit (`planLimitText`) with no run after it that finished.
+ */
+export async function outOfUsage(prisma: Db, userId: string, deviceId: string | null, agent: string, model: string | null, now = Date.now()): Promise<string | null> {
+  const label = ENGINE_LABELS[agent as CodeEngine] ?? agent;
+  let agents: SubscriptionAgent[] = [];
+  let computer = "this computer";
+  if (deviceId) {
+    const device = await prisma.device.findFirst({ where: { id: deviceId, revokedAt: null }, select: { name: true, capabilities: true } });
+    agents = parseSubscriptionAgents(((device?.capabilities ?? {}) as { agents?: unknown }).agents);
+    computer = device?.name ?? "that computer";
+  } else {
+    agents = await localAgents().catch(() => []);
+  }
+  const window = usedUpWindow(agents.find((one) => one.id === agent), modelId(model), now);
+  if (window) return `${label} is out of its plan's usage on ${computer}: its ${window.label} is used up${window.resetsAt ? ` until ${clock(window.resetsAt)}` : ""}.`;
+  // The latest run of that agent there (of that model, when one is named: a backup on another model of the same agent
+  // is the person's way round a limit of one model).
+  const named = modelId(model);
+  const recent = await prisma.workspaceJob.findMany({
+    where: { userId, deviceId, provider: agent, status: { in: ["succeeded", "failed", "blocked"] }, finishedAt: { gte: new Date(now - LIMIT_EVIDENCE_MS) } },
+    orderBy: [{ finishedAt: "desc" }, { id: "desc" }],
+    select: { status: true, error: true, finishedAt: true, model: true },
+    take: 20,
+  });
+  const last = recent.find((run) => !named || modelId(run.model) === named);
+  if (last && last.status !== "succeeded" && planLimitText(last.error)) return `${label} is out of its plan's usage on ${computer}: its last run there ended on the plan's limit at ${clock(last.finishedAt!)}.`;
+  return null;
+}
+
+/**
+ * The role a step runs as: the role itself, or, when it has a backup and its own agent (the lead's, for a role with
+ * none) is out of usage there, the role on its backup with the reason, which the lead, the step's thread and the team
+ * strip all show. Never a swap the person did not set: a role with no backup runs (or fails) on its own agent.
+ */
+export async function roleForStep(prisma: Db, lead: Pick<WorkspaceJob, "userId" | "deviceId" | "provider" | "model">, role: TeamRole): Promise<{ role: TeamRole; backup: string | null } | { error: string }> {
+  const agent = role.agent ?? lead.provider;
+  if (!role.backup || !agent) return { role, backup: null };
+  const out = await outOfUsage(prisma, lead.userId, lead.deviceId, agent, role.agent ? role.model : lead.model);
+  if (!out) return { role, backup: null };
+  const backup: TeamRole = { ...role, agent: role.backup.agent, model: role.backup.model, effort: role.backup.effort };
+  const problem = await targetProblem(prisma, lead.deviceId, backup);
+  if (problem) return { error: `${out} ${role.name}'s backup cannot run there either: ${problem}` };
+  if (role.backup.agent !== agent || modelId(role.backup.model) !== modelId(role.agent ? role.model : lead.model)) {
+    const backupOut = await outOfUsage(prisma, lead.userId, lead.deviceId, role.backup.agent, role.backup.model);
+    if (backupOut) return { error: `${out} ${role.name}'s backup is out of usage too: ${backupOut} Do the step yourself, or tell the person the team waits for a plan to start over.` };
+  }
+  return { role: backup, backup: `${out} This step runs on ${role.name}'s backup, ${roleRunsOn(role.backup)}.` };
 }
 
 const MODE_RANK = { ask: 0, review: 1, unattended: 2 } as const;
@@ -340,16 +398,20 @@ async function runningChildren(prisma: Db, userId: string, leadTaskId: string): 
 const failure = (error: unknown) => (error instanceof GuardError || error instanceof Error ? error.message : String(error));
 
 async function delegate(prisma: Db, lead: WorkspaceJob, snapshot: TeamSnapshot, input: DelegateInput, stop?: StopRun): Promise<Record<string, unknown>> {
-  const role = findRole(snapshot.roles, input.role);
-  if (!role) return { error: `No role “${input.role}” in this team. Its roles: ${snapshot.roles.map((one) => `${one.name} (${one.slug})`).join(", ")}.` };
+  const found = findRole(snapshot.roles, input.role);
+  if (!found) return { error: `No role “${input.role}” in this team. Its roles: ${snapshot.roles.map((one) => `${one.name} (${one.slug})`).join(", ")}.` };
   if (lead.runnerAccountId) return { error: "A team works only in the person's own space. Do this step yourself." };
   if (lead.cancelRequestedAt) return { error: "The person stopped this turn, so nothing more starts from it." };
   const leadTask = await prisma.task.findFirst({ where: { id: lead.taskId, userId: lead.userId, deletedAt: null }, select: { id: true, sourceRef: true } });
   if (!leadTask) return { error: "This thread is gone." };
   const folder = await threadFolder(prisma, lead);
   if (!folder) return { error: "A team works in the thread's folder, and this thread has none. Do the step yourself, or ask the person to open the thread in a folder." };
-  const problem = await targetProblem(prisma, lead.deviceId, role);
+  const problem = await targetProblem(prisma, lead.deviceId, found);
   if (problem) return { error: problem };
+  // The role's own agent out of usage: its backup, when the person set one, and said so.
+  const picked = await roleForStep(prisma, lead, found);
+  if ("error" in picked) return { error: picked.error };
+  const { role } = picked;
   const taskId = randomUUID();
   const probe = childAssign(lead, role, { taskId, folder, instructions: input.task });
   // A read-only role reads the shared folder; a worktree is for a role that commits its work on its branch.
@@ -377,7 +439,7 @@ async function delegate(prisma: Db, lead: WorkspaceJob, snapshot: TeamSnapshot, 
       return { error: `No worktree could be made of the folder: ${failure(error)} Delegate with isolation "shared", or do the step yourself.` };
     }
   }
-  const childRole: ChildRole = { id: role.id, slug: role.slug, name: role.name, summary: role.summary, instructions: role.instructions, canEdit: role.canEdit, skills: role.skills, leadTaskId: leadTask.id, isolation, folderReadOnly: lead.accessMode === "review", worktree };
+  const childRole: ChildRole = { id: role.id, slug: role.slug, name: role.name, summary: role.summary, instructions: role.instructions, canEdit: role.canEdit, skills: role.skills, leadTaskId: leadTask.id, isolation, folderReadOnly: lead.accessMode === "review", worktree, backup: picked.backup ? { reason: picked.backup } : null };
   const before = await runningChildren(prisma, lead.userId, leadTask.id);
   let jobId: string;
   try {
@@ -396,7 +458,7 @@ async function delegate(prisma: Db, lead: WorkspaceJob, snapshot: TeamSnapshot, 
   }
   // Its commits land in the repository's own git folder, which every worktree shares.
   if (gitDir) await prisma.decisionRule.create({ data: { userId: lead.userId, source: RUN_RULE_SOURCE, toolName: OUTSIDE_TOOL, pattern: gitDir, decision: "allow", sessionId: jobId } });
-  await appendLedger({ userId: lead.userId, actor: "agent", action: "code.team_delegate", taskId, payload: { lead: leadTask.id, leadJobId: lead.id, jobId, role: role.id, isolation: input.isolation } });
+  await appendLedger({ userId: lead.userId, actor: "agent", action: "code.team_delegate", taskId, payload: { lead: leadTask.id, leadJobId: lead.id, jobId, role: role.id, isolation: input.isolation, ...(picked.backup ? { backup: { agent: role.agent, model: role.model } } : {}) } });
   sseHub.publish(lead.userId, { event: "task", data: { id: taskId, action: "create" } });
   return {
     id: taskId,
@@ -404,6 +466,7 @@ async function delegate(prisma: Db, lead: WorkspaceJob, snapshot: TeamSnapshot, 
     status: before >= MAX_RUNNING_CHILDREN ? "waiting" : "queued",
     ...(worktree ? { branch: worktree.branch } : {}),
     ...(isolation !== input.isolation ? { isolation, note: "A read-only role reads the shared folder: it gets no worktree." } : {}),
+    ...(picked.backup ? { backup: picked.backup, runsOn: runsOnLabel(role.agent, role.model) } : {}),
     next: before >= MAX_RUNNING_CHILDREN ? `It starts when one of the ${MAX_RUNNING_CHILDREN} roles at work finishes. End your turn: Ensemble wakes you with the reports.` : "End your turn when you have delegated what can start now: Ensemble wakes you with the reports. Do not poll.",
   };
 }
@@ -421,6 +484,11 @@ async function messageRole(prisma: Db, lead: WorkspaceJob, snapshot: TeamSnapsho
   const current = snapshot.roles.find((one) => one.id === stored.id);
   const folder = stored.worktree ? await threadFolder(prisma, lead) : null;
   const role: ChildRole = { ...stored, canEdit: stored.canEdit && (current?.canEdit ?? true), ...(stored.worktree ? { worktree: { ...stored.worktree, source: stored.worktree.source ?? folder ?? undefined } } : {}) };
+  // A follow-up goes on in the thread's session, on its agent: one out of usage cannot move it, a new step can.
+  if (current?.backup && last.provider) {
+    const out = await outOfUsage(prisma, lead.userId, lead.deviceId, last.provider, last.model);
+    if (out) return { error: `${out} A follow-up goes on in that thread's session, which stays on ${runsOnLabel(last.provider, last.model)}. Delegate a new step to ${current.name} with ensemble_delegate instead: it runs on the role's backup, ${roleRunsOn(current.backup)}, and starts without that thread's history, so say what it needs to know.` };
+  }
   const refused = await underStepLock(prisma, lead, { cap: false });
   if (refused) return { error: refused };
   await betweenCheckAndMake?.();
@@ -474,7 +542,7 @@ export async function answerTeamTool(prisma: Db, lead: WorkspaceJob, name: TeamT
   const view = await teamView(prisma, lead.userId, lead.taskId);
   return text({
     roles: snapshot.roles.map((role) => ({ role: role.name, slug: role.slug, mode: role.mode })),
-    children: (view?.children ?? []).map((child) => ({ id: child.id, role: child.role.name, runsOn: runsOnLabel(child.agent, child.model), state: child.state, lastLine: child.lastLine, question: child.question, round: child.round, report: child.report ? clip(child.report, 1500) : null })),
+    children: (view?.children ?? []).map((child) => ({ id: child.id, role: child.role.name, runsOn: runsOnLabel(child.agent, child.model), ...(child.backup ? { backup: child.backup } : {}), state: child.state, lastLine: child.lastLine, question: child.question, round: child.round, report: child.report ? clip(child.report, 1500) : null })),
     ...(parsed.data.plan ? { plan: "kept" } : {}),
   });
 }
@@ -572,7 +640,11 @@ async function wakeLead(prisma: Db, userId: string, leadTaskId: string, options:
     const run = byId.get(report.jobId)!;
     const role = childRoleOf(run.context);
     const body = reportText(run);
-    return { taskId: report.taskId, role: role?.name ?? "A role", runsOn: runsOnLabel(run.provider, run.model), outcome: runOutcome(run), text: body, findings: parseFindings(body) };
+    // A role's step that ended on its agent's plan limit: the lead hears that a new step runs on the backup, when there is one.
+    const backup = snapshot.roles.find((one) => one.id === role?.id)?.backup ?? null;
+    const limited = run.status !== "succeeded" && planLimitText(run.error);
+    const note = !limited ? null : role?.backup ? `This step ran on ${role.name}'s backup, which is out of its plan's usage too. Do the step yourself, or tell ${owner} it waits for a plan to start over.` : (backup ? `Its agent is out of its plan's usage. Delegate the step again with ensemble_delegate: it runs on the role's backup, ${roleRunsOn(backup)}.` : `Its agent is out of its plan's usage, and ${role?.name ?? "the role"} has no backup. Do the step yourself, or tell ${owner} it waits for the plan to start over.`);
+    return { taskId: report.taskId, role: role?.name ?? "A role", runsOn: `${runsOnLabel(run.provider, run.model)}${role?.backup ? ", its backup" : ""}`, outcome: limited ? "out of usage" : runOutcome(run), text: note ? `${note}\n${body}` : body, findings: parseFindings(body) };
   });
   try {
     const created = await createJob(prisma, userId, { ...nextTurn(last, wakeMessage({ owner, round: decision.round, entries })), ...(jobTeam(last.context) ? { team: jobTeam(last.context)! } : {}) }, {
@@ -720,6 +792,8 @@ export type TeamChild = {
   worktree: { name: string; branch: string; state: "active" | "kept" | "removed"; reason: string | null } | null;
   report: string | null;
   jobId: string | null;
+  /** Its latest step runs on the role's backup: why (its own agent was out of usage there). Null: on the role's own agent. */
+  backup: string | null;
   updatedAt: string;
 };
 
@@ -855,6 +929,7 @@ export async function teamView(prisma: Db, userId: string, taskId: string, runs?
       worktree: role?.worktree ? { name: role.worktree.name, branch: role.worktree.branch, state: (trees.get(role.worktree.name)?.state ?? "active") as "active" | "kept" | "removed", reason: trees.get(role.worktree.name)?.reason ?? null } : null,
       report: done,
       jobId: last?.id ?? null,
+      backup: childRoleOf(last?.context)?.backup?.reason ?? null,
       updatedAt: new Date(Math.max(child.updatedAt.getTime(), ...(last ? [(last.finishedAt ?? last.startedAt ?? last.createdAt).getTime()] : []))).toISOString(),
     };
   });

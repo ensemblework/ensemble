@@ -1355,6 +1355,8 @@ export type TeamChild = {
   role: { id: string; name: string };
   agent: string | null;
   model: string | null;
+  /** Why this step ran on the role's backup (its own agent was out of usage on that computer); absent: it did not. */
+  backup?: string | null;
   state: TeamChildState;
   /** Its latest step while it works, its first reply line when done, the question when it needs you. */
   lastLine: string | null;

@@ -29,7 +29,7 @@ import {
   type TeamRole,
 } from "./orchestration.js";
 
-const role = (over: Partial<TeamRole> = {}): TeamRole => ({ id: "r1", slug: "builder", name: "Builder", summary: "Writes the code.", instructions: "", mode: "prefer", canEdit: true, agent: null, model: null, effort: null, skills: [], ...over });
+const role = (over: Partial<TeamRole> = {}): TeamRole => ({ id: "r1", slug: "builder", name: "Builder", summary: "Writes the code.", instructions: "", mode: "prefer", canEdit: true, agent: null, model: null, effort: null, backup: null, skills: [], ...over });
 const lead = (over: Record<string, unknown> = {}) => ({ chat: true, surface: "code", teamRoles: { lead: null, roles: [role()] }, ...over });
 const turn = (id: string, status: string, reports: string[] | null = null): LeadTurn => ({ id, status, wake: reports ? { reports, round: 1 } : null });
 const child = (taskId: string, ...runs: Array<[string, string]>): ChildThread => ({ taskId, runs: runs.map(([id, status]) => ({ id, status })) });

@@ -1508,6 +1508,11 @@ model AgentRole {
   agent        String?
   model        String?
   effort       String?
+  /// The person's backup for when the role's agent is out of its plan's usage on that computer: engine id, model and
+  /// effort. Null: none, and the role's step runs (or fails) on its own agent. Never a swap Ensemble picks itself.
+  backupAgent  String?   @map("backup_agent")
+  backupModel  String?   @map("backup_model")
+  backupEffort String?   @map("backup_effort")
   /// prefer | always
   mode         String    @default("prefer")
   canEdit      Boolean   @default(true) @map("can_edit")
