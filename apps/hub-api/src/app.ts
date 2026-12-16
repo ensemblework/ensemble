@@ -56,6 +56,7 @@ import { engineRoutes } from "./routes/engine.js";
 import { handoffRoutes } from "./routes/handoffs.js";
 import { runSecretRoutes } from "./routes/run-secrets.js";
 import { browserLoginRoutes } from "./routes/browser-logins.js";
+import { searchServiceRoutes } from "./routes/search-services.js";
 import { terminalRoutes } from "./routes/terminal.js";
 import { viewRoutes } from "./routes/views.js";
 import { commentRoutes } from "./routes/comments.js";
@@ -350,6 +351,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
     handoffRoutes,
     runSecretRoutes,
     browserLoginRoutes,
+    searchServiceRoutes,
     deviceRoutes,
     deviceSkillRoutes,
     deviceCodeRoutes,

@@ -62,7 +62,7 @@ Where it lives: [docs/25 §11](docs/25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#11-deskt
 
 Where it lives: [docs/11](docs/11_HOW_THE_ASSISTANT_WORKS.md#reading-the-web).
 
-- [#453](https://github.com/ensemblework/ensemble/issues/453) Local web search: DuckDuckGo and Mojeek stay paused for hours once they flag a computer
+- [#453](https://github.com/ensemblework/ensemble/issues/453) Local web search: DuckDuckGo and Mojeek stay paused for hours once they flag a computer. Strikes decay, Stack Exchange, MDN, npm and PyPI answer without a key, and the owner can bring a Brave key or a SearXNG (`ensemble search`); left: measure on a clean IP and find what in the browser triggers the checks
 
 ## Hosting, infrastructure and connectors
 

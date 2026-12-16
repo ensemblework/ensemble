@@ -122,6 +122,8 @@ function refused(engine: KeyedEngine, status: number): ResearchError {
   const name = NAMES[engine];
   if (status === 401 || status === 403) {
     quietUntil.set(engine, Date.now() + QUIET_MS.refused);
+    // A SearXNG answers 403 to a JSON search when its settings do not allow that format.
+    if (engine === "searxng" && status === 403) return new ResearchError("SearXNG refused the search (403): allow its JSON format (`json` under `search: formats:` in its settings.yml), or check its password.");
     return new ResearchError(`${name} refused its key (${status}).`);
   }
   if (status === 429 || status === 432) {

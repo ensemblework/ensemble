@@ -48,6 +48,7 @@ import { runSkillsCommand } from "./skills/command.js";
 import { formatSandbox, sandboxSetup, sandboxStatus } from "./sandbox.js";
 import { captureSites, formatCapture, formatSites, parseSitesArgs, runCaptureScript } from "./capture.js";
 import { forgetLogin, formatLogins, listLogins, parseBrowserArgs, readLoginInput, saveLogin } from "./logins.js";
+import { formatSearchServices, formatSearchTests, listSearchServices, parseSearchArgs, removeSearchService, saveSearchService, searchDoctorLines, testSearchServices } from "./search-services.js";
 import { COMMAND, DOWNLOAD_URL, TESTING } from "./channel.js";
 
 type ArgsOptions = NonNullable<ParseArgsConfig["options"]>;
@@ -101,6 +102,7 @@ Usage:
   ensemble sandbox [status] | setup
   ensemble capture [status] [--json] | setup [--dry-run] [--json] | sites [list] | sites add|remove never|preview <site>
   ensemble browser logins [list] | save-login <site> [--totp] | forget-login <site>
+  ensemble search [status] | set brave | set searxng <address> | remove brave|searxng | test
   ensemble doctor
   ensemble update
   ensemble version | --version | --help`.replace(/\bensemble\b/g, COMMAND);
@@ -139,6 +141,8 @@ const HELP_BY_COMMAND: Record<string, string> = Object.fromEntries(Object.entrie
     "Usage: ensemble browser logins [list] | save-login <site> [--totp] | forget-login <site>\nLogins saved on this computer for Ensemble's browser. When a page your agents or nodes open asks you to sign in, its card offers \"Use saved login\": the browser fills the saved user name and password (and a one-time code from a saved seed) itself. No model, agent or run sees them, and nothing is sent to Ensemble on the web. They are kept in Ensemble's data folder, encrypted with this computer's local key.\n  save-login    asks for the user name, then the password without showing it (or reads them from stdin, one per line). --totp also asks for the one-time-code seed. Sites are https, or this computer's own http://localhost.\n  forget-login  deletes the site's saved login.",
   capture:
     "Usage: ensemble capture [status] [--json] | setup [--dry-run] [--json] | sites [list] | sites add|remove never|preview <site>\nWhat Ensemble Node can capture on this computer: screenshots and video of web pages, Electron apps, other desktop apps (on a private virtual display) and terminals. `setup` installs Playwright's Chromium and ffmpeg into Ensemble's data folder, and prints the one command for system packages; it never runs sudo.\n`sites` lists the sites you never want captured (no screenshot, video, page reading or live view) and those whose captures you preview before anything is sent; `add` and `remove` change them. A site is a host (example.com, which covers its subdomains) or an address (https://mail.example.com). They are kept on this computer only.",
+  search:
+    "Usage: ensemble search [status] | set brave | set searxng <address> | remove brave|searxng | test\nSearch services that web search on this computer asks before its free engines (DuckDuckGo, Mojeek), which sometimes ask for a check and stop answering for a while. They are kept on this computer, encrypted; no model or run sees a key, and nothing is sent to Ensemble on the web.\n  set brave    asks for your Brave Search API key without showing it (or reads it from stdin). Brave's free plan is enough for most people: https://brave.com/search/api/\n  set searxng  your own SearXNG's address, such as https://search.example.com or http://localhost:8888. Its settings must allow the JSON format (`json` under `search: formats:` in settings.yml).\n  test         one search on each, to see that it answers.\nBRAVE_SEARCH_API_KEY and SEARXNG_URL in the environment work too, when nothing is saved here.",
   doctor: "Usage: ensemble doctor",
   update: "Usage: ensemble update",
 }).map(([key, value]) => [key, value.replace(/\bensemble\b/g, COMMAND)]));
@@ -210,6 +214,7 @@ async function commandLogin(args: string[]): Promise<void> {
     console.log(`  ${COMMAND} folders add <path>    share a folder the agent may work in`);
     console.log(`  ${COMMAND} keys set <provider>   save a model key on this computer (google, openai, anthropic, …)`);
     console.log(`  ${COMMAND} runner install        start the runner now and at every login`);
+    console.log(`  ${COMMAND} search set brave      steadier web search with your own Brave Search key (optional)`);
     console.log(`  ${COMMAND} mcp setup             connect your editors`);
   } else {
     if (!login.hasRunner) console.log(`This install has no runner. Install the full CLI to run tasks on this computer: ${DOWNLOAD_URL}`);
@@ -910,6 +915,35 @@ async function commandBrowser(args: string[]): Promise<void> {
   console.log(`Saved the login for ${saved.origin} (${saved.username}${saved.totp ? ", with one-time codes" : ""}). Ensemble's browser fills it when you pick "Use saved login" on a sign-in card; nothing is sent to the web.`);
 }
 
+async function commandSearch(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) return void console.log(HELP_BY_COMMAND.search);
+  const parsedArgs = parseSearchArgs(args, COMMAND);
+  if ("error" in parsedArgs) throw new Error(parsedArgs.error);
+  const sidecarDir = resolveSidecarDir(import.meta.url);
+  if (!(await sidecarAvailable(sidecarDir))) throw new Error(NO_RUNNER);
+  if (parsedArgs.subcommand === "status") {
+    console.log(formatSearchServices(await withAdminApi({ sidecarDir, run: listSearchServices }), COMMAND));
+    return;
+  }
+  if (parsedArgs.subcommand === "test") {
+    const results = await withAdminApi({ sidecarDir, run: testSearchServices });
+    console.log(formatSearchTests(results, COMMAND));
+    if (results.some((row) => !row.ok)) process.exitCode = 1;
+    return;
+  }
+  if (parsedArgs.subcommand === "remove") {
+    const service = parsedArgs.service;
+    await withAdminApi({ sidecarDir, run: (discovery) => removeSearchService(discovery, service) });
+    console.log(`Removed ${service === "brave" ? "your Brave Search key" : "your SearXNG"} from this computer.`);
+    return;
+  }
+  const service = parsedArgs.service;
+  const value = parsedArgs.address ?? (await readSecret("Brave Search API key (not shown): "));
+  if (!value) throw new Error("Nothing was entered.");
+  const saved = await withAdminApi({ sidecarDir, run: (discovery) => saveSearchService(discovery, service, value) });
+  console.log(`Saved ${saved.name} (${saved.hint}). Web search on this computer asks it first, then the free engines. Check it with \`${COMMAND} search test\`.`);
+}
+
 /** At login on Windows, turn the sandbox on while someone is there to approve the prompt. */
 async function offerSandboxSetup(sidecarDir: string, paths: CliPaths): Promise<void> {
   if (process.platform !== "win32") return;
@@ -1061,6 +1095,9 @@ async function commandDoctor(args: string[]): Promise<void> {
   if (sandbox) console.log(sandbox.osSandbox ? "ok    OS sandbox (beta)" : `info  OS sandbox (beta): ${sandbox.setup?.needed ? "not set up. Run `ensemble sandbox setup` to try it." : sandbox.reason}`);
   // An agent's app here without its agent (the Cursor app, VS Code with Copilot): a note, not a failure.
   for (const note of runner ? agentAppNotes(await localComputer(runner)) : []) console.log(`note  ${note.label}: ${note.fix}`);
+  // Web search's own services (#453): reported, never a failure; an older runner has no such route.
+  const searchServices = runner ? await listSearchServices(runner).catch(() => null) : null;
+  for (const line of searchServices ? searchDoctorLines(searchServices, COMMAND) : []) console.log(line);
   console.log("");
   for (const line of statusLines(status).slice(5)) console.log(line);
   if (failed) process.exitCode = 1;
@@ -1139,6 +1176,8 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
       return commandCapture(rest);
     case "browser":
       return commandBrowser(rest);
+    case "search":
+      return commandSearch(rest);
     case "doctor":
       return commandDoctor(rest);
     case "update":

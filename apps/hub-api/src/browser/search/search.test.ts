@@ -186,7 +186,7 @@ test("when no engine can answer (each checking, paused or failing), the summary 
   const checking: LoadPage = async (_engine, url) => ({ html: JSON.stringify({ status: "challenge", hits: [], note: "an anomaly page" }), url, status: 202, check: null });
   const first = await searchEngines({ query: "ps5 price" }, checking, { state, engines: [fake("a"), fake("b")], sleep: async () => undefined });
   assert.match(webSearchSummary(first), /^No search engine is available on this computer right now: a showed an anomaly page; it is not asked again until \d\d:\d\d \(this computer's time\); b showed an anomaly page/);
-  assert.match(webSearchSummary(first), /If you tell your owner why, say what this says, nothing more\./);
+  assert.match(webSearchSummary(first), /If you tell your owner why, say what this says, nothing more; they can give this computer.s search a Brave Search key or their own SearXNG with `ensemble search set`/);
   assert.match(webSearchSummary(first), /read them with web_read .*your own web search .*a search service with a key/);
   // Both now paused: the next search asks none, and says the same.
   const paused = await searchEngines({ query: "ps5 price today" }, checking, { state, engines: [fake("a"), fake("b")], sleep: async () => undefined });
@@ -380,4 +380,114 @@ test("a whole search ends within its time: an engine that hangs is named, the ne
   const result = await searchEngines({ query: "small models phones" }, load, { state: new SearchState(null), engines: [fake("a"), fake("b")], sleep: async () => undefined, deadlineMs: 300 });
   assert.ok(Date.now() - started < 1_500);
   assert.deepEqual(result.tried.map((row) => [row.engine, row.status]), [["a", "timeout"]]);
+});
+
+test("Stack Exchange, MDN, npm and PyPI: each one's answer read into results, on the site asked, kept to the time asked where they can be", async () => {
+  const { setResearchFetchForTests } = await import("../../research/http.js");
+  const { resetStackExchangeForTests } = await import("./sources.js");
+  const asked: URL[] = [];
+  const replies: Record<string, (url: URL) => { status?: number; body: unknown }> = {
+    "api.stackexchange.com": () => ({
+      body: { items: [{ title: "How do I sort a list in place?", link: "https://stackoverflow.com/questions/1/sort", score: 42, answer_count: 3, is_answered: true, creation_date: 1_700_000_000, tags: ["python", "list"] }, { title: "An old link", link: "http://insecure.example/q" }], quota_remaining: 290 },
+    }),
+    "developer.mozilla.org": () => ({ body: { documents: [{ title: "Array.prototype.sort()", mdn_url: "/fr/docs/Web/JavaScript/Reference/Global_Objects/Array/sort", summary: "La méthode <b>sort()</b> trie les éléments." }] } }),
+    "registry.npmjs.org": () => ({
+      body: { objects: [{ package: { name: "left-pad", version: "1.3.0", description: "String left pad", date: "2018-04-09T01:00:00.000Z" }, downloads: { weekly: 1234567 } }, { package: { name: "@scope/fresh", version: "2.0.0", description: "New", date: new Date().toISOString() } }] },
+    }),
+    "pypi.org": (url) => (url.pathname === "/pypi/python-dateutil/json" ? { body: { info: { name: "python-dateutil", version: "2.9.0", summary: "Extensions to the standard Python datetime module" }, urls: [{ upload_time_iso_8601: "2024-03-01T12:00:00Z" }] } } : { status: 404, body: { message: "Not Found" } }),
+  };
+  setResearchFetchForTests(async (input) => {
+    const url = new URL(String(input));
+    asked.push(url);
+    const reply = replies[url.hostname]!(url);
+    return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200, headers: { "content-type": "application/json" } });
+  });
+  resetStackExchangeForTests();
+  const source = (id: string) => KEYLESS_SOURCES.find((row) => row.id === id)!;
+  const signal = () => AbortSignal.timeout(5_000);
+  try {
+    // Stack Overflow by default; unix.stackexchange.com is its own site; the date filter is Stack Exchange's own.
+    assert.deepEqual(await source("stack_exchange").search("sort list in place", {}, "en-US", signal()), [
+      { title: "How do I sort a list in place?", url: "https://stackoverflow.com/questions/1/sort", snippet: "A question with 42 votes and 3 answers, one accepted or upvoted; tagged python, list.", published: "2023-11-14" },
+    ]);
+    await source("stack_exchange").search("bash loop", { sites: ["unix.stackexchange.com"], freshness: "month" }, null, signal());
+    assert.equal(asked[0]!.searchParams.get("site"), "stackoverflow");
+    assert.equal(asked[1]!.searchParams.get("site"), "unix");
+    assert.ok(Number(asked[1]!.searchParams.get("fromdate")) > Date.now() / 1000 - 32 * 86_400);
+    assert.deepEqual(source("stack_exchange").hosts({ sites: ["superuser.com"] }, null), ["superuser.com", "api.stackexchange.com"]);
+    // MDN in the market's language, with its own address.
+    assert.deepEqual(await source("mdn").search("array sort", {}, "fr-CA", signal()), [
+      { title: "Array.prototype.sort()", url: "https://developer.mozilla.org/fr/docs/Web/JavaScript/Reference/Global_Objects/Array/sort", snippet: "La méthode sort() trie les éléments." },
+    ]);
+    assert.equal(asked.at(-1)!.searchParams.get("locale"), "fr");
+    // npm: every package, or only those released in the time asked.
+    const packages = await source("npm").search("left pad", {}, null, signal());
+    assert.deepEqual(packages[0], { title: "left-pad 1.3.0", url: "https://www.npmjs.com/package/left-pad", snippet: "String left pad 1,234,567 downloads a week.", published: "2018-04-09" });
+    assert.deepEqual((await source("npm").search("left pad", { freshness: "week" }, null, signal())).map((row) => row.url), ["https://www.npmjs.com/package/@scope/fresh"]);
+    // PyPI has no search: the names the words may mean are looked up, and a question looks up nothing.
+    const before = asked.length;
+    assert.deepEqual(await source("pypi").search("python dateutil", {}, null, signal()), [
+      { title: "python-dateutil 2.9.0", url: "https://pypi.org/project/python-dateutil/", snippet: "Extensions to the standard Python datetime module", published: "2024-03-01" },
+    ]);
+    assert.deepEqual(asked.slice(before).map((url) => url.pathname), ["/pypi/python-dateutil/json", "/pypi/dateutil/json"]);
+    assert.deepEqual(await source("pypi").search("how do I parse a date string in python", {}, null, signal()), []);
+    assert.equal(asked.length, before + 2);
+  } finally {
+    setResearchFetchForTests(null);
+    resetStackExchangeForTests();
+  }
+});
+
+test("Stack Exchange's refusals in its own words, and its asked-for wait kept", async () => {
+  const { setResearchFetchForTests } = await import("../../research/http.js");
+  const { resetStackExchangeForTests } = await import("./sources.js");
+  let calls = 0;
+  const bodies = [{ items: [], backoff: 30 }, { error_id: 502, error_name: "throttle_violation", error_message: "too many requests from this IP, more requests available in 600 seconds" }];
+  setResearchFetchForTests(async () => {
+    const body = bodies[Math.min(calls, bodies.length - 1)];
+    calls += 1;
+    return new Response(JSON.stringify(body), { status: calls === 1 ? 200 : 400, headers: { "content-type": "application/json" } });
+  });
+  resetStackExchangeForTests();
+  const stack = KEYLESS_SOURCES.find((row) => row.id === "stack_exchange")!;
+  try {
+    assert.deepEqual(await stack.search("a", {}, null, AbortSignal.timeout(5_000)), []);
+    await assert.rejects(stack.search("b", {}, null, AbortSignal.timeout(5_000)), /asked to wait until \d\d:\d\d/);
+    assert.equal(calls, 1, "not asked while it asked to wait");
+    resetStackExchangeForTests();
+    await assert.rejects(stack.search("c", {}, null, AbortSignal.timeout(5_000)), /^Error: Stack Exchange refused the search: too many requests from this IP/);
+  } finally {
+    setResearchFetchForTests(null);
+    resetStackExchangeForTests();
+  }
+});
+
+test("the owner's search service is asked before the engines, not when the sources asked answered; the fallbacks are asked together, their results in their order", async () => {
+  const asked: string[] = [];
+  const service = (hits: EngineHit[]) => ({ id: "brave", name: "Brave Search", search: async (query: string) => (asked.push(`brave ${query}`), hits) });
+  const engines: string[] = [];
+  const load: LoadPage = async (row, url) => (engines.push(row.id), { html: JSON.stringify({ status: "ok", hits: [hit(9)] }), url, status: 200, check: null });
+  const viaService = await searchEngines({ query: "small models on phones" }, load, { state: new SearchState(null), engines: [fake("a")], services: [service([hit(1), hit(2), hit(3)])], sleep: async () => undefined });
+  assert.deepEqual(asked, ["brave small models on phones"]);
+  assert.deepEqual(engines, [], "the service's results were enough");
+  assert.deepEqual(viaService.hits.map((row) => row.engine), ["brave", "brave", "brave"]);
+
+  const site = (id: string, sites: string[], hits: EngineHit[], fallback = false, waitMs = 0): KeylessSource => ({
+    id, name: id, sites, fallback, dates: true, hosts: () => sites,
+    search: async () => (await new Promise((resolve) => setTimeout(resolve, waitMs)), asked.push(id), hits),
+  });
+  asked.length = 0;
+  const onSite = await searchEngines({ query: "sort list python", sites: ["stackoverflow.com"] }, load, { state: new SearchState(null), engines: [fake("a")], sources: [site("so", ["stackoverflow.com"], [{ title: "sort list python", url: "https://stackoverflow.com/q/1", snippet: "" }])], services: [service([hit(1)])], sleep: async () => undefined });
+  assert.deepEqual(asked, ["so"], "the site's own source answered: no service, no engine");
+  assert.equal(onSite.hits.length, 1);
+
+  // No engine answers: both fallbacks are asked at once; the slower one's results still come first, as listed.
+  asked.length = 0;
+  const checked: LoadPage = async (_row, url) => ({ html: JSON.stringify({ status: "challenge", hits: [], note: "a check" }), url, status: 202, check: null });
+  const fallbacks = [site("wiki", ["wikipedia.org"], [{ title: "array sort", url: "https://en.wikipedia.org/wiki/Sort", snippet: "" }], true, 30), site("mdn", ["developer.mozilla.org"], [{ title: "array sort", url: "https://developer.mozilla.org/sort", snippet: "" }], true)];
+  const started = Date.now();
+  const general = await searchEngines({ query: "array sort" }, checked, { state: new SearchState(null), engines: [fake("a")], sources: fallbacks, sleep: async () => undefined });
+  assert.deepEqual(asked, ["mdn", "wiki"], "asked together: the quicker answered first");
+  assert.deepEqual(general.hits.map((row) => row.engine), ["wiki", "mdn"]);
+  assert.ok(Date.now() - started < 1_000);
 });
