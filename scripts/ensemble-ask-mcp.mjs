@@ -77,6 +77,29 @@ const TOOL = {
   },
 };
 
+/**
+ * The agent stops waiting for a tool call on its own (Cursor's agent and the ACP agents: ENSEMBLE_ASK_SLICE_MS,
+ * hub-api src/workspace/engines/ask-slices.ts): ask_person answers within that, and while nobody has answered it
+ * says so and the agent calls again with `waiting_for`, on the same card.
+ */
+export function askSliceMs(env = process.env) {
+  const value = Number(env.ENSEMBLE_ASK_SLICE_MS);
+  return Number.isInteger(value) && value > 0 ? value : null;
+}
+
+export function askTool(env = process.env) {
+  if (!askSliceMs(env)) return TOOL;
+  return {
+    ...TOOL,
+    description: `${TOOL.description} When it says the person has not answered yet, call it again with only waiting_for, as it says, until it gives the answer: the question stays on their Needs me meanwhile.`,
+    inputSchema: {
+      ...TOOL.inputSchema,
+      properties: { ...TOOL.inputSchema.properties, waiting_for: { type: "string", description: "Only to keep waiting for a question you already asked: the id the previous answer gave. Leave out question and options then." } },
+      required: [],
+    },
+  };
+}
+
 const CHAT_TOOLS = [
   {
     name: "ensemble_list_tasks",
@@ -416,11 +439,11 @@ export function instructionsFor(env = process.env) {
 export function toolsFor(env = process.env) {
   if (env.ENSEMBLE_CHAT === "1" && env.ENSEMBLE_CODE_AGENT === "1") {
     const board = CHAT_TOOLS.filter((tool) => tool.name !== "ensemble_search");
-    return [TOOL, ...board, REPORT_TOOL, EVIDENCE_TOOL, CONTEXT_TOOL, CONTEXT_SEARCH_TOOL, ACTIONS_TOOL, ACT_TOOL, APPS_TOOL, APP_CALL_TOOL, ...SKILL_TOOLS, SECRET_HTTP_TOOL, ...(env.ENSEMBLE_TEAM === "1" ? TEAM_TOOLS : [])];
+    return [askTool(env), ...board, REPORT_TOOL, EVIDENCE_TOOL, CONTEXT_TOOL, CONTEXT_SEARCH_TOOL, ACTIONS_TOOL, ACT_TOOL, APPS_TOOL, APP_CALL_TOOL, ...SKILL_TOOLS, SECRET_HTTP_TOOL, ...(env.ENSEMBLE_TEAM === "1" ? TEAM_TOOLS : [])];
   }
   return env.ENSEMBLE_CHAT === "1"
-    ? [TOOL, ...CHAT_TOOLS, CONTEXT_TOOL, APPS_TOOL, APP_CALL_TOOL, ...SKILL_TOOLS, SECRET_HTTP_TOOL]
-    : [TOOL, REPORT_TOOL, EVIDENCE_TOOL, CONTEXT_TOOL, CONTEXT_SEARCH_TOOL, ACTIONS_TOOL, ACT_TOOL, APPS_TOOL, APP_CALL_TOOL, ...SKILL_TOOLS, SECRET_HTTP_TOOL];
+    ? [askTool(env), ...CHAT_TOOLS, CONTEXT_TOOL, APPS_TOOL, APP_CALL_TOOL, ...SKILL_TOOLS, SECRET_HTTP_TOOL]
+    : [askTool(env), REPORT_TOOL, EVIDENCE_TOOL, CONTEXT_TOOL, CONTEXT_SEARCH_TOOL, ACTIONS_TOOL, ACT_TOOL, APPS_TOOL, APP_CALL_TOOL, ...SKILL_TOOLS, SECRET_HTTP_TOOL];
 }
 
 /** The browser and capture tools this computer offers a task run, as Ensemble listed them (none in Chat). */
@@ -470,8 +493,11 @@ export function questionInput(args) {
   };
 }
 
-function ask(input, signal) {
-  return post("/api/engine/ask", { tool_name: "AskUserQuestion", tool_input: input }, (message) => ({ decision: "deny", message }), "POST", signal);
+/** `waitingFor`: keep waiting on a question this run already asked (its id from the previous answer). */
+function ask(input, signal, waitingFor, env = process.env) {
+  const slice = askSliceMs(env);
+  const payload = { tool_name: "AskUserQuestion", tool_input: input, ...(slice ? { slice_ms: slice, ...(waitingFor ? { waiting_for: waitingFor } : {}) } : {}) };
+  return post("/api/engine/ask", payload, (message) => ({ decision: "deny", message }), "POST", signal);
 }
 
 /** One request to this computer's Ensemble with the run's (or the turn's) secret; `failed` shapes the answer when it cannot be reached. Aborting `signal` hangs up. */
@@ -550,7 +576,9 @@ async function handleAssistant(message) {
 
 /** What `ask_person` returns: the person's answer, Ensemble's pick when nobody answered (its `note` says so), or why there is none. */
 export function answerText(input, verdict) {
-  const question = input.questions[0].question;
+  if (typeof verdict?.waitingFor === "string")
+    return `${verdict.message ?? "The person has not answered yet."} Call ask_person again with {"waiting_for": "${verdict.waitingFor}"} and nothing else to keep waiting for the answer. Do not ask the question again or go on as if it were answered.`;
+  const question = typeof verdict?.question === "string" ? verdict.question : input.questions[0]?.question;
   const answer = verdict?.updatedInput?.answers?.[question];
   if (verdict?.decision === "allow" && typeof answer === "string" && typeof verdict.note === "string" && verdict.note) return verdict.note.replace(/\s*\(Recommended\)(?=")/, "");
   if (verdict?.decision === "allow" && typeof answer === "string") return `The person answered: ${answer.replace(/\s*\(Recommended\)$/, "")}`;
@@ -599,12 +627,18 @@ async function handle(message) {
       send({ id: message.id, error: { code: -32602, message: `Unknown tool ${name}` } });
       return;
     }
-    const input = questionInput(message.params?.arguments ?? {});
+    const args = message.params?.arguments ?? {};
+    const waitingFor = askSliceMs() && typeof args.waiting_for === "string" && args.waiting_for.trim() ? args.waiting_for.trim() : null;
+    if (askSliceMs() && !waitingFor && !String(args.question ?? "").trim()) {
+      send({ id: message.id, result: { content: [{ type: "text", text: "Give a question and its options." }], isError: true } });
+      return;
+    }
+    const input = waitingFor ? { questions: [] } : questionInput(args);
     const call = new AbortController();
     waiting.set(message.id, call);
     const stop = heartbeat(message);
     try {
-      const verdict = await ask(input, call.signal);
+      const verdict = await ask(input, call.signal, waitingFor);
       // Cancelled by the agent: MCP sends no reply to a cancelled request.
       if (call.signal.aborted) return;
       send({ id: message.id, result: { content: [{ type: "text", text: answerText(input, verdict) }] } });

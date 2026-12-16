@@ -31,3 +31,32 @@ test("the run MCP server gets its instructions with its environment, by the kind
   assert.equal(mcpEnv("credential", true).ENSEMBLE_INSTRUCTIONS, runMcpInstructions("chat"));
   assert.equal(mcpEnv("credential", true, { chat: true, surface: "code" }).ENSEMBLE_INSTRUCTIONS, runMcpInstructions("code"));
 });
+
+test("an agent with its own MCP time limit gets ask_person in slices: its limit in the environment, waiting_for in the tool, and the id to call again with", async () => {
+  const { ASK_SLICE_MS } = await import("./ask-slices.js");
+  const server = (await import("../../../../../scripts/ensemble-ask-mcp.mjs")) as unknown as {
+    askTool: (env: Record<string, string>) => { description: string; inputSchema: { properties: Record<string, unknown>; required: string[] } };
+    toolsFor: (env: Record<string, string>) => Array<{ name: string; inputSchema: { required: string[] } }>;
+    answerText: (input: { questions: Array<{ question: string }> }, verdict: Record<string, unknown>) => string;
+  };
+  setLocalPort(9);
+  assert.equal(mcpEnv("credential", false).ENSEMBLE_ASK_SLICE_MS, undefined, "Claude Code, Codex and Copilot wait a day");
+  assert.equal(mcpEnv("credential", false, undefined, ASK_SLICE_MS.cursor).ENSEMBLE_ASK_SLICE_MS, "45000");
+  assert.ok(ASK_SLICE_MS["gemini-cli"]! < 10 * 60_000, "under Gemini CLI's 10 minutes");
+  for (const limit of Object.values(ASK_SLICE_MS)) assert.ok(limit < 10 * 60_000);
+
+  assert.deepEqual(server.askTool({}).inputSchema.required, ["question", "options"]);
+  const sliced = server.askTool({ ENSEMBLE_ASK_SLICE_MS: "45000" });
+  assert.ok("waiting_for" in sliced.inputSchema.properties);
+  assert.deepEqual(sliced.inputSchema.required, []);
+  assert.match(sliced.description, /call it again with only waiting_for/);
+  assert.equal(server.toolsFor({ ENSEMBLE_ASK_SLICE_MS: "45000" })[0]?.name, "ask_person");
+
+  const id = "8b0c1a52-5b8e-4b8f-9a27-2c1d2f6c9e10";
+  const waiting = server.answerText({ questions: [] }, { decision: "deny", message: "The person has not answered yet.", waitingFor: id });
+  assert.match(waiting, new RegExp(`\\{"waiting_for": "${id}"\\}`));
+  assert.match(waiting, /Do not ask the question again/);
+  // A later call carries no question: the answer names it.
+  assert.equal(server.answerText({ questions: [] }, { decision: "allow", updatedInput: { answers: { "Keep it?": "Yes" } }, question: "Keep it?" }), "The person answered: Yes");
+  assert.equal(server.answerText({ questions: [] }, { decision: "deny", message: "That question is no longer open." }), "No answer: That question is no longer open.");
+});

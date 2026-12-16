@@ -19,6 +19,7 @@
  * Launch details follow T3 Code's drivers (`packages/provider-grok`, `provider-opencode`,
  * `apps/server/src/provider/acp` in pingdotgg/t3code, MIT License, Copyright (c) 2026 T3 Tools Inc.).
  */
+import { ASK_SLICE_MS } from "./ask-slices.js";
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -442,7 +443,7 @@ export async function runAcp(
     );
   }
   const credential = registerEngineRun(ctx);
-  const ensembleMcp = mcpEnv(credential, options.chat === true, ctx.job.context);
+  const ensembleMcp = mcpEnv(credential, options.chat === true, ctx.job.context, ASK_SLICE_MS[id]);
   const model = str(options.model) && options.model !== "default" ? options.model!.trim() : null;
   const launch = await agent.launch({ root: ctx.root, sandboxed: ctx.sandboxed, trusted: engineTrust(ctx), model, extraEnv: { ...ctx.secretEnv, ...readOnlyEnv(ctx), ...ensembleMcp } });
   if (!launch) {
