@@ -57,6 +57,37 @@ export async function deleteFromBin(db: Db, userId: string, options: { id?: stri
   return gone + out;
 }
 
+/**
+ * A project went to Trash at `at`: its Code threads go to the Bin with it, with the same `deletedAt`, and so do
+ * their roles' child threads (which carry no project of their own). Returns each thread as it was and as it is
+ * now, for the project's Undo entry: Undo brings them back with the project, and Trash's restore of the
+ * project brings back those still in the Bin (`restoreProjectThreads`). Their agent sessions go as any
+ * deleted thread's do, once they leave the Bin (docs/41 §6).
+ */
+export async function binProjectThreads(db: Db, userId: string, projectId: string, at: Date) {
+  const threads = await db.task.findMany({ where: { userId, projectId, deletedAt: null, sourceRef: { startsWith: CODE_THREAD_PREFIX } } });
+  if (!threads.length) return [];
+  const ids = threads.map((row) => row.id);
+  const children = await db.task.findMany({ where: { userId, parentTaskId: { in: ids }, deletedAt: null, id: { notIn: ids } } });
+  const moved = [...threads, ...children];
+  await db.task.updateMany({ where: { userId, id: { in: moved.map((row) => row.id) }, deletedAt: null }, data: { deletedAt: at } });
+  const after = new Map((await db.task.findMany({ where: { userId, id: { in: moved.map((row) => row.id) } } })).map((row) => [row.id, row]));
+  return moved.map((row) => ({ before: row, after: after.get(row.id) ?? { ...row, deletedAt: at } }));
+}
+
+/**
+ * A project restored from Trash brings back the Code threads that went to the Bin with it (`binProjectThreads`:
+ * the same `deletedAt`) and are still there, with their roles' child threads. Returns how many came back.
+ */
+export async function restoreProjectThreads(db: Db, userId: string, projectId: string, deletedAt: Date, now = new Date()): Promise<number> {
+  if (deletedAt < binStart(now)) return 0;
+  const threads = await db.task.findMany({ where: { userId, projectId, deletedAt, sourceRef: { startsWith: CODE_THREAD_PREFIX } }, select: { id: true } });
+  if (!threads.length) return 0;
+  const ids = threads.map((row) => row.id);
+  const restored = await db.task.updateMany({ where: { userId, deletedAt, OR: [{ id: { in: ids } }, { parentTaskId: { in: ids } }] }, data: { deletedAt: null } });
+  return restored.count;
+}
+
 /** A thread brought back from the Bin brings back its roles' child threads deleted with it (`deletedAt`). */
 export async function restoreTeam(db: Db, userId: string, id: string, deletedAt: Date): Promise<number> {
   const restored = await db.task.updateMany({ where: { userId, parentTaskId: id, deletedAt }, data: { deletedAt: null } });

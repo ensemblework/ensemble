@@ -725,6 +725,19 @@ export async function afterThreadDeleted(app: FastifyInstance, userId: string, t
   await stopTeam(app, userId, taskId, "deleted");
 }
 
+/**
+ * After a project went to Trash: its Code threads went to the Bin with it (`binProjectThreads`), and the roles at work
+ * of those that led a team stop, as when one such thread is deleted (`afterThreadDeleted`).
+ */
+export async function afterProjectDeleted(app: FastifyInstance, userId: string, projectId: string): Promise<void> {
+  const project = await app.prisma.project.findFirst({ where: { id: projectId, userId }, select: { deletedAt: true } });
+  if (!project?.deletedAt) return;
+  const threads = await app.prisma.task.findMany({ where: { userId, projectId, deletedAt: project.deletedAt }, select: { id: true } });
+  if (!threads.length) return;
+  const leads = await app.prisma.task.findMany({ where: { userId, parentTaskId: { in: threads.map((row) => row.id) } }, select: { parentTaskId: true }, distinct: ["parentTaskId"] });
+  for (const row of leads) await stopTeam(app, userId, row.parentTaskId!, "deleted").catch(() => undefined);
+}
+
 /** The live runs of a lead thread's children: what "Stop team" and stopping the lead stop. */
 export async function liveChildRuns(prisma: Db, userId: string, leadTaskId: string): Promise<string[]> {
   const children = await prisma.task.findMany({ where: { userId, parentTaskId: leadTaskId }, select: { id: true } });

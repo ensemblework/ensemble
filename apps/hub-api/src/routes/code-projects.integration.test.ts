@@ -67,11 +67,59 @@ test("the sidebar lists projects picked there or with threads, never the rest", 
   const still = ((await me.inject({ method: "GET", url: "/api/projects" })).json().projects as Array<{ id: string }>).map((row) => row.id);
   assert.ok(still.includes(picked));
 
-  // A project in Trash leaves the sidebar, and its threads show by their folder.
+  // A project in Trash leaves the sidebar, and its threads go to the Bin with it.
   await me.inject({ method: "DELETE", url: `/api/projects/${used}` });
   assert.deepEqual((await me.inject({ method: "GET", url: "/api/agent/projects" })).json().projects, []);
-  const threads = (await me.inject({ method: "GET", url: "/api/agent/threads" })).json().threads as Array<{ project: unknown }>;
-  assert.ok(threads.every((row) => row.project === null));
+  assert.deepEqual((await me.inject({ method: "GET", url: "/api/agent/threads" })).json().threads, []);
+});
+
+test("deleting a project takes its threads and their teams to the Bin, and Undo or a restore brings them back", async () => {
+  const me = await h.asUser();
+  const make = async (name: string) => (await me.inject({ method: "POST", url: "/api/projects", payload: { name } })).json().project.id as string;
+  const billing = await make("Billing");
+  const docs = await make("Docs");
+  const thread = async (title: string, projectId: string | null) => (await me.inject({ method: "POST", url: "/api/agent/threads", payload: { folder: "/work/billing", title, projectId } })).json().thread.id as string;
+  const lead = await thread("Fix invoices", billing);
+  const other = await thread("Retry webhooks", billing);
+  const elsewhere = await thread("Write the guide", docs);
+  const loose = await thread("Look around", null);
+  // A role's thread under the lead (roles/team-run.ts): it carries no project of its own.
+  const role = await h.prisma.task.create({ data: { userId: me.id, title: "Builder · Fix invoices", owner: "agent", status: "todo", sourceKind: "other", sourceRef: (await h.prisma.task.findUniqueOrThrow({ where: { id: lead } })).sourceRef, createdBy: "agent", parentTaskId: lead }, select: { id: true } });
+  // A board task in the project is not a thread: it stays.
+  const board = (await me.inject({ method: "POST", url: "/api/tasks", payload: { title: "Send the invoices", projectId: billing } })).json().task.id as string;
+
+  const listed = async () => ((await me.inject({ method: "GET", url: "/api/agent/threads" })).json().threads as Array<{ id: string }>).map((row) => row.id).sort();
+  const bin = async () => ((await me.inject({ method: "GET", url: "/api/agent/threads?bin=1" })).json().threads as Array<{ id: string }>).map((row) => row.id).sort();
+  const everything = [lead, other, elsewhere, loose, role.id].sort();
+  assert.deepEqual(await listed(), everything);
+
+  const deleted = await me.inject({ method: "DELETE", url: `/api/projects/${billing}` });
+  assert.equal(deleted.statusCode, 200);
+  assert.equal(deleted.json().threads, 2, "it counts the project's own threads");
+  assert.deepEqual(await listed(), [elsewhere, loose].sort());
+  assert.deepEqual(await bin(), [lead, other, role.id].sort());
+  const project = await h.prisma.project.findUniqueOrThrow({ where: { id: billing } });
+  const binned = await h.prisma.task.findMany({ where: { id: { in: [lead, other, role.id] } }, select: { deletedAt: true } });
+  assert.ok(binned.every((row) => row.deletedAt?.getTime() === project.deletedAt?.getTime()), "they go at the same moment as the project");
+  assert.equal((await h.prisma.task.findUniqueOrThrow({ where: { id: board } })).deletedAt, null);
+
+  // Undo brings the project and its threads back together.
+  const undone = await me.inject({ method: "POST", url: "/api/undo", payload: { entryId: deleted.json().undoEntryId } });
+  assert.equal(undone.statusCode, 200);
+  assert.deepEqual(await listed(), everything);
+  assert.deepEqual(await bin(), []);
+
+  // Deleted again and restored from Trash: the threads still in the Bin come back with it; one deleted on its own stays.
+  await me.inject({ method: "DELETE", url: `/api/tasks/${other}` });
+  const again = await me.inject({ method: "DELETE", url: `/api/projects/${billing}` });
+  assert.equal(again.json().threads, 1);
+  assert.deepEqual(await bin(), [lead, other, role.id].sort());
+  const restored = await me.inject({ method: "POST", url: "/api/deleted/restore", payload: { kind: "project", id: billing } });
+  assert.equal(restored.statusCode, 200);
+  assert.deepEqual(await listed(), [lead, elsewhere, loose, role.id].sort());
+  assert.deepEqual(await bin(), [other]);
+  const back = (await me.inject({ method: "GET", url: "/api/agent/threads" })).json().threads as Array<{ id: string; project: { id: string } | null }>;
+  assert.equal(back.find((row) => row.id === lead)?.project?.id, billing);
 });
 
 test("another person's project cannot hold a thread or join the sidebar", async () => {
@@ -121,4 +169,19 @@ test("a team saved after a project leaves the sidebar does not bring it back", a
 
   const listed = (await me.inject({ method: "GET", url: "/api/agent/projects" })).json().projects as Listed[];
   assert.deepEqual(listed.map((row) => row.id), [used]);
+});
+
+test("a project the assistant moves to Trash takes its threads too, and its restore brings them back", async () => {
+  const { restoreOne, softDelete } = await import("../services/records.js");
+  const me = await h.asUser();
+  const project = (await me.inject({ method: "POST", url: "/api/projects", payload: { name: "Search" } })).json().project.id as string;
+  const thread = (await me.inject({ method: "POST", url: "/api/agent/threads", payload: { folder: null, title: "Rank results", projectId: project } })).json().thread.id as string;
+  await h.prisma.$transaction((tx) => softDelete(tx, me.id, "project", project, "agent"));
+  const gone = await h.prisma.task.findUniqueOrThrow({ where: { id: thread } });
+  const trashed = await h.prisma.project.findUniqueOrThrow({ where: { id: project } });
+  assert.equal(gone.deletedAt?.getTime(), trashed.deletedAt?.getTime());
+  const entry = await h.prisma.undoEntry.findFirstOrThrow({ where: { userId: me.id }, orderBy: { createdAt: "desc" } });
+  assert.match(JSON.stringify(entry.ops), new RegExp(thread), "the Undo entry holds the thread");
+  await restoreOne(h.prisma, me.id, "project", project);
+  assert.equal((await h.prisma.task.findUniqueOrThrow({ where: { id: thread } })).deletedAt, null);
 });

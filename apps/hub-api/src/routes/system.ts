@@ -10,7 +10,7 @@ import { complete, runtime } from "../lib/runtime.js";
 import { hasModule, MODULE_DENIED } from "@ensemble/shared-types";
 import { appendLedger } from "../lib/ledger.js";
 import { loadSettings } from "../lib/settings.js";
-import { deleteFromBin, notOutOfBin, NOT_THREAD } from "../workspace/thread-bin.js";
+import { deleteFromBin, notOutOfBin, NOT_THREAD, restoreProjectThreads } from "../workspace/thread-bin.js";
 import { sseHub } from "../lib/sse.js";
 import { restoreRoles } from "../roles/store.js";
 import { encrypt } from "../lib/secrets.js";
@@ -393,6 +393,15 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
             }
           }
           return (await tx.meetingSession.updateMany({ where: { ...where, id: { in: sessions.map((session) => session.id) } }, data: { deletedAt: null } })).count;
+        });
+        continue;
+      }
+      if (kind === "project") {
+        // A project brings back its Code threads that went to the Bin with it (workspace/thread-bin.ts).
+        restored += await prisma.$transaction(async (tx) => {
+          const projects = await tx.project.findMany({ where, select: { id: true, deletedAt: true } });
+          for (const project of projects) if (project.deletedAt) await restoreProjectThreads(tx, request.userId, project.id, project.deletedAt);
+          return (await tx.project.updateMany({ where: { ...where, id: { in: projects.map((project) => project.id) } }, data: { deletedAt: null } })).count;
         });
         continue;
       }
