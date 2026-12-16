@@ -77,6 +77,41 @@ test("each run says which run started it, how many it started, and its project a
   assert.equal((await list()).find((row) => row.id === build.run.id)!.project, null);
 });
 
+test("Recent runs as a tree pages by the runs nothing listed started, each with every run it started, wherever they fall in time", async () => {
+  const other = await h.asUser();
+  const make = async (title: string, minutes: number, parentJobId?: string) => {
+    const task = await h.prisma.task.create({ data: { userId: other.id, title, createdBy: "me" } });
+    const row = await h.prisma.run.create({ data: { userId: other.id, taskId: task.id, worker: "workspace", outcome: "success", startedAt: minutesAgo(minutes) } });
+    const job = await h.prisma.workspaceJob.create({ data: { userId: other.id, taskId: task.id, runId: row.id, status: "succeeded", kind: "code", executionMode: "native", model: "m", provider: "copilot-cli", parentJobId } });
+    return { run: row, job };
+  };
+  const lead = await make("Lead", 90);
+  const builder = await make("Builder · Wrapper", 10, lead.job.id);
+  const nested = await make("Builder's helper", 5, builder.job.id);
+  const newer = await make("A run of its own", 30);
+  const newest = await make("The newest run", 1);
+  const page = async (query: string) => (await other.inject({ method: "GET", url: `/api/runs?tree=1&${query}` })).json<{ total: number; tops: number; runs: Row[] }>();
+
+  // The lead's steps started after two other runs, yet the second page brings them with their lead, and only there.
+  const first = await page("take=2");
+  assert.deepEqual([first.total, first.tops], [3, 2]);
+  assert.deepEqual(first.runs.map((row) => row.id), [newest.run.id, newer.run.id]);
+  const second = await page("take=2&skip=2");
+  assert.equal(second.tops, 1);
+  assert.deepEqual(second.runs.map((row) => row.id), [lead.run.id, builder.run.id, nested.run.id]);
+  assert.equal(second.runs[2]!.parentRunId, builder.run.id);
+
+  // A deleted lead leaves its step a run of its own, on the page its time puts it.
+  assert.equal((await other.inject({ method: "DELETE", url: `/api/runs/${lead.run.id}` })).statusCode, 204);
+  const after = await page("take=10");
+  assert.deepEqual([after.total, after.tops], [3, 3]);
+  assert.deepEqual(after.runs.map((row) => row.id), [newest.run.id, builder.run.id, newer.run.id, nested.run.id]);
+
+  // Without tree a page is of every run, as before.
+  const flat = (await other.inject({ method: "GET", url: "/api/runs?take=2" })).json<{ total: number; tops?: number; runs: Row[] }>();
+  assert.deepEqual([flat.total, flat.tops, flat.runs.map((row) => row.id)], [4, undefined, [newest.run.id, nested.run.id]]);
+});
+
 test("another account's runs are never a parent or a child", async () => {
   const other = await h.asUser();
   const theirTask = await h.prisma.task.create({ data: { userId: other.id, title: "Their lead", createdBy: "me" } });

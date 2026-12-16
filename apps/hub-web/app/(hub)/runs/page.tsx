@@ -15,7 +15,7 @@ import { groupRuns, RUN_FOLDED_KEY, RUN_GROUPING_KEY, RUN_GROUPING_LABELS, RUN_G
 import { useModuleOn } from "@/lib/use-module";
 
 const LIVE_JOB = new Set(["queued", "claimed", "running", "stopping", "waiting_approval"]);
-/** Run history: the first page loads with the page (lib/prefetch.ts warms it); Show more adds pages of this size. */
+/** Run history: the first page loads with the page (lib/prefetch.ts warms it); Show more adds pages of this size, counted in runs nothing listed started. */
 const FIRST_PAGE = 10;
 const PAGE = 25;
 
@@ -40,9 +40,11 @@ export default function RunsPage() {
       return { queryKey: ["runs", "page", skip], queryFn: () => api.runs(PAGE, skip), enabled: historyOn };
     }),
   });
-  // A run that started since the first page loaded shifts the pages by one; a row is shown once.
+  // A run that started since the first page loaded shifts the pages by one; a row is shown once. A page holds runs
+  // nothing listed started, each with the runs it started, so a team's steps come with their lead whenever they started.
   const rows = [...(runs.data?.runs ?? []), ...pages.flatMap((page) => page.data?.runs ?? [])].filter((run, index, all) => all.findIndex((other) => other.id === run.id) === index);
   const total = runs.data?.total ?? 0;
+  const shown = (runs.data?.tops ?? 0) + pages.reduce((count, page) => count + (page.data?.tops ?? 0), 0);
   const loadingMore = pages.some((page) => page.isLoading);
   const openId = params.get("run");
   const open = (id: string) => router.replace(`/runs?run=${id}`, { scroll: false });
@@ -75,9 +77,9 @@ export default function RunsPage() {
                   </section>
                 ))}
                 <div className="mt-4 text-[13px]">
-                  {total > rows.length ? (
+                  {total > shown ? (
                     <button type="button" className="text-accent underline-offset-2 hover:underline disabled:opacity-60" disabled={loadingMore} onClick={() => setMore(more + 1)}>
-                      {loadingMore ? "Loading…" : `Show ${Math.min(PAGE, total - rows.length)} more`}
+                      {loadingMore ? "Loading…" : `Show ${Math.min(PAGE, total - shown)} more`}
                     </button>
                   ) : (
                     <span className="text-muted">That is every run.</span>

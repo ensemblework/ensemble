@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { basename } from "node:path";
 import type { FastifyInstance } from "fastify";
+import { Prisma } from "@prisma/client";
 import { CLOUD_OFFERS, cloudModel, cloudRunOf, ENGINE_LABELS, isCodeEngine, MODULE_DENIED, moduleForPath, hasModule, runPlanUsageOf, usageChanges, type CloudAgent, type CloudStatus, type SubscriptionProvider, type UsageChange } from "@ensemble/shared-types";
 import { appendLedger } from "../lib/ledger.js";
 import { billingOf, hasPrice, providerFor, shownCost, type Billing } from "../lib/pricing.js";
@@ -115,6 +116,13 @@ const TASK_PLACE = {
   project: { select: { id: true, name: true, deletedAt: true } },
   repo: { select: { fullName: true, deletedAt: true } },
 } as const;
+
+/** A row of Recent runs: its task, its steps' figures and its job. */
+const RUN_LIST_INCLUDE = {
+  task: { select: TASK_PLACE },
+  steps: { select: { model: true, credits: true, status: true, tokensIn: true, tokensOut: true } },
+  workspaceJob: { select: JOB_FACTS },
+} satisfies Prisma.RunInclude;
 
 type TaskPlace = { project: { id: string; name: string; deletedAt: Date | null } | null; repo: { fullName: string; deletedAt: Date | null } | null };
 
@@ -313,6 +321,9 @@ function median(values: number[]): number | null {
 
 /** The run sheet lists at most this many runs a run started; the count says how many there are. */
 const CHILD_RUNS_SHOWN = 50;
+/** Recent runs as a tree (`tree=1`): how deep, and how many runs at most, under one page's runs. */
+const RUN_DESCENT = 6;
+const STARTED_SHOWN = 500;
 
 /** A job still on the board: its run cannot be deleted, and Run again waits for it to end. */
 const LIVE_JOB = ["queued", "claimed", "running", "stopping", "waiting_approval"];
@@ -359,24 +370,35 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
 
   // ── runs ────────────────────────────────────────────────────────────────
 
-  /** Run history, newest first, a page at a time (`skip`, `take` up to 200). */
+  /**
+   * Run history, newest first, a page at a time (`skip`, `take` up to 200). With `tree=1` (Runs › Recent runs) a page is
+   * of runs nothing listed started, each with every run it started (a team's role steps, theirs), so a step is never
+   * a row of its own while its lead is on a later page: `total` and `tops` count those runs alone.
+   */
   app.get("/api/runs", async (request) => {
-    const { take, skip } = z.object({ take: z.coerce.number().int().min(0).default(20), skip: z.coerce.number().int().min(0).default(0) }).parse(request.query);
+    const { take, skip, tree } = z
+      .object({ take: z.coerce.number().int().min(0).default(20), skip: z.coerce.number().int().min(0).default(0), tree: z.enum(["0", "1"]).optional() })
+      .parse(request.query);
     const userId = request.userId;
-    const runs = await prisma.run.findMany({
-      where: { userId, deletedAt: null },
-      orderBy: [{ startedAt: "desc" }, { id: "desc" }],
-      skip,
-      take: Math.min(take, 200),
-      include: {
-        task: { select: TASK_PLACE },
-        steps: { select: { model: true, credits: true, status: true, tokensIn: true, tokensOut: true } },
-        workspaceJob: { select: JOB_FACTS },
-      },
-    });
+    const include = RUN_LIST_INCLUDE;
+    const limit = Math.min(take, 200);
+    let runs;
+    let total: number;
+    let tops: number | undefined;
+    if (tree === "1") {
+      const page = await topRuns(userId, skip, limit);
+      const listed = page.ids.length ? await prisma.run.findMany({ where: { id: { in: page.ids }, userId, deletedAt: null }, include }) : [];
+      const order = new Map(page.ids.map((id, index) => [id, index]));
+      listed.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+      runs = [...listed, ...(await startedBy(userId, listed.flatMap((run) => (run.workspaceJob ? [run.workspaceJob.id] : []))))];
+      total = page.total;
+      tops = listed.length;
+    } else {
+      runs = await prisma.run.findMany({ where: { userId, deletedAt: null }, orderBy: [{ startedAt: "desc" }, { id: "desc" }], skip, take: limit, include });
+      total = await prisma.run.count({ where: { userId, deletedAt: null } });
+    }
     const jobIds = runs.flatMap((run) => (run.workspaceJob ? [run.workspaceJob.id] : []));
-    const [total, latest, family, started] = await Promise.all([
-      prisma.run.count({ where: { userId, deletedAt: null } }),
+    const [latest, family, started] = await Promise.all([
       latestJobs(runs.map((run) => run.taskId), userId),
       runFamily(userId, runs.map((run) => run.workspaceJob?.parentJobId ?? null), jobIds),
       // The node that started a run (its own session or a crew step's): its face, and the chat it opens in the Nodes tab.
@@ -384,6 +406,7 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     ]);
     return {
       total,
+      ...(tops === undefined ? {} : { tops }),
       runs: runs.map((run) => {
         const job = run.workspaceJob ? jobFacts(run.workspaceJob) : null;
         const model = job?.modelUsed ?? run.requestedModel ?? run.plannerModel ?? run.steps.find((step) => step.model)?.model ?? null;
@@ -424,6 +447,43 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
       }),
     };
   });
+
+  /**
+   * A page of the person's runs that no run of theirs still listed started (no lead, or the lead's run deleted or
+   * someone else's), newest first, and how many there are.
+   */
+  async function topRuns(userId: string, skip: number, take: number): Promise<{ ids: string[]; total: number }> {
+    const top = Prisma.sql`
+      FROM runs r
+      LEFT JOIN workspace_jobs j ON j.run_id = r.id
+      WHERE r.user_id = ${userId} AND r.deleted_at IS NULL
+        AND (j.parent_job_id IS NULL OR NOT EXISTS (
+          SELECT 1 FROM workspace_jobs p JOIN runs pr ON pr.id = p.run_id
+          WHERE p.id = j.parent_job_id AND p.user_id = ${userId} AND pr.deleted_at IS NULL
+        ))`;
+    const [rows, counted] = await Promise.all([
+      take ? prisma.$queryRaw<Array<{ id: string }>>`SELECT r.id ${top} ORDER BY r.started_at DESC, r.id DESC OFFSET ${skip} LIMIT ${take}` : Promise.resolve([]),
+      prisma.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) AS count ${top}`,
+    ]);
+    return { ids: rows.map((row) => row.id), total: Number(counted[0]?.count ?? 0) };
+  }
+
+  /** Every run the given jobs started, and the runs those started, down to `RUN_DESCENT` levels and `STARTED_SHOWN` runs. */
+  async function startedBy(userId: string, jobIds: string[]) {
+    const found: Array<Prisma.RunGetPayload<{ include: typeof RUN_LIST_INCLUDE }>> = [];
+    let frontier = jobIds;
+    for (let level = 0; level < RUN_DESCENT && frontier.length && found.length < STARTED_SHOWN; level += 1) {
+      const rows = await prisma.run.findMany({
+        where: { userId, deletedAt: null, workspaceJob: { is: { parentJobId: { in: frontier } } } },
+        orderBy: [{ startedAt: "asc" }, { id: "asc" }],
+        take: STARTED_SHOWN - found.length,
+        include: RUN_LIST_INCLUDE,
+      });
+      found.push(...rows);
+      frontier = rows.flatMap((row) => (row.workspaceJob ? [row.workspaceJob.id] : []));
+    }
+    return found;
+  }
 
   /**
    * Which run started which (`parentJobId`: a team's role under the lead's turn that handed it out,
