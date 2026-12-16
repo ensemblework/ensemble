@@ -1097,6 +1097,8 @@ export type AgentJob = {
   continueFromJobId: string | null;
   /** The lead's turn that handed this step to a role (a team's child run); Runs nests it there. */
   parentJobId?: string | null;
+  /** On the board (`/api/workspace`): that lead's turn, so the lanes nest the step under its lead. */
+  parent?: { jobId: string; taskId: string; title: string; status: string; runId: string | null } | null;
   /** Carrying on a run cut off when its computer restarted: why, and which carry-on of how many. */
   resume?: { reason: string; attempt: number; of: number } | null;
   /** The agent session the computer chose to continue because it fit the task, and why. */

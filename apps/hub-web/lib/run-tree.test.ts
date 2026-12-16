@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { foldLabel, groupRuns, MAX_RUN_DEPTH, runTree, treeRuns, type RunNode } from "./run-tree.js";
+import { foldLabel, groupRuns, laneTeams, MAX_RUN_DEPTH, runTree, treeRuns, type RunNode } from "./run-tree.js";
 
 type Row = { id: string; startedAt: string; parentRunId?: string | null; project?: { id: string; name: string } | null; repo?: string | null };
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 16, 10, minute)).toISOString();
@@ -51,4 +51,25 @@ test("groups by the top run's project or repository, newest group first, the res
 test("the fold says what it hides or shows", () => {
   assert.equal(foldLabel(1, false), "Hide 1 run it started");
   assert.equal(foldLabel(3, true), "Show 3 runs it started");
+});
+
+type Card = { id: string; taskId: string; parent?: { taskId: string; title: string } | null };
+const card = (id: string, taskId: string, lead?: string): Card => ({ id, taskId, parent: lead ? { taskId: lead, title: `Lead ${lead}` } : null });
+const lanes = (jobs: Card[]) => laneTeams(jobs).map((item) => [item.job?.id ?? `by ${item.parent?.taskId}`, item.steps.map((step) => step.id)]);
+
+test("a live lane nests a team's role steps under the lead's card when it is in the lane, else under one line for the lead", () => {
+  // The lead's card leads its team, wherever its steps came in the lane.
+  assert.deepEqual(lanes([card("review", "t-review", "lead"), card("other", "t-other"), card("lead-turn", "lead"), card("build", "t-build", "lead")]), [
+    ["lead-turn", ["review", "build"]],
+    ["other", []],
+  ]);
+  // The lead's turn is not in this lane: one Started by item per lead, steps of two leads apart.
+  const items = laneTeams([card("a", "t-a", "lead-1"), card("x", "t-x"), card("b", "t-b", "lead-2"), card("c", "t-c", "lead-1")]);
+  assert.deepEqual(items.map((item) => [item.job?.id ?? `by ${item.parent?.taskId}`, item.steps.map((step) => step.id)]), [
+    ["by lead-1", ["a", "c"]],
+    ["x", []],
+    ["by lead-2", ["b"]],
+  ]);
+  assert.equal(items[0]!.parent?.title, "Lead lead-1");
+  assert.deepEqual(lanes([]), []);
 });

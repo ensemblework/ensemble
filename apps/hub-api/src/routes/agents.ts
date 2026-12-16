@@ -99,6 +99,9 @@ function continuedSession(context: unknown): { title: string | null; why: string
   return { title: typeof choice.title === "string" ? choice.title : null, why: typeof choice.why === "string" ? choice.why : null };
 }
 
+/** The lead's turn that handed a role its step, as a board card names it. */
+type BoardParent = { jobId: string; taskId: string; title: string; status: string; runId: string | null };
+
 export function card(job: JobRow, position?: number, options: { paths?: boolean } = {}) {
   const mine = yours(job);
   // A run on this server keeps its folder path to itself unless the caller may see this server's folders.
@@ -260,12 +263,15 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
       return question ? { kind: "question", id: question.id, text: question.title } : null;
     };
     const queued = jobs.filter((job) => job.status === "queued");
+    // A team's role step names the lead's turn that handed it out, so the lanes nest it under its lead.
+    const parentOf = await boardParents(userId, jobs);
+    const boardCard = (job: (typeof jobs)[number], position?: number) => ({ ...card(job, position, { paths: host }), parent: parentOf(job.parentJobId) });
     const recent = (statuses: string[]) =>
       jobs
         .filter((job) => statuses.includes(job.status))
         .sort((a, b) => (b.finishedAt?.getTime() ?? 0) - (a.finishedAt?.getTime() ?? 0))
         .slice(0, 12)
-        .map((job) => card(job, undefined, { paths: host }));
+        .map((job) => boardCard(job));
     return {
       // This server's own folder and sandbox only for whoever may use them (the operator, or the desktop app).
       root: host ? await workspaceRoot() : null,
@@ -274,12 +280,25 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
       sandboxAvailable: host && sandboxAvailable(),
       serverRunner: serverRunnerEnabled(),
       // Why each one has not started: the pause, a task it must wait for, or every slot in use.
-      queued: queued.map((job, index) => ({ ...card(job, index + 1, { paths: host }), ...queueWaitOf(job, jobs, settings.orchestration.maxConcurrentJobs, paused) })),
-      running: jobs.filter((job) => job.status === "running" || job.status === "stopping" || job.status === "claimed").map((job) => card(job, undefined, { paths: host })),
-      waiting: waitingJobs.map((job) => ({ ...card(job, undefined, { paths: host }), request: requestOf(job) })),
+      queued: queued.map((job, index) => ({ ...boardCard(job, index + 1), ...queueWaitOf(job, jobs, settings.orchestration.maxConcurrentJobs, paused) })),
+      running: jobs.filter((job) => job.status === "running" || job.status === "stopping" || job.status === "claimed").map((job) => boardCard(job)),
+      waiting: waitingJobs.map((job) => ({ ...boardCard(job), request: requestOf(job) })),
       ...(finished ? { stopped: recent(["interrupted", "blocked", "failed", "cancelled"]), completed: recent(["succeeded"]) } : {}),
     };
   });
+
+  /**
+   * The lead's turn behind each role step on the board (`parentJobId`, roles/team-run.ts): its thread, title,
+   * how it stands and its run when that run is not deleted. Scoped to the account; a parent of another account is none.
+   */
+  async function boardParents(userId: string, jobs: Array<{ parentJobId: string | null }>): Promise<(jobId: string | null) => BoardParent | null> {
+    const wanted = [...new Set(jobs.flatMap((job) => (job.parentJobId ? [job.parentJobId] : [])))];
+    const rows = wanted.length
+      ? await prisma.workspaceJob.findMany({ where: { userId, id: { in: wanted } }, select: { id: true, taskId: true, status: true, task: { select: { title: true } }, run: { select: { id: true, deletedAt: true } } } })
+      : [];
+    const byId = new Map(rows.map((row) => [row.id, { jobId: row.id, taskId: row.taskId, title: row.task.title, status: row.status, runId: row.run && !row.run.deletedAt ? row.run.id : null } satisfies BoardParent]));
+    return (jobId) => (jobId ? (byId.get(jobId) ?? null) : null);
+  }
 
   app.get("/api/agent/jobs", async (request) => {
     const { taskId } = z.object({ taskId: z.string().uuid() }).parse(request.query);
