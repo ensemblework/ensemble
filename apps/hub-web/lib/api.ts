@@ -2341,7 +2341,8 @@ export const api = bindClient({
   },
 
   // runs & workspace
-  runs: (take = 20, skip = 0) => get<{ runs: RunSummary[]; total: number }>(`/api/runs${qs({ take, ...(skip ? { skip } : {}) })}`),
+  /** Recent runs: a page of the runs nothing listed started (`tops` of them, of `total`), each with the runs it started. */
+  runs: (take = 20, skip = 0) => get<{ runs: RunSummary[]; total: number; tops: number }>(`/api/runs${qs({ take, ...(skip ? { skip } : {}), tree: 1 })}`),
   run: (id: string) => get<{ run: RunDetail; job: RunJob | null }>(`/api/runs/${id}`),
   runFeedback: (id: string, text: string, start: boolean) => post<{ jobId: string | null }>(`/api/runs/${id}/feedback`, { id: crypto.randomUUID(), text, start }),
   deleteRun: (id: string) => del(`/api/runs/${id}`),
