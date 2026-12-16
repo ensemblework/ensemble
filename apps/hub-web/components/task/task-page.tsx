@@ -440,8 +440,12 @@ export function TaskPage({
               {shared ? null : <ShareButton compact target={{ kind: "task", resourceId: taskId, title: record.title }} />}
             </>
           ) : (
-            // The side peek draws too: a pen works there, and Draw lets a mouse or a finger.
-            <DrawButton page={{ kind: "task", id: taskId }} editable={canEdit} />
+            <>
+              {/* The side peek draws too: a pen works there, and Draw lets a mouse or a finger. */}
+              <DrawButton page={{ kind: "task", id: taskId }} editable={canEdit} />
+              {/* Ask a node from the peek as from the page: a pick opens the chat and the peek goes with the route. */}
+              {shared ? null : <AskNodeButton subject={{ kind: "task", id: taskId, title: record.title }} />}
+            </>
           )}
           {shared || !canEdit ? null : (
             <Popover align="right" maxHeight={520} trigger={(open, toggle) => <button type="button" className="icon-btn" aria-label="More task actions" aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} /></button>}>

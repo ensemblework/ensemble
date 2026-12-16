@@ -14,7 +14,8 @@ import { NodesFailed } from "./nodes-states";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import type { NodeChat, NodeShelf } from "@/lib/api";
 import { requestCompose, resetCompose } from "@/lib/node-compose";
-import { askTargets, ownerChat } from "./ask-node";
+import { AskNodeButton, askTargets, ownerChat } from "./ask-node";
+import { NODE_SHELF_KEY } from "./node-shelf";
 (globalThis as { React?: typeof React }).React = React;
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
 
@@ -334,6 +335,24 @@ test("whom Ask a node offers, and the chat of a node-owned task when it is mine"
   assert.equal(ownerChat({ owner: "node", assigneeNodeId: null, assigneeRoomId: "c1" }, chats)?.roomId, "c1");
   assert.equal(ownerChat({ owner: "node", assigneeNodeId: "someone-elses", assigneeRoomId: null }, chats), null, "another person's node has no chat of mine");
   assert.equal(ownerChat({ owner: "me", assigneeNodeId: "n1", assigneeRoomId: null }, chats), null);
+});
+
+test("the Ask a node button: shown in my own space where Node is offered (a task's page and its side peek), never in a shared space", () => {
+  const router = { push() {}, replace() {}, back() {}, forward() {}, refresh() {}, prefetch() {} } as never;
+  const render = (shared: boolean) => {
+    const client = new QueryClient();
+    client.setQueryData(["shell"], { user: { id: "u1" }, space: { id: "s1", shared } });
+    client.setQueryData(NODE_SHELF_KEY, shelf);
+    return renderToStaticMarkup(
+      <AppRouterContext.Provider value={router}>
+        <QueryClientProvider client={client}>
+          <AskNodeButton subject={{ kind: "task", id: "t1", title: "Launch plan" }} />
+        </QueryClientProvider>
+      </AppRouterContext.Provider>,
+    );
+  };
+  assert.match(render(false), /aria-label="Ask a node"/);
+  assert.equal(render(true), "", "a guest in someone's space has no Nodes tab");
 });
 
 test("the slot: the frame mounts on the first /nodes visit only, stays hidden on other tabs, goes with the account; the rail flag only on /nodes", async () => {
