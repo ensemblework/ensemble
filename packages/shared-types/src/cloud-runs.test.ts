@@ -3,6 +3,9 @@ import test from "node:test";
 import { CODE_ENGINES } from "./subscriptions.js";
 import { RunProfile } from "./assistant.js";
 import {
+  cloudQuotaBlock,
+  cloudQuotaOut,
+  cloudQuotaText,
   CLOUD_OFFERS,
   computerStartsCloudRuns,
   computerStartsCloudTurns,
@@ -79,4 +82,17 @@ test("a computer starts cloud runs from cloudRuns 1, and an Agents-tab message's
   assert.equal(computerStartsCloudTurns({ cloudRuns: 2 }), true);
   assert.equal(computerStartsCloudRuns({}), false);
   assert.equal(computerStartsCloudRuns(null), false);
+});
+
+test("a cloud allowance blocks only when reported used up, marked as one that stops, and not past its reset", () => {
+  const now = Date.parse("2026-12-16T09:00:00Z");
+  const spend = { id: "cursor-spend", label: "On-demand spend", usedPercent: 100, stops: true, resetsAt: "2027-01-01T00:00:00Z" };
+  assert.equal(cloudQuotaOut({ limits: [spend] }, now)?.id, "cursor-spend");
+  assert.equal(cloudQuotaBlock("cursor-agent", { limits: [spend] }, now), "Cursor cloud is out of on-demand spend until January 1. Wait for it to start over, or raise the spend limit in Cursor's dashboard.");
+  assert.equal(cloudQuotaOut({ limits: [{ ...spend, usedPercent: 99.5 }] }, now), null, "not used up yet");
+  assert.equal(cloudQuotaOut({ limits: [{ ...spend, stops: undefined }] }, now), null, "at 100% with paid use going on");
+  assert.equal(cloudQuotaOut({ limits: [{ ...spend, resetsAt: "2026-12-01T00:00:00Z" }] }, now), null, "an old reading past its reset");
+  assert.equal(cloudQuotaOut({}, now), null, "nothing reported never blocks");
+  assert.equal(cloudQuotaOut(null, now), null);
+  assert.equal(cloudQuotaText("copilot-cli", { label: "Actions minutes" }), "Copilot cloud is out of Actions minutes. Wait for it to start over, or raise your Actions budget in GitHub's billing settings.");
 });

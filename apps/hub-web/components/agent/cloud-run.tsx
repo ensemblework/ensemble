@@ -13,13 +13,18 @@ import { CLOUD_RUNS_SINCE, cloudFix, cloudSetupNeed, cloudSyncLine } from "@/lib
 import { InfoTip, Toggle, cx } from "../ui";
 import { UsageLine } from "./agent-picker";
 
-/** Under Runs on: which computer starts it, how the plan counts it, and how many Ensemble started there today. */
+/**
+ * Under Runs on: which computer starts it, how the plan counts it, the plan limits it shares with the agent on the
+ * computer (`limits`), the allowance only its cloud uses when the vendor reports one (`cloudLimits`: Copilot's Actions
+ * minutes, Cursor's on-demand spend), and how many Ensemble started there today.
+ */
 export function CloudRunNote({
   agent,
   starters,
   starterId,
   onStarter,
   limits,
+  cloudLimits,
   startedToday,
 }: {
   agent: CloudAgent;
@@ -27,6 +32,7 @@ export function CloudRunNote({
   starterId: string;
   onStarter: (id: string) => void;
   limits?: UsageWindow[];
+  cloudLimits?: UsageWindow[];
   startedToday?: number;
 }) {
   const offer = CLOUD_OFFERS[agent];
@@ -69,7 +75,25 @@ export function CloudRunNote({
           <UsageLine windows={limits} />
         </div>
       ) : null}
+      <CloudLimits agent={agent} windows={cloudLimits} />
       {startedToday ? <div className="text-faint">{startedToday} started from Ensemble in the last 24 hours</div> : null}
+    </div>
+  );
+}
+
+/** The allowance only an agent's cloud uses (Actions minutes, on-demand spend), apart from the plan limits it shares. */
+export function CloudLimits({ agent, windows }: { agent: CloudAgent; windows?: UsageWindow[] }) {
+  if (!windows?.length) return null;
+  const offer = CLOUD_OFFERS[agent];
+  return (
+    <div data-testid="cloud-only-limits">
+      <div className="flex items-center gap-1.5 text-faint">
+        <span>Only {offer.name} uses</span>
+        <InfoTip text={`${offer.name} counts this apart from the limits it shares with ${offer.name.replace(/ cloud$/, "")} on your computer. At 100% Ensemble does not start a run there until it starts over.`} label={`About ${offer.name}'s own allowance`} />
+      </div>
+      <div className="-mx-2.5">
+        <UsageLine windows={windows} />
+      </div>
     </div>
   );
 }

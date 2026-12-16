@@ -44,7 +44,6 @@ Where it lives: [docs/30](docs/30_ENGINES.md), [docs/41](docs/41_AGENT_SESSIONS.
 Where it lives: [docs/43](docs/43_CLOUD_RUNS.md), [docs/30 §8.1](docs/30_ENGINES.md#81-your-plans-usage).
 
 - [#451](https://github.com/ensemblework/ensemble/issues/451) Desktop app: catch up with cloud runs (report cloudRuns, local starter in Assign, GUI PATH, Claude hand-off)
-- [#450](https://github.com/ensemblework/ensemble/issues/450) Cloud runs: show and check each agent's separate cloud quota (Copilot Actions minutes, Cursor cloud spend)
 - [#354](https://github.com/ensemblework/ensemble/issues/354) Usage: show the limits of the person's own AI apps (session, weekly, monthly, credits) (enhancement, needs design)
 - [#265](https://github.com/ensemblework/ensemble/issues/265) Cloud runs: let a task run in the agent's own cloud when the plan includes it (later)
 

@@ -10,6 +10,7 @@ import {
   CLOUD_OFFERS,
   CloudPlace,
   ENGINE_LABELS,
+  cloudQuotaBlock,
   computerStartsCloudRuns,
   computerStartsCloudTurns,
   githubRepoOf,
@@ -87,8 +88,8 @@ export function cloudRefusal(body: CloudAssign, local = process.env.ENSEMBLE_DES
 }
 
 /**
- * The computer that starts the run: it must take cloud runs (an Agents-tab message's too, for `turn`), and its check
- * of the agent must not say it cannot.
+ * The computer that starts the run: it must take cloud runs (an Agents-tab message's too, for `turn`), its check of the
+ * agent must not say it cannot, and no cloud allowance it reported may be used up (`cloudQuotaBlock`).
  */
 export async function cloudComputer(prisma: PrismaClient, ownerId: string, deviceId: string, agent: CloudAgent, turn = false): Promise<{ name: string }> {
   const device = await prisma.device.findFirst({ where: { id: deviceId, userId: ownerId, revokedAt: null }, select: { name: true, capabilities: true } });
@@ -99,6 +100,9 @@ export async function cloudComputer(prisma: PrismaClient, ownerId: string, devic
   }
   const state = parseCloudAgents(device.capabilities).find((row) => row.id === agent);
   if (state && !state.ready) throw new GuardError(`${device.name} cannot start ${offer.name} yet: ${(state.problem ?? offer.needs).replace(/\.$/, "")}.`);
+  // A cloud allowance the computer reported as used up (Actions minutes, a spend limit); one not reported never blocks.
+  const quota = cloudQuotaBlock(agent, state);
+  if (quota) throw new GuardError(quota);
   return { name: device.name };
 }
 

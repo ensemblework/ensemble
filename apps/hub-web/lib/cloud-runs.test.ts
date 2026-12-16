@@ -64,3 +64,19 @@ test("when no computer can start a cloud run, it says to pair one or names the o
   assert.deepEqual(cloudSetupNeed([{ name: "Studio", appVersion: "0.9.9" }, { name: "Laptop", appVersion: null }]), { kind: "update", computers: "Studio (0.9.9) and Laptop" });
   assert.equal((cloudSetupNeed([{ name: "A", appVersion: null }, { name: "B", appVersion: null }, { name: "C", appVersion: null }]) as { computers: string }).computers, "your computers");
 });
+
+test("a computer whose cloud allowance is used up and stops says so before the run, with the day it starts over", () => {
+  const spent = { id: "cursor-agent" as const, ready: true, checkedAt: "x", limits: [{ id: "cursor-spend", label: "On-demand spend", usedPercent: 100, resetsAt: "2099-01-01T00:00:00Z", stops: true }] };
+  const [starter] = cloudStarters("cursor-agent", [{ id: "mac", name: "Mac", online: true, capabilities: { cloudRuns: 1, cloudAgents: [spent] } }]);
+  assert.deepEqual(cloudBlocker({ agent: "cursor-agent", starter: starter!, folderLabel: "", repo: "", place: {} }), {
+    text: "Cursor cloud is out of on-demand spend until January 1. Wait for it to start over, or raise the spend limit in Cursor's dashboard.",
+    field: "run-on",
+  });
+  // Used up but paid past (no stops), or past its reset, the run goes ahead.
+  const paying = { ...spent, limits: [{ ...spent.limits[0]!, stops: undefined }] };
+  const [goesOn] = cloudStarters("cursor-agent", [{ id: "mac", name: "Mac", online: true, capabilities: { cloudRuns: 1, cloudAgents: [paying] } }]);
+  assert.equal(cloudBlocker({ agent: "cursor-agent", starter: goesOn!, folderLabel: "", repo: "", place: {} }), null);
+  const reset = { ...spent, limits: [{ ...spent.limits[0]!, resetsAt: "2020-01-01T00:00:00Z" }] };
+  const [over] = cloudStarters("cursor-agent", [{ id: "mac", name: "Mac", online: true, capabilities: { cloudRuns: 1, cloudAgents: [reset] } }]);
+  assert.equal(cloudBlocker({ agent: "cursor-agent", starter: over!, folderLabel: "", repo: "", place: {} }), null);
+});

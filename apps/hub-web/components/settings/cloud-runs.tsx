@@ -13,6 +13,7 @@ import { relative } from "@/lib/format";
 import Link from "next/link";
 import { cloudFix, cloudSetupNeed } from "@/lib/cloud-runs";
 import { UsageLine } from "../agent/agent-picker";
+import { CloudLimits } from "../agent/cloud-run";
 import { useToast } from "../toast";
 import { InfoTip, SectionCard, SettingRow } from "../ui";
 
@@ -75,9 +76,14 @@ export function CloudRunsSection() {
                 <>
                   <span>{subscriptions.isLoading ? "Checking…" : statusLine(agent, found, computers)}</span>
                   {started ? <span className="text-faint"> {started} started from Ensemble in the last 24 hours.</span> : null}
-                  {limits.length || own.length ? (
+                  {limits.length ? (
                     <span className="-mx-2.5 mt-1 block">
-                      <UsageLine windows={[...limits, ...own]} />
+                      <UsageLine windows={limits} />
+                    </span>
+                  ) : null}
+                  {own.length ? (
+                    <span className="mt-1 block">
+                      <CloudLimits agent={agent} windows={own} />
                     </span>
                   ) : null}
                 </>

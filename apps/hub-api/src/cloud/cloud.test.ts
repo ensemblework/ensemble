@@ -8,6 +8,7 @@ import { cloudPrompt } from "./computer/prompt.js";
 import { claudeCloudArgs, noScreen } from "./computer/claude.js";
 import { cloudTuning, logChunks } from "./computer/run.js";
 import { CloudStartError } from "./computer/tool.js";
+import { actionsMinutesUsed, actionsMinutesWindow, cloudQuotaFailure, cursorSpendWindow, nextMonthStart } from "./quota.js";
 
 test("Codex cloud's list, task link and diff are read as codex cloud prints them", () => {
   const listed = parseCodexList(
@@ -154,4 +155,63 @@ test("a cloud run takes the model, thinking and context picked, in each agent's 
 test("a Codex that has no codex cloud (0.175 and later) is told apart from one that failed", () => {
   assert.equal(codexCloudRetired({ stdout: "", stderr: "error: unrecognized subcommand 'cloud'\n\nUsage: codex [OPTIONS] [PROMPT]\n" }), true);
   assert.equal(codexCloudRetired({ stdout: "", stderr: "Error: not signed in to ChatGPT" }), false);
+});
+
+test("Copilot's Actions minutes are read from GitHub's billing usage, summary or report, and absent when GitHub shows none", () => {
+  const now = new Date("2026-12-16T09:00:00Z");
+  // GET /users/{user}/settings/billing/usage/summary?product=Actions, as GitHub's docs record it.
+  const summary = { timePeriod: { year: 2026, month: 12 }, user: "monalisa", usageItems: [{ product: "Actions", sku: "actions_linux", unitType: "minutes", pricePerUnit: 0.008, grossQuantity: 2000, grossAmount: 16, discountQuantity: 2000, discountAmount: 16, netQuantity: 0, netAmount: 0 }] };
+  assert.deepEqual(actionsMinutesUsed(summary), { minutes: 2000, paid: 0 });
+  const out = actionsMinutesWindow({ minutes: 2000, paid: 0 }, "free", now);
+  assert.deepEqual(out, { id: "actions-minutes", label: "Actions minutes", usedPercent: 100, resetsAt: "2027-01-01T00:00:00.000Z", kind: "monthly", used: 2000, limit: 2000, unit: "minutes", stops: true });
+  // GET /users/{user}/settings/billing/usage: per-day items; paid minutes come from netAmount at the item's price.
+  const report = {
+    usageItems: [
+      { date: "2026-12-02", product: "Actions", sku: "Actions Linux", quantity: 2900, unitType: "minutes", pricePerUnit: 0.008, grossAmount: 23.2, discountAmount: 23.2, netAmount: 0 },
+      { date: "2026-12-03", product: "Actions", sku: "Actions Linux", quantity: 200, unitType: "minutes", pricePerUnit: 0.008, grossAmount: 1.6, discountAmount: 0.8, netAmount: 0.8 },
+      { date: "2026-12-03", product: "Packages", sku: "Packages storage", quantity: 5, unitType: "GigabyteHours", pricePerUnit: 0.008, grossAmount: 0.04, discountAmount: 0, netAmount: 0.04 },
+    ],
+  };
+  assert.deepEqual(actionsMinutesUsed(report), { minutes: 3100, paid: 100 });
+  const paying = actionsMinutesWindow({ minutes: 3100, paid: 100 }, "pro", now);
+  assert.equal(paying?.usedPercent, 100);
+  assert.equal(paying?.stops, undefined, "past the included minutes and paying: it goes on");
+  assert.equal(actionsMinutesWindow({ minutes: 1500, paid: 0 }, "pro", now)?.usedPercent, 50);
+  assert.equal(actionsMinutesWindow({ minutes: 1500, paid: 0 }, null, now), null, "no plan and nothing paid: nothing to measure against");
+  assert.equal(actionsMinutesUsed({ message: "Not Found" }), null);
+  assert.equal(nextMonthStart(new Date("2026-12-31T23:59:00Z")), "2027-01-01T00:00:00.000Z");
+});
+
+test("Cursor's on-demand spend is the member's spend against their limit, and absent without one", () => {
+  const now = new Date("2026-12-16T09:00:00Z");
+  // POST https://api.cursor.com/teams/spend, as the Admin API answers it.
+  const body = {
+    teamMemberSpend: [
+      { userId: 1, spendCents: 1500, includedSpendCents: 2000, fastPremiumRequests: 0, name: "Ann", email: "ann@octo.dev", role: "member", monthlyLimitDollars: null, hardLimitOverrideDollars: 20 },
+      { userId: 2, spendCents: 900, email: "bo@octo.dev", role: "member", monthlyLimitDollars: null, hardLimitOverrideDollars: 0 },
+    ],
+    subscriptionCycleStart: Date.parse("2026-11-20T00:00:00Z"),
+    totalMembers: 2,
+    totalPages: 1,
+  };
+  assert.deepEqual(cursorSpendWindow(body, "ANN@octo.dev", now), { id: "cursor-spend", label: "On-demand spend", usedPercent: 75, resetsAt: "2026-12-20T00:00:00.000Z", kind: "monthly", used: 15, limit: 20, unit: "dollars", stops: true });
+  assert.equal(cursorSpendWindow(body, "bo@octo.dev", now), null, "no spend limit set");
+  assert.equal(cursorSpendWindow(body, "cy@octo.dev", now), null, "not in the team");
+  assert.equal(cursorSpendWindow({ spend: [{ userEmail: "cy@octo.dev", spendCents: 5000, hardLimit: 50 }] }, "cy@octo.dev", now)?.usedPercent, 100);
+});
+
+test("a vendor's refusal for a used-up allowance reads as one sentence; any other failure keeps its words", () => {
+  const now = new Date("2026-12-16T09:00:00Z");
+  assert.equal(
+    cloudQuotaFailure("copilot-cli", "GitHub answered 402: The job was not started because your account has reached its spending limit.", undefined, now),
+    "Copilot cloud is out of Actions minutes until January 1. Wait for it to start over, or raise your Actions budget in GitHub's billing settings.",
+  );
+  assert.match(cloudQuotaFailure("copilot-cli", "GitHub refused the task: you have used all your premium requests.", undefined, now) ?? "", /^Copilot cloud is out of Copilot AI credits until January 1\./);
+  assert.equal(
+    cloudQuotaFailure("cursor-agent", "Cursor did not start a cloud agent: Cursor answered 400: You hit your on-demand spend limit", [{ id: "cursor-spend", label: "On-demand spend", usedPercent: 100, resetsAt: "2026-12-20T00:00:00Z" }], now),
+    "Cursor cloud is out of on-demand spend until December 20. Wait for it to start over, or raise the spend limit in Cursor's dashboard.",
+  );
+  assert.match(cloudQuotaFailure("codex", "error: You've hit your usage limit. Try again later.", undefined, now) ?? "", /^Codex cloud is out of your ChatGPT plan's Codex usage\. /);
+  assert.equal(cloudQuotaFailure("copilot-cli", "GitHub would not start Copilot's cloud agent on octo/app (403). It needs a Copilot plan with the cloud agent, allowed for the repository.", undefined, now), null);
+  assert.equal(cloudQuotaFailure("cursor-agent", "Cursor refused the API key (401).", undefined, now), null);
 });

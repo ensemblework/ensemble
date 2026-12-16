@@ -8,8 +8,9 @@
  * followed with `gh agent-task view|list --json` (fields follow cli/cli `pkg/cmd/agent-task`, MIT). There is no way
  * to stop a task from outside GitHub.
  */
-import { copilotCloudStatus, type CloudAgentState, type CloudRunState } from "@ensemble/shared-types";
+import { copilotCloudStatus, type CloudAgentState, type CloudRunState, type UsageWindow } from "@ensemble/shared-types";
 import { agentTaskPullRequest, agentTaskStarted, agentTaskState, AgentTasksError, checkAgentTasks, GITHUB_CONNECT, githubLogin, readAgentTask, startAgentTask, type AgentTask, type AgentTaskStart } from "../agent-tasks.js";
+import { copilotCloudLimits } from "../quota.js";
 import { agentEnv } from "../../subscriptions/detect.js";
 import { CloudStartError, findProgram, runTool, toolError, type CloudRepo } from "./tool.js";
 
@@ -103,7 +104,8 @@ export async function computerGithubToken(): Promise<{ token: string; source: st
  * computer without a GitHub sign-in of its own. `check` is null on a server without the route.
  */
 export type CopilotWeb = {
-  check(): Promise<{ ready: boolean; account: string | null; problem?: string | null } | null>;
+  /** `limits`: the connection's Actions minutes, when GitHub reports them to it (../quota.ts). */
+  check(): Promise<{ ready: boolean; account: string | null; problem?: string | null; limits?: UsageWindow[] } | null>;
   /** The web starts it with the run's own model (cloud/routes.ts). */
   start(jobId: string, leaseToken: string, input: { repo: string; base: string | null; prompt: string }): Promise<AgentTaskStart>;
   read(jobId: string, leaseToken: string, input: { repo: string; task: string }): Promise<{ task: AgentTask; pullRequest: string | null }>;
@@ -128,13 +130,14 @@ export async function detectCopilotCloud(checkedAt: string): Promise<CloudAgentS
   if (local) {
     try {
       await checkAgentTasks(local.token);
-      return { ...base, ready: true, account: await githubLogin(local.token) };
+      const [account, limits] = await Promise.all([githubLogin(local.token), copilotCloudLimits(local.token)]);
+      return { ...base, ready: true, account, ...(limits ? { limits } : {}) };
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error);
     }
   }
   const web = webCheck ? await webCheck().catch(() => null) : null;
-  if (web?.ready) return { ...base, ready: true, account: web.account };
+  if (web?.ready) return { ...base, ready: true, account: web.account, ...(web.limits?.length ? { limits: web.limits } : {}) };
   return { ...base, ready: false, problem: problem ?? web?.problem ?? GITHUB_CONNECT };
 }
 

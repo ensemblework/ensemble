@@ -73,8 +73,15 @@ test("a cloud run: checked when assigned, given only to a computer that starts t
   };
   try {
     const studio = await register("Studio", cloudCapabilities([
-      { id: "codex", ready: true, environments: [{ id: "env_1", label: "octo/app" }], checkedAt: now() },
+      // Codex's window is at 100% but not one that stops runs: it never blocks.
+      { id: "codex", ready: true, environments: [{ id: "env_1", label: "octo/app" }], limits: [{ id: "extra", label: "Cloud tasks", usedPercent: 100 }], checkedAt: now() },
       { id: "copilot-cli", ready: false, problem: "GitHub CLI is not signed in. Run gh auth login.", checkedAt: now() },
+      {
+        id: "cursor-agent",
+        ready: true,
+        limits: [{ id: "cursor-spend", label: "On-demand spend", usedPercent: 100, stops: true, resetsAt: "2099-01-01T00:00:00.000Z", used: 20, limit: 20, unit: "dollars" }],
+        checkedAt: now(),
+      },
     ]));
     const old = await register("Old laptop", { folders: ["App"], engines: [...CODE_ENGINES] });
     const device = { authorization: `Bearer ${studio.token}` };
@@ -84,7 +91,10 @@ test("a cloud run: checked when assigned, given only to a computer that starts t
     assert.equal(tooOld.statusCode, 403);
     assert.match(tooOld.json().error, /Old laptop is too old to start Codex cloud/);
     const notReady = await assign({ engine: "copilot-cli", deviceId: studio.id, target: "cloud", repoUrl: "octo/app" });
-    assert.match(notReady.json().error, /Studio cannot start Copilot cloud agent yet: GitHub CLI is not signed in/);
+    assert.match(notReady.json().error, /Studio cannot start Copilot cloud yet: GitHub CLI is not signed in/);
+    const spent = await assign({ engine: "cursor-agent", deviceId: studio.id, target: "cloud", repoUrl: "octo/app" });
+    assert.equal(spent.statusCode, 403);
+    assert.equal(spent.json().error, "Cursor cloud is out of on-demand spend until January 1. Wait for it to start over, or raise the spend limit in Cursor's dashboard.");
     const noCloud = await assign({ engine: "grok-cli", deviceId: studio.id, target: "cloud" });
     assert.match(noCloud.json().error, /Grok Build has no cloud runs/);
     const withPr = await assign({ engine: "codex", deviceId: studio.id, target: "cloud", pullRequest: { base: "main", merge: "ask" } });
