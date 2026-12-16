@@ -34,7 +34,7 @@ test("the run MCP server gets its instructions with its environment, by the kind
 
 test("an agent with its own MCP time limit gets ask_person in slices: its limit in the environment, waiting_for in the tool, and the id to call again with", async () => {
   const { ASK_SLICE_MS } = await import("./ask-slices.js");
-  const server = (await import("../../../../../scripts/ensemble-ask-mcp.mjs")) as {
+  const server = (await import("../../../../../scripts/ensemble-ask-mcp.mjs")) as unknown as {
     askTool: (env: Record<string, string>) => { description: string; inputSchema: { properties: Record<string, unknown>; required: string[] } };
     toolsFor: (env: Record<string, string>) => Array<{ name: string; inputSchema: { required: string[] } }>;
     answerText: (input: { questions: Array<{ question: string }> }, verdict: Record<string, unknown>) => string;
