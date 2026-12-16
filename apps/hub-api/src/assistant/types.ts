@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ContentPart } from "../files/model-input.js";
-import type { AssistantPageContext, AssistantRef, AssistantToolArea, CodeEngine, Settings } from "@ensemble/shared-types";
+import type { AssistantPageContext, AssistantRef, AssistantToolArea, CodeEngine, LocalToolCaller, Settings } from "@ensemble/shared-types";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 
@@ -69,6 +69,13 @@ export interface ToolContext {
    * app's restriction (tool-policy.ts). Left out of listing, prompts and resolution alike.
    */
   toolsOff?: readonly string[];
+  /**
+   * The paired computers whose local tools (local MCP servers, local-mcp-tools.ts) this caller reaches: "own" for
+   * an assistant turn of their owner, one computer for a run on it. Absent: none (outside apps, keys, guests).
+   */
+  localDevices?: "own" | readonly string[];
+  /** Who a local tool call is for, as the computer records it: a run's job. Absent: this chat. */
+  localCaller?: LocalToolCaller;
 }
 
 /**

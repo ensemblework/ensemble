@@ -104,6 +104,7 @@ import { deviceCodeRoutes } from "./devices/code-routes.js";
 import { deviceRoutes } from "./devices/routes.js";
 import { subscriptionRoutes } from "./subscriptions/routes.js";
 import { remoteRoutes } from "./remote/routes.js";
+import { localToolRoutes } from "./local-tools/routes.js";
 import { nodeRoutes } from "./node/routes.js";
 import { desktopHostAllowed } from "./lib/desktop-guard.js";
 
@@ -409,6 +410,8 @@ export async function buildApp(options: BuildAppOptions = {}) {
 
   if (desktop) {
     await app.register(remoteRoutes);
+    // Local MCP servers registered on this computer (docs/25 §12).
+    await app.register(localToolRoutes);
     await app.register(desktopAccountRoutes);
     app.get("/api/desktop/status", async () => {
       const runningJobs = await prisma.workspaceJob

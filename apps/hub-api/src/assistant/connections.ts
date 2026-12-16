@@ -8,11 +8,12 @@
  * In a space shared with you the owner's connections are private, so the list is empty.
  */
 import type { McpConnection, PrismaClient } from "@prisma/client";
-import { APP_ITEM_KIND_LABEL, CONNECTOR_CATALOG, catalogEntry, toolOn, type AppItemKind, type ConnectorCatalogEntry } from "@ensemble/shared-types";
+import { APP_ITEM_KIND_LABEL, CONNECTOR_CATALOG, catalogEntry, localMcpAppKey, toolOn, type AppItemKind, type ConnectorCatalogEntry } from "@ensemble/shared-types";
 import { connectedItemSources, itemSource } from "../connectors/items/index.js";
 import { isMeetingVendor } from "../connectors/meetings/types.js";
 import { cachedTools, readEnvelope } from "../connectors/mcp/store.js";
 import { isGuestIn } from "../sharing/context.js";
+import { localToolPrefix, type LocalHubTool } from "./local-mcp-tools.js";
 import { MCP_TOOL_PREFIX, serverSlug, type McpHubTool } from "./mcp-tools.js";
 import { namesApp } from "./skills/index.js";
 import { appKeyForProvider, mcpAppKey, offSet } from "./tool-policy.js";
@@ -213,6 +214,20 @@ export async function loadConnections(ctx: { prisma: PrismaClient; userId: strin
     else if (shown < enabled) row.uses.push(`${shown} of its ${enabled} own tools are offered this turn: ${prefix}`);
     else row.uses.push(`${enabled} own tools: ${prefix}`);
     row.tools.push(prefix);
+  }
+
+  // Local MCP servers on the person's own computers (local-mcp-tools.ts): only as offered to this caller, one row per server.
+  for (const tool of offered) {
+    const local = (tool as Partial<LocalHubTool>).localMcp;
+    if (!local) continue;
+    const row = slot(localMcpAppKey(local.deviceId, local.serverId), `${local.serverName} on ${local.computer}`, [local.serverName.toLowerCase().trim()].filter((word) => word.length >= 3));
+    if (!row.via.length) row.via.push(`local MCP server on ${local.computer}`);
+    open.set(row.id, false);
+    const prefix = `${localToolPrefix(local.deviceId, local.serverId)}*`;
+    if (!row.tools.includes(prefix)) {
+      row.tools.push(prefix);
+      row.uses.push(`its own tools via ${prefix}, run on ${local.computer} while it is online`);
+    }
   }
 
   const connected = [...apps.values()]

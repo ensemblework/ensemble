@@ -783,8 +783,8 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(403).send({ error: "In a space shared with you, an agent run does not use the space owner's connected apps." });
     }
     const space = await prisma.user.findUnique({ where: { id: held.job.userId }, select: { moduleSet: true } });
-    // The run's own switches (its thread, profile or a one-off choice), from the job on the web.
-    return { text: await answerRunAction(app, held.job.userId, space?.moduleSet ?? null, body.name as RunActionToolName, body.args, jobToolsOff(held.job.context)) };
+    // The run's own switches (its thread, profile or a one-off choice), from the job on the web; and this computer, whose local tools the run may use.
+    return { text: await answerRunAction(app, held.job.userId, space?.moduleSet ?? null, body.name as RunActionToolName, body.args, jobToolsOff(held.job.context), { deviceId: device.id, jobId: held.job.id }) };
   });
 
   /**

@@ -150,15 +150,16 @@ export const isRunAppTool = (name: string): boolean => (RUN_APP_TOOLS as readonl
  * What a run may do in its job's space: change Ensemble's records on the allowlist, and use the apps
  * connected there with the person's own connections, as Settings › Assistant allows app changes.
  */
-export const runActionCaller = (userId: string, modules: string | null | undefined, toolsOff: readonly string[] = []) =>
-  ({ userId, modules: modules ?? null, authVia: "token" as const, tokenScope: "bridge" as const, tokenCanWrite: true, tokenCanUseApps: true, tokenId: undefined, tokenToolsOff: [...toolsOff], run: true });
+/** `on`: the computer the run is on and its job, so the run reaches that computer's local tools (assistant/local-mcp-tools.ts). */
+export const runActionCaller = (userId: string, modules: string | null | undefined, toolsOff: readonly string[] = [], on?: { deviceId: string; jobId: string }) =>
+  ({ userId, modules: modules ?? null, authVia: "token" as const, tokenScope: "bridge" as const, tokenCanWrite: true, tokenCanUseApps: true, tokenId: undefined, tokenToolsOff: [...toolsOff], run: true, ...(on ? { runOn: on } : {}) });
 
 export { jobToolsOff };
 
 /** The answer to ensemble_actions, ensemble_act, ensemble_apps or ensemble_app_call for a run, as text for the agent. */
-export async function answerRunAction(app: FastifyInstance, userId: string, modules: string | null | undefined, name: RunActionToolName, args: Record<string, unknown>, toolsOff: readonly string[] = []): Promise<string> {
+export async function answerRunAction(app: FastifyInstance, userId: string, modules: string | null | undefined, name: RunActionToolName, args: Record<string, unknown>, toolsOff: readonly string[] = [], on?: { deviceId: string; jobId: string }): Promise<string> {
   const { BridgeActionError, listActions, listApps, runAction } = await import("../bridge/actions.js");
-  const caller = runActionCaller(userId, modules, toolsOff);
+  const caller = runActionCaller(userId, modules, toolsOff, on);
   const strings = (value: unknown) => (Array.isArray(value) ? value : asText(value).split(",")).map((item) => asText(item).trim()).filter(Boolean);
   if (name === "ensemble_apps") {
     const only = asText(args.app).trim();

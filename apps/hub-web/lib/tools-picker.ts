@@ -58,3 +58,9 @@ export function offLabel(off: readonly string[], apps: readonly ToolCatalogApp[]
   const parts = [wholly ? `${wholly} ${wholly === 1 ? "app" : "apps"}` : "", tools ? `${tools} ${tools === 1 ? "tool" : "tools"}` : ""].filter(Boolean);
   return parts.length ? `${parts.join(", ")} off` : "All on";
 }
+
+/** What kind of tool source an app is, for the picker's read-only line: a local server names its computer. */
+export function appSourceLabel(app: Pick<ToolCatalogApp, "source" | "computer">): string {
+  if (app.source === "local") return app.computer ? `Local MCP server on ${app.computer}` : "Local MCP server";
+  return app.source === "mcp" ? "MCP server" : "Built in";
+}

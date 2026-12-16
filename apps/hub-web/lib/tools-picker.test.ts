@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ToolCatalogApp } from "@ensemble/shared-types";
-import { appIsOn, offLabel, setApp, setTool, toolIsOn } from "./tools-picker.js";
+import { appIsOn, appSourceLabel, offLabel, setApp, setTool, toolIsOn } from "./tools-picker.js";
 
 const GOOGLE: ToolCatalogApp = {
   key: "google_workspace",
@@ -37,4 +37,15 @@ test("the trigger says what is off in a few words", () => {
   assert.equal(offLabel(["mcp:custom-acme"], [GOOGLE, ACME]), "1 app off");
   assert.equal(offLabel(["mcp:custom-acme", "google_workspace/gmail_search"], [GOOGLE, ACME]), "1 app, 1 tool off");
   assert.equal(offLabel(["notion"], [GOOGLE, ACME]), "All on", "an app no longer connected is not counted");
+});
+
+test("a local MCP server's key and source: switched off like any server, labelled with its computer", () => {
+  const LOCAL: ToolCatalogApp = { key: "localmcp:dev-1:files", name: "Files", logo: null, source: "local", computer: "Office Mac", account: null, tools: [{ name: "read_file", title: "Read file", write: false }, { name: "write_file", title: "Write file", write: true }] };
+  const off = setApp([], LOCAL, false);
+  assert.deepEqual(off, ["localmcp:dev-1:files"]);
+  assert.equal(appIsOn(off, LOCAL), false);
+  assert.deepEqual(setTool([], LOCAL, "read_file", false), ["localmcp:dev-1:files/read_file"]);
+  assert.equal(appSourceLabel(LOCAL), "Local MCP server on Office Mac");
+  assert.equal(appSourceLabel({ source: "mcp" }), "MCP server");
+  assert.equal(appSourceLabel({ source: "connector" }), "Built in");
 });

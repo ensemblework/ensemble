@@ -2077,6 +2077,8 @@ function toolContext(args: AssistantTurnArgs): ToolContext {
     ...(args.agentPersona === undefined && args.nodeInstructions === undefined ? { turn: { webSearches: 0, webSearchLimit: webSearchLimit(args.message) } } : {}),
     ...(isSubscriptionProvider(args.provider) ? { ownPlan: true } : {}),
     ...(args.agentPersona !== undefined || args.nodeInstructions !== undefined ? { nodeTurn: true } : {}),
+    // The person's own chat reaches the local tools of their own paired computers (local-mcp-tools.ts); a node's turn does not.
+    ...(args.agentPersona === undefined && args.nodeInstructions === undefined ? { localDevices: "own" as const } : {}),
   };
 }
 

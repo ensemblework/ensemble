@@ -20,6 +20,7 @@ import { ConnectorNotConnectedError } from "../connectors/tokens.js";
 import { APP_TOOL_LIST, getTool, toolsFor } from "./registry.js";
 import { APP_PROVIDERS, appAccess, SUITE_LABEL } from "./tools/apps-common.js";
 import type { AnyHubTool, AppToolMeta, ToolContext } from "./types.js";
+import { isLocalToolName, localToolsFor, resolveLocalTool } from "./local-mcp-tools.js";
 import { isMcpToolName, mcpToolsForUser, resolveMcpTool } from "./mcp-tools.js";
 import { APP_ITEM_TOOL_PREFIX, appItemToolsForUser, resolveAppItemTool } from "./tools/app-items.js";
 import { currentScope, isGuestIn } from "../sharing/context.js";
@@ -43,7 +44,7 @@ export function getAppTool(name: string): AnyHubTool | undefined {
 export const MAX_APP_TOOLS = 80;
 
 export type AppToolSource = (ctx: ToolContext) => Promise<readonly AnyHubTool[]>;
-export type ToolResolver = (ctx: Pick<ToolContext, "prisma" | "userId" | "toolsOff">, name: string) => Promise<AnyHubTool | undefined>;
+export type ToolResolver = (ctx: Pick<ToolContext, "prisma" | "userId" | "toolsOff" | "localDevices">, name: string) => Promise<AnyHubTool | undefined>;
 
 const sources: AppToolSource[] = [];
 const resolvers: ToolResolver[] = [];
@@ -179,7 +180,7 @@ async function styleReady(ctx: ToolContext): Promise<Record<NonNullable<AnyHubTo
  * Finds a tool by name for a call or Apply: the Hub catalog, built-in app tools, then registered
  * resolvers. A tool switched off for this caller (`toolsOff`) is not found.
  */
-export async function resolveTool(ctx: Pick<ToolContext, "prisma" | "userId" | "toolsOff">, name: string): Promise<AnyHubTool | undefined> {
+export async function resolveTool(ctx: Pick<ToolContext, "prisma" | "userId" | "toolsOff" | "localDevices">, name: string): Promise<AnyHubTool | undefined> {
   const off = offSet(ctx);
   const known = getTool(name) ?? BUILTIN.get(name);
   if (known) return guestMayUse(known, ctx.userId) && toolAllowed(off, known) ? known : undefined;
@@ -192,9 +193,9 @@ export async function resolveTool(ctx: Pick<ToolContext, "prisma" | "userId" | "
 }
 
 /** Whether a name the caller cannot reach exists but is switched off for it (for a clearer refusal than "no such tool"). */
-export async function switchedOffForCaller(ctx: Pick<ToolContext, "prisma" | "userId" | "toolsOff">, name: string): Promise<boolean> {
+export async function switchedOffForCaller(ctx: Pick<ToolContext, "prisma" | "userId" | "toolsOff" | "localDevices">, name: string): Promise<boolean> {
   if (!offSet(ctx)) return false;
-  return Boolean(await resolveTool({ prisma: ctx.prisma, userId: ctx.userId }, name)) && !(await resolveTool(ctx, name));
+  return Boolean(await resolveTool({ prisma: ctx.prisma, userId: ctx.userId, ...(ctx.localDevices ? { localDevices: ctx.localDevices } : {}) }, name)) && !(await resolveTool(ctx, name));
 }
 
 /** Why settings refuse this write, or null. App writes have their own switch; Hub writes follow the allowed areas. */
@@ -250,6 +251,9 @@ export function appsPrompt(connections: Connections, settings: Settings): string
 // Remote MCP servers the person connected (src/connectors/mcp) add their tools to every turn and to Apply.
 registerAppToolSource((ctx) => mcpToolsForUser(ctx.prisma, ctx.userId, { cap: !ctx.appCatalog, off: offSet(ctx) }));
 registerToolResolver((ctx, name) => (isMcpToolName(name) ? resolveMcpTool(ctx.prisma, ctx.userId, name, offSet(ctx)) : Promise.resolve(undefined)));
+// Local MCP servers on the person's own paired computers (local-mcp-tools.ts), for their chats and the runs on that computer.
+registerAppToolSource((ctx) => localToolsFor(ctx));
+registerToolResolver((ctx, name) => (isLocalToolName(name) ? resolveLocalTool(ctx, name) : Promise.resolve(undefined)));
 // Apps Ensemble can search itself (src/connectors/items): search, read, and posting an update on a linked issue.
 registerAppToolSource((ctx) => appItemToolsForUser(ctx));
 registerToolResolver((ctx, name) => (name.startsWith(APP_ITEM_TOOL_PREFIX) ? resolveAppItemTool(ctx, name) : Promise.resolve(undefined)));

@@ -6,6 +6,8 @@ import { SKILL_TOOL_NAMES } from "@ensemble/context-bridge/skills";
 import { skillsRoot } from "@ensemble/skill-library/local";
 import { loadConfig, loadToken, normalizeApiBase } from "./config.js";
 import { resolveCliPaths } from "./paths.js";
+import { listLocalServers, registerLocalTools } from "./local-mcp.js";
+import { runningRunner } from "./sidecar.js";
 import { localSkills, type Live, type LocalSkills, type LocalSkillsOptions } from "./skills/local.js";
 
 /**
@@ -47,6 +49,10 @@ export async function runMcp(input: { api?: string } = {}): Promise<void> {
     httpToken: null,
   });
   const { server, skills, live } = await buildMcp({ hub, dataHome: paths.dataHome, apiBase, token });
+  // This computer's local MCP servers (`ensemble mcp add`), called here through its running Ensemble: offered when it
+  // has any as this starts (an editor restarts its MCP servers to see one added later).
+  const runner = await runningRunner(paths).catch(() => null);
+  if (runner && (await listLocalServers(runner).catch(() => [])).length) registerLocalTools(server, () => runningRunner(paths).catch(() => null));
   await server.connect(new StdioServerTransport());
   void skills?.start(live);
   console.error("ensemble MCP server listening on stdio");
