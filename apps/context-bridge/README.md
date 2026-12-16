@@ -24,7 +24,7 @@ Editor configurations to copy are in `clients/` (`claude-code.mcp.json`, `codex.
 | `src/server.ts` | `buildServer`: tools and resources for stdio and ordinary static keys |
 | `src/catalog.ts` | `buildCatalogServer`: the named-tool profile hosted OAuth uses |
 | `src/hub.ts`, `src/config.ts` | hub-api client and configuration |
-| `src/skills.ts` | Skill tools; `src/files.ts`, `src/git.ts`, `src/spaces.ts` the rest of the reads |
+| `src/skills.ts` | Skill tools; `src/skills-extension.ts` the MCP skills extension (`skills/list`, `skills/get`) for `ensemble mcp`; `src/files.ts`, `src/git.ts`, `src/spaces.ts` the rest of the reads |
 | `clients/` | Sample editor configurations |
 | `test/`, `scripts/` | Tests against a mock hub; `smoke.ts`; `live-e2e.ts` against a running API |
 

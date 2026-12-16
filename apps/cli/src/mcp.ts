@@ -21,7 +21,7 @@ export async function buildMcp(input: { hub: HubClient; dataHome: string; apiBas
   const skills = input.token ? localSkills({ root: skillsRoot(input.dataHome), apiBase: input.apiBase, token: input.token, spaceId: grants.spaceId, ...input.skills }) : null;
   const findSkills = grants.reached ? grants.findSkills : ((await skills?.findSkills()) ?? false);
   const tools = new Map<string, RegisteredTool>();
-  const server = buildServer({ hub: input.hub, canWrite: grants.canWrite, canUseApps: grants.canUseApps, apps: grants.apps, findSkills, ...(skills ? { skills } : {}), onTool: (name, tool) => tools.set(name, tool) });
+  const server = buildServer({ hub: input.hub, canWrite: grants.canWrite, canUseApps: grants.canUseApps, apps: grants.apps, findSkills, ...(skills ? { skills, skillCatalog: skills } : {}), onTool: (name, tool) => tools.set(name, tool) });
   skills?.onChange((on) => {
     for (const name of SKILL_TOOL_NAMES) {
       const tool = tools.get(name);
