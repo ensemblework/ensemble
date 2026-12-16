@@ -744,3 +744,46 @@ test("a skill's scope names a repository under a repo key, in a GitHub link or a
   assert.deepEqual(reposOf({ note: "Made from https://github.com/acme/api/pull/12 and for repo: acme/app." }, undefined), ["acme/api", "acme/app"]);
   assert.deepEqual(reposOf({ files: ["apps/web/page.tsx"] }, { kind: "github", repo: "obra/superpowers", ref: "main", commit: "c".repeat(40), path: ".", url: "https://github.com/obra/superpowers", files: [] }), ["obra/superpowers"]);
 });
+
+test("computers report how often they used each skill: counts replace that computer's, sum over computers, and stay the owner's to see", async () => {
+  const { mira, learned, lib, fieldnote, bens } = await world();
+  const deviceKey = await h.asToken(mira, "device");
+  await db.device.create({ data: { userId: mira.id, name: "Studio Mac", platform: "macos", tokenId: deviceKey.id, lastSeenAt: new Date() } });
+  const key = await mint(mira);
+  const fieldnoteSkill = await db.skill.findFirstOrThrow({ where: { userId: fieldnote } });
+  const bensSkill = await db.skill.findFirstOrThrow({ where: { userId: bens } });
+  const at = "2026-12-15T09:00:00.000Z";
+  const report = (inject: (body: unknown) => Promise<{ statusCode: number; body: string; json: <T>() => T }>, computer: string, uses: Array<{ id: string; count: number; lastAt?: string }>) =>
+    inject({ computer, uses: uses.map((use) => ({ lastAt: at, ...use })) });
+  const device = (body: unknown) => deviceKey.inject({ method: "POST", url: "/api/devices/self/skills/usage", payload: body as object });
+  const bridge = (body: unknown) => h.app.inject({ method: "POST", url: "/api/bridge/skills/usage", headers: { authorization: `Bearer ${key.token}` }, payload: body as object });
+
+  const first = await report(device, "studio-mac-copy", [{ id: learned.id, count: 3 }, { id: lib.id, count: 1 }, { id: fieldnoteSkill.id, count: 2 }, { id: bensSkill.id, count: 9 }]);
+  assert.equal(first.statusCode, 200, first.body);
+  assert.deepEqual(first.json(), { saved: 3 }, "a space the account does not own counts nothing");
+  assert.deepEqual((await report(device, "studio-mac-copy", [{ id: learned.id, count: 3 }])).json(), { saved: 0 }, "the same counts again change nothing");
+  // A read-only editor key on another computer reports its own counts; a later report replaces that computer's.
+  assert.equal((await report(bridge, "laptop-copy-1", [{ id: learned.id, count: 2, lastAt: "2026-12-16T10:00:00.000Z" }])).statusCode, 200);
+  assert.equal((await report(bridge, "laptop-copy-1", [{ id: learned.id, count: 4, lastAt: "2026-12-16T11:00:00.000Z" }])).statusCode, 200);
+  assert.equal((await report(device, "x", [])).statusCode, 400, "a computer names itself with at least eight characters");
+  assert.equal((await report(device, "studio-mac-copy", [{ id: "not-a-uuid", count: 1 }])).statusCode, 400);
+
+  const list = await mira.inject({ method: "GET", url: "/api/skills?view=list" });
+  assert.equal(list.statusCode, 200, list.body);
+  const uses = new Map(list.json<{ skills: Array<{ id: string; computerUses: unknown }> }>().skills.map((row) => [row.id, row.computerUses]));
+  assert.deepEqual(uses.get(learned.id), { count: 7, lastAt: "2026-12-16T11:00:00.000Z", computers: 2 });
+  assert.deepEqual(uses.get(lib.id), { count: 1, lastAt: at, computers: 1 });
+  const detail = await mira.inject({ method: "GET", url: `/api/skills/${learned.id}` });
+  assert.deepEqual(detail.json<{ skill: { computerUses: unknown } }>().skill.computerUses, { count: 7, lastAt: "2026-12-16T11:00:00.000Z", computers: 2 });
+  const untouched = list.json<{ skills: Array<{ slug: string; computerUses: unknown }> }>().skills.find((row) => row.slug === "triage");
+  assert.equal(untouched?.computerUses, null);
+
+  // Ben's own computer reports his skill; Mira, his guest, does not see his counts.
+  const benId = (await db.user.findUniqueOrThrow({ where: { id: bens } })).ownerId!;
+  const benKey = await h.asToken({ id: benId } as HttpUser, "device");
+  await db.device.create({ data: { userId: benId, name: "Ben's PC", platform: "windows", tokenId: benKey.id, lastSeenAt: new Date() } });
+  assert.deepEqual((await benKey.inject({ method: "POST", url: "/api/devices/self/skills/usage", payload: { computer: "bens-pc-copy", uses: [{ id: bensSkill.id, count: 5, lastAt: at }] } })).json(), { saved: 1 });
+  const asGuest = await h.app.inject({ method: "GET", url: "/api/skills?view=list", headers: { cookie: `${mira.cookie}; ${SPACE_COOKIE}=${bens}` } });
+  assert.equal(asGuest.statusCode, 200, asGuest.body);
+  assert.deepEqual(asGuest.json<{ skills: Array<{ id: string; computerUses: unknown }> }>().skills.map((row) => [row.id, row.computerUses]), [[bensSkill.id, null]]);
+});

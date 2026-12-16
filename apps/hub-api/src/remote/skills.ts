@@ -1,9 +1,10 @@
 /**
  * This computer's copy of its owner's skills (docs/26 §3.1), kept with the device token: synced when the
  * event stream opens, on `skills.changed`, and at most every six hours besides. The CLI's `ensemble mcp`
- * reads the same folder and syncs it with its own key; one sync runs at a time either way.
+ * reads the same folder and syncs it with its own key; one sync runs at a time either way. After a sync the copy's
+ * skill counts go to Ensemble when they changed (`reportUsage`).
  */
-import { skillsRoot, SYNC_PATHS, syncSkills, type SyncResult } from "@ensemble/skill-library/local";
+import { reportUsage, skillsRoot, SYNC_PATHS, syncSkills, type SyncResult } from "@ensemble/skill-library/local";
 import { stateDir } from "./store.js";
 
 const FALLBACK_MS = 6 * 60 * 60_000;
@@ -28,6 +29,8 @@ export function syncDeviceSkills(base: string, token: string, log: (message: str
   void running
     .then((result) => {
       if (result.status === "failed" || result.error) log(`skills copy: ${result.error ?? result.status}`);
+      // How often skills were used here, for the Skills page (docs/04 §2.4): only when the counts changed.
+      if (result.status === "updated" || result.status === "unchanged") void reportUsage({ root: deviceSkillsRoot(), apiBase: base, via: "device", headers: { authorization: `Bearer ${token}` } }).catch(() => undefined);
     })
     .catch((error: unknown) => log("skills copy failed", error))
     .finally(() => {
@@ -57,7 +60,20 @@ export async function deviceSkillBody(id: string, fetcher: typeof fetch = fetch)
   return answer?.ok ? await answer.text().catch(() => null) : null;
 }
 
-/** The fallback when no event came: on a heartbeat, once the last sync is six hours old. */
+/** How often a heartbeat sends the copy's skill counts between syncs (only when they changed: `reportUsage`). */
+const USAGE_EVERY_MS = 30 * 60_000;
+let usageAt = 0;
+
+/**
+ * The fallback when no event came: on a heartbeat, once the last sync is six hours old. Between syncs, the
+ * counts runs here added (`recordUse` in workspace/run-skills.ts) go every half hour.
+ */
 export function syncDeviceSkillsIfStale(base: string, token: string, log: (message: string, error?: unknown) => void): void {
-  if (Date.now() - lastAt >= FALLBACK_MS) syncDeviceSkills(base, token, log);
+  if (Date.now() - lastAt >= FALLBACK_MS) {
+    syncDeviceSkills(base, token, log);
+    return;
+  }
+  if (running || Date.now() - usageAt < USAGE_EVERY_MS) return;
+  usageAt = Date.now();
+  void reportUsage({ root: deviceSkillsRoot(), apiBase: base, via: "device", headers: { authorization: `Bearer ${token}` } }).catch(() => undefined);
 }

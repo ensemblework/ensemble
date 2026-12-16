@@ -37,6 +37,8 @@ export function summaryOf(skill: SkillRecord | SkillSummary, row?: SkillSummary)
     fetchedAt: skill.fetchedAt, upstream: skill.upstream, edited: skill.edited, lastUsedAt: skill.lastUsedAt ?? null,
     createdAt: skill.createdAt ?? row?.createdAt ?? "", updatedAt: skill.updatedAt ?? row?.updatedAt ?? "",
     source: skill.source, fileCount: skill.source?.kind === "github" ? skill.source.files.length : 0, catalogName: row?.catalogName ?? null,
+    // Only a read carries the counts: an answer to a change leaves the row's (and the open copy's) as they are.
+    ...(skill.computerUses !== undefined ? { computerUses: skill.computerUses } : row?.computerUses !== undefined ? { computerUses: row.computerUses } : {}),
   };
 }
 

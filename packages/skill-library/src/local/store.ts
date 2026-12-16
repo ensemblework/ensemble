@@ -14,6 +14,8 @@ export const STORE_FOLDER = "skills";
 export const INDEX_FILE = "index.json";
 export const SPACE_MANIFEST = "manifest.json";
 export const USAGE_FILE = "usage.json";
+/** This copy's own id and the counts last sent to Ensemble, per credential (local/usage.ts). */
+export const USAGE_REPORT_FILE = "usage-report.json";
 export const LOCK_FILE = ".sync.lock";
 /** A lock written on another computer (a shared home folder) older than this is from a sync that died. */
 const LOCK_STALE_MS = 10 * 60_000;

@@ -7,7 +7,7 @@ import Link from "next/link";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@/components/toast";
 import { Empty, QueryError, SkeletonRows, Tag, Toggle, cx } from "@/components/ui";
-import { api, type SkillRecord, type SkillSummary } from "@/lib/api";
+import { api, type SkillComputerUses, type SkillRecord, type SkillSummary } from "@/lib/api";
 import { RequestCancelledError } from "@/lib/fetch-cancel";
 import { ShareButton } from "@/components/sharing/share-dialog";
 import { dateTime, plural, relative } from "@/lib/format";
@@ -429,11 +429,19 @@ export function SkillBody({ view, body, label, onType }: { view: "edit" | "previ
   );
 }
 
-export function SaveLine({ state, lastUsedAt }: { state: "saved" | "saving" | "dirty"; lastUsedAt?: string | null }) {
+/** How often the owner's computers used the skill (find-skill and runs there), as they reported it. */
+export function computerUsesLine(uses: SkillComputerUses): string {
+  const times = `${uses.count.toLocaleString()} ${uses.count === 1 ? "time" : "times"}`;
+  const where = uses.computers === 1 ? "your computer" : `${uses.computers} of your computers`;
+  return `Used ${times} on ${where}, last ${relative(uses.lastAt)}`;
+}
+
+export function SaveLine({ state, lastUsedAt, computerUses }: { state: "saved" | "saving" | "dirty"; lastUsedAt?: string | null; computerUses?: SkillComputerUses | null }) {
   return (
     <div className="mt-1.5 flex flex-wrap gap-x-3 text-[12.5px] text-muted">
       <span data-testid="skill-save-state">{state === "saved" ? "Saved" : state === "saving" ? "Saving…" : "Unsaved changes"}</span>
       <span className="text-faint" title={lastUsedAt ? dateTime(lastUsedAt) : undefined}>{lastUsedAt ? `Last used ${relative(lastUsedAt)}` : "Not used by a run yet"}</span>
+      {computerUses ? <span className="text-faint" data-testid="skill-computer-uses" title={dateTime(computerUses.lastAt)}>{computerUsesLine(computerUses)}</span> : null}
     </div>
   );
 }
@@ -455,7 +463,7 @@ export const SkillDetail = memo(function SkillDetail({ skill }: { skill: SkillRe
         </div>
       </div>
       <SkillBody view={view} body={body} label="Instructions" onType={type} />
-      <SaveLine state={state} lastUsedAt={skill.lastUsedAt} />
+      <SaveLine state={state} lastUsedAt={skill.lastUsedAt} computerUses={skill.computerUses} />
       <VersionHistory skill={skill} restoring={restore.isPending} onRestore={(version) => restore.mutateAsync(version)} />
     </div>
   );

@@ -311,6 +311,28 @@ test("the body saves after the delay; Saved shows only when nothing typed is wai
   }
 });
 
+test("the detail says how often the owner's computers used the skill, once any reported it", async () => {
+  const lastAt = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  const used = await mount(<SkillDetail skill={skill({ computerUses: { count: 14, lastAt, computers: 2 } })} />);
+  try {
+    assert.equal(used.host.querySelector('[data-testid="skill-computer-uses"]')?.textContent, "Used 14 times on 2 of your computers, last 3 days ago");
+  } finally {
+    await used.done();
+  }
+  const once = await mount(<SkillDetail skill={skill({ computerUses: { count: 1, lastAt, computers: 1 } })} />);
+  try {
+    assert.match(once.host.querySelector('[data-testid="skill-computer-uses"]')?.textContent ?? "", /^Used 1 time on your computer, last /);
+  } finally {
+    await once.done();
+  }
+  const none = await mount(<SkillDetail skill={skill({ computerUses: null })} />);
+  try {
+    assert.equal(none.host.querySelector('[data-testid="skill-computer-uses"]'), null);
+  } finally {
+    await none.done();
+  }
+});
+
 test("an old version is read before it is restored; Restore drops waiting typing and names the version on screen", async () => {
   const fetch = stubFetch((call) => (call.path.endsWith("/restore") ? json({ skill: skill({ version: 3, body: "## When to use\n\nOld instructions about **replays**." }) }) : undefined));
   const view = await mount(<SkillDetail skill={skill({ lastUsedAt: new Date(Date.now() - 2 * 3_600_000).toISOString() })} />);
