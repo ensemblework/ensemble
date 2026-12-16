@@ -13,6 +13,7 @@
  * reopens a session (`session/load`) is kept apart from the run's work and handed to the run
  * (`onReplay`): what the person said there since Ensemble's last run leads the prompt.
  */
+import { ASK_SLICE_MS } from "./ask-slices.js";
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { cursorAgentProgram } from "../../subscriptions/agent-apps.js";
@@ -153,7 +154,7 @@ export async function runCursor(
   const agent = await cursorAgentBinary();
   if (!agent) throw new Error("Cursor's agent is not on this computer (the `cursor-agent` command). Install it (curl https://cursor.com/install -fsS | bash), run `agent login`, and Run again.");
   const credential = registerEngineRun(ctx);
-  const ensembleMcp = mcpEnv(credential, options.chat === true, ctx.job.context);
+  const ensembleMcp = mcpEnv(credential, options.chat === true, ctx.job.context, ASK_SLICE_MS.cursor);
   const env: NodeJS.ProcessEnv = { ...withoutHostSession(process.env), ...ctx.secretEnv, ...readOnlyEnv(ctx), ...ensembleMcp };
   for (const key of KEY_VARIABLES) delete env[key];
   delete env.ENSEMBLE_DESKTOP_TOKEN;

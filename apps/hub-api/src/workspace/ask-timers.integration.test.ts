@@ -23,6 +23,7 @@ const h = await createHttpHarness();
 const db = h.prisma;
 const { askPerson, runTool } = await import("./tools.js");
 const { judgeEngineCall } = await import("./engines/judge.js");
+const slices = await import("./engines/ask-slices.js");
 const { ASK_HOLD_MS, DECIDE_BEFORE_EXPIRY_MS, LEFT_GRACE_MS, autoDecide, decideTime, releaseHeldAsks, sweepAskTimers } = await import("./ask-timers.js");
 const { markCodePresent, onAgentsTab, onCodeTab, unwatchThread, watchThread } = await import("../lib/code-watch.js");
 const { saveSettings } = await import("../lib/settings.js");
@@ -574,5 +575,61 @@ test("a paired computer's question: the web answers it at the deadline, and the 
   assert.deepEqual([unnamedRow.toolName, unnamedRow.decideAt], ["question (unknown)", null]);
   await pastDeadline(unnamed);
   assert.equal(await autoDecide(h.app, unnamed), null);
+  await endRuns(user);
+});
+
+test("an agent with its own MCP time limit hears the question is still open, calls again with its id, and gets the answer or Ensemble's pick on the same card", async () => {
+  const user = await h.asUser();
+  const ask = { questions: [{ question: "Keep the old column names?", options: [{ label: "Yes" }, { label: "No (Recommended)" }] }] };
+
+  // Nobody answers within the slice: the card stays on Needs me and the agent is told to call again.
+  const cursor = await run(user);
+  const first = await judgeEngineCall(cursor.ctx as never, { tool: "AskUserQuestion", input: ask, sliceMs: 150 });
+  assert.equal(first.decision, "deny");
+  assert.equal(first.question, "Keep the old column names?");
+  const card = await asked(cursor.job);
+  assert.equal(first.waitingFor, card.id);
+  assert.equal((await db.agentDecision.findUniqueOrThrow({ where: { id: card.id } })).status, "pending");
+  assert.ok((await needsMe(user)).includes(card.id), "still on Needs me between calls");
+
+  // The next call waits on the same card and gets the person's answer.
+  const second = judgeEngineCall(cursor.ctx as never, { tool: "AskUserQuestion", input: {}, sliceMs: 5_000, waitingFor: card.id });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await user.inject({ method: "POST", url: `/api/decisions/${card.id}/decide`, payload: { decision: "allow", reason: "Yes" } });
+  const answered = await second;
+  assert.equal(answered.decision, "allow");
+  assert.deepEqual((answered.updatedInput as { answers: Record<string, string> }).answers, { "Keep the old column names?": "Yes" });
+  assert.equal(await db.agentDecision.count({ where: { sessionId: cursor.job.id } }), 1, "one card for every call");
+
+  // The card is no longer open: a call for it again, or from another run, is told so.
+  const again = await judgeEngineCall(cursor.ctx as never, { tool: "AskUserQuestion", input: {}, sliceMs: 150, waitingFor: card.id });
+  assert.equal(again.decision, "deny");
+  assert.equal(again.waitingFor, undefined);
+  assert.match(again.message ?? "", /no longer open/);
+
+  // The deadline passes while the agent is between calls: its next call hears Ensemble's pick, marked as such.
+  const gemini = await run(user);
+  const held = await judgeEngineCall(gemini.ctx as never, { tool: "AskUserQuestion", input: ask, sliceMs: 150 });
+  const other = await run(user);
+  assert.match((await judgeEngineCall(other.ctx as never, { tool: "AskUserQuestion", input: {}, sliceMs: 150, waitingFor: held.waitingFor })).message ?? "", /no longer open/, "another run's card");
+  await pastDeadline(held.waitingFor!);
+  await sweepAskTimers(h.app);
+  const picked = await judgeEngineCall(gemini.ctx as never, { tool: "AskUserQuestion", input: {}, sliceMs: 150, waitingFor: held.waitingFor });
+  assert.equal(picked.decision, "allow");
+  assert.deepEqual((picked.updatedInput as { answers: Record<string, string> }).answers, { "Keep the old column names?": "No (Recommended) (picked by Ensemble: nobody answered)" });
+  assert.match(picked.note ?? "", /^Nobody answered in time/);
+  assert.equal(gemini.decisions[0]?.by, "timer");
+
+  // An agent that does not come back: its card is withdrawn once the hold runs out.
+  const gone = await run(user);
+  const previous = slices.hold.ms;
+  slices.hold.ms = 100;
+  try {
+    const left = await judgeEngineCall(gone.ctx as never, { tool: "AskUserQuestion", input: ask, sliceMs: 100 });
+    await until("the card to be withdrawn", async () => (await db.agentDecision.findUniqueOrThrow({ where: { id: left.waitingFor! } })).status === "expired");
+  } finally {
+    slices.hold.ms = previous;
+  }
+  assert.equal(slices.heldCount(), 0, "nothing held once every card is answered or withdrawn");
   await endRuns(user);
 });

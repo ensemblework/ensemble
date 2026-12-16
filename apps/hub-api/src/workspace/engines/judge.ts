@@ -55,15 +55,33 @@ import {
 } from "../tools.js";
 import { gitChange, gitWrites } from "../git-read.js";
 import { autoPickAnswer, autoPickNote } from "../ask-timers.js";
+import { askInSlices, resumeAsk, type SlicedAnswer } from "./ask-slices.js";
 import type { ShellSegment } from "../shell-parse.js";
 import { dangerousCommand, dangerousMessage } from "../../device-tools/dangerous.js";
 import { inSkillFolder, skillRootsHere, skillScript } from "./skills.js";
 import { inAgentState } from "./agent-state.js";
 
 /** `signal` aborts when the agent stops waiting for this answer (its call timed out or was cancelled): a question it asked is withdrawn. */
-export type EngineCall = { tool: string; input: Record<string, unknown>; signal?: AbortSignal };
+export type EngineCall = {
+  tool: string;
+  input: Record<string, unknown>;
+  signal?: AbortSignal;
+  /** `ask_person` of an agent with its own MCP time limit: answer within this long, else hold the card for its next call (engines/ask-slices.ts). */
+  sliceMs?: number;
+  /** That next call: the card it is waiting on. */
+  waitingFor?: string;
+};
 /** `note`: said to the agent with an allow, such as that nobody answered its question and Ensemble picked (workspace/ask-timers.ts). */
-export type EngineAnswer = { decision: "allow" | "deny"; message?: string; updatedInput?: Record<string, unknown>; note?: string };
+export type EngineAnswer = {
+  decision: "allow" | "deny";
+  message?: string;
+  updatedInput?: Record<string, unknown>;
+  note?: string;
+  /** Nobody has answered yet and the card stays open: the agent calls again with this to keep waiting (a `deny` to anything else). */
+  waitingFor?: string;
+  /** The question a sliced answer is to (its call may carry only `waitingFor`). */
+  question?: string;
+};
 
 /**
  * Ensemble's own tools on the run's MCP server that touch nothing outside Ensemble, passed without a
@@ -685,6 +703,48 @@ async function systemProgram(ctx: JobContext, name: string, command: string, wit
  * because nobody answered is marked in the answer itself (`autoPickAnswer`)
  * and comes with a `note` saying so (the hook's `additionalContext`).
  */
+const STILL_WAITING = "The person has not answered yet. The question is still on their Needs me.";
+const NOT_OPEN = "That question is no longer open. Ask it again with ask_person if you still need an answer.";
+
+/**
+ * `ask_person` of an agent that stops waiting on its own (engines/ask-slices.ts): one question, answered
+ * within `sliceMs`, or the card held open and the agent told to call again with `waitingFor`.
+ */
+async function slicedQuestion(ctx: JobContext, input: Record<string, unknown>, sliceMs: number, waitingFor: string | undefined, withdrawn?: AbortSignal): Promise<EngineAnswer> {
+  let question: string;
+  let answer: SlicedAnswer;
+  if (waitingFor) {
+    const row = await ctx.prisma.agentDecision.findFirst({ where: { id: waitingFor, sessionId: ctx.job.id, userId: ctx.userId }, select: { title: true } });
+    const resumed = row ? await resumeAsk(ctx, waitingFor, sliceMs, withdrawn) : { decision: "unknown" as const };
+    if (!row || resumed.decision === "unknown") return { decision: "deny", message: NOT_OPEN };
+    question = row.title;
+    answer = resumed;
+  } else {
+    const list = Array.isArray(input.questions) ? (input.questions as Array<Record<string, unknown>>) : [];
+    // More than one question (a form) is asked the usual way, waiting as long as the agent does.
+    if (list.length !== 1 || ctx.job.unattended) return questions(ctx, input, withdrawn);
+    const item = list[0]!;
+    const asked = str(item.question);
+    if (!asked) return questions(ctx, input, withdrawn);
+    question = asked;
+    const options = (Array.isArray(item.options) ? item.options : [])
+      .map((option) => (option && typeof option === "object" ? str((option as { label?: unknown }).label) : null))
+      .filter((label): label is string => Boolean(label));
+    const marked = options.find((label) => /\(recommended\)/i.test(label)) ?? null;
+    const recommended = marked ?? options[0] ?? null;
+    await ctx.progress(`Waiting for your answer: ${question.slice(0, 80)}`);
+    answer = await askInSlices(ctx, { event: "question", toolName: "question", title: question, options, allowCustom: true, recommended, recommendedByAgent: Boolean(marked) }, sliceMs, withdrawn);
+  }
+  if (answer.decision === "waiting") return { decision: "deny", message: STILL_WAITING, waitingFor: answer.waitingFor, question };
+  if (answer.decision !== "allow" || !answer.answer) return { decision: "deny", message: "The person did not answer this question. Make a sensible choice, say which in your summary, and continue.", question };
+  return {
+    decision: "allow",
+    updatedInput: { answers: { [question]: answer.auto ? autoPickAnswer(answer.answer) : answer.answer } },
+    ...(answer.auto ? { note: autoPickNote(answer.answer) } : {}),
+    question,
+  };
+}
+
 async function questions(ctx: JobContext, input: Record<string, unknown>, withdrawn?: AbortSignal): Promise<EngineAnswer> {
   const list = Array.isArray(input.questions) ? (input.questions as Array<Record<string, unknown>>) : [];
   const answers: Record<string, string> = {};
@@ -1089,7 +1149,7 @@ export function hookCall(name: string, input: Record<string, unknown>): EngineCa
 
 export async function judgeEngineCall(ctx: JobContext, call: EngineCall): Promise<EngineAnswer> {
   const { tool, input } = call;
-  if (tool === "AskUserQuestion") return questions(ctx, input, call.signal);
+  if (tool === "AskUserQuestion") return call.sliceMs ? slicedQuestion(ctx, input, call.sliceMs, call.waitingFor, call.signal) : questions(ctx, input, call.signal);
   if (HARMLESS.has(tool)) return ALLOW;
   if (READS.has(tool) || WRITES.has(tool)) {
     // Where each path really is: a link in the folder can lead out of it. A Glob's own pattern names places too (`globRoots`).

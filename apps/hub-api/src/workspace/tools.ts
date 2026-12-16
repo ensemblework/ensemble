@@ -293,25 +293,46 @@ export const responsesSpecs = (specs: ToolSpec[]) => specs.map((spec) => ({ type
 
 // ── Needs me ─────────────────────────────────────────────────────────────
 
+/** A question or permission for the person on Needs me. */
+export type AskInput = {
+  event: "question" | "permission";
+  toolName: string;
+  title: string;
+  options?: string[];
+  allowCustom?: boolean;
+  command?: string;
+  recommended?: string | null;
+  /** The agent itself marked `recommended`, rather than Ensemble taking the first option: Ensemble may pick it when nobody answers (workspace/ask-timers.ts). */
+  recommendedByAgent?: boolean;
+  /** A field of a form (engines/elicitation.ts): nobody answering cancels the form. */
+  form?: boolean;
+};
+
+/** What the run is told: the person's answer, Ensemble's pick when nobody answered (`auto`), or none. */
+export type AskAnswer = { decision: "allow" | "deny" | "expired"; answer: string | null; auto?: true };
+
 export async function askPerson(
   ctx: JobContext,
-  input: {
-    event: "question" | "permission";
-    toolName: string;
-    title: string;
-    options?: string[];
-    allowCustom?: boolean;
-    command?: string;
-    recommended?: string | null;
-    /** The agent itself marked `recommended`, rather than Ensemble taking the first option: Ensemble may pick it when nobody answers (workspace/ask-timers.ts). */
-    recommendedByAgent?: boolean;
-    /** A field of a form (engines/elicitation.ts): nobody answering cancels the form. */
-    form?: boolean;
-  },
+  input: AskInput,
   /** The agent stopped waiting (its tool call timed out or was cancelled): the card is withdrawn, as an answer would reach nobody. */
   withdrawn?: AbortSignal,
-): Promise<{ decision: "allow" | "deny" | "expired"; answer: string | null; auto?: true }> {
+): Promise<AskAnswer> {
   if (withdrawn?.aborted) return { decision: "expired", answer: null };
+  const row = await placeQuestion(ctx, input);
+  const decided = await ctx.waitForPerson(() => untilDecided(ctx, row.id, withdrawn));
+  if (ctx.signal.aborted) {
+    await withdrawAsk(ctx, row.id);
+    throw new DOMException("Stopped", "AbortError");
+  }
+  if (withdrawn?.aborted && decided?.status !== "decided") {
+    await withdrawAsk(ctx, row.id);
+    return { decision: "expired", answer: null };
+  }
+  return answerOf(ctx, { title: input.title, options: input.options ?? [] }, decided);
+}
+
+/** Puts the question on Needs me, and in its node's chat when a node's run asks: pending until someone answers. */
+export async function placeQuestion(ctx: JobContext, input: AskInput): Promise<{ id: string }> {
   const row = await ctx.prisma.agentDecision.create({
     data: {
       userId: ctx.userId,
@@ -342,41 +363,48 @@ export async function askPerson(
   // (a Code tab thread, or the Node room with its card); a question Ensemble may answer gets its deadline then (workspace/ask-timers.ts).
   await placeAsk(ctx.prisma, row, { card, alertFor: (threadUrl) => ({ userId: ctx.userId, body: ctx.taskTitle, url: (card && cardUrl(card)) ?? threadUrl ?? "/needs-me" }) });
   await ctx.event("needs_me", { decisionId: row.id, title: input.title });
-  const onAbort = () => decisionBus.emit(row.id);
+  return row;
+}
+
+/** The card as it stands once someone decided it, or once the run stops or `gone` aborts (then null, or the row if it was decided meanwhile). */
+export async function untilDecided(ctx: JobContext, id: string, gone?: AbortSignal) {
+  const onAbort = () => decisionBus.emit(id);
   ctx.signal.addEventListener("abort", onAbort, { once: true });
-  withdrawn?.addEventListener("abort", onAbort, { once: true });
+  gone?.addEventListener("abort", onAbort, { once: true });
   try {
-    const decided = await ctx.waitForPerson(async () => {
-      while (!ctx.signal.aborted && !withdrawn?.aborted) {
-        const current = await waitFor(row.id, 30_000);
-        if (!current || current.status !== "pending") return current;
-      }
-      return null;
-    });
-    if (ctx.signal.aborted) {
-      const closed = await ctx.prisma.agentDecision.updateMany({ where: { id: row.id, status: "pending" }, data: { status: "expired" } });
-      if (closed.count) sseHub.publish(ctx.userId, { event: "decision", data: { id: row.id, status: "expired" } });
-      throw new DOMException("Stopped", "AbortError");
+    while (!ctx.signal.aborted && !gone?.aborted) {
+      const current = await waitFor(id, 30_000);
+      if (!current || current.status !== "pending") return current;
     }
-    if (withdrawn?.aborted && decided?.status !== "decided") {
-      const closed = await ctx.prisma.agentDecision.updateMany({ where: { id: row.id, status: "pending" }, data: { status: "expired" } });
-      if (closed.count) sseHub.publish(ctx.userId, { event: "decision", data: { id: row.id, status: "expired" } });
-      return { decision: "expired", answer: null };
-    }
-    if (!decided || decided.status !== "decided") return { decision: "expired", answer: null };
-    if (decided.scope === "auto") {
-      // Nobody answered in time (workspace/ask-timers.ts): the run's summary lists it with the decisions it made itself.
-      const picked = decided.decision === "allow" ? (decided.reason ?? null) : null;
-      ctx.decisions?.push({ question: input.title, options: input.options ?? [], recommended: picked, by: "timer" });
-      await ctx.event("decision", { question: input.title, options: input.options ?? [], recommended: picked, by: "timer" });
-      // Without an option it is no answer: the agent chooses and says which, as when the card expires.
-      return picked ? { decision: "allow", answer: picked, auto: true } : { decision: "expired", answer: null, auto: true };
-    }
-    return { decision: decided.decision === "allow" ? "allow" : "deny", answer: decided.reason ?? null };
+    return gone?.aborted ? await ctx.prisma.agentDecision.findUnique({ where: { id } }) : null;
   } finally {
     ctx.signal.removeEventListener("abort", onAbort);
-    withdrawn?.removeEventListener("abort", onAbort);
+    gone?.removeEventListener("abort", onAbort);
   }
+}
+
+/** Withdraws a card whose answer would reach nobody: it expires, here and on the web. */
+export async function withdrawAsk(ctx: JobContext, id: string): Promise<void> {
+  const closed = await ctx.prisma.agentDecision.updateMany({ where: { id, status: "pending" }, data: { status: "expired" } });
+  if (closed.count) sseHub.publish(ctx.userId, { event: "decision", data: { id, status: "expired" } });
+}
+
+/** What a decided card tells the run; Ensemble's pick when nobody answered goes in the run's summary with the decisions it made itself. */
+export async function answerOf(
+  ctx: JobContext,
+  input: { title: string; options: string[] },
+  decided: { status: string; scope?: string | null; decision?: string | null; reason?: string | null } | null,
+): Promise<AskAnswer> {
+  if (!decided || decided.status !== "decided") return { decision: "expired", answer: null };
+  if (decided.scope === "auto") {
+    // Nobody answered in time (workspace/ask-timers.ts): the run's summary lists it with the decisions it made itself.
+    const picked = decided.decision === "allow" ? (decided.reason ?? null) : null;
+    ctx.decisions?.push({ question: input.title, options: input.options, recommended: picked, by: "timer" });
+    await ctx.event("decision", { question: input.title, options: input.options, recommended: picked, by: "timer" });
+    // Without an option it is no answer: the agent chooses and says which, as when the card expires.
+    return picked ? { decision: "allow", answer: picked, auto: true } : { decision: "expired", answer: null, auto: true };
+  }
+  return { decision: decided.decision === "allow" ? "allow" : "deny", answer: decided.reason ?? null };
 }
 
 // ── implementations ──────────────────────────────────────────────────────

@@ -57,7 +57,8 @@ export function runMcpInstructions(kind: "task" | "chat" | "code"): string {
  * turn that leads a team the run tools that hand work to its roles (roles/team-run.ts). Its instructions
  * come with it (`runMcpInstructions`), as the server has no copy of Ensemble's texts.
  */
-export function mcpEnv(credential: string, chat: boolean, context?: unknown): Record<string, string> {
+/** `askSliceMs`: the agent stops waiting for an MCP call on its own, so `ask_person` answers within that (engines/ask-slices.ts). */
+export function mcpEnv(credential: string, chat: boolean, context?: unknown, askSliceMs?: number): Record<string, string> {
   return {
     ENSEMBLE_ENGINE_URL: localApiUrl(),
     ENSEMBLE_RUN: credential,
@@ -65,6 +66,7 @@ export function mcpEnv(credential: string, chat: boolean, context?: unknown): Re
     ...(chat ? { ENSEMBLE_CHAT: "1" } : {}),
     ...(chat && isCodeAgentTurn(context) ? { ENSEMBLE_CODE_AGENT: "1" } : {}),
     ...(chat && isTeamLeadTurn(context) ? { ENSEMBLE_TEAM: "1" } : {}),
+    ...(askSliceMs ? { ENSEMBLE_ASK_SLICE_MS: String(askSliceMs) } : {}),
   };
 }
 /**

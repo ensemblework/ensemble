@@ -14,6 +14,7 @@ import { CREDENTIAL_TOOLS, runCredentialTool } from "../credentials/run-tools.js
 import { SecretUseError } from "../credentials/secret-http.js";
 import { gitCredentialAnswer } from "../credentials/git-credential.js";
 import { engineRunFor, judge } from "../workspace/engines/registry.js";
+import { SLICE_BOUNDS } from "../workspace/engines/ask-slices.js";
 import { hookCall } from "../workspace/engines/judge.js";
 import { isChatTurn, isCodeAgentTurn } from "../workspace/trust.js";
 import { CONTEXT_TOOLS, isContextTool, isRunActionTool, isRunAppTool, RUN_ACTION_TOOLS, runContextTool, runRunAction, runTeamTool } from "../workspace/context-tools.js";
@@ -38,14 +39,24 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
     const header = request.headers["x-ensemble-run"];
     const run = engineRunFor(Array.isArray(header) ? header[0] : header);
     if (!run) return reply.code(401).send({ decision: "deny", message: "This run has ended." });
-    const body = z.object({ tool_name: z.string().max(200).default(""), tool_input: z.record(z.string(), z.unknown()).default({}) }).passthrough().parse(request.body);
+    const body = z
+      .object({
+        tool_name: z.string().max(200).default(""),
+        tool_input: z.record(z.string(), z.unknown()).default({}),
+        // ask_person of an agent with its own MCP time limit (engines/ask-slices.ts).
+        slice_ms: z.number().int().min(SLICE_BOUNDS.min).max(SLICE_BOUNDS.max).optional(),
+        waiting_for: z.string().uuid().optional(),
+      })
+      .passthrough()
+      .parse(request.body);
     // The agent's ask tool hangs up when the agent stops waiting (its call timed out or was cancelled).
     const gone = new AbortController();
     reply.raw.on("close", () => {
       if (!reply.raw.writableFinished) gone.abort();
     });
     try {
-      return await judge(run, { tool: body.tool_name, input: body.tool_input, signal: gone.signal });
+      const sliced = body.tool_name === "AskUserQuestion" && body.slice_ms ? { sliceMs: body.slice_ms, ...(body.waiting_for ? { waitingFor: body.waiting_for } : {}) } : {};
+      return await judge(run, { tool: body.tool_name, input: body.tool_input, signal: gone.signal, ...sliced });
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return { decision: "deny", message: "The run was stopped." };
       request.log.error({ err: error }, "engine call could not be judged");
