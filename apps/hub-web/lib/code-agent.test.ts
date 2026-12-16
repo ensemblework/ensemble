@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agentHref, codeGreeting, commandOf, compactCount, promptPeek, railBarWidth, elapsed, ensembleTool, groupThreads, linkedTasks, recordLinks, relativeIn, shortAgo, splitMentions, thought, threadTitle, toolKind, toolLine, toolOutput, toolPath, withMentions, workRows } from "./code-agent";
+import { agentHref, codeGreeting, commandOf, compactCount, promptPeek, railBarWidth, elapsed, ensembleTool, groupThreads, linkedTasks, projectContextLine, recordLinks, relativeIn, shortAgo, splitMentions, thought, threadTitle, toolKind, toolLine, toolOutput, toolPath, withMentions, workRows } from "./code-agent";
 import type { CodeThread } from "./api";
 import type { TraceEntry } from "./run-trace";
 
@@ -193,4 +193,10 @@ test("a message's mentions of pages and meeting notes go as handles, and what th
   const back = splitMentions(`${sent}\n\n(Attached from Ensemble: the records it mentions.\n### Page: Plan (ensemble://page/p1)\n@Other [task] ensemble://task/zz\n)`);
   assert.equal(back.text, "Summarize @page:Plan");
   assert.deepEqual(back.mentions.map((row) => row.id), ["p1", "m1"]);
+});
+
+test("projectContextLine says what the agent was told of its thread's project, leaving out kinds it got none of", () => {
+  assert.equal(projectContextLine({ tasks: 4, meetings: 1, pages: 2, done: 1 }), "4 open tasks · 1 meeting · 2 pages and files · 1 done lately");
+  assert.equal(projectContextLine({ tasks: 1, meetings: 0, pages: 1, done: 0 }), "1 open task · 1 page or file");
+  assert.equal(projectContextLine({ tasks: 0, meetings: 0, pages: 0, done: 0 }), "");
 });

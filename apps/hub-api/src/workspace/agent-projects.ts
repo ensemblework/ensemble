@@ -75,8 +75,12 @@ export async function nodeProjectBrief(prisma: Pick<PrismaClient, "nodeAgent">, 
   return { id: node.id, name: `${node.name} (Ensemble Node)`, brief, hash: createHash("sha256").update(brief).digest("hex").slice(0, 16) };
 }
 
-/** The project's brief as Markdown for its agents, with a hash of it. Null when the project is gone. */
-export async function projectBrief(prisma: PrismaClient, userId: string, projectId: string): Promise<Omit<AgentProject, "folder"> | null> {
+/**
+ * The project's brief as Markdown for its agents, with a hash of it. Null when the project is gone. `place` says where
+ * the agent works: in the project's own folder (`folder`, the default), or in a Code tab thread in the person's own
+ * folder or repository (`thread`), whose turn packet carries the project's working context (project-context.ts).
+ */
+export async function projectBrief(prisma: PrismaClient, userId: string, projectId: string, options: { place?: "folder" | "thread" } = {}): Promise<Omit<AgentProject, "folder"> | null> {
   const project = await prisma.project.findFirst({
     where: { id: projectId, userId, deletedAt: null },
     select: {
@@ -115,7 +119,9 @@ export async function projectBrief(prisma: PrismaClient, userId: string, project
       repos.length ? `## Repositories\n${repos.join("\n")}` : "",
       people.length ? `## People\n${people.join("\n")}` : "",
       deliverables.length ? `## Upcoming deliverables\n${deliverables.join("\n")}` : "",
-      `## In Ensemble\nThis folder is where the project's tasks are worked on, each task in its own session unless it continues one. The project is ensemble://project/${project.id}: ask Ensemble (ensemble_context) for its tasks, meetings, files and people.`,
+      options.place === "thread"
+        ? `## In Ensemble\nThis thread belongs to the project ensemble://project/${project.id}; it works in the folder or repository the thread opened, not in a folder of the project's. What is going on in the project (its open tasks, last meetings, pages and files) comes with this context; ask Ensemble (ensemble_context) for more of it.`
+        : `## In Ensemble\nThis folder is where the project's tasks are worked on, each task in its own session unless it continues one. The project is ensemble://project/${project.id}: ask Ensemble (ensemble_context) for its tasks, meetings, files and people.`,
     ]
       .filter(Boolean)
       .join("\n\n"),

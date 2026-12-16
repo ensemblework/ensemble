@@ -73,6 +73,22 @@ export function toolPath(args: string, folder: string): string | null {
 /** A thread's first name, from its first message (@ensemble/shared-types thread-title.ts). */
 export { threadTitle } from "@ensemble/shared-types";
 
+/**
+ * What a thread's agent was told of its Ensemble project (hub-api workspace/project-context.ts), as one line:
+ * "4 open tasks · 1 meeting · 2 pages and files · 1 done lately"; empty when it was told of none.
+ */
+export function projectContextLine(project: { tasks: number; meetings: number; pages: number; done: number }): string {
+  const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+  return [
+    project.tasks ? plural(project.tasks, "open task", "open tasks") : "",
+    project.meetings ? plural(project.meetings, "meeting", "meetings") : "",
+    project.pages ? plural(project.pages, "page or file", "pages and files") : "",
+    project.done ? `${project.done} done lately` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 /** 1234 → "1.2k". */
 export function compactCount(value: number): string {
   if (value < 1000) return String(value);
