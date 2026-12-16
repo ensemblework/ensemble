@@ -34,6 +34,10 @@ const HOSTS = new Set([
   "www.bing.com",
   // The computer's keyless sources for web_search (browser/search/sources.ts): APIs made for programs.
   "hn.algolia.com",
+  "api.stackexchange.com",
+  "registry.npmjs.org",
+  "pypi.org",
+  "developer.mozilla.org",
   // Techmeme's feed (RSS, published for syndication): the day's main tech stories, for "the biggest tech news".
   "www.techmeme.com",
 ]);
@@ -58,6 +62,9 @@ const PACE: Record<string, { key: string; gapMs: number }> = {
   "arxiv.org": { key: "arXiv", gapMs: 3_000 },
   "api.semanticscholar.org": { key: "Semantic Scholar", gapMs: 1_100 },
   "hn.algolia.com": { key: "Hacker News", gapMs: 1_000 },
+  // Stack Exchange's keyless quota is per address and day; it asks for no more than 30 requests a second.
+  "api.stackexchange.com": { key: "Stack Exchange", gapMs: 1_000 },
+  "developer.mozilla.org": { key: "MDN", gapMs: 1_000 },
 };
 /** A request that would wait longer than this for its turn is refused rather than queued. */
 const MAX_QUEUE_MS = 20_000;

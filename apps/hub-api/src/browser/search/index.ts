@@ -6,8 +6,10 @@
  * check, an empty page or an error, the next one, two engines at most. Results are merged by link.
  *
  * Keyless sources made for programs answer first where they cover the search (sources.ts): a search on
- * news.ycombinator.com, github.com, arxiv.org or wikipedia.org asks their APIs instead of an engine's page, and
- * Wikipedia answers when the engines give too little (none answering, each paused or checking).
+ * news.ycombinator.com, github.com, arxiv.org, wikipedia.org, Stack Exchange's sites, developer.mozilla.org, npmjs.com
+ * or pypi.org asks their APIs instead of an engine's page, and Wikipedia, Stack Overflow and MDN answer when the
+ * engines give too little (none answering, each paused or checking). A search service the owner brings (a Brave
+ * Search key, their own SearXNG; services.ts) is asked before the engines.
  *
  * A computer that searches a lot gets refused by every engine within a day, so the engines are asked
  * sparingly: the same search is answered from a cache for 15 minutes, and so is a search in the same family
@@ -25,6 +27,7 @@ import type { BrowserBroker } from "../broker.js";
 import { BrowserError } from "../broker.js";
 import { ensembleDataHome } from "../paths.js";
 import { SEARCH_ENGINES, type EngineHit, type EnginePage, type SearchEngine } from "./engines.js";
+import { ownSearchServices, type SearchService } from "./services.js";
 import { KEYLESS_SOURCES, sourceCovers, type KeylessSource } from "./sources.js";
 
 export type WebSearchInput = SearchFilters & { query: string; market?: string | null; max?: number };
@@ -271,6 +274,8 @@ export async function searchEngines(
     state: SearchState;
     engines?: readonly SearchEngine[];
     sources?: readonly KeylessSource[];
+    /** The owner's own search services, asked before the engines (services.ts `ownSearchServices`). */
+    services?: readonly SearchService[];
     /** A site the owner never wants captured (browser/privacy.ts): no result from it, and no source that reads it. */
     neverSite?: (url: string) => boolean;
     waitMs?: number;
@@ -316,29 +321,49 @@ export async function searchEngines(
     for (const hit of about) if (!hits.some((seen) => seen.url === hit.url)) hits.push({ ...hit, source: siteOf(hit.url), engine: by });
     return { found: cleaned.length, about: about.length };
   };
-  // A keyless source: asked once, its outcome said plainly.
+  // Keyless sources, and the owner's own search services: asked at once, each once, their outcomes said plainly in
+  // the order given (so the results' order does not depend on which answered first).
   const sources = options.sources ?? [];
-  const askSource = async (source: KeylessSource) => {
-    if (tried.some((row) => row.engine === source.id) || deadline - Date.now() <= 0) return;
-    // A source that reads a site the owner never wants captured (Algolia's copy of Hacker News counts as Hacker News) is not asked.
-    if (source.hosts(filters, input.market ?? null).some((host) => never(`https://${host}/`))) {
-      tried.push({ engine: source.id, name: source.name, status: "budget", note: `${source.name} was not asked: your owner never wants its site captured` });
-      return;
-    }
-    const stop = AbortSignal.timeout(Math.max(1, Math.min(15_000, deadline - Date.now())));
-    try {
-      const counted = add(await source.search(query, filters, input.market ?? null, stop), source.id);
-      const undated = filters.freshness && !source.dates ? `; ${source.name} has no date filter, so its results are not kept to the time asked` : "";
-      tried.push({ engine: source.id, name: source.name, status: counted.found ? "ok" : "empty", found: counted.found, about: counted.about, ...(counted.found ? (undated ? { note: undated.slice(2) } : {}) : { note: `${source.name} found nothing${undated}` }) });
-    } catch (error) {
-      const message = error instanceof Error ? error.message.split("\n")[0]!.slice(0, 200) : String(error);
-      tried.push({ engine: source.id, name: source.name, status: /timeout|timed out|did not answer/i.test(message) ? "timeout" : "error", note: `${source.name}: ${message}` });
+  type Asked = { id: string; name: string; dates: boolean; reads: string[]; search: (signal: AbortSignal) => Promise<EngineHit[]> };
+  const askAll = async (rows: readonly Asked[]) => {
+    const todo = rows.filter((row) => !tried.some((done) => done.engine === row.id));
+    if (!todo.length || deadline - Date.now() <= 0) return;
+    const outcomes = await Promise.all(
+      todo.map(async (row): Promise<{ row: Asked; hits?: EngineHit[]; error?: string; refused?: true }> => {
+        // A source that reads a site the owner never wants captured (Algolia's copy of Hacker News counts as Hacker News) is not asked.
+        if (row.reads.some((host) => never(`https://${host}/`))) return { row, refused: true };
+        try {
+          return { row, hits: await row.search(AbortSignal.timeout(Math.max(1, Math.min(15_000, deadline - Date.now())))) };
+        } catch (error) {
+          return { row, error: error instanceof Error ? error.message.split("\n")[0]!.slice(0, 200) : String(error) };
+        }
+      }),
+    );
+    for (const { row, hits: found, error, refused } of outcomes) {
+      if (refused) {
+        tried.push({ engine: row.id, name: row.name, status: "budget", note: `${row.name} was not asked: your owner never wants its site captured` });
+        continue;
+      }
+      if (error !== undefined) {
+        tried.push({ engine: row.id, name: row.name, status: /timeout|timed out|did not answer/i.test(error) ? "timeout" : "error", note: `${row.name}: ${error}` });
+        continue;
+      }
+      const counted = add(found ?? [], row.id);
+      const undated = filters.freshness && !row.dates ? `; ${row.name} has no date filter, so its results are not kept to the time asked` : "";
+      tried.push({ engine: row.id, name: row.name, status: counted.found ? "ok" : "empty", found: counted.found, about: counted.about, ...(counted.found ? (undated ? { note: undated.slice(2) } : {}) : { note: `${row.name} found nothing${undated}` }) });
     }
   };
+  const keyless = (source: KeylessSource): Asked => ({ id: source.id, name: source.name, dates: source.dates, reads: source.hosts(filters, input.market ?? null), search: (signal) => source.search(query, filters, input.market ?? null, signal) });
   // A search on sites the keyless sources cover asks them first; when they cover every site asked, no engine is needed.
   const siteSources = sites.length ? sources.filter((source) => sites.some((site) => sourceCovers(source, site))) : [];
-  for (const source of siteSources) await askSource(source);
+  await askAll(siteSources.map(keyless));
   const covered = siteSources.length > 0 && sites.every((site) => siteSources.some((source) => sourceCovers(source, site)));
+  // The owner's own search services (a Brave key, their SearXNG; services.ts): asked before the engines, which show
+  // checks, unless the keyless sources already answered.
+  const services = options.services ?? [];
+  if (services.length && hits.length < ENOUGH && !(covered && hits.length > 0)) {
+    await askAll(services.map((service) => ({ id: service.id, name: service.name, dates: true, reads: [], search: (signal) => service.search(query, filters, input.market ?? null, signal) })));
+  }
   const engines = options.engines ?? SEARCH_ENGINES;
   const engineIds = new Set(engines.map((engine) => engine.id));
   for (const engine of hits.length >= ENOUGH || (covered && hits.length > 0) ? [] : engines) {
@@ -398,9 +423,7 @@ export async function searchEngines(
     if (hits.length >= ENOUGH) break;
   }
   // Too little from the engines (none answering, each paused or checking): the keyless fallbacks, for a search on no site.
-  if (hits.length < ENOUGH && !sites.length) {
-    for (const source of sources.filter((row) => row.fallback && !siteSources.includes(row))) await askSource(source);
-  }
+  if (hits.length < ENOUGH && !sites.length) await askAll(sources.filter((row) => row.fallback && !siteSources.includes(row)).map(keyless));
   const result: WebSearchResult = { query, hits, tried, cached: false };
   if (hits.length) options.state.keep(key, result, scope);
   return { ...result, hits: hits.slice(0, max) };
@@ -416,7 +439,7 @@ export const SEARCH_MS = 25_000;
  * sign-ins and the agent's other tabs), read once it has loaded, then closed. A check the broker sees
  * (browser/human-check.ts) counts as the engine's own.
  */
-export async function webSearch(broker: BrowserBroker, operation: string, input: WebSearchInput, options: { state?: SearchState; engines?: readonly SearchEngine[]; sources?: readonly KeylessSource[]; neverSite?: (url: string) => boolean } = {}): Promise<WebSearchResult> {
+export async function webSearch(broker: BrowserBroker, operation: string, input: WebSearchInput, options: { state?: SearchState; engines?: readonly SearchEngine[]; sources?: readonly KeylessSource[]; services?: readonly SearchService[]; neverSite?: (url: string) => boolean } = {}): Promise<WebSearchResult> {
   if (broker.loopbackOnly(operation)) throw new BrowserError("refused", "This work has the internet off: the browser opens only this computer's own addresses (localhost).");
   const load: LoadPage = async (_engine, url) => {
     // Ensemble's own profile, which a tool call cannot open and which reaches only the public web (browser/public-proxy.ts).
@@ -432,7 +455,8 @@ export async function webSearch(broker: BrowserBroker, operation: string, input:
       await broker.close(operation, opened.tab).catch(() => undefined);
     }
   };
-  return searchEngines(input, load, { state: options.state ?? searchState(broker.dataHome()), sources: options.sources ?? KEYLESS_SOURCES, ...(options.neverSite ? { neverSite: options.neverSite } : {}), ...(options.engines ? { engines: options.engines } : {}) });
+  const services = options.services ?? (await ownSearchServices().catch(() => []));
+  return searchEngines(input, load, { state: options.state ?? searchState(broker.dataHome()), sources: options.sources ?? KEYLESS_SOURCES, services, ...(options.neverSite ? { neverSite: options.neverSite } : {}), ...(options.engines ? { engines: options.engines } : {}) });
 }
 
 /** An engine's or a source's name as people know it. */
@@ -445,7 +469,7 @@ export function webSearchSummary(result: WebSearchResult): string {
   // Not one engine or source answered (all paused, checking, failing): search is not to be had here for now, so the model
   // is told where else to look rather than to try other words.
   if (!result.hits.length && !result.tried.some((row) => row.status === "ok" || row.status === "empty")) {
-    return `No search engine is available on this computer right now: ${outcome || "none could be asked"}. Don't search here again for a while. Go to the sources for this kind of question and read them with web_read (the official site, its docs, a registry, a newspaper), use your own web search if you have one, or a search service with a key if the owner set one up. If you tell your owner why, say what this says, nothing more.`;
+    return `No search engine is available on this computer right now: ${outcome || "none could be asked"}. Don't search here again for a while. Go to the sources for this kind of question and read them with web_read (the official site, its docs, a registry, a newspaper), use your own web search if you have one, or a search service with a key if the owner set one up. If you tell your owner why, say what this says, nothing more${result.tried.some((row) => row.engine === "brave" || row.engine === "searxng") ? "" : "; they can give this computer's search a Brave Search key or their own SearXNG with `ensemble search set`, which it asks before the free engines"}.`;
   }
   if (!result.hits.length) {
     return `No results about “${result.query}” from this computer's search (${outcome || "no engine could be asked"}). Try other words, or read a page you know with web_read.`;

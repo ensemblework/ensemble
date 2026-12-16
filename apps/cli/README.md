@@ -22,6 +22,7 @@ ensemble tools [list] | add-http <name> --url URL --description TEXT | add-scrip
 ensemble runner [start] [--foreground] | stop | restart | status | logs [-f] | install | uninstall
 ensemble folders [list] | add <path> [--label L] [--read-only] [--repo] | remove <label>
 ensemble keys [list] | set <provider> | remove <provider>
+ensemble search [status] | set brave | set searxng <address> | remove brave|searxng | test
 ensemble doctor
 ensemble update
 ensemble version
