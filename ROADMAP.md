@@ -33,7 +33,6 @@ Where it lives: [docs/04](docs/04_MODULE_SKILL_FORGE.md), `packages/skill-librar
 Where it lives: [docs/30](docs/30_ENGINES.md), [docs/41](docs/41_AGENT_SESSIONS.md), [CONTEXT_BRIDGE](docs/CONTEXT_BRIDGE.md).
 
 - [#399](https://github.com/ensemblework/ensemble/issues/399) Agents: a thread in an Ensemble project gets that project's working context (open tasks, meetings, decisions)
-- [#304](https://github.com/ensemblework/ensemble/issues/304) Tools: local (stdio) MCP servers on a paired computer and user-defined non-MCP tools
 - [#266](https://github.com/ensemblework/ensemble/issues/266) Cursor app support: show Ensemble's sessions in the Cursor app (research and options)
 - [#264](https://github.com/ensemblework/ensemble/issues/264) Retest agent app detection, Set up and app filing on Linux and Windows
 

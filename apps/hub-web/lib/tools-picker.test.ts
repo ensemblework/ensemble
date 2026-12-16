@@ -47,5 +47,6 @@ test("a local MCP server's key and source: switched off like any server, labelle
   assert.deepEqual(setTool([], LOCAL, "read_file", false), ["localmcp:dev-1:files/read_file"]);
   assert.equal(appSourceLabel(LOCAL), "Local MCP server on Office Mac");
   assert.equal(appSourceLabel({ source: "mcp" }), "MCP server");
+  assert.equal(appSourceLabel({ source: "custom", computer: "Office Mac" }), "Your own tool on Office Mac");
   assert.equal(appSourceLabel({ source: "connector" }), "Built in");
 });

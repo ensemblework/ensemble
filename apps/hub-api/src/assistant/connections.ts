@@ -8,7 +8,7 @@
  * In a space shared with you the owner's connections are private, so the list is empty.
  */
 import type { McpConnection, PrismaClient } from "@prisma/client";
-import { APP_ITEM_KIND_LABEL, CONNECTOR_CATALOG, catalogEntry, localMcpAppKey, toolOn, type AppItemKind, type ConnectorCatalogEntry } from "@ensemble/shared-types";
+import { APP_ITEM_KIND_LABEL, CONNECTOR_CATALOG, catalogEntry, customToolAppKey, localMcpAppKey, toolOn, type AppItemKind, type ConnectorCatalogEntry } from "@ensemble/shared-types";
 import { connectedItemSources, itemSource } from "../connectors/items/index.js";
 import { isMeetingVendor } from "../connectors/meetings/types.js";
 import { cachedTools, readEnvelope } from "../connectors/mcp/store.js";
@@ -227,6 +227,19 @@ export async function loadConnections(ctx: { prisma: PrismaClient; userId: strin
     if (!row.tools.includes(prefix)) {
       row.tools.push(prefix);
       row.uses.push(`its own tools via ${prefix}, run on ${local.computer} while it is online`);
+    }
+  }
+
+  // The person's own tools on their computers (a webhook or a script): one row each, as offered to this caller.
+  for (const tool of offered) {
+    const custom = (tool as Partial<LocalHubTool>).localCustom;
+    if (!custom) continue;
+    const row = slot(customToolAppKey(custom.toolId), `${custom.title} on ${custom.computer}`, [custom.title.toLowerCase().trim()].filter((word) => word.length >= 3));
+    if (!row.via.length) row.via.push(`your own ${custom.kind === "http" ? "web request" : "script"} on ${custom.computer}`);
+    open.set(row.id, false);
+    if (!row.tools.includes(tool.name)) {
+      row.tools.push(tool.name);
+      row.uses.push(`${tool.name}, run on ${custom.computer} while it is online`);
     }
   }
 

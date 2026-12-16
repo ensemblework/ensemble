@@ -40,7 +40,7 @@ import { answerTerminalRequest, stopWebTerminal } from "./terminal.js";
 import { answerAssistantTurn, stopAllAssistantTurns, stopAssistantTurn } from "./assistant.js";
 import { answerNodeToolRequest } from "../device-tools/answer.js";
 import { answerWebRequest } from "../device-tools/web-request.js";
-import { answerLocalMcpRequest } from "../local-tools/answer.js";
+import { answerLocalCustomRequest, answerLocalMcpRequest } from "../local-tools/answer.js";
 import { localToolCapabilities } from "../local-tools/capabilities.js";
 import { stopNodeCommands } from "../device-tools/run.js";
 import { sendEvidence } from "../evidence/upload.js";
@@ -198,7 +198,8 @@ export async function deviceCapabilities(app: FastifyInstance): Promise<Record<s
     browser: BROWSER_API,
     // A Hub chat's web searches and page reads run in this browser (`web.request`).
     web: WEB_API,
-    // Local (stdio) MCP servers registered here (`ensemble mcp add`): their ids, names and tools, never their commands (`localmcp.request`, docs/25 §12).
+    // Local (stdio) MCP servers registered here (`ensemble mcp add`) and the owner's own tools (`ensemble tools add-http`, `add-script`):
+    // their ids, names and tools, never their commands, addresses or headers (`localmcp.request`, `localtool.request`, docs/25 §12).
     ...localToolCapabilities(),
     // Sign-ins and human checks handed to the owner: the card's answers (`login.resolve`), saved logins here, seen done here (B11, protocol 8; 2: purpose, codes, checks).
     logins: LOGINS_API,
@@ -469,6 +470,8 @@ async function session(app: FastifyInstance, base: string, token: string, parent
         if (event === "web.request") void answerWebRequest(app, client, data).catch(() => undefined);
         // A call of a local MCP server registered here, for a run here or its owner's chat: checked against this computer's own list.
         if (event === "localmcp.request") void answerLocalMcpRequest(client, data).catch(() => undefined);
+        // A call of one of the owner's own tools declared here (a webhook or a script), checked against this computer's own list.
+        if (event === "localtool.request") void answerLocalCustomRequest(client, data, { prisma: app.prisma }).catch(() => undefined);
         // A secret typed on the web for this computer's runs: kept here only.
         if (event === "secret.save") void answerSecretSave(client, data).catch(() => undefined);
         // The owner's answer to a sign-in card (B11, protocol 8).

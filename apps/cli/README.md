@@ -18,6 +18,7 @@ ensemble mcp remove <editor>
 ensemble mcp editors
 ensemble mcp add <name> [--env NAME] -- <command> [args...]
 ensemble mcp local [list|refresh <id>|remove <id>]
+ensemble tools [list] | add-http <name> --url URL --description TEXT | add-script <name> --description TEXT -- <command> [args...] | remove <name>
 ensemble runner [start] [--foreground] | stop | restart | status | logs [-f] | install | uninstall
 ensemble folders [list] | add <path> [--label L] [--read-only] [--repo] | remove <label>
 ensemble keys [list] | set <provider> | remove <provider>

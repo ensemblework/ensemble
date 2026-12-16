@@ -101,7 +101,7 @@ export function hideValue(text: string, value: string, name: string): string {
   return redactText(out);
 }
 
-async function readCapped(response: Response): Promise<{ bytes: Buffer; truncated: boolean }> {
+export async function readCapped(response: Response): Promise<{ bytes: Buffer; truncated: boolean }> {
   if (!response.body) return { bytes: Buffer.alloc(0), truncated: false };
   const reader = response.body.getReader();
   const chunks: Buffer[] = [];
@@ -129,9 +129,15 @@ export type SecretHttpContext = {
   /** False when the caller's run has the internet off. */
   network?: boolean;
   /** For the ledger: who asked. */
-  via: { kind: "run"; jobId: string } | { kind: "node"; nodeId: string; operationId?: string | null };
+  via: { kind: "run"; jobId: string } | { kind: "node"; nodeId: string; operationId?: string | null } | { kind: "tool"; toolId: string; jobId?: string };
   fetchImpl?: typeof fetch;
 };
+
+function viaFields(via: SecretHttpContext["via"]): Record<string, unknown> {
+  if (via.kind === "run") return { jobId: via.jobId };
+  if (via.kind === "tool") return { toolId: via.toolId, ...(via.jobId ? { jobId: via.jobId } : {}) };
+  return { nodeId: via.nodeId, operationId: via.operationId ?? null };
+}
 
 /** Makes the request, or refuses with why (SecretUseError). */
 export async function secretHttp(raw: unknown, ctx: SecretHttpContext): Promise<SecretHttpResult> {
@@ -194,7 +200,7 @@ export async function secretHttp(raw: unknown, ctx: SecretHttpContext): Promise<
     userId: ctx.userId,
     actor: "agent",
     action: "secret.use",
-    payload: { name, origin: url.origin, method: input.method, status: response.status, via: "secret_http", ...(ctx.via.kind === "run" ? { jobId: ctx.via.jobId } : { nodeId: ctx.via.nodeId, operationId: ctx.via.operationId ?? null }) },
+    payload: { name, origin: url.origin, method: input.method, status: response.status, via: ctx.via.kind === "tool" ? "custom_tool" : "secret_http", ...viaFields(ctx.via) },
   }).catch(() => undefined);
   return {
     status: response.status,

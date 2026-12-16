@@ -55,8 +55,8 @@ export interface ToolCatalogApp {
   name: string;
   /** Logo key for brand-logo.tsx, when the app is in the catalog. */
   logo: string | null;
-  /** `local`: a local MCP server on one paired computer (local-tools.ts), named in `computer`. */
-  source: "connector" | "mcp" | "local";
+  /** `local`: a local MCP server on one paired computer (local-tools.ts), named in `computer`; `custom`: a tool of the owner's own declared there. */
+  source: "connector" | "mcp" | "local" | "custom";
   account: string | null;
   /** The paired computer a `local` server runs on, by its name. */
   computer?: string;

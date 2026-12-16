@@ -13,7 +13,7 @@
  */
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { localMcpAppKey, localMcpServersOf, toolOn, type LocalMcpServer, type LocalMcpTool, type LocalToolCaller } from "@ensemble/shared-types";
+import { customToolAppKey, localCustomToolsOf, localMcpAppKey, localMcpServersOf, toolOn, type LocalCustomTool, type LocalMcpServer, type LocalMcpTool, type LocalToolCaller } from "@ensemble/shared-types";
 import { askDeviceFor } from "../devices/file-relay.js";
 import { deviceOnline } from "../devices/constants.js";
 import { providerSafeSchema } from "../connectors/mcp/schema.js";
@@ -36,10 +36,13 @@ export type LocalDevice = { id: string; name: string; userId: string; lastSeenAt
 
 export type LocalHubTool = AnyHubTool & {
   jsonSchema: Record<string, unknown>;
-  localMcp: { deviceId: string; computer: string; serverId: string; serverName: string; toolName: string; readOnly: boolean };
+  /** A local MCP server's tool. */
+  localMcp?: { deviceId: string; computer: string; serverId: string; serverName: string; toolName: string; readOnly: boolean };
+  /** One of the owner's own tools declared on the computer (a webhook or a script; docs/25 §12.1). */
+  localCustom?: { deviceId: string; computer: string; toolId: string; toolName: string; title: string; kind: "http" | "script"; readOnly: boolean };
 };
 
-type Ask = (ctx: ToolContext, device: LocalDevice, data: Record<string, unknown>) => Promise<unknown>;
+type Ask = (ctx: ToolContext, device: LocalDevice, data: Record<string, unknown>, event: "localmcp.request" | "localtool.request") => Promise<unknown>;
 let askFor: Ask | null = null;
 /** Tests answer instead of a computer. */
 export function setLocalAskForTests(fn: Ask | null): void {
@@ -57,6 +60,11 @@ export function isLocalToolName(name: string): boolean {
 /** Every tool of one server on one computer starts with this: `local_<server>_<hash>_`. */
 export function localToolPrefix(deviceId: string, serverId: string): string {
   return `${LOCAL_TOOL_PREFIX}${sanitize(serverId).toLowerCase().slice(0, 16).replace(/_+$/, "")}_${shortHash(`${deviceId}:${serverId}`, 4)}_`;
+}
+
+/** A custom tool: `local_tool_<hash of computer and tool>_<name>`, at most 56 characters. */
+export function customToolName(deviceId: string, toolId: string, name: string): string {
+  return `${LOCAL_TOOL_PREFIX}tool_${shortHash(`${deviceId}:${toolId}`, 4)}_${sanitize(name).toLowerCase().slice(0, 40)}`;
 }
 
 export function localToolName(deviceId: string, serverId: string, toolName: string): string {
@@ -93,6 +101,68 @@ export async function localDevicesFor(ctx: Pick<ToolContext, "prisma" | "userId"
   return rows ?? [];
 }
 
+type RelayBody = { error?: unknown; text?: unknown; structured?: unknown; isError?: unknown; truncated?: unknown } | undefined;
+
+/** Sends one call to the computer and reads its answer; throws with the computer's reason when it is not 200. */
+async function relay(ctx: ToolContext, device: LocalDevice, event: "localmcp.request" | "localtool.request", data: Record<string, unknown>, what: string): Promise<RelayBody> {
+  const raw = askFor ? await askFor(ctx, device, data, event) : ctx.app?.redis ? await askDeviceFor(ctx.app.redis as never, { deviceId: device.id, event, data }, ASK_MS) : null;
+  if (raw === null || raw === undefined) throw new Error(`${device.name} did not answer in time. ${what} may still be working; check on ${device.name} before trying again.`);
+  const answer = CodeAnswer.safeParse(raw);
+  const body = (answer.success ? answer.data.body : undefined) as RelayBody;
+  if (!answer.success || answer.data.status !== 200) {
+    const reason = typeof body?.error === "string" ? body.error : (raw as { error?: unknown })?.error;
+    throw new Error(typeof reason === "string" && reason ? reason : `${device.name} could not run ${what}.`);
+  }
+  return body;
+}
+
+/** Checked again at the call: the computer may have been revoked, gone offline or changed hands since the list. */
+async function reachable(ctx: ToolContext, device: LocalDevice, what: string): Promise<LocalDevice> {
+  const [current] = (await localDevicesFor(ctx)).filter((row) => row.id === device.id);
+  if (!current) throw new ToolBlockedError(`${what} runs on a computer this chat cannot reach. Only its owner's own chats and its own runs can use it.`);
+  if (!deviceOnline(current.lastSeenAt)) throw new ToolBlockedError(`${current.name} is offline, so ${what} cannot run. Open Ensemble on ${current.name} and try again.`);
+  return current;
+}
+
+function inputOf(schema: Record<string, unknown>) {
+  const { required } = providerSafeSchema(schema);
+  return z.record(z.string(), z.unknown()).superRefine((value, issue) => {
+    const missing = required.filter((key) => value[key] === undefined || value[key] === null);
+    if (missing.length) issue.addIssue({ code: z.ZodIssueCode.custom, message: `Missing ${missing.join(", ")}.` });
+  });
+}
+
+/** One of the owner's own tools declared on a computer (a webhook or a script), relayed there as `localtool.request`. */
+function makeCustomTool(device: LocalDevice, spec: LocalCustomTool): LocalHubTool {
+  const title = spec.title?.trim() || spec.name;
+  const where = `${title} on ${device.name}`;
+  const { schema, trimmed } = providerSafeSchema(spec.inputSchema);
+  let description = `Your own tool on ${device.name} (${spec.kind === "http" ? "a web request" : "a script"}): ${spec.description.replace(/\s+/g, " ").trim()}`;
+  if (description.length > MAX_DESCRIPTION_CHARS) description = `${description.slice(0, MAX_DESCRIPTION_CHARS - 1)}…`;
+  if (!spec.readOnly) description += ` Changes data through ${title}.`;
+  if (trimmed) description += " Some argument details were cut to fit; pass what the description asks for.";
+  return {
+    name: customToolName(device.id, spec.id, spec.name),
+    area: "apps",
+    description,
+    input: inputOf(spec.inputSchema),
+    jsonSchema: schema,
+    isWrite: !spec.readOnly,
+    risk: spec.readOnly ? "low" : "medium",
+    undoable: false,
+    localCustom: { deviceId: device.id, computer: device.name, toolId: spec.id, toolName: spec.name, title, kind: spec.kind, readOnly: spec.readOnly },
+    preview: (_ctx, value) => `${where}${shortArgs(value)}`,
+    run: async (ctx, value) => {
+      const current = await reachable(ctx, device, title);
+      const data = { tool: spec.id, input: (value ?? {}) as Record<string, unknown>, caller: callerOf(ctx), owner: true as const };
+      const body = await relay(ctx, current, "localtool.request", data, title);
+      const text = typeof body?.text === "string" ? body.text : "";
+      if (body?.isError === true) throw new Error(`${title} returned an error: ${text.slice(0, 600) || "no details."}`);
+      return toolOk(spec.readOnly ? where : `${where} done`, { text, ...(body?.truncated === true ? { truncated: true } : {}) });
+    },
+  };
+}
+
 function makeTool(device: LocalDevice, server: LocalMcpServer, spec: LocalMcpTool, hidden: number): LocalHubTool {
   const where = `${server.name} on ${device.name}`;
   const title = spec.title?.trim() || spec.name;
@@ -119,19 +189,9 @@ function makeTool(device: LocalDevice, server: LocalMcpServer, spec: LocalMcpToo
     localMcp: { deviceId: device.id, computer: device.name, serverId: server.id, serverName: server.name, toolName: spec.name, readOnly: spec.readOnly },
     preview: (_ctx, value) => `${where}: ${title}${shortArgs(value)}`,
     run: async (ctx, value) => {
-      // Checked again at the call: the computer may have been revoked, gone offline or changed hands since the list.
-      const [current] = (await localDevicesFor(ctx)).filter((row) => row.id === device.id);
-      if (!current) throw new ToolBlockedError(`${server.name} runs on a computer this chat cannot reach. Only its owner's own chats and its own runs can use it.`);
-      if (!deviceOnline(current.lastSeenAt)) throw new ToolBlockedError(`${current.name} is offline, so ${server.name} cannot run. Open Ensemble on ${current.name} and try again.`);
+      const current = await reachable(ctx, device, server.name);
       const data = { server: server.id, tool: spec.name, input: (value ?? {}) as Record<string, unknown>, caller: callerOf(ctx), owner: true as const };
-      const raw = askFor ? await askFor(ctx, current, data) : ctx.app?.redis ? await askDeviceFor(ctx.app.redis as never, { deviceId: current.id, event: "localmcp.request", data }, ASK_MS) : null;
-      if (raw === null || raw === undefined) throw new Error(`${current.name} did not answer in time. ${server.name} may still be working; check on ${current.name} before trying again.`);
-      const answer = CodeAnswer.safeParse(raw);
-      const body = (answer.success ? answer.data.body : undefined) as { error?: unknown; text?: unknown; structured?: unknown; isError?: unknown; truncated?: unknown } | undefined;
-      if (!answer.success || answer.data.status !== 200) {
-        const reason = typeof body?.error === "string" ? body.error : (raw as { error?: unknown })?.error;
-        throw new Error(typeof reason === "string" && reason ? reason : `${current.name} could not run ${server.name}.`);
-      }
+      const body = await relay(ctx, current, "localmcp.request", data, server.name);
       const text = typeof body?.text === "string" ? body.text : "";
       if (body?.isError === true) throw new Error(`${server.name} returned an error: ${text.slice(0, 600) || "no details."}`);
       return toolOk(spec.readOnly ? `${where}: ${title}` : `${where}: ${title} done`, {
@@ -151,7 +211,15 @@ function makeTool(device: LocalDevice, server: LocalMcpServer, spec: LocalMcpToo
 export function buildLocalTools(devices: readonly LocalDevice[], options: { cap?: boolean; off?: ReadonlySet<string> | null; online?: boolean } = {}): LocalHubTool[] {
   const out: LocalHubTool[] = [];
   const names = new Set<string>();
-  const specs: Array<{ device: LocalDevice; server: LocalMcpServer; spec: LocalMcpTool }> = [];
+  type Spec = { device: LocalDevice; server: LocalMcpServer; spec: LocalMcpTool } | { device: LocalDevice; custom: LocalCustomTool };
+  const specs: Spec[] = [];
+  for (const device of devices) {
+    if (options.online && !deviceOnline(device.lastSeenAt)) continue;
+    // The owner's own tools first: they declared each one, so they are not crowded out by a large server.
+    for (const custom of localCustomToolsOf(device.capabilities)) {
+      if (custom.status === "ready" && toolOn(options.off, customToolAppKey(custom.id), custom.name)) specs.push({ device, custom });
+    }
+  }
   for (const device of devices) {
     if (options.online && !deviceOnline(device.lastSeenAt)) continue;
     for (const server of localMcpServersOf(device.capabilities)) {
@@ -161,8 +229,10 @@ export function buildLocalTools(devices: readonly LocalDevice[], options: { cap?
     }
   }
   const quota = options.cap === false ? specs.length : LOCAL_TOOLS_TOTAL;
-  specs.slice(0, quota).forEach(({ device, server, spec }, index) => {
-    const tool = makeTool(device, server, spec, index === 0 ? Math.max(0, specs.length - quota) : 0);
+  let hidden = Math.max(0, specs.length - quota);
+  specs.slice(0, quota).forEach((entry) => {
+    const tool = "custom" in entry ? makeCustomTool(entry.device, entry.custom) : makeTool(entry.device, entry.server, entry.spec, hidden);
+    if (!("custom" in entry)) hidden = 0;
     if (names.has(tool.name)) return;
     names.add(tool.name);
     out.push(tool);

@@ -1,11 +1,12 @@
 /**
  * The Tools picker's catalog (GET /api/tools): every app, remote MCP server and local MCP server (on the
- * person's own paired computers, `source: "local"`) connected in this space
+ * person's own paired computers, `source: "local"`) connected in this space, and the person's own tools declared
+ * on those computers (`source: "custom"`, one group each),
  * with its tools, each with the key a session's off list uses (tool-policy.ts) and, when the connection
  * itself rules it out, why. Sessions, profiles and outside apps choose within this; nothing here is
  * secret, and nothing is fetched from the apps: MCP tools come from the list saved when the server connected.
  */
-import { CONNECTOR_CATALOG, catalogEntry, localMcpAppKey, localMcpServersOf, type ToolCatalog, type ToolCatalogApp } from "@ensemble/shared-types";
+import { CONNECTOR_CATALOG, catalogEntry, customToolAppKey, localCustomToolsOf, localMcpAppKey, localMcpServersOf, type ToolCatalog, type ToolCatalogApp } from "@ensemble/shared-types";
 import { connectedItemSources, itemSource } from "../connectors/items/index.js";
 import { cachedTools, toolReadOnly, toolTitle } from "../connectors/mcp/store.js";
 import { isGuestIn } from "../sharing/context.js";
@@ -102,6 +103,21 @@ export async function toolCatalog(ctx: Pick<ToolContext, "prisma" | "userId" | "
         const blocked = offline ?? setUp ?? (write && !writes ? WRITES_OFF : undefined);
         row.tools.push({ name: spec.name, title: spec.title?.trim() || spec.name, write, ...(blocked ? { blocked } : {}) });
       }
+    }
+  }
+
+  // The person's own tools declared on those computers (a webhook or a script): one group each, `custom:<id>`.
+  for (const device of devices) {
+    const offline = deviceOnline(device.lastSeenAt) ? undefined : `${device.name} is offline`;
+    for (const custom of localCustomToolsOf(device.capabilities)) {
+      const title = custom.title?.trim() || custom.name;
+      const row = group(customToolAppKey(custom.id), title, null, "custom");
+      row.computer = device.name;
+      const setUp = custom.status !== "ready" ? `Set up on ${device.name}` : undefined;
+      const write = !custom.readOnly;
+      const blocked = offline ?? setUp ?? (write && !writes ? WRITES_OFF : undefined);
+      if (offline || setUp) row.blocked = offline ?? setUp;
+      if (!row.tools.length) row.tools.push({ name: custom.name, title, write, ...(blocked ? { blocked } : {}) });
     }
   }
 
