@@ -149,7 +149,7 @@ Repository secrets: `ENSEMBLE_API_URL`, `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL
 
 **Testing** uses `test-web.yml` on pushes and PRs to `testing`: the same fast checks as `ci.yml`. The testing environment is paused at the last commit synced from `main`, so it runs only when a test round pushes `testing` ([36](36_WEB_TESTING.md)). Successful pushes advance `testing-live`, wait for the isolated API's exact commit and readiness, then deploy the separate test Vercel project. As in production, the deploy is skipped when nothing the Hub is built from changed since the test project's live deployment, and a manual run always deploys.
 
-After publication, reusable `test-cli.yml` packages and smoke-tests `ensemble-test` on six platform/architecture targets, then publishes the separate `cli-testing-latest` prerelease only if its source still matches both testing pointers. The web deployment does not wait for package builds.
+After publication, reusable `test-cli.yml` packages and smoke-tests `ensemble-test` on six platform/architecture targets, then publishes the separate `cli-testing-latest` prerelease only if its source still matches both testing pointers, and deletes the archives of all but the newest 10 testing builds from it. The web deployment does not wait for package builds.
 
 `TEST_DEPLOY_ENABLED`, `ENSEMBLE_TEST_API_URL` and `VERCEL_PROJECT_ID_TEST` control it; production CLI/native releases are unchanged. `infra/deploy/testing` owns the isolated backend and refuses production resources. Installation, purpose and promotion: [36](36_WEB_TESTING.md).
 

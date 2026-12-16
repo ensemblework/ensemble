@@ -134,14 +134,21 @@ jobs:
           if ! gh release view cli-testing-latest >/dev/null 2>&1; then
             gh release create cli-testing-latest --target "$SHA" --prerelease --latest=false --title "Ensemble Testing CLI" --notes "Testing only. Install ensemble-test with the attached install.sh or install.ps1. Connects only to test.ensemblework.com. Production ensemble and desktop updates are unchanged."
           fi
-          # Keep older versioned archives: an updater that read the preceding manifest must still finish.
+          # Keep the last few builds' archives: an updater that read the preceding manifest must still finish.
           (cd dist/test-cli && sha256sum ensemble-test-cli-* > SHA256SUMS.txt)
           gh release upload cli-testing-latest dist/test-cli/ensemble-test-cli-* dist/test-cli/install.sh dist/test-cli/install.ps1 --clobber
-          # Add old archive hashes so the previous manifest remains installable during publication.
-          if gh release view cli-testing-latest --json assets --jq '.assets[].name' | grep -qx SHA256SUMS.txt; then
+          release_id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/cli-testing-latest" --jq .id)
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$release_id/assets?per_page=100" --jq '.[] | {id, name} | tojson' > dist/assets.jsonl
+          # Add the kept builds' hashes so the previous manifest remains installable during publication.
+          if grep -q '"name":"SHA256SUMS.txt"' dist/assets.jsonl; then
             gh release download cli-testing-latest --pattern SHA256SUMS.txt --dir dist/old-checksums
             cat dist/old-checksums/SHA256SUMS.txt >> dist/test-cli/SHA256SUMS.txt
             sort -u dist/test-cli/SHA256SUMS.txt -o dist/test-cli/SHA256SUMS.txt
           fi
+          # GitHub refuses uploads past 1,000 assets on one release: drop the archives of all but the newest builds.
+          node scripts/testing-cli.mjs prune dist/assets.jsonl --current "$VERSION" --sums dist/test-cli/SHA256SUMS.txt > dist/prune.txt
           gh release upload cli-testing-latest dist/test-cli/SHA256SUMS.txt --clobber
           gh release upload cli-testing-latest dist/test-cli/channel.json --clobber
+          while read -r asset_id; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id"
+          done < dist/prune.txt
