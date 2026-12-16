@@ -416,6 +416,10 @@ export type NodeShelf = {
   working: number;
 };
 /** The node behind a row of the top bar's activity, and the chat it opens in the Nodes tab. */
+/** One of my conversations in Ensemble Node (`GET /api/node/chats`): a node's direct chat carries its face. */
+export type NodeChat = { roomId: string; kind: "dm" | "crew" | "room"; title: string; lastMessageAt: string | null; node: { id: string; slug: string; name: string; avatar?: NodeLook | null; paused: boolean } | null };
+/** `requests`: the rooms of room requests to or from me still open, by request id. */
+export type NodeChats = { chats: NodeChat[]; requests: Array<{ id: string; roomId: string }> };
 export type ActivityNode = { id: string; name: string; avatar?: NodeLook | null; paused?: boolean };
 /** The node behind a run in Runs (hub-api node/shelf.ts `nodeJobs`), and its chat in the Nodes tab (`/nodes/r/<room>`). */
 export type RunNode = { node: ActivityNode; href: string };
@@ -2178,6 +2182,8 @@ export const api = bindClient({
   nodeAssignable: () => get<NodeAssignable>("/api/node/assignable"),
   /** The Nodes shelf item: top three faces, Node's website, what waits and who works (hosted Ensemble only). */
   nodeShelf: () => get<NodeShelf>("/api/node/shelf"),
+  /** My conversations in Ensemble Node, newest first: Ask a node, Search and jump, chat links (hosted Ensemble only). */
+  nodeChats: () => get<NodeChats>("/api/node/chats"),
   /** What a node does for this task that a change of owner would stop; null when it has not started. */
   nodeTaskWork: (taskId: string) => get<{ work: NodeTaskWork | null }>(`/api/node/tasks/${encodeURIComponent(taskId)}/work`),
   /** Ensemble Node's approval cards: the same Needs me as on Node (hosted Ensemble only). */

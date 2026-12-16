@@ -8,6 +8,7 @@ import { api, type NodeAssignable, type NodeTaskWork, type TaskRecord } from "@/
 import { NO_NODES, nodeOwnerText } from "@/lib/node-owner";
 import { cx } from "../ui";
 import { NodeFace } from "./node-face";
+import { NodeChatLink } from "../nodes/ask-node";
 
 /** My Ensemble Node nodes and crews for a task's owner field. Ensemble on a computer has no Node: a refusal there is none. */
 export function useNodeAssignable(enabled = true): NodeAssignable {
@@ -80,11 +81,17 @@ export function NodeOwnerMark({ task }: { task: Pick<TaskRecord, "owner" | "assi
   // My own node shows its face; another person's, or a crew, its icon.
   const mine = useNodeAssignable(!crew && Boolean(task.assigneeNodeId));
   const node = crew ? undefined : mine.nodes.find((row) => row.id === task.assigneeNodeId);
-  return (
+  const pill = (
     <span title={crew ? `The crew ${text} does it` : `${text} does it`} className="inline-flex h-[18px] max-w-[140px] items-center gap-1 rounded-full bg-ink/10 px-1.5 text-[11px] font-medium leading-none text-ink">
       {crew ? <Users size={11} aria-hidden /> : node ? <NodeFace look={node.avatar} paused={node.paused} size={13} /> : <AgentIcon size={11} aria-hidden />}
       <span className="truncate">{text}</span>
     </span>
+  );
+  // My own node's or crew's pill opens its chat in the Nodes tab (docs/35 §9); anyone else's is a label.
+  return (
+    <NodeChatLink task={task} className="node-owner-link inline-flex rounded-full" label={crew ? `Open the crew chat ${text}` : `Open the chat with ${text}`}>
+      {pill}
+    </NodeChatLink>
   );
 }
 

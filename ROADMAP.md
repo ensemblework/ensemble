@@ -13,7 +13,6 @@ gh api 'repos/ensemblework/ensemble/issues?state=open&per_page=100' --jq '.[] | 
 Where it lives: Node's website is the separate `ensemblework/ensemble-node` repository; the Ensemble side is `apps/hub-api/src/node/` ([docs/35](docs/35_ENSEMBLE_NODE.md)) and the Code tab's agents ([docs/16](docs/16_CODE_TAB.md), [docs/41](docs/41_AGENT_SESSIONS.md)).
 
 - [#495](https://github.com/ensemblework/ensemble/issues/495) Desktop app: a Nodes tab (enhancement)
-- [#494](https://github.com/ensemblework/ensemble/issues/494) Ask a node from anywhere in Ensemble: records, search, task owners, one attention count (enhancement)
 - [#492](https://github.com/ensemblework/ensemble/issues/492) Nodes tab: render Node natively from shared code instead of an iframe (enhancement, needs design)
 - [#491](https://github.com/ensemblework/ensemble/issues/491) Agents tab and Node: browser, terminal, sign-in and computer use both ways (enhancement)
 - [#490](https://github.com/ensemblework/ensemble/issues/490) Nodes: take roles and skills from Ensemble (one catalogue for nodes, crews and Agents-tab teams) (enhancement, needs design)

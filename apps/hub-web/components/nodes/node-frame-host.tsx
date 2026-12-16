@@ -31,6 +31,7 @@ import {
 import { inAccountApp } from "@/lib/native-app";
 import { changeAppZoom } from "@/lib/app-zoom";
 import { setNodesTitle } from "@/lib/node-title";
+import { onCompose, takeCompose } from "@/lib/node-compose";
 import { setNodeAttention, useNodesTab } from "./node-shelf";
 import { NodesFailed, NodesSkeleton } from "./nodes-states";
 
@@ -78,6 +79,13 @@ export default function NodeFrameHost({ active, style }: { active: boolean; styl
     sendSurfaceTheme(path);
   };
 
+  /** A draft Ask a node started for the chat the frame now shows (lib/node-compose.ts): sent once, as it opens. */
+  const compose = () => {
+    if (!greeted.current || navigating.current) return;
+    const due = takeCompose(shown.current.path);
+    if (due) send({ type: "compose", roomId: due.roomId, text: due.text });
+  };
+
   /** The frame's page into the Hub's address (`/nodes<path>`, without the Hub's own query), the tab's title and the top bar. */
   const follow = (said: string, title?: string) => {
     // As the Hub's address names it (no Hub keys, Node's home as itself), so `sync` compares like with like.
@@ -87,6 +95,7 @@ export default function NodeFrameHost({ active, style }: { active: boolean; styl
     window.clearTimeout(navigationTimer.current);
     setReady(true);
     shown.current = { path, title: title ?? (path === shown.current.path ? shown.current.title : undefined) };
+    compose();
     if (isNodesPath(new URL(hubAddressFor(path, ""), "https://hub.invalid").pathname)) chats.current = shown.current;
     if (!visible.current) return;
     const target = hubAddressFor(path, window.location.search);
@@ -161,8 +170,11 @@ export default function NodeFrameHost({ active, style }: { active: boolean; styl
     }
   };
   // Listeners and effects below call the latest of these without subscribing again on every render.
-  const latest = useRef({ send, follow, hear, sync, navigate, sendSurfaceTheme });
-  latest.current = { send, follow, hear, sync, navigate, sendSurfaceTheme };
+  const latest = useRef({ send, follow, hear, sync, navigate, sendSurfaceTheme, compose });
+  latest.current = { send, follow, hear, sync, navigate, sendSurfaceTheme, compose };
+
+  // Asked while the frame already shows that chat (Ask a node from a peek over the tab): no navigation follows, so send it now.
+  useEffect(() => onCompose(() => latest.current.compose()), []);
 
   // What to load: the Hub's own address under /nodes (a deep link), else the page the frame last showed.
   useEffect(() => {

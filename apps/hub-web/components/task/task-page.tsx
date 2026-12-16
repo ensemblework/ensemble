@@ -64,6 +64,7 @@ import { useSpaceAccess } from "@/lib/access";
 import { announceTyping, onResource, tabId, usePresence } from "@/lib/presence";
 import { PagePeople } from "../sharing/page-people";
 import { ShareButton } from "../sharing/share-dialog";
+import { AskNodeButton, NodeChatLink } from "../nodes/ask-node";
 import { taskPersonId, useSpacePeople } from "@/lib/space-people";
 import { colorFor } from "@/lib/presence";
 import { TaskExportMenu } from "./task-export";
@@ -435,6 +436,7 @@ export function TaskPage({
               <DrawButton page={{ kind: "task", id: taskId }} editable={canEdit} />
               <PageFocusButton onEnter={focusMode.enter} />
               <TaskExportMenu taskId={taskId} extra={exportBackItems(source, pageNow)} />
+              {shared ? null : <AskNodeButton subject={{ kind: "task", id: taskId, title: record.title }} />}
               {shared ? null : <ShareButton compact target={{ kind: "task", resourceId: taskId, title: record.title }} />}
             </>
           ) : (
@@ -524,6 +526,12 @@ export function TaskPage({
               </div>
             )}
           </Popover>
+          {!shared && record.owner === "node" ? (
+            <NodeChatLink task={record} className="btn-ghost" fallback={null}>
+              <MessageSquare size={13} aria-hidden />
+              Open chat
+            </NodeChatLink>
+          ) : null}
           {shared ? null : record.owner === "agent" ? (
             <>
               <button type="button" className="btn-ghost" onClick={() => setAssigning(true)}>

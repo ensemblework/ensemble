@@ -29,6 +29,8 @@ import {
   SquarePen,
   User,
   Users,
+  MessageSquare,
+  MessagesSquare,
   Shapes,
   UsersRound,
   Workflow,
@@ -36,11 +38,12 @@ import {
 } from "lucide-react";
 import { PenLine as WhiteboardIcon } from "lucide-react";
 import { formatChord, type ShortcutBinding } from "@ensemble/shared-types";
+import { navigationScore } from "./navigation-destinations";
 
 /** Sections of Search and jump, in the order they are drawn. */
-export type PaletteGroup = "recent" | "work" | "go" | "actions";
-export const PALETTE_GROUPS: readonly PaletteGroup[] = ["recent", "work", "go", "actions"];
-export const GROUP_TITLE: Record<PaletteGroup, string> = { recent: "Recent", work: "Your work", go: "Go to", actions: "Actions" };
+export type PaletteGroup = "recent" | "work" | "nodes" | "go" | "actions";
+export const PALETTE_GROUPS: readonly PaletteGroup[] = ["recent", "work", "nodes", "go", "actions"];
+export const GROUP_TITLE: Record<PaletteGroup, string> = { recent: "Recent", work: "Your work", nodes: "Nodes", go: "Go to", actions: "Actions" };
 
 /** Workspace search kinds (hub-api `searchWorkspace`): the icon, its tint and the label on the right. */
 const HIT_KIND: Record<string, { icon: LucideIcon; label: string; tint?: string }> = {
@@ -59,7 +62,36 @@ const HIT_KIND: Record<string, { icon: LucideIcon; label: string; tint?: string 
   diagram: { icon: Workflow, label: "Diagram", tint: "diagram" },
   plot: { icon: ChartSpline, label: "Plot", tint: "diagram" },
   whiteboard: { icon: WhiteboardIcon, label: "Whiteboard", tint: "diagram" },
+  // Ensemble Node chats (`nodeChatRows`): a node's own chat, a crew's and a room's.
+  node: { icon: MessageSquare, label: "Node" },
+  crew: { icon: Users, label: "Crew" },
+  room: { icon: MessagesSquare, label: "Room" },
 };
+
+/** The most Node chats Search and jump lists for one query. */
+export const NODE_CHAT_ROWS = 6;
+
+/**
+ * My Ensemble Node chats that match `query` (docs/35 §9): a node by its name or @handle, a crew or room by its title.
+ * Nothing for an empty query: the Recent section already has the chats opened lately.
+ */
+export function nodeChatRows(
+  query: string,
+  chats: ReadonlyArray<{ roomId: string; kind: "dm" | "crew" | "room"; title: string; node: { slug: string } | null }>,
+  href: (roomId: string) => string,
+): Array<{ roomId: string; label: string; hint: string; kind: "node" | "crew" | "room"; href: string }> {
+  if (!query.trim()) return [];
+  return chats
+    .map((chat, order) => {
+      const kind = chat.kind === "dm" ? "node" : chat.kind;
+      const hint = chat.node ? `@${chat.node.slug}` : "";
+      return { order, row: { roomId: chat.roomId, label: chat.title, hint, kind, href: href(chat.roomId) } as const, score: navigationScore(query, chat.title, hint.replace(/^@/, ""), kind) };
+    })
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score || a.order - b.order)
+    .slice(0, NODE_CHAT_ROWS)
+    .map((entry) => ({ ...entry.row }));
+}
 
 export function hitKind(kind: string): { icon: LucideIcon; label: string; tint?: string } {
   const known = HIT_KIND[kind];

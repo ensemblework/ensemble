@@ -178,3 +178,57 @@ test("a node's turn shows in its owner's top bar as that node at work, with a li
   assert.match(row.detail ?? "", /^Find the flights to Lisbon$/);
   assert.deepEqual((await listActivities(redis, owner.id)).filter((activity) => activity.kind === "assistant"), []);
 });
+
+test("GET /api/node/chats: my nodes' direct chats with their faces, my crews and rooms, open requests' rooms; nothing of anyone else's", async () => {
+  const owner = await person();
+  const stranger = await person();
+  assert.deepEqual(json(await stranger.inject({ url: "/api/node/chats" })), { chats: [], requests: [] });
+
+  const writer = await createNode(owner, "writer");
+  const tester = await createNode(owner, "tester");
+  await h.prisma.nodeAgent.update({ where: { id: tester.node.id }, data: { status: "paused" } });
+  const room = (kind: string, title: string, at: Date | null, archivedAt: Date | null = null) =>
+    h.prisma.nodeRoom.create({ data: { userId: owner.id, kind, title, lastMessageAt: at, archivedAt, members: { create: [{ userId: owner.id, handle: `me-${randomUUID().slice(0, 6)}`, role: "owner" }] } } });
+  const crew = await room("crew", "Launch crew", minutesAgo(2));
+  const people = await room("room", "With Dana", minutesAgo(30));
+  // Neither a helper's task room nor an archived crew is a conversation to pick.
+  await room("task", "Helper thread", minutesAgo(1));
+  await room("crew", "Old crew", minutesAgo(1), minutesAgo(1));
+  await h.prisma.nodeRoom.update({ where: { id: writer.room.id }, data: { lastMessageAt: minutesAgo(5) } });
+  await h.prisma.nodeRoom.update({ where: { id: tester.room.id }, data: { lastMessageAt: null } });
+  const ask = (status: string) => h.prisma.nodePeerRequest.create({ data: { roomId: people.id, fromAccountId: stranger.id, toAccountId: owner.id, toNodeId: writer.node.id, kind: "work", text: "Draft the launch post", status } });
+  const open = await ask("open");
+  await ask("done");
+
+  const response = await owner.inject({ url: "/api/node/chats" });
+  assert.equal(response.statusCode, 200, response.body);
+  const body = json(response);
+  assert.deepEqual(body.chats.map((chat: { roomId: string }) => chat.roomId), [crew.id, writer.room.id, people.id, tester.room.id]);
+  const dm = body.chats[1];
+  assert.deepEqual(dm, { roomId: writer.room.id, kind: "dm", title: writer.node.name, lastMessageAt: dm.lastMessageAt, node: { id: writer.node.id, slug: writer.node.slug, name: writer.node.name, avatar: writer.node.avatar, paused: false } });
+  assert.equal(body.chats[3].node.paused, true);
+  assert.deepEqual(body.chats[0], { roomId: crew.id, kind: "crew", title: "Launch crew", lastMessageAt: body.chats[0].lastMessageAt, node: null });
+  assert.deepEqual(body.requests, [{ id: open.id, roomId: people.id }]);
+
+  // The stranger asked, but is not in that room: nothing of it reaches them.
+  assert.deepEqual(json(await stranger.inject({ url: "/api/node/chats" })), { chats: [], requests: [] });
+  assert.equal((await (await h.asToken(owner, "device")).inject({ url: "/api/node/chats" })).statusCode, 403);
+  assert.equal((await h.app.inject({ url: "/api/node/chats" })).statusCode, 401);
+});
+
+test("GET /api/node/activity lists every run still under way, so Node's sidebar counts what waits as the shelf does", async () => {
+  const owner = await person();
+  const made = await createNode(owner, "developer");
+  const task = await h.prisma.task.create({ data: { userId: owner.id, title: "Ship it", owner: "agent", status: "in_progress", createdBy: "agent" } });
+  const run = async (status: "waiting_approval" | "succeeded", createdAt: Date) => {
+    const job = await h.prisma.workspaceJob.create({ data: { userId: owner.id, taskId: task.id, kind: "code", provider: "codex", model: "default", status, executionMode: "sandbox" } });
+    return h.prisma.nodeRun.create({ data: { userId: owner.id, nodeId: made.node.id, roomId: made.room.id, jobId: job.id, taskId: task.id, status, createdAt } });
+  };
+  // An old question, then 25 newer runs that ended: the latest 20 alone would leave the question out.
+  const asking = await run("waiting_approval", minutesAgo(120));
+  for (let index = 0; index < 25; index += 1) await run("succeeded", minutesAgo(60 - index));
+  const activity = json(await owner.inject({ url: "/api/node/activity" }));
+  assert.equal(activity.runs.length, 21);
+  assert.equal(activity.runs.at(-1).id, asking.id, "the question comes last, oldest");
+  assert.equal(activity.runs.filter((row: { status: string }) => row.status === "waiting_approval").length, json(await owner.inject({ url: "/api/node/shelf" })).needsYou);
+});

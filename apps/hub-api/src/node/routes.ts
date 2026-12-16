@@ -75,7 +75,7 @@ import { leftAskPlace } from "../workspace/ask-timers.js";
 import { answerFromChat } from "./chat-answers.js";
 import { FileQuote, registerFileWorkspace, validateFileQuotes } from "./file-workspace.js";
 import { registerTraceRoutes } from "./trace-routes.js";
-import { nodeShelf } from "./shelf.js";
+import { RUNS_UNDER_WAY, UNDER_WAY_LIMIT, nodeChats, nodeShelf } from "./shelf.js";
 import { fullReach, requireBrowserOrPhone } from "../bridge/auth.js";
 
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
@@ -337,8 +337,14 @@ async function waitingTasks(prisma: PrismaClient, accountId: string) {
   return rows.map((row) => ({ id: row.id, title: row.title, status: row.status, updatedAt: row.updatedAt.toISOString() }));
 }
 
-async function runList(prisma: PrismaClient, accountId: string, take = 30) {
-  const runs = await prisma.nodeRun.findMany({ where: { userId: accountId }, orderBy: { createdAt: "desc" }, take });
+/** `underWay`: also every run not over yet, however old (the shelf's set, node/shelf.ts), with the rest newest first. */
+async function runList(prisma: PrismaClient, accountId: string, take = 30, { underWay = false }: { underWay?: boolean } = {}) {
+  const [latest, open] = await Promise.all([
+    prisma.nodeRun.findMany({ where: { userId: accountId }, orderBy: { createdAt: "desc" }, take }),
+    underWay ? prisma.nodeRun.findMany({ where: { userId: accountId, status: { in: RUNS_UNDER_WAY } }, orderBy: { createdAt: "desc" }, take: UNDER_WAY_LIMIT }) : [],
+  ]);
+  const seen = new Set(latest.map((run) => run.id));
+  const runs = [...latest, ...open.filter((run) => !seen.has(run.id))].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   const jobs = await prisma.workspaceJob.findMany({
     where: { id: { in: runs.map((row) => row.jobId) } },
     select: { id: true, status: true, progress: true, summary: true, task: { select: { title: true } }, device: { select: { name: true } } },
@@ -1437,11 +1443,15 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
     return nodeShelf(prisma, accountId, () => pendingApprovals(prisma, accountId));
   });
 
+  // My conversations in Node for the Hub: Ask a node, Search and jump, a node-owned task's chat, a room request's room (node/shelf.ts).
+  app.get("/api/node/chats", async (request) => nodeChats(prisma, nodeAccount(request)));
+
   app.get("/api/node/activity", async (request) => {
     const accountId = nodeAccount(request);
     const [approvals, runs, turns, devices, usage, waiting] = await Promise.all([
       pendingApprovals(prisma, accountId),
-      runList(prisma, accountId, 20),
+      // The latest runs and every run still under way, so the sidebar counts what waits as the Hub's shelf does.
+      runList(prisma, accountId, 20, { underWay: true }),
       prisma.nodeTurn.findMany({ where: { userId: accountId }, orderBy: { createdAt: "desc" }, take: 30 }),
       computers(prisma, accountId),
       credits(accountId),

@@ -15,6 +15,7 @@ import { PageContent } from "../pages/page-content";
 import { PageTitleField } from "../pages/title-field";
 import { ExportMenu } from "../export-menu";
 import { ShareButton } from "../sharing/share-dialog";
+import { AskNodeButton } from "../nodes/ask-node";
 import { confirmAction } from "../ask-dialog";
 import { useToast } from "../toast";
 import { MenuItem, Popover, Skeleton } from "../ui";
@@ -248,6 +249,7 @@ export function MeetingNotesFields({ session, onRemoved, editor, details }: { se
       <ExportMenu load={() => meetingDoc({ ...session, title: latest.current.title, content: latest.current.content })} />
       <MeetingProject session={session} />
       <ShareButton target={{ kind: "meeting", resourceId: session.id, title: draft.title }} />
+      <AskNodeButton subject={{ kind: "meeting", id: session.id, title: draft.title || "Meeting notes" }} />
       <DrawButton page={{ kind: "meeting", id: session.id }} />
       <BackgroundButton target={{ kind: "meeting", id: session.id }} />
       <button type="button" className="icon-btn ml-auto" disabled={removing} aria-label="Delete notes" title="Move these notes to Trash" onClick={() => void remove()}><Trash2 size={14} aria-hidden /></button>
