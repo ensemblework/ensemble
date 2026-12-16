@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { RunProfile } from "@ensemble/shared-types";
 import { quickAssignInput } from "./quick-assign.js";
-import { nestRuns } from "./run-status.js";
+import { runTree } from "./run-tree.js";
 import { assignTeamBlock, computerRunsTeams, folderPath, profileLeadsTeam, profileTeamBlock, projectFolderFor, teamFolderFor } from "./team-assign.js";
 
 const TEAM_CAPS = { codeAgent: 2, team: 1, engines: ["copilot-cli", "codex", "claude-code"] };
@@ -86,7 +86,7 @@ test("Runs nests a team's steps under the lead's turn that handed them out, in t
   const run = (id: string, startedAt: string, parentRunId: string | null = null) => ({ id, startedAt, parentRunId });
   const rows = [run("review", "2026-12-03T10:05:00Z", "lead"), run("build", "2026-12-03T10:01:00Z", "lead"), run("lead", "2026-12-03T10:00:00Z"), run("orphan", "2026-12-03T09:00:00Z", "gone"), run("other", "2026-12-03T08:00:00Z")];
   assert.deepEqual(
-    nestRuns(rows).map(({ run: row, steps }) => [row.id, steps.map((step) => step.id)]),
+    runTree(rows).map(({ run: row, children }) => [row.id, children.map((child) => child.run.id)]),
     [["lead", ["build", "review"]], ["orphan", []], ["other", []]],
   );
 });

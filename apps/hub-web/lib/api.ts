@@ -886,6 +886,14 @@ export type RunSummary = {
   sourceRunId?: string | null;
   /** A role's step: the run of the lead's turn that handed it out, which Runs nests it under. */
   parentRunId?: string | null;
+  /** That run with its title, so a row whose parent is not on the page still links to it. */
+  parent?: RunLink | null;
+  /** How many runs this run started (a lead's turn: the roles' steps it handed out). */
+  childCount?: number;
+  /** The task's Ensemble project, for Runs' groups; null when it has none. */
+  project?: { id: string; name: string } | null;
+  /** The repository it worked in, as a short name (`owner/name` or the folder's name); null when none is known. */
+  repo?: string | null;
   /** The role a team's step ran as. */
   role?: string | null;
   /** A lead's turn of a team. */
@@ -980,7 +988,15 @@ export type RunDetail = {
   verified?: RunVerified | null;
   /** The node that started the run's agent session; null for the person's own runs. */
   node?: RunNode | null;
+  /** The run that started this one (a role's step: the lead's turn). */
+  parent?: RunLink | null;
+  /** The runs it started, oldest first (at most 50; `childCount` says how many there are). */
+  children?: Array<RunLink & { role: string | null; outcome: string | null; startedAt: string; endedAt: string | null }>;
+  childCount?: number;
 };
+
+/** A run named by its task's title, to open its sheet. */
+export type RunLink = { id: string; title: string };
 
 /** What Ensemble's own runs of a run's checks showed (hub-api workspace/completion.ts `verifiedOf`). */
 export type RunVerified = "passed" | "failed" | "not_verified";

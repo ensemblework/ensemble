@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api, type RunSummary } from "@/lib/api";
 import { ToastProvider } from "../toast.js";
-import { RunRow } from "./run-row.js";
+import { RunRow, type RunFold } from "./run-row.js";
 
 (globalThis as { React?: typeof React }).React = React;
 // next/link schedules its prefetch with self.requestIdleCallback.
@@ -19,14 +19,14 @@ const base: RunSummary = {
   jobId: "job-1", jobStatus: "cancelled", canRetry: true, deletable: true, startedAt: at(21), endedAt: at(23), stepCount: 2, toolCalls: 0,
 };
 
-async function render(run: RunSummary, seed?: (client: QueryClient) => void) {
+async function render(run: RunSummary, seed?: (client: QueryClient) => void, extra: { fold?: RunFold; showParent?: boolean } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
   seed?.(client);
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   let opened = 0;
-  await act(async () => root.render(<QueryClientProvider client={client}><ToastProvider><RunRow run={run} onOpen={() => (opened += 1)} /></ToastProvider></QueryClientProvider>));
+  await act(async () => root.render(<QueryClientProvider client={client}><ToastProvider><RunRow run={run} onOpen={() => (opened += 1)} {...extra} /></ToastProvider></QueryClientProvider>));
   return {
     host,
     opened: () => opened,
@@ -140,5 +140,39 @@ test("a run a node started shows the node's face and name, linking to its chat i
     assert.equal(own.host.querySelector('[data-testid="run-node"]'), null, "a run of the person's own names no node");
   } finally {
     await own.done();
+  }
+});
+
+test("a run that started others folds them from its row without opening its sheet", async () => {
+  let toggled = 0;
+  const view = await render({ ...base, childCount: 2 }, undefined, { fold: { count: 2, folded: false, onToggle: () => (toggled += 1) } });
+  try {
+    const fold = view.host.querySelector<HTMLButtonElement>("[data-testid=run-fold]")!;
+    assert.equal(fold.textContent?.trim(), "2 runs");
+    assert.equal(fold.getAttribute("aria-expanded"), "true");
+    assert.equal(fold.getAttribute("aria-label"), "Hide 2 runs it started");
+    await act(async () => fold.click());
+    assert.equal(toggled, 1);
+    assert.equal(view.opened(), 0, "folding does not open the sheet");
+  } finally {
+    await view.done();
+  }
+});
+
+test("a run whose parent is not listed above it links to the run that started it", async () => {
+  const child = { ...base, parentRunId: "run-lead", parent: { id: "run-lead", title: "Add retries to the API client" } };
+  const listed = await render(child);
+  try {
+    assert.equal(listed.host.querySelector("[data-testid=run-started-by]"), null, "under its parent the row needs no link");
+  } finally {
+    await listed.done();
+  }
+  const alone = await render(child, undefined, { showParent: true });
+  try {
+    const link = alone.host.querySelector<HTMLAnchorElement>("[data-testid=run-started-by]")!;
+    assert.equal(link.textContent?.trim(), "Started by Add retries to the API client");
+    assert.equal(link.getAttribute("href"), "/runs?run=run-lead");
+  } finally {
+    await alone.done();
   }
 });

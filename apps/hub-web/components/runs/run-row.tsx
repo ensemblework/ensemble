@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, CircleCheck, CircleDot, CircleMinus, CirclePause, CircleX, Clock3, RotateCcw, SquareArrowOutUpRight, Trash2, UsersRound, Wrench, type LucideIcon } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDot, CircleMinus, CirclePause, CircleX, Clock3, RotateCcw, SquareArrowOutUpRight, Trash2, UsersRound, Wrench, type LucideIcon } from "lucide-react";
 import { ModelLogo } from "@/components/connectors/provider-logo";
 import { NodeByline } from "@/components/nodes/node-byline";
 import { usePeek } from "@/components/shell/peek";
@@ -12,6 +12,7 @@ import { api, type RunSummary } from "@/lib/api";
 import { friendlyDateTime, plural } from "@/lib/format";
 import { duration } from "@/lib/run-trace";
 import { runCostLabel, runPresentation } from "@/lib/run-status";
+import { foldLabel } from "@/lib/run-tree";
 import { RunWhere } from "./run-preview";
 
 /** The run's state at a glance, in the row's first column. */
@@ -24,8 +25,14 @@ const OUTCOME_GLYPH: Record<string, { icon: LucideIcon; className: string }> = {
   gray: { icon: CircleMinus, className: "text-faint" },
 };
 
-/** One run in Runs › Recent runs: opens its sheet; Run again, Open task and Delete beside it. */
-export function RunRow({ run, onOpen }: { run: RunSummary; onOpen: () => void }) {
+/** The fold of a run's children in Recent runs: how many it started, and whether they are hidden. */
+export type RunFold = { count: number; folded: boolean; onToggle: () => void };
+
+/**
+ * One run in Runs › Recent runs: opens its sheet; Run again, Open task and Delete beside it. `fold` shows or
+ * hides the runs it started; `showParent` links to the run that started it when that run is not listed above it.
+ */
+export function RunRow({ run, onOpen, fold, showParent = false }: { run: RunSummary; onOpen: () => void; fold?: RunFold; showParent?: boolean }) {
   const peek = usePeek();
   const client = useQueryClient();
   const toast = useToast();
@@ -70,11 +77,36 @@ export function RunRow({ run, onOpen }: { run: RunSummary; onOpen: () => void })
         <div className="col-span-3 min-w-0 flex-1 [overflow-wrap:anywhere]">
           <div className="text-[14.5px] font-semibold sm:truncate">{run.title}</div>
           {run.sourceRunId && <Link href={`/runs?run=${run.sourceRunId}`} onClick={event=>event.stopPropagation()} className="mt-1 block text-[12px] text-accent hover:underline">From feedback on an earlier run</Link>}
+          {showParent && run.parent ? (
+            <Link href={`/runs?run=${run.parent.id}`} onClick={(event) => event.stopPropagation()} className="mt-1 block truncate text-[12px] text-accent hover:underline" data-testid="run-started-by">
+              Started by {run.parent.title}
+            </Link>
+          ) : null}
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-muted">
             <span className="inline-flex items-center gap-1">
               <Clock3 size={12} /> {friendlyDateTime(run.startedAt)}
               {took ? ` · ${took}` : ""}
             </span>
+            {fold ? (
+              <>
+                <button
+                  type="button"
+                  className="-mx-1 inline-flex items-center gap-0.5 rounded px-1 text-muted hover:text-ink"
+                  aria-expanded={!fold.folded}
+                  aria-label={foldLabel(fold.count, fold.folded)}
+                  title={foldLabel(fold.count, fold.folded)}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    fold.onToggle();
+                  }}
+                  onKeyDown={(event) => event.stopPropagation()}
+                  data-testid="run-fold"
+                >
+                  {fold.folded ? <ChevronRight size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />} {plural(fold.count, "run")}
+                </button>
+                <span>·</span>
+              </>
+            ) : null}
             {run.team ? (
               <>
                 <span>·</span>

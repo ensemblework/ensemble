@@ -64,7 +64,7 @@ A run with its team on (at least one role besides the lead's own) does not run a
 | On the task page | The team's panel in place of a run's: its state, the roles, who leads, *Open the thread*, Stop (the lead and its roles, or only the roles while the lead waits), how many roles work or need you, and once it settled the lead's last reply, the pull requests and commits its runs reported and *What the lead did* |
 | Refused | With the reason, before anything is made: a space shared with you, Ensemble's own agent, the agent's cloud, a computer whose Ensemble is too old to run that agent or to run teams, *Continue an earlier task*, a *Pull request* run (the roles open their own), and *Its own checkout* or a fresh clone (*Teams work in a folder you choose.*, its ⓘ: pick *A folder on <computer>* under Where it works). The dialog's Team row says the same and sends no team; while your roles, or the project folders for a folder still to choose, load, the row reads *Loading the team…* and Assign waits. Quick assign shows the reason and opens the dialog, and sends no team for a profile that can never lead one |
 
-A role's run in Runs sits under the lead's turn that handed it out ([02 §3.4](02_MODULE_INTERACTION_HUB_UI.md#34-runs-agent-timeline--trace)).
+A role's run in Runs sits under the lead's turn that handed it out, and each one's sheet links to the other ([02 §3.4](02_MODULE_INTERACTION_HUB_UI.md#34-runs-agent-timeline--trace)). Limits stay each run's own: a team shares none.
 
 ## 3. Execution
 
