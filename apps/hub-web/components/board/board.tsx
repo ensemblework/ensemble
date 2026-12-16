@@ -25,6 +25,7 @@ import { SearchQuery } from "@/components/motion/search-query";
 import { MenuItem, Popover, Skeleton, useOverflowRight } from "../ui";
 import { LoadError } from "../load-error";
 import { ShareButton } from "../sharing/share-dialog";
+import { AskNodeButton } from "../nodes/ask-node";
 import { PagePeople } from "../sharing/page-people";
 
 import { CardBody, SortableCard, type BoardCardMotion } from "./task-card";
@@ -526,6 +527,7 @@ export function Board({ initialBoardLayout = null }: { initialBoardLayout?: Layo
         <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2" data-board-tools>
           {shell.data?.space ? <>
             <PagePeople kind="board" id={shell.data.space.id} />
+            <AskNodeButton subject={{ kind: "board", id: shell.data.space.id, title: shell.data.labels?.board || "Board" }} />
             <ShareButton compact target={{ kind: "board", resourceId: shell.data.space.id, title: shell.data.labels?.board || "Board" }} />
           </> : null}
           <Popover

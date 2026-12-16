@@ -26,6 +26,7 @@ import { isPageEnsembleBusy } from "../comments/ensemble-bus";
 import { announceTyping, onResource, tabId, usePresence } from "@/lib/presence";
 import { PagePeople } from "../sharing/page-people";
 import { ShareButton } from "../sharing/share-dialog";
+import { AskNodeButton } from "../nodes/ask-node";
 import { useSpaceAccess } from "@/lib/access";
 import { ExportMenu } from "../export-menu";
 import { pageDoc } from "@/lib/export/items";
@@ -343,6 +344,7 @@ export function NotePage({
               <DrawButton page={{ kind: "page", id: pageId }} />
               <PageFocusButton onEnter={focusMode.enter} />
               <ExportMenu load={async () => pageDoc(await api.standalonePage(pageId).catch(() => record))} extra={exportExtra} />
+              <AskNodeButton subject={{ kind: "page", id: pageId, title: record.title }} />
               <ShareButton compact target={{ kind: "page", resourceId: pageId, title: record.title }} />
             </>
           )}

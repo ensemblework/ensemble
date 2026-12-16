@@ -28,6 +28,7 @@ import { FilePreview } from "./file-preview";
 import { DeleteFileDialog } from "./delete-file";
 import { downloadFile, useFileRecord } from "./use-file";
 import { DownloadButton, PresentContext, ToolbarSlot, type PresentControl } from "./viewers/shared";
+import { AskNodeButton } from "../nodes/ask-node";
 
 /** Previews that can fill the screen as they are, with their own zoom. Slides present instead; audio has nothing to fill it with. */
 const FULL_SCREEN = new Set<ViewerKind>(["pdf", "docx", "sheet", "image", "video", "text"]);
@@ -223,6 +224,7 @@ export function FileScreen({ id }: { id: string }) {
             </button>
           ) : null}
           <DownloadButton file={file} iconOnly className="max-sm:hidden" />
+          {guest ? null : <AskNodeButton subject={{ kind: "file", id: file.id, title: file.filename }} />}
           {canEdit ? (
             <>
               <button type="button" className="icon-btn max-sm:hidden" aria-label="Attach to a page" title={waitTitle ?? "Attach to a page…"} disabled={held} onClick={() => setAttaching(true)}>

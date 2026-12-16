@@ -14,6 +14,7 @@ import { useQuickAssign } from "../agent/use-quick-assign";
 import { usePeek } from "../shell/peek";
 import { useToast } from "../toast";
 import { cx } from "../ui";
+import { ChatAnchor, useNodeChats } from "../nodes/ask-node";
 
 type Decision = "mine" | "drop" | "later";
 /** A room request's task (Ensemble Node): the person asked answers it there, or here. */
@@ -29,6 +30,9 @@ export function ProposalsWidget() {
   const [options, setOptions] = useState<string | null>(null);
   const quick = useQuickAssign(setOptions);
   const proposals = (tasks.data?.tasks ?? []).filter((task) => task.status === "proposed" && (!task.snoozedUntil || new Date(task.snoozedUntil).getTime() <= Date.now()));
+  // A room request's task links to the Node room it was asked in, when that room is one of mine.
+  const chats = useNodeChats(proposals.some((task) => task.peerRequestId));
+  const roomOf = (requestId: string) => chats.data.requests.find((request) => request.id === requestId)?.roomId ?? null;
   const decide = useMutation({
     mutationFn: ({ task, action }: { task: TaskRecord; action: Decision }) => {
       if (action === "mine") return api.patchTask(task.id, { owner: "me", status: "todo" });
@@ -96,6 +100,7 @@ export function ProposalsWidget() {
           <button type="button" className="btn px-2 py-0.5 text-[11px]" disabled={busy} title="The run happens in this shared space, where its members see it." onClick={() => answer.mutate({ task, action: "shared" })}>Accept · shared run</button>
           <button type="button" className="btn-ghost px-1.5 py-0.5 text-[11px]" disabled={busy} onClick={() => answer.mutate({ task, action: "decline" })}>Decline</button>
         </> : <span className="text-[11px] text-muted">Asked in an Ensemble Node room. Waiting for the person asked.</span>}
+        {roomOf(task.peerRequestId) ? <ChatAnchor roomId={roomOf(task.peerRequestId)!} className="btn-ghost px-1.5 py-0.5 text-[11px]" title="Open the room the request was asked in">Open the room</ChatAnchor> : null}
       </div> : <div className="proposal-actions mt-2 flex flex-wrap gap-1">
         <button type="button" className="btn-primary" aria-keyshortcuts="M" disabled={busy} onClick={() => decide.mutate({ task, action: "mine" })}>
           Me <kbd className="kbd key-hint" aria-hidden="true">M</kbd>

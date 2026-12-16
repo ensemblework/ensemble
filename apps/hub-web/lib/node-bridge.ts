@@ -34,7 +34,12 @@ export type HostMessage =
   | { type: "theme"; mode: ThemeMode }
   | { type: "navigate"; path: string }
   | { type: "visible"; visible: boolean }
-  | { type: "surface-theme"; colors: SurfaceColors };
+  | { type: "surface-theme"; colors: SurfaceColors }
+  /**
+   * Start a draft in this chat, which the frame shows (Ask a node, lib/node-compose.ts): Node puts `text` in that chat's
+   * composer for the person to finish and send. Nothing is sent. A Node without it ignores the message.
+   */
+  | { type: "compose"; roomId: string; text: string };
 
 /** Node's website origin from the API's `nodeUrl`: one exact http(s) origin, or null. */
 export function guestOrigin(nodeUrl: string | null | undefined): string | null {

@@ -16,11 +16,12 @@ import { isApplePlatform } from "@/lib/platform";
 import { findSettingsTarget, scrollSettingIntoView, SETTINGS_DESTINATION_BY_ID } from "../settings/navigation";
 import { appZoomSupported } from "@/lib/app-zoom";
 import { navigationDestinations, navigationScore } from "./navigation-destinations";
-import { useNodesTab } from "@/components/nodes/node-shelf";
+import { useNodeChats } from "@/components/nodes/ask-node";
+import { chatHref } from "@/lib/node-compose";
 import { useModalFocus } from "@/lib/modal-focus";
 import { SearchQuery } from "@/components/motion/search-query";
 import { HighlightMatch, searchHitHref } from "./search-match";
-import { GROUP_TITLE, PALETTE_GROUPS, actionIcon, destinationIcon, hitKind, readRecents, rememberRecent, shortcutKeys, type PaletteGroup, type PaletteRecent } from "./palette-items";
+import { GROUP_TITLE, PALETTE_GROUPS, actionIcon, destinationIcon, hitKind, nodeChatRows, readRecents, rememberRecent, shortcutKeys, type PaletteGroup, type PaletteRecent } from "./palette-items";
 import { cx } from "../ui";
 import { confirmLeave } from "@/lib/leave-guard";
 import { markdownPlainText } from "@ensemble/shared-types";
@@ -75,7 +76,9 @@ export function CommandPalette({ open, onClose, initialQuery = "" }: { open: boo
 
   const shell = useQuery({ queryKey: ["shell"], queryFn: api.shell, enabled: open, staleTime: 30_000 });
   const spaces = useQuery({ queryKey: ["spaces"], queryFn: api.spaces, enabled: open, staleTime: 30_000 });
-  const nodesOffered = useNodesTab().offered;
+  // My Ensemble Node chats, matched as I type (docs/35 §9): only where the Nodes tab is offered.
+  const nodeChats = useNodeChats(open);
+  const nodesOffered = nodeChats.offered;
   const space = shell.data?.space?.id ?? "default";
   const apple = isApplePlatform();
 
@@ -174,7 +177,12 @@ export function CommandPalette({ open, onClose, initialQuery = "" }: { open: boo
     }
     return { id: `work-${hit.path}`, group: "work", label: hit.label, excerpt: hit.excerpt, hint: "", meta: kind.label, icon: kind.icon, tint: kind.tint, recent: { label: hit.label, hint: "", href: hit.path, kind: hit.kind }, run: () => router.push(searchHitHref(hit.path, query.trim())) };
   }) : [];
-  const items = query.trim() ? [...hits, ...navigation] : [...recents, ...navigation];
+  const chats: Item[] = nodeChatRows(query, nodeChats.data.chats, chatHref).map((row): Item => {
+    const kind = hitKind(row.kind);
+    const recent = { label: row.label, hint: row.hint, href: row.href, kind: row.kind };
+    return { id: `node-${row.roomId}`, group: "nodes", label: row.label, hint: row.hint, meta: kind.label, icon: kind.icon, tint: kind.tint, recent, run: () => router.push(row.href) };
+  });
+  const items = query.trim() ? [...hits, ...chats, ...navigation] : [...recents, ...navigation];
   const sections = PALETTE_GROUPS.map((group) => ({ group, rows: items.filter((item) => item.group === group) })).filter((section) => section.rows.length);
   const choose = (item: Item) => {
     if (item.recent) rememberRecent(storage(), space, item.recent);

@@ -12,7 +12,9 @@ import { nodeDestination } from "./node-link";
 import { NodesSlot } from "./nodes-slot";
 import { NodesFailed } from "./nodes-states";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
-import type { NodeShelf } from "@/lib/api";
+import type { NodeChat, NodeShelf } from "@/lib/api";
+import { requestCompose, resetCompose } from "@/lib/node-compose";
+import { askTargets, ownerChat } from "./ask-node";
 (globalThis as { React?: typeof React }).React = React;
 Object.defineProperty(globalThis, "self", { configurable: true, value: window });
 
@@ -198,7 +200,8 @@ async function hostHarness(start: string) {
     globalThis.fetch = original;
     window.history.replaceState(null, "", "/");
   };
-  return { frame, sent, say, render, navigates, done };
+  const run = (fn: () => void) => act(async () => { fn(); });
+  return { frame, sent, say, render, navigates, done, act: run };
 }
 
 test("Back and Forward stay the Hub's: a hidden frame is never moved, a deep link into it sends one navigate, and so does a link to another message", async () => {
@@ -292,6 +295,45 @@ test("one frame moves between chats, Node settings and combined routines, then r
     await t.done();
     document.documentElement.style.cssText = before;
   }
+});
+
+test("Ask a node: the draft reaches the chat it was asked for, once, whether the frame is there already or gets there next", async () => {
+  resetCompose();
+  const t = await hostHarness("/nodes/r/abc");
+  const composes = () => t.sent.filter((message) => message.type === "compose");
+  try {
+    requestCompose("abc", "About early: ");
+    assert.equal(composes().length, 0, "nothing before the frame says hello");
+    await t.say({ type: "hello", path: "/r/abc" });
+    assert.deepEqual(composes(), [{ source: "ensemble-hub", v: 1, type: "compose", roomId: "abc", text: "About early: " }]);
+
+    await t.act(() => requestCompose("abc", "About the frame's own chat: "));
+    assert.equal(composes().length, 2, "the chat on show gets it at once");
+
+    await t.act(() => requestCompose("xyz", "About x: "));
+    assert.equal(composes().length, 2, "not while the frame shows another chat");
+    await t.say({ type: "navigated", path: "/r/other", title: "Other" });
+    assert.equal(composes().length, 2);
+    await t.say({ type: "navigated", path: "/r/xyz", title: "X" });
+    assert.deepEqual(composes().at(-1), { source: "ensemble-hub", v: 1, type: "compose", roomId: "xyz", text: "About x: " });
+    await t.say({ type: "navigated", path: "/r/xyz", title: "X" });
+    assert.equal(composes().length, 3, "sent once");
+  } finally {
+    await t.done();
+    resetCompose();
+  }
+});
+
+test("whom Ask a node offers, and the chat of a node-owned task when it is mine", () => {
+  const dm = (roomId: string, id: string): NodeChat => ({ roomId, kind: "dm", title: id, lastMessageAt: null, node: { id, slug: id, name: id, paused: false } });
+  const chats: NodeChat[] = [dm("d1", "n1"), { roomId: "c1", kind: "crew", title: "Crew", lastMessageAt: null, node: null }, { roomId: "r1", kind: "room", title: "Room", lastMessageAt: null, node: null }, dm("d2", "n2")];
+  const { nodes, crews } = askTargets(chats);
+  assert.deepEqual(nodes.map((chat) => chat.roomId), ["d1", "d2"]);
+  assert.deepEqual(crews.map((chat) => chat.roomId), ["c1"], "rooms with people are not offered: a question about a record goes to a node or a crew");
+  assert.equal(ownerChat({ owner: "node", assigneeNodeId: "n2", assigneeRoomId: null }, chats)?.roomId, "d2");
+  assert.equal(ownerChat({ owner: "node", assigneeNodeId: null, assigneeRoomId: "c1" }, chats)?.roomId, "c1");
+  assert.equal(ownerChat({ owner: "node", assigneeNodeId: "someone-elses", assigneeRoomId: null }, chats), null, "another person's node has no chat of mine");
+  assert.equal(ownerChat({ owner: "me", assigneeNodeId: "n1", assigneeRoomId: null }, chats), null);
 });
 
 test("the slot: the frame mounts on the first /nodes visit only, stays hidden on other tabs, goes with the account; the rail flag only on /nodes", async () => {
