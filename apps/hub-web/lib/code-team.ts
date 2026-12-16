@@ -189,12 +189,12 @@ const firstLine = (value: unknown, max = 90): string | null => {
 
 /**
  * A lead's hand-off (its team's run tools, hub-api roles/team-run.ts) as a plain line: "Handed to Builder ·
- * Retry wrapper", "Sent to Builder · Fix the 401", "Updated the team's plan". `roleOf` names a role's thread by its
+ * Retry wrapper", "Sent to Builder · Fix the 401", "Answered Builder's question · Postgres", "Updated the team's plan". `roleOf` names a role's thread by its
  * id. Null for any other tool call.
  */
 export function teamToolLine(name: string, args: string, output: string | null | undefined, roleOf: (id: string) => string | null): { label: string; detail: string | null; failed: boolean } | null {
   const tool = ensembleTool(name);
-  if (tool !== "ensemble_delegate" && tool !== "ensemble_message_role" && tool !== "ensemble_team") return null;
+  if (tool !== "ensemble_delegate" && tool !== "ensemble_message_role" && tool !== "ensemble_team" && tool !== "ensemble_answer_role") return null;
   const input = inputOf(args);
   const answer = inputOf(output ?? "");
   const refused = typeof answer.error === "string" ? firstLine(answer.error, 140) : null;
@@ -209,6 +209,11 @@ export function teamToolLine(name: string, args: string, output: string | null |
     const role = (typeof input.id === "string" ? roleOf(input.id) : null) ?? "a role";
     if (refused) return { label: `Could not send to ${role}`, detail: refused, failed: true };
     return { label: `Sent to ${role}`, detail: firstLine(input.message), failed: false };
+  }
+  if (tool === "ensemble_answer_role") {
+    const role = (typeof input.id === "string" ? roleOf(input.id) : null) ?? "a role";
+    if (refused) return { label: `Left ${role}'s question to you`, detail: refused, failed: true };
+    return { label: `Answered ${role}'s question`, detail: firstLine(typeof answer.answer === "string" ? answer.answer : input.answer), failed: false };
   }
   const plan = Array.isArray(input.plan) ? input.plan : null;
   if (refused) return { label: "Could not read the team", detail: refused, failed: true };

@@ -241,3 +241,42 @@ test("a team left to Auto leads on the lead role's agent, model and thinking, ch
   assert.equal(model.statusCode, 403, model.body);
   assert.match(model.json<{ error: string }>().error, /^Orchestrator runs on Copilot with gpt-7-sol, which Copilot on Studio does not offer\./);
 });
+
+test("the lead answers a role's decision question only when the person, its plan or its step settles it, and never a permission", async () => {
+  const s = await setup();
+  const { child, childThread } = await builderAtWork(s, "worktree");
+  const id = await ask(s, child, { title: "Which table keeps the retry log?", event: "question", toolName: "question", options: ["exports", "reports"], recommended: "reports", recommendedByAgent: true });
+  assert.deepEqual(await waitingRoles(db, s.user.id, s.thread.id), [{ role: "Builder", thread: childThread, kind: "question", text: "Which table keeps the retry log?", options: ["exports", "reports"], lead: true }]);
+
+  // The person writes to the lead: its turn hears the question, its options, and that it may answer it.
+  const next = await send(s, "Keep the retry log in the exports table, please.");
+  assert.deepEqual(waitingLines(teamWaitingOf(teamContextOf(next.team))), [`- Builder (thread ${childThread}) asks: Which table keeps the retry log? Options: “exports”, “reports”. [you may answer]`]);
+
+  // Only an option, only from a source that says so, word for word.
+  assert.match(String((await tool(s, next, "ensemble_answer_role", { id: childThread, answer: "logs", source: "person", quote: "exports table" })).error), /one of its options/);
+  assert.match(String((await tool(s, next, "ensemble_answer_role", { id: childThread, answer: "exports", source: "plan", quote: "exports table" })).error), /no plan/);
+  assert.match(String((await tool(s, next, "ensemble_answer_role", { id: childThread, answer: "exports", source: "person", quote: "the logs table" })).error), /not in the person's message/);
+  assert.match(String((await tool(s, next, "ensemble_answer_role", { id: childThread, answer: "exports", source: "suggested" })).error), /recommended “reports”/);
+  assert.match(String((await tool(s, next, "ensemble_answer_role", { id: s.thread.id, answer: "exports", source: "suggested" })).error), /not one of your team's threads/);
+
+  const answered = await tool(s, next, "ensemble_answer_role", { id: childThread, answer: "Exports", source: "person", quote: "in the exports table" });
+  assert.deepEqual([answered.answer, answered.from], ["exports", "person"]);
+  const row = await db.agentDecision.findUniqueOrThrow({ where: { id } });
+  assert.deepEqual([row.status, row.decision, row.reason, (row.detail as { answeredBy?: { source?: string; leadTaskId?: string } }).answeredBy?.source], ["decided", "allow", "exports", "person"]);
+  const line = await db.workspaceEvent.findFirstOrThrow({ where: { jobId: child.id, kind: "needs_me_answered" } });
+  assert.equal((line.data as { title: string }).title, "Answered by the team's lead from the person's message: “exports”");
+  // The first answer wins: there is nothing more to answer, and the person's own answer is refused as for any other.
+  assert.match(String((await tool(s, next, "ensemble_answer_role", { id: childThread, answer: "reports", source: "suggested" })).error), /asks nothing now/);
+  assert.equal((await s.user.inject({ method: "POST", url: `/api/decisions/${id}/decide`, payload: { decision: "allow", scope: "once", reason: "reports" } })).statusCode, 409);
+
+  // The agent's own recommended option, when nothing says otherwise.
+  const second = await ask(s, child, { title: "Which retry count?", event: "question", toolName: "question", options: ["3", "5"], recommended: "5", recommendedByAgent: true });
+  assert.equal((await tool(s, next, "ensemble_answer_role", { id: childThread, answer: "5", source: "suggested" })).answer, "5");
+  assert.equal((await db.agentDecision.findUniqueOrThrow({ where: { id: second } })).reason, "5");
+
+  // A permission, or a question that amounts to consent, stays the person's.
+  const allow = await ask(s, child, { title: "Install the packages", event: "permission", toolName: "Bash", command: "npm install" });
+  assert.equal((await waitingRoles(db, s.user.id, s.thread.id))[0]!.lead, undefined);
+  assert.match(String((await tool(s, next, "ensemble_answer_role", { id: childThread, answer: "Yes", source: "suggested" })).error), /the person's to answer/);
+  assert.equal((await db.agentDecision.findUniqueOrThrow({ where: { id: allow } })).status, "pending");
+});

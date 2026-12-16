@@ -12,11 +12,12 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { Prisma, type PrismaClient, type WorkspaceJob } from "@prisma/client";
+import { Prisma, type AgentDecision, type PrismaClient, type WorkspaceJob } from "@prisma/client";
 import { ENGINE_LABELS, parseSubscriptionAgents, planLimitText, threadTitle, usedUpWindow, type CodeEngine, type SubscriptionAgent } from "@ensemble/shared-types";
 import { jobToolsOff } from "../assistant/tool-policy.js";
 import { deviceEngines } from "../devices/labels.js";
-import { publicDecision } from "../lib/decisions.js";
+import { publishDevice } from "../devices/publish.js";
+import { closedRefusal, decideOnce, decisionBus, publicDecision } from "../lib/decisions.js";
 import { appendLedger } from "../lib/ledger.js";
 import { sseHub } from "../lib/sse.js";
 import { jobOrigin } from "../remote/origin.js";
@@ -31,6 +32,7 @@ import { cloudRequestOf } from "../cloud/request.js";
 import { jobTeam, roleRunsOn } from "./team.js";
 import { cleanTeamWorktrees, TEAM_STOP_EVENT, TEAM_WORKTREES_EVENT, type TeamWorktreeState } from "./team-worktrees.js";
 import {
+  AnswerRoleInput,
   bareTitle,
   childRoleOf,
   childState,
@@ -54,11 +56,13 @@ import {
   TeamPlan,
   teamSnapshotOf,
   teamSpecOf,
+  teamStepOf,
   teamWakeOf,
   WAITING_MAX,
   wakeDecision,
   wakeMessage,
   wakesSincePerson,
+  type AnswerSource,
   type ChildRole,
   type ChildState,
   type Finding,
@@ -70,7 +74,7 @@ import {
   type TeamWake,
 } from "./orchestration.js";
 
-export const TEAM_TOOLS = ["ensemble_delegate", "ensemble_message_role", "ensemble_team"] as const;
+export const TEAM_TOOLS = ["ensemble_delegate", "ensemble_message_role", "ensemble_team", "ensemble_answer_role"] as const;
 export type TeamToolName = (typeof TEAM_TOOLS)[number];
 export const isTeamTool = (name: string): name is TeamToolName => (TEAM_TOOLS as readonly string[]).includes(name);
 
@@ -533,6 +537,10 @@ export async function answerTeamTool(prisma: Db, lead: WorkspaceJob, name: TeamT
     const parsed = MessageRoleInput.safeParse(args);
     return text(parsed.success ? await messageRole(prisma, lead, snapshot, parsed.data, options.stop) : { error: inputProblem(parsed.error) });
   }
+  if (name === "ensemble_answer_role") {
+    const parsed = AnswerRoleInput.safeParse(args);
+    return text(parsed.success ? await answerRole(prisma, lead, parsed.data) : { error: inputProblem(parsed.error) });
+  }
   const parsed = TeamInput.safeParse(args);
   if (!parsed.success) return text({ error: inputProblem(parsed.error) });
   if (parsed.data.plan) {
@@ -545,6 +553,86 @@ export async function answerTeamTool(prisma: Db, lead: WorkspaceJob, name: TeamT
     children: (view?.children ?? []).map((child) => ({ id: child.id, role: child.role.name, runsOn: runsOnLabel(child.agent, child.model), ...(child.backup ? { backup: child.backup } : {}), state: child.state, lastLine: child.lastLine, question: child.question, round: child.round, report: child.report ? clip(child.report, 1500) : null })),
     ...(parsed.data.plan ? { plan: "kept" } : {}),
   });
+}
+
+const SOURCE_WORDS: Record<AnswerSource, string> = { person: "the person's message", plan: "your plan", step: "the step you sent", suggested: "the agent's own recommendation" };
+
+/** Whether the lead may answer this ask of a role: a decision question Ensemble itself could answer, never a permission or what waits for the person's own answer. */
+async function leadMayAnswer(row: Pick<AgentDecision, "source" | "event" | "toolName" | "title" | "detail">): Promise<boolean> {
+  const { decidable } = await import("../workspace/ask-timers.js");
+  const detail = (row.detail ?? {}) as { confirm?: unknown; tier?: unknown };
+  return decidable(row) && detail.confirm !== true && detail.tier !== "run_branch_push" && detail.tier !== "high_risk";
+}
+
+/**
+ * The texts the lead may quote for a role's question: the person's own messages in the lead's thread (its turns
+ * Ensemble did not start as a wake), and, written before the question was asked, the plan as the lead kept it and the
+ * role's steps as the lead sent them (so the lead cannot write its own answer after the fact).
+ */
+async function answerSources(prisma: Db, lead: WorkspaceJob, childTaskId: string, before: Date): Promise<Record<Exclude<AnswerSource, "suggested">, string[]>> {
+  const turns = await prisma.workspaceJob.findMany({ where: { userId: lead.userId, taskId: lead.taskId }, orderBy: { createdAt: "desc" }, take: 50, select: { id: true, instructions: true, context: true } });
+  const plans = turns.length ? await prisma.workspaceEvent.findMany({ where: { jobId: { in: turns.map((turn) => turn.id) }, kind: TEAM_PLAN_EVENT, createdAt: { lte: before } }, orderBy: { sequence: "desc" }, take: 1, select: { data: true } }) : [];
+  const plan = TeamPlan.safeParse((plans[0]?.data as { steps?: unknown } | null)?.steps);
+  const steps = await prisma.workspaceJob.findMany({ where: { userId: lead.userId, taskId: childTaskId, createdAt: { lte: before } }, orderBy: { createdAt: "desc" }, take: 20, select: { instructions: true, context: true } });
+  return {
+    person: turns.filter((turn) => !teamWakeOf(turn.context)).map((turn) => turn.instructions).filter((body) => body.trim()),
+    plan: plan.success ? plan.data.map((step) => step.title) : [],
+    step: steps.filter((turn) => teamStepOf(turn.context)).map((turn) => turn.instructions).filter((body) => body.trim()),
+  };
+}
+
+/**
+ * `ensemble_answer_role`: the lead answers a role's decision question when the person's words, its plan or the step it
+ * sent settle it, quoting them word for word, or takes the agent's own recommended option. Only a question Ensemble
+ * itself could answer for the person when nobody does (workspace/ask-timers.ts `decidable`): never a permission, and
+ * nothing about the scope, security, cost, something destructive or that leaves the computer. The person sees who
+ * answered and from what. The first answer wins, from anywhere.
+ */
+async function answerRole(prisma: Db, lead: WorkspaceJob, input: AnswerRoleInput): Promise<Record<string, unknown>> {
+  if (lead.cancelRequestedAt) return { error: "The person stopped this turn, so it answers nothing more." };
+  const child = await prisma.task.findFirst({ where: { id: input.id, userId: lead.userId, parentTaskId: lead.taskId, deletedAt: null }, select: { id: true } });
+  if (!child) return { error: "That is not one of your team's threads. ensemble_team lists them." };
+  const live = await prisma.workspaceJob.findMany({ where: { userId: lead.userId, taskId: child.id, status: { in: ["claimed", "running", "waiting_approval"] } }, select: { id: true, context: true } });
+  const asks = live.length ? await prisma.agentDecision.findMany({ where: { userId: lead.userId, status: "pending", sessionId: { in: live.map((run) => run.id) }, expiresAt: { gt: new Date() } }, orderBy: { requestedAt: "asc" } }) : [];
+  if (!asks.length) return { error: "That role asks nothing now: it may have been answered already. ensemble_team shows where it stands." };
+  const answerable: AgentDecision[] = [];
+  for (const ask of asks) if (await leadMayAnswer(ask)) answerable.push(ask);
+  const row = answerable[0];
+  if (!row) return { error: `${asks[0]!.event === "question" ? "That question" : "That request"} is the person's to answer: a permission, or a question about the scope, security, cost, something destructive or that leaves the computer. Leave it to them.` };
+  const detail = (row.detail ?? {}) as Record<string, unknown>;
+  const offered = (Array.isArray(detail.options) ? detail.options : []).filter((option): option is string => typeof option === "string");
+  const picked = offered.find((option) => option.trim().toLowerCase() === input.answer.trim().toLowerCase());
+  if (!picked) return { error: `Answer with one of its options: ${offered.map((option) => `“${option}”`).join(", ")}.` };
+  const { normalizeQuote, quoteFound } = await import("../node/session-questions.js");
+  let quote: string | null = null;
+  if (input.source === "suggested") {
+    const recommended = typeof detail.recommended === "string" ? detail.recommended : null;
+    if (row.recommendedByAgent !== true || !recommended) return { error: "The agent recommended none of its options. Quote the person, your plan or the step you sent, or leave the question to the person." };
+    if (normalizeQuote(recommended) !== normalizeQuote(picked)) return { error: `The agent recommended “${recommended}”: answer with it, or quote another source.` };
+  } else {
+    if (!input.quote) return { error: `Quote the words of ${SOURCE_WORDS[input.source]} that settle it, exactly.` };
+    const texts = (await answerSources(prisma, lead, child.id, row.requestedAt))[input.source];
+    if (!texts.length) return { error: `There is no ${SOURCE_WORDS[input.source].replace(/^the |^your /, "")}${input.source === "person" ? "" : " from before the question"} to quote. Quote another source, or leave the question to the person.` };
+    if (!texts.some((body) => quoteFound(input.quote!, body))) return { error: `That quote is not in ${SOURCE_WORDS[input.source]}${input.source === "person" ? "" : " from before the question"}, word for word. Copy the words exactly, or leave the question to the person.` };
+    quote = input.quote.slice(0, 1000);
+  }
+  const answeredBy = { lead: lead.id, leadTaskId: lead.taskId, source: input.source, quote, at: new Date().toISOString() };
+  const decided = await decideOnce(prisma, row.id, { status: "decided", decision: "allow", scope: "once", reason: picked, decidedAt: new Date(), detail: { ...detail, answeredBy } as Prisma.InputJsonValue });
+  if (!decided) {
+    const now = await prisma.agentDecision.findUnique({ where: { id: row.id } });
+    return { error: now ? closedRefusal(now) : "That question is gone." };
+  }
+  const { forgetAsk } = await import("../workspace/ask-timers.js");
+  forgetAsk(row.id);
+  decisionBus.emit(row.id);
+  if (typeof detail.deviceId === "string" && detail.deviceId) publishDevice(detail.deviceId, "decision.answered", row.id, { decision: "allow", scope: "once", reason: picked });
+  sseHub.publish(lead.userId, { event: "decision", data: { id: row.id, status: "decided", title: row.title, source: row.source, runnerAccountId: typeof detail.runnerAccountId === "string" ? detail.runnerAccountId : null } });
+  const line = `Answered by the team's lead from ${SOURCE_WORDS[input.source].replace(/^your plan$/, "its plan").replace(/^the step you sent$/, "the step it sent")}: “${picked.slice(0, 200)}”`;
+  const jobId = row.sessionId ?? live[0]!.id;
+  await prisma.workspaceEvent.create({ data: { jobId, kind: "needs_me_answered", data: { decisionId: row.id, title: line, answer: picked, source: input.source, quote, leadJobId: lead.id } } });
+  await appendLedger({ userId: lead.userId, actor: "agent", action: "decision.allow", taskId: child.id, payload: { source: row.source, tool: row.toolName, title: row.title, scope: "once", via: "lead", leadJobId: lead.id, from: input.source } });
+  sseHub.publish(lead.userId, { event: "workspace", data: { id: jobId } });
+  return { answered: row.title, answer: picked, from: input.source, next: "The role goes on with your answer. Say in your summary that you answered it and why." };
 }
 
 /** The lead's thread a run belongs to: its own (a lead's turn) or its parent (a child's turn); null outside a team. */
@@ -846,7 +934,8 @@ function askRequest(ask: { title: string; detail: unknown }): string {
 
 /**
  * The roles of a lead's team that wait for the person now, oldest ask first: each role's thread with a run at work and
- * its pending question or permission request. Told to the lead's next turn (`code/35-team-waiting`), which never answers them.
+ * its pending question or permission request, with a decision question's options and whether the lead may answer it
+ * (`ensemble_answer_role`). Told to the lead's next turn (`code/35-team-waiting`).
  */
 export async function waitingRoles(prisma: Db, userId: string, leadTaskId: string): Promise<TeamWaiting[]> {
   const children = await prisma.task.findMany({ where: { userId, parentTaskId: leadTaskId, deletedAt: null }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50, select: { id: true } });
@@ -857,14 +946,18 @@ export async function waitingRoles(prisma: Db, userId: string, leadTaskId: strin
     where: { userId, status: "pending", sessionId: { in: live.map((run) => run.id) }, expiresAt: { gt: new Date() } },
     orderBy: { requestedAt: "asc" },
     take: WAITING_MAX,
-    select: { sessionId: true, event: true, title: true, detail: true },
+    select: { sessionId: true, source: true, event: true, toolName: true, title: true, detail: true },
   });
-  return asks.flatMap((ask) => {
+  const out: TeamWaiting[] = [];
+  for (const ask of asks) {
     const run = live.find((row) => row.id === ask.sessionId);
-    if (!run) return [];
+    if (!run) continue;
     const question = ask.event === "question";
-    return [{ role: childRoleOf(run.context)?.name ?? "A role", thread: run.taskId, kind: question ? ("question" as const) : ("permission" as const), text: question ? askQuestion(ask) : askRequest(ask) }];
-  });
+    const options = question ? ((ask.detail as { options?: unknown } | null)?.options as unknown[] | undefined)?.filter((option): option is string => typeof option === "string").map((option) => option.slice(0, 200)).slice(0, 6) : undefined;
+    const lead = await leadMayAnswer(ask);
+    out.push({ role: childRoleOf(run.context)?.name ?? "A role", thread: run.taskId, kind: question ? "question" : "permission", text: question ? askQuestion(ask) : askRequest(ask), ...(options?.length ? { options } : {}), ...(lead ? { lead: true } : {}) });
+  }
+  return out;
 }
 
 /** A turn's team as its claim carries it (`teamSpecOf`): a lead's turn also says which of its roles wait for the person now. */

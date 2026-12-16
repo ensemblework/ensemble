@@ -99,7 +99,7 @@ export type EngineAnswer = {
  * run tools start its roles' threads, which the person turned on with the team and which ask for their own calls in
  * the lead's mode or a narrower one (roles/team-run.ts).
  */
-export const ENSEMBLE_OWN_TOOLS = ["ask_person", "report_result", "attach_evidence", "ensemble_list_tasks", "ensemble_search", "ensemble_create_task", "ensemble_context", "ensemble_actions", "ensemble_apps", "ensemble_find_skill", "ensemble_load_skill", "secret_http", "web_search", "web_read", "web_map", "ensemble_delegate", "ensemble_message_role", "ensemble_team"] as const;
+export const ENSEMBLE_OWN_TOOLS = ["ask_person", "report_result", "attach_evidence", "ensemble_list_tasks", "ensemble_search", "ensemble_create_task", "ensemble_context", "ensemble_actions", "ensemble_apps", "ensemble_find_skill", "ensemble_load_skill", "secret_http", "web_search", "web_read", "web_map", "ensemble_delegate", "ensemble_message_role", "ensemble_team", "ensemble_answer_role"] as const;
 
 const ALLOW: EngineAnswer = { decision: "allow" };
 const READS = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead"]);

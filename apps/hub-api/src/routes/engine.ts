@@ -140,8 +140,8 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
         const job = (await app.prisma.workspaceJob.findUnique({ where: { id: run.ctx.job.id } })) ?? run.ctx.job;
         const { stopJob } = await import("../workspace/worker.js");
         const text = await runTeamTool({ prisma: app.prisma, job, stop: (userId, id) => stopJob(app, userId, id, { team: false }) }, body.name, body.input);
-        // A step handed out: this turn's end leaves the team's worktrees alone, as a follow-up may be on its way (roles/team-worktrees.ts).
-        if (body.name !== "ensemble_team" && !/^\s*\{\s*"error"/.test(text)) await app.prisma.workspaceEvent.create({ data: { jobId: job.id, kind: TEAM_STEP_EVENT, data: { tool: body.name } } }).catch(() => undefined);
+        // A step handed out (not a list or an answer): this turn's end leaves the team's worktrees alone, as a follow-up may be on its way (roles/team-worktrees.ts).
+        if (body.name !== "ensemble_team" && body.name !== "ensemble_answer_role" && !/^\s*\{\s*"error"/.test(text)) await app.prisma.workspaceEvent.create({ data: { jobId: job.id, kind: TEAM_STEP_EVENT, data: { tool: body.name } } }).catch(() => undefined);
         return { text };
       } catch (error) {
         request.log.error({ err: error }, "team tool failed");

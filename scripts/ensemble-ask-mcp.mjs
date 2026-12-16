@@ -40,7 +40,7 @@
  * Ensemble (hub-api src/workspace/context-tools.ts, bridge/actions.ts), so the agent needs no app keys.
  *
  * A turn whose agent leads a team (ENSEMBLE_TEAM=1, hub-api src/roles/team-run.ts) also has the run tools
- * that hand work to its roles: ensemble_delegate, ensemble_message_role and ensemble_team. A role's own
+ * that hand work to its roles: ensemble_delegate, ensemble_message_role, ensemble_team and ensemble_answer_role. A role's own
  * thread never gets them.
  *
  * In every one of them it offers ensemble_find_skill and ensemble_load_skill: the skills on this computer that fit
@@ -402,6 +402,21 @@ const TEAM_TOOLS = [
         message: { type: "string", description: "What to do next, self-contained." },
       },
       required: ["id", "message"],
+    },
+  },
+  {
+    name: "ensemble_answer_role",
+    description:
+      "Answer a role's decision question yourself when the person's own message in this thread, your plan or the step you sent settles it: quote those words exactly and name the source, or take the agent's own recommended option (source suggested). Only questions with options that Ensemble lists as yours to answer; a permission, and anything about the scope, security, cost, something destructive or that leaves the computer, stays the person's. Never from a guess: leave those to the person.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "The role's thread id, from the waiting list or ensemble_team." },
+        answer: { type: "string", description: "One of the question's options, exactly." },
+        source: { type: "string", enum: ["person", "plan", "step", "suggested"], description: "person: the person's own message in this thread. plan: your plan as you kept it. step: the step you sent that role. suggested: the agent's own recommended option." },
+        quote: { type: "string", description: "The words that settle it, copied exactly from the source (not for suggested)." },
+      },
+      required: ["id", "answer", "source"],
     },
   },
   {
