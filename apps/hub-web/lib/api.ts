@@ -817,6 +817,9 @@ export type ContextItemResponse = {
   relations: Array<{ rel: string; label: string }>;
 };
 
+/** Uses summed over the computers that reported them, the latest, and how many computers. */
+export type SkillComputerUses = { count: number; lastAt: string; computers: number };
+
 export type SkillRecord = {
   id: string;
   slug: string;
@@ -831,6 +834,11 @@ export type SkillRecord = {
   minedFrom: number;
   /** When a run was last given this skill (hub-api `keepRunContext`); null: never. */
   lastUsedAt?: string | null;
+  /**
+   * How often find-skill and runs used it on the owner's computers, as they reported (hub-api skills/uses.ts):
+   * null when none did; absent from an answer to a change, and always for a guest.
+   */
+  computerUses?: SkillComputerUses | null;
   /** A library skill's source (repository, commit, folder and files); null for learned skills. */
   source: SkillSource | null;
   /** SPDX id, or the source's own words; null: none found. */
@@ -847,7 +855,7 @@ export type SkillRecord = {
 };
 
 /** A skill in `GET /api/skills?view=list`: no body or versions. */
-export type SkillSummary = Pick<SkillRecord, "id" | "slug" | "name" | "description" | "version" | "enabled" | "provenance" | "kind" | "minedFrom" | "license" | "fetchedAt" | "upstream" | "edited"> & {
+export type SkillSummary = Pick<SkillRecord, "id" | "slug" | "name" | "description" | "version" | "enabled" | "provenance" | "kind" | "minedFrom" | "license" | "fetchedAt" | "upstream" | "edited" | "computerUses"> & {
   lastUsedAt: string | null;
   createdAt: string;
   updatedAt: string;

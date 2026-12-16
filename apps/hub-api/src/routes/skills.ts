@@ -13,6 +13,8 @@ import { guardedSave, saveBase } from "../lib/save-conflict.js";
 import { lastUndoId } from "../lib/undo.js";
 import { softDelete } from "../services/records.js";
 import type { Prisma } from "@prisma/client";
+import { computerUsesOf, type ComputerUses } from "../skills/uses.js";
+import { isGuestIn } from "../sharing/context.js";
 import { addLibrarySkills, guestName, isFetchedNote, LIBRARY_ITEMS_MAX, LIBRARY_REQUEST_BYTES_MAX, LIBRARY_UPDATE_BYTES_MAX, LibraryError, recordUpstream, replaceLibrarySkill, skillSummary, SUMMARY_SELECT, updateLibrarySkill } from "../skills/library.js";
 import { nextSlug, slugify, slugStem } from "../skills/slugs.js";
 import { KEEP_VERSIONS, trimVersions } from "../skills/versions.js";
@@ -40,15 +42,22 @@ async function editNote(prisma: FastifyInstance["prisma"], userId: string): Prom
 export async function skillRoutes(app: FastifyInstance): Promise<void> {
   declareModule(app, "skills");
   const { prisma } = app;
+  /** How often the owner's computers used the skills: the owner's to see, not a guest's (an empty map for one). */
+  const usesFor = async (spaceId: string, ids: string[]) => (isGuestIn(spaceId) ? new Map<string, ComputerUses>() : computerUsesOf(prisma, ids));
 
   /** Every skill with its body and kept versions; `?view=list` without bodies or versions (the Library's list). */
   app.get("/api/skills", async (request) => {
     const { view } = z.object({ view: z.enum(["full", "list"]).default("full") }).parse(request.query ?? {});
     const where = { userId: request.userId, deletedAt: null };
     const orderBy: Prisma.SkillOrderByWithRelationInput[] = [{ enabled: "desc" }, { name: "asc" }];
-    if (view === "list") return { skills: (await prisma.skill.findMany({ where, orderBy, select: SUMMARY_SELECT })).map(skillSummary) };
+    if (view === "list") {
+      const rows = await prisma.skill.findMany({ where, orderBy, select: SUMMARY_SELECT });
+      const uses = await usesFor(request.userId, rows.map((row) => row.id));
+      return { skills: rows.map((row) => ({ ...skillSummary(row), computerUses: uses.get(row.id) ?? null })) };
+    }
     const skills = await prisma.skill.findMany({ where, orderBy, include: { versions: { orderBy: { version: "desc" }, take: KEEP_VERSIONS } } });
-    return { skills: skills.map(withKind) };
+    const uses = await usesFor(request.userId, skills.map((row) => row.id));
+    return { skills: skills.map((skill) => ({ ...withKind(skill), computerUses: uses.get(skill.id) ?? null })) };
   });
 
   app.get("/api/skills/:id", async (request, reply) => {
@@ -58,7 +67,7 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
       include: { versions: { orderBy: { version: "desc" }, take: KEEP_VERSIONS } },
     });
     if (!skill) return reply.code(404).send({ error: "Skill not found." });
-    return { skill: withKind(skill) };
+    return { skill: { ...withKind(skill), computerUses: (await usesFor(request.userId, [skill.id])).get(skill.id) ?? null } };
   });
 
   app.post("/api/skills", async (request, reply) => {

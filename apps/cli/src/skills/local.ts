@@ -25,6 +25,7 @@ import {
   readLocalCopy,
   readUsage,
   recordUse,
+  reportUsage,
   servedLocalSkills,
   servedSharedSkills,
   skillFolderPath,
@@ -168,6 +169,8 @@ export function localSkills(options: LocalSkillsOptions): LocalSkills {
           refused = false;
           if (result.findSkills !== undefined) switchOn = result.findSkills;
           await tell();
+          // This computer's counts for the Skills page (docs/04 §2.4): sent in the background, never delaying a find.
+          void reportUsage({ root: options.root, apiBase: options.apiBase, via: "bridge", headers: { authorization: `Bearer ${options.token}` }, fetch: options.fetch }).catch(() => undefined);
         } else if (result.status === "unavailable") {
           unavailable = true;
         } else if (result.status === "failed") {

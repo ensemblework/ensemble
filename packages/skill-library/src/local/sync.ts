@@ -34,6 +34,7 @@ import {
   type LocalSpace,
   type SyncVia,
   USAGE_FILE,
+  USAGE_REPORT_FILE,
 } from "./store.js";
 
 export const RAW_BASE = "https://raw.githubusercontent.com";
@@ -401,7 +402,7 @@ async function prune(root: string, before: ReadonlyMap<string, LocalSpace>, afte
     if (!kept.has(space.spaceId)) removed += space.skills.length;
     else if (after.has(space.spaceId)) removed += space.skills.filter((skill) => !after.get(space.spaceId)!.skills.some((row) => row.id === skill.id)).length;
   }
-  const keepTop = new Set([INDEX_FILE, USAGE_FILE, LOCK_FILE, `${LOCK_FILE}.takeover`, ...kept]);
+  const keepTop = new Set([INDEX_FILE, USAGE_FILE, USAGE_REPORT_FILE, LOCK_FILE, `${LOCK_FILE}.takeover`, ...kept]);
   for (const entry of await readdir(root, { withFileTypes: true })) {
     if (!keepTop.has(entry.name)) await rm(join(root, entry.name), { recursive: true, force: true });
   }

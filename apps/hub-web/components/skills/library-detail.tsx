@@ -87,7 +87,7 @@ export const LibraryDetail = memo(function LibraryDetail({ skill, name, unreacha
         : unreachable ? <p className="mt-3 text-[12.5px] text-muted">Its source can&apos;t be reached. It keeps working as it is.</p>
           : null}
       <SkillBody view={view} body={body} label="SKILL.md" onType={type} />
-      <SaveLine state={state} lastUsedAt={skill.lastUsedAt} />
+      <SaveLine state={state} lastUsedAt={skill.lastUsedAt} computerUses={skill.computerUses} />
       {skill.source?.kind === "github" ? <SkillFiles source={skill.source} /> : null}
       <VersionHistory skill={skill} restoring={restore.isPending} onRestore={(version) => restore.mutateAsync(version)} />
       <div className="mt-4 border-t border-line pt-3">

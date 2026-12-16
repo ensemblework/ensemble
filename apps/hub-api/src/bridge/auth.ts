@@ -125,13 +125,23 @@ function isBridgeWrite(method: string, path: string): boolean {
   return (method === "POST" || method === "PATCH") && `${cleanPath(path)}/`.startsWith(BRIDGE_WRITE_PREFIX);
 }
 
+/**
+ * `ensemble mcp` reporting how often skills were used on its computer (skills/uses.ts): counts of its own use,
+ * not a change to anything in the space, so any bridge key may send them.
+ */
+export const BRIDGE_USES_PATH = "/api/bridge/skills/usage";
+
+function isBridgeReport(method: string, path: string): boolean {
+  return method === "POST" && cleanPath(path) === BRIDGE_USES_PATH;
+}
+
 function isBridgeAct(method: string, path: string): boolean {
   return method === "POST" && cleanPath(path).startsWith(BRIDGE_ACT_PREFIX);
 }
 
 export function bridgeMethodRejected(method: string, path: string): boolean {
   if (!path.startsWith("/api/bridge")) return false;
-  if (isBridgeWrite(method, path) || isBridgeAct(method, path)) return false;
+  if (isBridgeWrite(method, path) || isBridgeAct(method, path) || isBridgeReport(method, path)) return false;
   return method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
 }
 
@@ -148,7 +158,7 @@ export function readOnlyTokenRejected(scope: string | undefined, method: string,
   if (read && (clean === "/api/bridge" || clean.startsWith("/api/bridge/"))) return null;
   if (clean === "/mcp" && (method === "POST" || method === "GET" || method === "DELETE")) return null;
   if (clean === "/api/cli/logout" && method === "POST") return null;
-  if (isBridgeAct(method, path)) return null;
+  if (isBridgeAct(method, path) || isBridgeReport(method, path)) return null;
   if (canWrite && isBridgeWrite(method, path)) return null;
   return READ_ONLY_KEY;
 }

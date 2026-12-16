@@ -142,6 +142,10 @@ describe("bridge auth and methods", () => {
     assert.match(readOnlyTokenRejected("bridge", "GET", "/api/tasks") ?? "", /read-only/);
     assert.match(readOnlyTokenRejected("bridge", "POST", "/api/connect/token") ?? "", /read-only/);
     assert.match(readOnlyTokenRejected("bridge", "DELETE", "/api/tokens/x") ?? "", /read-only/);
+    // Its computer's own skill counts are not a change to the space (skills/uses.ts).
+    assert.equal(readOnlyTokenRejected("bridge", "POST", "/api/bridge/skills/usage"), null);
+    assert.equal(bridgeMethodRejected("POST", "/api/bridge/skills/usage"), false);
+    assert.match(readOnlyTokenRejected("bridge", "POST", "/api/bridge/skills/usage/x") ?? "", /read-only/);
   });
 
   it("mints a key only from a signed-in page", () => {

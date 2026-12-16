@@ -14,6 +14,14 @@ import { keyNameOf } from "../bridge/write-routes.js";
 import { ownDevice } from "../devices/routes.js";
 import { hostedFind, hostedLoad } from "./find.js";
 import { FIND_SKILLS_OFF, findSkillsOn, keyScopes, manifestTag, ownedScopes, skillBody, skillManifest, tagMatches, type ManifestScope } from "./manifest.js";
+import { recordComputerUses, UsesReport } from "./uses.js";
+
+/** A report of up to `USES_REPORT_MAX` skills fits well inside this. */
+const USES_REQUEST_BYTES_MAX = 128 * 1024;
+
+/** One computer's skill counts (skills/uses.ts), for the credential's spaces with Skills on. */
+const reportUses = (app: FastifyInstance, request: FastifyRequest, scopes: readonly ManifestScope[]) =>
+  recordComputerUses(app.prisma, scopes.filter((scope) => scope.skills).map((scope) => scope.id), UsesReport.parse(request.body));
 
 /** A `304` from the spaces alone (`manifestTag`): the skills are read only when something changed. */
 async function sendManifest(app: FastifyInstance, request: FastifyRequest, reply: FastifyReply, scopes: readonly ManifestScope[]) {
@@ -63,6 +71,9 @@ export async function bridgeSkillRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/api/bridge/skills/:id/body", async (request, reply) => sendBody(app, request, reply, await keyScopes(app.prisma, request)));
 
+  /** `ensemble mcp`'s counts after a sync (docs/04 §2.4): a read-only key reports them too, as they are its own use. */
+  app.post("/api/bridge/skills/usage", { bodyLimit: USES_REQUEST_BYTES_MAX }, async (request) => reportUses(app, request, await keyScopes(app.prisma, request)));
+
   app.get("/api/bridge/skills/find", async (request, reply) => {
     if (!(await findSkillsOn(app.prisma, request.userId))) return reply.code(403).send({ error: FIND_SKILLS_OFF });
     const query = FindQuery.parse(request.query);
@@ -106,5 +117,12 @@ export async function deviceSkillRoutes(app: FastifyInstance): Promise<void> {
     const device = await ownDevice(app, request, reply);
     if (!device) return;
     return sendBody(app, request, reply, await ownedScopes(app.prisma, device.userId));
+  });
+
+  /** The runtime's counts after a sync (docs/04 §2.4), up to `USES_REPORT_MAX` skills. */
+  app.post("/api/devices/self/skills/usage", { bodyLimit: USES_REQUEST_BYTES_MAX }, async (request, reply) => {
+    const device = await ownDevice(app, request, reply);
+    if (!device) return;
+    return reportUses(app, request, await ownedScopes(app.prisma, device.userId));
   });
 }

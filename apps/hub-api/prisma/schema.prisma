@@ -1464,6 +1464,7 @@ model Skill {
   updatedAt       DateTime        @updatedAt @map("updated_at")
   deletedAt       DateTime?       @map("deleted_at")
   versions        SkillVersion[]
+  computerUses    SkillUse[]
 
   @@unique([userId, slug])
   @@index([userId, enabled])
@@ -1492,6 +1493,20 @@ model SkillVersion {
 
   @@unique([skillId, version])
   @@map("skill_versions")
+}
+
+/// How often find-skill and runs used a skill on one computer, as that computer last reported (its `usage.json`, docs/04 §2.4). Absolute counts: a report replaces the computer's row.
+model SkillUse {
+  skillId   String   @map("skill_id")
+  /// The computer's own id for its copy of the skills (`usage-report.json`), not a device id: an editor key reports too.
+  computer  String
+  count     Int
+  lastAt    DateTime @map("last_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  skill     Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@id([skillId, computer])
+  @@map("skill_uses")
 }
 
 /// An agent role (packages/shared-types skills.ts AgentRole): space content, like skills.

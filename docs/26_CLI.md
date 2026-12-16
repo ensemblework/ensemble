@@ -397,6 +397,7 @@ Editors connected through `ensemble mcp` find, load, list and read your skills f
 | `<space id>/learned/<slug>/SKILL.md`, `<space id>/library/<slug>/SKILL.md` | The skill's text, exactly as Ensemble has it |
 | `<space id>/library/<slug>/<path>` | A library skill's other files (references, prompts, scripts). Ensemble never marks a downloaded file executable: an agent runs a skill's script through its interpreter (`bash scripts/x.sh`, `python scripts/x.py`) |
 | `usage.json` | How often each skill was loaded here, and when last |
+| `usage-report.json` | This copy's own id and, per credential, a hash of the counts it last sent to Ensemble for the Skills page ([04 §2](04_MODULE_SKILL_FORGE.md)); counts go again only when they change |
 
 **Keeping it in step** (`syncSkills` in `local/sync.ts`) costs one request when nothing changed: `GET /api/bridge/skills/manifest` (or `/api/devices/self/skills/manifest` from the runtime) with `If-None-Match`, answered `304`. Otherwise only skills whose SHA-256 changed are fetched, one `…/skills/:id/body` each (four at a time), checked against the manifest's hash; skills and spaces gone from the manifest are removed. A library skill's files come from `https://raw.githubusercontent.com/<repo>/<commit>/<path>/<file>` at the commit Ensemble recorded, never from Ensemble: each must have its listed size and git blob id, or it is left out with the reason. One GitHub could not send (a network error, 429 or 5xx) is tried again half an hour later, on a later sync; Ensemble is not asked for that.
 
