@@ -380,6 +380,17 @@ A thread with its team on (`team` on each message, the thread's latest kept; a p
 | On a paired computer | The lead's tools are answered on the web, where the roles' threads are made, and the same computer runs them. Its Ensemble must run teams (`capabilities.team`); an older one refuses a team message and names its version |
 | Worktrees | A role's worktree goes when its branch is merged into the folder and nothing runs in it or waits to, or when its thread is deleted for good; only a clean one goes, and its branch always stays. Ensemble looks as each of the lead's turns ends (not one that handed out a step, unless you stopped it or the team since), as a turn with the team off ends, and when a round ends with no wake: stopped, closed or at the wake cap. One that cannot go is kept, and the Team panel says why. A later turn of that role, from the lead or from you, makes it again from its branch, on this computer or a paired one |
 
+### Role backups
+
+A role can have a backup you set under Skills, Roles ([04 §8](04_MODULE_SKILL_FORGE.md#8-roles)): an agent, model and thinking for when its own agent (the lead's, for a role set to the lead's) is out of its plan's usage on that computer, because a usage limit it reports is used up or its last run there of that model ended on the plan's limit. The lead's line for the role names the backup.
+
+| | |
+|---|---|
+| A step | Runs on the backup. The lead is told why, and the step's thread and the team strip say *(backup)*, with the reason on hover. A backup that is out of usage too, or not on that computer, refuses the step with both reasons |
+| No backup | The step runs on the role's own agent and fails with its reason. Ensemble never picks another model itself |
+| The lead's wake | A report that ended on the plan's limit reads *out of usage*, and says whether delegating the step again runs on the backup |
+| A follow-up | `ensemble_message_role` goes on in the thread's own session, so while that agent is out of usage and the role has a backup it is refused: the lead delegates a new step instead, which starts without that thread's history |
+
 ### Team turns from an assignment
 
 Assigning a board task with its team on starts a lead thread like any other, linked to the task ([06 With a team](06_MODULE_WORKSPACE_AND_SURFACES.md#with-a-team)): named after the task, in the task's project and in the folder you chose under Where it works on the chosen computer (never the project's own folder unasked), with a first message that mentions the task. Everything above holds for it: the roles' threads nest under it, the strip, *Team* and Needs me show their work, and you can message the lead to go on. Its turns do not notify one by one; the task does, once per settle and only while this thread is its newest attempt, and its page shows the team's state with a link back to this thread.

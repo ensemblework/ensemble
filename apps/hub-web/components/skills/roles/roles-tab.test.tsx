@@ -189,7 +189,7 @@ test("the lead's role runs on the thread's agent unless it names its own: a Runs
     const editor = view.host.querySelector<HTMLElement>('[data-role-editor="lead"]')!;
     const picker = editor.querySelector<HTMLButtonElement>('[data-testid="role-lead-runs-on"] [data-picker="agent"]')!;
     assert.match(picker.textContent ?? "", /The thread's agent · as picked where you write/);
-    assert.doesNotMatch(editor.textContent ?? "", /Hand-off|Can change files/);
+    assert.doesNotMatch(editor.textContent ?? "", /Hand-off|Can change files|When it is out of usage/);
     await act(async () => picker.click());
     await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((node) => node.textContent?.includes("GPT-6.1 Terra"))!.click());
     await wait();
@@ -209,6 +209,25 @@ test("the lead's role runs on the thread's agent unless it names its own: a Runs
   } finally {
     other.restore();
     await plain.done();
+  }
+});
+
+test("a role's backup for when its agent is out of usage: none at first, picked with its own picker, and saved apart from Runs on", async () => {
+  const fetch = stubFetch((call) => (call.method === "PATCH" ? json({ role: { ...REVIEWER, backupAgent: "codex", backupModel: "gpt-6.1-terra", backupEffort: null } }) : undefined));
+  const view = await mount([REVIEWER], "r1");
+  try {
+    await act(async () => view.client.setQueryData(["subscriptions"], { computers: [{ id: "c1", name: "Studio", local: true, online: true, agents: [{ id: "codex", via: "cli", version: "1", signedIn: true, models: [{ id: "gpt-6.1-terra", label: "GPT-6.1 Terra", isDefault: true }], checkedAt: at }] }], preferred: null }));
+    const picker = view.host.querySelector<HTMLButtonElement>('[data-testid="role-backup"] [data-picker="agent"]')!;
+    assert.match(picker.textContent ?? "", /No backup · the step fails and says why/);
+    await act(async () => picker.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((node) => node.textContent?.includes("GPT-6.1 Terra"))!.click());
+    await wait();
+    assert.deepEqual(fetch.sent("PATCH").at(-1), ["/api/roles/r1", { backupAgent: "codex", backupModel: "gpt-6.1-terra", backupEffort: null }]);
+    const runsOn = view.host.querySelector<HTMLButtonElement>('[data-picker="agent"]')!;
+    assert.match(runsOn.textContent ?? "", /Same as the lead/, "the role's own agent is left as it was");
+  } finally {
+    fetch.restore();
+    await view.done();
   }
 });
 

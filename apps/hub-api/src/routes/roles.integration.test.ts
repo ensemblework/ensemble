@@ -156,6 +156,28 @@ test("same as the lead means no agent, model or effort", async () => {
   assert.deepEqual([lead.agent, lead.model, lead.effort], [null, null, null]);
 });
 
+test("a backup is the person's own agent, model and effort; no backup agent keeps no backup model or effort", async () => {
+  const user = await h.asUser();
+  const none = await create(user, { name: "Plain", agent: "codex" });
+  assert.deepEqual([none.backupAgent, none.backupModel, none.backupEffort], [null, null, null], "no backup unless the person sets one");
+  const loose = await create(user, { name: "Loose backup", backupModel: "sonnet", backupEffort: "high" });
+  assert.deepEqual([loose.backupAgent, loose.backupModel, loose.backupEffort], [null, null, null], "a backup model without a backup agent is not kept");
+  const role = await create(user, { name: "Covered", agent: "codex", model: "gpt-6.1", backupAgent: "claude-code", backupModel: "sonnet", backupEffort: "medium" });
+  assert.deepEqual([role.backupAgent, role.backupModel, role.backupEffort], ["claude-code", "sonnet", "medium"]);
+  const moved = (await user.inject({ method: "PATCH", url: `/api/roles/${role.id}`, payload: { backupModel: "opus" } })).json<{ role: Role }>().role;
+  assert.deepEqual([moved.agent, moved.model, moved.backupAgent, moved.backupModel, moved.backupEffort], ["codex", "gpt-6.1", "claude-code", "opus", "medium"]);
+  const bad = await user.inject({ method: "PATCH", url: `/api/roles/${role.id}`, payload: { backupEffort: "huge" } });
+  assert.equal(bad.statusCode, 400);
+  const cleared = (await user.inject({ method: "PATCH", url: `/api/roles/${role.id}`, payload: { backupAgent: null } })).json<{ role: Role }>().role;
+  assert.deepEqual([cleared.agent, cleared.backupAgent, cleared.backupModel, cleared.backupEffort], ["codex", null, null, null], "the role's own agent stays");
+  const team = await resolveTeam(db, user.id, { on: true, roleIds: [moved.id] });
+  assert.equal(team.roles[0]!.backup, null);
+  await db.agentRole.update({ where: { id: role.id }, data: { backupAgent: "claude-code", backupModel: "sonnet" } });
+  const covered = await resolveTeam(db, user.id, { on: true, roleIds: [role.id] });
+  assert.deepEqual(covered.roles[0]!.backup, { agent: "claude-code", model: "sonnet", effort: null });
+  assert.match(teamCatalogLines(covered.roles)[0]!, /Runs on: Codex · gpt-6\.1\. Backup when that agent is out of usage: Claude Code · sonnet\. Mode/);
+});
+
 test("PATCH changes only what it names, refuses a clash with a newer save and stays in its space", async () => {
   const mira = await h.asUser();
   const theo = await h.asUser();

@@ -7,6 +7,9 @@
 import type { PrismaClient } from "@prisma/client";
 import { ENGINE_LABELS, skillKind, TeamChoice, type AgentRoleMode, type CodeEngine, type SkillKind } from "@ensemble/shared-types";
 
+/** A role's backup: the agent (never "same as the lead"), model and effort a step runs on when the role's agent is out of usage. */
+export type RoleBackup = { agent: string; model: string | null; effort: string | null };
+
 export type ResolvedRole = {
   id: string;
   slug: string;
@@ -19,6 +22,8 @@ export type ResolvedRole = {
   agent: string | null;
   model: string | null;
   effort: string | null;
+  /** The person's backup for when the role's agent is out of its plan's usage on that computer; null: none. */
+  backup: RoleBackup | null;
   skills: Array<{ id: string; slug: string; name: string; kind: SkillKind }>;
 };
 
@@ -71,6 +76,7 @@ export async function resolveTeam(prisma: Pick<PrismaClient, "agentRole" | "skil
     agent: row.agent,
     model: row.agent ? row.model : null,
     effort: row.agent ? row.effort : null,
+    backup: row.backupAgent ? { agent: row.backupAgent, model: row.backupModel, effort: row.backupEffort } : null,
     skills: [...new Set(row.skillIds)].flatMap((id) => byId.get(id) ?? []),
   });
   const lead = rows.find((row) => row.leads);
@@ -85,13 +91,17 @@ export function roleRunsOn(role: Pick<ResolvedRole, "agent" | "model" | "effort"
   return [agent, model, ...(role.effort && role.effort !== "default" ? [`${role.effort} effort`] : [])].join(" · ");
 }
 
-/** One line per role the lead hands work to, for its prompt: name and slug, what it does, where it runs, its mode, file access and skills. */
+/**
+ * One line per role the lead hands work to, for its prompt: name and slug, what it does, where it runs (and its backup), its
+ * mode, file access and skills.
+ */
 export function teamCatalogLines(roles: readonly ResolvedRole[]): string[] {
   return roles.map((role) => {
     const summary = role.summary.trim();
     const parts = [
       `- ${role.name} (\`${role.slug}\`): ${summary ? (/[.!?]$/.test(summary) ? summary : `${summary}.`) : "No summary."}`,
       `Runs on: ${roleRunsOn(role)}.`,
+      ...(role.backup ? [`Backup when that agent is out of usage: ${roleRunsOn(role.backup)}.`] : []),
       `Mode: ${role.mode}.`,
       ...(role.canEdit ? [] : ["Read only."]),
       `Skills: ${role.skills.length ? role.skills.map((skill) => skill.name).join(", ") : "none"}.`,

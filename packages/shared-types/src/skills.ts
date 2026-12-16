@@ -144,6 +144,13 @@ export const AgentRole = z.object({
   agent: z.string().nullable(),
   model: z.string().nullable(),
   effort: z.string().nullable(),
+  /**
+   * The person's backup: the engine id, model and effort a step handed to the role runs on when the role's own agent is
+   * out of its plan's usage on that computer (docs/04 §8). Null or absent: none. Ensemble never picks one itself.
+   */
+  backupAgent: z.string().nullable().optional(),
+  backupModel: z.string().nullable().optional(),
+  backupEffort: z.string().nullable().optional(),
   mode: AgentRoleMode,
   canEdit: z.boolean(),
   /**
@@ -182,6 +189,10 @@ export const AgentRoleInput = z.object({
   agent: z.string().min(1).max(100).nullable().optional(),
   model: z.string().min(1).max(200).nullable().optional(),
   effort: z.string().min(1).max(40).nullable().optional(),
+  /** The backup's engine id, model and effort; no backup agent keeps no backup model or effort. */
+  backupAgent: z.string().min(1).max(100).nullable().optional(),
+  backupModel: z.string().min(1).max(200).nullable().optional(),
+  backupEffort: z.string().min(1).max(40).nullable().optional(),
   mode: AgentRoleMode.optional(),
   canEdit: z.boolean().optional(),
   leads: z.boolean().optional(),

@@ -25,6 +25,8 @@ export const WAKE_CHARS = 7800;
 /** Steps a lead may hand out since the person's last message; past it, `ensemble_delegate` refuses with the reason. */
 export const MAX_STEPS_PER_MESSAGE = 12;
 
+const RoleBackupSchema = z.object({ agent: z.string().max(100), model: z.string().max(200).nullable(), effort: z.string().max(40).nullable() });
+
 const RoleSkill = z.object({ id: z.string().max(100), slug: z.string().max(200), name: z.string().max(200), kind: SkillKind });
 
 /** A role as a team keeps it on the lead's job (`resolveTeam` in roles/team.ts): a snapshot, so an edit later leaves a round as it was. */
@@ -39,6 +41,8 @@ export const TeamRole = z.object({
   agent: z.string().max(100).nullable(),
   model: z.string().max(200).nullable(),
   effort: z.string().max(40).nullable(),
+  /** The person's backup for when the role's agent is out of usage; snapshots from before backups have none. */
+  backup: RoleBackupSchema.nullable().default(null),
   skills: z.array(RoleSkill).max(ROLE_SKILLS_MAX),
 });
 export type TeamRole = z.infer<typeof TeamRole>;
@@ -69,6 +73,8 @@ export const ChildRole = z.object({
    * later turn makes the worktree again from when it was removed (roles/team-worktrees.ts `ensureRoleWorktree`).
    */
   worktree: z.object({ name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/), branch: z.string().max(200).regex(/^(?![-.])[A-Za-z0-9._/-]+$/), source: z.string().max(4096).optional() }).nullable().default(null),
+  /** The step runs on the role's backup, and why: the role's own agent was out of its plan's usage there when it was handed out. */
+  backup: z.object({ reason: z.string().max(600) }).nullable().default(null),
 });
 export type ChildRole = z.infer<typeof ChildRole>;
 

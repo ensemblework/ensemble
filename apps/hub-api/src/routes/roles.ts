@@ -50,10 +50,12 @@ const CreateRole = AgentRoleInput.extend({
   name: AgentRoleInput.shape.name.optional(),
   agent: Agent,
   effort: Effort,
+  backupAgent: Agent,
+  backupEffort: Effort,
   templateId: z.string().min(1).max(100).optional(),
 }).refine((body) => body.name !== undefined || body.templateId !== undefined, { message: "Give the role a name.", path: ["name"] });
 
-const PatchRole = AgentRolePatch.extend({ agent: Agent, effort: Effort });
+const PatchRole = AgentRolePatch.extend({ agent: Agent, effort: Effort, backupAgent: Agent, backupEffort: Effort });
 
 const Reorder = z.object({ ids: z.array(z.string().min(1).max(100)).min(1).max(ROLES_MAX) });
 
@@ -94,6 +96,9 @@ export async function roleRecords(db: Db, userId: string, rows: readonly AgentRo
       agent: row.agent,
       model: row.model,
       effort: row.effort,
+      backupAgent: row.backupAgent,
+      backupModel: row.backupModel,
+      backupEffort: row.backupEffort,
       mode: row.mode === "always" ? "always" : "prefer",
       canEdit: row.canEdit,
       leads: row.leads,
@@ -123,6 +128,8 @@ export async function roleRoutes(app: FastifyInstance): Promise<void> {
     const fields = { ...(template ? templateRoleInput(template) : {}), ...Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined)) } as AgentRoleInput;
     // "Same as the lead" is the agent, model and effort together: a role with no agent keeps no model or effort.
     const agent = fields.agent ?? null;
+    // The same for the backup: no backup agent, no backup model or effort.
+    const backupAgent = fields.backupAgent ?? null;
     const created = await prisma.$transaction(async (tx) => {
       // One create or reorder at a time per space: the count, the name, the slug and the position stay true.
       await lockUserTransaction(tx, request.userId);
@@ -148,6 +155,9 @@ export async function roleRoutes(app: FastifyInstance): Promise<void> {
           agent,
           model: agent ? (fields.model ?? null) : null,
           effort: agent ? (fields.effort ?? null) : null,
+          backupAgent,
+          backupModel: backupAgent ? (fields.backupModel ?? null) : null,
+          backupEffort: backupAgent ? (fields.backupEffort ?? null) : null,
           mode: fields.mode ?? "prefer",
           canEdit: fields.canEdit ?? true,
           leads,
@@ -196,6 +206,12 @@ export async function roleRoutes(app: FastifyInstance): Promise<void> {
       if (agent !== row.agent) data.agent = agent;
       if (model !== row.model) data.model = model;
       if (effort !== row.effort) data.effort = effort;
+      const backupAgent = changed.backupAgent !== undefined ? changed.backupAgent : row.backupAgent;
+      const backupModel = backupAgent ? (changed.backupModel !== undefined ? changed.backupModel : row.backupModel) : null;
+      const backupEffort = backupAgent ? (changed.backupEffort !== undefined ? changed.backupEffort : row.backupEffort) : null;
+      if (backupAgent !== row.backupAgent) data.backupAgent = backupAgent;
+      if (backupModel !== row.backupModel) data.backupModel = backupModel;
+      if (backupEffort !== row.backupEffort) data.backupEffort = backupEffort;
       if (!Object.keys(data).length) return { row, fields: [] as string[] };
       return { row: await tx.agentRole.update({ where: { id }, data }), fields: Object.keys(data) };
     }).catch((error: unknown) => {

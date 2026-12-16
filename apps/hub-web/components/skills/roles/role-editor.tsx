@@ -26,10 +26,11 @@ const SUMMARY_MAX = 160;
 
 const TIPS = {
   skills: "The role gets these skills when it works: Learned and Library skills, or one from the catalog, which joins your Library. A skill that is off stays off.",
-  runsOn: "Same as the lead: the thread's agent and model. A role whose agent is not on that computer fails its hand-off and says why; Ensemble never swaps in another model.",
+  runsOn: "Same as the lead: the thread's agent and model. A role whose agent is not on that computer fails its hand-off and says why; Ensemble never swaps in another model, except the backup you set below for when the agent is out of usage.",
   lead: "The Orchestrator is the lead's own role: in a team, the lead plans with its skills and instructions, and it is never handed work. Set an agent here and new team threads, and team assignments left to Auto, lead on it; you can still change it there. Where that agent is not on the computer, Ensemble says so and never swaps in another.",
   handOff: "Prefer: the lead hands this kind of work to the role when it fits. Always: the lead never does this kind of work itself.",
   canEdit: "Off: the role reads, runs checks and reports, and its edits are refused. It never gets a broader mode than the lead's thread.",
+  backup: "Used only when the role's agent is out of its plan's usage on that computer: a usage limit it reports as used up, or its last run there ending on the plan's limit. The lead is told, and the step shows it ran on the backup. None: the step fails and says why.",
 };
 
 const SECTION = "mt-[18px] border-t border-line";
@@ -40,6 +41,7 @@ const CHIP_X = "inline-flex size-[18px] shrink-0 items-center justify-center rou
 function applied(role: RoleRecord, patch: AgentRolePatch, skills: AgentRoleSkill[] | null): RoleRecord {
   const next: RoleRecord = { ...role, ...(patch as Partial<RoleRecord>) };
   if (patch.agent === null) Object.assign(next, { model: null, effort: null });
+  if (patch.backupAgent === null) Object.assign(next, { backupModel: null, backupEffort: null });
   if (skills) next.skills = skills;
   return next;
 }
@@ -143,6 +145,16 @@ function FieldSave({ value: saved, label, placeholder, maxLength, required = fal
 /** A role's agent as the picker holds it; null is the same as the lead's. */
 function roleChoice(role: RoleRecord): AgentChoice | null {
   return role.agent ? { provider: role.agent, model: role.model ?? "", effort: role.effort ?? "default" } : null;
+}
+
+/** The role's backup as the picker holds it; null is none. */
+function backupChoice(role: RoleRecord): AgentChoice | null {
+  return role.backupAgent ? { provider: role.backupAgent, model: role.backupModel ?? "", effort: role.backupEffort ?? "default" } : null;
+}
+
+function backupPatch(choice: AgentChoice | null): AgentRolePatch {
+  if (!choice) return { backupAgent: null };
+  return { backupAgent: choice.provider, backupModel: choice.model.trim() || null, backupEffort: choice.effort === "default" ? null : (choice.effort as ReasoningEffort) };
 }
 
 function choicePatch(choice: AgentChoice | null): AgentRolePatch {
@@ -267,6 +279,9 @@ export function RoleEditor({
   const choice = roleChoice(role);
   const chosenModel = choice ? modelOf(agents, choice) : null;
   const tuningModel = chosenModel ? { ...chosenModel, contexts: [] } : null;
+  const backup = backupChoice(role);
+  const backupModel = backup ? modelOf(agents, backup) : null;
+  const backupTuning = backupModel ? { ...backupModel, contexts: [] } : null;
   const state = dirty ? "Unsaved changes" : saving ? "Saving…" : "Saved";
   // Threads that chose the role in the last week, when the API counts them.
   const used = (role as RoleRecord & { usedThisWeek?: number }).usedThisWeek;
@@ -351,6 +366,26 @@ export function RoleEditor({
           </div>
           {choice ? <TuningPicker label="Thinking" value={choice} model={tuningModel} allowFast={false} onChange={(next) => void save({ effort: next.effort === "default" ? null : (next.effort as ReasoningEffort) }).catch(() => undefined)} /> : null}
         </div>
+        {role.leads ? null : (
+          <>
+            <div className="mb-1.5 mt-3 flex items-center gap-1.5 text-[12.5px] font-medium">
+              <h4 id={`${id}-backup`}>When it is out of usage</h4>
+              <InfoTip text={TIPS.backup} label="About the backup" />
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row" data-testid="role-backup">
+              <div className="min-w-0 flex-1">
+                <AgentPicker
+                  label="Backup agent and model"
+                  agents={agents}
+                  value={backup}
+                  auto={{ title: "No backup", text: "the step fails and says why", choice: null }}
+                  onChange={(next) => void save(backupPatch(next)).catch(() => undefined)}
+                />
+              </div>
+              {backup ? <TuningPicker label="Backup thinking" value={backup} model={backupTuning} allowFast={false} onChange={(next) => void save({ backupEffort: next.effort === "default" ? null : (next.effort as ReasoningEffort) }).catch(() => undefined)} /> : null}
+            </div>
+          </>
+        )}
       </section>
 
       {role.leads ? null : (
