@@ -1,14 +1,17 @@
 /**
- * The Tools picker's catalog (GET /api/tools): every app and remote MCP server connected in this space
+ * The Tools picker's catalog (GET /api/tools): every app, remote MCP server and local MCP server (on the
+ * person's own paired computers, `source: "local"`) connected in this space
  * with its tools, each with the key a session's off list uses (tool-policy.ts) and, when the connection
  * itself rules it out, why. Sessions, profiles and outside apps choose within this; nothing here is
  * secret, and nothing is fetched from the apps: MCP tools come from the list saved when the server connected.
  */
-import { CONNECTOR_CATALOG, catalogEntry, type ToolCatalog, type ToolCatalogApp } from "@ensemble/shared-types";
+import { CONNECTOR_CATALOG, catalogEntry, localMcpAppKey, localMcpServersOf, type ToolCatalog, type ToolCatalogApp } from "@ensemble/shared-types";
 import { connectedItemSources, itemSource } from "../connectors/items/index.js";
 import { cachedTools, toolReadOnly, toolTitle } from "../connectors/mcp/store.js";
 import { isGuestIn } from "../sharing/context.js";
 import { BUILTIN_APP_TOOLS, loadAppGrants, productOn } from "./apps.js";
+import { deviceOnline } from "../devices/constants.js";
+import { localDevicesFor } from "./local-mcp-tools.js";
 import { appKeyForProvider, mcpAppKey } from "./tool-policy.js";
 import { SUITE_LABEL, type AppProvider } from "./tools/apps-common.js";
 import type { ToolContext } from "./types.js";
@@ -35,10 +38,11 @@ export async function toolCatalog(ctx: Pick<ToolContext, "prisma" | "userId" | "
   // The owner's connected apps are theirs alone.
   if (isGuestIn(ctx.userId)) return { apps: [] };
   const writes = ctx.settings.assistant.connectedAppWrites;
-  const [grants, servers, sources] = await Promise.all([
+  const [grants, servers, sources, devices] = await Promise.all([
     loadAppGrants(ctx),
     ctx.prisma.mcpConnection.findMany({ where: { userId: ctx.userId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }).catch(() => []),
     connectedItemSources(ctx.userId, ctx.prisma),
+    localDevicesFor({ prisma: ctx.prisma, userId: ctx.userId, localDevices: "own" }),
   ]);
   const apps = new Map<string, ToolCatalogApp>();
   const group = (key: string, name: string, logo: string | null, source: ToolCatalogApp["source"], account: string | null = null): ToolCatalogApp => {
@@ -82,6 +86,22 @@ export async function toolCatalog(ctx: Pick<ToolContext, "prisma" | "userId" | "
       const write = !toolReadOnly(spec);
       const blocked = server.status !== "connected" ? (MCP_STATE[server.status] ?? "Not working right now") : off.has(spec.name) ? "Off in this server's settings" : write && !writes ? WRITES_OFF : undefined;
       row.tools.push({ name: spec.name, title: toolTitle(spec), write, ...(blocked ? { blocked } : {}) });
+    }
+  }
+
+  // Local MCP servers on the person's own paired computers (local-mcp-tools.ts), as each computer last reported them.
+  for (const device of devices) {
+    const offline = deviceOnline(device.lastSeenAt) ? undefined : `${device.name} is offline`;
+    for (const server of localMcpServersOf(device.capabilities)) {
+      const row = group(localMcpAppKey(device.id, server.id), server.name, null, "local");
+      row.computer = device.name;
+      const setUp = server.status !== "ready" ? `Set up on ${device.name}` : undefined;
+      if (offline || setUp) row.blocked = offline ?? setUp;
+      for (const spec of server.tools) {
+        const write = !spec.readOnly;
+        const blocked = offline ?? setUp ?? (write && !writes ? WRITES_OFF : undefined);
+        row.tools.push({ name: spec.name, title: spec.title?.trim() || spec.name, write, ...(blocked ? { blocked } : {}) });
+      }
     }
   }
 

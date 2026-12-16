@@ -1126,6 +1126,20 @@ How each part of desktop control works on Windows through Cua Driver (§11.11), 
 | Recording | The driver's `start_recording` with video, through ffmpeg (`gdigrab`, H.264 in MP4), which Ensemble does not include: found on the `PATH`, in winget's folders, Chocolatey's or `C:\tools\ffmpeg`. Without it `recorder` is null and recording answers `unsupported` with the fix: "install it (winget install Gyan.FFmpeg), then restart Ensemble". Saving and checking are as on macOS |
 | Agent screen | None: calls work on the owner's screen, and one that names the agent screen answers that Windows has none |
 
+## 12. Your own tools on the computer
+
+A local (stdio) MCP server runs on one paired computer, which keeps its command, arguments, folder and environment; the web learns only its name and tools. Add one with `ensemble mcp add <name> [--env NAME[=VALUE]] -- <command> [args…]` ([26](26_CLI.md)); `--env NAME` takes the value from the shell, so a token is never typed on a command line. The runtime saves it in `local-tools.json` in its state folder (mode 0600, at most 20 servers), starts it at once to read its tools, and keeps one connection per server while it is used (`local-tools/`). `ensemble mcp local` lists them and says which did not start and why; `ensemble mcp local refresh <id>` reads the tools again.
+
+**What the web sees.** The heartbeat's capabilities carry `localMcp: 1` and `localServers`: each server's id, name, state (`ready` or `error` with the reason) and tools (name, title, description, input schema, whether it only reads, whether it destroys), at most 60 tools a server and 8,000 characters a schema; never its command, arguments or environment (`localToolCapabilities`).
+
+**Who can use it.** The owner's own assistant chats and agent turns (`localDevices: "own"`: every computer the owner paired and has not revoked), and the runs on that computer (`localDevices: [that computer]`, with the run's job as the caller). A guest in a shared space, a node's turn, an API key, an OAuth grant and an outside app reach none. The tools are named `local_<server>_<hash>_<tool>`, at most 60 together in a chat; a write tool asks for approval like any other app's.
+
+**The Tools picker.** Each server is one app, `localmcp:<device id>:<server id>`, with `source: "local"` and the computer's name; a tool is switched off as `localmcp:<device id>:<server id>/<tool>`. It is blocked "<Computer> is offline" while that computer is offline, and "Set up on <Computer>" while its server did not start.
+
+**A call.** The web checks the computer is the caller's and online, then relays `localmcp.request {server, tool, input, caller, owner}` (`askDeviceFor`, 75 s). The computer checks the server and tool against its own list again (404 for one it does not have, 409 for a server that did not start), calls it, and answers with its text and structured content, at most 60,000 characters; the call is in its AI activity log. A computer revoked after the tools were listed is refused at the next call. An editor on that computer reaches the same servers through `ensemble mcp`, whose `ensemble_local_tools` and `ensemble_local_call` call the runtime's loopback API.
+
+Not in scope: running code on Ensemble's servers, and sharing one computer's server with another computer. Tools that are not MCP (a webhook, a script on the computer) are not supported yet.
+
 ## In the code
 
 ### 4.1 Account and device routes
@@ -1172,7 +1186,7 @@ How each part of desktop control works on Windows through Cua Driver (§11.11), 
 
 ### 4.3 Local routes
 
-`GET /api/remote`, `POST /api/remote/pair`, `/unpair`, `/folders`, `/skills/prune` (`ensemble skills prune`, [04 §2.3](04_MODULE_SKILL_FORGE.md#23-the-skills-block-pointers-not-copies)) and `DELETE /api/remote/folders/:label` manage the runtime locally. A hosted job cannot set Code folders, trust or web-control settings. [26](26_CLI.md) lists the CLI commands.
+`GET /api/remote`, `POST /api/remote/pair`, `/unpair`, `/folders`, `/skills/prune` (`ensemble skills prune`, [04 §2.3](04_MODULE_SKILL_FORGE.md#23-the-skills-block-pointers-not-copies)) and `DELETE /api/remote/folders/:label` manage the runtime locally, and so do `GET`/`POST /api/remote/local-mcp`, `POST /api/remote/local-mcp/:id/refresh`, `/:id/call` and `DELETE /api/remote/local-mcp/:id` for local MCP servers (§12). A hosted job cannot set Code folders, trust or web-control settings. [26](26_CLI.md) lists the CLI commands.
 
 
 
@@ -1201,6 +1215,10 @@ Flights: `src/browser/flights/flights.test.ts` (airports, dates and the computer
 `apps/hub-api/scripts/browser-live-check.mjs` runs them against the real sites (not in CI). Parts that need Xvfb, Electron or an H.264 encoder skip, saying so, where those are missing.
 
 There is no text recognition in images, so a desktop app's captures and pictures of a screen are held for the owner's preview; only a screenshot of a screen the owner's own message asked for, with nothing flagged, skips it ([35 §8.16.5](35_ENSEMBLE_NODE.md#8165-your-screen)). Other desktop apps on macOS, anything on Windows beyond web pages and its real screen, and on macOS the real screen outside the Ensemble app, are not captured.
+
+### 12.1 Tests
+
+`src/local-tools/local-tools.test.ts` starts a real stdio server (`test-fixtures/echo-mcp.mjs`) and covers the saved file, capabilities without commands or environment, a relayed call, the computer's own checks and limits; `src/assistant/local-mcp-tools.test.ts` covers who is offered which tools, switches, the relay, offline and revoked computers, the Tools catalog and the Connected apps block; `apps/cli/src/local-mcp.test.ts` covers `ensemble mcp add`. What needs a real paired computer (a server started by the desktop app, a long-running call) is checked by hand.
 
 ### 11.13 Tests and limits
 

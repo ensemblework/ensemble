@@ -179,7 +179,7 @@ export async function assistantRoutes(app: FastifyInstance): Promise<void> {
     }> = [];
     for (const call of batch) {
       // Switched off for this conversation since it was proposed: Apply does not run it either.
-      const found = (code ? codeTool(call.name) : undefined) ?? (await resolveTool({ prisma: app.prisma, userId: request.userId, toolsOff }, call.name));
+      const found = (code ? codeTool(call.name) : undefined) ?? (await resolveTool({ prisma: app.prisma, userId: request.userId, toolsOff, localDevices: "own" }, call.name));
       const tool = found && spaces ? spaces.wrap([found])[0]! : found;
       if (!tool || !tool.isWrite || !toolAllowedFor(tool, request.modules)) return reply.code(404).send({ error: `There is no write tool called ${call.name}.` });
       const refusal = writeRefusal(tool, settings);
@@ -248,7 +248,7 @@ export async function assistantRoutes(app: FastifyInstance): Promise<void> {
     try {
       batchResult = await applyHeldCalls(
         app,
-        { app, prisma: app.prisma, userId: request.userId, actor: "agent", conversationId: body.conversationId, settings, modules: request.modules, requestHeaders: assistantHeaders(request), ...(code ? { code } : {}), ...(toolsOff.length ? { toolsOff } : {}) },
+        { app, prisma: app.prisma, userId: request.userId, actor: "agent", conversationId: body.conversationId, settings, modules: request.modules, requestHeaders: assistantHeaders(request), ...(code ? { code } : {}), ...(toolsOff.length ? { toolsOff } : {}), localDevices: "own" },
         pending,
       );
     } catch (error) {

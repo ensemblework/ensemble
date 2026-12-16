@@ -16,7 +16,7 @@ import type { ToolCatalogApp } from "@ensemble/shared-types";
 import { BrandLogo } from "@/components/connectors/brand-logo";
 import { InfoTip, Popover, SectionCard, SkeletonRows, Toggle, cx } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
-import { appIsOn, offLabel, offSummary, setApp, setTool, toolIsOn, toolsOnCount } from "@/lib/tools-picker";
+import { appIsOn, appSourceLabel, offLabel, offSummary, setApp, setTool, toolIsOn, toolsOnCount } from "@/lib/tools-picker";
 
 export type ToolsScope = "thread" | "chat" | "profile" | "run" | "app";
 
@@ -207,8 +207,11 @@ function AppRow({
         </button>
         <BrandLogo id={app.logo ?? app.key} name={app.name} size={18} decorative />
         <button type="button" className="min-w-0 flex-1 text-left" onClick={onExpand} tabIndex={-1}>
-          <span className="block truncate text-[12.5px] text-ink">{app.name}</span>
-          <span className="block truncate text-[11px] text-faint">{readOnly ? `${app.source === "mcp" ? "MCP server" : "Built in"} · ${app.blocked ?? `${usable} of ${app.tools.length} ${app.tools.length === 1 ? "tool" : "tools"} usable`}` : app.blocked ?? (on ? (count === usable ? `${usable} ${usable === 1 ? "tool" : "tools"}` : `${count} of ${usable} on`) : "Off")}</span>
+          <span className="block truncate text-[12.5px] text-ink">
+            {app.name}
+            {app.source === "local" && app.computer ? <span className="text-faint"> · on {app.computer}</span> : null}
+          </span>
+          <span className="block truncate text-[11px] text-faint">{readOnly ? `${appSourceLabel(app)} · ${app.blocked ?? `${usable} of ${app.tools.length} ${app.tools.length === 1 ? "tool" : "tools"} usable`}` : app.blocked ?? (on ? (count === usable ? `${usable} ${usable === 1 ? "tool" : "tools"}` : `${count} of ${usable} on`) : "Off")}</span>
         </button>
         {readOnly ? null : <Toggle checked={on} disabled={Boolean(app.blocked) || !usable} onChange={(next) => onChange(setApp(off, app, next))} label={`${app.name}: ${on ? "on" : "off"}`} />}
       </div>

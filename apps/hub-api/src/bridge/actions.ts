@@ -298,10 +298,14 @@ export class BridgeActionError extends Error {
  * Who runs an action: a request through the bridge (a key, a signed-in page), or an agent run
  * Ensemble started (`run`, workspace/context-tools.ts), which keeps the everyday list.
  */
-type Caller = Pick<FastifyRequest, "userId" | "modules" | "authVia" | "tokenScope" | "tokenCanWrite" | "tokenCanUseApps" | "tokenId" | "tokenToolsOff"> & { run?: boolean };
+type Caller = Pick<FastifyRequest, "userId" | "modules" | "authVia" | "tokenScope" | "tokenCanWrite" | "tokenCanUseApps" | "tokenId" | "tokenToolsOff"> & {
+  run?: boolean;
+  /** A run's computer and job: it reaches that computer's local tools (assistant/local-mcp-tools.ts), and no other's. */
+  runOn?: { deviceId: string; jobId: string };
+};
 
 /** A caller's fields as a plain object: a request's are not all its own properties. */
-const callerFields = ({ userId, modules, authVia, tokenScope, tokenCanWrite, tokenCanUseApps, tokenId, tokenToolsOff, run }: Caller): Caller => ({ userId, modules, authVia, tokenScope, tokenCanWrite, tokenCanUseApps, tokenId, tokenToolsOff, run });
+const callerFields = ({ userId, modules, authVia, tokenScope, tokenCanWrite, tokenCanUseApps, tokenId, tokenToolsOff, run, runOn }: Caller): Caller => ({ userId, modules, authVia, tokenScope, tokenCanWrite, tokenCanUseApps, tokenId, tokenToolsOff, run, ...(runOn ? { runOn } : {}) });
 
 /** The caller as an editor's key reaches its space: without Skills while "Let editors find my skills" is off there. */
 export async function editorCaller(db: FastifyInstance["prisma"], caller: Caller): Promise<Caller> {
@@ -317,7 +321,7 @@ function allowedFor(caller: Caller, name: string): Allowed | null {
 }
 
 /** A tool context for the bridge's caller: their own space, and route-backed tools call the API as them. */
-export async function bridgeContext(app: FastifyInstance, caller: Pick<Caller, "userId" | "modules"> & Partial<Pick<Caller, "tokenToolsOff">>): Promise<ToolContext> {
+export async function bridgeContext(app: FastifyInstance, caller: Pick<Caller, "userId" | "modules"> & Partial<Pick<Caller, "tokenToolsOff" | "run" | "runOn">>): Promise<ToolContext> {
   return {
     app,
     prisma: app.prisma,
@@ -330,6 +334,9 @@ export async function bridgeContext(app: FastifyInstance, caller: Pick<Caller, "
     appCatalog: true,
     // The outside app's restriction, or a run's switches (tool-policy.ts).
     ...(caller.tokenToolsOff?.length ? { toolsOff: caller.tokenToolsOff } : {}),
+    // A run on a paired computer reaches that computer's local tools; a key or an outside app reaches none
+    // (on the computer itself, `ensemble mcp` lists them).
+    ...(caller.run && caller.runOn ? { localDevices: [caller.runOn.deviceId], localCaller: { kind: "run" as const, jobId: caller.runOn.jobId } } : {}),
   };
 }
 

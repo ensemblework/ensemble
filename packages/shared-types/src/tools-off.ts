@@ -9,6 +9,7 @@ import { z } from "zod";
  *   "google/gmail_send"      one of them
  *   "mcp:custom-1a2b3c"      a server added by its address (its server id, which a rename keeps)
  *   "mcp:custom-1a2b3c/run"  one of its tools, by the server's own name for it
+ *   "localmcp:<computer>:files"        a local server on one paired computer (local-tools.ts)
  *
  * The connections, their products, grants and per-server switches are the ceiling; this only narrows them.
  */
@@ -54,8 +55,11 @@ export interface ToolCatalogApp {
   name: string;
   /** Logo key for brand-logo.tsx, when the app is in the catalog. */
   logo: string | null;
-  source: "connector" | "mcp";
+  /** `local`: a local MCP server on one paired computer (local-tools.ts), named in `computer`. */
+  source: "connector" | "mcp" | "local";
   account: string | null;
+  /** The paired computer a `local` server runs on, by its name. */
+  computer?: string;
   /** Why none of it can be used right now (sign-in not finished, not working…). */
   blocked?: string;
   tools: ToolCatalogTool[];

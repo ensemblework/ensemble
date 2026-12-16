@@ -42,6 +42,7 @@ import { chooseEditors, configuredEditors, detectEditors, parseEditorNames, remo
 import { commandWithSubcommand, isExecutableOnPath } from "./launcher.js";
 import { installRunnerService, uninstallRunnerService } from "./services.js";
 import { runMcp } from "./mcp.js";
+import { addedLines, addLocalServer, listLocalServers, localServerLines, parseMcpAdd, refreshLocalServer, removeLocalServer } from "./local-mcp.js";
 import { runSkillsCommand } from "./skills/command.js";
 import { formatSandbox, sandboxSetup, sandboxStatus } from "./sandbox.js";
 import { captureSites, formatCapture, formatSites, parseSitesArgs, runCaptureScript } from "./capture.js";
@@ -105,7 +106,7 @@ const HELP_BY_COMMAND: Record<string, string> = Object.fromEntries(Object.entrie
   login: "Usage: ensemble login [--api URL] [--name NAME] [--mcp-only] [--no-browser]",
   logout: "Usage: ensemble logout",
   status: "Usage: ensemble status [--json]",
-  mcp: "Usage: ensemble mcp | ensemble mcp setup [editor...] [--all] [--print] [--hosted] | ensemble mcp remove <editor> | ensemble mcp editors",
+  mcp: "Usage: ensemble mcp | ensemble mcp setup [editor...] [--all] [--print] [--hosted] | ensemble mcp remove <editor> | ensemble mcp editors\n       ensemble mcp add <name> [--id ID] [--cwd DIR] [--env NAME[=VALUE]]… -- <command> [args…] | ensemble mcp local [list] | refresh <id> | remove <id>\n`add` sets up a local MCP server on this computer: its command and environment stay here, and your own chats and the runs on this computer can use its tools while it is online (the web sees only its name and tools). `--env NAME` takes the value from this shell. `ensemble mcp` offers these servers to the editor it runs for as ensemble_local_tools and ensemble_local_call.",
   runner: "Usage: ensemble runner [start] [--foreground] | stop | restart | status | logs [-f] | install | uninstall",
   folders:
     "Usage: ensemble folders [list] | add <path> [--label L] [--read-only] [--repo] | remove <label>\nFolders the web may run tasks in. A folder is worked in place. --repo shares a git repository instead: every run from the web works in its own clone of it and may end in a pull request.",
@@ -224,6 +225,8 @@ async function commandMcp(args: string[]): Promise<void> {
   if (subcommand === "setup") return commandMcpSetup(args.slice(1));
   if (subcommand === "remove") return commandMcpRemove(args.slice(1));
   if (subcommand === "editors") return commandMcpEditors(args.slice(1));
+  if (subcommand === "add") return commandMcpAdd(args.slice(1));
+  if (subcommand === "local") return commandMcpLocal(args.slice(1));
   const result = parsed(args, { api: { type: "string" } });
   if (result.values.help) return void console.log(HELP_BY_COMMAND.mcp);
   await runMcp({ api: stringOption(result.values, "api") });
@@ -279,6 +282,42 @@ async function commandMcpRemove(args: string[]): Promise<void> {
   const [editor] = parseEditorNames([result.positionals[0]!]);
   const removed = await removeEditor(editor);
   console.log(removed.message);
+}
+
+async function commandMcpAdd(args: string[]): Promise<void> {
+  if (args[0] === "--help" || args[0] === "-h") return void console.log(HELP_BY_COMMAND.mcp);
+  const request = parseMcpAdd(args);
+  const sidecarDir = resolveSidecarDir(import.meta.url);
+  if (!(await sidecarAvailable(sidecarDir))) throw new Error(NO_RUNNER);
+  const server = await withAdminApi({ sidecarDir, run: (discovery) => addLocalServer(discovery, request) });
+  for (const line of addedLines(server)) console.log(line);
+}
+
+/** `ensemble mcp local [list] | refresh <id> | remove <id>`: this computer's local MCP servers (`remove` alone is an editor's). */
+async function commandMcpLocal(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) return void console.log(HELP_BY_COMMAND.mcp);
+  const subcommand = args[0] && !args[0].startsWith("-") ? args[0] : "list";
+  const rest = subcommand === "list" ? (args[0] === "list" ? args.slice(1) : args) : args.slice(1);
+  if (!["list", "refresh", "remove"].includes(subcommand)) throw new Error(HELP_BY_COMMAND.mcp);
+  const sidecarDir = resolveSidecarDir(import.meta.url);
+  if (!(await sidecarAvailable(sidecarDir))) throw new Error(NO_RUNNER);
+  if (subcommand === "list") {
+    parsed(rest);
+    const servers = await withAdminApi({ sidecarDir, run: (discovery) => listLocalServers(discovery) });
+    if (!servers.length) return void console.log("No local MCP servers on this computer. Add one with `ensemble mcp add <name> -- <command> [args]`.");
+    for (const server of servers) for (const line of localServerLines(server)) console.log(line);
+    return;
+  }
+  const result = parsed(rest);
+  requirePositionals(result.positionals, `Usage: ensemble mcp local ${subcommand} <id>`);
+  const id = result.positionals[0]!;
+  if (subcommand === "refresh") {
+    const server = await withAdminApi({ sidecarDir, run: (discovery) => refreshLocalServer(discovery, id) });
+    for (const line of localServerLines(server)) console.log(line);
+    return;
+  }
+  await withAdminApi({ sidecarDir, run: (discovery) => removeLocalServer(discovery, id) });
+  console.log(`Removed ${id}. Your chats and runs no longer see it.`);
 }
 
 async function commandMcpEditors(args: string[]): Promise<void> {
