@@ -242,7 +242,7 @@ A task owned by one of your nodes or crews links to its chat: its pill on a boar
 
 ### 6.7 Ask a node from anywhere in Ensemble
 
-Where the Nodes tab is offered, a task, page, file, meeting's notes and the board each have **Ask a node** beside Share. It lists your nodes and crews; picking one opens that chat in the Nodes tab with a draft such as *About [Launch plan](ensemble://task/…):*, the record linked so the node can open it. Nothing is sent: you finish the question and send it. The board has no record link, so its draft names the board.
+Where the Nodes tab is offered, a task, page, file, meeting's notes and the board each have **Ask a node** beside Share; a task has it in its side peek too. It lists your nodes and crews; picking one opens that chat in the Nodes tab with a draft such as *About [Launch plan](ensemble://task/…):*, the record linked so the node can open it. Nothing is sent: you finish the question and send it. The board has no record link, so its draft names the board.
 
 ⌘K lists your node chats, crews and rooms under **Nodes** as you type (a node by its name or handle), and remembers the ones you open under Recent. A room request on Today's Proposals links to the room it was asked in. The Nodes tab's dot and Node's own chat list count the same things: cards waiting for you, plus every run under way that waits on you, however old.
 
