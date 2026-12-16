@@ -108,6 +108,48 @@ export type JobFactsRow = {
   finishedAt: Date | null;
 };
 
+/** A run's task, with where Runs can group it: its Ensemble project and the repository it is linked to. */
+const TASK_PLACE = {
+  id: true,
+  title: true,
+  project: { select: { id: true, name: true, deletedAt: true } },
+  repo: { select: { fullName: true, deletedAt: true } },
+} as const;
+
+type TaskPlace = { project: { id: string; name: string; deletedAt: Date | null } | null; repo: { fullName: string; deletedAt: Date | null } | null };
+
+/**
+ * The repository a run worked in, as a short name for Runs' groups: the task's linked repository, else the
+ * run's remote (`owner/name`), its cloud run's repository, or the last part of its folder. Null: none known.
+ */
+export function repoName(input: { taskRepo?: string | null; repoUrl?: string | null; cloudRepo?: string | null; folder?: string | null }): string | null {
+  if (input.taskRepo) return input.taskRepo;
+  for (const remote of [input.repoUrl, input.cloudRepo]) {
+    const name = remoteName(remote);
+    if (name) return name;
+  }
+  const parts = (input.folder ?? "").replace(/\\/g, "/").split("/").filter(Boolean);
+  return parts.at(-1) ?? null;
+}
+
+function remoteName(remote: string | null | undefined): string | null {
+  const text = remote?.trim();
+  if (!text) return null;
+  // git@host:owner/name.git, https://host/owner/name(.git), or owner/name as a cloud reports it.
+  const path = text.replace(/^[a-z+]+:\/\/[^/]+\//i, "").replace(/^[^@/]+@[^:/]+:/, "").replace(/\.git$/i, "").replace(/\/+$/, "");
+  // Azure DevOps puts `_git` between the project and the repository.
+  const parts = path.split("/").filter((part) => part && part !== "_git");
+  return parts.length >= 2 ? parts.slice(-2).join("/") : (parts[0] ?? null);
+}
+
+/** Where Runs groups a run: its task's project (none once in Trash) and its repository. */
+function placeOf(task: TaskPlace, job: { repoUrl: string | null; cloud: { repo: string | null } | null; folder: string | null } | null): { project: { id: string; name: string } | null; repo: string | null } {
+  return {
+    project: task.project && !task.project.deletedAt ? { id: task.project.id, name: task.project.name } : null,
+    repo: repoName({ taskRepo: task.repo && !task.repo.deletedAt ? task.repo.fullName : null, repoUrl: job?.repoUrl, cloudRepo: job?.cloud?.repo, folder: job?.folder }),
+  };
+}
+
 /** What a run asked its agent for: null where it left the choice to the agent (its default). */
 export type RunRequested = { model: string | null; effort: string | null; context: "long_context" | null; fast: boolean };
 
@@ -269,6 +311,9 @@ function median(values: number[]): number | null {
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
+/** The run sheet lists at most this many runs a run started; the count says how many there are. */
+const CHILD_RUNS_SHOWN = 50;
+
 /** A job still on the board: its run cannot be deleted, and Run again waits for it to end. */
 const LIVE_JOB = ["queued", "claimed", "running", "stopping", "waiting_approval"];
 /** A run with no job that has not ended is Ensemble's own run at work, unless it started this long ago (left open by a restart). */
@@ -324,21 +369,19 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
       skip,
       take: Math.min(take, 200),
       include: {
-        task: { select: { id: true, title: true } },
+        task: { select: TASK_PLACE },
         steps: { select: { model: true, credits: true, status: true, tokensIn: true, tokensOut: true } },
         workspaceJob: { select: JOB_FACTS },
       },
     });
-    // A role's step nests under the lead's turn that handed it out (roles/team-run.ts): that turn's run.
-    const parentIds = [...new Set(runs.flatMap((run) => (run.workspaceJob?.parentJobId ? [run.workspaceJob.parentJobId] : [])))];
-    const [total, latest, parents, started] = await Promise.all([
+    const jobIds = runs.flatMap((run) => (run.workspaceJob ? [run.workspaceJob.id] : []));
+    const [total, latest, family, started] = await Promise.all([
       prisma.run.count({ where: { userId, deletedAt: null } }),
       latestJobs(runs.map((run) => run.taskId), userId),
-      parentIds.length ? prisma.workspaceJob.findMany({ where: { userId, id: { in: parentIds } }, select: { id: true, runId: true } }) : Promise.resolve([]),
+      runFamily(userId, runs.map((run) => run.workspaceJob?.parentJobId ?? null), jobIds),
       // The node that started a run (its own session or a crew step's): its face, and the chat it opens in the Nodes tab.
-      nodeJobs(prisma, accountIdOf(request), runs.flatMap((run) => (run.workspaceJob ? [run.workspaceJob.id] : []))).catch(() => new Map<string, NodeJob>()),
+      nodeJobs(prisma, accountIdOf(request), jobIds).catch(() => new Map<string, NodeJob>()),
     ]);
-    const parentRun = new Map(parents.map((row) => [row.id, row.runId]));
     return {
       total,
       runs: runs.map((run) => {
@@ -360,7 +403,11 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
           jobId: job?.id ?? null,
           jobStatus: job?.status ?? null,
           node: (job ? started.get(job.id) : null) ?? null,
-          parentRunId: run.workspaceJob?.parentJobId ? (parentRun.get(run.workspaceJob.parentJobId) ?? null) : null,
+          parentRunId: family.parentOf(run.workspaceJob?.parentJobId)?.id ?? null,
+          // The parent's title, so a run whose parent is on a later page still links to it.
+          parent: family.parentOf(run.workspaceJob?.parentJobId),
+          childCount: run.workspaceJob ? (family.children.get(run.workspaceJob.id) ?? 0) : 0,
+          ...placeOf(run.task, job),
           // A role's step names its role; a lead's turn says it led a team.
           role: childRoleOf(run.workspaceJob?.context)?.name ?? null,
           team: Boolean(teamSnapshotOf(run.workspaceJob?.context) && !childRoleOf(run.workspaceJob?.context)),
@@ -377,6 +424,35 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
       }),
     };
   });
+
+  /**
+   * Which run started which (`parentJobId`: a team's role under the lead's turn that handed it out,
+   * roles/team-run.ts): each parent's run and title, and how many runs each of `jobIds` started. A parent
+   * whose run was deleted is none.
+   */
+  async function runFamily(userId: string, parentJobIds: Array<string | null>, jobIds: string[]): Promise<{ parentOf: (jobId: string | null | undefined) => { id: string; title: string } | null; children: Map<string, number> }> {
+    const wanted = [...new Set(parentJobIds.filter((id): id is string => Boolean(id)))];
+    const [parents, counts] = await Promise.all([
+      wanted.length ? prisma.workspaceJob.findMany({ where: { userId, id: { in: wanted } }, select: { id: true, run: { select: { id: true, deletedAt: true, task: { select: { title: true } } } } } }) : Promise.resolve([]),
+      jobIds.length ? prisma.workspaceJob.groupBy({ by: ["parentJobId"], where: { userId, parentJobId: { in: jobIds }, run: { is: { deletedAt: null } } }, _count: { _all: true } }) : Promise.resolve([]),
+    ]);
+    const parentRun = new Map(parents.flatMap((row) => (row.run && !row.run.deletedAt ? [[row.id, { id: row.run.id, title: row.run.task.title }] as const] : [])));
+    return {
+      parentOf: (jobId) => (jobId ? (parentRun.get(jobId) ?? null) : null),
+      children: new Map(counts.flatMap((row) => (row.parentJobId ? [[row.parentJobId, row._count._all] as const] : []))),
+    };
+  }
+
+  /** The runs a job started, oldest first: what the run sheet lists under *Runs it started*. */
+  async function childRuns(userId: string, jobId: string): Promise<Array<{ id: string; title: string; role: string | null; outcome: string | null; startedAt: string; endedAt: string | null }>> {
+    const rows = await prisma.workspaceJob.findMany({
+      where: { userId, parentJobId: jobId, run: { is: { deletedAt: null } } },
+      orderBy: [{ createdAt: "asc" }, { sequence: "asc" }],
+      take: CHILD_RUNS_SHOWN,
+      select: { context: true, run: { select: { id: true, outcome: true, startedAt: true, endedAt: true, task: { select: { title: true } } } } },
+    });
+    return rows.flatMap((row) => (row.run ? [{ id: row.run.id, title: row.run.task.title, role: childRoleOf(row.context)?.name ?? null, outcome: row.run.outcome, startedAt: row.run.startedAt.toISOString(), endedAt: row.run.endedAt?.toISOString() ?? null }] : []));
+  }
 
   /** The newest job of each task: only that one offers Run again, so an older stopped run never starts a second copy. */
   async function latestJobs(taskIds: string[], userId: string): Promise<Map<string, string>> {
@@ -422,10 +498,18 @@ export async function runRoutes(app: FastifyInstance): Promise<void> {
     const job = facts?.planUsage ? { ...facts, planUsage: { ...facts.planUsage, otherRuns: await otherRunsDuring(request.userId, facts.id, facts.planUsage) } } : facts;
     const model = job?.model ?? run.requestedModel ?? run.plannerModel ?? run.steps.find((step) => step.model)?.model ?? null;
     const actions = runActions(run, await latestJobs([run.taskId], request.userId));
-    const started = workspaceJob ? await nodeJobs(prisma, accountIdOf(request), [workspaceJob.id]).catch(() => new Map<string, NodeJob>()) : new Map<string, NodeJob>();
+    const [started, family, children] = await Promise.all([
+      workspaceJob ? nodeJobs(prisma, accountIdOf(request), [workspaceJob.id]).catch(() => new Map<string, NodeJob>()) : Promise.resolve(new Map<string, NodeJob>()),
+      runFamily(request.userId, [workspaceJob?.parentJobId ?? null], workspaceJob ? [workspaceJob.id] : []),
+      workspaceJob ? childRuns(request.userId, workspaceJob.id) : Promise.resolve([]),
+    ]);
     return {
       run: {
         ...rest,
+        // The run that started this one, and the runs it started, to go between them.
+        parent: family.parentOf(workspaceJob?.parentJobId),
+        children,
+        childCount: workspaceJob ? (family.children.get(workspaceJob.id) ?? 0) : 0,
         node: (workspaceJob ? started.get(workspaceJob.id) : null) ?? null,
         sourceRunId: job?.sourceRunId ?? null,
         verified: verifiedOf(parseCompletion(run.completion)?.checks),

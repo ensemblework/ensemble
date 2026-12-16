@@ -433,3 +433,22 @@ test("usage from a newer server: zero tokens are a reading, missing tokens are n
     assert.equal(sheet.querySelector("[data-run-plan-others]")?.textContent, "Includes 2 other runs of this agent in the same window");
   });
 });
+
+test("the sheet links to the run that started it and lists the runs it started", async () => {
+  const children = [
+    { id: "run-build", title: "Builder · Retry wrapper", role: "Builder", outcome: "succeeded", startedAt: at(2), endedAt: at(9) },
+    { id: "run-review", title: "Reviewer · Check the wrapper", role: "Reviewer", outcome: null, startedAt: at(10), endedAt: null },
+  ];
+  await inspectRun({ ...run, parent: { id: "run-lead", title: "Add retries to the API client" }, children, childCount: 3 }, job, sheet => {
+    const parent = sheet.querySelector<HTMLAnchorElement>("[data-testid=run-parent]")!;
+    assert.equal(parent.textContent, "Started by Add retries to the API client");
+    assert.equal(parent.getAttribute("href"), "/runs?run=run-lead");
+    const list = sheet.querySelector("[data-testid=run-children]")!;
+    assert.deepEqual([...list.querySelectorAll("a")].map((link) => [link.textContent, link.getAttribute("href")]), [["Builder · Retry wrapper", "/runs?run=run-build"], ["Reviewer · Check the wrapper", "/runs?run=run-review"]]);
+    assert.match(list.textContent ?? "", /1 more run not listed\./);
+  });
+  await inspectRun(run, job, sheet => {
+    assert.equal(sheet.querySelector("[data-testid=run-parent]"), null);
+    assert.equal(sheet.querySelector("[data-testid=run-children]"), null, "a run that started none lists nothing");
+  });
+});

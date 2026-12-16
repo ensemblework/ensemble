@@ -150,6 +150,7 @@ function RunSheet({ run, job, onClose, fullscreen, onFullscreen }: { run: RunDet
             ) : null}
           </div>
           {run.sourceRunId && <Link className="mt-2 block text-[12px] text-accent hover:underline" href={`/runs?run=${run.sourceRunId}`}>From feedback on an earlier run</Link>}
+          {run.parent ? <Link className="mt-2 block truncate text-[12px] text-accent hover:underline" href={`/runs?run=${run.parent.id}`} data-testid="run-parent">Started by {run.parent.title}</Link> : null}
           <h2 className="mt-1.5 text-[17px] font-semibold leading-6">{run.task.title}</h2>
           {run.completion && !live ? <div className="mt-1.5"><TurnStates completion={run.completion} /></div> : null}
         </div>
@@ -174,6 +175,7 @@ function RunSheet({ run, job, onClose, fullscreen, onFullscreen }: { run: RunDet
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-3 pb-10 pt-4 [container-type:inline-size] sm:px-5">
         <Facts run={run} job={job} entries={entries} />
         <RunSkills ids={run.skillIds ?? []} />
+        <StartedRuns run={run} />
         {run.error ? (
           <div className="mt-3 flex gap-2 rounded-md border border-danger/35 bg-danger/[0.07] px-3 py-2 text-[13px]">
             <AlertTriangle size={14} className="mt-0.5 shrink-0 text-danger" />
@@ -188,6 +190,31 @@ function RunSheet({ run, job, onClose, fullscreen, onFullscreen }: { run: RunDet
         {tab === "files" ? job && (job.files.length || job.results.length) ? <Files job={job} /> : <p className="rounded-lg border border-dashed border-line p-6 text-center text-[13px] text-muted">{live ? "Files appear here as the run creates or changes them." : "This run did not create or change any files."}</p> : null}
       </div>
     </>
+  );
+}
+
+/** The runs this run started (a lead's turn: its roles' steps), each opening its own sheet. */
+export function StartedRuns({ run }: { run: Pick<RunDetail, "children" | "childCount"> }) {
+  const children = run.children ?? [];
+  if (!children.length) return null;
+  const more = Math.max(0, (run.childCount ?? children.length) - children.length);
+  return (
+    <section className="mt-3 text-[12.5px]" aria-label="Runs it started" data-testid="run-children">
+      <h3 className="mb-1 font-medium text-muted">Runs it started</h3>
+      <ul className="space-y-0.5">
+        {children.map((child) => {
+          const outcome = runPresentation({ outcome: child.outcome, endedAt: child.endedAt });
+          return (
+            <li key={child.id} className="flex min-w-0 items-center gap-2">
+              <Link href={`/runs?run=${child.id}`} className="min-w-0 truncate text-accent hover:underline">{child.title}</Link>
+              {child.role ? <span className="shrink-0 text-muted">{child.role}</span> : null}
+              <Tag tone={outcome.tone} className="shrink-0">{outcome.label}</Tag>
+            </li>
+          );
+        })}
+      </ul>
+      {more ? <p className="mt-1 text-muted">{plural(more, "more run")} not listed.</p> : null}
+    </section>
   );
 }
 
