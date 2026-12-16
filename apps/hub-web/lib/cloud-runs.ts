@@ -3,7 +3,7 @@
  * keeps Assign from sending one. A cloud run is started by one of the person's computers and runs on in the
  * agent's own cloud; its card says how long ago that computer last read it from there.
  */
-import { CLOUD_AGENTS, CLOUD_OFFERS, cloudStatusLabel, computerStartsCloudRuns, parseCloudAgents, type CloudAgent, type CloudAgentState, type CloudPlace } from "@ensemble/shared-types";
+import { CLOUD_AGENTS, CLOUD_OFFERS, cloudQuotaBlock, cloudStatusLabel, computerStartsCloudRuns, parseCloudAgents, type CloudAgent, type CloudAgentState, type CloudPlace } from "@ensemble/shared-types";
 import type { AgentJob } from "./api";
 import { relative } from "./format";
 
@@ -75,6 +75,9 @@ export function cloudBlocker(input: { agent: CloudAgent; starter: CloudStarter |
   const offer = CLOUD_OFFERS[input.agent];
   if (!input.starter) return { text: `Choose the computer that starts ${offer.name}. Update Ensemble there if none is listed.`, field: "run-on" };
   if (input.starter.state && !input.starter.state.ready) return { text: `${input.starter.name} cannot start ${offer.name} yet: ${(input.starter.state.problem ?? offer.needs).replace(/\.$/, "")}.`, field: "run-on" };
+  // A cloud allowance the computer reported as used up; one it did not report never blocks.
+  const quota = cloudQuotaBlock(input.agent, input.starter.state);
+  if (quota) return { text: quota, field: "run-on" };
   if (offer.where === "folder" && !input.folderLabel) return { text: `${offer.name} starts from a folder on ${input.starter.name} whose branch is on GitHub. Choose it.`, field: "place" };
   if (input.repo.trim() && !/^([\w.-]+\/[\w.-]+|https:\/\/github\.com\/[\w.-]+\/[\w.-]+(\.git)?\/?)$/.test(input.repo.trim())) return { text: "Give the repository as owner/repo or its GitHub link.", field: "place" };
   return null;

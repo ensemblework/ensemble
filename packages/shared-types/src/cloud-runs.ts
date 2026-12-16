@@ -99,6 +99,7 @@ export const CLOUD_OFFERS: Record<CloudAgent, CloudOffer> = {
     plans: "Cursor Premium, Super, Ultra or a team plan (not Plus)",
     usage: "Draws on your Cursor plan's usage pool, shared with the editor and the CLI. Other vendors' models bill at API prices.",
     sharedLimits: true,
+    alsoUses: "on-demand spend past the included usage, up to the spend limit set in Cursor, which stops cloud agents when it is reached",
     where: "repository",
     setup: { label: "Cursor integrations", url: "https://cursor.com/dashboard?tab=integrations" },
     home: "https://cursor.com/agents",
@@ -178,7 +179,10 @@ export const CloudAgentState = z.object({
   account: z.string().max(120).nullable().optional(),
   /** Codex: environments seen in its recent cloud tasks, newest first. */
   environments: z.array(z.object({ id: z.string().min(1).max(120), label: z.string().max(120).nullable() })).max(20).optional(),
-  /** A usage window that counts cloud runs apart from the agent's own, when the vendor reports one. */
+  /**
+   * An allowance that counts cloud runs apart from the agent's own plan limits, when the vendor reports one (Copilot's
+   * Actions minutes, Cursor's on-demand spend limit). Absent, never empty or zero, when it does not.
+   */
   limits: z.array(UsageWindow).max(4).optional(),
   /**
    * The agent's tool here starts its cloud only from a terminal window (Codex 0.175 and later, which has no `codex cloud`):
@@ -354,4 +358,50 @@ export function githubRepoOf(value: string | null | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+/** How each cloud's own allowance is fixed when it runs out, in a clause after "until <date>". */
+const QUOTA_FIX: Record<CloudAgent, string> = {
+  codex: "or check your ChatGPT plan's Codex usage",
+  "copilot-cli": "or raise your Actions budget in GitHub's billing settings",
+  "cursor-agent": "or raise the spend limit in Cursor's dashboard",
+  "claude-code": "or check your Claude plan's usage",
+};
+
+/** "January 1": the day an allowance starts over, as the vendor gives it (in UTC, as GitHub and Cursor count). */
+export function quotaResetDay(resetsAt: string | null | undefined): string | null {
+  const at = resetsAt ? new Date(resetsAt) : null;
+  if (!at || Number.isNaN(at.getTime())) return null;
+  return at.toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+}
+
+/** An allowance's name in a sentence: "Actions minutes", "on-demand spend". */
+function quotaName(window: Pick<UsageWindow, "label">): string {
+  return window.label.trim().replace(/^On-demand\b/, "on-demand");
+}
+
+/**
+ * The cloud allowance a computer reported as used up now (docs/43): at 100%, one the vendor stops at (`stops`), and not
+ * past its reset. Null when none is, and when the vendor reported none: an allowance that is not known never blocks.
+ */
+export function cloudQuotaOut(state: Pick<CloudAgentState, "limits"> | null | undefined, now = Date.now()): UsageWindow | null {
+  return (
+    state?.limits?.find((window) => {
+      if (window.stops !== true || window.usedPercent < 100) return false;
+      const reset = window.resetsAt ? new Date(window.resetsAt).getTime() : Number.NaN;
+      return Number.isNaN(reset) || reset > now;
+    }) ?? null
+  );
+}
+
+/** Why a cloud run cannot start while `window` is used up, in one sentence: "Copilot cloud is out of Actions minutes until January 1, …". */
+export function cloudQuotaText(agent: CloudAgent, window: Pick<UsageWindow, "label" | "resetsAt">): string {
+  const day = quotaResetDay(window.resetsAt);
+  return `${CLOUD_OFFERS[agent].name} is out of ${quotaName(window)}${day ? ` until ${day}` : ""}. Wait for it to start over, ${QUOTA_FIX[agent]}.`;
+}
+
+/** Why a cloud run cannot start now because its own allowance is used up; null when nothing reported says so. */
+export function cloudQuotaBlock(agent: CloudAgent, state: Pick<CloudAgentState, "limits"> | null | undefined, now = Date.now()): string | null {
+  const window = cloudQuotaOut(state, now);
+  return window ? cloudQuotaText(agent, window) : null;
 }

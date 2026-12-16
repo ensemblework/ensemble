@@ -15,7 +15,7 @@
 import { join } from "node:path";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { CLOUD_OFFERS, cloudModel, cloudOutcome, cloudRunOf, cloudStatusLabel, type CloudAgent, type CloudRunState } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, cloudModel, cloudOutcome, cloudQuotaBlock, cloudRunOf, cloudStatusLabel, type CloudAgent, type CloudRunState } from "@ensemble/shared-types";
 import { CloudSpec, CloudRequest } from "../request.js";
 import { RemoteError, type HostedClient } from "../../remote/client.js";
 
@@ -68,6 +68,7 @@ import { readCopilotCloud, startCopilotCloud, type CopilotReads, type CopilotWeb
 import { readCursorCloud, startCursorCloud, stopCursorCloud } from "./cursor.js";
 import { startClaudeCloud } from "./claude.js";
 import { cachedCloudAgents } from "./detect.js";
+import { cloudQuotaFailure } from "../quota.js";
 
 /** A state the web already has is sent again after this long, so it shows when the run was last read. */
 const RESYNC_MS = 5 * 60_000;
@@ -148,20 +149,26 @@ export async function startCloudRun(client: CloudSink, spec: CloudStart, request
   save();
   let state: CloudRunState;
   let summary = "";
+  const checked = cachedCloudAgents()?.find((row) => row.id === request.agent);
+  // Checked on the web when it was assigned; checked again here, as the allowance may have run out since.
+  const heldBack = cloudQuotaBlock(request.agent, checked);
   try {
     if (spec.folderProblem) throw new CloudStartError(spec.folderProblem);
+    if (heldBack) throw new CloudStartError(heldBack);
     const repo = await cloudRepo({ repoUrl: spec.repoUrl, folderLabel: spec.folderLabel, folder: spec.folder, taskRepo: request.repo, base: request.base });
     const prompt = cloudPrompt(spec, request.agent, repo.repo, request.thread, request.skills);
     const tuning = cloudTuning(spec);
     if (request.agent === "codex") {
-      const checked = cachedCloudAgents()?.find((row) => row.id === "codex");
       ({ state, summary } = await startCodexCloud({ prompt, repo, environment: request.environment, known: checked?.environments ?? [], handoff: checked?.handoff === true, tuning }));
     } else if (request.agent === "copilot-cli") state = await startCopilotCloud({ prompt, repo, model: tuning.model }, client.copilot ? { api: client.copilot, jobId: spec.id, leaseToken: spec.leaseToken } : undefined);
     else if (request.agent === "cursor-agent") state = await startCursorCloud({ prompt, repo, pullRequest: request.pullRequest !== false, model: tuning.model });
     else ({ state, summary } = await startClaudeCloud({ prompt, repo, tuning }));
   } catch (error) {
-    const outcome = error instanceof CloudStartError ? error.outcome : "failed";
-    const message = error instanceof Error ? error.message : String(error);
+    const said = error instanceof Error ? error.message : String(error);
+    // The vendor refused for a used-up allowance: one sentence with when it starts over, in place of its raw output.
+    const quota = heldBack ? null : cloudQuotaFailure(request.agent, said, checked?.limits);
+    const outcome = quota ? "blocked" : error instanceof CloudStartError ? error.outcome : "failed";
+    const message = quota ?? said;
     log(`could not start ${CLOUD_OFFERS[request.agent].name}`, error);
     await client.complete(spec.id, spec.leaseToken, { outcome, summary: message.slice(0, 2000), results: [] }).catch((failure: unknown) => log("could not tell the web a cloud run did not start", failure));
     delete runs[spec.id];

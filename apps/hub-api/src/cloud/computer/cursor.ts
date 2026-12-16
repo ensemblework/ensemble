@@ -8,6 +8,7 @@
 import { cursorCloudStatus, type CloudAgentState, type CloudRunState } from "@ensemble/shared-types";
 import { env } from "../../config.js";
 import { resolveCredential } from "../../runtime/credentials.js";
+import { cursorCloudLimits } from "../quota.js";
 import { CloudStartError, type CloudRepo } from "./tool.js";
 
 const API = "https://api.cursor.com/v0";
@@ -57,7 +58,8 @@ export async function detectCursorCloud(checkedAt: string): Promise<CloudAgentSt
   if (!key) return { ...base, ready: false, problem: CURSOR_KEY_MISSING };
   try {
     const me = await call<{ userEmail?: string; apiKeyName?: string }>(key, "GET", "/me");
-    return { ...base, ready: true, account: me.userEmail ?? me.apiKeyName ?? null };
+    const limits = await cursorCloudLimits(key, me.userEmail ?? null);
+    return { ...base, ready: true, account: me.userEmail ?? me.apiKeyName ?? null, ...(limits ? { limits } : {}) };
   } catch (error) {
     return { ...base, ready: false, problem: (error instanceof Error ? error.message : String(error)).slice(0, 300) };
   }

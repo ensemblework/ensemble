@@ -7,7 +7,7 @@ import { hasAttached, withMentionedContent } from "./mentioned.js";
 import { stat } from "node:fs/promises";
 import { z } from "zod";
 import type { Actor, Prisma, PrismaClient } from "@prisma/client";
-import { CLOUD_OFFERS, CloudPlace, CODE_ENGINES, ContextTier, ENGINE_LABELS, isCloudAgent, isCodeEngine, mergeToolsOff, PullRequestPlan, pullRequestHeadRefusal, runLimits, RunPlace, runPlaceProblem, TeamChoice, ToolsOff, type CodeEngine, type ModelTier } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, CloudPlace, cloudQuotaBlock, CODE_ENGINES, ContextTier, ENGINE_LABELS, isCloudAgent, isCodeEngine, mergeToolsOff, PullRequestPlan, pullRequestHeadRefusal, runLimits, RunPlace, runPlaceProblem, TeamChoice, ToolsOff, type CodeEngine, type ModelTier } from "@ensemble/shared-types";
 import { cloudComputer, cloudRefusal, cloudRequestFor, LOCAL_CLOUD_OWNER, threadSoFar } from "../cloud/request.js";
 import { deviceAssignment } from "../devices/assign.js";
 import { CLOUD_LEASE_MS, deviceOnline, serverRunnerEnabled, serverRunsOwnCode } from "../devices/constants.js";
@@ -598,6 +598,10 @@ async function createLocalCloudJob(prisma: PrismaClient, userId: string, task: A
   const agent = body.engine as Extract<CodeEngine, "codex" | "copilot-cli" | "cursor-agent" | "claude-code">;
   const folder = body.folder?.trim() ? await resolveWorkFolder(body.folder) : null;
   if (CLOUD_OFFERS[agent].where === "folder" && !folder) throw new GuardError(`${CLOUD_OFFERS[agent].name} starts from a folder whose branch is on GitHub. Open the app in that folder, or name it.`);
+  // A cloud allowance this computer's last check reported as used up (docs/43).
+  const { cachedCloudAgents } = await import("../cloud/computer/detect.js");
+  const quota = cloudQuotaBlock(agent, cachedCloudAgents()?.find((row) => row.id === agent));
+  if (quota) throw new GuardError(quota);
   const now = new Date();
   const { randomBytes } = await import("node:crypto");
   const job = await createCappedJob(prisma, userId, {

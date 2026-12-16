@@ -1111,7 +1111,8 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                   setFolderLabel("");
                   setFolder("");
                 }}
-                limits={[...(reportedAgent?.limits ?? []), ...(starter?.state?.limits ?? [])]}
+                limits={reportedAgent?.limits}
+                cloudLimits={starter?.state?.limits}
                 startedToday={subscriptions.data?.cloudStarted?.[cloudAgent]}
               />
             ) : cloudPick ? (

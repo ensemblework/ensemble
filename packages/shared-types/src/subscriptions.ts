@@ -194,6 +194,11 @@ export const UsageWindow = z.object({
   unit: z.string().min(1).max(40).optional(),
   /** The window covers one model or pool only ("Opus", "Cursor models"); unset: the whole plan. */
   scope: z.string().min(1).max(60).optional(),
+  /**
+   * At 100% the vendor starts nothing more until `resetsAt` (a cloud allowance such as Copilot's Actions minutes with no
+   * paid minutes, or Cursor's spend limit): a cloud run is held back then (docs/43). Unset: 100% may still go on.
+   */
+  stops: z.boolean().optional(),
 });
 export type UsageWindow = z.infer<typeof UsageWindow>;
 

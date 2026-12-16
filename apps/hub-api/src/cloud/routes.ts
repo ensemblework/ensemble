@@ -8,11 +8,12 @@
 import type { Device } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { cloudModel, cloudRunOf } from "@ensemble/shared-types";
+import { cloudModel, cloudRunOf, type UsageWindow } from "@ensemble/shared-types";
 import { providerAccessToken } from "../connectors/tokens.js";
 import { INTERRUPTED_ERROR, LIVE_DEVICE_STATUSES } from "../devices/constants.js";
 import { pairingsOf } from "../devices/earlier.js";
 import { appendLedger } from "../lib/ledger.js";
+import { copilotCloudLimits } from "./quota.js";
 import { agentTaskPullRequest, AgentTasksError, checkAgentTasks, GITHUB_CONNECT, githubLogin, readAgentTask, startAgentTask } from "./agent-tasks.js";
 import { cloudRequestOf } from "./request.js";
 
@@ -33,19 +34,24 @@ const CopilotCall = z.discriminatedUnion("op", [
   z.object({ op: z.literal("read"), leaseToken: z.string().min(1).max(200), repo: z.string().max(200).regex(REPO), task: z.string().min(1).max(200) }),
 ]);
 
-const checks = new Map<string, { at: number; result: { ready: boolean; account: string | null; problem: string | null } }>();
+type GithubCheck = { ready: boolean; account: string | null; problem: string | null; limits?: UsageWindow[] };
+const checks = new Map<string, { at: number; result: GithubCheck }>();
 
-/** Whether this person's GitHub connection reaches Copilot's cloud agent: a list of one task, which starts nothing. */
-async function githubCheck(userId: string): Promise<{ ready: boolean; account: string | null; problem: string | null }> {
+/**
+ * Whether this person's GitHub connection reaches Copilot's cloud agent: a list of one task, which starts nothing. With
+ * it, the account's Actions minutes this month when GitHub shows them to the connection (quota.ts).
+ */
+async function githubCheck(userId: string): Promise<GithubCheck> {
   const held = checks.get(userId);
   if (held && Date.now() - held.at < GITHUB_CHECK_MS) return held.result;
   const token = await providerAccessToken(userId, "github").catch(() => null);
-  let result: { ready: boolean; account: string | null; problem: string | null };
+  let result: GithubCheck;
   if (!token) result = { ready: false, account: null, problem: GITHUB_CONNECT };
   else {
     try {
       await checkAgentTasks(token.token);
-      result = { ready: true, account: token.account ?? (await githubLogin(token.token)), problem: null };
+      const [account, limits] = await Promise.all([token.account ? Promise.resolve(token.account) : githubLogin(token.token), copilotCloudLimits(token.token)]);
+      result = { ready: true, account, problem: null, ...(limits ? { limits } : {}) };
     } catch (error) {
       result = { ready: false, account: token.account, problem: `Your GitHub connection cannot reach Copilot's cloud agent: ${error instanceof Error ? error.message : String(error)}` };
     }

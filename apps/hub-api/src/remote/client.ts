@@ -4,7 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { EVIDENCE_HEADERS, INSTANCE_HEADER, ROUTES, type ActivityPost, type CodeAnswer, type EvidenceMeta, type FileAnswer, type ChannelMessage, type LiveEndedPost, type LiveFramePost, type LoginStatePost, type NodeCliLoginPost, type NodeDeviceCodePost, type ObservedSettings, type RunLoginPost, type Outcome, type ResultLink, type RunTotals, type SessionChoicePost, type TerminalChunk, type UploadedFile, type UploadedStep } from "./contract.js";
-import { cliApiBase, type CloudRunState } from "@ensemble/shared-types";
+import { cliApiBase, UsageWindow, type CloudRunState } from "@ensemble/shared-types";
 import { hideSecretsDeep } from "../lib/redact.js";
 import type { FileChangeReport } from "./node-files.js";
 import type { OwnAsk, OwnToolEvent } from "../subscriptions/bridge.js";
@@ -63,7 +63,7 @@ export interface HostedClient {
   /** The cloud runs this computer follows (protocol 10, docs/43); null from a server without the route. */
   cloudRuns?(): Promise<unknown[] | null>;
   /** Whether the person's GitHub connection reaches Copilot's cloud agent (docs/43); null from a server without the route. */
-  cloudGithub?(): Promise<{ ready: boolean; account: string | null; problem?: string | null } | null>;
+  cloudGithub?(): Promise<{ ready: boolean; account: string | null; problem?: string | null; limits?: UsageWindow[] } | null>;
   /** A Copilot cloud run's GitHub call made by the web with the person's GitHub connection (cloud/routes.ts). */
   copilotTask?(jobId: string, leaseToken: string, body: { op: "start"; repo: string; base: string | null; prompt: string } | { op: "read"; repo: string; task: string }): Promise<{ task: AgentTask; pullRequest?: string | null; model?: string | null; modelSkipped?: string | null }>;
   ask(jobId: string, leaseToken: string, body: Record<string, unknown>): Promise<{ decisionId: string }>;
@@ -288,8 +288,12 @@ export function hostedClient(base: string, token: string): HostedClient {
       const res = await call("GET", ROUTES.cloudGithub);
       if (res.status === 404) return null;
       if (res.status >= 400) throw new RemoteError(res.status, messageOf(res.body, "Ensemble could not check your GitHub connection."));
-      const body = (res.body ?? {}) as { ready?: unknown; account?: unknown; problem?: unknown };
-      return { ready: body.ready === true, account: typeof body.account === "string" ? body.account : null, problem: typeof body.problem === "string" ? body.problem : null };
+      const body = (res.body ?? {}) as { ready?: unknown; account?: unknown; problem?: unknown; limits?: unknown };
+      const limits = (Array.isArray(body.limits) ? body.limits : []).flatMap((row: unknown) => {
+        const parsed = UsageWindow.safeParse(row);
+        return parsed.success ? [parsed.data] : [];
+      }).slice(0, 4);
+      return { ready: body.ready === true, account: typeof body.account === "string" ? body.account : null, problem: typeof body.problem === "string" ? body.problem : null, ...(limits.length ? { limits } : {}) };
     },
     async copilotTask(jobId, leaseToken, body) {
       const res = await call("POST", ROUTES.copilotTask(jobId), { leaseToken, ...body });
