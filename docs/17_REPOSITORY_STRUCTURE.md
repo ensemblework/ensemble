@@ -206,5 +206,5 @@ apps/quick-capture/           src-tauri/ + ui/
 | `desktop-*.mjs`, `build-mac-dmg.sh`, `package-mac-dmg.mjs`, `verify-mac-signature.mjs`, `publish-desktop-recovery.mjs`, `verify-desktop-signatures.*` | Desktop API discovery and process spawning, build matrix, signed update manifest, Mac disk images (`pnpm desktop:dmg`) and their code signature checks, recovery publishing, updater signature checks ([DESKTOP](DESKTOP.md)) |
 | `package-cli.mjs`, `smoke-cli-package.mjs`, `smoke-install-ps1.mjs` | `pnpm cli:package --target <t>`; smoke test of an extracted archive; `install.ps1` against a Windows archive ([26 §7](26_CLI.md#7-releases)) |
 | `measure-*.mjs`, `ui-walk.mjs`, `verify-followup.mjs` | Playwright performance and UI probes ([CACHING](CACHING.md)) |
-| `testing-cli.mjs` | Installers that point at the testing CLI release (`test-cli.yml`) |
+| `testing-cli.mjs` | Installers that point at the testing CLI release, and `prune`, which picks the old archives that release drops (`test-cli.yml`) |
 | `mac-test-app.mjs` | Test helper: a small Mac app bundle for the packaging and signature tests |
