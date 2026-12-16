@@ -5,14 +5,15 @@
  * New thread, a search, pinned threads, then Projects (Ensemble's own projects made, picked
  * or used here, each with its threads and the folder its new threads start in) and Folders (one per folder
  * a thread works in, with its branch; the window's own folder while a thread there is not sent yet), "No
- * folder" and the agent's worktrees. Each thread shows its provider logo, title and compact age.
+ * folder" and the agent's worktrees. Group by (beside the search) can put first one group per task, meeting
+ * or deliverable the threads work from. Each thread shows its provider logo, title and compact age.
  * The provider logo stays visible while running; state is carried by title styling and accessible labels. Right-click a thread,
  * a project or a folder for what fits it; double-click or F2 renames a thread. Above the foot, the AI plans'
  * usage on that computer (`components/usage/plan-usage.tsx`); at the foot: the theme, the fonts, the shortcuts and the Bin.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isCodeEngine } from "@ensemble/shared-types";
-import { ChevronRight, Copy, ExternalLink, Folder, FolderOpen, FolderPlus, GitBranch, GitFork, House, MoreHorizontal, PanelLeft, Pin, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { CheckSquare, ChevronRight, Copy, ExternalLink, Folder, FolderOpen, FolderPlus, GitBranch, GitFork, House, ListTree, MoreHorizontal, NotebookPen, PackageCheck, PanelLeft, Pin, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { copyText } from "@/components/context-menu/builders";
@@ -21,7 +22,8 @@ import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { useToast } from "@/components/toast";
 import { Popover, SkeletonRows, cx } from "@/components/ui";
 import { api, type AgentsProject, type AgentsTabNode, type CodeSubAgent, type NodeSessionRow, type CodeThread, type TeamChildState } from "@/lib/api";
-import { folderName, groupThreads, isLive, shortAgo, type ProjectFolder, type ThreadGroup } from "@/lib/code-agent";
+import { folderName, groupThreads, isLive, shortAgo, THREAD_GROUPINGS, threadGrouping, type ProjectFolder, type ThreadGroup, type ThreadGrouping } from "@/lib/code-agent";
+import { recordHref } from "@/lib/ensemble-links";
 import { CHILD_STATE_LABEL, childStateOf, childUnfinished, teamFold, teamOpen, type TeamFold } from "@/lib/code-team";
 import { MAX_DEPTH, nestThreads, nestedTitle, subAgentRunning, subAgentTitle, treeRows, treeSummary, treeTitle, type NestedThread } from "@/lib/code-tree";
 import { usePersistentState } from "@/lib/prefs";
@@ -41,6 +43,13 @@ export type ThreadPlace = { deviceId: string | null; folder: string | null; proj
 export type WorktreeLink = { path: string; name: string; branch: string | null; at: string | null; href: string };
 
 const SHOWN = 8;
+
+/** A source group's icon and what its menu opens (Group by task, meeting or deliverable). */
+const SOURCE_KIND = {
+  task: { icon: CheckSquare, open: "Open the task" },
+  meeting: { icon: NotebookPen, open: "Open the meeting notes" },
+  deliverable: { icon: PackageCheck, open: "Open the deliverable" },
+} as const;
 
 /** The Agents sidebar's projects, read again when a thread or a project changes. */
 export function useCodeProjects() {
@@ -105,6 +114,10 @@ export function AgentSessions({
   const projects = useCodeProjects();
   const [pinned, setPinned] = usePersistentState<string[]>("ensemble.code.pinned", []);
   const [collapsed, setCollapsed] = usePersistentState<string[]>("ensemble.code.closedGroups", []);
+  // Group by: projects and folders, or the task, meeting or deliverable each thread works from (docs/16 §9 The sessions).
+  const [groupByStored, setGroupBy] = usePersistentState<ThreadGrouping>("ensemble.code.groupBy", "project");
+  const groupBy = threadGrouping(groupByStored);
+  const grouping = THREAD_GROUPINGS.find((row) => row.id === groupBy)!;
   // What nests under a thread (its team, forks, sub-agents) shows while one of them is unfinished or it is open; a fold here is kept.
   const [teamsOpen, setTeamsOpen] = usePersistentState<Record<string, TeamFold>>("ensemble.code.teams", {});
   const [subsOpen, setSubsOpen] = useState<string[]>([]);
@@ -126,9 +139,9 @@ export function AgentSessions({
   // A team's roles' threads go under their lead and forks under their thread, not in a group of their own (docs/16 §9 The sessions).
   const nested = useMemo(() => nestThreads(needle ? all.filter((row) => row.title.toLowerCase().includes(needle)) : all, new Set(pinned)), [all, needle, pinned]);
   const groups = useMemo(() => {
-    const list = groupThreads(nested.top, new Set(pinned), { projects: needle ? [] : projects.data?.projects ?? [], repos, deviceId, current: needle ? null : (current?.folder ?? null) });
+    const list = groupThreads(nested.top, new Set(pinned), { projects: needle ? [] : projects.data?.projects ?? [], repos, deviceId, current: needle ? null : (current?.folder ?? null), by: groupBy });
     return needle ? list.filter((group) => group.threads.length) : list;
-  }, [nested, pinned, needle, projects.data, repos, deviceId, current?.folder]);
+  }, [nested, pinned, needle, projects.data, repos, deviceId, current?.folder, groupBy]);
   const known = new Map((projects.data?.projects ?? []).map((row) => [row.id, row]));
 
   const refreshProjects = () => {
@@ -192,9 +205,19 @@ export function AgentSessions({
       handToNode: !nodes.threads[thread.id],
     });
 
+  const groupByMenu = () => ({
+    title: "Group threads by",
+    sections: [{ items: THREAD_GROUPINGS.map((row) => ({ id: `group-${row.id}`, label: row.label, checked: row.id === groupBy, run: () => setGroupBy(row.id) })) }],
+  });
+
   const groupMenu = (group: ThreadGroup) => {
     const project = group.projectId ? known.get(group.projectId) ?? null : null;
     const fold = { items: [{ id: "fold", label: collapsed.includes(group.key) ? "Expand" : "Collapse", icon: ChevronRight, run: () => toggleGroup(group.key) }] };
+    if (group.kind === "source" && group.source) {
+      const href = recordHref(group.source.kind, group.source.id, group.source.note ? "note" : undefined);
+      const kind = SOURCE_KIND[group.source.kind];
+      return { title: group.label, sections: [...(href ? [{ items: [{ id: "open-source", label: kind.open, icon: ExternalLink, run: () => navigate.go(href) }] }] : []), fold] };
+    }
     if (group.kind === "project" && group.projectId) {
       const id = group.projectId;
       return {
@@ -231,6 +254,7 @@ export function AgentSessions({
 
   const isCurrent = (group: ThreadGroup) => Boolean(current?.folder) && group.kind === "folder" && group.folder === current?.folder;
   const pinnedGroups = groups.filter((group) => group.kind === "pinned");
+  const sourceGroups = groups.filter((group) => group.kind === "source");
   const projectGroups = groups.filter((group) => group.kind === "project");
   const folderGroups = groups.filter((group) => group.kind === "folder" || group.kind === "chats");
   const target = deviceId ? ({ kind: "device", deviceId } as const) : ({ kind: "local" } as const);
@@ -239,7 +263,8 @@ export function AgentSessions({
     const shut = collapsed.includes(group.key) && !needle && !group.threads.some((row) => row.id === selected || nested.children.get(row.id)?.some((child) => child.thread.id === selected));
     const open = more.includes(group.key) || Boolean(needle);
     const shown = open ? group.threads : group.threads.slice(0, SHOWN);
-    const Icon = group.kind === "pinned" ? Pin : Folder;
+    const source = group.kind === "source" && group.source ? group.source : null;
+    const Icon = group.kind === "pinned" ? Pin : source ? SOURCE_KIND[source.kind].icon : Folder;
     const here = isCurrent(group);
     const project = group.kind === "project";
     const newPlace: ThreadPlace = project ? { deviceId, folder: group.folder, project: { id: group.projectId!, name: group.label } } : { deviceId: group.deviceId, folder: group.folder };
@@ -252,14 +277,14 @@ export function AgentSessions({
           <button
             type="button"
             className="code-project-name"
-            title={project ? (group.folder ? `${group.label}: new threads start in ${group.folder}` : `${group.label}: new threads start in a new folder in Ensemble's workspace`) : (group.folder ?? (group.kind === "pinned" ? "Pinned threads" : "Threads that work in a new folder in Ensemble's workspace"))}
+            title={source ? `Threads that work from ${group.label}` : project ? (group.folder ? `${group.label}: new threads start in ${group.folder}` : `${group.label}: new threads start in a new folder in Ensemble's workspace`) : (group.folder ?? (group.kind === "pinned" ? "Pinned threads" : "Threads that work in a new folder in Ensemble's workspace"))}
             aria-current={here ? "true" : undefined}
-            onClick={() => (group.kind === "pinned" || project ? toggleGroup(group.key) : onOpenFolder({ deviceId: group.deviceId, folder: group.folder }))}
+            onClick={() => (group.kind === "pinned" || source || project ? toggleGroup(group.key) : onOpenFolder({ deviceId: group.deviceId, folder: group.folder }))}
           >
             <Icon size={14} className="shrink-0" aria-hidden />
             <span className="min-w-0 truncate">{group.label}</span>
             {project && group.folder ? <span className="code-project-hint">{folderName(group.folder)}</span> : null}
-            {!project && group.branch ? (
+            {!project && !source && group.branch ? (
               <span className="code-project-branch">
                 <GitBranch size={10} aria-hidden /> <span className="truncate">{group.branch}</span>
               </span>
@@ -270,7 +295,7 @@ export function AgentSessions({
               <MoreHorizontal size={13} />
             </button>
           ) : null}
-          {group.kind !== "pinned" && !viewOnly ? (
+          {group.kind !== "pinned" && !source && !viewOnly ? (
             <button type="button" className="code-project-add" title={project ? "New thread in this project" : group.folder ? "New thread in this folder" : "New thread without a folder"} aria-label={`New thread in ${group.label}`} onClick={() => onNew(newPlace)}>
               <Plus size={13} />
             </button>
@@ -372,7 +397,8 @@ export function AgentSessions({
             <kbd className="code-kbd">{label("mod+alt+n")}</kbd>
           </button>
         )}
-        <label className="code-search compound-field">
+        <div className="flex items-center gap-1">
+        <label className="code-search compound-field min-w-0 flex-1">
           <Search size={13} className="shrink-0 text-faint" aria-hidden />
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search threads" aria-label="Search threads" className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-faint" />
           {query ? (
@@ -381,6 +407,18 @@ export function AgentSessions({
             </button>
           ) : null}
         </label>
+        <button
+          type="button"
+          className={cx("icon-btn h-7 w-7 shrink-0", groupBy !== "project" && "text-accent")}
+          title={`Group threads by: ${grouping.label}`}
+          aria-label={`Group threads by: ${grouping.label}`}
+          aria-haspopup="menu"
+          onClick={(event) => openContextMenu(event, groupByMenu)}
+          data-testid="code-group-by"
+        >
+          <ListTree size={14} aria-hidden />
+        </button>
+        </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-3" role="tree" aria-label="Threads">
         {threads.isLoading || loading ? <div className="px-3 pt-1"><SkeletonRows count={5} rowClassName="h-5" className="space-y-2" /></div> : null}
@@ -399,6 +437,12 @@ export function AgentSessions({
             onOpen={onOpenNodeSession}
           />
         ) : null}
+        {sourceGroups.length ? (
+          <div className="code-sessions-label">
+            <span className="flex-1">{grouping.section}</span>
+          </div>
+        ) : null}
+        {sourceGroups.map(renderGroup)}
         {projectGroups.length || (!viewOnly && !needle) ? (
           <div className="code-sessions-label">
             <span className="flex-1">Projects</span>

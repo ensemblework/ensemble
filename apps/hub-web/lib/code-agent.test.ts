@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agentHref, codeGreeting, commandOf, compactCount, promptPeek, railBarWidth, elapsed, ensembleTool, groupThreads, linkedTasks, projectContextLine, recordLinks, relativeIn, shortAgo, splitMentions, thought, threadTitle, toolKind, toolLine, toolOutput, toolPath, withMentions, workRows } from "./code-agent";
+import { agentHref, codeGreeting, commandOf, compactCount, promptPeek, railBarWidth, elapsed, ensembleTool, groupThreads, linkedTasks, threadGrouping, projectContextLine, recordLinks, relativeIn, shortAgo, splitMentions, thought, threadTitle, toolKind, toolLine, toolOutput, toolPath, withMentions, workRows } from "./code-agent";
 import type { CodeThread } from "./api";
 import type { TraceEntry } from "./run-trace";
 
@@ -117,6 +117,35 @@ test("the sessions list: pinned, Ensemble projects, folders that have threads (a
   assert.deepEqual(groupThreads([], new Set(), {}), []);
   assert.equal(shortAgo("2026-11-01T00:00:00Z", Date.parse("2026-11-01T03:10:00Z")), "3h");
   assert.equal(shortAgo("2026-11-01T00:00:00Z", Date.parse("2026-11-03T00:00:00Z")), "2d");
+});
+
+test("Group by a task, meeting or deliverable: pinned first, a group per record by latest activity, the rest by project and folder", () => {
+  const thread = (id: string, updatedAt: string, from: CodeThread["from"], folder: string | null = "/work/relay"): CodeThread => ({ id, title: id, createdAt: updatedAt, updatedAt, turns: 1, last: null, place: { deviceId: null, deviceName: null, folder, workdir: null }, project: null, from });
+  const exportTask = { id: "t-export", title: "Fix the export" };
+  const threads = [
+    thread("a", "2026-11-01T00:00:00Z", { task: exportTask }),
+    thread("b", "2026-11-05T00:00:00Z", { task: { id: "t-login", title: "Login bug" }, meeting: { id: "n-1", title: "Weekly sync", note: true } }),
+    thread("c", "2026-11-03T00:00:00Z", { task: exportTask }),
+    thread("d", "2026-11-04T00:00:00Z", {}),
+    thread("e", "2026-11-06T00:00:00Z", { task: exportTask }),
+  ];
+  const shape = (groups: ReturnType<typeof groupThreads>) => groups.map((group) => [group.kind, group.label, group.threads.map((row) => row.id)]);
+  assert.deepEqual(shape(groupThreads(threads, new Set(["e"]), { by: "task" })), [
+    ["pinned", "Pinned", ["e"]],
+    ["source", "Login bug", ["b"]],
+    ["source", "Fix the export", ["c", "a"]],
+    ["folder", "relay", ["d"]],
+  ]);
+  const meetings = groupThreads(threads, new Set(), { by: "meeting" });
+  assert.deepEqual(shape(meetings), [
+    ["source", "Weekly sync", ["b"]],
+    ["folder", "relay", ["e", "d", "c", "a"]],
+  ]);
+  assert.deepEqual(meetings[0]?.source, { kind: "meeting", id: "n-1", note: true });
+  assert.deepEqual(shape(groupThreads(threads, new Set(), { by: "deliverable" })), [["folder", "relay", ["e", "b", "d", "c", "a"]]], "with no deliverable, every thread goes by its folder");
+  assert.deepEqual(shape(groupThreads(threads, new Set(), {})), shape(groupThreads(threads, new Set(), { by: "project" })));
+  assert.equal(threadGrouping("meeting"), "meeting");
+  assert.equal(threadGrouping("anything else"), "project", "a stored choice it does not know goes back to projects and folders");
 });
 
 test("a new thread greets the person by first name, one line a day", () => {

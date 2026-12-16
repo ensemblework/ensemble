@@ -1339,7 +1339,13 @@ export type CodeThread = {
   forkOf?: string | null;
   /** The sub-agents its turns started, newest first (hub-api `threadSubAgents`). */
   subAgents?: CodeSubAgent[];
+  /** The Ensemble records it works from, for Group by (hub-api `threadSources`): a board task, a meeting's notes, a deliverable. */
+  from?: CodeThreadFrom;
 };
+
+/** A record a thread works from; `note` marks a meeting's notes (rather than the meeting itself). */
+export type CodeThreadSource = { id: string; title: string; note?: true };
+export type CodeThreadFrom = { task?: CodeThreadSource; meeting?: CodeThreadSource; deliverable?: CodeThreadSource };
 
 /**
  * A sub-agent a thread's turn started: inside the session's own files (`inside`: Claude Code, Copilot), or a session
@@ -2215,7 +2221,7 @@ export const api = bindClient({
   project: (id: string) => get<{ project: ProjectDetail }>(`/api/projects/${id}`),
   createProject: (data: { name?: string; summary?: string } = {}) => post<{ project: { id: string; name: string } }>("/api/projects", data),
   patchProject: (id: string, data: Record<string, unknown>, base?: SaveObject) => patch<{ ok: boolean; project: { content: PageDocument | null; notes: string } }>(`/api/projects/${id}`, data, base),
-  deleteProject: (id: string) => del<{ undoEntryId?: string | null }>(`/api/projects/${id}`),
+  deleteProject: (id: string) => del<{ undoEntryId?: string | null; threads?: number }>(`/api/projects/${id}`),
   repos: () => get<{ repos: RepoRecord[] }>("/api/repos"),
   addRepo: (fullName: string) => post("/api/repos", { fullName }),
   patchRepo: (id: string, data: Record<string, unknown>) => patch(`/api/repos/${id}`, data),

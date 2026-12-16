@@ -7,7 +7,7 @@ import type { Actor, Prisma, PrismaClient } from "@prisma/client";
 import { isHmTime, isIsoDate, nextNotificationAt, parseDue } from "../lib/clock.js";
 import { recordUndoBatch, recordUndoInTransaction } from "../lib/undo.js";
 import { syncFileText } from "../files/visibility.js";
-import { notOutOfBin, restoreTeam } from "../workspace/thread-bin.js";
+import { binProjectThreads, notOutOfBin, restoreProjectThreads, restoreTeam } from "../workspace/thread-bin.js";
 import { CODE_THREAD_PREFIX } from "../lib/node-tasks.js";
 
 type Tx = Prisma.TransactionClient;
@@ -355,6 +355,22 @@ export async function softDelete(tx: Tx, userId: string, kind: TrashKind, id: st
     });
     return { label };
   }
+  // A project's Code threads go to the Bin with it, in the same Undo entry (workspace/thread-bin.ts).
+  const threads = kind === "project" ? await binProjectThreads(tx, userId, id, now) : [];
+  if (threads.length) {
+    await recordUndoBatch(tx, {
+      userId,
+      label: `Moved “${label}” to Trash`,
+      kind: "delete",
+      actor,
+      subject: kind,
+      forward: [
+        { op: "update", model: "project", id, before: existing, after: updated },
+        ...threads.map((row) => ({ op: "update" as const, model: "task" as const, id: row.before.id, before: row.before as unknown as Record<string, unknown>, after: row.after as unknown as Record<string, unknown> })),
+      ],
+    });
+    return { label };
+  }
   await recordUndoInTransaction(tx, {
     userId,
     label: `Moved “${label}” to Trash`,
@@ -424,8 +440,11 @@ export async function restoreOne(db: Db, userId: string, kind: TrashKind, id: st
   const delegate = db[kind] as unknown as { updateMany: (args: unknown) => Promise<{ count: number }> };
   // A Code thread comes back only while it is in the Code tab's Bin (workspace/thread-bin.ts), with the roles' threads deleted with it.
   const deletedAt = kind === "task" ? (await db.task.findFirst({ where: { id, userId }, select: { deletedAt: true } }))?.deletedAt : null;
+  const projectDeletedAt = kind === "project" ? (await db.project.findFirst({ where: { id, userId }, select: { deletedAt: true } }))?.deletedAt : null;
   const result = await delegate.updateMany({ where: { id, userId, deletedAt: { not: null }, ...(kind === "task" ? notOutOfBin() : {}) }, data: { deletedAt: null } });
   if (result.count === 0) throw notFound(`That ${kind} was not found.`);
   if (deletedAt) await restoreTeam(db, userId, id, deletedAt);
+  // A project brings back its Code threads deleted with it, while they are in the Bin.
+  if (projectDeletedAt) await restoreProjectThreads(db, userId, id, projectDeletedAt);
   if (kind === "document") await syncFileText(db, id);
 }

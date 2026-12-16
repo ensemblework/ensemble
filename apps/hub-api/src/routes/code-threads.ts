@@ -30,7 +30,7 @@ import { jobToolsOff } from "../workspace/context-tools.js";
 import { jobTeam } from "../roles/team.js";
 import { bareTitle, childRoleOf, teamWakeOf } from "../roles/orchestration.js";
 import { stopTeam, teamView } from "../roles/team-run.js";
-import { MENTIONS_MARK, withMentionedContent, withoutAttached } from "../workspace/mentioned.js";
+import { MENTIONS_MARK, mentionsIn, withMentionedContent, withoutAttached } from "../workspace/mentioned.js";
 import { codeTurnOf, steerOf } from "../workspace/trust.js";
 import { parseCompletion } from "../workspace/completion.js";
 import { parseHandoff, renderHandoff } from "../workspace/handoff-record.js";
@@ -216,6 +216,71 @@ export async function threadSubAgents(prisma: Db, jobs: ReadonlyArray<{ id: stri
   return result;
 }
 
+/** A record a thread came from, as the sessions list groups by it; `note`: meeting notes rather than a recorded meeting. */
+export type ThreadSourceRef = { id: string; title: string; note?: true };
+/** Where a thread came from, one record of each kind at most (docs/16 §9 *Find a thread*). */
+export type ThreadFrom = { task?: ThreadSourceRef; meeting?: ThreadSourceRef; deliverable?: ThreadSourceRef };
+
+type SourceDb = Pick<FastifyInstance["prisma"], "workspaceJob" | "task" | "meetingSession" | "meetingNote" | "deliverable">;
+
+/**
+ * The task, meeting and deliverable each thread came from: the board task a team thread was started for (`forTaskId`),
+ * the meeting notes or deliverable the thread is linked to, else the first of each kind its first message @mentions.
+ * A record in Trash, or not the person's, is left out, and so is a thread that came from none.
+ */
+export async function threadSources(
+  prisma: SourceDb,
+  userId: string,
+  threads: ReadonlyArray<{ id: string; forTaskId: string | null; meetingNoteId: string | null; deliverableId: string | null }>,
+): Promise<Map<string, ThreadFrom>> {
+  const result = new Map<string, ThreadFrom>();
+  if (!threads.length) return result;
+  const firsts = await prisma.workspaceJob.findMany({
+    where: { userId, taskId: { in: threads.map((row) => row.id) } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    distinct: ["taskId"],
+    select: { taskId: true, instructions: true },
+  });
+  const mentioned = new Map(firsts.map((row) => [row.taskId, mentionsIn(row.instructions)]));
+  type Kind = keyof ThreadFrom;
+  const wanted = new Map<string, Record<Kind, string[]>>();
+  const ids: Record<Kind, Set<string>> = { task: new Set(), meeting: new Set(), deliverable: new Set() };
+  for (const thread of threads) {
+    const mentions = mentioned.get(thread.id) ?? [];
+    const of = (kind: Kind) => mentions.filter((row) => row.kind === kind).map((row) => row.id);
+    const candidates: Record<Kind, string[]> = {
+      task: [...(thread.forTaskId ? [thread.forTaskId] : []), ...of("task")],
+      meeting: [...(thread.meetingNoteId ? [thread.meetingNoteId] : []), ...of("meeting")],
+      deliverable: [...(thread.deliverableId ? [thread.deliverableId] : []), ...of("deliverable")],
+    };
+    for (const kind of Object.keys(ids) as Kind[]) for (const id of candidates[kind].filter(isUuid).slice(0, 5)) ids[kind].add(id);
+    wanted.set(thread.id, candidates);
+  }
+  const list = (kind: Kind) => [...ids[kind]].slice(0, 1000);
+  const [tasks, sessions, notes, deliverables] = await Promise.all([
+    ids.task.size ? prisma.task.findMany({ where: { userId, id: { in: list("task") }, deletedAt: null, NOT: { sourceRef: { startsWith: CODE_THREAD_PREFIX } } }, select: { id: true, title: true } }) : [],
+    ids.meeting.size ? prisma.meetingSession.findMany({ where: { userId, id: { in: list("meeting") }, deletedAt: null }, select: { id: true, title: true } }) : [],
+    ids.meeting.size ? prisma.meetingNote.findMany({ where: { userId, id: { in: list("meeting") }, deletedAt: null }, select: { id: true, title: true } }) : [],
+    ids.deliverable.size ? prisma.deliverable.findMany({ where: { userId, id: { in: list("deliverable") }, deletedAt: null }, select: { id: true, title: true } }) : [],
+  ]);
+  const found: Record<Kind, Map<string, ThreadSourceRef>> = {
+    task: new Map(tasks.map((row) => [row.id, { id: row.id, title: row.title }])),
+    meeting: new Map([...notes.map((row) => [row.id, { id: row.id, title: row.title, note: true as const }] as const), ...sessions.map((row) => [row.id, { id: row.id, title: row.title }] as const)]),
+    deliverable: new Map(deliverables.map((row) => [row.id, { id: row.id, title: row.title }])),
+  };
+  for (const [thread, candidates] of wanted) {
+    const from: ThreadFrom = {};
+    for (const kind of Object.keys(found) as Kind[]) {
+      const hit = candidates[kind].map((id) => found[kind].get(id)).find(Boolean);
+      if (hit) from[kind] = hit;
+    }
+    if (Object.keys(from).length) result.set(thread, from);
+  }
+  return result;
+}
+
+const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+
 export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
   app.addHook("preHandler", async (request, reply) => {
     if (!hasModule(request.modules, "workspace")) return reply.code(404).send({ error: MODULE_DENIED });
@@ -231,7 +296,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
       where: { userId: request.userId, deletedAt: query.bin ? { gte: binFrom } : null, sourceRef: query.folder ? codeThreadRef(query.deviceId, query.folder) : { startsWith: CODE_THREAD_PREFIX } },
       orderBy: query.bin ? { deletedAt: "desc" } : { updatedAt: "desc" },
       take: 200,
-      select: { id: true, title: true, createdAt: true, updatedAt: true, deletedAt: true, parentTaskId: true, project: { select: { id: true, name: true, deletedAt: true } } },
+      select: { id: true, title: true, createdAt: true, updatedAt: true, deletedAt: true, parentTaskId: true, forTaskId: true, meetingNoteId: true, deliverableId: true, project: { select: { id: true, name: true, deletedAt: true } } },
     });
     const jobs = tasks.length
       ? await prisma.workspaceJob.findMany({
@@ -246,6 +311,8 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     const paths = await canUseHostCredentials(request.userId);
     const forks = await forkSources(prisma, request.userId, jobs);
     const subAgents = query.bin ? new Map<string, ThreadSubAgent[]>() : await threadSubAgents(prisma, jobs);
+    // Where each thread came from, for grouping the sessions by task, meeting or deliverable (docs/16 §9).
+    const sources = query.bin ? new Map<string, ThreadFrom>() : await threadSources(prisma, request.userId, tasks);
     return {
       threads: tasks
         .map((task) => {
@@ -267,6 +334,7 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
             last: last ? { id: last.id, status: last.status, engine: last.provider, model: last.model } : null,
             place: threadPlace(turns[0] ?? null, paths),
             project: task.project && !task.project.deletedAt ? { id: task.project.id, name: task.project.name } : null,
+            from: sources.get(task.id) ?? {},
             ...(task.deletedAt ? { deletedAt: task.deletedAt.toISOString(), purgeAt: new Date(task.deletedAt.getTime() + CODE_THREAD_BIN_DAYS * 86_400_000).toISOString() } : {}),
           };
         })

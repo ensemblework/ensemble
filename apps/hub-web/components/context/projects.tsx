@@ -21,12 +21,16 @@ function ProjectCard({ project }: { project: ProjectRecord }) {
     void client.invalidateQueries({ queryKey: ["projects"] });
     void client.invalidateQueries({ queryKey: ["widget-feed"] });
     void client.invalidateQueries({ queryKey: ["graph"] });
+    void client.invalidateQueries({ queryKey: ["code-threads"] });
+    void client.invalidateQueries({ queryKey: ["code-projects"] });
   };
   const remove = useMutation({
     mutationFn: () => api.deleteProject(project.id),
     onSuccess: (result) => {
       const entry = result?.undoEntryId;
-      toast(`Deleted ${project.name}.`, entry ? { action: { label: "Undo", run: () => void api.undo(entry).then(refresh, (error: Error) => toast(error.message, { tone: "error" })) } } : undefined);
+      // Its Agents threads went to the Bin with it (docs/41 §6).
+      const threads = result?.threads ?? 0;
+      toast(threads ? `Deleted ${project.name} and its ${plural(threads, "agent thread")}.` : `Deleted ${project.name}.`, entry ? { action: { label: "Undo", run: () => void api.undo(entry).then(refresh, (error: Error) => toast(error.message, { tone: "error" })) } } : undefined);
       refresh();
     },
     onError: (error) => toast((error as Error).message, { tone: "error" }),

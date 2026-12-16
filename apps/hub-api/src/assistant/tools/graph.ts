@@ -250,6 +250,12 @@ export const graphTools = [
       const result = await inTransaction(ctx, (tx) => softDelete(tx, ctx.userId, input.kind, input.id, "agent"));
       // A project's Codex projects on the person's computers go once it has stayed in Trash 10 minutes.
       if (input.kind === "project") void noteProjectDeleted(ctx.prisma, ctx.userId, input.id).catch(() => undefined);
+      // Its Code threads went to the Bin with it: the roles at work of one that led a team stop, once this change is saved.
+      if (input.kind === "project") {
+        setTimeout(() => {
+          void import("../../roles/team-run.js").then(({ afterProjectDeleted }) => afterProjectDeleted(ctx.app, ctx.userId, input.id)).catch(() => undefined);
+        }, 0);
+      }
       return toolOk(`Moved “${result.label}” to Trash.`, { ok: true }, { invalidate: [input.kind] });
     },
   }),

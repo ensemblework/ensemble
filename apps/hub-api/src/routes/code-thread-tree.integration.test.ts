@@ -73,3 +73,38 @@ test("a fork's title is its parent's and the task its first message names", () =
   assert.equal(forkTitle("Add retries", "   "), "Fork: Add retries");
   assert.ok(forkTitle("x".repeat(190), "Try exponential backoff instead").length <= 200);
 });
+
+test("each thread names the task, meeting and deliverable it works from, for Group by in the sessions list", async () => {
+  type From = { task?: { id: string; title: string }; meeting?: { id: string; title: string; note?: true }; deliverable?: { id: string; title: string } };
+  const listFrom = async () => (await user.inject({ method: "GET", url: "/api/agent/threads" })).json().threads as Array<{ id: string; from: From }>;
+  const project = await h.prisma.project.create({ data: { userId: user.id, name: "Launch" } as never });
+  const board = await h.prisma.task.create({ data: { userId: user.id, title: "Fix the export", owner: "agent", status: "todo", sourceKind: "other", createdBy: "me" } });
+  const other = await h.prisma.task.create({ data: { userId: user.id, title: "Login bug", owner: "agent", status: "todo", sourceKind: "other", createdBy: "me" } });
+  const note = await h.prisma.meetingNote.create({ data: { userId: user.id, title: "Weekly sync" } as never });
+  const deliverable = await h.prisma.deliverable.create({ data: { userId: user.id, projectId: project.id, title: "Beta release" } as never });
+
+  // Linked on the thread itself: a team thread's board task, its meeting notes and deliverable.
+  const linked = await thread("Export fix team");
+  await h.prisma.task.update({ where: { id: linked.id }, data: { forTaskId: board.id, meetingNoteId: note.id, deliverableId: deliverable.id } });
+  await turn(linked.id);
+  // Mentioned in its first message only: the first task mention counts, a later turn's does not.
+  const mentioned = await thread("Look at the login");
+  await h.prisma.workspaceJob.create({ data: { userId: user.id, taskId: mentioned.id, status: "succeeded", kind: "code", executionMode: "native", model: "claude-opus", provider: "claude-code", finishedAt: new Date(), createdAt: new Date(Date.UTC(2026, 11, 1)), instructions: `Look at this\n\n(Mentioned in Ensemble: @Login bug [task] ensemble://task/${other.id}; @Weekly sync [meeting] ensemble://meeting/${note.id})` } as never });
+  await h.prisma.workspaceJob.create({ data: { userId: user.id, taskId: mentioned.id, status: "succeeded", kind: "code", executionMode: "native", model: "claude-opus", provider: "claude-code", finishedAt: new Date(), createdAt: new Date(Date.UTC(2026, 11, 2)), instructions: `Now this\n\n(Mentioned in Ensemble: @Beta release [deliverable] ensemble://deliverable/${deliverable.id})` } as never });
+  const plain = await thread("Tidy the readme");
+  await turn(plain.id);
+
+  let rows = await listFrom();
+  assert.deepEqual(rows.find((row) => row.id === linked.id)?.from, {
+    task: { id: board.id, title: "Fix the export" },
+    meeting: { id: note.id, title: "Weekly sync", note: true },
+    deliverable: { id: deliverable.id, title: "Beta release" },
+  });
+  assert.deepEqual(rows.find((row) => row.id === mentioned.id)?.from, { task: { id: other.id, title: "Login bug" }, meeting: { id: note.id, title: "Weekly sync", note: true } });
+  assert.deepEqual(rows.find((row) => row.id === plain.id)?.from, {});
+
+  // A record in Trash is no group to put a thread under.
+  await h.prisma.task.update({ where: { id: board.id }, data: { deletedAt: new Date() } });
+  rows = await listFrom();
+  assert.equal(rows.find((row) => row.id === linked.id)?.from.task, undefined);
+});

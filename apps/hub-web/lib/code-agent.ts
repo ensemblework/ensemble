@@ -208,9 +208,23 @@ export type ProjectFolder = { path: string; name: string; branch: string | null;
 /** An Ensemble project the Agents sidebar shows (`AgentsProject`): made, picked or used there. */
 export type SidebarProject = { id: string; name: string; folder: string | null; deviceId: string | null; at: string };
 
+/** How the sessions list groups threads: by project and folder (the default), or by the record they work from. */
+export type ThreadGrouping = "project" | "task" | "meeting" | "deliverable";
+export const THREAD_GROUPINGS: ReadonlyArray<{ id: ThreadGrouping; label: string; section: string }> = [
+  { id: "project", label: "Project and folder", section: "Projects" },
+  { id: "task", label: "Task", section: "Tasks" },
+  { id: "meeting", label: "Meeting", section: "Meetings" },
+  { id: "deliverable", label: "Deliverable", section: "Deliverables" },
+];
+export function threadGrouping(value: unknown): ThreadGrouping {
+  return THREAD_GROUPINGS.some((row) => row.id === value) ? (value as ThreadGrouping) : "project";
+}
+
 export type ThreadGroup = {
   key: string;
-  kind: "pinned" | "project" | "folder" | "chats";
+  kind: "pinned" | "source" | "project" | "folder" | "chats";
+  /** A source group's record (Group by task, meeting or deliverable). */
+  source?: { kind: Exclude<ThreadGrouping, "project">; id: string; note?: true };
   label: string;
   /** A folder group's folder; a project's folder for its new threads (null: a new workspace folder). */
   folder: string | null;
@@ -229,15 +243,31 @@ export type ThreadGroup = {
  * last "No folder". A thread in a project shows under the project, never under its folder. A folder with
  * no thread shows only while it is `current` (the window's folder, a new thread there not sent yet).
  * Projects and folders go by their latest activity, the current folder first; threads newest first.
+ * Grouped `by` a task, meeting or deliverable, one group per record a thread works from (`CodeThread.from`)
+ * comes after the pinned threads, by latest activity; a thread from none goes by project and folder as above.
  */
 export function groupThreads(
   threads: readonly CodeThread[],
   pinned: ReadonlySet<string>,
-  options: { projects?: readonly SidebarProject[]; repos?: readonly ProjectFolder[]; deviceId?: string | null; current?: string | null } = {},
+  options: { projects?: readonly SidebarProject[]; repos?: readonly ProjectFolder[]; deviceId?: string | null; current?: string | null; by?: ThreadGrouping } = {},
 ): ThreadGroup[] {
   const newestFirst = (rows: CodeThread[]) => [...rows].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const deviceId = options.deviceId ?? null;
   const top = newestFirst(threads.filter((row) => pinned.has(row.id)));
+  // Group by a task, meeting or deliverable: one group per record, by latest activity; the rest go by project and folder below.
+  const by = options.by ?? "project";
+  const sources = new Map<string, ThreadGroup>();
+  if (by !== "project") {
+    for (const thread of threads) {
+      const ref = thread.from?.[by];
+      if (pinned.has(thread.id) || !ref) continue;
+      const key = `${by}:${ref.id}`;
+      const group = sources.get(key) ?? { key, kind: "source" as const, source: { kind: by, id: ref.id, ...(ref.note ? { note: true as const } : {}) }, label: ref.title || "Untitled", folder: null, deviceId, branch: null, projectId: null, at: "", threads: [] };
+      group.threads.push(thread);
+      sources.set(key, group);
+    }
+  }
+  const grouped = new Set([...sources.values()].flatMap((group) => group.threads.map((row) => row.id)));
   const projects = new Map<string, ThreadGroup>();
   const project = (id: string, name: string, known?: SidebarProject) => {
     const found = projects.get(id);
@@ -261,7 +291,7 @@ export function groupThreads(
   };
   const chats: CodeThread[] = [];
   for (const thread of threads) {
-    if (pinned.has(thread.id)) continue;
+    if (pinned.has(thread.id) || grouped.has(thread.id)) continue;
     if (thread.project) project(thread.project.id, thread.project.name).threads.push(thread);
     else if (thread.place.folder) folderGroup(thread.place.folder, thread.place.deviceId ?? deviceId).threads.push(thread);
     else chats.push(thread);
@@ -273,6 +303,7 @@ export function groupThreads(
     return { ...group, threads: rows, at: newest > group.at ? newest : group.at };
   };
   const byActivity = (a: ThreadGroup, b: ThreadGroup) => b.at.localeCompare(a.at) || a.label.localeCompare(b.label);
+  const sourceGroups = [...sources.values()].map(settle).sort(byActivity);
   const projectGroups = [...projects.values()].map(settle).sort(byActivity);
   const folderGroups = [...folders.values()]
     .map(settle)
@@ -280,6 +311,7 @@ export function groupThreads(
   const ordered = newestFirst(chats);
   return [
     ...(top.length ? [{ key: "pinned", kind: "pinned" as const, label: "Pinned", folder: null, deviceId, branch: null, projectId: null, at: top[0]!.updatedAt, threads: top }] : []),
+    ...sourceGroups,
     ...projectGroups,
     ...folderGroups,
     ...(ordered.length ? [{ key: placeKey({ deviceId, folder: null }), kind: "chats" as const, label: "No folder", folder: null, deviceId, branch: null, projectId: null, at: ordered[0]!.updatedAt, threads: ordered }] : []),

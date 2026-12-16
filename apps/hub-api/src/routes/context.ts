@@ -12,7 +12,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { accountIdOf, ownsOpenSpace } from "../lib/auth.js";
 import { hasModule, ONBOARDING_TOUR_KEY, personInitials } from "@ensemble/shared-types";
 import { appendLedger } from "../lib/ledger.js";
-import { recordUndoBatch } from "../lib/undo.js";
+import { recordUndoBatch, type UndoOp } from "../lib/undo.js";
 import { loadSettings } from "../lib/settings.js";
 import { sseHub } from "../lib/sse.js";
 import { arrange, CARD_CAP, emptyOrder, ORDER_KEY, OrderError, readOrder, sanitizeOrder, type LaneId, type OrderDocument } from "../context/order.js";
@@ -34,6 +34,7 @@ import { guardedSave, lockSave, saveBase } from "../lib/save-conflict.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
 import { recordLayoutUndo } from "../lib/undo.js";
 import { noteProjectDeleted } from "../workspace/project-delete.js";
+import { binProjectThreads } from "../workspace/thread-bin.js";
 import { idsMoved, judgeInk } from "../pages/blocks.js";
 
 const HOSTED_PREFERENCE_PREFIX = "hosted.";
@@ -422,8 +423,13 @@ export async function contextRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string };
     const project = await prisma.project.findFirst({ where: { id, userId: request.userId, deletedAt: null } });
     if (!project) return reply.code(404).send({ error: "Project not found." });
-    const undoEntryId = await prisma.$transaction((tx) =>
-      removeWithUndo(tx, request.userId, {
+    let threads = 0;
+    const undoEntryId = await prisma.$transaction(async (tx) => {
+      const at = new Date();
+      // Its Code threads go to the Bin with it, in the same Undo step; their agent sessions go once they leave the Bin (docs/41 §6).
+      const binned = await binProjectThreads(tx, request.userId, id, at);
+      threads = binned.filter((row) => row.before.projectId === id).length;
+      return removeWithUndo(tx, request.userId, {
         model: "project",
         record: project,
         name: project.name,
@@ -431,14 +437,20 @@ export async function contextRoutes(app: FastifyInstance): Promise<void> {
         label: `Deleted ${project.name}`,
         subject: "project",
         href: "/context?tab=projects",
-        remove: () => tx.project.update({ where: { id }, data: { deletedAt: new Date() } }),
-      }),
-    );
-    await appendLedger({ userId: request.userId, actor: "me", action: "project.delete", payload: { id } });
+        remove: () => tx.project.update({ where: { id }, data: { deletedAt: at } }),
+        also: binned.map((row) => ({ op: "update" as const, model: "task" as const, id: row.before.id, before: row.before as unknown as Record<string, unknown>, after: row.after as unknown as Record<string, unknown> })),
+      });
+    });
+    await appendLedger({ userId: request.userId, actor: "me", action: "project.delete", payload: { id, ...(threads ? { threads } : {}) } });
     sseHub.publish(request.userId, { event: "context", data: { kind: "project", id } });
+    if (threads) {
+      sseHub.publish(request.userId, { event: "task", data: { id, action: "delete" } });
+      // The roles at work of a thread that led a team stop, as when the thread itself is deleted (roles/team-run.ts).
+      await (await import("../roles/team-run.js")).afterProjectDeleted(app, request.userId, id).catch(() => undefined);
+    }
     // The Codex projects Ensemble made for it on the person's computers go once it has stayed in Trash 10 minutes.
     void noteProjectDeleted(prisma, request.userId, id).catch((error: unknown) => app.log.warn({ err: error }, "Could not note a deleted project for its computers"));
-    return { undoEntryId };
+    return { undoEntryId, threads };
   });
 
   // ── repos ───────────────────────────────────────────────────────────────
@@ -1279,7 +1291,7 @@ export async function contextRoutes(app: FastifyInstance): Promise<void> {
 async function removeWithUndo(
   tx: Prisma.TransactionClient,
   userId: string,
-  input: { model: "person" | "project"; record: { id: string }; name: string; key: string; label: string; subject: string; href: string; remove: () => Promise<unknown> },
+  input: { model: "person" | "project"; record: { id: string }; name: string; key: string; label: string; subject: string; href: string; remove: () => Promise<unknown>; also?: UndoOp[] },
 ): Promise<string | null> {
   const existing = await tx.contextSuppression.findUnique({ where: { userId_kind_key: { userId, kind: input.model, key: input.key } } });
   const removed = (await input.remove()) as Record<string, unknown>;
@@ -1294,6 +1306,8 @@ async function removeWithUndo(
       { op: "update", model: input.model, id: input.record.id, before: input.record as unknown as Record<string, unknown>, after: removed },
       // Also one left from an earlier removal (the record came back from Trash): Undo lets sync find it again either way.
       { op: "create" as const, model: "contextSuppression" as const, id: suppression.id, data: suppression as unknown as Record<string, unknown> },
+      // What went with it, such as a project's Code threads.
+      ...(input.also ?? []),
     ],
   });
   return id === "grouped" ? null : id;
