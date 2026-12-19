@@ -2,6 +2,8 @@
 
 *Part of `market-research/monetization/`. Written 15 December 2026. **Every number here is an illustrative plan, not a forecast.** Assumptions are listed so they can be replaced with real data after the first month of billing. Prices before GST; ₹88 = $1 assumed.*
 
+> **19 December 2026:** `06-unit-economics-azure.md` recomputes costs for hosting on Microsoft Azure, at ₹92 = $1, with a month-by-month plan in three cases. Its base case lands within about 4% of the figures here.
+
 ## 1. Revenue per paying account (blended)
 
 | Plan | India price | Global price | Blend at 70% India, 30% abroad (months 1–12) | Blend at 50/50 (month 24) |

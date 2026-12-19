@@ -14,6 +14,7 @@ Written 15 December 2026, against Ensemble 0.9.21 on `main`. This folder answers
 | 4 | `03-monetization-by-profession.md` | For each of 23 professions: the free hook, the moment they pay, the AI features they pay for, plan, add-ons, expected revenue per account, AI cost intensity |
 | 5 | `04-revenue-model.md` | Revenue scenarios at months 6, 12 and 24; AI and hosting cost; gross margin; what moves the numbers |
 | 6 | `05-build-order.md` | What to build, in which order, and which profession's revenue each step unlocks |
+| 7 | `06-unit-economics-azure.md` | Added 19 December 2026. Cost to serve each plan on Microsoft Azure (hosting, database, storage, egress, AI, payment fees) against its price; gross and contribution margin; break-even accounts; a 24-month revenue and profit plan (conservative, base, optimistic); where today's $20 allowance and the lab licence lose money; every assumption |
 
 ## Three findings from the code
 
