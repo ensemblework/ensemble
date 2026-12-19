@@ -60,6 +60,8 @@ Pro and Team carry over from section 1; Plus and the Firm pack are new. The **$3
 | Pages and tasks | No | The daily habit; capping them would stop people forming it |
 
 ### 0.5 Cost to serve
+
+> **19 December 2026:** `../../monetization/06-unit-economics-azure.md` reworks this section for hosting on Microsoft Azure (Central India), with Azure prices and dates, the credit allowances from `02-usage-and-credits.md`, and ₹92 = $1. Its headline: the plan prices below leave 80–85% gross margin at typical use and stay profitable at full use, but today's 20,000-credit included AI allowance ($20 per account) loses money on every India plan and on Plus, so it has to change before billing starts. The table below is kept for reference.
 Ensemble's included AI uses GPT-5 mini today, at $0.25 per million input tokens and $2.00 per million output tokens; OpenAI now lists it as deprecated, so plan the move to its suggested replacement and recheck the price ([OpenAI](https://developers.openai.com/api/docs/models/gpt-5-mini)). Cloudflare R2 costs $0.0185 per GB-month for new accounts from 1 January 2027, with 10 GB free each month and no egress fees ([Cloudflare](https://developers.cloudflare.com/r2/pricing)). Assuming an assistant message uses about 3,000 input and 500 output tokens (my estimate), each costs about $0.00175.
 
 | Plan | AI at the cap | Storage at the cap | Total per user or member a month | Price |
