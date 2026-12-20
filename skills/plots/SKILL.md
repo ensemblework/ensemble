@@ -72,7 +72,9 @@ One plot per request unless they asked for more.
 
 ## 6. Config at a glance
 
-`chart`; `x`; `series: [{ y, axis: "left" | "right", agg, mark: "bar" | "line" | "area" | "scatter" (combo), error, errorKind: "bar" | "band", color, lineStyle, marker, width, opacity }]`; `colorBy` (a category column that splits the series); `agg`; `sort` (`x-asc`, `x-desc`, `y-asc`, `y-desc`); `filter: { column, op: "eq" | "contains" | "gt" | "lt", value }`; `xLog`, `yLogLeft`, `yLogRight`; `yMinLeft`, `yMaxLeft`; `binCount`; `title`, `subtitle`, `xTitle`, `yTitleLeft`, `yTitleRight`; `legend`; `xTickRotate`; `tickFormat`; `palette`; `annotations`; paper figure size: `figure` (`single`, `double`, `half`, `custom` with `widthIn` and `heightIn`) and `fontFamily` (`serif`, `sans`).
+`chart`; `x`; `series: [{ y, axis: "left" | "right", agg, mark: "bar" | "line" | "area" | "scatter" (combo), error, errorKind: "bar" | "band", color, lineStyle, marker, width, opacity }]`; `colorBy` (a category column that splits the series); `agg`; `sort` (`x-asc`, `x-desc`, `y-asc`, `y-desc`); `filter: { column, op: "eq" | "contains" | "gt" | "lt", value }`; `xLog`, `yLogLeft`, `yLogRight`; `yMinLeft`, `yMaxLeft`; `binCount`; `title`, `subtitle`, `xTitle`, `yTitleLeft`, `yTitleRight`; `legend`; `xTickRotate`; `tickFormat`; `palette`; `annotations: [{ id, kind: "hline", y, label } | { id, kind: "vline", x, label } | { id, kind: "band", orientation, from, to } | { id, kind: "linear", m, c }]` (every annotation needs its own `id`; `linear` is the line y = m·x + c); paper figure size: `figure` (`single`, `double`, `half`, `custom` with `widthIn` and `heightIn`) and `fontFamily` (`serif`, `sans`).
+
+`hub_update_plot` merges the top-level fields you send, but `series` and `annotations` are replaced as a whole: to add one series or one line, send the full list (read it with `hub_get_plot` first).
 
 Examples:
 
@@ -86,9 +88,10 @@ Examples:
 Each plot has a Code view: a matplotlib script that draws the same figure, run in a sandbox with no network or files (on the server, or in the browser with Pyodide). The plot tools do not write code; when the person asks for a script, give it in the reply for them to paste into Code, and Run. An agent making a figure on a computer follows the same rules in its own script.
 
 ```python
-from ensemble_plots import load, save
+from ensemble_plots import load, save, apply_style
 import matplotlib.pyplot as plt
 
+apply_style()  # Plots' publication look: fonts, thin lines, light grid, no top or right spines
 df = load("sales")  # the dataset by the name the person sees; no paths
 fig, ax = plt.subplots(figsize=(3.25, 2.4), layout="constrained")
 totals = df.groupby("Region")["Revenue"].sum().sort_values()
@@ -97,7 +100,7 @@ ax.set(xlabel="Revenue (USD)", title="Revenue by region")
 save(fig)
 ```
 
-- `load(name)` and `save(fig)` (or `plt.show()`) are the only way in and out. numpy, pandas, matplotlib, scipy and seaborn are there; `requests`, `subprocess`, sockets and opening files are refused.
+- `load(name)` and `save(fig)` (or `plt.show()`) are the only way in and out. `load` gives the table as stored, so a date column is text: `df["Week"] = pd.to_datetime(df["Week"])` before drawing it as dates. numpy, pandas, matplotlib, scipy and seaborn are there; `requests`, `subprocess`, sockets and opening files are refused.
 - The object-oriented API (`fig, ax = plt.subplots(...)`), `layout="constrained"`, axis labels with units, a colour-blind-safe palette and no overlapping labels, as above. Recipes for each chart and the fixes for crowded labels: `references/matplotlib.md`.
 - A run stops after 20 to 45 seconds on the server and a minute in the browser: aggregate or sample a large table before drawing it.
 

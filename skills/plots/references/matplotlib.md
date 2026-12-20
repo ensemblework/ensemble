@@ -5,9 +5,10 @@ Recipes for the scripts the plots skill describes: each runs as it is in a plot'
 ## The frame every script shares
 
 ```python
-from ensemble_plots import load, save
+from ensemble_plots import load, save, apply_style
 import matplotlib.pyplot as plt
 
+apply_style()
 df = load("runs")  # a dataset by the name the person sees
 fig, ax = plt.subplots(figsize=(3.25, 2.4), layout="constrained")
 # draw on ax
@@ -17,8 +18,10 @@ save(fig)
 
 - Always the object-oriented API: `fig, ax = plt.subplots(...)`, then `ax.plot`, `ax.set(...)`. Never mix it with `plt.plot` on the same figure.
 - `layout="constrained"` keeps labels, legends and colorbars inside the figure. Do not call `fig.tight_layout()` after it (it turns constrained layout off).
-- Sizes are inches: 3.25 × 2.4 is one paper column (the Plots default), 7 × 3.5 two columns. Plots' own export already sets fonts, line widths, a light grid and no top or right spines; set them yourself only when asked.
+- `apply_style()` gives the figure Plots' publication look: a serif close to Times at 9 pt, thin lines, a light grid behind the data, no top or right spines, fonts embedded in PDF. Without it the figure has matplotlib's defaults. `apply_style("DejaVu Sans", "sans-serif", 9)` for a sans font.
+- Sizes are inches: 3.25 × 2.4 is one paper column (the Plots default), 7 × 3.5 two columns.
 - `load` takes a dataset name, never a path; an unknown name lists the ones that exist. There is no network and no file access, so data comes only through `load`.
+- `load` reads the table as it is stored: a date column arrives as text. Turn it into dates before drawing it as dates: `df["Month"] = pd.to_datetime(df["Month"])`.
 
 ## Colour
 
@@ -37,12 +40,14 @@ OKABE_ITO = ["#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "
 ### Lines over time, one per group
 
 ```python
-from ensemble_plots import load, save
-import matplotlib.pyplot as plt
-
+from ensemble_plots import load, save, apply_style
 import matplotlib.dates as mdates
+import matplotlib.pyplot as plt
+import pandas as pd
 
+apply_style()
 df = load("signups")
+df["Month"] = pd.to_datetime(df["Month"])  # stored as text
 fig, ax = plt.subplots(figsize=(3.25, 2.4), layout="constrained")
 colors = ["#0072B2", "#D55E00", "#009E73"]
 styles = ["-", "--", ":"]
@@ -62,9 +67,10 @@ Each line differs in colour and in dash. When the lines end far apart, a label a
 ### Mean with its spread as a band
 
 ```python
-from ensemble_plots import load, save
+from ensemble_plots import load, save, apply_style
 import matplotlib.pyplot as plt
 
+apply_style()
 df = load("training")
 stats = df.groupby("Step")["Loss"].agg(["mean", "std", "count"]).reset_index()
 fig, ax = plt.subplots(figsize=(3.25, 2.4), layout="constrained")
@@ -80,9 +86,10 @@ Name the band (SD, SE, 95% CI) in the legend or title. `errorbar` takes the erro
 ### Bars, sorted, from zero
 
 ```python
-from ensemble_plots import load, save
+from ensemble_plots import load, save, apply_style
 import matplotlib.pyplot as plt
 
+apply_style()
 df = load("sales")
 totals = df.groupby("Region")["Revenue"].sum().sort_values()
 fig, ax = plt.subplots(figsize=(3.25, 2.4), layout="constrained")
@@ -97,10 +104,11 @@ Horizontal bars keep long names readable. A bar's axis starts at zero; never set
 ### Grouped bars with error bars
 
 ```python
-from ensemble_plots import load, save
+from ensemble_plots import load, save, apply_style
 import matplotlib.pyplot as plt
 import numpy as np
 
+apply_style()
 df = load("ablation")  # columns: Variant, Metric, Mean, SD
 variants = list(df["Variant"].unique())
 metrics = list(df["Metric"].unique())
@@ -122,14 +130,16 @@ save(fig)
 ### A distribution per group
 
 ```python
-from ensemble_plots import load, save
+from ensemble_plots import load, save, apply_style
 import matplotlib.pyplot as plt
 
+apply_style()
 df = load("latency")
 groups = sorted(df["Service"].unique())
 data = [df.loc[df["Service"] == name, "Response ms"].dropna() for name in groups]
 fig, ax = plt.subplots(figsize=(3.25, 2.4), layout="constrained")
-ax.boxplot(data, tick_labels=groups, showfliers=True)
+ax.boxplot(data, showfliers=True)
+ax.set_xticks(range(1, len(groups) + 1), groups)  # works on every matplotlib, server and browser
 ax.set(ylabel="Response time (ms)")
 ax.set_title(f"n = {', '.join(str(len(values)) for values in data)}", fontsize=8)
 save(fig)
@@ -140,10 +150,11 @@ Say how many observations each box has; `dropna()` leaves empty cells out instea
 ### A heatmap with a labelled colorbar
 
 ```python
-from ensemble_plots import load, save
+from ensemble_plots import load, save, apply_style
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 
+apply_style()
 df = load("changes")
 table = df.pivot_table(index="Team", columns="Quarter", values="Change %", aggfunc="mean")
 fig, ax = plt.subplots(figsize=(3.25, 2.6), layout="constrained")
@@ -160,9 +171,10 @@ A diverging map (`RdBu_r`) only around a meaningful centre; otherwise `viridis` 
 ### Two numbers on log axes
 
 ```python
-from ensemble_plots import load, save
+from ensemble_plots import load, save, apply_style
 import matplotlib.pyplot as plt
 
+apply_style()
 df = load("scaling")
 kept = df[(df["Compute"] > 0) & (df["Loss"] > 0)]
 fig, ax = plt.subplots(figsize=(3.25, 2.4), layout="constrained")
@@ -176,22 +188,27 @@ save(fig)
 ### Small multiples instead of a crowded chart
 
 ```python
-from ensemble_plots import load, save
+from ensemble_plots import load, save, apply_style
+import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
+import pandas as pd
 
+apply_style()
 df = load("regions")
+df["Month"] = pd.to_datetime(df["Month"])
 names = sorted(df["Region"].unique())
 fig, axes = plt.subplots(1, len(names), figsize=(7, 2.2), sharey=True, layout="constrained")
 for ax, name in zip(axes, names):
     rows = df[df["Region"] == name].sort_values("Month")
     ax.plot(rows["Month"], rows["Revenue"], color="#0072B2")
     ax.set_title(name)
-    ax.tick_params(axis="x", labelrotation=45)
+    ax.xaxis.set_major_locator(mdates.AutoDateLocator(maxticks=4))
+    ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(ax.xaxis.get_major_locator()))
 axes[0].set_ylabel("Revenue (USD)")
 save(fig)
 ```
 
-`sharey=True` keeps panels comparable; panels with different scales must say so.
+`sharey=True` keeps panels comparable; panels with different scales must say so. `ConciseDateFormatter` keeps the month labels short.
 
 ## When labels collide
 
