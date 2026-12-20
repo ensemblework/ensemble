@@ -37,6 +37,7 @@ test("every skill says who reads it: Ensemble Node's 22, the agents' and the ass
     [
       ["diagrams", ["assistant", "agent"]],
       ["ensemble", ["assistant", "agent"]],
+      ["plots", ["assistant", "agent"]],
       ["web-research", ["agent"]],
     ],
   );

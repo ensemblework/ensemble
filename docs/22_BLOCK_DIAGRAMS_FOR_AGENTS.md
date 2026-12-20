@@ -2,8 +2,8 @@
 
 What an agent is given when a turn asks for a diagram is the `diagrams` skill, Ensemble's own, in the skills registry ([04 §2.1](04_MODULE_SKILL_FORGE.md#21-ensembles-bundled-skills)):
 
-- [`skills/diagrams/SKILL.md`](../skills/diagrams/SKILL.md): when to draw and which kind, where the blocks come from (only what the agent read, or a well-known system's standard design), the diagram tools, writing the text, checking and saving, changing a diagram, and one worked example.
-- [`skills/diagrams/references/dsl.md`](../skills/diagrams/references/dsl.md): every shape, edge and style property, the edit operations of `hub_edit_diagram`, common mistakes and the worked examples.
+- [`skills/diagrams/SKILL.md`](../skills/diagrams/SKILL.md): whether a diagram is the right answer (a table, a sentence or a chart in Plots may be), which kind by what carries the meaning, where the blocks come from (only what the agent read, a pasted diagram redrawn from its content, or a well-known system's standard design), cutting to the budget, labels, the diagram tools, writing the text, the signs it went wrong, checking and saving, changing a diagram, and one worked example.
+- [`skills/diagrams/references/dsl.md`](../skills/diagrams/references/dsl.md): every shape, edge and style property, the edit operations of `hub_edit_diagram`, common mistakes and the worked examples (a swimlane, a data model, layers and cutting a crowded picture among them).
 
 This page says how they reach agents and does not repeat them. The language itself is [21](21_BLOCK_DIAGRAMS_DSL.md) and its [cheat sheet](21_BLOCK_DIAGRAMS_CHEATSHEET.md).
 
