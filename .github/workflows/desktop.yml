@@ -155,6 +155,12 @@ jobs:
             apps/desktop/src-tauri/target/**/bundle/macos/*.app.tar.gz
             apps/desktop/src-tauri/target/**/bundle/**/*.sig
 
+      # The shell's Rust unit tests (the tray's status and the `awake` command's settings among them), on the
+      # Linux x64 build, which has every system library they link against. After the upload, so bundles never wait.
+      - name: Rust unit tests
+        if: matrix.name == 'linux'
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib
+
   publish:
     name: Publish the desktop release
     needs: build

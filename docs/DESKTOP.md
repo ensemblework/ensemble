@@ -66,7 +66,7 @@ The local database stays on the computer as the runner's.
 ### 1.4 With an account
 
 - The window opens `appUrl` from `mode.json` (`/today`) after the start page checks it can be reached; otherwise it shows the offline page.
-- On the account's pages `window.__ENSEMBLE_DESKTOP__` carries the version, platform, mode, title bar kind and zoom level, without `apiBase`. Those pages may call `show_account`, `open_in_browser`, `install_update`, `page_frame`, `reveal_download` and `zoom` (and `app_menu` on Windows and Linux), and move, minimise, maximise and close the window (`capabilities/updates.json`, `app-menu.json`, §3.1), nothing else. The launch token stays on the bundled Hub's own origin (§3.1).
+- On the account's pages `window.__ENSEMBLE_DESKTOP__` carries the version, platform, mode, title bar kind and zoom level, without `apiBase`. Those pages may call `show_account`, `open_in_browser`, `install_update`, `page_frame`, `reveal_download`, `zoom` and `awake` (and `app_menu` on Windows and Linux), and move, minimise, maximise and close the window (`capabilities/updates.json`, `app-menu.json`, §3.1), nothing else. The launch token stays on the bundled Hub's own origin (§3.1).
 - Signing in: the login page shows **Continue in your browser**, which opens the start page's sign-in (scope `web` alone once paired). Google, GitHub and Microsoft sign-in do not complete inside an embedded window.
 - Connecting an app (OAuth, or an MCP server's sign-in) opens the same Ensemble page in the system browser, where the connection finishes: providers' sign-in pages only work in a browser. The window shows the connection on return.
 - The Nodes tab shows Ensemble Node in the window, as on the web (§3.1, embedded frames). Node's pages opened from anywhere in the window open there too, without reloading the Hub. Node hides its own **Open in a new window** there. When Node does not load, the tab offers **Retry** and **Open in your browser** (an app that cannot open Node's site itself sends a new window to the browser).
@@ -176,7 +176,11 @@ The hold also ends, and the computer's own sleep settings apply:
 - when the computer runs too hot: macOS reports its thermal state as serious or critical; on Linux a thermal zone reaches its own `hot` trip point, comes within 15 °C of its `critical` one, or a processor zone reaches 95 °C; on Windows an ACPI thermal zone reaches 90 °C. Heat ends the hold until the runs finish;
 - after the longest hold.
 
-macOS needs one administrator approval before it can hold a closed lid: `ensemble awake setup` in a terminal (sudo asks for your password). It installs `/etc/sudoers.d/ensemble-awake`, which lets your user run exactly `pmset -a disablesleep 1` and `pmset -a disablesleep 0` as root, nothing else. Until then idle sleep is still held and the status says *keeping awake (not on lid close)*. To undo it: `sudo rm /etc/sudoers.d/ensemble-awake`. Linux and Windows need no administrator rights.
+The app shows Ensemble's mark in the menu bar (macOS, and the top right on Ubuntu) or the notification area (Windows), with a dot on it while Ensemble keeps the computer awake. Its menu: the status line (*2 runs active · keeping awake*, *Idle*, or why sleep is allowed), **Keep awake while Ensemble works**, **Open Ensemble**, **Settings…** (Settings › Account › Keep awake), **Sleep now** (ends the hold and puts the computer to sleep) and **Quit Ensemble**. On Windows a click opens Ensemble and a right click shows the menu. GNOME shows tray icons through the AppIndicator extension, which Ubuntu has on. Closing the window still quits the app.
+
+Settings › Account › Keep awake, shown only in the app, has the four settings, the status line, and on a Mac that still needs it, **Allow** for lid close (the administrator prompt below).
+
+macOS needs one administrator approval before it can hold a closed lid: **Allow** in Settings (macOS's own password prompt) or `ensemble awake setup` in a terminal (sudo asks for your password). It installs `/etc/sudoers.d/ensemble-awake`, which lets your user run exactly `pmset -a disablesleep 1` and `pmset -a disablesleep 0` as root, nothing else. Until then idle sleep is still held and the status says *keeping awake (not on lid close)*. To undo it: `sudo rm /etc/sudoers.d/ensemble-awake`. Linux and Windows need no administrator rights.
 
 ## 11. Limits
 
@@ -186,7 +190,7 @@ macOS needs one administrator approval before it can hold a closed lid: `ensembl
 - Google, GitHub and Microsoft sign-in, and connected apps' sign-ins, finish in the system browser, not inside the window.
 - The Python model runtime is not bundled; plot export needs local Python with matplotlib.
 - No OS code signing or notarization.
-- No tray or global capture shortcut in the main app.
+- No global capture shortcut in the main app; Quick capture is a separate app ([20](20_QUICK_CAPTURE.md)).
 - OS sandbox capability varies by OS and setup and is reported explicitly ([24](24_DESKTOP_SANDBOXING.md)).
 - No mobile native app.
 
@@ -222,6 +226,7 @@ Paired host ← device token / claims / progress / bounded files → local remot
 | `src/mode.rs` | Reads `mode.json`; the local-only update address |
 | `apps/desktop/ui/` | Start page: first-run choice, browser sign-in, the move to an account, offline |
 | `src/desktop.rs` | Menu (Export diagnostics, Check for updates, Reload, Quit; Edit), the frame script on Windows and Linux (the menu's Ctrl+R and Ctrl+Q, the page's frame report), updater |
+| `src/tray.rs` | The tray icon and its menu, and the `awake` command (§12) |
 | `src/site.rs` | Navigation rules, `desktop_init_script` (API rewrite and token) |
 | `src/assets.rs` | The `ensemble` protocol serving the static export |
 | `src/sidecar.rs` | Starting, attaching to and stopping the sidecar |
@@ -299,9 +304,11 @@ Zoom: the whole window zooms like a browser page, 50% to 200% in the browsers' s
 
 Downloads: a file a page saves (an export, a file's original, a download in the Node frame) goes where the platform puts it, the Downloads folder under its own name, numbered rather than over another file (`on_download`). Once it is saved the app tells the page (`__ENSEMBLE_HUB__.downloaded`), and the Hub says *Saved <file> to <folder>* with a button that shows it (`reveal_download`, which takes only the number the app gave that file, never a path, and runs off the main thread, since on Linux it waits for the file manager); a file moved, renamed or deleted since says *Could not find <file>*. A failure says *Could not save <file>* (*Could not save the file* when the platform gave no name). A page without the notice gets a system notification. Windows shows no download list of its own then.
 
-Capabilities (`src-tauri/capabilities/`): the app's own pages (start page and bundled Hub) may call `zoom`, `shell_state` (which gives the start page the local API's port and token), `connect_to`, `install_update`, `open_sign_in` (an Ensemble `/link` page in the system browser), `open_app` (the signed-in account's site), `open_local`, `show_account`, `page_frame` and `reveal_download`, open the folder dialog (`dialog:allow-open`) and use notifications.
+Capabilities (`src-tauri/capabilities/`): the app's own pages (start page and bundled Hub) may call `zoom`, `shell_state` (which gives the start page the local API's port and token), `connect_to`, `install_update`, `open_sign_in` (an Ensemble `/link` page in the system browser), `open_app` (the signed-in account's site), `open_local`, `show_account`, `page_frame`, `reveal_download` and `awake`, open the folder dialog (`dialog:allow-open`) and use notifications.
 
-The official site `https://app.ensemblework.com` may call only `install_update`, `show_account`, `open_in_browser` (its own pages and its Node site's), `page_frame`, `reveal_download` and `zoom`.
+The official site `https://app.ensemblework.com` may call only `install_update`, `show_account`, `open_in_browser` (its own pages and its Node site's), `page_frame`, `reveal_download`, `zoom` and `awake`.
+
+`awake` (`src-tauri/src/tray.rs`) passes keep awake to this computer's runtime: read the status, change `enabled`, `lid`, `mute` or `maxHours` (nothing else is accepted), or the macOS setup. Sleep now is the tray's alone, never a page's. `__ENSEMBLE_DESKTOP__.awake` is true when the app reaches a local runtime, which is when Settings shows Keep awake. The tray reads `GET /api/desktop/awake` every 4 seconds; its Settings item asks the Hub to open the section (`__ENSEMBLE_HUB__.openSettings('keep-awake')`, `components/shell/desktop-host.tsx`), or loads its address in an older Hub.
 
 Both may move the window, maximise it on a double-click, minimise, maximise and close it, and read whether it is maximised or full screen (`core:window:allow-start-dragging`, `allow-internal-toggle-maximize`, `allow-minimize`, `allow-toggle-maximize`, `allow-close`, `allow-is-maximized`, `allow-is-fullscreen`); no other window permission. On Windows and Linux both may also call `app_menu` (`capabilities/app-menu.json`); macOS has no use for it.
 
@@ -380,7 +387,9 @@ Never left awake (`journal.ts`, `guard.ts`, `engine.ts`):
 4. What is not a change (`caffeinate`, the logind inhibitor, `SetThreadExecutionState`) ends with the runtime's process.
 5. A `disablesleep 1` that another tool set is left alone. Switching keep awake off removes the guard once nothing is recorded.
 
-The local routes (`awake/index.ts`, desktop runtime only, owner only): `GET /api/desktop/awake` (settings, state, active runs, the status line both trays show, lid, battery, heat), `PUT /api/desktop/awake` (settings), `POST /api/desktop/awake/sleep` (end the hold and sleep now), `POST /api/desktop/awake/setup` (macOS: the administrator prompt that installs the rule).
+The local routes (`awake/index.ts`, desktop runtime only, owner only): `GET /api/desktop/awake` (settings, state, active runs, the status line both trays show, lid, battery, heat), `PUT /api/desktop/awake` (settings), `POST /api/desktop/awake/sleep` (end the hold and sleep now), `POST /api/desktop/awake/release` (the app is quitting: end the hold and put everything back before it stops the runtime), `POST /api/desktop/awake/setup` (macOS: the administrator prompt that installs the rule).
+
+Quitting the app (its menu, the tray, Cmd or Ctrl+Q) asks its own runtime to release first and waits up to 5 seconds; after the runtime has stopped, anything still recorded is put back by the app itself (`restore_awake` in `src-tauri/src/sidecar.rs`: `restore.sh`, or the helper's restore mode on Windows). On Linux the tray needs the AppIndicator library (`libayatana-appindicator3-1`, which the `.deb` depends on); without it the app runs with no tray.
 
 ### 2. Run it
 
@@ -444,7 +453,7 @@ The first connection plays Infinity after a 180 ms delay. Failure stops the loop
 
 The shell keeps a copy of the Hub's motion style in `motion.json` (`expressive`; `minimal-quiet` and `minimal-dot` map to it, other values are ignored).
 
-The desktop app has no tray or global shortcut; Quick capture is a separate app ([20](20_QUICK_CAPTURE.md)).
+The tray's icons (`src-tauri/icons/tray/`: the mark, and the mark with a dot while holding; a black template for macOS, gold for a dark bar and ink for a light one) are made by `pnpm brand:build` too. The desktop app has no global shortcut; Quick capture is a separate app ([20](20_QUICK_CAPTURE.md)).
 
 ### 9. Hosted origin override
 
@@ -464,7 +473,7 @@ An override uses that origin's backend and sign-in; local data is not moved (§1
 
 | Check | Command |
 | --- | --- |
-| Shell unit tests (navigation, framed sites and Node's Hub paths, the zoom's steps, bounds and file, where the traffic lights go, the init script's origin guard, modes, assets, sidecar, diagnostics) | `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml` |
+| Shell unit tests (the tray's status and the `awake` command's settings, navigation, framed sites and Node's Hub paths, the zoom's steps, bounds and file, where the traffic lights go, the init script's origin guard, modes, assets, sidecar, diagnostics) | `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml` |
 | The page script's zoom keys and wheel in a page (after the page's own listeners, by the key as typed, the macOS menu's keys left to it) | `cd apps/hub-web && node --import tsx --test components/shell/frame-script.test.ts` |
 | The window's state as the app tells it, in a page (in and out of full screen at 150%, maximised and restored; the page asks the window nothing) | `cd apps/hub-web && node --import tsx --test components/shell/window-frame.test.tsx` |
 | Sidecar, runtime lock, user PATH, the local database in UTC on a computer in another zone; keep awake's policy, per-system readers and commands, journal, guard script and engine | `pnpm --filter @ensemble/hub-api test` |

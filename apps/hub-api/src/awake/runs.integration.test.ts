@@ -91,4 +91,5 @@ test("the hosted API has no keep-awake routes", async () => {
   const user = await h.asUser();
   assert.equal((await user.inject({ method: "GET", url: "/api/desktop/awake" })).statusCode, 404);
   assert.equal((await user.inject({ method: "PUT", url: "/api/desktop/awake", payload: { enabled: false } })).statusCode, 404);
+  assert.equal((await user.inject({ method: "POST", url: "/api/desktop/awake/release", payload: {} })).statusCode, 404);
 });

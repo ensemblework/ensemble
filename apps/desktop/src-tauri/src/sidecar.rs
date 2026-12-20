@@ -129,7 +129,65 @@ pub fn stop(app: &AppHandle) {
         return;
     };
     let Ok(guard) = state.lock() else { return };
+    let owned = guard.pid.lock().map(|slot| slot.is_some()).unwrap_or(false);
+    if owned {
+        // Keep awake first: the runtime ends its hold and puts back what it changed while it can still answer.
+        release_awake(guard.port, &guard.token);
+    }
     shutdown(&guard.stop, &guard.pid);
+    if owned {
+        if let Ok(data) = app.path().app_data_dir() {
+            restore_awake(&data.join("awake"));
+        }
+    }
+}
+
+/// Asks this app's own runtime to end its keep-awake hold, and waits (at most 5 s) until it has.
+fn release_awake(port: u16, token: &str) {
+    use std::io::{Read, Write};
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)) else {
+        return;
+    };
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let request = format!(
+        "POST /api/desktop/awake/release HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+    );
+    if stream.write_all(request.as_bytes()).is_ok() {
+        let mut answer = [0u8; 64];
+        let _ = stream.read(&mut answer);
+    }
+}
+
+/// After the runtime is gone: anything keep awake still records is put back here (`restore.sh` on macOS and
+/// Linux, the helper's restore mode on Windows), so a quit never leaves sleep held (docs/DESKTOP.md §12).
+fn restore_awake(dir: &Path) {
+    if !dir.join("journal.json").exists() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        let script = dir.join("restore.sh");
+        let restored = script.exists() && Command::new("/bin/sh").arg(&script).status().is_ok_and(|status| status.success());
+        if restored {
+            for name in ["journal.json", "restore.sh", "lease"] {
+                let _ = fs::remove_file(dir.join(name));
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // The helper's restore mode reads journal.json and removes it once everything is back.
+        let _ = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(dir.join("helper.ps1"))
+            .args(["-Restore", "-Data"])
+            .arg(dir)
+            .creation_flags(0x0800_0000)
+            .status();
+    }
 }
 
 fn shutdown(stop: &AtomicBool, pid: &Mutex<Option<u32>>) {
