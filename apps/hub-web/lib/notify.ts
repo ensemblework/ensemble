@@ -1,12 +1,22 @@
 import { desktopShell } from "./desktop-param";
-import { showNotification } from "@/components/settings/reminders";
+import { askNotificationPermission, refreshNotificationPermission, showNotification } from "@/components/settings/reminders";
+
+const ASKED_KEY = "ensemble.notifications.asked";
+const askedBefore = (): boolean => {
+  try { return window.localStorage.getItem(ASKED_KEY) === "1"; } catch { return true; }
+};
+const markAsked = (): void => {
+  try { window.localStorage.setItem(ASKED_KEY, "1"); } catch {}
+};
+
 /**
- * Desktop notifications, gated by Settings → Desktop reminders and quiet hours.
+ * Desktop notifications: shown wherever the browser or the desktop app allows them, held during quiet
+ * hours. On the web nothing asks here: Settings › Notifications asks once, from the person's click.
  * The Notifier component keeps `config` current; anything can call notify().
  */
-type Config = { enabled: boolean; quiet: { enabled: boolean; from: string; until: string } };
+type Config = { quiet: { enabled: boolean; from: string; until: string } };
 
-let config: Config = { enabled: false, quiet: { enabled: true, from: "19:00", until: "08:00" } };
+let config: Config = { quiet: { enabled: true, from: "19:00", until: "08:00" } };
 
 export function setNotifyConfig(next: Config): void {
   config = next;
@@ -26,10 +36,15 @@ export function inQuietHours(now = new Date()): boolean {
 }
 
 export async function notify(title: string, body: string, options: { urgent?: boolean; tag?: string; href?: string } = {}): Promise<boolean> {
-
-  if (!config.enabled) return false;
   if (!options.urgent && inQuietHours()) return false;
-  if (desktopShell()) return showNotification(title, body);
+  if (desktopShell()) {
+    // The desktop app delivers natively: the system asks once, the first time there is something to show.
+    if ((await refreshNotificationPermission()) === "default" && !askedBefore()) {
+      markAsked();
+      await askNotificationPermission();
+    }
+    return showNotification(title, body);
+  }
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return false;
   const note = new Notification(title, {
     body,

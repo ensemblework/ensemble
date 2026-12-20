@@ -4,14 +4,14 @@ import type { Settings } from "@ensemble/shared-types";
 import { useSpaceAccess } from "@/lib/access";
 import { RunProfilesSection } from "./run-profiles";
 import { CloudRunsSection } from "./cloud-runs";
-import { AgentSessionsSection, AutonomySection, SandboxSection, TaskLimitsSection, TerminalSection } from "./sections";
+import { AgentSessionsSection, AutonomySection, SandboxSection, TaskLimitsSection } from "./sections";
 
 type Plain = Record<string, unknown>;
 
-/** Settings › Agents: how delegated tasks run, from autonomy to the folders and git of the Code tab. */
+/** Settings › Agents: how delegated tasks run, from autonomy to agent sessions. */
 export function AgentsTab({ settings, patch }: { settings: Settings; patch: (value: Plain) => void }) {
   const props = { settings, patch };
-  // Code folders and the terminal belong to the space's owner.
+  // The agents' own clouds belong to the space's owner.
   const guest = useSpaceAccess().guest;
   return (
     <>
@@ -23,7 +23,6 @@ export function AgentsTab({ settings, patch }: { settings: Settings; patch: (val
         <SandboxSection {...props} />
         <AgentSessionsSection {...props} />
       </div>
-      {guest ? null : <div id="terminal" className="scroll-mt-6 empty:hidden"><TerminalSection {...props} /></div>}
     </>
   );
 }

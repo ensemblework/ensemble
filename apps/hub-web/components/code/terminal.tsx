@@ -284,7 +284,16 @@ export function Terminal({ initialCwd, target, fontSize, onClose }: { initialCwd
           <span aria-live="polite">Opening the terminal…</span>
         </div>
       ) : !data.enabled ? (
-        <div className="term-dim p-4 text-[13px]">The terminal is turned off in Settings → Terminal and commits.</div>
+        deviceId ? (
+          <div className="term-dim p-4 text-[13px]">The terminal is turned off on that computer.</div>
+        ) : (
+          <div className="term-dim flex flex-wrap items-center gap-3 p-4 text-[13px]">
+            The terminal is turned off.
+            <button type="button" className="btn py-0.5 text-[12px]" onClick={() => void api.saveSettings({ terminal: { enabled: true } }).then(() => status.refetch())}>
+              Turn it on
+            </button>
+          </div>
+        )
       ) : !access.ok ? (
         <div className="term-dim p-4 text-[13px]" data-testid="terminal-address-note" data-reason={access.reason}>
           {access.message}

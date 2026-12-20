@@ -279,7 +279,7 @@ export function CodeHome({
         { id: "reset-size", label: "Reset text size", keys: "mod+shift+0", run: () => setFontSize(FONT_DEFAULT) },
         { id: "full", label: full ? "Leave full screen" : "Full screen", run: () => setFull(!full) },
         { id: "runs", label: "Show agent runs", run: () => navigate.go("/runs") },
-        home.mode === "computers" ? { id: "computers", label: "Your computers", run: () => navigate.go("/settings#devices") } : { id: "folders", label: "Folders Code can use", run: () => navigate.go("/settings#terminal") },
+        ...(home.mode === "computers" ? [{ id: "computers", label: "Your computers", run: () => navigate.go("/settings#devices") }] : []),
       ];
       return { placeholder: "Type the name of a command", empty: "No command matches.", items: rankByLabel(input.query, commands).map((row) => ({ id: row.id, label: row.label, keys: row.keys, hits: row.hits, run: row.run })) };
     }

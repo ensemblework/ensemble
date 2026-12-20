@@ -5,7 +5,7 @@
  * dock, so a change that waits for Apply waits in the routine's conversation. Every run adds to one
  * conversation per routine and leaves a notification in the bell.
  *
- * Settings › Notifications › Routines (`routines.enabled`) turns them all off; none run while it is off.
+ * An active routine runs on its schedule; pausing one on the Routines page (or through the assistant) stops it.
  */
 import type { AssistantRoutine, Prisma, PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
@@ -171,12 +171,11 @@ export async function followZone(db: Db, userId: string, from: string, to: strin
 }
 
 export async function morningBriefView(db: Db, userId: string) {
-  const settings = await loadSettings(db, userId);
   const routine = await db.assistantRoutine.findUnique({ where: { userId_builtInKey: { userId, builtInKey: MORNING_BRIEF_KEY } } });
   const message = routine?.conversationId
     ? await db.assistantMessage.findFirst({ where: { userId, conversationId: routine.conversationId, role: "assistant" }, orderBy: { createdAt: "desc" }, select: { content: true } })
     : null;
-  return { routine: routine ? routineView(routine) : null, enabled: settings.routines.enabled, brief: message?.content ?? (routine?.lastStatus === "ok" ? routine.lastSummary : null) };
+  return { routine: routine ? routineView(routine) : null, enabled: true, brief: message?.content ?? (routine?.lastStatus === "ok" ? routine.lastSummary : null) };
 }
 
 export async function listRoutines(db: Db, userId: string): Promise<RoutineView[]> {
@@ -324,7 +323,6 @@ export async function runRoutine(app: FastifyInstance, routine: AssistantRoutine
   let conversationId = routine.conversationId;
   try {
     const settings = await loadSettings(prisma, userId);
-    if (!settings.routines.enabled) throw new RoutineError("Routines are off in Settings › Notifications.");
     const existing = conversationId ? await prisma.assistantConversation.findFirst({ where: { id: conversationId, userId }, select: { id: true } }) : null;
     if (!existing) {
       const made = await prisma.assistantConversation.create({ data: { userId, accountId: null, title: `Routine: ${routine.title}`.slice(0, 80) } });
@@ -397,8 +395,7 @@ export async function runRoutine(app: FastifyInstance, routine: AssistantRoutine
 }
 
 /** The scheduler's minute: this person's routines that are due run, one after another. */
-export async function runDueRoutines(app: FastifyInstance, userId: string, routinesOn: boolean): Promise<void> {
-  if (!routinesOn) return;
+export async function runDueRoutines(app: FastifyInstance, userId: string): Promise<void> {
   const due = await app.prisma.assistantRoutine.findMany({ where: { userId, status: "active", nextRunAt: { lte: new Date() } }, orderBy: { nextRunAt: "asc" }, take: 5 });
   for (const routine of due) await runRoutine(app, routine, "scheduled");
 }

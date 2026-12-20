@@ -120,6 +120,9 @@ export const SETTINGS_MAP: readonly SettingsMapEntry[] = [
   ...group("account", "Features", [
     { id: "features.desk-extras", label: "Desk extras", keywords: "desk tiles deadlines learning today", about: "Optional Today tiles for your profile, such as Deadlines and Learning.", href: at("account", "jump-features-desk-extras"), ownerOnly: true },
   ]),
+  ...group("account", "This device", [
+    { id: "account.drawing-tools", label: "Pen and drawing tools on this device", keywords: "pen pencil stylus draw drawing ink annotate handwriting writing space tools tablet", about: "Draw buttons, pen writing, Annotate and writing spaces, on this device only.", href: at("account", "jump-this-device-pen-and-drawing-tools-on-this-device") },
+  ]),
   ...group("account", "This computer", [
     { id: "account.remote-tasks", label: "Allow remote tasks on this computer", keywords: "remote tasks mac computer device runner desktop", about: "Desktop app only: lets tasks assigned from the web run here.", href: at("account", "jump-this-mac-allow-remote-tasks"), ownerOnly: true },
   ]),
@@ -171,7 +174,6 @@ export const SETTINGS_MAP: readonly SettingsMapEntry[] = [
     { id: "automations.file-summaries", label: "Summarize uploaded files", keywords: "automation file summary document enrichment upload", about: "A short summary of each file you upload, for search and lists.", href: at("assistant", "jump-automations-summarize-uploaded-files"), key: "automations.fileSummaries.enabled", rule: bool },
   ]),
   ...group("assistant", "Prompts", [
-    { id: "assistant.prompts", label: "Prompts", keywords: "prompts system instructions what is sent to models", about: "Every instruction Ensemble sends to a model, to read.", href: at("assistant", "jump-prompts-prompts") },
   ]),
 
   // ── Agents ────────────────────────────────────────────────────────────────
@@ -200,13 +202,6 @@ export const SETTINGS_MAP: readonly SettingsMapEntry[] = [
     { id: "orchestration.linked-sessions", label: "Continue a fitting agent session", keywords: "continue session reuse related task", about: "A related task picks up in the agent session that did the earlier work.", href: at("agents", "jump-orchestration-continue-a-fitting-agent-session") },
     { id: "orchestration.clean-sessions", label: "Clean up agent sessions", keywords: "delete clean sessions conversations", about: "Deletes an agent's saved conversation once its tasks are gone.", href: at("agents", "jump-orchestration-clean-up-agent-sessions") },
   ]),
-  ...group("agents", "Terminal and commits", [
-    { id: "terminal.enabled", label: "Terminal on", keywords: "terminal shell on off code tab", about: "The guarded terminal in the Code tab.", href: at("agents", "jump-terminal-terminal-on"), ownerOnly: true },
-    { id: "code.folders", label: "Folders Code can use", keywords: "code folders repositories roots local repos add folder", about: "The folders the Code tab may list and review.", href: at("agents", "jump-terminal-folders-code-can-use"), ownerOnly: true },
-    { id: "terminal.folders", label: "Terminal folder", keywords: "terminal folder roots", about: "Folders the terminal may open.", href: at("agents", "jump-terminal-terminal-folder"), ownerOnly: true },
-    { id: "terminal.branch-prefix", label: "Branch prefix for agent work", keywords: "branch prefix git agent", about: "The prefix of branches agents create.", href: at("agents", "jump-terminal-branch-prefix-for-agent-work"), ownerOnly: true },
-    { id: "terminal.sign", label: "Sign commits", keywords: "sign commits gpg signing", about: "Passes -S to git commit.", href: at("agents", "jump-terminal-sign-commits"), ownerOnly: true },
-  ]),
 
   // ── Connections ───────────────────────────────────────────────────────────
   ...group("connections", "Connected apps", [
@@ -216,9 +211,6 @@ export const SETTINGS_MAP: readonly SettingsMapEntry[] = [
   ...group("connections", "Sync people", [
     { id: "fetch.sync", label: "Sync people", keywords: "sync people contacts metadata fetch refresh", about: "Update real contacts only. Files and messages are saved when you ask.", href: at("connections", "jump-fetch-sync-people"), ownerOnly: true },
     { id: "fetch.lookback", label: "Look back", keywords: "look back days sync gap fetch", about: "How far back a sync reads after a gap: 1, 2, 3, 7, 14 or 30 days.", href: at("connections", "jump-fetch-look-back"), key: "fetch.lookbackDays", rule: { type: "int", min: 1, max: 30, values: [1, 2, 3, 7, 14, 30] }, ownerOnly: true },
-  ]),
-  ...group("connections", "Updates needing attention", [
-    { id: "data.failed", label: "Updates needing attention", keywords: "failed jobs errors retry sync background", about: "Connected apps that could not finish updating.", href: at("connections", "jump-failed-updates-needing-attention"), ownerOnly: true },
   ]),
   ...group("connections", "Editors & agents", [
     { id: "editors.connect", label: "Editors & agents", keywords: "editor vscode cursor claude code codex copilot mcp hooks connect", about: "Connect an editor or AI app to Ensemble (MCP and hooks).", href: at("connections", "jump-editors-editors-agents"), ownerOnly: true },
@@ -240,13 +232,10 @@ export const SETTINGS_MAP: readonly SettingsMapEntry[] = [
   ...group("notifications", "Nudges", [
     { id: "automations.review-notices", label: "Tell me when agent work waits for review", keywords: "automation review notification agent finished done", about: "A notification when an agent finishes a task and its work waits for you.", href: at("notifications", "jump-nudges-tell-me-when-agent-work-waits-for-review"), key: "automations.reviewNotices", rule: bool },
     { id: "nudges.enabled", label: "Quiet nudges", keywords: "nudges stale idle untouched reminders still relevant", about: "Items left alone ask whether they still matter.", href: at("notifications", "jump-nudges-ask-when-work-goes-quiet"), key: "staleNudge.enabled", rule: bool },
-    { id: "nudges.days", label: "Days before a quiet nudge", keywords: "nudge days untouched stale", about: "How long an item sits untouched first (1–180 days).", href: at("notifications", "jump-nudges-days-before-a-quiet-nudge"), key: "staleNudge.untouchedDays", rule: { type: "int", min: 1, max: 180 } },
+    { id: "nudges.days", label: "Days before a quiet nudge", keywords: "nudge days untouched stale", about: "How long an item sits untouched first (1–180 days).", href: at("notifications", "jump-nudges-ask-when-work-goes-quiet"), key: "staleNudge.untouchedDays", rule: { type: "int", min: 1, max: 180 } },
   ]),
   ...group("notifications", "Notifications on this device", [
-    { id: "reminders.desktop", label: "Notifications on this device", keywords: "desktop notifications push browser reminders pop up native app", about: "Reminders use browser notifications on the web and native notifications in the desktop app.", href: at("notifications", "jump-reminders-show-reminders-as-desktop-notifications"), key: "desktopReminders", rule: bool },
-  ]),
-  ...group("notifications", "Routines", [
-    { id: "routines.enabled", label: "Routines", keywords: "routines schedule scheduled recurring assistant work", about: "Work the assistant does on a schedule; off, none run.", href: at("notifications", "jump-routines-run-my-routines") },
+    { id: "reminders.desktop", label: "Desktop notifications", keywords: "desktop notifications push browser reminders pop up native app permission allow blocked", about: "Shown wherever this browser or the desktop app allows them; the bell keeps every one.", href: at("notifications", "jump-reminders-desktop-notifications") },
   ]),
 
   // ── Shortcuts ─────────────────────────────────────────────────────────────

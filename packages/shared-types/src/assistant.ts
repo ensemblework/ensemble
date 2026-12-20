@@ -157,7 +157,8 @@ export const AppearanceSettings = z.object({
   motion: MotionTheme.default("expressive"),
   reduceMotion: z.boolean().default(false),
   sidebarAutoCollapse: z.boolean().default(false),
-  pagesPanelSide: z.enum(["left", "right"]).default("left"),
+  /** Which side the pages panel opens on; right until the person picks a side. */
+  pagesPanel: z.enum(["left", "right"]).default("right"),
   /** Ensemble's right-click menu; off, the browser's own menu shows everywhere. */
   contextMenu: z.boolean().default(true),
   /** Curated accent. Ignored while accentCustom is set. */
@@ -608,11 +609,6 @@ export const AutomationSettings = z.preprocess(legacyAutomations, z.object({
 }));
 export type AutomationSettings = z.infer<typeof AutomationSettings>;
 
-/** Routines: work the assistant does on a schedule. Off, none run and the Routines page is hidden. */
-export const RoutineSettings = z.object({
-  enabled: z.boolean().default(true),
-});
-export type RoutineSettings = z.infer<typeof RoutineSettings>;
 
 /** How long an open item can sit untouched before Ensemble asks if it still matters. */
 export const StaleNudgeSettings = z.object({
@@ -733,12 +729,10 @@ export const Settings = z.object({
   completedRetentionDays: z.number().int().min(1).max(365).default(60),
   /** Done tasks newer than this stay on the Context graph. 0 hides them until "Completed" is ticked. */
   contextReviewDays: z.number().int().min(0).max(365).default(14),
-  desktopReminders: z.boolean().default(false),
   terminal: TerminalSettingsShape.default({}),
   code: CodeSettingsShape.default({}),
   fetch: FetchSettings.default({}),
   quietHours: QuietHours.default({}),
-  routines: RoutineSettings.default({}),
   staleNudge: StaleNudgeSettings.default({}),
   automations: AutomationSettings.default({}),
   connections: z.record(ConnectorId, ConnectionSettings).default({}),

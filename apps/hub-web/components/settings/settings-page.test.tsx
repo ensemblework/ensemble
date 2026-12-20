@@ -592,7 +592,7 @@ test("with drawing tools hidden on this device, a Handwriting link waits for the
   window.localStorage.setItem("ensemble.drawing-tools", "off");
   const view = await mount("http://localhost/settings?tab=handwriting", { "/api/shell": { user: { id: "u1", name: "Mira Chen" }, space: null, modules: "drawings" } });
   try {
-    await until(() => new URL(window.location.href).searchParams.get("tab") === "appearance", "Appearance");
+    await until(() => new URL(window.location.href).searchParams.get("tab") === "account", "Account");
     assert.equal(window.location.hash, "#this-device");
     await until(() => Boolean(document.getElementById("this-device")), "the This device card");
     assert.match(document.getElementById("this-device")!.textContent ?? "", /Pen and drawing tools on this device/);

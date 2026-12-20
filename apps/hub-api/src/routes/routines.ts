@@ -37,7 +37,8 @@ export async function routineRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/routines", async (request, reply) => {
     if (!owner(request, reply)) return reply;
     const settings = await loadSettings(prisma, request.userId);
-    return { routines: await listRoutines(prisma, request.userId), enabled: settings.routines.enabled, timezone: settings.timezone };
+    // `enabled` is always true (an active routine runs); the phone app and older desktop apps still read it.
+    return { routines: await listRoutines(prisma, request.userId), enabled: true, timezone: settings.timezone };
   });
 
   app.post("/api/routines", async (request, reply) => {
@@ -86,8 +87,6 @@ export async function routineRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/routines/:id/run", async (request, reply) => {
     if (!owner(request, reply)) return reply;
     const { id } = request.params as { id: string };
-    const settings = await loadSettings(prisma, request.userId);
-    if (!settings.routines.enabled) return reply.code(409).send({ error: "Routines are off. Turn them on in Settings › Notifications." });
     try {
       const row = await findRoutine(prisma, request.userId, id);
       if (row.lastStatus === "running" && row.lastRunAt && Date.now() - row.lastRunAt.getTime() < 30 * 60_000) return reply.code(409).send({ error: "It is running now." });

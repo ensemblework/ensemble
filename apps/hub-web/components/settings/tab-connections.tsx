@@ -16,7 +16,6 @@ import { FetchSection } from "./fetching";
 import { PhonesSection } from "./phones";
 import { EditorsSection } from "./setup";
 import { ToolCatalogSection } from "../agent/tools-picker";
-import { FailedJobsSection } from "./sections";
 import { navigateSettings, useSettingsLocation } from "./url-state";
 import { useSpaceAccess } from "@/lib/access";
 
@@ -62,9 +61,6 @@ export function ConnectionsTab({ settings, patch }: { settings: Settings; patch:
       </div>
       <div id="fetch" className="scroll-mt-6">
         <FetchSection settings={settings} patch={patch} />
-      </div>
-      <div id="failed" className="scroll-mt-6">
-        <FailedJobsSection />
       </div>
       <div id="imports" className="scroll-mt-6 empty:hidden">
         <ImportsCard onImport={() => setImporting({})} />
