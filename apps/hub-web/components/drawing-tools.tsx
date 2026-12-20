@@ -25,23 +25,24 @@ export function useHideDrawingTools(): () => void {
   const toast = useToast();
   return useCallback(() => {
     setDeviceDrawingTools(false);
-    toast("Drawing tools hidden on this device. Turn them on again in Settings › Appearance.", {
+    toast("Drawing tools hidden on this device. Turn them on again in Settings › Account.", {
       action: { label: "Undo", run: () => setDeviceDrawingTools(true) },
     });
   }, [toast]);
 }
 
 /**
- * Settings › Appearance › This device. Shown whenever the space has drawings, whatever the switch, so it can be
- * turned back on after the Handwriting tab and every Draw button are gone.
+ * Settings › Account › This device. Shown whenever the space has drawings, whatever the switch, so it can be
+ * turned back on after the Handwriting tab and every Draw button are gone. Saved on this device only
+ * (lib/drawing-tools.ts), never in the account's settings.
  */
 export function DrawingToolsRow() {
   const on = useDeviceDrawingTools();
   return (
     <SettingRow
       title="Pen and drawing tools on this device"
-      description="Draw buttons, pen writing, Annotate and writing spaces."
-      info="Only this device. Ink made on your other devices still shows here and its pages keep working, and the assistant can still write or draw like you."
+      description="Turns on draw buttons, pen writing, Annotate and writing spaces here."
+      info="Your other devices keep their own choice. Ink made on them still shows here and its pages keep working, and the assistant can still write or draw like you."
     >
       <Toggle label="Pen and drawing tools on this device" checked={on} onChange={setDeviceDrawingTools} />
     </SettingRow>

@@ -131,7 +131,7 @@ test("unsafe, unknown and malformed changes are refused with the link instead", 
   await refuse("data.delete", true, /for the person to change/);
   await refuse("assistant.writePolicy", "immediate", /no such setting/);
   await refuse("models.easy.model", "gpt-9", /no such setting/);
-  await refuse("terminal.enabled", false, /for the person to change/);
+  await refuse("terminal.enabled", false, /no such setting/);
   await refuse("timezone", "Mars/Olympus", /IANA time zone/);
   await refuse("quietHours.from", "9pm", /HH:MM/);
   await refuse("appearance.theme", "invalid", /dark|light|system/);

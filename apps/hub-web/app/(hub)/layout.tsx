@@ -76,7 +76,7 @@ function Frame({ children }: { children: React.ReactNode }) {
   const [drawer, setDrawer] = useState(false);
   const [pagesOpen, setPagesOpen] = useState(() => pathname.startsWith("/pages"));
   const [appearance] = usePersistentState<AppearanceSettings>(APPEARANCE_KEY, DEFAULT_APPEARANCE);
-  const panelSide = appearance.pagesPanelSide;
+  const panelSide = appearance.pagesPanel;
   useEffect(() => {
     const root = document.documentElement;
     if (pagesOpen) root.dataset.pagesPanel = panelSide;
@@ -91,9 +91,9 @@ function Frame({ children }: { children: React.ReactNode }) {
   }, []);
   useEffect(() => { setPagesOpen(!window.matchMedia("(max-width: 767px)").matches && pathname.startsWith("/pages")); }, [pathname]);
   const pagesPanel = pagesOpen ? <PagesPanel side={panelSide} onClose={() => setPagesOpen(false)} onSide={() => {
-    const next = { ...appearance, pagesPanelSide: panelSide === "left" ? "right" as const : "left" as const };
+    const next = { ...appearance, pagesPanel: panelSide === "left" ? "right" as const : "left" as const };
     publishAppearance(next);
-    void api.saveSettings({ appearance: { pagesPanelSide: next.pagesPanelSide } }).catch(() => undefined);
+    void api.saveSettings({ appearance: { pagesPanel: next.pagesPanel } }).catch(() => undefined);
   }} /> : null;
   const [Peek, setPeek] = useState<typeof peekPanel>(() => peekPanel);
   const [palette, setPalette] = useState(false);

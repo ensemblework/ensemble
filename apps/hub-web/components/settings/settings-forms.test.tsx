@@ -213,16 +213,18 @@ test("a computer that only reports UTC shows the saved zone, which stays", async
   }
 });
 
-test("desktop reminders only turn on when the browser allows notifications, and say how to allow them", async () => {
+test("desktop notifications have no switch: Allow asks once, a block shows a status, never a second ask", async () => {
   const original = (globalThis as { Notification?: unknown }).Notification;
   const shown: string[] = [];
   let permission: NotificationPermission = "denied";
   let answer: NotificationPermission = "denied";
+  let asked = 0;
   class FakeNotification {
     static get permission() {
       return permission;
     }
     static async requestPermission() {
+      asked += 1;
       permission = answer;
       return answer;
     }
@@ -232,51 +234,34 @@ test("desktop reminders only turn on when the browser allows notifications, and 
   }
   (globalThis as { Notification?: unknown }).Notification = FakeNotification;
   try {
-    const patches: Array<Record<string, unknown>> = [];
-    const blocked = await render(<RemindersSection settings={Settings.parse({ desktopReminders: true })} patch={(value) => patches.push(value)} />);
+    const blocked = await render(<RemindersSection />);
     try {
-      const toggle = blocked.host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Desktop reminders"]')!;
-      // On for the account but blocked here: the one switch shows it on and turns it off.
-      assert.equal(toggle.getAttribute("aria-checked"), "true", "on for the account, though this browser blocks it");
-      assert.match(blocked.host.textContent ?? "", /blocking notifications/);
-      assert.match(blocked.host.textContent ?? "", /Notifications to Allow/);
-      assert.match(blocked.host.querySelector('[role="alert"]')?.textContent ?? "", /can't show them/);
-      assert.equal(toggle.disabled, false);
-      assert.equal(Array.from(blocked.host.querySelectorAll("button")).some((button) => button.textContent === "Switch them off"), false, "no second control for the same setting");
-      await act(async () => toggle.click());
-      assert.equal(JSON.stringify(patches), JSON.stringify([{ desktopReminders: false }]));
-      patches.length = 0;
+      assert.equal(blocked.host.querySelector('[role="switch"]'), null, "no Ensemble switch");
+      assert.match(blocked.host.textContent ?? "", /Blocked/);
+      assert.match(blocked.host.textContent ?? "", /stay in the bell/);
+      assert.equal(Array.from(blocked.host.querySelectorAll("button")).some((button) => button.textContent === "Allow"), false, "no ask after a denial");
     } finally {
       await blocked.done();
     }
 
     permission = "default";
-    answer = "denied";
-    const asking = await render(<RemindersSection settings={Settings.parse({ desktopReminders: false })} patch={(value) => patches.push(value)} />);
-    try {
-      const toggle = asking.host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Desktop reminders"]')!;
-      await act(async () => toggle.click());
-      assert.equal(patches.length, 0, "refused in the browser, so the setting stays off");
-      assert.match(asking.host.textContent ?? "", /blocking notifications/);
-    } finally {
-      await asking.done();
-    }
-
-    permission = "default";
     answer = "granted";
-    const allowed = await render(<RemindersSection settings={Settings.parse({ desktopReminders: false })} patch={(value) => patches.push(value)} />);
+    const allowing = await render(<RemindersSection />);
     try {
-      const toggle = allowed.host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Desktop reminders"]')!;
-      await act(async () => toggle.click());
-      assert.deepEqual(patches, [{ desktopReminders: true }]);
-      assert.deepEqual(shown, ["Ensemble"], "a test notification shows it works");
+      const allow = Array.from(allowing.host.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Allow")!;
+      await act(async () => allow.click());
+      assert.equal(asked, 1);
+      assert.deepEqual(shown, ["Ensemble"], "a first notification shows it works");
+      assert.match(allowing.host.textContent ?? "", /On/);
+      assert.equal(Array.from(allowing.host.querySelectorAll("button")).some((button) => button.textContent === "Allow"), false);
     } finally {
-      await allowed.done();
+      await allowing.done();
     }
   } finally {
     (globalThis as { Notification?: unknown }).Notification = original;
   }
 });
+
 
 test("segmented choices are one tab stop and arrow keys move the choice", async () => {
   function Harness() {
@@ -301,7 +286,7 @@ test("segmented choices are one tab stop and arrow keys move the choice", async 
 test("the app font list is a radio group with the saved font checked, and Reset appearance can be undone", async () => {
   window.localStorage.setItem(APPEARANCE_KEY, JSON.stringify({ ...DEFAULT_APPEARANCE, font: "georgia", textScale: 120 }));
   const patches: Array<{ appearance?: { font?: string; textScale?: number } }> = [];
-  // The shell is loaded: the space has drawings, so the This device card shows with its switch.
+  // The shell is loaded and the space has drawings: the drawing tools switch still lives in Account, not here.
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(["shell"], { user: { id: "u1" }, space: null, modules: "drawings" });
   const view = await render(
@@ -312,7 +297,9 @@ test("the app font list is a radio group with the saved font checked, and Reset 
     </QueryClientProvider>,
   );
   try {
-    assert.ok(view.host.querySelector('#this-device [role="switch"][aria-label="Pen and drawing tools on this device"]'), "this device's drawing tools switch");
+    assert.equal(view.host.querySelector('[aria-label="Pen and drawing tools on this device"]'), null, "pen and drawing tools are in Account");
+    const side = view.host.querySelector<HTMLElement>('[aria-label="Pages panel position"]')!;
+    assert.match(side.querySelector('[aria-checked="true"], [aria-pressed="true"]')?.textContent ?? "", /Right/, "the pages panel opens on the right by default");
     const group = view.host.querySelector<HTMLElement>('[role="radiogroup"][aria-labelledby="app-font-label"]')!;
     assert.ok(group);
     const fonts = () => Array.from(group.querySelectorAll<HTMLButtonElement>('[role="radio"]'));

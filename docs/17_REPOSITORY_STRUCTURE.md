@@ -155,7 +155,7 @@ apps/hub-api/src/
 ├── research/                 Research tools: deep research, papers, GitHub, quotes (docs/11)
 ├── docs-helper/              Public docs helper answering from the published docs (docs/40)
 ├── mcp-oauth/                OAuth for the hosted /mcp
-├── labels/, notifications/, prompts/   Board labels; Needs me notifications; Settings → Prompts registry
+├── labels/, notifications/, prompts/   Board labels; Needs me notifications; the prompts registry (`GET /api/prompts`)
 ├── services/                 Shared task and record writes
 ├── test/                     HTTP harness, route coverage, temporary folders
 └── lib/                      auth, undo, ledger, redis, sse, prisma, secrets, blob store, office, …

@@ -17,7 +17,7 @@ import { defineTool, toolOk, ToolBlockedError, type ToolContext } from "../types
 
 const LOOK_ONLY =
   "Look only: to change code, the person's editor works through Ensemble's MCP, or the person assigns the task to an agent.";
-const FOLDERS_SETTING = "/settings?tab=agents#jump-terminal-folders-code-can-use";
+const FOLDERS_SETTING = "/code";
 
 async function codeAccess(ctx: ToolContext): Promise<void> {
   if (ctx.modules !== undefined && !hasModule(ctx.modules, "code")) {
@@ -35,7 +35,7 @@ export const workspaceTools = [
   defineTool({
     name: "hub_list_code_folders",
     area: "context",
-    description: `The Code tab's folders (Settings → Folders Code can use, the Ensemble workspace, agent checkouts) and the git repositories in them, with a link to review each one's uncommitted changes. ${LOOK_ONLY}`,
+    description: `The Code tab's folders (those opened in Code, the Ensemble workspace, agent checkouts) and the git repositories in them, with a link to review each one's uncommitted changes. ${LOOK_ONLY}`,
     input: z.object({}),
     isWrite: false,
     risk: "low",
@@ -60,7 +60,7 @@ export const workspaceTools = [
         ...(repos.length > 30 ? { moreRepositories: repos.length - 30 } : {}),
         addFolders: FOLDERS_SETTING,
       };
-      const none = saved.length ? "" : " No Code folders are saved yet; the person adds them in Settings.";
+      const none = saved.length ? "" : " No Code folders are saved yet; the person opens one in the Code tab (Open a folder).";
       return toolOk(`${saved.length} Code folder(s), ${repos.length} repositor${repos.length === 1 ? "y" : "ies"}.${none}`, data, { href: "/code#local-repositories" });
     },
   }),

@@ -41,6 +41,23 @@
   background: rgb(var(--accent-rgb) / 0.14);
   color: var(--ink);
 }
+.folder-picker-roots {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.folder-picker-roots-head {
+  padding: 0 8px 4px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 500;
+}
+.folder-picker-root {
+  padding-right: 2px;
+}
 .folder-picker-main {
   display: flex;
   min-width: 0;

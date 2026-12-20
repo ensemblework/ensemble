@@ -172,7 +172,7 @@ export async function codeFolderHere(app: FastifyInstance, plan: LocalPlan): Pro
     const folder = await allowedRepo(expandHome(plan.assign.folder), await codeRepoRoots(app.prisma, env.ENSEMBLE_DEV_USER_ID));
     return { ...plan, assign: { ...plan.assign, folder } };
   } catch (error) {
-    if (error instanceof GitError) return { code: "UNKNOWN_FOLDER", message: `${error.message} Add the folder under Settings, Folders Code can use, on this computer.` };
+    if (error instanceof GitError) return { code: "UNKNOWN_FOLDER", message: `${error.message} Open the folder in Code on this computer first.` };
     throw error;
   }
 }
@@ -329,7 +329,7 @@ export async function cloudTurnFolder(app: FastifyInstance, spec: Pick<JobSpec, 
   try {
     return { folder: await allowedRepo(expandHome(spec.codeFolder.trim()), await codeRepoRoots(app.prisma, env.ENSEMBLE_DEV_USER_ID)) };
   } catch (error) {
-    if (error instanceof GitError) return { folderProblem: `${error.message} Add the folder under Settings, Folders Code can use, on this computer.` };
+    if (error instanceof GitError) return { folderProblem: `${error.message} Open the folder in Code on this computer first.` };
     return { folderProblem: "This computer could not read that folder." };
   }
 }

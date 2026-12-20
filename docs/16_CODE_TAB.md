@@ -139,7 +139,7 @@ Editor toolbars and code keep their own horizontal scrolling.
 
 ### Folders Code can use
 
-*Settings → Folders Code can use* (`settings.code.roots`) is separate from the terminal's list (`settings.terminal.roots`, §5); neither reads the other (`apps/hub-api/src/lib/code-folders.ts`).
+*Folders Code can use* (`settings.code.roots`; a folder joins when it is opened in Code, and Open a folder lists them with Remove on this Ensemble, since remote and cloud tasks may work only in them) is separate from the terminal's list (`settings.terminal.roots`, §5); neither reads the other (`apps/hub-api/src/lib/code-folders.ts`).
 
 - A folder is checked when added (`POST /api/code/folders/resolve`, and again when Settings saves): no `..`, no system, account or mount folder, no folder holding your home folder or Ensemble's data, no dotfile or dot-folder in your home folder, no link leading out of home (the terminal's rule too, §5). It is stored as its real path. The desktop app's native picker goes through the Tauri dialog plugin (`lib/desktop-dialog.ts`).
 - Every saved folder is checked again on each use, so a folder later swapped for a link is skipped.
@@ -170,7 +170,7 @@ Imports read bounded colour data and never execute extension scripts. Local cach
 
 ## Where Code runs
 
-**On the computer** (desktop app or a local server), Code works on the folders in *Settings → Folders Code can use* and Ensemble's workspace through `/api/code/*`.
+**On the computer** (desktop app or a local server), Code works on the folders in *Folders Code can use* and Ensemble's workspace through `/api/code/*`.
 
 **On Ensemble on the web**, the server's own folders, repository operations and shell are operator-only (`lib/hosted-access.ts`); `/api/shell` reports this as `hostCode` (`canUseHostCredentials`, `routes/views.ts`).
 
@@ -210,7 +210,7 @@ Open **Source control** to choose what to commit. It groups **changes from this 
 
 The subject follows the 50/72 guide (counter amber past 50, red past 72; description lines over 72 counted), the description is Markdown with *Write | Preview*, and `Co-authored-by: Ensemble agent (<model>) <agent@ensemble.local>` is added when the run's files are included (a box turns it off). Committing run files with undecided changes asks first. Drafts are kept per run on this device.
 
-The commit is built from **exactly the ticked paths** (`POST /api/code/commit-paths`): a throwaway index from HEAD, each file stored as on disk (`hash-object --no-filters`, so no repository filter runs), hooks never run, and HEAD moves only if it has not moved. Other staged work stays staged. The author is your git config, else your Ensemble account's name and email.
+Signing follows git's own `commit.gpgSign`; Ensemble adds no signing flag. The commit is built from **exactly the ticked paths** (`POST /api/code/commit-paths`): a throwaway index from HEAD, each file stored as on disk (`hash-object --no-filters`, so no repository filter runs), hooks never run, and HEAD moves only if it has not moved. Other staged work stays staged. The author is your git config, else your Ensemble account's name and email.
 
 *Push* runs `git push -u origin HEAD` with the computer's own git sign-in and hooks off, and asks before pushing to the default branch (origin's HEAD). *Pull request* (GitHub remotes) starts from the repository's template (`.github/pull_request_template.md` and the usual places) or the agent's report, with a base branch and *Draft*, and opens it through GitHub's API (`POST /api/code/pull-request`) using the git token in Settings, the GitHub connection, or `gh auth token`.
 
@@ -249,12 +249,12 @@ Developer tools (`python`, `pip`, `uv`, `node`, `npm`, `pnpm`, `pytest`, `make`,
 Destructive commands (`git reset --hard`, `git clean`, `git restore`, `git checkout --`, deleting a branch, a forced push, `rm -r`) need you to type `yes`. Built in: `cd`, `pwd`, `clear`, `help`, `exit` (closes the panel).
 #### Where
 
-any folder *Open a folder* accepts (`openableFolder` in `lib/code-folders.ts`): never a disk or a mount (`/Volumes/<disk>`, `/mnt/<disk>`), a system folder (also `/proc`, `/sys`, `/boot`, `/run`), the folder of all accounts or another account's (`/Users`, `/home`, `/root`), a shared folder itself (`/srv`, `/mnt`, `/media`), the home folder or a folder holding it, keys or app data, a folder holding Ensemble's data or keys (`holdsReason` in `workspace/guard.ts`), a dot-folder in the home folder, a link named directly or Ensemble's own code. Ensemble's workspace, folders tasks ran in and folders added in *Settings → Terminal and commits* are each one scope; any other folder is its own (`scopeFor` in `workspace/terminal-exec.ts`, shared by both terminals). Commands run under the computer's OS sandbox ([24](24_DESKTOP_SANDBOXING.md)): files change only inside the folder; home and app data are unreadable.
+any folder *Open a folder* accepts (`openableFolder` in `lib/code-folders.ts`): never a disk or a mount (`/Volumes/<disk>`, `/mnt/<disk>`), a system folder (also `/proc`, `/sys`, `/boot`, `/run`), the folder of all accounts or another account's (`/Users`, `/home`, `/root`), a shared folder itself (`/srv`, `/mnt`, `/media`), the home folder or a folder holding it, keys or app data, a folder holding Ensemble's data or keys (`holdsReason` in `workspace/guard.ts`), a dot-folder in the home folder, a link named directly or Ensemble's own code. Ensemble's workspace, folders tasks ran in and the saved terminal folders (`settings.terminal.roots`) are each one scope; any other folder is its own (`scopeFor` in `workspace/terminal-exec.ts`, shared by both terminals). Commands run under the computer's OS sandbox ([24](24_DESKTOP_SANDBOXING.md)): files change only inside the folder; home and app data are unreadable.
 
 From the web, a computer without a working sandbox refuses commands (`ensemble sandbox setup`). 15 minutes per command; the web shows up to 1 MB of output.
 - **Record**: the computer's ledger records that a command ran (arguments, folder, exit code; `via: "web"` from the web), **never its output**. Ensemble on the web records which computer ran a command, and keeps output only while you read it (an hour at most, in Redis).
 
-*Settings → Terminal and commits* can turn the terminal off on the computer; *Terminal from the web* (Settings → This computer, or `ensemble web terminal off`) turns off only the web's.
+The terminal pane's ••• menu (the owner's, this Ensemble's terminal) turns it off and removes saved terminal folders (`settings.terminal.roots`); a terminal that is off says so with Turn it on; *Terminal from the web* (Settings → This computer, or `ensemble web terminal off`) turns off only the web's.
 
 ### Addresses
 

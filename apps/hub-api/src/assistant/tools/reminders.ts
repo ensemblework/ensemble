@@ -48,10 +48,7 @@ export const reminderTools = [
       const reminder = await inTransaction(ctx, (tx) =>
         createReminder(tx, ctx.userId, { ...input, timeZone: ctx.settings.timezone }, "agent"),
       );
-      const desktop = ctx.settings.desktopReminders
-        ? ""
-        : " Desktop notifications are off; the reminder still appears in Ensemble. Turn them on in Settings → Reminders to also alert this computer.";
-      return toolOk(`Reminder ready: ${reminder.title}.${desktop}`, {
+      return toolOk(`Reminder ready: ${reminder.title}.`, {
         reminder: { id: reminder.id, title: reminder.title, dueDate: reminder.dueDate, dueTime: reminder.dueTime },
       }, { invalidate: ["reminders"] });
     },

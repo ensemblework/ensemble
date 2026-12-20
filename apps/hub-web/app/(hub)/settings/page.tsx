@@ -71,7 +71,7 @@ export default function SettingsPage() {
   const drawingsModule = useOpenModuleState("drawings");
   useEffect(() => {
     if (drawings !== false || drawingsModule === null || location.tab !== "handwriting") return;
-    navigateSettings(drawingsModule ? { tab: "appearance", anchor: "this-device" } : { tab: "account" });
+    navigateSettings(drawingsModule ? { tab: "account", anchor: "this-device" } : { tab: "account" });
   }, [drawings, drawingsModule, location.tab]);
   useEffect(() => {
     if (nodes.ready && !nodes.offered && location.tab === "nodes") navigateSettings({ tab: "account" });
