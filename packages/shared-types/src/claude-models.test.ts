@@ -91,3 +91,26 @@ test("through a custom endpoint, the endpoint's own list and the named models de
   assert.deepEqual(claudeCodeModelsFrom(null, "2.1.304", { custom: true }).map((model) => model.id), ["default"]);
   assert.ok(claudeCodeModelsFrom(THROUGH_PROXY.slice(0, 1), "2.1.304").some((model) => model.id === "claude-haiku-4-5"), "signed in with Anthropic, the table still follows");
 });
+
+test("availableModels matches as Claude Code does: families, version prefixes, full ids, and [] for the default only", () => {
+  const signedIn = THROUGH_PROXY.slice(0, 3).map((row) => ({ ...row, resolvedModel: row.resolvedModel.replace("[1m]", "") }));
+  const ids = (allowlist: string[], custom = false) => claudeCodeModelsFrom(signedIn, "2.1.304", { allowlist, custom }).map((model) => model.id);
+  assert.deepEqual(ids(["claude-sonnet-5"]), ["default", "sonnet"], "a version prefix keeps Sonnet 5.5 and adds no Sonnet 5 of its own (an Anthropic sign-in with a managed list)");
+  assert.deepEqual(ids(["claude-sonnet-5"], true), ["default", "sonnet"], "the same through a gateway");
+  assert.deepEqual(ids(["sonnet", "opus"]), ["default", "opus", "sonnet"], "families");
+  assert.deepEqual(ids(["sonnet", "claude-sonnet-4-6"]), ["default", "claude-sonnet-4-6"], "a specific entry turns its family's wildcard off");
+  assert.deepEqual(ids(["claude-opus-5-5-20261101"]), ["default"].concat("claude-opus-5-5-20261101"), "a full id Claude Code did not list is offered by its name");
+  assert.deepEqual(ids(["opus[1m]", "anthropic.claude-sonnet-5-5-v1:0"]), ["default", "opus", "sonnet"], "[1m] and a vendor prefix spell the same model");
+  assert.deepEqual(ids([]), ["default"], "[] blocks every named model");
+  assert.deepEqual(ids(["claude-fable-5"]), ["default", "claude-fable-5"], "Fable is not listed here, so the entry is offered");
+});
+
+test("a gateway's own spellings match Claude Code's models, and names that match nothing leave Claude Code's list as it is", () => {
+  const listed = THROUGH_PROXY.slice(0, 3);
+  const openRouter = claudeCodeModelsFrom(listed, "2.1.304", { custom: true, offered: ["anthropic/claude-opus-5.5", "anthropic/claude-sonnet-5.5", "openai/gpt-6"] });
+  assert.deepEqual(openRouter.map((model) => model.id), ["default", "opus", "sonnet"], "anthropic/ prefixes are the same models; nothing raw is added");
+  const bedrockStyle = claudeCodeModelsFrom(listed, "2.1.304", { custom: true, offered: ["us.anthropic.claude-sonnet-5-5-v1:0"] });
+  assert.deepEqual(bedrockStyle.map((model) => model.id), ["default", "sonnet"]);
+  const liteLlm = claudeCodeModelsFrom(listed, "2.1.304", { custom: true, offered: ["team-claude-big", "team-claude-small"] });
+  assert.deepEqual(liteLlm.map((model) => model.id), ["default", "opus", "sonnet"], "a gateway's own aliases: Claude Code's list, not raw names");
+});

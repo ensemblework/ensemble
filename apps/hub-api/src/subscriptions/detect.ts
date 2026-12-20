@@ -390,7 +390,7 @@ async function probeClaude(): Promise<SubscriptionAgent | null> {
     quickRun(found.path, ["--help"]),
     claudeControl(found.path).catch(() => null),
     // Only where no `availableModels` already says which models run.
-    setup.allowlist?.length ? Promise.resolve(null) : endpointModels(setup).catch(() => null),
+    setup.allowlist !== null ? Promise.resolve(null) : endpointModels(setup).catch(() => null),
   ]);
   const installed = firstVersion(version.stdout);
   const efforts = claudeEfforts(help.stdout);
@@ -420,7 +420,7 @@ export function claudeFindings(
     custom: setup.endpoint !== null,
   });
   // Only names in `availableModels` run: a typed one would be refused.
-  const typedModels = !setup.allowlist?.length;
+  const typedModels = setup.allowlist === null;
   if (setup.endpoint) {
     // A gateway or cloud provider brings its own key or credentials: there is no Anthropic sign-in to ask for.
     return {

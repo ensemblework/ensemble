@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { endpointModels, endpointOf, readClaudeSetup, runKeyHelper, type ClaudeSetup } from "./claude-setup.js";
+import { clearKeyHelperCache, endpointModels, endpointOf, helperKey, keyHelperTtl, readClaudeSetup, runKeyHelper, type ClaudeSetup } from "./claude-setup.js";
 import { CLAUDE_ENDPOINT_NOTE, claudeFindings } from "./detect.js";
 
 /** A home with `~/.claude/settings.json` and a managed-settings folder, as Claude Code finds them. */
@@ -112,6 +112,7 @@ async function gateway(answer: (path: string) => { status: number; body?: unknow
 const setupFor = (base: string, extra: Partial<ClaudeSetup> = {}, env: Record<string, string> = {}): ClaudeSetup => ({ endpoint: "gateway", allowlist: null, configured: [], keyHelper: null, ...extra, env: { ANTHROPIC_BASE_URL: base, ...env } });
 
 test("the gateway's model list is asked with the key Claude Code sends", async () => {
+  clearKeyHelperCache();
   const server = await gateway((path) => (path.startsWith("/proxy/v1/models") ? { status: 200, body: { data: [{ id: "claude-opus-5-5", type: "model" }, { id: "claude-sonnet-5-5" }, { id: "claude-opus-5-5" }] } } : { status: 404 }));
   try {
     const helped = await endpointModels(setupFor(`${server.base}/proxy/`, { keyHelper: "helper" }, { ANTHROPIC_CUSTOM_HEADERS: "X-Team: blue\nbroken line" }), { keyHelper: async () => "helper-key" });
@@ -133,10 +134,38 @@ test("the gateway's model list is asked with the key Claude Code sends", async (
   }
 });
 
+test("a helper that gives no key skips the endpoint, and only a refused key counts as refused", async () => {
+  clearKeyHelperCache();
+  const server = await gateway(() => ({ status: 401, body: { error: "A local proxy API key is required" } }));
+  try {
+    assert.equal(await endpointModels(setupFor(server.base, { keyHelper: "slow-sso-helper" }), { keyHelper: async () => null }), null);
+    assert.equal(server.seen.length, 0, "the endpoint is not asked without the key Claude Code would send");
+    assert.equal(await endpointModels(setupFor(server.base)), null, "a keyless 401 says nothing about Claude Code's own sign-in");
+    assert.deepEqual(await endpointModels(setupFor(server.base, {}, { ANTHROPIC_CUSTOM_HEADERS: "Authorization: Bearer from-headers" })), { refused: true }, "a key in the custom headers counts");
+  } finally {
+    await server.close();
+  }
+});
+
+test("the helper's key is kept for Claude Code's time to live, failures are not", async () => {
+  clearKeyHelperCache();
+  let runs = 0;
+  const run = async () => (++runs === 2 ? null : `key-${runs}`);
+  assert.equal(await helperKey("cmd", {}, run, 0), "key-1");
+  assert.equal(await helperKey("cmd", {}, run, 4 * 60_000), "key-1", "five minutes by default");
+  assert.equal(runs, 1);
+  assert.equal(await helperKey("cmd", {}, run, 5 * 60_000), null, "run again after it");
+  assert.equal(await helperKey("cmd", {}, run, 5 * 60_000 + 1), "key-3", "a failure is tried again next time");
+  assert.equal(keyHelperTtl({ CLAUDE_CODE_API_KEY_HELPER_TTL_MS: "900000" }), 900_000);
+  assert.equal(keyHelperTtl({ CLAUDE_CODE_API_KEY_HELPER_TTL_MS: "soon" }), 300_000);
+  clearKeyHelperCache();
+});
+
 test("a refused key, a redirect, other answers and non-gateways", async () => {
+  clearKeyHelperCache();
   const server = await gateway((path) => (path.startsWith("/refuses") ? { status: 401, body: { error: "A local proxy API key is required" } } : path.startsWith("/moves") ? { status: 302, location: "http://example.com/v1/models" } : path.startsWith("/openai") ? { status: 200, body: { object: "list", data: [{ id: "gpt-6" }, { id: "claude-sonnet-5.5" }] } } : { status: 500 }));
   try {
-    assert.deepEqual(await endpointModels(setupFor(`${server.base}/refuses`)), { refused: true });
+    assert.deepEqual(await endpointModels(setupFor(`${server.base}/refuses`, {}, { ANTHROPIC_AUTH_TOKEN: "wrong" })), { refused: true });
     assert.equal(await endpointModels(setupFor(`${server.base}/moves`, {}, { ANTHROPIC_API_KEY: "key" })), null, "the key never follows a redirect");
     assert.deepEqual(await endpointModels(setupFor(`${server.base}/openai`)), { ids: ["gpt-6", "claude-sonnet-5.5"] });
     assert.equal(await endpointModels(setupFor(`${server.base}/fails`)), null);
@@ -151,6 +180,11 @@ test("apiKeyHelper runs through the shell, with a time limit", { skip: process.p
   assert.equal(await runKeyHelper("printf '%s\\n' helper-key", {}), "helper-key");
   assert.equal(await runKeyHelper("exit 3", {}), null);
   assert.equal(await runKeyHelper("sleep 5", {}, 200), null);
+  const pidFile = join(mkdtempSync(join(tmpdir(), "helper-")), "pid");
+  assert.equal(await runKeyHelper(`sleep 30 & echo $! > ${pidFile}; wait`, {}, 300), null);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const grandchild = Number(readFileSync(pidFile, "utf8").trim());
+  assert.throws(() => process.kill(grandchild, 0), "what the helper started is stopped with it");
   assert.equal(await runKeyHelper('printf "%s" "$PROXY_KEY"', { PATH: process.env.PATH ?? "", PROXY_KEY: "from-settings" }), "from-settings", "with the settings' environment");
 });
 
@@ -177,4 +211,7 @@ test("a Claude Code on its own endpoint: its models, no Anthropic sign-in asked,
   assert.equal(signedIn.plan, "max");
   assert.equal(signedIn.endpoint, undefined);
   assert.ok(signedIn.models.some((model) => model.id === "claude-haiku-4-5"), "signed in with Anthropic, unchanged");
+  const none = claudeFindings({ signedIn: true, plan: "team" }, control, { endpoint: null, allowlist: [], configured: [] }, null, "2.1.304");
+  assert.deepEqual(none.models.map((model) => model.id), ["default"], "availableModels: [] leaves only the default");
+  assert.equal(none.typedModels, false);
 });

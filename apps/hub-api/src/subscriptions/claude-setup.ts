@@ -111,23 +111,38 @@ export function readClaudeSetup(options: { env?: NodeJS.ProcessEnv; home?: strin
   return { endpoint: endpointOf(env), allowlist, configured, env, keyHelper };
 }
 
-/** Runs `apiKeyHelper` as Claude Code does, through the shell, and returns what it prints. Null when it fails or takes too long. */
-export function runKeyHelper(command: string, env: Record<string, string>, timeoutMs = 5_000): Promise<string | null> {
+/**
+ * Runs `apiKeyHelper` as Claude Code does, through the system shell (`/bin/sh`, `cmd` on Windows), and returns
+ * what it prints. Null when it fails, prints more than a key, or takes too long; then its whole process group
+ * is stopped, so nothing it started keeps running.
+ */
+export function runKeyHelper(command: string, env: Record<string, string>, timeoutMs = 10_000): Promise<string | null> {
   return new Promise((resolve) => {
     let out = "";
-    const shell = process.platform === "win32" ? { program: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", command] } : { program: "/bin/sh", args: ["-c", command] };
-    let child;
+    let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(shell.program, shell.args, { cwd: tmpdir(), env, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+      child =
+        process.platform === "win32"
+          ? // `shell: true` runs `cmd.exe /d /s /c "<command>"` with the command's own quotes left as written.
+            spawn(command, { shell: true, cwd: tmpdir(), env, stdio: ["ignore", "pipe", "ignore"], windowsHide: true })
+          : spawn("/bin/sh", ["-c", command], { cwd: tmpdir(), env, stdio: ["ignore", "pipe", "ignore"], detached: true });
     } catch {
       resolve(null);
       return;
     }
+    const stop = () => {
+      try {
+        if (process.platform === "win32" && child.pid) spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore", windowsHide: true }).on("error", () => undefined);
+        else if (child.pid) process.kill(-child.pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL");
+      }
+    };
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      stop();
       resolve(null);
     }, timeoutMs);
-    child.stdout.on("data", (chunk: Buffer) => {
+    child.stdout?.on("data", (chunk: Buffer) => {
       if (out.length < 16_384) out += chunk.toString("utf8");
     });
     child.on("error", () => {
@@ -142,6 +157,29 @@ export function runKeyHelper(command: string, env: Record<string, string>, timeo
   });
 }
 
+/** How long Claude Code keeps the helper's answer: `CLAUDE_CODE_API_KEY_HELPER_TTL_MS`, five minutes by default. */
+export function keyHelperTtl(env: Record<string, string | undefined>): number {
+  const ms = Number.parseInt(env.CLAUDE_CODE_API_KEY_HELPER_TTL_MS ?? "", 10);
+  return Number.isFinite(ms) && ms > 0 ? ms : 5 * 60_000;
+}
+
+/** The helper's last answer per command, in memory only, kept as long as Claude Code keeps it. A failure is not kept. */
+const helperAnswers = new Map<string, { key: string; at: number }>();
+
+export function clearKeyHelperCache(): void {
+  helperAnswers.clear();
+}
+
+/** The helper's key, from memory while it is fresh, else from running it. */
+export async function helperKey(command: string, env: Record<string, string>, run: typeof runKeyHelper = runKeyHelper, now = Date.now()): Promise<string | null> {
+  const known = helperAnswers.get(command);
+  if (known && now - known.at < keyHelperTtl(env)) return known.key;
+  const key = await run(command, env);
+  if (key) helperAnswers.set(command, { key, at: now });
+  else helperAnswers.delete(command);
+  return key;
+}
+
 /** `ANTHROPIC_CUSTOM_HEADERS`: one `Name: value` per line. */
 function customHeaders(text: string | undefined): Record<string, string> {
   const headers: Record<string, string> = {};
@@ -153,13 +191,15 @@ function customHeaders(text: string | undefined): Record<string, string> {
   return headers;
 }
 
-/** The endpoint's answer: its model ids, or that it refused the key. */
+/** The endpoint's answer: its model ids, or that it refused the key it was sent. */
 export type EndpointModels = { ids: string[] } | { refused: true };
 
 /**
  * The gateway's own model list (`GET <ANTHROPIC_BASE_URL>/v1/models`, Anthropic's shape or OpenAI's), asked
- * with the key and headers Claude Code sends. Null when there is no gateway, it does not answer in time, or
- * it answers something else. A redirect is refused, so the key never goes to another address.
+ * with the key and headers Claude Code sends. Null when there is no gateway, `apiKeyHelper` gives no key (the
+ * endpoint is then not asked: a keyless 401 would say nothing about Claude Code's own key), it does not answer
+ * in time, or it answers something else. A refusal counts only when a key was sent. A redirect is refused, so
+ * the key never goes to another address.
  */
 export async function endpointModels(setup: ClaudeSetup, options: { timeoutMs?: number; keyHelper?: typeof runKeyHelper } = {}): Promise<EndpointModels | null> {
   if (setup.endpoint !== "gateway") return null;
@@ -173,15 +213,16 @@ export async function endpointModels(setup: ClaudeSetup, options: { timeoutMs?: 
   url.pathname = `${url.pathname.replace(/\/+$/, "")}/v1/models`;
   url.searchParams.set("limit", "1000");
   const headers: Record<string, string> = { ...customHeaders(setup.env.ANTHROPIC_CUSTOM_HEADERS), accept: "application/json", "anthropic-version": "2023-06-01" };
-  const helped = setup.keyHelper ? await (options.keyHelper ?? runKeyHelper)(setup.keyHelper, setup.env) : null;
-  if (helped) {
+  if (setup.keyHelper) {
+    const helped = await helperKey(setup.keyHelper, setup.env, options.keyHelper);
+    if (!helped) return null;
     headers["x-api-key"] = helped;
     headers.authorization = `Bearer ${helped}`;
   } else if (setup.env.ANTHROPIC_AUTH_TOKEN?.trim()) headers.authorization = `Bearer ${setup.env.ANTHROPIC_AUTH_TOKEN.trim()}`;
   else if (setup.env.ANTHROPIC_API_KEY?.trim()) headers["x-api-key"] = setup.env.ANTHROPIC_API_KEY.trim();
   try {
     const response = await fetch(url, { headers, redirect: "error", signal: AbortSignal.timeout(options.timeoutMs ?? 5_000) });
-    if (response.status === 401 || response.status === 403) return { refused: true };
+    if (response.status === 401 || response.status === 403) return headers["x-api-key"] || headers.authorization ? { refused: true } : null;
     if (!response.ok) return null;
     const body = (await response.json().catch(() => null)) as { data?: unknown; models?: unknown } | null;
     const rows = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : null;
