@@ -7,6 +7,7 @@ import { installGuard, removeGuard } from "./guard.js";
 import { activeRuns, holdWork } from "./work.js";
 import { adminPromptArgs } from "./darwin.js";
 import { platformFor } from "./select.js";
+import { appTrayShowing, noteTray, startTrayHelper } from "./tray-helper.js";
 import { run } from "./exec.js";
 
 let engine: AwakeEngine | null = null;
@@ -41,7 +42,9 @@ export async function startAwake(app: FastifyInstance): Promise<() => Promise<vo
   }
   await created.start();
   engine = created;
+  const stopTray = startTrayHelper({ appDataDir: dir, wanted: () => created.status().settings.tray, log: (message) => app.log.warn(message) });
   return async () => {
+    stopTray();
     engine = null;
     await created.stop();
   };
@@ -71,7 +74,10 @@ export async function countTurnAsWork(request: FastifyRequest, reply: FastifyRep
 /** This computer's keep-awake routes: the trays, Settings in the app and `ensemble awake` use them. */
 export async function awakeRoutes(app: FastifyInstance): Promise<void> {
 
-  app.get("/api/desktop/awake", async () => engine?.status() ?? storedStatus());
+  app.get("/api/desktop/awake", async (request) => {
+    noteTray(request.headers["x-ensemble-tray"]);
+    return { ...(engine?.status() ?? (await storedStatus())), desktopTray: appTrayShowing() };
+  });
 
   app.put("/api/desktop/awake", async (request, reply) => {
     const parsed = AwakeSettingsPatchSchema.safeParse(request.body ?? {});

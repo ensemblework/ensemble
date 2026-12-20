@@ -9,6 +9,7 @@ test("ensemble awake: parses each form", () => {
   assert.deepEqual(parseAwakeArgs(["off"]), { kind: "set", patch: { enabled: false } });
   assert.deepEqual(parseAwakeArgs(["lid", "off"]), { kind: "set", patch: { lid: false } });
   assert.deepEqual(parseAwakeArgs(["mute", "on"]), { kind: "set", patch: { mute: true } });
+  assert.deepEqual(parseAwakeArgs(["tray", "off"]), { kind: "set", patch: { tray: false } });
   assert.deepEqual(parseAwakeArgs(["max-hours", "3"]), { kind: "set", patch: { maxHours: 3 } });
   assert.ok("error" in parseAwakeArgs(["max-hours", "1.5"]));
   assert.deepEqual(parseAwakeArgs(["setup"]), { kind: "setup" });
@@ -41,6 +42,7 @@ test("ensemble awake: says what holds and what does not", () => {
   assert.match(text, /Lid close: not held yet: run `ensemble awake setup` once/);
   assert.match(text, /Battery: 64% on battery/);
   assert.match(text, /Longest hold: 2 hours/);
+  assert.match(text, /Tray icon for the runner: on/);
   assert.doesNotMatch(text, /—|--/);
 });
 

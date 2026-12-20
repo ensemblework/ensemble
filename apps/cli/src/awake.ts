@@ -21,7 +21,8 @@ export function parseAwakeArgs(args: string[]): AwakeCommand | { error: string }
     case "off":
       return second === undefined ? { kind: "set", patch: { enabled: first === "on" } } : { error: `\`${first}\` takes no value.` };
     case "lid":
-    case "mute": {
+    case "mute":
+    case "tray": {
       const on = flag(second);
       return on === null ? { error: `Say \`${first} on\` or \`${first} off\`.` } : { kind: "set", patch: { [first]: on } };
     }
@@ -71,6 +72,7 @@ export function formatAwake(status: AwakeStatus, command = "ensemble"): string {
   lines.push(`  Lid close: ${lid}`);
   lines.push(`  Mute when the lid closes: ${settings.mute ? "on" : "off"}`);
   lines.push(`  Longest hold: ${hours(settings.maxHours)}`);
+  lines.push(`  Tray icon for the runner: ${settings.tray === false ? "off" : "on"}`);
   if (status.battery.percent !== null) lines.push(`  Battery: ${status.battery.percent}%${status.battery.onBattery ? " on battery" : ""} (the hold ends below 20% on battery)`);
   if (status.heat.supported) lines.push(`  Heat: ${status.heat.hot ? "too hot, the hold ends" : "normal"}`);
   if (status.problem) lines.push(`  Problem: ${status.problem}`);

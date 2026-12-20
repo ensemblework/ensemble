@@ -191,7 +191,7 @@ test("switched off: the hold ends at once and the guard goes", async () => {
     assert.equal(status.state, "off");
     assert.ok(t.calls.includes("stop"));
     assert.equal(t.guard.removes, 1);
-    assert.deepEqual(JSON.parse(readFileSync(join(t.dir, "awake.json"), "utf8")), { enabled: false, lid: true, mute: true, maxHours: 2 });
+    assert.deepEqual(JSON.parse(readFileSync(join(t.dir, "awake.json"), "utf8")), { enabled: false, lid: true, mute: true, maxHours: 2, tray: true });
   } finally {
     await t.engine.stop();
     t.cleanup();

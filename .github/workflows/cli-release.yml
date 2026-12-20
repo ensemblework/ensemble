@@ -139,15 +139,29 @@ jobs:
         with:
           go-version: "1.24.x"
 
+      # The tray helper (apps/cli/tray, Rust): GTK 3 and AppIndicator on Linux, nothing more elsewhere.
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux tray libraries
+        if: startsWith(matrix.target, 'linux-')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev
+
       - name: Install the workspace
         run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma client
         run: pnpm db:generate
 
+      - name: Tray helper unit tests
+        if: matrix.target == 'darwin-arm64'
+        run: cargo test --locked --manifest-path apps/cli/tray/Cargo.toml
+
       - name: Package CLI
         env:
           ENSEMBLE_REQUIRE_LANDRUN: ${{ startsWith(matrix.target, 'linux-') && '1' || '' }}
+          ENSEMBLE_REQUIRE_TRAY: "1"
         run: node scripts/package-cli.mjs --target ${{ matrix.target }} --out dist/cli
 
       - name: Smoke packaged CLI
@@ -162,7 +176,7 @@ jobs:
           rm -rf "$smoke_dir"
           mkdir -p "$smoke_dir"
           tar -xzf "dist/cli/ensemble-cli-$VERSION-$TARGET.tar.gz" -C "$smoke_dir"
-          node scripts/smoke-cli-package.mjs "$smoke_dir/ensemble"
+          ENSEMBLE_REQUIRE_TRAY=1 node scripts/smoke-cli-package.mjs "$smoke_dir/ensemble"
 
       # Git Bash's GNU tar cannot read zip files, so Windows unpacks with PowerShell. Then install.ps1 installs
       # the archive, and must choose it for this runner's processor.
@@ -177,6 +191,7 @@ jobs:
           $smoke = Join-Path $PWD ".cli-package-smoke"
           if (Test-Path $smoke) { Remove-Item -Recurse -Force $smoke }
           Expand-Archive -Path "dist/cli/ensemble-cli-$env:VERSION-$env:TARGET.zip" -DestinationPath $smoke
+          $env:ENSEMBLE_REQUIRE_TRAY = "1"
           node scripts/smoke-cli-package.mjs (Join-Path $smoke "ensemble")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/smoke-install-ps1.mjs "dist/cli/ensemble-cli-$env:VERSION-$env:TARGET.zip"
