@@ -9,6 +9,7 @@
  */
 import type { FastifyInstance } from "fastify";
 import type { NodePeerRequest, NodeRoom, Prisma, PrismaClient } from "@prisma/client";
+import { PRODUCT_LIMITS } from "@ensemble/shared-types";
 import { openedSpace } from "../lib/auth.js";
 import { appendLedger } from "../lib/ledger.js";
 import { sseHub } from "../lib/sse.js";
@@ -239,7 +240,7 @@ export async function answerSpaceOffer(app: FastifyInstance, room: NodeRoom, per
   } catch (error) {
     if (error instanceof SharingError && (error.code === "MEMBER_LIMIT" || error.code === "CONTACT_LIMIT")) {
       const ownerName = nameOf(await prisma.user.findUnique({ where: { id: owner }, select: { name: true, email: true } }));
-      throw new RoomSpaceError(`${ownerName} has reached their sharing limit (${error.code === "MEMBER_LIMIT" ? "people in a space" : "contacts"}). They can raise it in Settings, Sharing.`, 409);
+      throw new RoomSpaceError(error.code === "MEMBER_LIMIT" ? `${ownerName}'s space is already shared with ${PRODUCT_LIMITS.members} people, the most a space can have.` : `${ownerName} already has ${PRODUCT_LIMITS.contacts} contacts, the most anyone can have.`, 409);
     }
     throw error;
   }

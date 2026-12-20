@@ -25,7 +25,7 @@ test("contact budget spans spaces and item types; existing contacts do not spend
   const space = await h.prisma.user.create({ data: { ownerId: owner.id, email: `${owner.id}@spaces.ensemble.invalid` } });
   const secondPage = await h.prisma.taskPage.create({ data: { userId: space.id, title: "Second-space note" } });
   await shareItem(h.prisma, owner.id, { spaceId: space.id, kind: "page", resourceId: secondPage.id, personId: people[0]!.id, role: "edit" });
-  await assert.rejects(() => shareItem(h.prisma, owner.id, { spaceId: space.id, kind: "page", resourceId: secondPage.id, personId: people[5]!.id, role: "edit" }), /up to 5 people/);
+  await assert.rejects(() => shareItem(h.prisma, owner.id, { spaceId: space.id, kind: "page", resourceId: secondPage.id, personId: people[5]!.id, role: "edit" }), /up to 5 contacts/);
   const second = await page(owner);
   const repeat = await owner.inject({ method: "POST", url: "/api/sharing/items", payload: { kind: "page", resourceId: second, personId: people[0]!.id, role: "view" } });
   assert.equal(repeat.statusCode, 201, repeat.body);
