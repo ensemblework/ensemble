@@ -105,6 +105,7 @@ import { deviceCodeRoutes } from "./devices/code-routes.js";
 import { deviceRoutes } from "./devices/routes.js";
 import { subscriptionRoutes } from "./subscriptions/routes.js";
 import { remoteRoutes } from "./remote/routes.js";
+import { awakeRoutes, countTurnAsWork } from "./awake/index.js";
 import { localToolRoutes } from "./local-tools/routes.js";
 import { nodeRoutes } from "./node/routes.js";
 import { desktopHostAllowed } from "./lib/desktop-guard.js";
@@ -276,6 +277,8 @@ export async function buildApp(options: BuildAppOptions = {}) {
   });
   // Must follow identity: every later hook and the handler run inside this request's scope.
   app.addHook("onRequest", scopeHook);
+  // A chat turn streaming from this computer counts as Ensemble's work for keep awake (docs/DESKTOP §12).
+  if (desktop) app.addHook("onRequest", countTurnAsWork);
   instrument(app);
   // After the response, when its transaction has committed: the person's tabs read their Undo
   // label again, so it names this action rather than an older one.
@@ -415,6 +418,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
     // Local MCP servers registered on this computer (docs/25 §12).
     await app.register(localToolRoutes);
     await app.register(desktopAccountRoutes);
+    await app.register(awakeRoutes);
     app.get("/api/desktop/status", async () => {
       const runningJobs = await prisma.workspaceJob
         .count({ where: { status: { in: ["queued", "running", "stopping", "waiting_approval"] } } })

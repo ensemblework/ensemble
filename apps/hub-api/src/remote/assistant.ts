@@ -310,6 +310,11 @@ export function stopAssistantTurn(data: unknown): void {
   running.get(turnId(data))?.abort(park ? PARK_STOP : undefined);
 }
 
+/** The web's assistant turns this computer is answering now (keep awake counts them as work). */
+export function assistantTurnsRunning(): number {
+  return running.size;
+}
+
 export function stopAllAssistantTurns(): void {
   for (const controller of running.values()) controller.abort();
   closing.abort();

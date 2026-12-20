@@ -131,6 +131,17 @@ for (const [name,tone] of [['tray-template','ink'],['tray-accent','gold'],['tray
   if (name !== 'tray-template') await save(`${trayDir}/tray/${name}.ico`,ico(await Promise.all([16,32,48,256].map(async size=>({size,data:await png(svg,size)})))));
 }
 await save(`${trayDir}/tray-symbolic.svg`,staticSVG(22,{tone:'mono',micro:true}));
+// The desktop app's tray: the mark while idle, and the mark with a dot while Ensemble keeps the computer awake
+// (docs/DESKTOP.md §12). macOS gets a template (black and alpha), the others gold for a dark bar and ink for a light one.
+const trayColor = {ink:'#1C1915',gold:'#D7B56F'};
+const trayMark = (size,tone,holding) => holding
+  ? `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 320 320" color="${tone === 'ink' ? trayColor.ink : 'inherit'}"><defs><mask id="tray-cut"><rect width="320" height="320" fill="#fff"/><circle cx="252" cy="252" r="84" fill="#000"/></mask></defs><g mask="url(#tray-cut)">${svgBody({id:'tray',tone,micro:true})}</g><circle cx="252" cy="252" r="58" fill="${trayColor[tone]}"/></svg>`
+  : staticSVG(size,{tone,micro:true});
+for (const state of ['idle','holding']) for (const tone of ['ink','gold']) {
+  const rgba = await sharp(Buffer.from(trayMark(44,tone,state === 'holding'))).resize(44,44).ensureAlpha().raw().toBuffer();
+  await save(`apps/desktop/src-tauri/icons/tray/${state}-${tone}.rgba`,rgba);
+  await save(`apps/desktop/src-tauri/icons/tray/${state}-${tone}.png`,await png(trayMark(44,tone,state === 'holding'),44));
+}
 await save('apps/quick-capture/ui/ensemble-lockup-16-dark.svg',`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 24" width="112" height="24"><svg width="24" height="24" viewBox="0 0 320 320">${svgBody({id:'capture',micro:true})}</svg><text x="31" y="17" fill="#F2F0E9" font-family="system-ui,sans-serif" font-size="14">Ensemble</text></svg>`);
 const bundle = await esbuild.build({entryPoints:[resolve(root,'packages/brand/motion.js')],bundle:true,write:false,format:'iife',globalName:'EnsembleMorph',platform:'browser',target:'es2020',minify:true});
 for (const [name,tone] of [['ensemble-mark','gold'],['ensemble-icon','gold'],['ensemble-icon-light','ink'],['ensemble-loader','gold']]) await save(`design/brand/${name}.svg`,staticSVG(320,{tone,label:'Ensemble Woven Chorus'}));
