@@ -39,7 +39,7 @@ const record = async (change: object) => void (await files.record(change, (journ
 
 const lidAction = () => {
   const scheme = parseActiveScheme(out("powercfg.exe", ["/getactivescheme"]));
-  return scheme ? parseLidAction(out("powercfg.exe", ["/query", scheme, "SUB_BUTTONS", "LIDACTION"])) : null;
+  return scheme ? parseLidAction(out("powercfg.exe", ["/qh", scheme, "SUB_BUTTONS", "LIDACTION"])) : null;
 };
 const before = { sleepDisabled: process.platform === "darwin" ? parseSleepDisabled(out(PMSET, ["-g"])) : null, lid: process.platform === "win32" ? lidAction() : null };
 
@@ -68,8 +68,10 @@ try {
     } else log("lid not held (no sudoers rule)");
   }
   if (process.platform === "win32") {
+    assert.equal(started.lidHeld, true, started.problem ?? "the lid action was not changed");
     const requests = out("powercfg.exe", ["/requests"]);
     log(`powercfg /requests:\n${requests}`);
+    assert.match(requests, /Ensemble's work is running on this computer/, "Windows lists Ensemble's system-required request");
     if (started.lidHeld) {
       assert.deepEqual(lidAction(), { ac: 0, dc: 0 });
       log("the plan's lid action is 'do nothing' while held");

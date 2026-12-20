@@ -12,7 +12,10 @@ export function parseActiveScheme(output: string): string | null {
   return /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(output)?.[1]?.toLowerCase() ?? null;
 }
 
-/** `powercfg /query <scheme> SUB_BUTTONS LIDACTION`: its last two hex values are the AC and the battery setting (labels are translated, the order is not). */
+/**
+ * `powercfg /qh <scheme> SUB_BUTTONS LIDACTION` (`/qh` also lists the setting where Windows hides it, on a computer
+ * without a lid): its last two hex values are the AC and the battery setting (labels are translated, the order is not).
+ */
 export function parseLidAction(output: string): { ac: number; dc: number } | null {
   const values = [...output.matchAll(/0x([0-9a-f]{1,8})\s*$/gim)].map((match) => Number.parseInt(match[1]!, 16));
   if (values.length < 2) return null;
@@ -135,6 +138,17 @@ namespace EnsembleAwake {
 
   public static class Power {
     [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Reason { public uint Version; public uint Flags; [MarshalAs(UnmanagedType.LPWStr)] public string Text; }
+    [DllImport("kernel32.dll", SetLastError = true)] public static extern IntPtr PowerCreateRequest(ref Reason reason);
+    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool PowerSetRequest(IntPtr request, int type);
+    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool PowerClearRequest(IntPtr request, int type);
+    /** A system-required power request with Ensemble's reason, which powercfg /requests lists; it ends with this process. */
+    public static IntPtr Request() {
+      var reason = new Reason { Version = 0, Flags = 1, Text = "Ensemble's work is running on this computer" };
+      var request = PowerCreateRequest(ref reason);
+      if (request != IntPtr.Zero && request != new IntPtr(-1)) PowerSetRequest(request, 1);
+      return request;
+    }
     [DllImport("powrprof.dll", SetLastError = true)] public static extern bool SetSuspendState(bool hibernate, bool force, bool wakeupEventsDisabled);
     [StructLayout(LayoutKind.Sequential)] public struct Status { public byte ACLineStatus; public byte BatteryFlag; public byte BatteryLifePercent; public byte SystemStatusFlag; public int BatteryLifeTime; public int BatteryFullLifeTime; }
     [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out Status status);
@@ -223,6 +237,7 @@ namespace EnsembleAwake {
     /** 0: the runtime ended the hold itself. 1: the runtime is gone or stopped renewing its lease; restore. */
     public static int Hold(int parent, string dir) {
       Power.SetThreadExecutionState(0x80000000u | 0x00000001u);
+      var request = Power.Request();
       var lid = new LidWindow();
       var commands = new ConcurrentQueue<string>();
       bool closed = false;
@@ -257,6 +272,7 @@ namespace EnsembleAwake {
       };
       timer.Start();
       Application.Run();
+      if (request != IntPtr.Zero && request != new IntPtr(-1)) Power.PowerClearRequest(request, 1);
       Power.SetThreadExecutionState(0x80000000u);
       return result;
     }
@@ -342,15 +358,21 @@ export function windowsPlatform(input: { dir: string; pid?: number }): AwakePlat
     });
   };
   const powercfg = (args: string[]) => run("powercfg.exe", args, { timeoutMs: 15_000 });
-  const holdLid = async (record: (change: Partial<Journal>) => Promise<void>) => {
-    const scheme = parseActiveScheme((await powercfg(["/getactivescheme"])).stdout);
-    if (!scheme) return false;
-    const current = parseLidAction((await powercfg(["/query", scheme, "SUB_BUTTONS", "LIDACTION"])).stdout);
-    if (!current) return false;
-    if (current.ac === 0 && current.dc === 0) return true;
+  /** Sets the plan's lid action to Do nothing; null when done, else what Windows refused. */
+  const holdLid = async (record: (change: Partial<Journal>) => Promise<void>): Promise<string | null> => {
+    const active = await powercfg(["/getactivescheme"]);
+    const scheme = parseActiveScheme(active.stdout);
+    if (!scheme) return `Windows did not say which power plan is active (${(active.stderr || active.stdout).trim().slice(0, 120) || `code ${active.code}`}).`;
+    const query = await powercfg(["/qh", scheme, "SUB_BUTTONS", "LIDACTION"]);
+    const current = parseLidAction(query.stdout);
+    if (!current) return `Windows did not say what closing the lid does (${(query.stderr || query.stdout).trim().slice(0, 120) || `code ${query.code}`}).`;
+    if (current.ac === 0 && current.dc === 0) return null;
     await record({ lidAction: { scheme, ...current } });
-    for (const args of lidActionArgs(scheme, { ac: 0, dc: 0 })) if ((await powercfg(args)).code !== 0) return false;
-    return true;
+    for (const args of lidActionArgs(scheme, { ac: 0, dc: 0 })) {
+      const set = await powercfg(args);
+      if (set.code !== 0) return `Windows did not let Ensemble change what closing the lid does (${(set.stderr || set.stdout).trim().slice(0, 120) || `code ${set.code}`}).`;
+    }
+    return null;
   };
   let lidHeld = false;
 
@@ -358,8 +380,9 @@ export function windowsPlatform(input: { dir: string; pid?: number }): AwakePlat
     os: "win32",
     async start({ lid, record }) {
       if (!(await startHelper())) return { ok: false, lidHeld: false, problem: "Windows did not start Ensemble's keep-awake helper (PowerShell)." };
-      lidHeld = lid ? await holdLid(record) : false;
-      return { ok: true, lidHeld, problem: lid && !lidHeld ? "Windows did not let Ensemble change what closing the lid does." : null };
+      const refused = lid ? await holdLid(record) : null;
+      lidHeld = lid && refused === null;
+      return { ok: true, lidHeld, problem: refused };
     },
     async check({ lid }) {
       if (helper && helper.exitCode === null) return null;
