@@ -79,6 +79,16 @@ jobs:
       - name: Install the workspace
         run: pnpm install --frozen-lockfile
 
+      # Keep awake for real on this runner (docs/DESKTOP.md §12): take the hold, lid included, check it with the
+      # system's own tools, mute and unmute, let go and check everything is as it was. macOS installs the sudoers
+      # rule with the runner's passwordless sudo and removes it after. Linux is checked on a real desktop instead:
+      # a runner has no logind seat to hold.
+      - name: Keep awake on this system
+        if: runner.os != 'Linux'
+        working-directory: apps/hub-api
+        shell: bash
+        run: npx tsx scripts/awake-smoke.ts --mute ${{ runner.os == 'macOS' && '--mac-setup' || '' }}
+
       # The Linux sidecar bundles landrun (the Landlock sandbox helper), built from pinned source.
       - uses: actions/setup-go@v6.4.0
         if: runner.os == 'Linux'
@@ -144,6 +154,12 @@ jobs:
             apps/desktop/src-tauri/target/**/bundle/dmg/*.dmg
             apps/desktop/src-tauri/target/**/bundle/macos/*.app.tar.gz
             apps/desktop/src-tauri/target/**/bundle/**/*.sig
+
+      # The shell's Rust unit tests (the tray's status and the `awake` command's settings among them), on the
+      # Linux x64 build, which has every system library they link against. After the upload, so bundles never wait.
+      - name: Rust unit tests
+        if: matrix.name == 'linux'
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib
 
   publish:
     name: Publish the desktop release

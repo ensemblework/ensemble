@@ -23,12 +23,15 @@ ensemble runner [start] [--foreground] | stop | restart | status | logs [-f] | i
 ensemble folders [list] | add <path> [--label L] [--read-only] [--repo] | remove <label>
 ensemble keys [list] | set <provider> | remove <provider>
 ensemble search [status] | set brave | set searxng <address> | remove brave|searxng | test
+ensemble awake [status] [--json] | on | off | lid on|off | mute on|off | max-hours <hours> | setup | sleep
 ensemble doctor
 ensemble update
 ensemble version
 ```
 
 `ensemble mcp` speaks stdio JSON-RPC; editors should not expect ordinary stdout logging from that command.
+
+`tray/` is the tray helper (Rust) a runner shows in a desktop session; `scripts/build-cli-tray.mjs` builds it into the package's `sidecar/bin/` ([docs/26](../../docs/26_CLI.md#keep-the-computer-awake-while-ensemble-works)).
 
 ## License
 
