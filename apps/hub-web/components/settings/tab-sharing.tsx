@@ -6,7 +6,7 @@ import { useClientPlatform } from "@/lib/platform";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeft, Check, ExternalLink, Globe, Link2, LogOut, Share2, Trash2, UserPlus, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ApiError, api, publicLinkUrl, type ShareKind, type SharingContact, type SharingOverview } from "@/lib/api";
 import { friendlyDateTime } from "@/lib/format";
 import { distinctInitials } from "@/lib/initials";
@@ -18,8 +18,7 @@ import { ContactLimitDialog } from "../sharing/sharing-limits";
 import { Meter, PersonPicker, ShareDialog } from "../sharing/share-dialog";
 import { confirmAction } from "@/components/ask-dialog";
 import { useToast } from "../toast";
-import { markUnsaved } from "./unsaved";
-import { Dialog, QueryError, SectionCard, SettingRow, SkeletonRows } from "../ui";
+import { Dialog, QueryError, SectionCard, SkeletonRows } from "../ui";
 import { markdownPlainText } from "@ensemble/shared-types";
 
 export const KIND_NAMES: Record<ShareKind, string> = {
@@ -132,60 +131,6 @@ function TransferDialog({ space, onClose }: { space: OwnedSpace; onClose: () => 
         </div>
       </div>
     </Dialog>
-  );
-}
-
-/** Your own limits: contacts, people per space and per Node room, and spaces. Lowering one takes nobody away. */
-function LimitsCard({ limits, caps }: { limits: SharingOverview["limits"]; caps: NonNullable<SharingOverview["caps"]> }) {
-  const client = useQueryClient();
-  const toast = useToast();
-  const fields = [
-    { key: "contacts", label: "Contacts", min: 1 },
-    { key: "members", label: "People per space", min: 1 },
-    { key: "roomPeople", label: "People per Node room", min: 2 },
-    { key: "spaces", label: "Spaces", min: 1 },
-  ] as const;
-  const [values, setValues] = useState<Record<(typeof fields)[number]["key"], string>>(() => ({
-    contacts: String(limits.contacts),
-    members: String(limits.members),
-    roomPeople: String(limits.roomPeople ?? 10),
-    spaces: String(limits.spaces ?? 12),
-  }));
-  const save = useMutation({
-    mutationFn: () => api.saveSharingLimits(Object.fromEntries(fields.map((field) => [field.key, Number(values[field.key])]))),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["sharing"] });
-    },
-    onError: (error) => toast((error as Error).message, { tone: "error" }),
-  });
-  const valid = fields.every((field) => Number.isInteger(Number(values[field.key])) && Number(values[field.key]) >= field.min && Number(values[field.key]) <= (caps[field.key] ?? Infinity));
-  const changed = fields.some((field) => Number(values[field.key]) !== limits[field.key]);
-  // Typed limits wait for Save: leaving Settings with them asks first, as the profile form does.
-  useEffect(() => markUnsaved("sharing-limits", changed), [changed]);
-  useEffect(() => () => markUnsaved("sharing-limits", false), []);
-  return (
-    <SectionCard title="Limits" info="Your choice. Lowering a limit takes nobody and nothing away; it only stops new additions until fewer are in use. A Node room counts you and open requests to join; spaces count your own.">
-      <div className="divide-y divide-[var(--line)]">
-        {fields.map((field) => (
-          <SettingRow key={field.key} title={field.label} description={`Up to ${caps[field.key]}`}>
-            <input
-              type="number"
-              aria-label={field.label}
-              min={field.min}
-              max={caps[field.key]}
-              className="field w-32 text-right tabular-nums"
-              value={values[field.key]}
-              onChange={(event) => setValues((current) => ({ ...current, [field.key]: event.target.value }))}
-            />
-          </SettingRow>
-        ))}
-      </div>
-      <div className="mt-2 flex justify-end">
-        <button type="button" className="btn" disabled={!changed || !valid || save.isPending} onClick={() => save.mutate()}>
-          {save.isPending ? "Saving…" : "Save"}
-        </button>
-      </div>
-    </SectionCard>
   );
 }
 
@@ -375,7 +320,6 @@ export function SharingTab() {
         )}
       </SectionCard>
 
-      {data.caps ? <LimitsCard key={`${data.limits.contacts}:${data.limits.members}:${data.limits.roomPeople}:${data.limits.spaces}`} limits={data.limits} caps={data.caps} /> : null}
 
       {removing ? <RemoveContact contact={removing} onClose={() => setRemoving(null)} /> : null}
       {sharingSpace ? <ShareDialog open onClose={() => { setSharingSpace(null); refresh(); }} target={{ kind: "space", spaceId: sharingSpace.id, name: sharingSpace.name }} /> : null}

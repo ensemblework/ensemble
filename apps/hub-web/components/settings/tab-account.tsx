@@ -14,6 +14,7 @@ import { useSpaceAccess } from "@/lib/access";
 // sections.tsx carries every other tab's sections too; keep it out of the first paint.
 const IdentitySection = dynamic(() => import("./sections").then((mod) => mod.IdentitySection), { ssr: false });
 const RemoteMacSection = dynamic(() => import("./remote-mac").then((mod) => mod.RemoteMacSection), { ssr: false });
+const KeepAwakeSection = dynamic(() => import("./keep-awake").then((mod) => mod.KeepAwakeSection), { ssr: false });
 
 type Plain = Record<string, unknown>;
 
@@ -38,6 +39,7 @@ export function AccountTab({ settings, patch }: { settings: Settings; patch: (va
         </div>
       ) : null}
       <div id="this-mac" className="scroll-mt-6 empty:hidden"><RemoteMacSection /></div>
+      <div id="keep-awake" className="scroll-mt-6 empty:hidden"><KeepAwakeSection /></div>
       <div id="about" className="scroll-mt-6"><AboutSection /></div>
     </>
   );

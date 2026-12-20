@@ -30,6 +30,7 @@ pnpm desktop:dmg       # macOS only: a disk image for this Mac's chip
 | `src-tauri/src/sidecar.rs` | Starts and watches the Node sidecar |
 | `src-tauri/src/mode.rs`, `site.rs` | Local or hosted mode, and which origin the window opens |
 | `src-tauri/src/desktop.rs`, `lights.rs`, `zoom.rs` | Window chrome, title bar and zoom |
+| `src-tauri/src/tray.rs`, `icons/tray/` | The tray icon (keep awake's status, switch, Settings, Sleep now, Quit) and the `awake` command ([DESKTOP §12](../../docs/DESKTOP.md#12-keep-awake-while-ensemble-works)) |
 | `src-tauri/src/assets.rs`, `diagnostics.rs` | Bundled assets and the diagnostics report |
 | `src-tauri/src/frame.js`, `window-state.js` | Scripts injected into pages |
 | `src-tauri/capabilities/`, `permissions/` | What each origin may call. Change these with care: they are the security boundary ([DESKTOP §3.1](../../docs/DESKTOP.md)) |
@@ -42,5 +43,6 @@ pnpm desktop:dmg       # macOS only: a disk image for this Mac's chip
 | --- | --- |
 | WebKit and Chromium clicks against the export | `pnpm desktop:e2e` |
 | Rust compiles | `cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml` |
+| Rust unit tests (CI runs the tray's on the Linux build) | `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib` |
 
 CI builds the app in `.github/workflows/desktop.yml` (on a `desktop-v*` tag, a push to the `desktop` branch, or by hand) and smoke-tests Windows in `desktop-windows-smoke.yml`.

@@ -1,10 +1,10 @@
 import type { SettingsTab } from "./url-state";
 
 /**
- * What a section needs before Settings draws it: the desktop app, a watcher, an import, or meeting
+ * What a section needs before Settings draws it: the desktop app (with keep awake: `awake`), a watcher, an import, or meeting
  * automations switched on. Search leaves out what the page would not show.
  */
-export type SettingsCondition = "desktop" | "watchers" | "imports" | "meetings" | "zoom" | "drawings";
+export type SettingsCondition = "desktop" | "watchers" | "imports" | "meetings" | "zoom" | "drawings" | "awake";
 export type SettingsDestination = { id: string; tab: SettingsTab; section: string; heading?: string; label: string; target: string; keywords: string; ownerOnly?: boolean; dialog?: "keys" | "changes"; requires?: SettingsCondition };
 const groups: Array<[SettingsTab, string, string, Array<string | [string, string, string?]>]> = [
   ["account", "account", "Account", ["Profile", ["Sign out", "logout log out signout"], ["Full name", "name identity"], ["Gender", "identity optional"], ["Profession", "job role occupation"], "Organization", "How did you hear about Ensemble?", ["Change password", "add password security login", "Change password"], ["Linked login methods", "login google github microsoft oauth authentication"], ["Export account data (JSON)", "download export backup gdpr json", "Export account data"], ["Let Ensemble's AI read and learn my handwriting", "handwriting ink pen stylus drawing ai read transcription consent privacy"]]],
@@ -13,6 +13,7 @@ const groups: Array<[SettingsTab, string, string, Array<string | [string, string
   ["account", "features", "Features", [["Features", "modules enable disable code workspace runs metrics skills diagrams plots"], ["Desk extras", "optional tiles deadlines learning"]]],
   ["account", "this-device", "This device", [["Pen and drawing tools on this device", "pen pencil stylus apple pencil draw drawing ink annotate annotation handwriting writing space hide show tools tablet ipad features device"]]],
   ["account", "this-mac", "This computer", [["Allow remote tasks", "mac computer device runner"], "Accept approvals from the web and phone"]],
+  ["account", "keep-awake", "Keep awake", [["Keep awake while Ensemble works", "sleep awake lid close laptop computer stay awake caffeine insomnia tray menu bar battery runs"], ["Also when the lid closes", "lid close clamshell sleep laptop"], ["Mute when the lid closes", "sound audio mute speakers lid"], ["Longest hold", "hours maximum limit sleep awake"]]],
   ["account", "about", "About Ensemble", [["About Ensemble", "version release update desktop web CLI"], "Check for updates"]],
   ["appearance", "appearance", "Theme", [["Theme", "dark light system mode", "Mode"], ["Color theme", "palette petrol aubergine graphite lagoon aurora juniper blueprint ensemble"], ["Doodle", "doodles background pattern wallpaper constellation orbits galaxy stardust ripples network contours waves weave dots circuits graph plain"], ["Accent", "colour color colors palette presets gold satin indigo tide ember rose brass orchid moss sky"], ["Custom accent", "custom colour color hex"]]],
   ["appearance", "appearance", "Text", [["Text", "typography font"], ["Text size", "scale zoom font size"], ["App font", "typeface inter georgia monospace figtree plex"]]],
@@ -40,14 +41,14 @@ const groups: Array<[SettingsTab, string, string, Array<string | [string, string
   ["connections", "fetch", "Sync people", [["Sync people", "sync contacts people refresh fetching"], ["Look back", "fetch lookback days"]]],
   ["connections", "imports", "Imports", [["Imports", "import migration csv todoist notion trello asana clickup obsidian"], "Recent imports"]],
   ["spaces", "spaces", "Spaces", [["Spaces", "workspace switch name icon"], "Settings across spaces", ["Copy settings into this space", "copy settings from"], ["Keep settings in sync", "synchronize spaces", "Keep every space in sync"]]],
-  ["sharing", "sharing", "Sharing", [["Contacts", "friends people permissions sharing contacts"], "Spaces you share", "Items you shared", "Shared with you", ["Public links", "public sharing shareable links"], ["Limits", "sharing limits contacts people per space node room"]]],
+  ["sharing", "sharing", "Sharing", [["Contacts", "friends people permissions sharing contacts"], "Spaces you share", "Items you shared", "Shared with you", ["Public links", "public sharing shareable links"]]],
   ["data", "export", "Download this space", [["Download this space", "download export zip backup space"]]],
   ["data", "retention", "Data retention", [["Trash retention", "purge deleted items days"], ["Completed retention", "purge finished tasks days"], ["Completed visible count", "board completed limit"], ["Context review days", "context retention review"], ["Undo depth", "history undo actions"], ["History retention", "runs retention days"]]],
   ["data", "completed", "Completed and Trash", [["Completed", "finished done tasks history"], ["Trash", "deleted recover restore empty bin"]]],
   ["data", "danger", "Danger zone", [["Danger zone", "delete erase"], ["Delete my data", "erase account data deletion scope"], ["Delete account", "permanently delete hosted account revoke devices"]]],
 ];
 
-const REQUIRES: Record<string, SettingsCondition> = { "this-mac": "desktop", watchers: "watchers", imports: "imports", "this-device": "drawings" };
+const REQUIRES: Record<string, SettingsCondition> = { "this-mac": "desktop", "keep-awake": "awake", watchers: "watchers", imports: "imports", "this-device": "drawings" };
 const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // The settings map and saved links use these anchors independently of the visible labels.
 const anchorSuffix: Record<string, string> = {

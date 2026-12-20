@@ -1,6 +1,6 @@
 {
   "sources": {
-    "scripts/build-ensemble-brand.mjs": "fcb7e88673945c41117d1e4b824cb4a37bd73c4b8196a50d03bba0a93565ff87",
+    "scripts/build-ensemble-brand.mjs": "0f96c14f6780c4c99a871a321373e2afc8042806a361eb3ef602e1df86ff1ea7",
     "packages/brand/artwork.json": "d5dc618b453797f82a1ed4ce70fd4a6799a20485a327882de4fa03068854b762",
     "packages/brand/assets/woven-satin.svg": "fa035b3bc4ae34b42c1108fe54a04d6af9e9079a5c6b5f9f124e4e369c1a3eaa",
     "packages/brand/assets/woven-micro.svg": "fd5467afbacfcdc3e3a1bb2b48bcded54dbc99a7aec6a147bd882e7075ae279e",
@@ -101,6 +101,14 @@
     "apps/quick-capture/ui/woven-satin.svg": "b00d9e2f04078d9b60c260eea9911f75d2ff3cae77f56074d19845edbf7b5a52",
     "apps/hub-web/public/404.html": "b8a5d6bb8f2774832d046f87424f7af88fbcfb5b1bb6f8f7b7a29adebfe57061",
     "apps/hub-web/public/500.html": "32c0c67918360c52132c95508f4f4811a4148925c61f99c44a1ff46537165863",
-    "apps/hub-web/public/offline.html": "2fc86019cb5b2c4c1f40104a6694792ca530c131d9447d004c20849a8904c5d5"
+    "apps/hub-web/public/offline.html": "2fc86019cb5b2c4c1f40104a6694792ca530c131d9447d004c20849a8904c5d5",
+    "apps/desktop/src-tauri/icons/tray/holding-gold.png": "c75ca49f1dfd3ef954e405afc1fc433524e28f9f38c354c9afdb8329ac00766a",
+    "apps/desktop/src-tauri/icons/tray/holding-gold.rgba": "0166f5b45cfb6dc11dc914cb1eb325f9b6555905293922e4b391ea4075871b4d",
+    "apps/desktop/src-tauri/icons/tray/holding-ink.png": "05eb999d7e8a44c111325463605a31ad1b870b4e1c97a2109e548274f4ad9b48",
+    "apps/desktop/src-tauri/icons/tray/holding-ink.rgba": "4e94707084f755c10de2688bdcf70fd638b7d2bd28c1bbb9d2f5da2429e6d2d8",
+    "apps/desktop/src-tauri/icons/tray/idle-gold.png": "62ed89848a704894a838b17e810e04c55e6be4c67b6fde235c2595e24fffa808",
+    "apps/desktop/src-tauri/icons/tray/idle-gold.rgba": "789f0e4b929219870f28b06774b984fd140542cefcefe982019e7ebc4ba5b6b6",
+    "apps/desktop/src-tauri/icons/tray/idle-ink.png": "283f4ffc97c2a486396e6a6b24d26908085dd4f7a5202a0c6c325aad7824dcd2",
+    "apps/desktop/src-tauri/icons/tray/idle-ink.rgba": "fd63d7fe4dfb3fc0a99ad6196d04fd4ab6a64e640aa2ac91d5316f5ed265f5ad"
   }
 }

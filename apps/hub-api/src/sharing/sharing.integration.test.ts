@@ -91,7 +91,7 @@ test("five contacts at most; removing one takes back everything shared with them
   claim("POST /api/sharing/contacts", "happy-path");
   const full = await as(owner, { method: "POST", url: "/api/sharing/contacts", payload: { personId: people[5]!.id } });
   assert.equal(full.statusCode, 409);
-  assert.match(full.body, /up to 5 people/);
+  assert.match(full.body, /up to 5 contacts/);
   claim("POST /api/sharing/contacts", "invalid-input");
 
   const page = await ok<{ page: { id: string } }>(as(owner, { method: "POST", url: "/api/pages" }), 201);
@@ -113,6 +113,41 @@ test("five contacts at most; removing one takes back everything shared with them
   const ownTasks = await as(people[0]!, { method: "GET", url: "/api/tasks" });
   assert.equal(left.body, ownTasks.body, "the space cookie falls back to their own space");
   claim("DELETE /api/sharing/contacts/:id", "isolation");
+});
+
+test("fixed limits: a space is shared with up to five people and a sixth contact is refused, wherever it is added; people above a limit stay", async () => {
+  const owner = await person("Olga Owner");
+  const people = await Promise.all(["A", "B", "C", "D", "E", "F"].map((name) => person(`Member ${name}`)));
+  const space = await ok<{ space: { id: string } }>(as(owner, { method: "POST", url: "/api/spaces", payload: { name: "Team", templateId: "semester-desk" } }), 201);
+  const S = space.space.id;
+  const add = (who: HttpUser, role = "editor", where = S) => as(owner, { method: "POST", url: `/api/sharing/spaces/${where}/members`, payload: { personId: who.id, role } });
+  for (const someone of people.slice(0, 5)) await ok(add(someone), 201);
+  const sixth = await add(people[5]!);
+  assert.equal(sixth.statusCode, 409);
+  assert.deepEqual([sixth.json().error, sixth.json().code], ["A space can be shared with up to 5 people. Remove someone to add another.", "MEMBER_LIMIT"]);
+  // A full space still changes a member's role.
+  await ok(add(people[0]!, "viewer"), 201);
+  const members = await ok<{ limit: number; members: unknown[] }>(as(owner, { method: "GET", url: `/api/sharing/spaces/${S}/members` }));
+  assert.deepEqual([members.limit, members.members.length], [5, 5]);
+
+  // Contacts are full too: adding the sixth person to another space is refused for that reason.
+  const other = await add(people[5]!, "editor", owner.id);
+  assert.equal(other.statusCode, 409);
+  assert.deepEqual([other.json().error, other.json().code], ["You can have up to 5 contacts. Remove one to share with someone new.", "CONTACT_LIMIT"]);
+  assert.equal(await db.spaceMember.count({ where: { spaceId: owner.id } }), 0);
+
+  // People added before the limit (seven here) stay; only additions are refused until fewer are in use.
+  const before = await person("Earlier Owner");
+  const crowd = await Promise.all(Array.from({ length: 8 }, (_, index) => person(`Earlier ${index}`)));
+  for (const someone of crowd.slice(0, 7)) {
+    await db.contact.create({ data: { ownerId: before.id, contactId: someone.id } });
+    await db.spaceMember.create({ data: { spaceId: before.id, accountId: someone.id, role: "editor", addedBy: before.id } });
+  }
+  const overview = await ok<{ contacts: unknown[]; spaces: Array<{ id: string; members: unknown[] }>; limits: { members: number } }>(as(before, { method: "GET", url: "/api/sharing/overview" }));
+  assert.deepEqual([overview.contacts.length, overview.spaces.find((row) => row.id === before.id)?.members.length, overview.limits.members], [7, 7, 5]);
+  assert.equal((await as(before, { method: "POST", url: `/api/sharing/spaces/${before.id}/members`, payload: { personId: crowd[7]!.id, role: "editor" } })).statusCode, 409);
+  await ok(as(before, { method: "DELETE", url: `/api/sharing/spaces/${before.id}/members/${crowd[0]!.id}` }), 204);
+  assert.equal((await as(before, { method: "POST", url: `/api/sharing/spaces/${before.id}/members`, payload: { personId: crowd[7]!.id, role: "editor" } })).statusCode, 409, "six people are still past five");
 });
 
 test("members: viewers read, editors write, private surfaces stay the owner's, settings stay yours", async () => {
@@ -183,8 +218,8 @@ test("members: viewers read, editors write, private surfaces stay the owner's, s
   claim("GET /api/sharing/spaces/:id/members", "isolation");
 
   await ok(as(mira, { method: "POST", url: `/api/sharing/spaces/${S}/members`, payload: { personId: cara.id, role: "editor" } }), 201);
-  const third = await as(mira, { method: "POST", url: `/api/sharing/spaces/${S}/members`, payload: { personId: dev.id, role: "viewer" } });
-  assert.equal(third.statusCode, 409, "a space has at most two members");
+  const self = await as(mira, { method: "POST", url: `/api/sharing/spaces/${S}/members`, payload: { personId: mira.id, role: "viewer" } });
+  assert.equal(self.statusCode, 400, "the owner is not a member of their own space");
   claim("POST /api/sharing/spaces/:id/members", "invalid-input");
 
   await ok(as(cara, { method: "DELETE", url: `/api/sharing/spaces/${S}/members/${cara.id}` }), 204);
@@ -302,7 +337,7 @@ test("one shared item opens that item only, and only for its recipient", async (
     as(mira, { method: "GET", url: "/api/sharing/overview" }),
   );
   assert.ok(overview.items.some((row) => row.id === share));
-  assert.deepEqual(overview.limits, { contacts: 5, members: 2, roomPeople: 10, spaces: 12 });
+  assert.deepEqual(overview.limits, { contacts: 5, members: 5, roomPeople: 5, spaces: 3 });
   claim("GET /api/sharing/overview", "happy-path");
 
   await ok(as(cara, { method: "DELETE", url: `/api/sharing/items/${share}` }), 204);

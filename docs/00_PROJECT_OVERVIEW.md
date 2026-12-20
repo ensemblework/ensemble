@@ -32,7 +32,7 @@ The scheduler runs product jobs (reminders, retention, device leases) and the pe
 
 ### Desktop
 
-**Storage and execution.** Tauri app for macOS, Windows and Linux: the account's web app in a native window with this computer as its runner, or local only (static Hub export on a local Node API with embedded PGlite, no Ensemble servers); a local-only app can move its data into an account once. The window has no OS title bar: Ensemble's top bar is the title bar, with the traffic lights on macOS and Ensemble's own window buttons on Windows and Linux
+**Storage and execution.** Tauri app for macOS, Windows and Linux: the account's web app in a native window with this computer as its runner, or local only (static Hub export on a local Node API with embedded PGlite, no Ensemble servers); a local-only app can move its data into an account once. The window has no OS title bar: Ensemble's top bar is the title bar, with the traffic lights on macOS and Ensemble's own window buttons on Windows and Linux. While Ensemble's runs are active the computer stays awake, lid closed included, and sleeps once they finish (the app and the CLI runner alike)
 
 **Guide.** [DESKTOP](DESKTOP.md)
 

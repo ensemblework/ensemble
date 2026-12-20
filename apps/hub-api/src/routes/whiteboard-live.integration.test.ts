@@ -127,8 +127,7 @@ test("two people on a board each hold a place, see each other's pointer and stro
 
 test("a person's tabs share one place; a sixth person is read-only on the server too, until a place frees", async () => {
   const mira = await person("Mira");
-  // Two people per space by default; the owner raises it (Settings, Sharing) to share with more.
-  assert.equal((await mira.inject({ method: "PUT", url: "/api/sharing/limits", payload: { members: 10 } })).statusCode, 200);
+  // A space can be shared with five people: with its owner, one more than a board's places.
   const made = await board(mira);
   const others: HttpUser[] = [];
   for (const name of ["Ada", "Bo", "Cy", "Di"]) others.push(await member(mira, "editor", name));

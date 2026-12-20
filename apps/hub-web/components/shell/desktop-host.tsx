@@ -5,7 +5,8 @@
  * inside the app. The app calls it with `eval` and falls back when it is missing (an older Hub): `openNode` shows a
  * Node page in the Nodes tab through the Hub's own router, so an open peek, an assistant draft and the Node frame stay
  * (the fallback reloads the page); `downloaded` says a file was saved (the fallback is a system notification);
- * `zoomed` shows the window's new zoom level for a moment (the fallback is a small label the app draws itself).
+ * `zoomed` shows the window's new zoom level for a moment (the fallback is a small label the app draws itself);
+ * `openSettings` opens a Settings section the app's tray names (the fallback loads its address).
  */
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -22,7 +23,12 @@ export type DesktopHub = {
   downloaded: (file: unknown) => boolean;
   /** The window's zoom changed (or stayed at a bound): the level, in percent. */
   zoomed: (level: unknown) => boolean;
+  /** The tray's Settings item: Settings › Account › Keep awake, the one section it may name. */
+  openSettings: (section: unknown) => boolean;
 };
+
+/** The Settings sections the app may open, and where each is. */
+const APP_SETTINGS: Readonly<Record<string, string>> = { "keep-awake": "/settings?tab=account#keep-awake" };
 
 type Where = { pathname: string; search: string; hash: string };
 type Hooks = { push: (href: string) => void; where: () => Where; nodes: boolean; toast: (text: string, options?: ToastOptions) => void; reveal: (id: number) => Promise<"shown" | "missing" | "failed">; platform: string | null; zoom: (level: number) => void };
@@ -65,6 +71,12 @@ export function desktopHub(hooks: Hooks): DesktopHub {
       const shown = publishZoom(level);
       if (shown === null) return false;
       hooks.zoom(shown);
+      return true;
+    },
+    openSettings(section) {
+      const target = typeof section === "string" && Object.hasOwn(APP_SETTINGS, section) ? APP_SETTINGS[section]! : null;
+      if (!target) return false;
+      hooks.push(target);
       return true;
     },
   };

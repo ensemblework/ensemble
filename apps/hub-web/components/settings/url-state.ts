@@ -47,6 +47,7 @@ export const SECTION_TAB: Readonly<Record<string, SettingsTab>> = {
   you: "account",
   "this-mac": "account",
   "this-device": "account",
+  "keep-awake": "account",
   assistant: "assistant",
   models: "assistant",
   keys: "assistant",
