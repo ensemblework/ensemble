@@ -81,7 +81,7 @@ mod tests {
     fn reads_plain_and_chunked_replies() {
         let plain = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 17\r\n\r\n{\"state\":\"idle\"}";
         assert_eq!(parse_response(plain).unwrap(), (200, serde_json::json!({ "state": "idle" })));
-        let chunked = b"HTTP/1.1 409 Conflict\r\nTransfer-Encoding: chunked\r\n\r\n6\r\n{\"erro\r\nb\r\nr\":\"nope\"}\r\n0\r\n\r\n";
+        let chunked = b"HTTP/1.1 409 Conflict\r\nTransfer-Encoding: chunked\r\n\r\n6\r\n{\"erro\r\na\r\nr\":\"nope\"}\r\n0\r\n\r\n";
         assert_eq!(parse_response(chunked).unwrap(), (409, serde_json::json!({ "error": "nope" })));
         assert!(parse_response(b"garbage").is_err());
     }
