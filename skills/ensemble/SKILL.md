@@ -38,7 +38,7 @@ The assistant has Ensemble's actions as `hub_…` tools. An agent has its own En
 
 ## Guides
 
-One per area: the assistant loads one with `hub_how_to` and its name; an agent runs the same `hub_how_to` through `ensemble_act`, or reads `references/<name>.md`. Diagrams and web research are skills of their own, which an agent reads instead: the `diagrams` skill (its `references/dsl.md` is the full language) and the `web-research` skill.
+One per area: the assistant loads one with `hub_how_to` and its name; an agent runs the same `hub_how_to` through `ensemble_act`, or reads `references/<name>.md`. Diagrams, plots and web research are skills of their own, which an agent reads instead: the `diagrams` skill (its `references/dsl.md` is the full language), the `plots` skill (its `references/matplotlib.md` holds the matplotlib recipes) and the `web-research` skill.
 
 - tasks: tasks, todos, projects and deliverables
 - boards: custom boards, their columns and cards
@@ -54,7 +54,7 @@ One per area: the assistant loads one with `hub_how_to` and its name; an agent r
 - routines: work on a schedule
 - workflows: several writes that need each other's ids
 - diagrams, diagram-language: diagrams, and the full diagram language (agents: the `diagrams` skill)
-- plots: charts from datasets
+- plots, plot-code: charts from datasets, and matplotlib for a plot's Code view (agents: the `plots` skill)
 - research: the web, news, stock quotes, for the assistant (agents: the `web-research` skill)
 - papers: papers, their code and repositories
 - web-files: files from the web into Files

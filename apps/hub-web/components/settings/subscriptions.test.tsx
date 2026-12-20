@@ -4,7 +4,7 @@ import test from "node:test";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Settings } from "@ensemble/shared-types";
+import { Settings, type SubscriptionAgent } from "@ensemble/shared-types";
 import { statusOf, SubscriptionsCard } from "./subscriptions.js";
 
 (globalThis as { React?: typeof React }).React = React;
@@ -114,4 +114,11 @@ test("Manage subscriptions lists an agent's app with the plans on that computer"
 test("the status of a plan whose app is there without its agent", () => {
   assert.deepEqual(statusOf(null, "cursor-app"), { tone: "orange", text: "Needs setup" });
   assert.deepEqual(statusOf(null), { tone: "gray", text: "Not on this computer" });
+});
+
+test("a Claude Code on its own endpoint says where it runs, not a sign-in", () => {
+  const agent: SubscriptionAgent = { id: "claude-code", via: "cli", version: "2.1.304", signedIn: true, plan: "Custom endpoint", models: [], checkedAt: "" };
+  assert.deepEqual(statusOf({ ...agent, endpoint: "gateway" }), { tone: "green", text: "Runs through a custom endpoint" });
+  assert.deepEqual(statusOf({ ...agent, plan: "Amazon Bedrock", endpoint: "bedrock" }), { tone: "green", text: "Runs through Amazon Bedrock" });
+  assert.deepEqual(statusOf({ ...agent, endpoint: "a-later-kind" }), { tone: "green", text: "Signed in · Custom endpoint" }, "a kind this web does not know reads as before");
 });

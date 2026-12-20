@@ -890,7 +890,7 @@ model Notification {
   channel       String    @default("hub")
   taskId        String?   @map("task_id")
   url           String?
-  /// What a "needs you" notification is about (`decision:<id>`, `task:<id>`): it leaves the bell once that is answered, closed or gone.
+  /// What a notification is about. "Needs you": `decision:<id>`, `task:<id>`; it leaves the bell once that is answered, closed or gone. Quiet work: `quiet:<task ids>` (cowork/service.ts).
   subject       String?
   urgent        Boolean   @default(false)
   readAt        DateTime? @map("read_at")

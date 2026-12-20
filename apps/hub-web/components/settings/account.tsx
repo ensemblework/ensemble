@@ -19,6 +19,7 @@ import { SectionCard, SettingRow, Toggle } from "../ui";
 import { markUnsaved } from "./unsaved";
 import { confirmHandwritingOff } from "../handwriting/consent";
 import { DRAWING_STYLE_QUERY, drawingStyleApi } from "@/lib/api-draw-style";
+import { saveBlob } from "@/lib/save-blob";
 
 export function AccountSection() {
   const toast = useToast();
@@ -143,12 +144,7 @@ export function AccountSection() {
   const exported = useMutation({
     mutationFn: api.exportAccount,
     onSuccess: (data) => {
-      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "ensemble-data.json";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      saveBlob(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), "ensemble-data.json");
     },
     onError: (error) => toast(error.message, { tone: "error" }),
   });
