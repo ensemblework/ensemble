@@ -215,6 +215,8 @@ While Ensemble's runs are active here, this computer stays awake, with the lid o
 | `ensemble awake setup` | macOS: lets Ensemble hold a closed lid. Runs one `sudo` command in this terminal that installs `/etc/sudoers.d/ensemble-awake`, allowing exactly `pmset -a disablesleep 1` and `0`. Linux and Windows need nothing |
 | `ensemble awake sleep` | Ends the hold and puts the computer to sleep now |
 
+In a desktop session the runner also shows a tray icon: Ensemble's mark in the menu bar (macOS, the top right on Ubuntu) or the notification area (Windows), with a dot while it keeps the computer awake. Its menu: the status line, **Keep awake while Ensemble works**, **Open Ensemble** (the web app in your browser), **Sleep now** and **Hide this icon** (until the runner starts again). It is a small helper the runtime starts, `sidecar/bin/ensemble-tray` (`apps/cli/tray`, Rust), only for a runtime the CLI owns, only in a desktop session (macOS's Aqua session, a Linux display, or Windows), and never while the Ensemble app's own tray is showing: the app's tray takes over, and the helper comes back when the app quits. A login service started before the desktop takes the display from systemd's user environment. `ENSEMBLE_TRAY=off` keeps it away. On Linux it needs GTK 3 and the AppIndicator library (`libayatana-appindicator3-1`), which desktop Ubuntu has; GNOME shows it through the AppIndicator extension. A server or an SSH session gets none.
+
 #### Connect editors through MCP
 
 Editors can start the MCP server on stdio or use the hosted URL.
@@ -425,6 +427,8 @@ A data folder from an early CLI (`~/Library/Application Support/Ensemble CLI`, `
 
 ## 8. Limits
 
+- The tray icon needs a desktop session; on Linux also GTK 3 and the AppIndicator library, without which the runner works as before, with no icon.
+
 - Builds are not code-signed or notarized. Homebrew, Scoop, the scripts and the Linux packages do not mark files as downloaded from the internet; a zip opened from a browser download can ask once.
 - The OS sandbox is a beta and off by default ([24 §1](24_DESKTOP_SANDBOXING.md#1-the-os-sandbox-is-in-beta)). To use it on Windows, one admin prompt sets it up (`ensemble sandbox setup`); until then a sandboxed task there is refused with that instruction. `ensemble doctor` reports it.
 - The runner needs the full archive. The npm package carries only login, status and MCP, and Ensemble's skills as files (`share/skills`).
@@ -440,6 +444,7 @@ A data folder from an early CLI (`~/Library/Application Support/Ensemble CLI`, `
 | What | Where |
 |---|---|
 | CLI (npm name `ensemblework`, command `ensemble`) | `apps/cli`; the app is `apps/cli/src/tui` (Ink and React, bundled into the same file) |
+| Tray helper | `apps/cli/tray` (Rust: `tray-icon` and `tao`, the crates the desktop app's tray uses), built into `sidecar/bin/` by `scripts/build-cli-tray.mjs`; started by the runtime (`apps/hub-api/src/awake/tray-helper.ts`) |
 | Packaging | `scripts/package-cli.mjs`, `packaging/`, `.github/workflows/cli-release.yml` |
 | Install scripts | `apps/landing/public/install.sh`, `install.ps1`, served at `https://ensemblework.com/install.sh` and `/install.ps1` |
 | User guide | [ensemblework.com/download](https://ensemblework.com/download); in the Hub, Connect your apps and Settings → Connections → Connected computers |
@@ -448,7 +453,7 @@ A data folder from an early CLI (`~/Library/Application Support/Ensemble CLI`, `
 
 Push a tag `cli-v<version>` matching root `release.json`, or run the `cli-release` workflow by hand (dry run by default). A CLI release without a desktop one keeps `desktop` in `release.json` at the last desktop release, so the download page's desktop links stay valid. Jobs:
 
-1. **build** on `macos-15`, `macos-15-intel`, `ubuntu-22.04`, `ubuntu-22.04-arm`, `windows-2022`, `windows-11-arm`: `scripts/package-cli.mjs --target …`, then `scripts/smoke-cli-package.mjs` (version, `share/skills` with this release's manifest and every file it lists, the `ensemble` skill's guides among them, the sidecar's copy too, an MCP handshake, an admin-only sidecar reaching `/health`; on Linux on the package's OpenSSL 3 query engine; on Windows, `ensemble.exe` and the sidecar's `node.exe` must be built for the runner's processor). On Windows, `scripts/smoke-install-ps1.mjs` then runs `install.ps1` against the archive on a local server and runs the installed command; on Arm it also checks the fallback to x64 for a release without an arm64 archive.
+1. **build** on `macos-15`, `macos-15-intel`, `ubuntu-22.04`, `ubuntu-22.04-arm`, `windows-2022`, `windows-11-arm`: `scripts/package-cli.mjs --target …` (which also builds the tray helper with Rust, and on Linux GTK 3 and AppIndicator's development files; `ENSEMBLE_REQUIRE_TRAY=1` makes a missing helper fail the build; its unit tests run on `macos-15`), then `scripts/smoke-cli-package.mjs` (the tray helper answers `--version`, version, `share/skills` with this release's manifest and every file it lists, the `ensemble` skill's guides among them, the sidecar's copy too, an MCP handshake, an admin-only sidecar reaching `/health`; on Linux on the package's OpenSSL 3 query engine; on Windows, `ensemble.exe` and the sidecar's `node.exe` must be built for the runner's processor). On Windows, `scripts/smoke-install-ps1.mjs` then runs `install.ps1` against the archive on a local server and runs the installed command; on Arm it also checks the fallback to x64 for a release without an arm64 archive.
 2. **release**: `.deb`/`.rpm` with nfpm, the npm tarball, `SHA256SUMS.txt`, metadata from `packaging/render.mjs` (Homebrew formula, Scoop manifest, winget manifests, nfpm configs, AUR `PKGBUILD` and `.SRCINFO`), and a GitHub release created with `--latest=false` so the desktop updater's `releases/latest` is never a CLI release. Installers find the newest `cli-v*` release through the GitHub API.
 3. **homebrew**, **scoop**: push the formula to `ensemblework/homebrew-tap` and the manifest to `ensemblework/scoop-bucket` with the deploy keys `HOMEBREW_TAP_DEPLOY_KEY` and `SCOOP_BUCKET_DEPLOY_KEY`. The formula sets `version` explicitly (Homebrew would otherwise read "64" from `darwin-arm64`) and `version_scheme 1`; `packaging/render.test.mjs` checks both and runs with the CLI tests.
 4. **winget** (only with `WINGET_TOKEN`: `wingetcreate submit` with the rendered manifests, whose installers are the x64 and arm64 zips) and **npm** (only with `NPM_TOKEN`, with provenance).
@@ -463,6 +468,7 @@ Local packaging needs a host matching the target: `pnpm cli:package -- --target 
 pnpm --filter ensemblework test           # builds dist/ensemble.mjs first
 node --test packaging/render.test.mjs     # release metadata
 cd apps/hub-api && npx tsx scripts/awake-smoke.ts --mute   # keep awake for real on this computer, then everything back
+cargo test --manifest-path apps/cli/tray/Cargo.toml        # the tray helper (needs GTK 3 development files on Linux)
 ```
 
 Package smoke tests (`scripts/smoke-cli-package.mjs`) check the archive's version, MCP handshake and local sidecar health (on Linux with the OpenSSL 3 query engine that Ubuntu 22.04+, Debian 12+ and Fedora load); hub-api suites cover device login, MCP scope, assignment and the remote contract. `apps/cli/src/runner-service.test.ts` covers starting the login service instead of a second runtime and waiting on the runtime lock, `apps/hub-api/src/desktop/runtime-lock.test.ts` the lock itself (runtimes started at once, a lock still being written, holding it for life). They do not exercise real service managers, physical machines or provider sign-ins.

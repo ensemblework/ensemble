@@ -75,6 +75,8 @@ export const AwakeStatusSchema = z.object({
   muted: z.boolean(),
   /** The computer's last problem with a hold, said plainly, or null. */
   problem: z.string().nullable(),
+  /** The Ensemble app's own tray is showing: the CLI's tray helper steps aside. */
+  desktopTray: z.boolean().optional(),
 });
 export type AwakeStatus = z.infer<typeof AwakeStatusSchema>;
 

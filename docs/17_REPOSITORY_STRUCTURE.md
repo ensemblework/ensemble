@@ -183,7 +183,7 @@ apps/landing/                 app/ (home with its own home.css, four topic pages
 apps/context-bridge/          src/ (MCP server; exports ./server, ./hub, ./config), clients/ (editor configs), test/, scripts/
 apps/docs/                    scripts/build.mjs (tracked docs → out/), src/ (Markdown renderer, browser UI,
                               shared search.js and its types), test/; exports @ensemble/docs/search for the API lookup
-apps/cli/                     src/ (commands, tui/, login, sidecar, editors, services), scripts/build.mjs
+apps/cli/                     src/ (commands, tui/, login, sidecar, editors, services), tray/ (tray helper, Rust), scripts/build.mjs
                               (esbuild → dist/ensemble.mjs), bin/ensemble (POSIX launcher), launcher/ (Go, Windows)
 apps/desktop/                 src-tauri/ (Rust shell: sidecar, site, assets, diagnostics), ui/ (start page: first run, sign-in, offline)
 apps/quick-capture/           src-tauri/ + ui/

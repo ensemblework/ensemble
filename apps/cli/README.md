@@ -31,6 +31,8 @@ ensemble version
 
 `ensemble mcp` speaks stdio JSON-RPC; editors should not expect ordinary stdout logging from that command.
 
+`tray/` is the tray helper (Rust) a runner shows in a desktop session; `scripts/build-cli-tray.mjs` builds it into the package's `sidecar/bin/` ([docs/26](../../docs/26_CLI.md#keep-the-computer-awake-while-ensemble-works)).
+
 ## License
 
 [FSL-1.1-MIT](LICENSE.md): free to use, including at work, except to offer a competing product or service. Each release becomes MIT two years after publication.
