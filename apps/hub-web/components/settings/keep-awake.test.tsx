@@ -29,6 +29,14 @@ function status(over: Partial<AwakeStatus> = {}): AwakeStatus {
   };
 }
 
+/** A click, then the save it starts and the screen it changes. */
+async function press(button: HTMLButtonElement) {
+  await act(async () => {
+    button.click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+}
+
 async function render(node: React.ReactNode) {
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -67,10 +75,10 @@ test("Keep awake: the status line, four rows, and each switch saves its own sett
     assert.deepEqual(rows, ["Keep awake while Ensemble works", "Also when the lid closes", "Mute when the lid closes", "Longest hold"]);
     const toggle = (label: string) => view.host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!;
     assert.equal(toggle("Keep awake while Ensemble works").getAttribute("aria-checked"), "true");
-    await act(async () => toggle("Mute when the lid closes").click());
+    await press(toggle("Mute when the lid closes"));
     assert.deepEqual(saved, [{ mute: false }]);
     assert.equal(toggle("Mute when the lid closes").getAttribute("aria-checked"), "false");
-    await act(async () => toggle("Keep awake while Ensemble works").click());
+    await press(toggle("Keep awake while Ensemble works"));
     assert.deepEqual(saved.at(-1), { enabled: false });
     assert.equal(toggle("Also when the lid closes").disabled, true, "the rest waits on the main switch");
     assert.equal(view.host.querySelector<HTMLInputElement>('input[aria-label="Longest hold"]')!.value, "2");
@@ -94,7 +102,7 @@ test("Keep awake on a Mac before the one-time setup offers Allow", async () => {
   try {
     const row = view.host.querySelector<HTMLElement>('div[data-setting-label="Allow lid close on this Mac"]');
     assert.ok(row);
-    await act(async () => row.querySelector<HTMLButtonElement>("button.btn")!.click());
+    await press(row.querySelector<HTMLButtonElement>("button.btn")!);
     assert.equal(setups, 1);
     assert.equal(view.host.querySelector('div[data-setting-label="Allow lid close on this Mac"]'), null);
   } finally {
