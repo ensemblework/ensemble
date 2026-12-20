@@ -1,8 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
 import { assistantTurnsRunning } from "../remote/assistant.js";
 
-/** A local agent run in one of these is Ensemble's work on this computer: waiting to start, running, stopping or asking. */
-export const ACTIVE_JOB_STATUSES = ["queued", "claimed", "running", "stopping", "waiting_approval"] as const;
+/** Only a local agent run that is running holds sleep: one waiting to start or waiting for an answer does not. */
+export const ACTIVE_JOB_STATUSES = ["running"] as const;
 
 const live = new Map<string, number>();
 let next = 0;

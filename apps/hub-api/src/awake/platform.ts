@@ -9,6 +9,8 @@ export type Journal = {
   disableSleep?: boolean;
   /** Windows: the power plan's lid action before Ensemble set "do nothing". */
   lidAction?: { scheme: string; ac: number; dc: number };
+  /** An earlier record could not be read: the undo also puts back safe defaults. */
+  unknown?: boolean;
   /** Outputs Ensemble muted (each was on before), and the tool that did it. */
   muted?: Muted;
 };
@@ -34,6 +36,8 @@ export interface AwakePlatform {
   stop(): Promise<void>;
   /** Undoes recorded changes. True when everything was put back. */
   restore(journal: Journal): Promise<boolean>;
+  /** The record of changes could not be read: put the system's sleep settings back to safe defaults. */
+  restoreDefaults(): Promise<boolean>;
   /** The same undo as a POSIX shell script for the guard, or null where the guard does not use one. */
   restoreScript(journal: Journal): string | null;
   /** macOS: the one-time admin setup lid close needs is in place. Elsewhere true. */

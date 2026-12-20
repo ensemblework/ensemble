@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
 import type { AwakePlatform, Battery, Journal, LidState, MutedOutput } from "./platform.js";
 import { AWAKE_PMSET, AWAKE_SUDOERS_FILE, awakeSudoersRule, awakeSudoersSetupScript } from "@ensemble/shared-types/awake";
 import { hold, run, started } from "./exec.js";
@@ -55,7 +56,9 @@ export function macPlatform(pid = process.pid): AwakePlatform {
   let lidHeld = false;
 
   const sleepDisabled = async () => parseSleepDisabled((await run(PMSET, ["-g"], { timeoutMs: 10_000 })).stdout);
-  const setDisableSleep = async (on: boolean) => (await run(SUDO, ["-n", PMSET, "-a", "disablesleep", on ? "1" : "0"], { timeoutMs: 20_000 })).code === 0;
+  // Turning sleep off goes only through the rule (`-k`: a password sudo still remembers from a terminal never counts).
+  // Turning it back on takes any way sudo allows.
+  const setDisableSleep = async (on: boolean) => (await run(SUDO, on ? ["-n", "-k", PMSET, "-a", "disablesleep", "1"] : ["-n", PMSET, "-a", "disablesleep", "0"], { timeoutMs: 20_000 })).code === 0;
   const holdIdle = async () => {
     if (caffeinate && caffeinate.exitCode === null) return true;
     caffeinate = hold(CAFFEINATE, ["-i", "-w", String(pid)]);
@@ -69,7 +72,8 @@ export function macPlatform(pid = process.pid): AwakePlatform {
     if (!(await setDisableSleep(true))) return false;
     return (await sleepDisabled()) === true;
   };
-  const lidReady = async () => (await run(SUDO, ["-n", "-l", PMSET, "-a", "disablesleep", "1"], { timeoutMs: 10_000 })).code === 0;
+  // No rule, no sudo call at all: a standard account would log "not in the sudoers file" on every check.
+  const lidReady = async () => existsSync(SUDOERS_FILE) && (await run(SUDO, ["-n", "-k", "-l", PMSET, "-a", "disablesleep", "1"], { timeoutMs: 10_000 })).code === 0;
 
   return {
     os: "darwin",
@@ -100,6 +104,11 @@ export function macPlatform(pid = process.pid): AwakePlatform {
       if (journal.muted?.outputs.length) lines.push(`${OSASCRIPT} -e 'if output muted of (get volume settings) then set volume without output muted'`);
       if (journal.disableSleep) lines.push(`${SUDO} -n ${PMSET} -a disablesleep 0`);
       return `${lines.join("\n")}\n`;
+    },
+    async restoreDefaults() {
+      // A record that cannot be read: sleep is allowed again (the rule allows `disablesleep 0` too).
+      if ((await sleepDisabled()) !== true) return true;
+      return setDisableSleep(false);
     },
     lidReady,
     async lid(): Promise<LidState> {

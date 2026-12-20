@@ -54,9 +54,9 @@ try {
 
   if (process.platform === "linux") {
     const list = out("systemd-inhibit", ["--list", "--no-pager"]);
-    const line = list.split("\n").find((row) => row.startsWith("Ensemble ")) ?? "";
-    for (const what of ["handle-lid-switch", "sleep", "idle", "block"]) assert.match(line, new RegExp(`\\b${what}\\b`), `logind lists Ensemble's ${what}`);
-    log(`systemd-inhibit: ${line.replace(/\s+/g, " ").trim()}`);
+    const lines = list.split("\n").filter((row) => row.startsWith("Ensemble "));
+    for (const what of ["handle-lid-switch", "sleep", "idle"]) assert.ok(lines.some((row) => new RegExp(`\\b${what}\\b`).test(row) && /\bblock\b/.test(row)), `logind lists Ensemble's ${what}`);
+    for (const row of lines) log(`systemd-inhibit: ${row.replace(/\s+/g, " ").trim()}`);
   }
   if (process.platform === "darwin") {
     const assertions = out(PMSET, ["-g", "assertions"]);
@@ -94,7 +94,7 @@ try {
 
   const journal = await files.readJournal();
   await platform.stop();
-  if (journal) assert.equal(await platform.restore(journal), true, "everything recorded was put back");
+  if (journal && journal !== "unreadable") assert.equal(await platform.restore(journal), true, "everything recorded was put back");
   await files.clear();
 
   if (process.platform === "linux") {

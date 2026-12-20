@@ -7,12 +7,12 @@ import { hold, run, shQuote, started } from "./exec.js";
 const WHY = "Ensemble's work is running on this computer";
 
 /**
- * logind's inhibitor, held for as long as this runtime lives: `tail --pid` ends with the runtime, so a crash
- * releases it too. No admin rights. `handle-lid-switch` keeps a closed lid awake (logind honours it even with
- * `LidSwitchIgnoreInhibited`), `sleep` and `idle` the rest.
+ * A logind block inhibitor, held for as long as this runtime lives: `tail --pid` ends with the runtime, so a crash
+ * releases it too. No admin rights. `sleep:idle` holds idle sleep; `handle-lid-switch`, taken on its own so a refusal
+ * leaves idle sleep held, keeps a closed lid awake (logind honours it even with `LidSwitchIgnoreInhibited`).
  */
-export function inhibitArgs(input: { lid: boolean; pid: number }): string[] {
-  return [`--what=${input.lid ? "handle-lid-switch:sleep:idle" : "sleep:idle"}`, "--who=Ensemble", `--why=${WHY}`, "--mode=block", "tail", `--pid=${input.pid}`, "-f", "/dev/null"];
+export function inhibitArgs(input: { what: "sleep:idle" | "handle-lid-switch"; pid: number }): string[] {
+  return [`--what=${input.what}`, "--who=Ensemble", `--why=${WHY}`, "--mode=block", "tail", `--pid=${input.pid}`, "-f", "/dev/null"];
 }
 
 /** GNOME suspends on idle by its own session's inhibitors, not logind's: one of those too where GNOME runs. */
@@ -126,9 +126,9 @@ async function zones(root = "/sys/class/thermal"): Promise<Zone[]> {
 }
 
 export function linuxPlatform(pid = process.pid): AwakePlatform {
-  let inhibitor: ChildProcess | null = null;
+  let idleLock: ChildProcess | null = null;
+  let lidLock: ChildProcess | null = null;
   let gnome: ChildProcess | null = null;
-  let heldLid = false;
   let tool: "pactl" | "wpctl" | null | undefined;
 
   const muteTool = async () => {
@@ -138,11 +138,10 @@ export function linuxPlatform(pid = process.pid): AwakePlatform {
     else tool = null;
     return tool;
   };
-  const startInhibitor = async (lid: boolean) => {
-    inhibitor?.kill();
-    inhibitor = hold("systemd-inhibit", inhibitArgs({ lid, pid }));
-    heldLid = lid;
-    return started(inhibitor);
+  const alive = (child: ChildProcess | null) => Boolean(child && child.exitCode === null && !child.killed);
+  const lock = async (what: "sleep:idle" | "handle-lid-switch") => {
+    const child = hold("systemd-inhibit", inhibitArgs({ what, pid }));
+    return (await started(child)) ? child : null;
   };
   const startGnome = async () => {
     if (gnome && gnome.exitCode === null) return;
@@ -160,20 +159,26 @@ export function linuxPlatform(pid = process.pid): AwakePlatform {
   return {
     os: "linux",
     async start({ lid }) {
-      const ok = await startInhibitor(lid);
-      if (!ok) return { ok: false, lidHeld: false, problem: "This computer has no logind (systemd) to keep it awake." };
+      idleLock = await lock("sleep:idle");
+      if (!idleLock) return { ok: false, lidHeld: false, problem: "This computer has no logind (systemd) to keep it awake." };
+      lidLock = lid ? await lock("handle-lid-switch") : null;
       await startGnome();
-      return { ok: true, lidHeld: lid, problem: null };
+      return { ok: true, lidHeld: alive(lidLock), problem: lid && !lidLock ? "logind did not let Ensemble keep a closed lid awake." : null };
     },
     async check({ lid }) {
-      if (inhibitor && inhibitor.exitCode === null && heldLid === lid) return null;
-      return (await startInhibitor(lid)) ? null : "logind stopped holding sleep for Ensemble.";
+      if (!alive(idleLock)) idleLock = await lock("sleep:idle");
+      if (lid && !alive(lidLock)) lidLock = await lock("handle-lid-switch");
+      if (!idleLock) return "logind stopped holding sleep for Ensemble.";
+      return lid && !lidLock ? "logind did not let Ensemble keep a closed lid awake." : null;
     },
     async stop() {
-      inhibitor?.kill();
+      idleLock?.kill();
+      lidLock?.kill();
       gnome?.kill();
-      inhibitor = gnome = null;
-      heldLid = false;
+      idleLock = lidLock = gnome = null;
+    },
+    async restoreDefaults() {
+      return true;
     },
     async restore(journal) {
       if (journal.muted) await unmute(journal.muted);
