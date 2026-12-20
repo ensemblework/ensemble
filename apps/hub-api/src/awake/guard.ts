@@ -2,11 +2,11 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { run } from "./exec.js";
-import { guardTaskArgs, WINDOWS_HELPER } from "./windows.js";
+import { guardRunValue, RUN_KEY, WINDOWS_HELPER } from "./windows.js";
 
 /**
  * The guard: a small check the system itself runs (a LaunchAgent every minute on macOS, a systemd user timer
- * every minute on Linux, a Task Scheduler task at sign-in on Windows). It does nothing unless a hold's lease has
+ * every minute on Linux, a per-user sign-in entry on Windows, where the helper itself also restores while it runs). It does nothing unless a hold's lease has
  * lapsed with its changes still recorded, that is, Ensemble stopped without undoing them; then it undoes them.
  */
 export const GUARD_SCRIPT = `#!/bin/sh
@@ -64,7 +64,9 @@ export function guardPlist(input: { label: string; script: string }): string {
 }
 
 export function guardUnits(input: { unit: string; script: string }): { service: string; timer: string } {
-  const quoted = input.script.includes(" ") ? `"${input.script.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"` : input.script;
+  // systemd reads % and $ in a command line as its own specifiers and variables.
+  const literal = input.script.replaceAll("%", "%%").replaceAll("$", "$$$$");
+  const quoted = /[\s"\\]/.test(literal) ? `"${literal.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"` : literal;
   return {
     service: `[Unit]
 Description=Ensemble keep-awake guard: undoes Ensemble's sleep and sound changes if it stopped without doing so
@@ -100,8 +102,10 @@ export async function installGuard(input: { dir: string; platform: NodeJS.Platfo
   const names = guardNames(input.dir);
   if (input.platform === "win32") {
     await writeIfChanged(join(input.dir, "helper.ps1"), WINDOWS_HELPER);
-    if ((await run("schtasks.exe", ["/Query", "/TN", names.task], { timeoutMs: 15_000 })).code === 0) return true;
-    return (await run("schtasks.exe", guardTaskArgs({ name: names.task, script: join(input.dir, "helper.ps1") }), { timeoutMs: 15_000 })).code === 0;
+    const value = guardRunValue(join(input.dir, "helper.ps1"));
+    const current = await run("reg.exe", ["query", RUN_KEY, "/v", names.task], { timeoutMs: 15_000 });
+    if (current.code === 0 && current.stdout.includes(value)) return true;
+    return (await run("reg.exe", ["add", RUN_KEY, "/v", names.task, "/t", "REG_SZ", "/d", value, "/f"], { timeoutMs: 15_000 })).code === 0;
   }
   const script = join(input.dir, "guard.sh");
   await writeIfChanged(script, GUARD_SCRIPT, 0o700);
@@ -131,7 +135,7 @@ export async function removeGuard(input: { dir: string; platform: NodeJS.Platfor
   const home = input.home ?? homedir();
   const names = guardNames(input.dir);
   if (input.platform === "win32") {
-    await run("schtasks.exe", ["/Delete", "/TN", names.task, "/F"], { timeoutMs: 15_000 });
+    await run("reg.exe", ["delete", RUN_KEY, "/v", names.task, "/f"], { timeoutMs: 15_000 });
     return;
   }
   if (input.platform === "darwin") {

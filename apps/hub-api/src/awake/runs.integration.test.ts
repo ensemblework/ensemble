@@ -25,10 +25,10 @@ async function job(status: "queued" | "claimed" | "running" | "stopping" | "wait
   return db.workspaceJob.create({ data: { userId: user.id, taskId: task.id, kind: "code", status, executionMode: "native", provider: "claude-code", model: "", instructions: "Carry on.", runId: run.id } });
 }
 
-test("active runs: jobs waiting, running, stopping or asking count; finished ones and chat turns end", async () => {
+test("active runs: only running jobs and open chat turns count; waiting, asking and finished ones do not", async () => {
   const before = await activeRuns(db);
-  const live = await Promise.all((["queued", "claimed", "running", "stopping", "waiting_approval"] as const).map(job));
-  await Promise.all((["succeeded", "failed", "interrupted"] as const).map(job));
+  const live = await Promise.all((["running", "running"] as const).map(job));
+  await Promise.all((["queued", "claimed", "waiting_approval", "succeeded", "failed", "interrupted"] as const).map(job));
   assert.equal(await activeRuns(db), before + live.length);
   const release = holdWork("turn");
   assert.equal(await activeRuns(db), before + live.length + 1);
@@ -48,6 +48,7 @@ test("the engine holds for a real running job and lets go after it finishes", as
     stop: async () => void calls.push("stop"),
     restore: async () => true,
     restoreScript: () => null,
+    restoreDefaults: async () => true,
     lidReady: async () => true,
     lid: async () => ({ closed: false, docked: false }),
     battery: async () => ({ percent: null, onBattery: null }),
@@ -67,7 +68,7 @@ test("the engine holds for a real running job and lets go after it finishes", as
     now: () => clock.now,
     tickMs: 3_600_000,
   });
-  await db.workspaceJob.updateMany({ where: { status: { in: ["queued", "claimed", "running", "stopping", "waiting_approval"] } }, data: { status: "succeeded" } });
+  await db.workspaceJob.updateMany({ where: { status: "running" }, data: { status: "succeeded" } });
   await engine.start();
   await engine.tick();
   assert.equal(engine.status().state, "idle");

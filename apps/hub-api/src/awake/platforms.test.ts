@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { adminPromptArgs, parseBattery, parseClamshell, parseMuted, parseSleepDisabled, parseThermalState, sudoersRule, sudoersSetupScript } from "./darwin.js";
 import { gnomeInhibitArgs, inhibitArgs, linuxBattery, linuxHot, parseLogindBools, parsePactlSinks, parseWpctlSinks } from "./linux.js";
-import { guardTaskArgs, lidActionArgs, parseActiveScheme, parseLidAction, WINDOWS_HELPER } from "./windows.js";
+import { guardRunValue, lidActionArgs, parseActiveScheme, parseLidAction, WINDOWS_HELPER } from "./windows.js";
 import { GUARD_SCRIPT, guardNames, guardPlist, guardUnits } from "./guard.js";
 import { AwakeFiles } from "./journal.js";
 
@@ -44,11 +44,11 @@ test("macOS: reads pmset, ioreg, battery, heat and sound", () => {
   assert.equal(parseMuted("missing value"), null);
 });
 
-test("Linux: the inhibitor ends with the runtime and covers the lid only when asked", () => {
-  assert.deepEqual(inhibitArgs({ lid: true, pid: 42 }).slice(0, 1), ["--what=handle-lid-switch:sleep:idle"]);
-  assert.deepEqual(inhibitArgs({ lid: false, pid: 42 }).slice(0, 1), ["--what=sleep:idle"]);
-  assert.deepEqual(inhibitArgs({ lid: true, pid: 42 }).slice(-4), ["tail", "--pid=42", "-f", "/dev/null"]);
-  assert.ok(inhibitArgs({ lid: true, pid: 1 }).includes("--mode=block"));
+test("Linux: two inhibitors, each ending with the runtime: idle sleep, and the lid on its own", () => {
+  assert.deepEqual(inhibitArgs({ what: "sleep:idle", pid: 42 }).slice(0, 1), ["--what=sleep:idle"]);
+  assert.deepEqual(inhibitArgs({ what: "handle-lid-switch", pid: 42 }).slice(0, 1), ["--what=handle-lid-switch"]);
+  assert.deepEqual(inhibitArgs({ what: "handle-lid-switch", pid: 42 }).slice(-4), ["tail", "--pid=42", "-f", "/dev/null"]);
+  assert.ok(inhibitArgs({ what: "sleep:idle", pid: 1 }).includes("--mode=block"));
   assert.deepEqual(gnomeInhibitArgs(7).slice(-4), ["tail", "--pid=7", "-f", "/dev/null"]);
   assert.deepEqual(parseLogindBools("b true\nb false\n"), [true, false]);
   assert.deepEqual(parseLogindBools("Failed to get property"), [null]);
@@ -126,9 +126,10 @@ test("Windows: power plan lid action, read and written", () => {
     ["/setdcvalueindex", "abc", "SUB_BUTTONS", "LIDACTION", "0"],
     ["/setactive", "SCHEME_CURRENT"],
   ]);
-  const task = guardTaskArgs({ name: "Ensemble Keep Awake Guard", script: "C:\\Users\\Mira\\AppData\\Roaming\\com.ensemblework.desktop\\awake\\helper.ps1" });
-  assert.ok(task.includes("ONLOGON"));
-  assert.ok(task[task.length - 1]!.length <= 261, "schtasks /TR holds at most 261 characters");
+  assert.equal(
+    guardRunValue("C:\\Users\\Mira\\AppData\\Roaming\\com.ensemblework.desktop\\awake\\helper.ps1"),
+    'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\\Users\\Mira\\AppData\\Roaming\\com.ensemblework.desktop\\awake\\helper.ps1" -Guard',
+  );
   assert.match(WINDOWS_HELPER, /SetThreadExecutionState\(0x80000000u \| 0x00000001u\)/);
   assert.match(WINDOWS_HELPER, /BA3E0F4D-B817-4094-A2D1-D56379E6A0F3/, "the lid switch notification");
   assert.doesNotMatch(WINDOWS_HELPER.slice(WINDOWS_HELPER.indexOf("@'"), WINDOWS_HELPER.indexOf("'@")), /\$"/, "C# 5: no interpolated strings");
@@ -142,6 +143,7 @@ test("guard: names, plist and units", () => {
   assert.match(plist, /<string>\/Users\/mira\/Library\/Application Support\/com\.ensemblework\.desktop\/awake\/guard\.sh<\/string>/);
   const units = guardUnits({ unit: "ensemble-awake-guard", script: "/home/mira/data dir/awake/guard.sh" });
   assert.match(units.service, /ExecStart=\/bin\/sh "\/home\/mira\/data dir\/awake\/guard\.sh"/);
+  assert.match(guardUnits({ unit: "u", script: "/home/mira/100%/$HOME/guard.sh" }).service, /ExecStart=\/bin\/sh \/home\/mira\/100%%\/\$\$HOME\/guard\.sh$/m, "% and $ are systemd's own");
   assert.match(units.timer, /OnUnitActiveSec=1min/);
 });
 
@@ -177,8 +179,11 @@ test("journal: records merge, unreadable ones are set aside", async () => {
     assert.equal("muted" in JSON.parse(readFileSync(files.journalPath, "utf8")), false);
     assert.equal(cleared.disableSleep, true);
     writeFileSync(files.journalPath, "{not json");
-    assert.equal(await files.readJournal(), null);
-    assert.equal(existsSync(files.journalPath), false);
+    assert.equal(await files.readJournal(), "unreadable");
+    assert.equal(existsSync(files.journalPath), false, "set aside for a person to look at");
+    // A change recorded after that says an earlier record was lost.
+    writeFileSync(files.journalPath, "{not json either");
+    assert.equal((await files.record({ disableSleep: true }, () => null, 10)).unknown, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
