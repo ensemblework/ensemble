@@ -9,7 +9,7 @@ import type { AwakePlatform, Journal, LidState, Muted } from "./platform.js";
 
 type Calls = string[];
 
-function fakePlatform(calls: Calls, state: { lid: LidState; ok?: boolean; journalOnMute?: () => Journal | null }): AwakePlatform {
+function fakePlatform(calls: Calls, state: { lid: LidState; ok?: boolean; defaultsOk?: boolean; journalOnMute?: () => Journal | null }): AwakePlatform {
   return {
     os: "linux",
     async start({ lid, record }) {
@@ -30,6 +30,10 @@ function fakePlatform(calls: Calls, state: { lid: LidState; ok?: boolean; journa
     },
     restoreScript() {
       return "#!/bin/sh\n";
+    },
+    async restoreDefaults() {
+      calls.push("restoreDefaults");
+      return state.defaultsOk ?? true;
     },
     async lidReady() {
       return true;
@@ -65,7 +69,7 @@ function setup(options: { runs?: () => number; lid?: LidState; ok?: boolean } = 
   const dir = mkdtempSync(join(tmpdir(), "ensemble-awake-engine-"));
   const calls: Calls = [];
   const clock = { now: 1_000_000 };
-  const state = { lid: options.lid ?? { closed: false, docked: false }, ok: options.ok, journalOnMute: () => null as Journal | null };
+  const state = { lid: options.lid ?? { closed: false, docked: false }, ok: options.ok, defaultsOk: true as boolean, journalOnMute: () => null as Journal | null };
   const guard = { installs: 0, removes: 0 };
   let runs = 1;
   const engine = new AwakeEngine({
@@ -152,6 +156,26 @@ test("a runtime that stopped while holding is undone at the next start", async (
     await t.engine.start();
     assert.deepEqual(t.calls, ['restore {"disableSleep":true,"muted":1}']);
     assert.equal(existsSync(join(t.dir, "awake", "journal.json")), false);
+  } finally {
+    await t.engine.stop();
+    t.cleanup();
+  }
+});
+
+test("an unreadable record puts back safe defaults, and keeps the guard's script until that works", async () => {
+  const t = setup({ runs: () => 0 });
+  try {
+    mkdirSync(join(t.dir, "awake"), { recursive: true });
+    writeFileSync(join(t.dir, "awake", "journal.json"), "{broken");
+    writeFileSync(join(t.dir, "awake", "restore.sh"), "#!/bin/sh\nexit 0\n");
+    t.state.defaultsOk = false;
+    await t.engine.recover();
+    assert.deepEqual(t.calls, ["restoreDefaults"]);
+    assert.equal(existsSync(join(t.dir, "awake", "restore.sh")), true, "the guard keeps its script");
+    t.state.defaultsOk = true;
+    writeFileSync(join(t.dir, "awake", "journal.json"), "{broken again");
+    await t.engine.recover();
+    assert.equal(existsSync(join(t.dir, "awake", "restore.sh")), false);
   } finally {
     await t.engine.stop();
     t.cleanup();

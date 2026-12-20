@@ -90,6 +90,12 @@ export async function awakeRoutes(app: FastifyInstance): Promise<void> {
     return storedStatus();
   });
 
+  // The desktop app is quitting: the hold ends and everything is put back before it stops this runtime.
+  app.post("/api/desktop/awake/release", async () => {
+    await engine?.stop();
+    return { released: true };
+  });
+
   app.post("/api/desktop/awake/sleep", async (_request, reply) => {
     if (!engine) return reply.code(409).send({ error: "Ensemble is not keeping this computer awake here." });
     await engine.sleepNow();

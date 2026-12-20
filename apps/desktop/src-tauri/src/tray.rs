@@ -52,12 +52,12 @@ pub struct AwakePatch {
     pub max_hours: Option<u8>,
 }
 
+/// What a page may ask: read, change a setting, or (macOS) the one-time setup. Sleep now stays in the tray.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum AwakeRequest {
     Get,
     Set { patch: AwakePatch },
-    Sleep,
     Setup,
 }
 
@@ -102,7 +102,7 @@ pub async fn call(app: &AppHandle, method: reqwest::Method, path: &str, body: Op
     }
 }
 
-/// The page's keep-awake call: read the status, change a setting, sleep now, or (macOS) the one-time setup.
+/// The page's keep-awake call: read the status, change a setting, or (macOS) the one-time setup.
 pub async fn request(app: &AppHandle, request: AwakeRequest) -> Result<serde_json::Value, String> {
     let result = match request {
         AwakeRequest::Get => call(app, reqwest::Method::GET, "/api/desktop/awake", None).await,
@@ -115,7 +115,6 @@ pub async fn request(app: &AppHandle, request: AwakeRequest) -> Result<serde_jso
             let body = serde_json::to_value(&patch).map_err(|error| error.to_string())?;
             call(app, reqwest::Method::PUT, "/api/desktop/awake", Some(body)).await
         }
-        AwakeRequest::Sleep => call(app, reqwest::Method::POST, "/api/desktop/awake/sleep", Some(serde_json::json!({}))).await,
         AwakeRequest::Setup => call(app, reqwest::Method::POST, "/api/desktop/awake/setup", Some(serde_json::json!({}))).await,
     };
     refresh(app).await;
@@ -150,9 +149,29 @@ fn dark_bar(app: &AppHandle) -> bool {
         .unwrap_or(true)
 }
 
+/// Linux shows tray icons through the AppIndicator library, which the tray crate loads when it starts and panics
+/// without. A desktop without it gets no tray, and the app runs as before.
+#[cfg(target_os = "linux")]
+pub fn indicator_available() -> bool {
+    ["libayatana-appindicator3.so.1", "libappindicator3.so.1"].iter().any(|name| {
+        let Ok(name) = std::ffi::CString::new(*name) else { return false };
+        let handle = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) };
+        if handle.is_null() {
+            return false;
+        }
+        unsafe { libc::dlclose(handle) };
+        true
+    })
+}
+
 /// Builds the tray once the window exists. Without a local runtime (a developer's hosted site) there is none.
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
     if runtime(app).is_none() {
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    if !indicator_available() {
+        eprintln!("ensemble desktop: no tray icon: install libayatana-appindicator3-1 to show one");
         return Ok(());
     }
     let status = MenuItem::with_id(app, "awake-status", "Checking…", false, None::<&str>)?;
@@ -218,17 +237,21 @@ pub async fn refresh(app: &AppHandle) {
     let _ = app.clone().run_on_main_thread(move || {
         let Ok(mut items) = ITEMS.lock() else { return };
         let Some(items) = items.as_mut() else { return };
+        // The checkmark always follows the runtime: a click on it that the runtime refused goes back.
+        if let Some(now) = &shown {
+            let _ = items.toggle.set_checked(now.settings.enabled);
+        }
         if items.shown == shown && items.shown.is_some() {
             return;
         }
+        let was_holding = items.shown.as_ref().is_some_and(Shown::holding);
         match &shown {
             Some(now) => {
                 let _ = items.status.set_text(&now.summary);
-                let _ = items.toggle.set_checked(now.settings.enabled);
                 let _ = items.toggle.set_enabled(true);
                 let _ = items.sleep.set_enabled(true);
                 let _ = items.tray.set_tooltip(Some(format!("Ensemble · {}", now.summary)));
-                if items.shown.as_ref().map(Shown::holding) != Some(now.holding()) {
+                if items.shown.is_none() || was_holding != now.holding() {
                     let _ = items.tray.set_icon(Some(icon(now.holding(), dark)));
                     #[cfg(target_os = "macos")]
                     let _ = items.tray.set_icon_as_template(true);
@@ -239,6 +262,12 @@ pub async fn refresh(app: &AppHandle) {
                 let _ = items.toggle.set_enabled(false);
                 let _ = items.sleep.set_enabled(false);
                 let _ = items.tray.set_tooltip(Some("Ensemble"));
+                // A runtime that stopped answering holds nothing the tray can vouch for: no dot.
+                if was_holding {
+                    let _ = items.tray.set_icon(Some(icon(false, dark)));
+                    #[cfg(target_os = "macos")]
+                    let _ = items.tray.set_icon_as_template(true);
+                }
             }
         }
         items.shown = shown;
@@ -264,7 +293,8 @@ fn on_menu(app: &AppHandle, id: &str) {
         "tray-sleep" => {
             let handle = app.clone();
             tauri::async_runtime::spawn(async move {
-                let _ = request(&handle, AwakeRequest::Sleep).await;
+                let _ = call(&handle, reqwest::Method::POST, "/api/desktop/awake/sleep", Some(serde_json::json!({}))).await;
+                refresh(&handle).await;
             });
         }
         "tray-quit" => app.exit(0),
@@ -323,6 +353,7 @@ mod tests {
         }
         assert!(serde_json::from_value::<AwakeRequest>(serde_json::json!({ "action": "set", "patch": { "path": "/etc" } })).is_err());
         assert!(serde_json::from_value::<AwakeRequest>(serde_json::json!({ "action": "delete" })).is_err());
+        assert!(serde_json::from_value::<AwakeRequest>(serde_json::json!({ "action": "sleep" })).is_err(), "Sleep now is the tray's alone");
         assert!(matches!(serde_json::from_value::<AwakeRequest>(serde_json::json!({ "action": "get" })).unwrap(), AwakeRequest::Get));
     }
 

@@ -10,7 +10,7 @@ import {
   type AwakeStatus,
 } from "@ensemble/shared-types/awake";
 import { decide, EMPTY_MEMORY, shouldMute, type Decision, type PolicyMemory } from "./policy.js";
-import { AwakeFiles } from "./journal.js";
+import { AwakeFiles, UNREADABLE } from "./journal.js";
 import type { AwakePlatform, Battery, Journal, LidState, Muted } from "./platform.js";
 
 export type AwakeLog = { warn: (message: string, error?: unknown) => void; info: (message: string) => void };
@@ -92,11 +92,29 @@ export class AwakeEngine {
   }
 
   async recover(): Promise<void> {
-    const journal = await this.files.readJournal();
-    if (!journal) return;
-    this.options.log.info(`keep awake: undoing the sleep and sound changes a previous run of Ensemble (pid ${journal.pid}) left`);
-    if (await this.platform.restore(journal).catch(() => false)) await this.files.clear();
+    const { journal, ok, found } = await this.undo();
+    if (!found) return;
+    this.options.log.info(`keep awake: undoing the sleep and sound changes a previous run of Ensemble${journal ? ` (pid ${journal.pid})` : ""} left`);
+    if (ok) await this.files.clear();
     else this.options.log.warn("keep awake: could not undo every change a previous run left; the guard tries again");
+  }
+
+  /**
+   * Undoes what the journal records. A journal that cannot be read puts back safe defaults (sleep allowed, Windows'
+   * lid action Sleep) and runs the guard's script, which stays on disk until that has worked.
+   */
+  private async undo(): Promise<{ journal: Journal | null; ok: boolean; found: boolean }> {
+    const read = await this.files.readJournal();
+    if (read === null) return { journal: null, ok: true, found: false };
+    if (read === UNREADABLE) {
+      this.options.log.warn("keep awake: the record of changes could not be read; putting back safe sleep settings");
+      const script = await this.files.runRestoreScript();
+      const defaults = await this.platform.restoreDefaults().catch(() => false);
+      return { journal: null, ok: script && defaults, found: true };
+    }
+    const restored = await this.platform.restore(read).catch(() => false);
+    const defaults = read.unknown ? await this.platform.restoreDefaults().catch(() => false) : true;
+    return { journal: read, ok: restored && defaults, found: true };
   }
 
   /** Ends the hold and puts everything back (the runtime is stopping). */
@@ -156,8 +174,9 @@ export class AwakeEngine {
     const lasting = this.settings.lid || this.settings.mute;
     const guarded = lasting ? await this.options.guard.install().catch(() => false) : true;
     if (!guarded) this.options.log.warn("keep awake: the guard that undoes changes after a crash could not be set up");
-    // macOS: a closed lid is held only with the guard in place, as it is what turns sleep back on after a crash.
-    const lid = this.settings.lid && (guarded || this.platform.os !== "darwin");
+    // A closed lid is held only with the guard in place where holding it changes a setting that outlives the
+    // process (macOS, Windows): the guard is what puts it back after a crash. Linux's lid lock ends with the process.
+    const lid = this.settings.lid && (guarded || this.platform.os === "linux");
     const started = await this.platform.start({ lid, record: this.record }).catch((error: unknown) => {
       this.options.log.warn("keep awake: the hold could not start", error);
       return { ok: false, lidHeld: false, problem: "Ensemble could not keep this computer awake." };
@@ -197,11 +216,10 @@ export class AwakeEngine {
 
   private async release(afterwards: boolean): Promise<void> {
     if (this.settings.lid && this.lidHeld) this.lidState = await this.platform.lid().catch(() => this.lidState);
-    const journal = await this.files.readJournal();
     if (this.muted) await this.platform.unmute(this.muted).catch(() => undefined);
     this.muted = null;
     await this.platform.stop().catch(() => undefined);
-    const restored = journal ? await this.platform.restore(journal).catch(() => false) : true;
+    const { journal, ok: restored } = await this.undo();
     if (restored) await this.files.clear();
     else this.options.log.warn("keep awake: could not undo every change; the guard tries again");
     this.holding = false;
@@ -238,7 +256,7 @@ export class AwakeEngine {
     // A check already under way read the old settings: one more runs with the new ones.
     await this.tick();
     await this.tick();
-    if (!next.enabled && !(await this.files.readJournal())) await this.options.guard.remove().catch(() => undefined);
+    if (!next.enabled && (await this.files.readJournal()) === null) await this.options.guard.remove().catch(() => undefined);
     return this.status();
   }
 

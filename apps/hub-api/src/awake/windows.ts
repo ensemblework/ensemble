@@ -31,9 +31,12 @@ export function lidActionArgs(scheme: string, values: { ac: number; dc: number }
   ];
 }
 
-/** The task that runs the guard when the person signs in: restores the lid action and sound if Ensemble stopped holding them. */
-export function guardTaskArgs(input: { name: string; script: string }): string[] {
-  return ["/Create", "/TN", input.name, "/SC", "ONLOGON", "/RL", "LIMITED", "/F", "/TR", `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${input.script}" -Guard`];
+/** Where a per-user program starts at sign-in, with no administrator rights. */
+export const RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+/** The sign-in entry that runs the guard: it restores the lid action and sound if Ensemble stopped holding them. */
+export function guardRunValue(script: string): string {
+  return `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${script}" -Guard`;
 }
 
 /**
@@ -384,10 +387,14 @@ export function windowsPlatform(input: { dir: string; pid?: number }): AwakePlat
       lidHeld = lid && refused === null;
       return { ok: true, lidHeld, problem: refused };
     },
-    async check({ lid }) {
-      if (helper && helper.exitCode === null) return null;
+    async check({ lid, record }) {
+      if (helper && helper.exitCode === null) return lid && !lidHeld ? "Windows did not let Ensemble change what closing the lid does." : null;
       if (!(await startHelper())) return "Windows stopped Ensemble's keep-awake helper.";
-      return lid && !lidHeld ? "Windows did not let Ensemble change what closing the lid does." : null;
+      // The helper that stopped put the lid action back before it went: take it again.
+      if (!lid) return null;
+      const refused = await holdLid(record);
+      lidHeld = refused === null;
+      return refused;
     },
     async stop() {
       if (helper && helper.exitCode === null) {
@@ -411,6 +418,16 @@ export function windowsPlatform(input: { dir: string; pid?: number }): AwakePlat
     },
     restoreScript() {
       return null;
+    },
+    async restoreDefaults() {
+      // A record that cannot be read: a lid action left at Do nothing goes back to Windows' own default, Sleep.
+      const scheme = parseActiveScheme((await powercfg(["/getactivescheme"])).stdout);
+      if (!scheme) return false;
+      const current = parseLidAction((await powercfg(["/qh", scheme, "SUB_BUTTONS", "LIDACTION"])).stdout);
+      if (!current || (current.ac !== 0 && current.dc !== 0)) return Boolean(current);
+      let ok = true;
+      for (const args of lidActionArgs(scheme, { ac: current.ac === 0 ? 1 : current.ac, dc: current.dc === 0 ? 1 : current.dc })) ok = (await powercfg(args)).code === 0 && ok;
+      return ok;
     },
     async lidReady() {
       return true;
