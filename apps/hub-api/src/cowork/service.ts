@@ -189,55 +189,104 @@ export async function commitQuickCapture(db: Db, userId: string, text: string) {
 
 const OPEN = new Set<string>(OPEN_STATUSES);
 
-export async function listNudges(db: Db, userId: string, now = new Date()) {
-  const settings = await loadSettings(db, userId);
-  if (!settings.staleNudge.enabled) return { days: settings.staleNudge.untouchedDays, nudges: [] };
+/** Every open item that has gone quiet, oldest touch first (at most the 400 open items read). */
+async function quietTasks(db: Db, userId: string, days: number, now: Date) {
   const tasks = await db.task.findMany({
     where: { userId, deletedAt: null, status: { in: [...OPEN_STATUSES] } },
     select: { id: true, title: true, status: true, due: true, updatedAt: true, snoozedUntil: true, nudgePausedUntil: true },
+    orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
     take: 400,
   });
-  const nudges = tasks
-    .map((task) => {
-      const reasons = nudgeReasons(task, now, settings.staleNudge.untouchedDays);
-      if (!reasons.length) return null;
-      return {
-        id: task.id,
-        title: task.title,
-        status: task.status,
-        due: task.due?.toISOString() ?? null,
-        updatedAt: task.updatedAt.toISOString(),
-        reasons,
-        question: nudgeQuestion(reasons, settings.staleNudge.untouchedDays),
-      };
-    })
-    .filter((row): row is NonNullable<typeof row> => Boolean(row))
-    .slice(0, 24);
-  return { days: settings.staleNudge.untouchedDays, nudges };
+  return tasks.flatMap((task) => {
+    const reasons = nudgeReasons(task, now, days);
+    return reasons.length ? [{ task, reasons }] : [];
+  });
 }
 
-export async function ensureStaleNotice(db: Db, userId: string) {
+export async function listNudges(db: Db, userId: string, now = new Date()) {
+  const settings = await loadSettings(db, userId);
+  const days = settings.staleNudge.untouchedDays;
+  if (!settings.staleNudge.enabled) return { days, nudges: [] };
+  const nudges = (await quietTasks(db, userId, days, now)).slice(0, 24).map(({ task, reasons }) => ({
+    id: task.id,
+    title: task.title,
+    status: task.status,
+    due: task.due?.toISOString() ?? null,
+    updatedAt: task.updatedAt.toISOString(),
+    reasons,
+    question: nudgeQuestion(reasons, days),
+  }));
+  return { days, nudges };
+}
+
+/**
+ * A quiet-work alert's subject names the items it is about: `quiet:<sorted task ids>`. One alert stands for one
+ * stretch of quiet work; once nothing is quiet its subject becomes `quiet-resolved`, so the next stretch gets a new one.
+ */
+const QUIET = "quiet:";
+const QUIET_RESOLVED = "quiet-resolved";
+const quietTitle = (count: number) => (count === 1 ? "1 item has gone quiet" : `${count} items have gone quiet`);
+
+/** Every other quiet-work alert leaves the bell and is never picked up again. */
+async function retireOtherQuietAlerts(db: Db, userId: string, keep: string | null, now: Date) {
+  const others = { userId, kind: "stale_nudge", ...(keep ? { id: { not: keep } } : {}) };
+  await db.notification.updateMany({ where: { ...others, readAt: null }, data: { readAt: now } });
+  await db.notification.updateMany({ where: { ...others, OR: [{ subject: null }, { subject: { startsWith: QUIET } }] }, data: { subject: QUIET_RESOLVED } });
+}
+
+/**
+ * Keeps one bell alert while work is quiet. The same items: nothing changes (it stays read if it was read). Other
+ * items: the alert is rewritten in place, and comes back unread only when an item newly went quiet. Nothing quiet:
+ * the alert is resolved and leaves the bell. A new alert is made at most once a day, after the morning brief's time.
+ */
+export async function ensureStaleNotice(db: Db, userId: string, now = new Date()) {
   const settings = await loadSettings(db, userId);
   if (!settings.staleNudge.enabled) return { created: false };
-  const clock = zonedParts(settings.timezone);
+  const clock = zonedParts(settings.timezone, now);
   const brief = await db.assistantRoutine.findUnique({ where: { userId_builtInKey: { userId, builtInKey: MORNING_BRIEF_KEY } }, select: { status: true, cron: true } });
   const daily = brief?.status === "active" ? /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(brief.cron) : null;
   const gate = daily ? `${daily[2]!.padStart(2, "0")}:${daily[1]!.padStart(2, "0")}` : "09:00";
   if (clock.time < gate) return { created: false };
-  const { nudges } = await listNudges(db, userId);
-  if (!nudges.length) return { created: false };
-  if (!(await claim(db, userId, "schedule:nudges", `nudges@${clock.date}`))) return { created: false };
-  await db.notification.create({
-    data: {
-      userId,
-      kind: "stale_nudge",
-      channel: "hub",
-      // One line: Today's Still relevant tile, where it opens, has the choices.
-      title: nudges.length === 1 ? "1 item has gone quiet" : `${nudges.length} items have gone quiet`,
-      body: "",
-      url: "/today#still-relevant",
-    },
+  const ids = (await quietTasks(db, userId, settings.staleNudge.untouchedDays, now)).map(({ task }) => task.id).sort();
+  const active = await db.notification.findFirst({
+    where: { userId, kind: "stale_nudge", subject: { startsWith: QUIET } },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, subject: true, readAt: true },
   });
+  if (!ids.length) {
+    if (active) await db.notification.update({ where: { id: active.id }, data: { subject: QUIET_RESOLVED, readAt: active.readAt ?? now } });
+    return { created: false };
+  }
+  const subject = `${QUIET}${ids.join(",")}`;
+  const title = quietTitle(ids.length);
+  if (active) {
+    if (active.subject === subject) return { created: false };
+    const before = new Set(active.subject!.slice(QUIET.length).split(","));
+    const newlyQuiet = ids.some((id) => !before.has(id));
+    await db.notification.update({
+      where: { id: active.id },
+      data: { subject, title, ...(newlyQuiet && active.readAt ? { readAt: null, createdAt: now } : {}) },
+    });
+    await retireOtherQuietAlerts(db, userId, active.id, now);
+    return { created: false };
+  }
+  // An alert made before alerts named their items: the newest one carries on while it is unread or from the last day.
+  const legacy = await db.notification.findFirst({
+    where: { userId, kind: "stale_nudge", subject: null },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, readAt: true, createdAt: true },
+  });
+  if (legacy && (!legacy.readAt || now.getTime() - legacy.createdAt.getTime() < 2 * 86_400_000)) {
+    await db.notification.update({ where: { id: legacy.id }, data: { subject, title } });
+    await retireOtherQuietAlerts(db, userId, legacy.id, now);
+    return { created: false };
+  }
+  if (!(await claim(db, userId, "schedule:nudges", `nudges@${clock.date}`))) return { created: false };
+  const created = await db.notification.create({
+    // One line: Today's Still relevant tile, where it opens, has the choices.
+    data: { userId, kind: "stale_nudge", channel: "hub", title, body: "", url: "/today#still-relevant", subject, createdAt: now },
+  });
+  await retireOtherQuietAlerts(db, userId, created.id, now);
   return { created: true };
 }
 

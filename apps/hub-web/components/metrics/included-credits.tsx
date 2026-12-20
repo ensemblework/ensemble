@@ -6,6 +6,7 @@ import { CONNECT_COMPUTER_HREF, INCLUDED_PROVIDER, includedModelName, type Inclu
 import { CircleAlert, Info, Unplug } from "lucide-react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { api } from "@/lib/api";
 import { showAppAccountScreen } from "@/lib/native-app";
 import { creditAmount, includedBlocked, resetDay, tokenCount, wholeCredits } from "@/lib/included";
@@ -31,20 +32,31 @@ function dayLabel(day: string): string {
 function CreditsPerDay({ usage }: { usage: IncludedUsage }) {
   const days = monthDays(usage);
   const peak = Math.max(...days.map((day) => day.credits), 0);
+  // One label at a time: the bar under the pointer, or the one reached with the keyboard. A click shows none of its own.
+  const [shown, setShown] = useState<string | null>(null);
   return (
     <div data-testid="credits-per-day">
       <div className="mb-2 flex items-center justify-between text-[12.5px]">
         <span className="font-medium">Credits per day</span>
         <span className="text-muted">{peak ? `peak ${creditAmount(peak)}` : "none spent yet"}</span>
       </div>
-      <div className="flex h-16 items-end gap-[2px] border-b border-line">
+      <div className="flex h-16 items-end gap-[2px] border-b border-line" onPointerLeave={() => setShown(null)}>
         {days.map((day) => (
-          <div key={day.day} className="group relative flex h-full flex-1 items-end justify-center" tabIndex={0} aria-label={`${dayLabel(day.day)}: ${creditAmount(day.credits)}, ${day.calls} calls`} data-day={day.day}>
+          <div
+            key={day.day}
+            className="group relative flex h-full flex-1 items-end justify-center"
+            tabIndex={0}
+            aria-label={`${dayLabel(day.day)}: ${creditAmount(day.credits)}, ${day.calls} calls`}
+            data-day={day.day}
+            onPointerEnter={() => setShown(day.day)}
+            onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) setShown(day.day); }}
+            onBlur={() => setShown((current) => (current === day.day ? null : current))}
+          >
             <div
               className="w-full max-w-[24px] rounded-t-[4px] bg-accent opacity-80 transition-opacity group-hover:opacity-100"
               style={{ height: `${peak ? Math.max((day.credits / peak) * 100, day.credits ? 4 : 0) : 0}%` }}
             />
-            <div className="pointer-events-none absolute -top-7 z-10 hidden whitespace-nowrap rounded bg-raised px-1.5 py-0.5 text-2xs shadow-pop group-hover:block group-focus:block">
+            <div className={cx("pointer-events-none absolute -top-7 z-10 whitespace-nowrap rounded bg-raised px-1.5 py-0.5 text-2xs shadow-pop", shown === day.day ? "block" : "hidden")} data-testid="credits-day-label">
               {dayLabel(day.day)}: {creditAmount(day.credits)} · {day.calls === 1 ? "1 call" : `${day.calls} calls`}
             </div>
           </div>
