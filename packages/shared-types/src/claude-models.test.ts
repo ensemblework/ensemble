@@ -57,3 +57,37 @@ test("the models Claude Code lists for the plan come first, with the table's con
   assert.ok(!models.some((model) => model.id === "claude-sonnet-5-5"), "a listed model is not repeated by its full name");
   assert.equal(claudeCodeModelsFrom(null, "2.1.304")[0]!.id, "default", "without a list, the table");
 });
+
+// What Claude Code's `initialize` lists through a gateway that maps its aliases with ANTHROPIC_DEFAULT_*_MODEL.
+const THROUGH_PROXY = [
+  { value: "default", resolvedModel: "claude-opus-5-5[1m]", displayName: "Default (recommended)" },
+  { value: "opus", resolvedModel: "claude-opus-5-5[1m]", displayName: "Opus 5.5 (1M context)" },
+  { value: "sonnet", resolvedModel: "claude-sonnet-5-5[1m]", displayName: "Sonnet 5.5" },
+  { value: "haiku", resolvedModel: "claude-haiku-5-5", displayName: "Haiku 5.5" },
+  { value: "fable", resolvedModel: "claude-fable-5-1", displayName: "Fable 5.1" },
+];
+
+test("availableModels keeps only the allowed models, without the table's other models", () => {
+  const models = claudeCodeModelsFrom(THROUGH_PROXY, "2.1.304", { allowlist: ["claude-sonnet-5-5[1m]", "claude-opus-5-5[1m]"], custom: true });
+  assert.deepEqual(models.map((model) => model.id), ["default", "opus", "sonnet"]);
+  const firstParty = claudeCodeModelsFrom(THROUGH_PROXY.slice(0, 3), "2.1.304", { allowlist: ["sonnet", "claude-opus-4-8"] });
+  assert.deepEqual(firstParty.map((model) => model.id), ["default", "sonnet", "claude-opus-4-8"], "an allowed model Claude Code did not list is added by its name");
+  assert.equal(firstParty[2]!.label, "Claude Opus 4.8");
+});
+
+test("through a custom endpoint, the endpoint's own list and the named models decide, never the table", () => {
+  const offered = claudeCodeModelsFrom(THROUGH_PROXY, "2.1.304", { custom: true, offered: ["claude-opus-5.5", "claude-sonnet-5.5", "gpt-6", "claude-opus-4-8"], configured: [] });
+  assert.deepEqual(offered.map((model) => model.id), ["default", "opus", "sonnet", "claude-opus-4-8"], "Haiku and Fable are not offered; other vendors' models are left out");
+  const named = claudeCodeModelsFrom(THROUGH_PROXY, "2.1.304", { custom: true, offered: ["claude-opus-5-5"], configured: ["claude-haiku-5-5"] });
+  assert.deepEqual(named.map((model) => model.id), ["default", "opus", "haiku"], "a model the person named stays");
+  const unanswered = claudeCodeModelsFrom(THROUGH_PROXY.slice(0, 3), "2.1.304", { custom: true });
+  assert.deepEqual(unanswered.map((model) => model.id), ["default", "opus", "sonnet"], "without the endpoint's list, Claude Code's own list as it is");
+  const nothing = claudeCodeModelsFrom(null, "2.1.304", { custom: true, configured: ["eu.anthropic.claude-opus-5-5-v1:0", "claude-sonnet-5-5[1m]"] });
+  assert.deepEqual(nothing.map((model) => [model.id, model.label]), [
+    ["default", "Your setup's default"],
+    ["eu.anthropic.claude-opus-5-5-v1:0", "eu.anthropic.claude-opus-5-5-v1:0"],
+    ["claude-sonnet-5-5[1m]", "Claude Sonnet 5.5 (1M context)"],
+  ], "no answer from Claude Code: the named models");
+  assert.deepEqual(claudeCodeModelsFrom(null, "2.1.304", { custom: true }).map((model) => model.id), ["default"]);
+  assert.ok(claudeCodeModelsFrom(THROUGH_PROXY.slice(0, 1), "2.1.304").some((model) => model.id === "claude-haiku-4-5"), "signed in with Anthropic, the table still follows");
+});

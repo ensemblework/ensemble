@@ -15,7 +15,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { claudeCodeModelsFrom, ENGINE_LABELS, isAcpEngine, UsageWindow as UsageWindowShape, type SubscriptionAgent, type UsageWindow, type SubscriptionModel, type SubscriptionProvider } from "@ensemble/shared-types";
+import { CLAUDE_ENDPOINT_LABELS, claudeCodeModelsFrom, ENGINE_LABELS, isAcpEngine, UsageWindow as UsageWindowShape, type SubscriptionAgent, type UsageWindow, type SubscriptionModel, type SubscriptionProvider } from "@ensemble/shared-types";
 import { loginShellVariable } from "../desktop/user-path.js";
 import { bundledCodex } from "../workspace/handoff.js";
 import { hostExecutable, hostLaunch, npmCodexProgram } from "../workspace/policy.js";
@@ -24,6 +24,7 @@ import { acpProbe } from "./acp-probe.js";
 import { copilotProgram, cursorAgentProgram, opencodeProgram } from "./agent-apps.js";
 import { ANTIGRAVITY_MODELS, antigravityInstalled, antigravitySignedIn } from "./antigravity.js";
 import { claudeControl, type ClaudeControl } from "./claude-control.js";
+import { endpointModels, readClaudeSetup, type ClaudeSetup, type EndpointModels } from "./claude-setup.js";
 import { copilotQuota, copilotSavedSignIn, copilotStatus } from "./copilot.js";
 import { cursorUsage } from "./usage-cursor.js";
 import { grokUsage } from "./usage-grok.js";
@@ -382,28 +383,63 @@ const now = () => new Date().toISOString();
 async function probeClaude(): Promise<SubscriptionAgent | null> {
   const found = await claudeBinary();
   if (!found) return null;
-  const [version, status, help, control] = await Promise.all([
+  const setup = readClaudeSetup();
+  const [version, status, help, control, offered] = await Promise.all([
     quickRun(found.path, ["--version"]),
     quickRun(found.path, ["auth", "status", "--json"]),
     quickRun(found.path, ["--help"]),
     claudeControl(found.path).catch(() => null),
+    // Only where no `availableModels` already says which models run.
+    setup.allowlist?.length ? Promise.resolve(null) : endpointModels(setup).catch(() => null),
   ]);
-  const { signedIn, plan } = parseClaudeStatus(status);
-  const efforts = claudeEfforts(help.stdout);
   const installed = firstVersion(version.stdout);
+  const efforts = claudeEfforts(help.stdout);
   return {
+    ...claudeFindings(parseClaudeStatus(status), control, setup, offered, installed),
     id: "claude-code",
     via: found.via,
     version: installed,
-    signedIn,
-    plan: plan ?? (signedIn ? (control?.subscription ?? null) : null),
-    // The plan's models as Claude Code lists them, with context windows from Ensemble's table.
-    models: claudeCodeModelsFrom(control?.models, installed),
-    typedModels: true,
     ...(efforts.length ? { efforts } : {}),
-    ...(signedIn !== false ? claudeUsageFields(control) : {}),
     problem: version.code === 0 ? null : "Claude Code did not start. Open the Claude app once, or reinstall Claude Code.",
     checkedAt: now(),
+  };
+}
+
+/** What Claude Code's sign-in, its own model list and the person's setup add up to: sign-in, plan, models and usage. */
+export function claudeFindings(
+  status: { signedIn: boolean | null; plan: string | null },
+  control: ClaudeControl | null,
+  setup: Pick<ClaudeSetup, "endpoint" | "allowlist" | "configured">,
+  offered: EndpointModels | null,
+  installed: string | null,
+): Pick<SubscriptionAgent, "signedIn" | "plan" | "models" | "typedModels" | "limits" | "limitsAt" | "usageNote" | "endpoint" | "problem"> {
+  const models = claudeCodeModelsFrom(control?.models, installed, {
+    allowlist: setup.allowlist,
+    configured: setup.configured,
+    offered: offered && "ids" in offered && offered.ids.length ? offered.ids : null,
+    custom: setup.endpoint !== null,
+  });
+  // Only names in `availableModels` run: a typed one would be refused.
+  const typedModels = !setup.allowlist?.length;
+  if (setup.endpoint) {
+    // A gateway or cloud provider brings its own key or credentials: there is no Anthropic sign-in to ask for.
+    return {
+      signedIn: true,
+      plan: CLAUDE_ENDPOINT_LABELS[setup.endpoint],
+      models,
+      typedModels,
+      endpoint: setup.endpoint,
+      ...claudeUsageFields(null, setup.endpoint),
+      ...(offered && "refused" in offered ? { problem: "Your Claude Code endpoint refused its key. Check Claude Code's settings (apiKeyHelper or ANTHROPIC_AUTH_TOKEN)." } : {}),
+    };
+  }
+  const { signedIn, plan } = status;
+  return {
+    signedIn,
+    plan: plan ?? (signedIn ? (control?.subscription ?? null) : null),
+    models,
+    typedModels,
+    ...(signedIn !== false ? claudeUsageFields(control) : {}),
   };
 }
 
@@ -431,8 +467,12 @@ export function cleanUsage(limits: readonly unknown[] | undefined, note: string 
   return { ...(reported.length ? { limits: reported } : {}), usageNote: note ? note.slice(0, 200) : null };
 }
 
+/** Why a Claude Code set up with its own endpoint shows no plan windows; the plan cards read it as "No plan limits". */
+export const CLAUDE_ENDPOINT_NOTE = "Claude Code runs through its own endpoint here: no plan limits.";
+
 /** The plan's windows from Claude Code's `get_usage`, or why there are none (an API key or a cloud provider has no plan windows). */
-export function claudeUsageFields(control: Pick<ClaudeControl, "limits" | "usageRead"> | null): Pick<SubscriptionAgent, "limits" | "limitsAt" | "usageNote"> {
+export function claudeUsageFields(control: Pick<ClaudeControl, "limits" | "usageRead"> | null, endpoint: ClaudeSetup["endpoint"] = null): Pick<SubscriptionAgent, "limits" | "limitsAt" | "usageNote"> {
+  if (endpoint) return { limitsAt: now(), usageNote: CLAUDE_ENDPOINT_NOTE };
   if (control?.limits.length) return { ...cleanUsage(control.limits, null), limitsAt: now() };
   return { limitsAt: now(), usageNote: control?.usageRead ? "Claude reports no plan limits for this sign-in (an API key or a cloud provider has none)." : "Claude Code did not report the plan's usage. Update Claude Code to see it here." };
 }
@@ -893,7 +933,10 @@ export async function readUsage(id: SubscriptionProvider): Promise<UsageFields |
   switch (id) {
     case "claude-code": {
       const found = await claudeBinary();
-      return found ? claudeUsageFields(await claudeControl(found.path).catch(() => null)) : null;
+      if (!found) return null;
+      const { endpoint } = readClaudeSetup();
+      if (endpoint) return { ...claudeUsageFields(null, endpoint), plan: CLAUDE_ENDPOINT_LABELS[endpoint] };
+      return claudeUsageFields(await claudeControl(found.path).catch(() => null));
     }
     case "codex":
       return codexUsage();

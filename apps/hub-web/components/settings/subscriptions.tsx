@@ -5,7 +5,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Download, ExternalLink, Laptop, LogIn, RefreshCw } from "lucide-react";
 import { useEffect, useId, useState } from "react";
-import { AGENT_APP_INFO, appWithoutAgent, claudeUpdateNote, SUBSCRIPTION_INFO, SUBSCRIPTION_PROVIDERS, type AgentApp, type Settings, type SubscriptionAgent, type SubscriptionProvider, type UsageWindow } from "@ensemble/shared-types";
+import { AGENT_APP_INFO, appWithoutAgent, CLAUDE_ENDPOINT_LABELS, claudeUpdateNote, isClaudeEndpoint, SUBSCRIPTION_INFO, SUBSCRIPTION_PROVIDERS, type AgentApp, type Settings, type SubscriptionAgent, type SubscriptionProvider, type UsageWindow } from "@ensemble/shared-types";
 import { api, type SubscriptionComputer, type SubscriptionsView } from "@/lib/api";
 import { relative } from "@/lib/format";
 import { useNow } from "@/lib/plan-usage";
@@ -64,6 +64,8 @@ export function statusOf(agent: SubscriptionAgent | null, app: AgentApp | null =
   if (!agent) return app ? { tone: "orange", text: "Needs setup" } : { tone: "gray", text: "Not on this computer" };
   if (agent.problem) return { tone: "orange", text: "Needs a look" };
   if (agent.signedIn === false) return { tone: "orange", text: "Not signed in" };
+  // Claude Code on a gateway, a proxy or a cloud provider: no Anthropic sign-in, its own models.
+  if (isClaudeEndpoint(agent.endpoint)) return { tone: "green", text: agent.endpoint === "gateway" ? "Runs through a custom endpoint" : `Runs through ${CLAUDE_ENDPOINT_LABELS[agent.endpoint]}` };
   if (agent.signedIn === true) return { tone: "green", text: `${agent.account ? `Signed in as ${agent.account}` : "Signed in"}${agent.plan ? ` · ${agent.plan}` : ""}` };
   return { tone: "blue", text: "Found · sign-in checked on first message" };
 }
@@ -139,7 +141,7 @@ export function SubscriptionTile({
         </div>
       </div>
       {agent?.problem ? <p className="text-[12px] text-warn">{agent.problem}</p> : null}
-      {agent && id === "claude-code" && claudeUpdateNote(agent.version) ? <p className="text-[12px] text-muted" data-testid="subscription-update-note">{claudeUpdateNote(agent.version)}</p> : null}
+      {agent && id === "claude-code" && !agent.endpoint && claudeUpdateNote(agent.version) ? <p className="text-[12px] text-muted" data-testid="subscription-update-note">{claudeUpdateNote(agent.version)}</p> : null}
       {agent?.limits?.length ? <UsageBars windows={agent.limits} label={info.label} /> : null}
       {agent?.models.length ? (
         <div>

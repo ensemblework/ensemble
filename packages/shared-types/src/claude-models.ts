@@ -140,20 +140,79 @@ export type ClaudeCodeListed = {
 };
 
 /**
+ * What limits Claude Code's models beyond the installed version, read on the person's computer
+ * (`subscriptions/claude-setup.ts` in hub-api, docs/30 §8).
+ */
+export type ClaudeModelLimits = {
+  /** Claude Code's `availableModels` setting: only these, and the default, run. */
+  allowlist?: string[] | null;
+  /** The models the person named for Claude Code: `model`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_*_MODEL`. */
+  configured?: string[];
+  /** The endpoint's own list (`GET /v1/models`), when it answered. */
+  offered?: string[] | null;
+  /** Claude Code goes through a gateway, a proxy or a cloud provider, not Anthropic's own service. */
+  custom?: boolean;
+};
+
+/** A model name in one spelling: lower case, without `[1m]`, dots as dashes (`claude-opus-5.5` is `claude-opus-5-5`). */
+const spelling = (id: string): string => id.trim().toLowerCase().replace(/\[1m\]$/, "").replace(/\./g, "-");
+
+/** Every name a model goes by here: its own spelling and, for a name the table knows, the table's id. */
+function namesOf(id: string, table = true): string[] {
+  const own = spelling(id);
+  const known = table ? claudeModel(id)?.id : undefined;
+  return known && known !== own ? [own, known] : [own];
+}
+
+/** A Claude model by a name from the person's setup, as the menus show it. */
+function setupModel(id: string): SubscriptionModel {
+  const entry = claudeModel(id);
+  const long = /\[1m\]$/i.test(id);
+  if (!entry) return { id: id.slice(0, 120), label: id.slice(0, 120), vision: true, description: "From your Claude Code setup" };
+  const spec = entry.spec;
+  return {
+    id,
+    label: `${entry.label}${long ? " (1M context)" : ""}`,
+    ...(entry.id !== spelling(id) ? { aliases: [entry.id] } : {}),
+    ...(spec.efforts.length ? { efforts: spec.efforts } : {}),
+    ...(spec.defaultEffort ? { defaultEffort: spec.defaultEffort } : {}),
+    contexts: long && "long" in spec.window ? [{ id: "long_context", label: size(spec.window.long), tokens: spec.window.long }] : contexts(spec.window),
+    vision: true,
+    ...(spec.fast ? { fast: "on" } : {}),
+    description: "From your Claude Code setup",
+  };
+}
+
+/** Names that are Claude models whatever a gateway calls them: an endpoint's list may hold other vendors' models too. */
+const CLAUDE_NAME = /claude|opus|sonnet|haiku|fable|mythos/i;
+
+/**
  * The models as Claude Code itself lists them (its `initialize` reply: the plan's picks, each with
  * its thinking levels and whether it has fast mode), with the context window and default level from
- * the table, followed by the earlier models this version still runs. Without a list, the table.
+ * the table. Signed in with Anthropic, the earlier models this version still runs follow; without a
+ * list, the table.
+ *
+ * `limits` narrows that to what the person's setup runs. With `availableModels`, only those. Through
+ * a gateway, a proxy or a cloud provider (`custom`), never the table: Claude Code's own list, without
+ * the models neither the endpoint offers nor the person named, then the models the person named and
+ * the endpoint's Claude models it does not cover, under "Your setup's default".
  */
-export function claudeCodeModelsFrom(listed: ClaudeCodeListed[] | null | undefined, version: string | null): SubscriptionModel[] {
+export function claudeCodeModelsFrom(listed: ClaudeCodeListed[] | null | undefined, version: string | null, limits: ClaudeModelLimits = {}): SubscriptionModel[] {
+  const allowlist = (limits.allowlist ?? []).map((id) => id.trim()).filter(Boolean);
+  const narrowed = limits.custom === true || allowlist.length > 0;
   const table = claudeCodeModels(version);
-  if (!listed?.length) return table;
+  if (!listed?.length && !narrowed) return table;
   const out: SubscriptionModel[] = [];
+  /** Each listed model's names, to match the setup's names against. */
+  const names = new Map<string, string[]>();
   const covered = new Set<string>();
-  for (const row of listed) {
+  for (const row of listed ?? []) {
     const id = (row.value ?? "").trim();
     if (!id || out.some((model) => model.id === id)) continue;
     const entry = claudeModel(row.resolvedModel) ?? claudeModel(id);
     if (entry && id !== "default") covered.add(entry.id);
+    // Claude Code resolves its aliases through the person's settings: `opus` is whatever ANTHROPIC_DEFAULT_OPUS_MODEL names.
+    names.set(id, row.resolvedModel ? [spelling(id), ...namesOf(row.resolvedModel)] : namesOf(id));
     const efforts = row.supportsEffort === false ? [] : (row.supportedEffortLevels ?? entry?.spec.efforts ?? []).filter((level): level is EffortLevel => FIVE.includes(level as EffortLevel));
     out.push({
       id,
@@ -168,7 +227,26 @@ export function claudeCodeModelsFrom(listed: ClaudeCodeListed[] | null | undefin
       ...(row.description ? { description: row.description.slice(0, 240) } : {}),
     });
   }
-  return [...out, ...table.filter((model) => model.id !== "default" && !covered.has(model.id))].slice(0, 120);
+  if (!narrowed) return [...out, ...table.filter((model) => model.id !== "default" && !covered.has(model.id))].slice(0, 120);
+
+  const configured = (limits.configured ?? []).map((id) => id.trim()).filter(Boolean);
+  const offered = limits.offered ? limits.offered.map((id) => id.trim()).filter(Boolean) : null;
+  const pool = (ids: string[]) => new Set(ids.flatMap((id) => namesOf(id)));
+  const keep = allowlist.length ? pool(allowlist) : offered ? pool([...offered, ...configured]) : null;
+  const kept = keep ? out.filter((model) => model.id === "default" || (names.get(model.id) ?? []).some((name) => keep.has(name))) : out;
+  const known = new Set(kept.flatMap((model) => names.get(model.id) ?? []));
+  const extra = allowlist.length ? allowlist : [...configured, ...(offered ?? []).filter((id) => CLAUDE_NAME.test(id))];
+  for (const id of extra) {
+    if (kept.length >= 40) break;
+    const own = namesOf(id, false);
+    if (own.some((name) => known.has(name)) || kept.some((model) => model.id === id)) continue;
+    own.forEach((name) => known.add(name));
+    kept.push(setupModel(id));
+  }
+  if (!kept.some((model) => model.id === "default")) {
+    kept.unshift({ id: "default", label: limits.custom ? "Your setup's default" : "Your plan's default", isDefault: true, description: limits.custom ? "The model your Claude Code setup picks." : "The model Claude Code picks for your plan." });
+  }
+  return kept.slice(0, 120);
 }
 
 /** The newest model this Claude Code cannot run yet, as a sentence for the person. */
