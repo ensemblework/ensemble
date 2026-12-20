@@ -68,7 +68,7 @@ const server = createServer(async (request, response) => {
       assistant.push(made);
       return json({ routine: made }, 201);
     }
-    return json({ routines: assistant, enabled: settings.routines.enabled, timezone: settings.timezone });
+    return json({ routines: assistant, enabled: true, timezone: settings.timezone });
   }
   if (path === "/api/node/routines") {
     if (request.method === "POST") {

@@ -1,14 +1,6 @@
 import { desktopShell } from "./desktop-param";
 import { askNotificationPermission, refreshNotificationPermission, showNotification } from "@/components/settings/reminders";
 
-const ASKED_KEY = "ensemble.notifications.asked";
-const askedBefore = (): boolean => {
-  try { return window.localStorage.getItem(ASKED_KEY) === "1"; } catch { return true; }
-};
-const markAsked = (): void => {
-  try { window.localStorage.setItem(ASKED_KEY, "1"); } catch {}
-};
-
 /**
  * Desktop notifications: shown wherever the browser or the desktop app allows them, held during quiet
  * hours. On the web nothing asks here: Settings › Notifications asks once, from the person's click.
@@ -39,10 +31,7 @@ export async function notify(title: string, body: string, options: { urgent?: bo
   if (!options.urgent && inQuietHours()) return false;
   if (desktopShell()) {
     // The desktop app delivers natively: the system asks once, the first time there is something to show.
-    if ((await refreshNotificationPermission()) === "default" && !askedBefore()) {
-      markAsked();
-      await askNotificationPermission();
-    }
+    if ((await refreshNotificationPermission()) === "default") await askNotificationPermission();
     return showNotification(title, body);
   }
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return false;

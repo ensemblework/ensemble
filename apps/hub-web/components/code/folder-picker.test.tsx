@@ -76,3 +76,37 @@ test("on an older computer the branch menu shows the branch quietly and offers n
     restore();
   }
 });
+
+test("this Ensemble's folders Code can use are listed in Open a folder, and Remove saves the list without that folder", async () => {
+  const real = globalThis.fetch;
+  const saves: unknown[] = [];
+  let roots = ["/home/me/code", "/home/me/old-client"];
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("/api/code/browse")) return json({ places: [{ kind: "home", name: "Home", path: "/home/me" }, ...roots.map((path) => ({ kind: "code", name: path.split("/").pop(), path }))], folder: { path: "/home/me", name: "me", parent: null, entries: [], more: 0, repo: false, trusted: false, why: null } });
+    if (url.endsWith("/api/settings") && init?.method === "PATCH") {
+      const body = JSON.parse(String(init.body)) as { patch?: { code?: { roots?: string[] } }; code?: { roots?: string[] } };
+      saves.push(body);
+      roots = (body.patch ?? body).code?.roots ?? roots;
+      return json({ settings: { code: { roots } } });
+    }
+    if (url.endsWith("/api/settings")) return json({ settings: { code: { roots } } });
+    return json({});
+  }) as typeof fetch;
+  const view = await render(<FolderPicker open onClose={() => undefined} target={{ kind: "local" }} computerName="This computer" onPick={() => undefined} />);
+  try {
+    const list = () => document.querySelector('[data-testid="code-folders"]');
+    assert.ok(list(), "the folders Code can use are listed");
+    assert.equal(list()!.querySelectorAll('[data-testid="code-folder"]').length, 2);
+    const remove = document.querySelector<HTMLButtonElement>('[aria-label="Remove /home/me/old-client from the folders Code can use"]')!;
+    await act(async () => remove.click());
+    await view.settle();
+    assert.equal(saves.length, 1);
+    assert.match(JSON.stringify(saves[0]), /"roots":\["\/home\/me\/code"\]/);
+    assert.equal(list()!.querySelectorAll('[data-testid="code-folder"]').length, 1);
+  } finally {
+    await view.done();
+    globalThis.fetch = real;
+  }
+});

@@ -173,8 +173,6 @@ export const SETTINGS_MAP: readonly SettingsMapEntry[] = [
     { id: "automations.file-summaries-tier", label: "Model for file summaries", keywords: "automation file summary model tier", about: "Which of your model tiers summarizes uploaded files.", href: at("assistant", "jump-automations-summarize-uploaded-files"), key: "automations.fileSummaries.tier", rule: { type: "enum", values: ["easy", "medium", "high", "max"] } },
     { id: "automations.file-summaries", label: "Summarize uploaded files", keywords: "automation file summary document enrichment upload", about: "A short summary of each file you upload, for search and lists.", href: at("assistant", "jump-automations-summarize-uploaded-files"), key: "automations.fileSummaries.enabled", rule: bool },
   ]),
-  ...group("assistant", "Prompts", [
-  ]),
 
   // ── Agents ────────────────────────────────────────────────────────────────
   ...group("agents", "Autonomy", [

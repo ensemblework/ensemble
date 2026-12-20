@@ -2,6 +2,18 @@ import { desktopShell } from "@/lib/desktop-param";
 
 let nativeState: NotificationState = "default";
 
+/**
+ * The desktop app asks the system once. Its plugin only says "granted" or not, so after that one ask a
+ * "not granted" is a refusal: shown as Blocked, never asked again.
+ */
+const ASKED_KEY = "ensemble.notifications.asked";
+function askedBefore(): boolean {
+  try { return window.localStorage.getItem(ASKED_KEY) === "1"; } catch { return true; }
+}
+function markAsked(): void {
+  try { window.localStorage.setItem(ASKED_KEY, "1"); } catch {}
+}
+
 export type NotificationState = NotificationPermission | "unsupported";
 
 export function readNotificationState(): NotificationState {
@@ -36,6 +48,7 @@ export async function askNotificationPermission(): Promise<NotificationState> {
   const state = await refreshNotificationPermission();
   if (state !== "default") return state;
   if (desktopShell()) {
+    markAsked();
     try { nativeState = await (await import("@tauri-apps/plugin-notification")).requestPermission(); } catch { nativeState = "denied"; }
     return nativeState;
   }
@@ -48,7 +61,7 @@ export async function askNotificationPermission(): Promise<NotificationState> {
 
 export async function refreshNotificationPermission(): Promise<NotificationState> {
   if (!desktopShell()) return readNotificationState();
-  try { nativeState = await (await import("@tauri-apps/plugin-notification")).isPermissionGranted() ? "granted" : "default"; }
+  try { nativeState = await (await import("@tauri-apps/plugin-notification")).isPermissionGranted() ? "granted" : askedBefore() ? "denied" : "default"; }
   catch { nativeState = "unsupported"; }
   return nativeState;
 }

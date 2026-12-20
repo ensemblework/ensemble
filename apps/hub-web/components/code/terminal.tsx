@@ -2,13 +2,13 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource react */
 
-import { useQuery } from "@tanstack/react-query";
-import { Laptop, TerminalSquare, X } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Laptop, MoreHorizontal, TerminalSquare, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { API, api, responseErrorMessage } from "@/lib/api";
 import type { CodeTarget } from "@/lib/code-target";
 import { TerminalMark, TerminalSvg } from "@/components/motion/terminal-mark";
-import { QueryError, cx } from "../ui";
+import { MenuItem, Popover, QueryError, cx } from "../ui";
 import { currentTerminalAccess } from "./terminal-address";
 import { TerminalDesktopNote, useDesktopShell } from "./terminal-desktop-note";
 
@@ -142,6 +142,27 @@ export function Terminal({ initialCwd, target, fontSize, onClose }: { initialCwd
   const out = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const data = status.data;
+  // This Ensemble's own terminal (shown only to the space's owner: Code is view only for a guest) is switched on or
+  // off and loses saved folders here; a paired computer keeps its own.
+  const client = useQueryClient();
+  const own = !deviceId;
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings, enabled: own && desktop === false && Boolean(status.data), staleTime: 10_000 });
+  const savedRoots = settings.data?.settings?.terminal?.roots ?? [];
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const saveTerminal = async (change: { enabled?: boolean; roots?: string[] }) => {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await api.saveSettings({ terminal: change });
+      await client.invalidateQueries({ queryKey: ["settings"] });
+      await status.refetch();
+    } catch (error) {
+      setSaveError((error as Error).message || "That did not save. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   // Opens in the folder it was asked for when the terminal may use it (any folder Open a folder accepts), else at home.
   useEffect(() => {
@@ -267,11 +288,39 @@ export function Terminal({ initialCwd, target, fontSize, onClose }: { initialCwd
         </span>
         {cwd ? <span className="term-dim min-w-0 truncate font-mono">{cwd}</span> : null}
         <div className="flex-1" />
+        {own && data?.enabled && desktop === false ? (
+          <Popover
+            align="right"
+            width={280}
+            trigger={(open, toggle) => (
+              <button type="button" className="term-hover rounded px-1.5 py-0.5" onClick={toggle} aria-expanded={open} aria-haspopup="menu" title="Terminal options" aria-label="Terminal options" disabled={saving}>
+                <MoreHorizontal size={12} />
+              </button>
+            )}
+          >
+            {(close) => (
+              <div role="menu" className="p-1 text-[12.5px]">
+                <MenuItem onClick={() => { close(); void saveTerminal({ enabled: false }); }}>Turn off the terminal</MenuItem>
+                {savedRoots.length ? <div className="px-2 pb-1 pt-2 text-[11px] font-medium text-faint">Saved terminal folders</div> : null}
+                {savedRoots.map((root) => (
+                  <MenuItem key={root} hint={root} onClick={() => { close(); void saveTerminal({ roots: savedRoots.filter((value) => value !== root) }); }}>
+                    Remove {root.split(/[\\/]/).filter(Boolean).pop() ?? root}
+                  </MenuItem>
+                ))}
+              </div>
+            )}
+          </Popover>
+        ) : null}
         <button type="button" className="term-hover rounded px-1.5 py-0.5" onClick={onClose} title="Close (Ctrl+`)" aria-label="Close the terminal">
           <X size={12} />
         </button>
       </div>
 
+      {saveError ? (
+        <div role="alert" className="border-b px-3 py-1.5 text-[12px] text-danger">
+          {saveError}
+        </div>
+      ) : null}
       {desktop ? (
         <TerminalDesktopNote />
       ) : status.error ? (
@@ -289,9 +338,11 @@ export function Terminal({ initialCwd, target, fontSize, onClose }: { initialCwd
         ) : (
           <div className="term-dim flex flex-wrap items-center gap-3 p-4 text-[13px]">
             The terminal is turned off.
-            <button type="button" className="btn py-0.5 text-[12px]" onClick={() => void api.saveSettings({ terminal: { enabled: true } }).then(() => status.refetch())}>
-              Turn it on
-            </button>
+            {own ? (
+              <button type="button" className="btn py-0.5 text-[12px]" disabled={saving} onClick={() => void saveTerminal({ enabled: true })}>
+                Turn it on
+              </button>
+            ) : null}
           </div>
         )
       ) : !access.ok ? (

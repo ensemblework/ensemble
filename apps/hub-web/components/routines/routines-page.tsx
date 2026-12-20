@@ -7,7 +7,6 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarRange, Inbox, MessageSquare, Moon, Pencil, Play, Plus, Repeat, Sunrise, Trash2, type LucideIcon, Lightbulb } from "lucide-react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Routine, type RoutineCadence } from "@/lib/api";
@@ -348,7 +347,6 @@ function AssistantRoutinesPage() {
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState("");
   const routines = useMemo(() => data.data?.routines ?? [], [data.data]);
-  const enabled = data.data?.enabled !== false;
   const refresh = () => client.invalidateQueries({ queryKey: ["routines"] });
   const create = useMutation({
     mutationFn: (draft: Draft) => api.createRoutine({ title: draft.title, instruction: draft.instruction, cadence: cadenceOf(draft) }),
@@ -384,21 +382,11 @@ function AssistantRoutinesPage() {
       <PageToolbar
         title="Routines"
         actions={
-          enabled ? (
-            <button type="button" className="btn-primary" onClick={() => compose(BLANK)} disabled={Boolean(composing)}>
-              <Plus size={14} /> New routine
-            </button>
-          ) : null
+          <button type="button" className="btn-primary" onClick={() => compose(BLANK)} disabled={Boolean(composing)}>
+            <Plus size={14} /> New routine
+          </button>
         }
       />
-      {!enabled ? (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-panel px-4 py-3 text-[13px]">
-          <span className="text-muted">Routines are off: none of them run.</span>
-          <Link href="/settings?tab=notifications#routines" className="text-accent hover:underline">
-            Turn them on in Settings
-          </Link>
-        </div>
-      ) : null}
       {composing ? (
         <div className="mb-5">
           <Editor key={composing.title || "blank"} initial={composing} saving={create.isPending} error={error} saveLabel="Add routine" onSave={(draft) => create.mutate(draft)} onCancel={cancel} />
@@ -440,7 +428,7 @@ function AssistantRoutinesPage() {
               <p className="mx-auto mt-1 max-w-md text-[13px] leading-5 text-muted">Give the assistant work that comes round again: a digest of your mail each morning, a plan every Monday. Or ask it in the dock: “every weekday at 9, …”.</p>
             </div>
           ) : null}
-          {enabled && unused.length ? (
+          {unused.length ? (
             <section className="mt-8">
               <h2 className="mb-2.5 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wide text-faint">
                 <Lightbulb size={12} aria-hidden /> Start from an idea

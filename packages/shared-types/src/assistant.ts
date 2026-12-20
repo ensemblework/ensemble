@@ -622,7 +622,6 @@ export const TerminalSettingsShape = z.object({
   roots: z.array(z.string()).default([]),
   keepReviewCache: z.boolean().default(false),
   branchPrefix: z.string().default("ensemble/"),
-  signCommits: z.boolean().default(false),
 });
 export type TerminalSettingsShape = z.infer<typeof TerminalSettingsShape>;
 
