@@ -37,3 +37,8 @@ commands.allow = ["page_frame"]
 identifier = "zoom"
 description = "Ensemble's pages may zoom the window in or out one step, or back to 100%, and read the level. The app picks the level (50% to 200%); the page never names one."
 commands.allow = ["zoom"]
+
+[[permission]]
+identifier = "keep-awake"
+description = "Ensemble's pages may read and change keep awake on this computer (its four settings), put the computer to sleep, and on macOS start the one-time administrator setup for a closed lid. The app passes these to this computer's runtime; no path or address is accepted."
+commands.allow = ["awake"]

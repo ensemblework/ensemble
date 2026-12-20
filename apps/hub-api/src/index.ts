@@ -77,6 +77,11 @@ export async function startHub(): Promise<HubServer> {
   const stopRemote = desktop && process.env.ENSEMBLE_REMOTE_LOOP !== "off" ? startRemote(app) : async () => {};
   // Cloud runs this computer's own Hub started (docs/43) are followed in the agents' clouds from here.
   const stopLocalCloud = desktop ? startLocalCloudSync(app) : () => {};
+  // Keep this computer awake while Ensemble's runs are active (docs/DESKTOP §12); first undo what a crash left.
+  const stopAwake = desktop ? await (await import("./awake/index.js")).startAwake(app).catch((error: unknown) => {
+    app.log.warn({ err: error }, "keep awake could not start");
+    return async () => {};
+  }) : async () => {};
   // Projects owed to the ChatGPT app's sidebar are filed once the app is found closed, and the Claude app's
   // records of sessions Ensemble deleted are removed again where the app wrote them back (workspace/engines/app-sessions.ts).
   if (desktop) void syncCodexAppProjects().catch(() => undefined);
@@ -102,6 +107,8 @@ export async function startHub(): Promise<HubServer> {
     stopEnrichment();
     stopMeetingAi();
     stopLocalCloud();
+    // Before the queue stops: the hold ends and every change is put back while the process is still whole.
+    await stopAwake().catch(() => undefined);
     await stopRemote();
     await stopQueue();
     await stopCapture();

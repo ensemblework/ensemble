@@ -30,6 +30,7 @@ Configuration is read from the repo root `.env` (then a local `.env`), parsed in
 | `src/bridge/` | Context Bridge resolution and briefs ([`docs/CONTEXT_BRIDGE.md`](../../docs/CONTEXT_BRIDGE.md)) |
 | `src/drawings/`, `src/diagrams/`, `src/plots/`, `src/pages/` | Ink, diagrams, plots and pages |
 | `src/desktop/`, `src/transfer/` | The desktop sidecar, desktop control and moving local data into an account ([`docs/DESKTOP.md`](../../docs/DESKTOP.md)) |
+| `src/awake/` | Keep this computer awake while Ensemble's runs are active, in the desktop app's and the CLI's runtime ([`docs/DESKTOP.md` §12](../../docs/DESKTOP.md#12-keep-awake-while-ensemble-works)) |
 | `src/lib/` | Auth, Undo, ledger, Redis, SSE, Prisma, secrets, blob store and other shared helpers |
 | `src/test/` | HTTP harness on in-memory PGlite, route coverage, temporary folders |
 | `prisma/` | `schema.prisma`, `migrations/`, `seed.ts`, `demo-branch.ts` ([`docs/DEMO_DATA.md`](../../docs/DEMO_DATA.md)) |

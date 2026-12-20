@@ -1,0 +1,20 @@
+[package]
+name = "ensemble-tray"
+version = "0.0.0"
+description = "The Ensemble CLI's tray icon: keep awake's status and switch, beside a desktop session"
+edition = "2021"
+rust-version = "1.87"
+publish = false
+
+# The same tray and event-loop crates the desktop app gets through Tauri, at the same versions.
+[dependencies]
+tray-icon = { version = "0.25", default-features = false, features = ["libappindicator"] }
+tao = "0.37"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

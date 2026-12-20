@@ -28,6 +28,7 @@ try {
   smokeVersion(launcher, version, temp);
   smokeSkills(join(packageDir, "share", "skills"), version);
   if (existsSync(join(packageDir, "sidecar", "app"))) smokeSkills(join(packageDir, "sidecar", "share", "skills"), version);
+  smokeTray(packageDir);
   if (testing) {
     const wrong = spawnSync(launcher, ["login", "--api", "https://api.ensemblework.com", "--no-browser"], { encoding: "utf8", env: smokeEnv(temp) });
     if (wrong.status === 0 || !wrong.stderr.includes("only")) throw new Error("Testing CLI accepted the production API.");
@@ -105,6 +106,17 @@ function smokeSkills(dir, version) {
       if (!existsSync(path) || createHash("sha256").update(readFileSync(path)).digest("hex") !== file.sha256) throw new Error(`${path} is missing or differs from the manifest.`);
     }
   }
+}
+
+/** The tray helper, where the package has one, loads and answers (its libraries are all there). */
+function smokeTray(dir) {
+  const helper = join(dir, "sidecar", "bin", process.platform === "win32" ? "ensemble-tray.exe" : "ensemble-tray");
+  if (!existsSync(helper)) {
+    if (process.env.ENSEMBLE_REQUIRE_TRAY === "1") throw new Error(`${helper} is missing.`);
+    return;
+  }
+  const result = spawnSync(helper, ["--version"], { encoding: "utf8", timeout: 30_000 });
+  if (result.status !== 0 || !/^ensemble-tray /.test(result.stdout)) throw new Error(`ensemble-tray --version exited with ${result.status}\n${result.stdout}\n${result.stderr}`);
 }
 
 function smokeVersion(command, version, tempDir) {
