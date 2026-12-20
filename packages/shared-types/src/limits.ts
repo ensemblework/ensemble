@@ -15,6 +15,6 @@ export const LIMIT_MESSAGES = {
   contacts: `You can have up to ${PRODUCT_LIMITS.contacts} contacts. Remove one to share with someone new.`,
   members: `A space can be shared with up to ${PRODUCT_LIMITS.members} people. Remove someone to add another.`,
   roomPeople: `A room can have up to ${PRODUCT_LIMITS.roomPeople} people, you and open requests to join included.`,
-  roomFull: `This room already has ${PRODUCT_LIMITS.roomPeople} people, the most a room can have.`,
+  roomFull: `This room already has ${PRODUCT_LIMITS.roomPeople} people, the most a room can have, so this request to join has closed.`,
   spaces: `You can have up to ${PRODUCT_LIMITS.spaces} spaces. Delete one to make another.`,
 } as const;

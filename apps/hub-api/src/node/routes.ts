@@ -739,11 +739,13 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       title: z.string().min(1).max(80),
       nodeIds: z.array(z.string().uuid()).min(1).max(MAX_NODES_PER_PERSON),
       leadNodeId: z.string().uuid().optional(),
-      // Each address past the room's limit is refused on its own, with the reason, in `invited`.
-      invite: z.array(z.string().email().max(320)).max(100).default([]),
+      invite: z.array(z.string().email().max(320)).max(50).default([]),
     }).strict().parse(request.body);
     const title = body.title.trim();
     if (!title) throw fail(400, "Give the room a name.");
+    const emails = [...new Set(body.invite.map((row) => row.trim().toLowerCase()))];
+    // The maker counts: more addresses than the room can hold are refused before anything is made or looked up.
+    if (emails.length > PRODUCT_LIMITS.roomPeople - 1) throw fail(409, LIMIT_MESSAGES.roomPeople);
     if (await roomTitleTaken(prisma, accountId, title)) throw fail(409, `You already have a crew or room called “${title}”. Pick another name.`);
     const ids = [...new Set(body.nodeIds)];
     const nodes = await prisma.nodeAgent.findMany({ where: { id: { in: ids }, userId: accountId } });
@@ -756,7 +758,7 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       return created;
     });
     const invited: Array<{ email: string; ok: boolean; error?: string }> = [];
-    for (const email of [...new Set(body.invite.map((row) => row.trim().toLowerCase()))]) {
+    for (const email of emails) {
       try {
         await inviteToRoom(room, accountId, email);
         invited.push({ email, ok: true });
@@ -845,10 +847,26 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
 
   // ── requests to join a room ──────────────────────────────────────────────────────────────
 
+  /** People in the room and open requests to join: what the room's limit counts. */
+  async function roomSeatsTaken(db: Prisma.TransactionClient | PrismaClient, roomId: string): Promise<number> {
+    const [people, pending] = await Promise.all([
+      db.nodeRoomMember.count({ where: { roomId, nodeId: null } }),
+      db.nodeRoomInvite.count({ where: { roomId, status: "pending" } }),
+    ]);
+    return people + pending;
+  }
+
+  /** Serialises additions to one room (as `lockUserTransaction` does for an account). */
+  async function lockRoom(tx: Prisma.TransactionClient, roomId: string): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM node_rooms WHERE id = ${roomId} FOR NO KEY UPDATE`;
+  }
+
   /** Asks the person with this email to join; the guardrails are here, so every way in shares them. */
   async function inviteToRoom(room: NodeRoom, inviterId: string, email: string) {
     if (room.kind !== "room") throw fail(400, "Only rooms have other people. Make a room to invite someone.");
     if (room.userId !== inviterId) throw fail(403, "Only the person who made this room can invite people.");
+    // A full room says so before anyone is looked up, so it never tells whether an address has an account.
+    if ((await roomSeatsTaken(prisma, room.id)) >= PRODUCT_LIMITS.roomPeople) throw fail(409, LIMIT_MESSAGES.roomPeople);
     const person = await prisma.user.findFirst({ where: { email: { equals: email.trim(), mode: "insensitive" } }, select: { id: true, name: true, email: true } });
     if (!person) throw fail(404, `No Ensemble account uses ${email.trim()} yet. Ask them to sign up first.`);
     if (person.id === inviterId) throw fail(400, "You are already in this room.");
@@ -860,14 +878,14 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       const again = new Date(last.respondedAt.getTime() + DECLINE_BLOCK_MS);
       throw fail(409, `${label} declined on ${dayText(last.respondedAt)}. You can ask again after ${dayText(again)}.`);
     }
-    const [people, pending] = await Promise.all([
-      prisma.nodeRoomMember.count({ where: { roomId: room.id, nodeId: null } }),
-      prisma.nodeRoomInvite.count({ where: { roomId: room.id, status: "pending" } }),
-    ]);
-    if (people + pending >= PRODUCT_LIMITS.roomPeople) throw fail(409, LIMIT_MESSAGES.roomPeople);
     let invite;
     try {
-      invite = await prisma.nodeRoomInvite.create({ data: { roomId: room.id, inviterId, inviteeId: person.id } });
+      // Counted again under the room's lock, so two invitations at once cannot pass the limit together.
+      invite = await prisma.$transaction(async (tx) => {
+        await lockRoom(tx, room.id);
+        if ((await roomSeatsTaken(tx, room.id)) >= PRODUCT_LIMITS.roomPeople) throw fail(409, LIMIT_MESSAGES.roomPeople);
+        return tx.nodeRoomInvite.create({ data: { roomId: room.id, inviterId, inviteeId: person.id } });
+      });
     } catch (error) {
       if ((error as { code?: string }).code === "P2002") throw fail(409, `${label} already has a request to join.`);
       throw error;
@@ -917,8 +935,13 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
     const nodes = await prisma.nodeAgent.findMany({ where: { id: { in: ids }, userId: accountId } });
     if (nodes.length !== ids.length) throw fail(404, "That node is not available.");
     const lead = nodes.find((node) => node.id === body.leadNodeId) ?? nodes.find((node) => node.id === ids[0])!;
-    if ((await prisma.nodeRoomMember.count({ where: { roomId: room.id, nodeId: null } })) >= PRODUCT_LIMITS.roomPeople) throw fail(409, LIMIT_MESSAGES.roomFull);
     const handles = await prisma.$transaction(async (tx) => {
+      // A request made while there was room cannot pass the limit once the room has filled: it closes instead.
+      await lockRoom(tx, room.id);
+      if ((await tx.nodeRoomMember.count({ where: { roomId: room.id, nodeId: null } })) >= PRODUCT_LIMITS.roomPeople) {
+        await tx.nodeRoomInvite.updateMany({ where: { id: invite.id, status: "pending" }, data: { status: "cancelled", respondedAt: new Date() } });
+        return null;
+      }
       const taken = await tx.nodeRoomInvite.updateMany({ where: { id: invite.id, status: "pending" }, data: { status: "accepted", respondedAt: new Date() } });
       if (!taken.count) throw fail(409, "That request was already answered or withdrawn.");
       await addPerson(tx, room.id, accountId);
@@ -928,6 +951,10 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       for (const id of ids) added.push((await addNode(tx, room.id, nodes.find((node) => node.id === id)!, id === lead.id)).handle);
       return added;
     });
+    if (!handles) {
+      publishTo([invite.inviterId], "node.room", { roomId: room.id });
+      throw fail(409, LIMIT_MESSAGES.roomFull);
+    }
     const who = await names(prisma, [accountId]);
     await postMessage(prisma, { roomId: room.id, userId: accountId, authorKind: "system", kind: "status", body: `${who.get(accountId)?.name ?? "Someone"} joined with ${handles.map((handle) => `@${handle}`).join(", ")}.` });
     // Joining a room is not joining its space: that is offered separately (node/room-space.ts).

@@ -2106,20 +2106,26 @@ test("fixed limits: people per room and spaces are the same for everyone, nobody
   });
   assert.equal(json(await akash.inject({ method: "GET", url: "/api/node/bootstrap" })).limits.roomPeople, 5, "a stored per-person value no longer applies");
 
-  // People per room: its maker, Ben and three open requests make five.
+  // People per room: its maker, Ben and three open requests make five; two invitations at once take one seat.
   const [cara, dana, erin, fay] = await Promise.all(["Cara", "Dana", "Erin", "Fay"].map((name) => person(name)));
   const invite = (email: string) => akash.inject({ method: "POST", url: `/api/node/rooms/${room.id}/invites`, payload: { email } });
-  for (const someone of [cara, dana, erin]) assert.equal((await invite(someone.email)).statusCode, 201);
-  const full = await invite(fay.email);
-  assert.equal(full.statusCode, 409);
-  assert.equal(json(full).error, "A room can have up to 5 people, you and open requests to join included.");
+  for (const someone of [cara, dana]) assert.equal((await invite(someone.email)).statusCode, 201);
+  const race = await Promise.all([invite(erin.email), invite(fay.email)]);
+  assert.deepEqual(race.map((row) => row.statusCode).sort(), [201, 409], "the room's lock lets one through");
+  const tooMany = "A room can have up to 5 people, you and open requests to join included.";
+  assert.equal(json(race.find((row) => row.statusCode === 409)!).error, tooMany);
+  // A full room refuses before looking anyone up: an address with no account gets the same answer.
+  const nobody = await invite("nobody-here@example.test");
+  assert.deepEqual([nobody.statusCode, json(nobody).error], [409, tooMany]);
 
-  // A new room's invitations: each address past the limit is refused with the reason.
-  const made = await akash.inject({ method: "POST", url: "/api/node/rooms", payload: { title: "Big room", nodeIds: [lead.id], invite: [ben, cara, dana, erin, fay].map((row) => row.email) } });
+  // A new room's invitations: more addresses than it can hold are refused before the room is made.
+  const roomsBefore = await h.prisma.nodeRoom.count({ where: { userId: akash.id } });
+  const big = await akash.inject({ method: "POST", url: "/api/node/rooms", payload: { title: "Big room", nodeIds: [lead.id], invite: [ben, cara, dana, erin, fay].map((row) => row.email) } });
+  assert.deepEqual([big.statusCode, json(big).error], [409, tooMany]);
+  assert.equal(await h.prisma.nodeRoom.count({ where: { userId: akash.id } }), roomsBefore);
+  const made = await akash.inject({ method: "POST", url: "/api/node/rooms", payload: { title: "Big room", nodeIds: [lead.id], invite: [ben, cara, dana, erin].map((row) => row.email) } });
   assert.equal(made.statusCode, 201, made.body);
-  const invited = json(made).invited as Array<{ email: string; ok: boolean; error?: string }>;
-  assert.deepEqual(invited.map((row) => row.ok), [true, true, true, true, false]);
-  assert.equal(invited[4]!.error, "A room can have up to 5 people, you and open requests to join included.");
+  assert.deepEqual((json(made).invited as Array<{ ok: boolean }>).map((row) => row.ok), [true, true, true, true]);
 
   // Accepting: a room already full (people added before the limit) keeps them, and takes nobody more.
   const accept = async (user: HttpUser) => {
@@ -2132,7 +2138,8 @@ test("fixed limits: people per room and spaces are the same for everyone, nobody
   for (const extra of await Promise.all(["Gus", "Hal"].map((name) => person(name)))) await addPerson(h.prisma, room.id, extra.id);
   const refused = await accept(dana);
   assert.equal(refused.statusCode, 409);
-  assert.equal(json(refused).error, "This room already has 5 people, the most a room can have.");
+  assert.equal(json(refused).error, "This room already has 5 people, the most a room can have, so this request to join has closed.");
+  assert.equal((await h.prisma.nodeRoomInvite.findFirstOrThrow({ where: { roomId: room.id, inviteeId: dana.id } })).status, "cancelled", "the request closes rather than waiting forever");
   assert.equal(await h.prisma.nodeRoomMember.count({ where: { roomId: room.id, nodeId: null } }), 5, "nobody is taken away");
 
   // Spaces: his own space counts, so two more, whichever way they are made.
