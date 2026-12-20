@@ -76,6 +76,61 @@ test("the credits card: what is left, the reset day, input and output with cache
   }
 });
 
+test("credits per day: only the hovered bar shows its label, a click adds none, leaving the chart hides it", async () => {
+  const view = await render(<IncludedCreditsCard usage={USAGE} />);
+  try {
+    const chart = view.host.querySelector<HTMLElement>('[data-testid="credits-per-day"]')!;
+    const bar = (day: string) => chart.querySelector<HTMLElement>(`[data-day="${day}"]`)!;
+    const visible = () => Array.from(chart.querySelectorAll<HTMLElement>('[data-testid="credits-day-label"]')).filter((label) => label.classList.contains("block")).map((label) => label.parentElement!.dataset.day);
+    const Pointer = (window as unknown as { PointerEvent?: typeof MouseEvent }).PointerEvent ?? MouseEvent;
+    const move = (from: Element, to: Element) => act(async () => {
+      from.dispatchEvent(new Pointer("pointerout", { bubbles: true, relatedTarget: to }));
+      to.dispatchEvent(new Pointer("pointerover", { bubbles: true, relatedTarget: from }));
+    });
+    assert.deepEqual(visible(), []);
+    await move(document.body, bar("2026-10-16"));
+    assert.deepEqual(visible(), ["2026-10-16"]);
+    await act(async () => { bar("2026-10-16").focus(); bar("2026-10-16").click(); });
+    assert.deepEqual(visible(), ["2026-10-16"]);
+    // Left to right and back: the clicked bar keeps no label of its own.
+    await move(bar("2026-10-16"), bar("2026-10-17"));
+    assert.deepEqual(visible(), ["2026-10-17"]);
+    await move(bar("2026-10-17"), bar("2026-10-15"));
+    assert.deepEqual(visible(), ["2026-10-15"]);
+    await act(async () => { bar("2026-10-15").focus(); bar("2026-10-15").click(); });
+    await move(bar("2026-10-15"), bar("2026-10-16"));
+    assert.deepEqual(visible(), ["2026-10-16"]);
+    await move(bar("2026-10-16"), document.body);
+    assert.deepEqual(visible(), []);
+  } finally {
+    await view.done();
+  }
+});
+
+test("credits per day on touch: the last tapped bar keeps its label until a tap elsewhere", async () => {
+  const view = await render(<IncludedCreditsCard usage={USAGE} />);
+  try {
+    const chart = view.host.querySelector<HTMLElement>('[data-testid="credits-per-day"]')!;
+    const bar = (day: string) => chart.querySelector<HTMLElement>(`[data-day="${day}"]`)!;
+    const visible = () => Array.from(chart.querySelectorAll<HTMLElement>('[data-testid="credits-day-label"]')).filter((label) => label.classList.contains("block")).map((label) => label.parentElement!.dataset.day);
+    const Pointer = (window as unknown as { PointerEvent: typeof MouseEvent }).PointerEvent;
+    // A tap: the finger arrives on the bar, presses, and lifts away (the browser sends leave events on lift).
+    const tap = (target: Element, from: Element) => act(async () => {
+      target.dispatchEvent(new Pointer("pointerover", { bubbles: true, relatedTarget: from, pointerType: "touch" } as PointerEventInit));
+      target.dispatchEvent(new Pointer("pointerdown", { bubbles: true, pointerType: "touch" } as PointerEventInit));
+      target.dispatchEvent(new Pointer("pointerout", { bubbles: true, relatedTarget: document.body, pointerType: "touch" } as PointerEventInit));
+    });
+    await tap(bar("2026-10-16"), document.body);
+    assert.deepEqual(visible(), ["2026-10-16"], "the label stays after the finger lifts");
+    await tap(bar("2026-10-03"), document.body);
+    assert.deepEqual(visible(), ["2026-10-03"]);
+    await act(async () => { document.body.dispatchEvent(new Pointer("pointerdown", { bubbles: true, pointerType: "touch" } as PointerEventInit)); });
+    assert.deepEqual(visible(), []);
+  } finally {
+    await view.done();
+  }
+});
+
 test("used up and paused each say why included calls stop and that people's own keys still work", async () => {
   const used = await render(<IncludedCreditsCard usage={{ ...USAGE, used: 20_000, remaining: 0 }} />);
   try {

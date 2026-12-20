@@ -90,7 +90,8 @@ export function planUsageView(computers: readonly UsageComputer[], runs: Map<Sub
       checkedAt: agent.limitsAt ?? (windows.length ? agent.checkedAt : null),
       windows,
       note: windows.length ? null : (agent.usageNote ?? null),
-      usagePage: USAGE_PAGES[agent.id],
+      // A Claude Code on its own endpoint or a Codex on its own model provider has no plan page to send people to.
+      usagePage: agent.endpoint || agent.plan === "own model provider" ? null : USAGE_PAGES[agent.id],
     };
   });
   return plans.sort((a, b) => (tightestWindow(b.windows)?.usedPercent ?? -1) - (tightestWindow(a.windows)?.usedPercent ?? -1) || a.label.localeCompare(b.label));

@@ -33,3 +33,42 @@ test("a picture widened by far-away ink stays inside the browser's canvas limits
   const big = exportScale(6_000, 6_000);
   assert.ok(big * big * 36_000_000 <= 16_000_001, "no more than about 16 M pixels");
 });
+
+test("every download leaves as a blob: address, never data: (the Linux app's window refuses data: addresses)", async () => {
+  const saved: Array<{ href: string; name: string }> = [];
+  const globals = globalThis as Record<string, unknown>;
+  const before = { document: globals.document, Image: globals.Image, window: globals.window };
+  globals.window = { setTimeout: () => 0 };
+  globals.Image = class {
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    set src(_value: string) {
+      queueMicrotask(() => this.onload?.());
+    }
+  };
+  globals.document = {
+    documentElement: { dataset: { theme: "light" } },
+    body: { appendChild() {} },
+    createElement(tag: string) {
+      if (tag === "a") return { href: "", download: "", click() { saved.push({ href: this.href, name: this.download }); }, remove() {} };
+      return {
+        width: 0,
+        height: 0,
+        getContext: () => ({ fillStyle: "", fillRect() {}, drawImage() {} }),
+        toDataURL: () => "data:image/png;base64,AAAA",
+        toBlob(done: (blob: Blob | null) => void, type: string) {
+          done(new Blob(["picture"], { type }));
+        },
+      };
+    },
+  };
+  try {
+    const { downloadDiagram } = await import("./export-image");
+    const { model } = parseDiagram(`title Login flow\nnode a "Alpha"\nnode b "Beta"\nedge a > b`);
+    for (const kind of ["svg", "png", "jpg"] as const) await downloadDiagram(model, kind);
+    assert.deepEqual(saved.map((row) => row.name), ["login-flow.svg", "login-flow.png", "login-flow.jpg"]);
+    for (const row of saved) assert.match(row.href, /^blob:/, `${row.name} is saved from a blob: address`);
+  } finally {
+    Object.assign(globals, before);
+  }
+});
