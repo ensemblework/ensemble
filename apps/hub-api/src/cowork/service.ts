@@ -227,7 +227,7 @@ const QUIET = "quiet:";
 const QUIET_RESOLVED = "quiet-resolved";
 const quietTitle = (count: number) => (count === 1 ? "1 item has gone quiet" : `${count} items have gone quiet`);
 
-/** Every other quiet-work alert leaves the bell and is never picked up again. */
+/** Every quiet-work alert but `keep` (all of them when it is null) leaves the bell and is never picked up again. */
 async function retireOtherQuietAlerts(db: Db, userId: string, keep: string | null, now: Date) {
   const others = { userId, kind: "stale_nudge", ...(keep ? { id: { not: keep } } : {}) };
   await db.notification.updateMany({ where: { ...others, readAt: null }, data: { readAt: now } });
@@ -254,7 +254,9 @@ export async function ensureStaleNotice(db: Db, userId: string, now = new Date()
     select: { id: true, subject: true, readAt: true },
   });
   if (!ids.length) {
-    if (active) await db.notification.update({ where: { id: active.id }, data: { subject: QUIET_RESOLVED, readAt: active.readAt ?? now } });
+    // Resolves the current alert and any older one still unread or not yet resolved.
+    const open = await db.notification.findFirst({ where: { userId, kind: "stale_nudge", OR: [{ readAt: null }, { subject: null }, { subject: { startsWith: QUIET } }] }, select: { id: true } });
+    if (open) await retireOtherQuietAlerts(db, userId, null, now);
     return { created: false };
   }
   const subject = `${QUIET}${ids.join(",")}`;

@@ -250,7 +250,8 @@ async function hardPurge(prisma: PrismaClient, userId: string, cutoff: Date): Pr
     prisma.reminder.deleteMany({ where: { userId, OR: [{ deletedAt: { lt: cutoff } }, { dismissedAt: { lt: cutoff } }] } }),
     prisma.pageDiscussion.deleteMany({ where }),
     prisma.agentDecision.deleteMany({ where: { userId, requestedAt: { lt: cutoff }, status: { not: "pending" } } }),
-    prisma.notification.deleteMany({ where: { userId, createdAt: { lt: cutoff } } }),
+    // An unresolved quiet-work alert stays while its work is quiet (cowork/service.ts), however old: deleting it would bring a new one.
+    prisma.notification.deleteMany({ where: { userId, createdAt: { lt: cutoff }, OR: [{ kind: { not: "stale_nudge" } }, { subject: null }, { NOT: { subject: { startsWith: "quiet:" } } }] } }),
     prisma.meetingSession.deleteMany({ where }),
     prisma.blockDiagram.deleteMany({ where }),
   ]);

@@ -2,8 +2,9 @@
 .notification-panel { position: absolute; width: min(400px, calc(100vw - 24px)); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column;
   box-shadow: 0 18px 44px -12px rgb(0 0 0 / 0.5), 0 6px 16px -8px rgb(0 0 0 / 0.3); }
 [data-theme="light"] .notification-panel { box-shadow: 0 18px 44px -16px rgb(28 25 21 / 0.26), 0 6px 14px -8px rgb(28 25 21 / 0.14); }
-/* Pinned to the bell's top-right corner and growing outward, so a longer count never covers the bell. The ring in the
-   top bar's colour cuts the badge out of the bell where they touch. */
+/* Pinned to the bell's top-right corner and growing outward, so a longer count never covers the bell; the bell's
+   right margin keeps "9+" clear of the Undo button beside it. The ring in the top bar's colour cuts the badge out of
+   the bell where they touch. */
 .notification-badge { position: absolute; left: calc(50% + 3px); top: 0; min-width: 14px; height: 14px; padding-inline: 3px; display: grid; place-items: center; border-radius: 999px; color: var(--accent-fg); background: var(--accent); outline: 1.5px solid var(--bg); font-size: 9px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; pointer-events: none; }
 .notification-badge[data-tone="amber"] { color: rgb(31 22 6); background: var(--chart-amber); }
 .notification-write-error { flex-shrink: 0; border-top: 1px solid var(--line); padding: 10px 14px; color: var(--danger); font-size: 12px; }

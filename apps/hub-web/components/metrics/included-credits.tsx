@@ -6,7 +6,7 @@ import { CONNECT_COMPUTER_HREF, INCLUDED_PROVIDER, includedModelName, type Inclu
 import { CircleAlert, Info, Unplug } from "lucide-react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { showAppAccountScreen } from "@/lib/native-app";
 import { creditAmount, includedBlocked, resetDay, tokenCount, wholeCredits } from "@/lib/included";
@@ -33,14 +33,27 @@ function CreditsPerDay({ usage }: { usage: IncludedUsage }) {
   const days = monthDays(usage);
   const peak = Math.max(...days.map((day) => day.credits), 0);
   // One label at a time: the bar under the pointer, or the one reached with the keyboard. A click shows none of its own.
+  // A finger has no hover: the last tapped bar counts as hovered until a tap elsewhere.
   const [shown, setShown] = useState<string | null>(null);
+  const [tapped, setTapped] = useState(false);
+  const plot = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!tapped) return;
+    const away = (event: PointerEvent) => {
+      if (plot.current?.contains(event.target as Node)) return;
+      setShown(null);
+      setTapped(false);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [tapped]);
   return (
     <div data-testid="credits-per-day">
       <div className="mb-2 flex items-center justify-between text-[12.5px]">
         <span className="font-medium">Credits per day</span>
         <span className="text-muted">{peak ? `peak ${creditAmount(peak)}` : "none spent yet"}</span>
       </div>
-      <div className="flex h-16 items-end gap-[2px] border-b border-line" onPointerLeave={() => setShown(null)}>
+      <div ref={plot} className="flex h-16 items-end gap-[2px] border-b border-line" onPointerLeave={(event) => { if (event.pointerType !== "touch") setShown(null); }}>
         {days.map((day) => (
           <div
             key={day.day}
@@ -48,7 +61,7 @@ function CreditsPerDay({ usage }: { usage: IncludedUsage }) {
             tabIndex={0}
             aria-label={`${dayLabel(day.day)}: ${creditAmount(day.credits)}, ${day.calls} calls`}
             data-day={day.day}
-            onPointerEnter={() => setShown(day.day)}
+            onPointerEnter={(event) => { setShown(day.day); setTapped(event.pointerType === "touch"); }}
             onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) setShown(day.day); }}
             onBlur={() => setShown((current) => (current === day.day ? null : current))}
           >

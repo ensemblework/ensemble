@@ -10,6 +10,7 @@ const harness = await createHttpHarness();
 // Loaded after the harness: they hold the database client it sets up.
 const { saveSettings } = await import("../lib/settings.js");
 const { ensureStaleNotice } = await import("./service.js");
+const { runRetention } = await import("../jobs/retention.js");
 const { prisma } = harness;
 after(() => harness.close());
 
@@ -153,4 +154,31 @@ test("no alert before the morning gate or when quiet nudges are off", async () =
   await saveSettings(prisma, user.id, { staleNudge: { enabled: false, untouchedDays: 14 } });
   assert.deepEqual(await ensureStaleNotice(prisma, user.id, day(0)), { created: false });
   assert.equal((await alerts(user.id)).length, 0);
+});
+
+test("nothing quiet also retires older duplicates still in the bell", async () => {
+  const user = await owner();
+  for (const n of [0, 1]) {
+    await prisma.notification.create({ data: { userId: user.id, kind: "stale_nudge", channel: "hub", title: "24 items have gone quiet", createdAt: day(n) } });
+  }
+  await ensureStaleNotice(prisma, user.id, day(2));
+  const rows = await alerts(user.id);
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((row) => row.readAt && row.subject === "quiet-resolved"));
+  assert.equal((await bell(user)).length, 0);
+});
+
+test("retention keeps an unresolved quiet-work alert however old, and clears resolved ones", async () => {
+  const user = await owner();
+  await quietTask(user.id, "Quiet");
+  await ensureStaleNotice(prisma, user.id, day(0));
+  await prisma.notification.create({ data: { userId: user.id, kind: "stale_nudge", channel: "hub", title: "Old", subject: "quiet-resolved", createdAt: day(0), readAt: day(0) } });
+  await prisma.notification.create({ data: { userId: user.id, kind: "stale_nudge", channel: "hub", title: "Older", createdAt: day(0), readAt: day(0) } });
+  await prisma.notification.create({ data: { userId: user.id, kind: "routine", channel: "hub", title: "Brief", createdAt: day(0) } });
+  const later = new Date(day(0).getTime() + 60 * DAY);
+  await runRetention(harness.app, user.id, { deletedDays: 30, completedDays: 30, now: later, cleanSessions: false });
+  const left = await prisma.notification.findMany({ where: { userId: user.id } });
+  assert.deepEqual(left.map((row) => row.subject?.slice(0, 6)), ["quiet:"]);
+  await ensureStaleNotice(prisma, user.id, later);
+  assert.equal((await alerts(user.id)).length, 1, "the same quiet work makes no new alert");
 });
