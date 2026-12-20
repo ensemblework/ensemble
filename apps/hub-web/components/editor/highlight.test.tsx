@@ -175,3 +175,25 @@ test("the selection bar shows over picked text: colours, Remove highlight and Co
     done(editor);
   }
 });
+
+test("picked code gets the bar with Comment alone; without comments there is no bar", async () => {
+  const editor = make({ type: "codeBlock", content: [t("const a = 1")] });
+  Object.defineProperty(editor, "isFocused", { configurable: true, get: () => true });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<SelectionBar editor={editor as never} comment />));
+    await act(async () => void editor.commands.setTextSelection({ from: 1, to: 6 }));
+    const labels = Array.from(document.querySelectorAll(".selection-bar button")).map((button) => button.getAttribute("aria-label"));
+    assert.deepEqual(labels, ["Comment on the selected text"]);
+    assert.equal(document.querySelector(".selection-bar-divider"), null);
+    await act(async () => root.render(<SelectionBar editor={editor as never} comment={false} />));
+    await act(async () => void editor.commands.setTextSelection({ from: 2, to: 6 }));
+    assert.equal(document.querySelector(".selection-bar"), null);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    done(editor);
+  }
+});

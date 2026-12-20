@@ -104,8 +104,11 @@ export function wrapLine(line: Line, width: number, indent = ""): Line[] {
   return out;
 }
 
-/** Page highlights (shared-types `page-highlight.ts`) in the terminal's own colours. */
-const HIGHLIGHT_BACKGROUND: Record<string, string> = { yellow: "yellow", green: "green", blue: "blue", pink: "magenta" };
+/**
+ * Page highlights (shared-types `page-highlight.ts`) as black text on the terminal's bright colours, which stay
+ * readable in light and dark terminal themes (black on plain blue does not). Blue is drawn on bright cyan.
+ */
+const HIGHLIGHT_BACKGROUND: Record<string, string> = { yellow: "yellowBright", green: "greenBright", blue: "cyanBright", pink: "magentaBright" };
 
 /** `**bold**`, `` `code` ``, links and highlights (`==words==`, `<mark data-color>`) inside one line of Markdown. */
 export function inline(text: string, base: Style = {}): Line {
@@ -119,7 +122,8 @@ export function inline(text: string, base: Style = {}): Line {
     else if (token.startsWith("`")) out.push({ ...base, text: token.slice(1, -1), color: "cyan" });
     else if (token.startsWith("==") || token.startsWith("<mark")) {
       const mark = /^<mark(?:\s+data-color="([a-z]+)")?>(.*)<\/mark>$/.exec(token);
-      out.push({ ...base, text: mark ? mark[2]! : token.slice(2, -2), color: "black", backgroundColor: HIGHLIGHT_BACKGROUND[mark?.[1] ?? "yellow"] ?? "yellow" });
+      // Bold, code and links inside a highlight are drawn as such, on the highlight.
+      out.push(...inline(mark ? mark[2]! : token.slice(2, -2), { ...base, color: "black", backgroundColor: HIGHLIGHT_BACKGROUND[mark?.[1] ?? "yellow"] ?? "yellowBright" }));
     }
     else {
       const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token)!;

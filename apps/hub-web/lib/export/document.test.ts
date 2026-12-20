@@ -237,3 +237,18 @@ test("highlights export in their colour: Markdown as ==words== or <mark>, HTML a
   assert.match(toHtml(exported), /<mark data-color="pink" style="background:#f9cfe5;color:inherit"><strong>bold<\/strong><\/mark>/);
   assert.match(toText(exported), /Key and bold/);
 });
+
+test("a highlight inside a word or beside another one is written <mark>, so Markdown readers keep it", () => {
+  const doc = {
+    type: "doc",
+    content: [{ type: "paragraph", content: [
+      { type: "text", text: "importan", marks: [{ type: "highlight", attrs: { color: "yellow" } }] },
+      { type: "text", text: "t " },
+      { type: "text", text: "ab", marks: [{ type: "highlight", attrs: { color: "yellow" } }] },
+      { type: "text", text: "cd", marks: [{ type: "italic" }, { type: "highlight", attrs: { color: "yellow" } }] },
+      { type: "text", text: " ok", marks: [{ type: "highlight", attrs: { color: "yellow" } }] },
+    ] }],
+  };
+  const markdown = toMarkdown({ title: "Notes", blocks: blocksFromPage(doc) });
+  assert.match(markdown, /<mark data-color="yellow">importan<\/mark>t <mark data-color="yellow">ab<\/mark><mark data-color="yellow">\*cd\*<\/mark> ==ok==/);
+});

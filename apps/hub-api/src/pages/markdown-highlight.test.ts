@@ -72,3 +72,19 @@ test("the server's page schema holds highlights, and search and agent text have 
   assert.equal(pageSearchText("Notes", PAGE, "").split("\n")[1], "Plain, yellow and pink words.");
   assert.doesNotMatch(pageText(PAGE, ""), /==|<mark/);
 });
+
+test("part of a word, and two highlights side by side, still read back as highlights", () => {
+  const tricky = doc(
+    para({ type: "text", text: "importan", marks: [lit("yellow")] }, { type: "text", text: "t and high" }, { type: "text", text: "light", marks: [lit("yellow")] }, { type: "text", text: " end" }),
+    para({ type: "text", text: "ab", marks: [lit("yellow")] }, { type: "text", text: "cd", marks: [{ type: "italic" }, lit("yellow")] }, { type: "text", text: " and " }, { type: "text", text: "x", marks: [lit("green")] }, { type: "text", text: "y", marks: [lit("yellow")] }),
+    para({ type: "text", text: "Free", marks: [lit("yellow")] }, { type: "text", text: ", then (" }, { type: "text", text: "quoted", marks: [lit("yellow")] }, { type: "text", text: ")." }),
+  );
+  const markdown = pageMarkdown(tricky, "");
+  assert.doesNotMatch(markdown, /====/, "never two == markers run together");
+  assert.match(markdown, /high<mark data-color="yellow">light<\/mark> end/);
+  assert.match(markdown, /<mark data-color="yellow">ab<\/mark><mark data-color="yellow">\*cd\*<\/mark>/);
+  assert.match(markdown, /<mark data-color="yellow">importan<\/mark>t/);
+  assert.match(markdown, /==Free==, then \(==quoted==\)/, "punctuation and the line's edge keep the short form");
+  assert.deepEqual(runs(markdownToNodes(markdown)), runs(tricky.content));
+  assert.equal(pageMarkdown({ type: "doc", content: markdownToNodes(markdown) }, ""), markdown);
+});

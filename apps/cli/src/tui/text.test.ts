@@ -39,6 +39,9 @@ test("markdown: record links show their title only; web links keep their address
 test("markdown: page highlights show as coloured text without their markers; a == b stays text", () => {
   const [line] = markdown('Read ==this== and <mark data-color="green">that</mark>, where a == b.', 200);
   assert.equal(lineText(line!), "Read this and that, where a == b.");
-  assert.ok(line!.some((segment) => segment.text === "this" && segment.backgroundColor === "yellow"));
-  assert.ok(line!.some((segment) => segment.text === "that" && segment.backgroundColor === "green"));
+  assert.ok(line!.some((segment) => segment.text === "this" && segment.backgroundColor === "yellowBright" && segment.color === "black"));
+  assert.ok(line!.some((segment) => segment.text === "that" && segment.backgroundColor === "greenBright"));
+  const [inner] = markdown('<mark data-color="blue">**loud** words</mark>', 200);
+  assert.equal(lineText(inner!), "loud words", "no raw stars inside a highlight");
+  assert.ok(inner!.some((segment) => segment.text === "loud" && segment.bold && segment.backgroundColor === "cyanBright"));
 });

@@ -3,7 +3,8 @@
 /**
  * The bar over text picked with the mouse or the keyboard in a page you can edit (pages, tasks, meeting
  * notes, board pages: wherever `BlockEditor` is): the highlight colours, Remove highlight when some of the
- * text is highlighted, and Comment where the page takes comments. It waits until the mouse button is up,
+ * text is highlighted, and Comment where the page takes comments (code takes no highlight, so there the bar is
+ * Comment alone). It waits until the mouse button is up,
  * sits above the text (below it on touch, where the phone's own menu goes above), and Alt+F10 moves focus
  * into it; arrow keys move along it and Escape goes back to the text.
  */
@@ -31,11 +32,17 @@ function swatch(color: HighlightColor | "none"): LucideIcon {
 }
 export const HIGHLIGHT_SWATCHES = Object.fromEntries([...HIGHLIGHT_COLORS, "none" as const].map((color) => [color, swatch(color)])) as Record<HighlightColor | "none", LucideIcon>;
 
-/** Whether the picked text can take a highlight: real text, not only code blocks or picked blocks. */
-export function canHighlight(editor: Editor): boolean {
+/** Whether text is picked (not blocks, not only spaces): what a comment can go on. */
+export function textPicked(editor: Editor): boolean {
   const selection = editor.state.selection;
   if (!(selection instanceof TextSelection) || selection.empty || selection instanceof BlockSelection) return false;
-  if (!editor.state.doc.textBetween(selection.from, selection.to, " ").trim()) return false;
+  return Boolean(editor.state.doc.textBetween(selection.from, selection.to, " ").trim());
+}
+
+/** Whether the picked text can take a highlight: real text, not only code or picked blocks. */
+export function canHighlight(editor: Editor): boolean {
+  if (!textPicked(editor)) return false;
+  const selection = editor.state.selection;
   const type = editor.schema.marks.highlight;
   let allowed = false;
   editor.state.doc.nodesBetween(selection.from, selection.to, (node, _pos, parent) => {
@@ -55,6 +62,8 @@ export function SelectionBar({ editor, comment }: { editor: Editor; comment: boo
   const [, setFrame] = useState(0);
   const pressed = useRef(false);
   const touch = useRef(false);
+  const commentRef = useRef(comment);
+  commentRef.current = comment;
 
   useEffect(() => {
     if (editor.isDestroyed) return;
@@ -62,7 +71,8 @@ export function SelectionBar({ editor, comment }: { editor: Editor; comment: boo
     const check = () => {
       if (editor.isDestroyed) return;
       const inBar = bar.current?.contains(document.activeElement) ?? false;
-      setOpen(!pressed.current && (editor.isFocused || inBar) && canHighlight(editor));
+      // Code takes no highlight, but a comment still goes on it.
+      setOpen(!pressed.current && (editor.isFocused || inBar) && (canHighlight(editor) || (commentRef.current && textPicked(editor))));
       setFrame((value) => value + 1);
     };
     const down = (event: PointerEvent) => {
@@ -139,8 +149,9 @@ export function SelectionBar({ editor, comment }: { editor: Editor; comment: boo
   });
 
   if (!open || typeof document === "undefined") return null;
+  const highlightable = canHighlight(editor);
   const current = selectionHighlight(editor);
-  const removable = hasHighlight(editor);
+  const removable = highlightable && hasHighlight(editor);
   // The mouse never takes focus from the text, so the selection stays picked; a highlight keeps the text focused.
   const act = (run: () => void, refocus = true) => ({
     onMouseDown: (event: ReactMouseEvent) => event.preventDefault(),
@@ -172,7 +183,7 @@ export function SelectionBar({ editor, comment }: { editor: Editor; comment: boo
       style={place ? { top: place.top, left: place.left } : { top: -1000, left: -1000, visibility: "hidden" }}
       onKeyDown={roam}
     >
-      {HIGHLIGHT_COLORS.map((color) => (
+      {highlightable && HIGHLIGHT_COLORS.map((color) => (
         <button key={color} type="button" className="selection-bar-button" aria-label={`Highlight ${HIGHLIGHT_LABELS[color].toLowerCase()}`} aria-pressed={current === color} title={`Highlight ${HIGHLIGHT_LABELS[color].toLowerCase()}`} {...act(() => editor.chain().focus().setHighlight(color).run())}>
           <span className="highlight-swatch" data-color={color} aria-hidden />
         </button>
@@ -184,7 +195,7 @@ export function SelectionBar({ editor, comment }: { editor: Editor; comment: boo
       ) : null}
       {comment ? (
         <>
-          <span className="selection-bar-divider" aria-hidden />
+          {highlightable ? <span className="selection-bar-divider" aria-hidden /> : null}
           <button
             type="button"
             className="selection-bar-button"

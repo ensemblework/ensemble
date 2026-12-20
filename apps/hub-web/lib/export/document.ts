@@ -4,7 +4,7 @@
  * browser, so exporting never costs the server anything.
  */
 
-import { highlightColor, highlightMarkdown, mathMarkdown, mentionHref, type HighlightColor, type PageMention } from "@ensemble/shared-types";
+import { highlightColor, joinHighlighted, mathMarkdown, mentionHref, type HighlightColor, type PageMention } from "@ensemble/shared-types";
 
 export type Run = { text: string; bold?: boolean; italic?: boolean; code?: boolean; strike?: boolean; href?: string; highlight?: HighlightColor };
 
@@ -448,24 +448,21 @@ export function blocksFromMarkdown(markdown: string): Block[] {
 const markdownHref = (href: string | undefined) => safeHref(href) ?? (href && /^(\/pages\/|ensemble:\/\/)/.test(href) ? href : undefined);
 
 function mdRuns(runs: Run[]): string {
-  return runs
-    .map((run) => {
-      // Markers hug the text: `**word** ` reads as bold where `**word **` does not.
-      const [, lead, core, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(run.text)!;
-      if (!core) return run.text;
-      let text = core;
-      if (run.code) text = `\`${text}\``;
-      else {
-        if (run.bold) text = `**${text}**`;
-        if (run.italic) text = `*${text}*`;
-        if (run.strike) text = `~~${text}~~`;
-      }
-      const href = markdownHref(run.href);
-      if (href) text = `[${text}](${href})`;
-      if (run.highlight) text = highlightMarkdown(text, run.highlight);
-      return `${lead}${text}${trail}`;
-    })
-    .join("");
+  return joinHighlighted(runs.map((run) => {
+    // Markers hug the text: `**word** ` reads as bold where `**word **` does not.
+    const [, lead, core, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(run.text)!;
+    if (!core) return { text: run.text };
+    let text = core;
+    if (run.code) text = `\`${text}\``;
+    else {
+      if (run.bold) text = `**${text}**`;
+      if (run.italic) text = `*${text}*`;
+      if (run.strike) text = `~~${text}~~`;
+    }
+    const href = markdownHref(run.href);
+    if (href) text = `[${text}](${href})`;
+    return { text, highlight: run.highlight, lead, trail };
+  }));
 }
 
 const tableWidth = (rows: Cell[][]) => Math.max(1, ...rows.map((row) => row.length));

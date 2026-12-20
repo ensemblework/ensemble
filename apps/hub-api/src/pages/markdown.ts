@@ -9,7 +9,7 @@
 import { checkpointPage, pageEditor } from "./history.js";
 import { nodeActingIn } from "../sharing/context.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { escapeMathBlockStarts, escapeMathText, highlightMarkdown, imageMarkdown, markdownToNodes, mathMarkdown, notesDocument, PageDocument, type PageNode } from "@ensemble/shared-types";
+import { escapeMathBlockStarts, escapeMathText, imageMarkdown, joinHighlighted, type MarkdownRun, markdownToNodes, mathMarkdown, notesDocument, PageDocument, type PageNode } from "@ensemble/shared-types";
 import { sseHub } from "../lib/sse.js";
 import { judgeInk, withBlocks } from "./blocks.js";
 import { livePage } from "./live-pages.js";
@@ -64,33 +64,35 @@ function mentionLink(kind: string, id: string, label: string): string {
 }
 
 function inlineMarkdown(nodes: readonly PageNode[] | undefined): string {
-  return (nodes ?? [])
-    .map((node) => {
-      if (node.type === "hardBreak") return "\n";
-      if (node.type === "mention") {
-        const kind = String(node.attrs?.kind ?? "people");
-        const label = String(node.attrs?.label ?? "");
-        return kind === "date" || !node.attrs?.id ? label : mentionLink(kind, String(node.attrs.id), label);
-      }
-      const math = mathMarkdown(node);
-      if (math !== null) return math;
-      if (node.type !== "text") return inlineMarkdown(node.content);
-      let text = node.text ?? "";
-      const marks = new Set((node.marks ?? []).map((mark) => mark.type));
-      // Dollar signs that would read back as an equation are escaped, so a rewrite keeps them text.
-      if (marks.has("code")) text = `\`${text}\``;
-      else text = escapeMathText(text);
-      if (marks.has("bold")) text = `**${text}**`;
-      if (marks.has("italic")) text = `*${text}*`;
-      if (marks.has("strike")) text = `~~${text}~~`;
-      if (marks.has("underline")) text = `<u>${text}</u>`;
-      const href = node.marks?.find((mark) => mark.type === "link")?.attrs?.href;
-      if (typeof href === "string" && href) text = `[${text}](${href})`;
-      // Outside the link, so the link (and the bold inside it) reads back inside the highlight.
-      const highlight = node.marks?.find((mark) => mark.type === "highlight");
-      return highlight ? highlightMarkdown(text, highlight.attrs?.color) : text;
-    })
-    .join("");
+  return joinHighlighted(inlineRuns(nodes));
+}
+
+function inlineRuns(nodes: readonly PageNode[] | undefined): MarkdownRun[] {
+  return (nodes ?? []).flatMap((node): MarkdownRun[] => {
+    if (node.type === "hardBreak") return [{ text: "\n" }];
+    if (node.type === "mention") {
+      const kind = String(node.attrs?.kind ?? "people");
+      const label = String(node.attrs?.label ?? "");
+      return [{ text: kind === "date" || !node.attrs?.id ? label : mentionLink(kind, String(node.attrs.id), label) }];
+    }
+    const math = mathMarkdown(node);
+    if (math !== null) return [{ text: math }];
+    if (node.type !== "text") return inlineRuns(node.content);
+    let text = node.text ?? "";
+    const marks = new Set((node.marks ?? []).map((mark) => mark.type));
+    // Dollar signs that would read back as an equation are escaped, so a rewrite keeps them text.
+    if (marks.has("code")) text = `\`${text}\``;
+    else text = escapeMathText(text);
+    if (marks.has("bold")) text = `**${text}**`;
+    if (marks.has("italic")) text = `*${text}*`;
+    if (marks.has("strike")) text = `~~${text}~~`;
+    if (marks.has("underline")) text = `<u>${text}</u>`;
+    const href = node.marks?.find((mark) => mark.type === "link")?.attrs?.href;
+    if (typeof href === "string" && href) text = `[${text}](${href})`;
+    // Outside the link, so the link (and the bold inside it) reads back inside the highlight.
+    const highlight = node.marks?.find((mark) => mark.type === "highlight");
+    return [{ text, highlight: highlight ? (highlight.attrs?.color ?? "yellow") : undefined }];
+  });
 }
 
 function blockMarkdown(node: PageNode, indent = ""): string {

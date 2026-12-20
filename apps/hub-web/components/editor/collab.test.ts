@@ -230,7 +230,7 @@ function memoryDrafts(key = `page-${(pages += 1)}`): DraftStore & { value: Draft
 
 type Tab = { name: string; editor: Editor; session: CollabSession; status: () => CollabStatus; close: () => void; drafts: ReturnType<typeof memoryDrafts>; restored: () => number };
 
-async function open(server: Server, name: string, drafts = memoryDrafts(), options: { tab?: CollabTab; account?: string; transport?: CollabTransport; errors?: string[]; sendBytes?: number; old?: boolean } = {}): Promise<Tab> {
+async function open(server: Server, name: string, drafts = memoryDrafts(), options: { tab?: CollabTab; account?: string; transport?: CollabTransport; errors?: string[]; sendBytes?: number; old?: boolean; without?: string } = {}): Promise<Tab> {
   let status: CollabStatus = "saved";
   let restored = 0;
   const session = new CollabSession({
@@ -246,7 +246,8 @@ async function open(server: Server, name: string, drafts = memoryDrafts(), optio
   });
   const joined = await session.join();
   // `old`: a bundle from before block ids, whose editor knows no `blockId` or `space`.
-  const extensions = editorExtensions(() => [], "").filter((extension) => !options.old || (extension.name !== "blockIds" && extension.name !== "writingSpace"));
+  // `without`: a bundle from before that extension (say `highlight`), with the rest as now.
+  const extensions = editorExtensions(() => [], "").filter((extension) => (!options.old || (extension.name !== "blockIds" && extension.name !== "writingSpace")) && extension.name !== options.without);
   const editor = new Editor({ extensions: [...extensions, CollabSync.configure({ version: joined.version, clientID: joined.clientID })], content: joined.doc });
   const detach = session.attach(editor);
   const stop = server.subscribe(name, { steps: (batch) => session.receive(batch), saved: (epoch, saved) => session.noteSaved(epoch, saved) });
@@ -1465,5 +1466,28 @@ test("a refusal whose step index went stale (others' steps arrived meanwhile) is
   } finally {
     tab.close();
     other.close();
+  }
+});
+
+test("a tab from before highlights stops and asks for a reload when another tab highlights, instead of starting over again and again", async () => {
+  const server = new Server({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Plant the beans" }] }] }, random(9));
+  const a = await open(server, "a");
+  const base = server.transport("old");
+  let calls = 0;
+  const errors: string[] = [];
+  const counted: CollabTransport = { ...base, join: (options) => ((calls += 1), base.join(options)), since: (epoch, version) => ((calls += 1), base.since(epoch, version)) };
+  const old = await open(server, "old", memoryDrafts(), { transport: counted, errors, without: "highlight" });
+  try {
+    a.editor.chain().setTextSelection({ from: 1, to: 6 }).setHighlight("green").run();
+    await a.session.flush();
+    await until(() => old.status() === "error", "the old tab stops");
+    const after = calls;
+    await sleep(80);
+    assert.ok(calls - after <= 1, `the old tab does not keep asking (${calls - after} more requests)`);
+    assert.match(errors.join(" "), /newer version of Ensemble\. Reload the page/);
+    assert.equal(old.editor.getText(), "Plant the beans", "its text stays as it was");
+  } finally {
+    a.close();
+    old.close();
   }
 });
