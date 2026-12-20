@@ -20,13 +20,26 @@ export function diagramSvg(model: DiagramModel, theme: DiagramTheme, ink?: reado
   return renderDiagramSvg(model, { theme, overlay: ink?.length ? (boxes) => inkOnNodes(ink, boxes, theme) : undefined });
 }
 
-function saveUrl(href: string, name: string) {
+/**
+ * Saves a file through a `blob:` address, which every browser and the desktop app save. Never a `data:` address:
+ * the Linux app's window refuses to go to one, so the click would end with no file and nothing said.
+ */
+function saveBlob(blob: Blob, name: string) {
+  const href = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = href;
   link.download = name;
   document.body.appendChild(link);
   link.click();
   link.remove();
+  // Read once the click is handled; a large file can take a moment, so the address stays a while.
+  window.setTimeout(() => URL.revokeObjectURL(href), 60_000);
+}
+
+function canvasBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob && blob.size > 0 ? resolve(blob) : reject(new Error("Could not draw the diagram."))), type, quality);
+  });
 }
 
 /** Browsers refuse canvases past about 16 M pixels or 16,384 px a side (far-away ink widens the picture). */
@@ -82,22 +95,19 @@ export async function downloadDiagram(model: DiagramModel, kind: DiagramExportKi
   const theme = currentTheme();
   const name = filename(model.meta.title);
   if (kind === "svg") {
-    const blob = new Blob([diagramSvg(model, theme, ink)], { type: "image/svg+xml;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    saveUrl(url, `${name}.svg`);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    saveBlob(new Blob([diagramSvg(model, theme, ink)], { type: "image/svg+xml;charset=utf-8" }), `${name}.svg`);
     return;
   }
   const { canvas, width, height } = await draw(model, theme, ink);
   if (kind === "pdf") {
     const { jsPDF } = await import("jspdf");
-    const pdf = new jsPDF({ orientation: width > height ? "landscape" : "portrait", unit: "pt", format: [width, height] });
-    pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, width, height);
-    pdf.save(`${name}.pdf`);
+    const pdf = new jsPDF({ orientation: width > height ? "landscape" : "portrait", unit: "pt", format: [width, height], compress: true });
+    // The picture compressed (a large diagram's PDF was tens of megabytes without), saved as a file, not opened.
+    pdf.addImage(canvas, "PNG", 0, 0, width, height, undefined, "FAST");
+    saveBlob(pdf.output("blob"), `${name}.pdf`);
     return;
   }
-  const mime = kind === "jpg" ? "image/jpeg" : "image/png";
-  saveUrl(canvas.toDataURL(mime, 0.92), `${name}.${kind}`);
+  saveBlob(await canvasBlob(canvas, kind === "jpg" ? "image/jpeg" : "image/png", 0.92), `${name}.${kind}`);
 }
 
 /** PNG and SVG for one diagram, for exports that bundle many files. Always the light theme so they print well. */
