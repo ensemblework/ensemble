@@ -15,7 +15,8 @@ import { join } from "node:path";
 import { platformFor } from "../src/awake/select.js";
 import { AwakeFiles } from "../src/awake/journal.js";
 import { PMSET, SUDOERS_FILE, parseSleepDisabled, sudoersSetupScript } from "../src/awake/darwin.js";
-import { WINDOWS_HELPER, parseActiveScheme, parseLidAction } from "../src/awake/windows.js";
+import { RUN_KEY, WINDOWS_HELPER, parseActiveScheme, parseLidAction } from "../src/awake/windows.js";
+import { guardNames, installGuard, removeGuard } from "../src/awake/guard.js";
 
 const args = new Set(process.argv.slice(2));
 const out = (command: string, list: string[]) => {
@@ -47,6 +48,15 @@ try {
   if (args.has("--mac-setup") && process.platform === "darwin") {
     execFileSync("sudo", ["/bin/sh", "-c", sudoersSetupScript(userInfo().username)], { stdio: "inherit" });
     log(`installed ${SUDOERS_FILE}`);
+  }
+  if (process.platform === "win32") {
+    // The guard is a per-user sign-in entry: no administrator rights.
+    assert.equal(await installGuard({ dir, platform: "win32" }), true, "the guard's sign-in entry was added");
+    const entry = out("reg.exe", ["query", RUN_KEY, "/v", guardNames(dir).task]);
+    assert.match(entry, /helper\.ps1" -Guard/);
+    log(`guard: ${entry.split("\n").find((line) => line.includes("-Guard"))?.trim()}`);
+    await removeGuard({ dir, platform: "win32" });
+    assert.doesNotMatch(out("reg.exe", ["query", RUN_KEY, "/v", guardNames(dir).task]), /-Guard/, "and removed");
   }
   const started = await platform.start({ lid: true, record });
   log(`started: ${JSON.stringify(started)}`);
