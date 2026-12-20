@@ -17,6 +17,8 @@ mod zoom;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod desktop;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod tray;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -61,6 +63,7 @@ fn frame_permissions() -> Vec<&'static str> {
         "downloads",
         "zoom",
         "account-screen",
+        "keep-awake",
         "core:window:allow-start-dragging",
         "core:window:allow-internal-toggle-maximize",
         "core:window:allow-minimize",
@@ -245,6 +248,10 @@ pub fn run() {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             {
                 desktop::install_menu(app)?;
+                // Keep awake's status and switch in the menu bar or notification area (docs/DESKTOP.md §12).
+                if let Err(error) = tray::install(app.handle()) {
+                    eprintln!("ensemble desktop: no tray icon: {error}");
+                }
                 // The page's top bar is the title bar, so there is no menu bar under it: the
                 // menu opens from the top bar's menu button (`app_menu`). Removed, not hidden:
                 // GTK shows a hidden menu bar again each time the window is shown.
@@ -269,7 +276,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![shell_state, connect_to, install_update, open_sign_in, open_app, open_local, show_account, open_in_browser, app_menu, page_frame, reveal_download, zoom])
+        .invoke_handler(tauri::generate_handler![shell_state, connect_to, install_update, open_sign_in, open_app, open_local, show_account, open_in_browser, app_menu, page_frame, reveal_download, zoom, awake])
         .build(tauri::generate_context!())
         .expect("Ensemble desktop failed to start")
         .run(|app, event| {
@@ -777,13 +784,21 @@ fn reveal_download(app: tauri::AppHandle, id: u32) -> Result<(), String> {
     app.opener().reveal_item_in_dir(path).map_err(|error| error.to_string())
 }
 
+/// Keep awake from Settings: read the status, change one of its four settings, sleep now, or the macOS
+/// setup. The app passes it to this computer's runtime; no path or address is accepted (tray.rs).
+#[tauri::command]
+async fn awake(app: tauri::AppHandle, request: tray::AwakeRequest) -> Result<serde_json::Value, String> {
+    tray::request(&app, request).await
+}
+
 fn initialization_script(local: Option<&(u16, String)>, mode: Mode, zoom: u16) -> String {
     let mut parts = Vec::new();
     // Guarded inside: it only acts on the bundled Hub's own origin (site.rs).
     if let Some((port, token)) = local {
         parts.push(desktop_init_script(&format!("http://127.0.0.1:{port}"), token));
     }
-    parts.push(format!("window.__ENSEMBLE_DESKTOP__=Object.assign({{}},window.__ENSEMBLE_DESKTOP__||{{}},{{version:{},platform:{},arch:{},mode:{},titleBar:{},zoom:{zoom}}});", serde_json::to_string(env!("ENSEMBLE_VERSION")).unwrap(), serde_json::to_string(std::env::consts::OS).unwrap(), serde_json::to_string(std::env::consts::ARCH).unwrap(), serde_json::to_string(&mode).unwrap(), serde_json::to_string(&TITLE_BAR).unwrap()));
+    // `awake`: this app reaches a local runtime, so Settings shows Keep awake (`awake` command, tray.rs).
+    parts.push(format!("window.__ENSEMBLE_DESKTOP__=Object.assign({{}},window.__ENSEMBLE_DESKTOP__||{{}},{{version:{},platform:{},arch:{},mode:{},titleBar:{},zoom:{zoom},awake:{}}});", serde_json::to_string(env!("ENSEMBLE_VERSION")).unwrap(), serde_json::to_string(std::env::consts::OS).unwrap(), serde_json::to_string(std::env::consts::ARCH).unwrap(), serde_json::to_string(&mode).unwrap(), serde_json::to_string(&TITLE_BAR).unwrap(), local.is_some()));
     // The level for the title row's first paint (read off the page: a level chosen after the window
     // opened is not in this script); `on_page_load` and `change_zoom` then give the exact one.
     parts.push(include_str!("window-state.js").to_string());
