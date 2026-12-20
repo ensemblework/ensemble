@@ -656,21 +656,6 @@ export const CodeSettingsShape = z.object({
 });
 export type CodeSettingsShape = z.infer<typeof CodeSettingsShape>;
 
-/** Highest values an account may choose for its own limits: a system bound, not a product limit. */
-export const SHARING_CAPS = { contacts: 500, members: 50, roomPeople: 50, spaces: 100 } as const;
-
-/**
- * An account's own limits (Settings › Sharing › Limits): contacts, people per space it owns, people in an
- * Ensemble Node room it makes (itself included), and spaces it owns (its account's own included). The
- * owner's choice; the defaults keep today's sizes (5 contacts, 2 people per space, 10 per room, 12 spaces).
- */
-export const SharingSettings = z.object({
-  contacts: z.number().int().min(1).max(SHARING_CAPS.contacts).default(5),
-  members: z.number().int().min(1).max(SHARING_CAPS.members).default(2),
-  roomPeople: z.number().int().min(2).max(SHARING_CAPS.roomPeople).default(10),
-  spaces: z.number().int().min(1).max(SHARING_CAPS.spaces).default(12),
-});
-
 /** Ensemble Node, for all of the account's nodes. */
 export const NodeSettings = z.object({
   /** Ask once before a node opens or captures a new website in the browser on the owner's computer (off: public pages need no answer). */
@@ -747,7 +732,6 @@ export const Settings = z.object({
   timezone: z.string().default("Asia/Kolkata"),
   timezoneMode: z.enum(["auto", "manual"]).default("auto"),
   email: z.string().default("you@ensemble.local"),
-  sharing: SharingSettings.default({}),
   node: NodeSettings.default({}),
   skills: SkillSettings.default({}),
 });

@@ -44,7 +44,6 @@ async function penDown(page, points, steps = 3) {
 }
 
 const mira = await account("Mira");
-await mira.call("/api/sharing/limits", { method: "PUT", body: JSON.stringify({ members: 10 }) });
 const eda = await account("Eda");
 await addMember(mira, eda);
 const board = (await mira.call("/api/whiteboards", { method: "POST", body: JSON.stringify({ title: "Team sketch" }) })).whiteboard;
