@@ -2,7 +2,9 @@
 
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Check, Lock, X } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { LIMIT_MESSAGES, PRODUCT_LIMITS } from "@ensemble/shared-types";
 import { useEffect, useRef, useState } from "react";
 import { api, type SpaceSettingsMode } from "@/lib/api";
 import { announceSpace, enterSpace, SPACE_ICONS, spaceInitial } from "@/lib/spaces";
@@ -81,7 +83,9 @@ export default function NewSpacePage() {
   });
 
   const index = STEPS.findIndex(([id]) => id === step);
-  const canNext = step === "name" ? name.trim().length > 0 && !taken : step === "template" ? Boolean(selected) : true;
+  // Spaces you own, your account's own included: at the fixed limit, nothing can be made here.
+  const atLimit = (spaces.data?.spaces.length ?? 0) >= PRODUCT_LIMITS.spaces;
+  const canNext = step === "name" ? name.trim().length > 0 && !taken && !atLimit : step === "template" ? Boolean(selected) : true;
   // After success the page is still here until the browser leaves for the new space, so a second click must not count.
   const busy = create.isPending || create.isSuccess;
   const next = () => {
@@ -127,6 +131,14 @@ export default function NewSpacePage() {
             <>
               <h1 className="onboard-title">A new space for another line of work</h1>
               <p className="onboard-lede">Nothing crosses between spaces. What you add here stays here, and the assistant only sees the space it is in.</p>
+              {atLimit ? (
+                <p role="alert" data-space-limit className="text-[13px] text-danger">
+                  {LIMIT_MESSAGES.spaces}{" "}
+                  <Link href="/settings?tab=spaces" className="underline underline-offset-2">
+                    Manage spaces
+                  </Link>
+                </p>
+              ) : null}
               <div className="flex items-end gap-3">
                 <SpaceIcon space={{ name: name || "S", icon }} size={42} />
                 <label className="onboard-field min-w-0 flex-1">
