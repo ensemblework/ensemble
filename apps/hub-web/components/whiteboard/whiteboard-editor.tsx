@@ -25,6 +25,7 @@ import { loadAdapter } from "./load";
 import { WhiteboardTitle } from "./title";
 import { useDrawingBackground } from "@/lib/draw/background";
 import { BackgroundButton } from "../paper/background-picker";
+import { saveBlob } from "@/lib/save-blob";
 
 // The whiteboard editor (docs/stylus-drawing-build.md, D4): Excalidraw (Engine B) behind its adapter, the
 // elements kept by `DrawingSync` for kind `whiteboard`, pictures and the list thumbnail stored as drawing blobs.
@@ -90,13 +91,7 @@ function whenSaved(sync: DrawingSync, ms = 15_000): Promise<boolean> {
 }
 
 function download(name: string, data: unknown) {
-  const blob = new Blob([JSON.stringify(data)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "Whiteboard"}.excalidraw`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  saveBlob(new Blob([JSON.stringify(data)], { type: "application/json" }), `${name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "Whiteboard"}.excalidraw`);
 }
 
 const NO_LIVE: LiveState = { joined: false, editing: false, limit: 5, screens: 0, people: [], pointers: new Map(), strokes: [], signedOut: false };

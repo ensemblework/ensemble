@@ -140,20 +140,119 @@ export type ClaudeCodeListed = {
 };
 
 /**
+ * What limits Claude Code's models beyond the installed version, read on the person's computer
+ * (`subscriptions/claude-setup.ts` in hub-api, docs/30 §8).
+ */
+export type ClaudeModelLimits = {
+  /** Claude Code's `availableModels` setting: only these, and the default, run. */
+  allowlist?: string[] | null;
+  /** The models the person named for Claude Code: `model`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_*_MODEL`. */
+  configured?: string[];
+  /** The endpoint's own list (`GET /v1/models`), when it answered. */
+  offered?: string[] | null;
+  /** Claude Code goes through a gateway, a proxy or a cloud provider, not Anthropic's own service. */
+  custom?: boolean;
+};
+
+/**
+ * A model name in one spelling: lower case, without `[1m]`, a gateway's or cloud's vendor prefix
+ * (`anthropic/`, `anthropic.`, `us.anthropic.`) and Bedrock's version suffix (`-v1:0`), dots as dashes
+ * (`anthropic/claude-opus-5.5` is `claude-opus-5-5`).
+ */
+const spelling = (id: string): string =>
+  id
+    .trim()
+    .toLowerCase()
+    .replace(/\[1m\]$/, "")
+    .replace(/^(?:[a-z]{2,6}\.)?anthropic[./]/, "")
+    .replace(/-v\d+(?::\d+)?$/, "")
+    .replace(/\./g, "-");
+
+/** Every name a model goes by here: its own spelling, without a release date, and for a name the table knows, the table's id. */
+function namesOf(id: string, table = true): string[] {
+  const own = spelling(id);
+  const undated = own.replace(/-\d{8}$/, "");
+  const known = table ? (claudeModel(own) ?? claudeModel(undated))?.id : undefined;
+  return [...new Set([own, undated, ...(known ? [known] : [])])];
+}
+
+const FAMILIES = ["opus", "sonnet", "haiku", "fable"];
+const familyOf = (name: string): string | null => FAMILIES.find((family) => new RegExp(`(^|-)${family}(-|$)`).test(name)) ?? null;
+
+/**
+ * Whether `availableModels` lets a model name run, matched as Claude Code matches it: a family
+ * (`sonnet`), a version prefix that also takes the ids extending it (`claude-sonnet-5` takes
+ * `claude-sonnet-5-5`), or a full id. An entry naming one model of a family turns that family's
+ * wildcard off. A bare alias runs while any model of its family is allowed: Claude Code moves it to
+ * the newest one the list allows.
+ */
+function allowedBy(entries: string[]): (name: string) => boolean {
+  const names = [...new Set(entries.map(spelling).filter(Boolean))];
+  const specific = names.filter((name) => !FAMILIES.includes(name));
+  const wild = new Set(names.filter((name) => FAMILIES.includes(name) && !specific.some((entry) => familyOf(entry) === name)));
+  return (name) => {
+    if (FAMILIES.includes(name)) return wild.has(name) || specific.some((entry) => familyOf(entry) === name);
+    if (specific.some((entry) => name === entry || name.startsWith(`${entry}-`))) return true;
+    const family = familyOf(name);
+    return family !== null && wild.has(family);
+  };
+}
+
+/** A Claude model by a name from the person's setup, as the menus show it. */
+function setupModel(id: string): SubscriptionModel {
+  const entry = claudeModel(id);
+  const long = /\[1m\]$/i.test(id);
+  if (!entry) return { id: id.slice(0, 120), label: id.slice(0, 120), vision: true, description: "From your Claude Code setup" };
+  const spec = entry.spec;
+  return {
+    id,
+    label: `${entry.label}${long ? " (1M context)" : ""}`,
+    ...(entry.id !== spelling(id) ? { aliases: [entry.id] } : {}),
+    ...(spec.efforts.length ? { efforts: spec.efforts } : {}),
+    ...(spec.defaultEffort ? { defaultEffort: spec.defaultEffort } : {}),
+    contexts: long && "long" in spec.window ? [{ id: "long_context", label: size(spec.window.long), tokens: spec.window.long }] : contexts(spec.window),
+    vision: true,
+    ...(spec.fast ? { fast: "on" } : {}),
+    description: "From your Claude Code setup",
+  };
+}
+
+/** Names that are Claude models whatever a gateway calls them: an endpoint's list may hold other vendors' models too. */
+const CLAUDE_NAME = /claude|opus|sonnet|haiku|fable|mythos/i;
+
+/**
  * The models as Claude Code itself lists them (its `initialize` reply: the plan's picks, each with
  * its thinking levels and whether it has fast mode), with the context window and default level from
- * the table, followed by the earlier models this version still runs. Without a list, the table.
+ * the table. Signed in with Anthropic, the earlier models this version still runs follow; without a
+ * list, the table.
+ *
+ * `limits` narrows that to what the person's setup runs. With `availableModels`, only what it allows,
+ * matched as Claude Code matches it (`[]`: only the default). Through
+ * a gateway, a proxy or a cloud provider (`custom`), never the table: Claude Code's own list, without
+ * the models neither the endpoint offers nor the person named, then the models the person named and
+ * the endpoint's Claude models it does not cover, under "Your setup's default". An endpoint whose
+ * names match none of Claude Code's leaves Claude Code's list as it is.
  */
-export function claudeCodeModelsFrom(listed: ClaudeCodeListed[] | null | undefined, version: string | null): SubscriptionModel[] {
+export function claudeCodeModelsFrom(listed: ClaudeCodeListed[] | null | undefined, version: string | null, limits: ClaudeModelLimits = {}): SubscriptionModel[] {
+  // `[]` is a list too: Claude Code then runs only its default.
+  const allowlist = limits.allowlist ? limits.allowlist.map((id) => id.trim()).filter(Boolean) : null;
+  const narrowed = limits.custom === true || allowlist !== null;
   const table = claudeCodeModels(version);
-  if (!listed?.length) return table;
+  if (!listed?.length && !narrowed) return table;
   const out: SubscriptionModel[] = [];
+  /** Each listed model's names, to match the setup's names against. */
+  const names = new Map<string, string[]>();
+  /** What each listed model runs: the model its alias resolves to, when Claude Code says. */
+  const runs = new Map<string, string[]>();
   const covered = new Set<string>();
-  for (const row of listed) {
+  for (const row of listed ?? []) {
     const id = (row.value ?? "").trim();
     if (!id || out.some((model) => model.id === id)) continue;
     const entry = claudeModel(row.resolvedModel) ?? claudeModel(id);
     if (entry && id !== "default") covered.add(entry.id);
+    // Claude Code resolves its aliases through the person's settings: `opus` is whatever ANTHROPIC_DEFAULT_OPUS_MODEL names.
+    names.set(id, row.resolvedModel ? [spelling(id), ...namesOf(row.resolvedModel)] : namesOf(id));
+    runs.set(id, row.resolvedModel ? namesOf(row.resolvedModel) : namesOf(id));
     const efforts = row.supportsEffort === false ? [] : (row.supportedEffortLevels ?? entry?.spec.efforts ?? []).filter((level): level is EffortLevel => FIVE.includes(level as EffortLevel));
     out.push({
       id,
@@ -168,7 +267,44 @@ export function claudeCodeModelsFrom(listed: ClaudeCodeListed[] | null | undefin
       ...(row.description ? { description: row.description.slice(0, 240) } : {}),
     });
   }
-  return [...out, ...table.filter((model) => model.id !== "default" && !covered.has(model.id))].slice(0, 120);
+  if (!narrowed) return [...out, ...table.filter((model) => model.id !== "default" && !covered.has(model.id))].slice(0, 120);
+
+  const nameList = (model: SubscriptionModel) => names.get(model.id) ?? namesOf(model.id);
+  const runList = (model: SubscriptionModel) => runs.get(model.id) ?? namesOf(model.id);
+  const isDefault = (model: SubscriptionModel) => model.id === "default";
+  let kept: SubscriptionModel[];
+  let extra: string[];
+  if (allowlist !== null) {
+    const allowed = allowedBy(allowlist);
+    // A listed alias is judged by the model it runs: `opus` resolving to a model the list does not allow goes.
+    kept = out.filter((model) => isDefault(model) || runList(model).some(allowed));
+    // An entry Claude Code's list already covers adds nothing; a family entry adds its alias.
+    // A family entry another entry narrows adds nothing either.
+    const narrowedFamily = (entry: string) => FAMILIES.includes(spelling(entry)) && allowlist.some((other) => spelling(other) !== spelling(entry) && familyOf(spelling(other)) === spelling(entry));
+    extra = allowlist.filter((entry) => !narrowedFamily(entry) && !kept.some((model) => !isDefault(model) && runList(model).some(allowedBy([entry]))));
+  } else {
+    const configured = (limits.configured ?? []).map((id) => id.trim()).filter(Boolean);
+    const offered = limits.offered ? limits.offered.map((id) => id.trim()).filter(Boolean) : null;
+    const pool = new Set([...(offered ?? []), ...configured].flatMap((id) => namesOf(id)));
+    const listedModels = out.filter((model) => !isDefault(model));
+    const matched = listedModels.filter((model) => nameList(model).some((name) => pool.has(name)));
+    // An endpoint whose names match none of Claude Code's (a gateway's own aliases) says nothing about them: keep Claude Code's list.
+    const usable = offered !== null && (!listedModels.length || matched.length > 0);
+    kept = usable ? out.filter((model) => isDefault(model) || matched.includes(model)) : out;
+    extra = [...configured, ...(usable ? offered!.filter((id) => CLAUDE_NAME.test(id)) : [])];
+  }
+  const known = new Set(kept.filter((model) => !isDefault(model)).flatMap((model) => nameList(model)));
+  for (const id of extra) {
+    if (kept.length >= 40) break;
+    const own = namesOf(id, false);
+    if (own.some((name) => known.has(name)) || kept.some((model) => model.id === id)) continue;
+    own.forEach((name) => known.add(name));
+    kept.push(setupModel(id));
+  }
+  if (!kept.some(isDefault)) {
+    kept.unshift({ id: "default", label: limits.custom ? "Your setup's default" : "Your plan's default", isDefault: true, description: limits.custom ? "The model your Claude Code setup picks." : "The model Claude Code picks for your plan." });
+  }
+  return kept.slice(0, 120);
 }
 
 /** The newest model this Claude Code cannot run yet, as a sentence for the person. */

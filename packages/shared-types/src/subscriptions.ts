@@ -228,6 +228,26 @@ export function usedUpWindow(agent: Pick<SubscriptionAgent, "limits" | "limitsAt
   );
 }
 
+/**
+ * Where Claude Code sends its requests when it is not Anthropic's own service: a gateway or proxy
+ * (`ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_GATEWAY`) or a cloud provider (`CLAUDE_CODE_USE_*`). Such a
+ * setup has no plan limits, and its models are the ones it is set up with (docs/30 §8).
+ */
+export const CLAUDE_ENDPOINTS = ["gateway", "bedrock", "vertex", "foundry", "anthropic-aws", "anthropic-google-cloud"] as const;
+export type ClaudeEndpoint = (typeof CLAUDE_ENDPOINTS)[number];
+
+export const isClaudeEndpoint = (value: unknown): value is ClaudeEndpoint => (CLAUDE_ENDPOINTS as readonly unknown[]).includes(value);
+
+/** How the plan line names each: "Custom endpoint · No plan limits". */
+export const CLAUDE_ENDPOINT_LABELS: Record<ClaudeEndpoint, string> = {
+  gateway: "Custom endpoint",
+  bedrock: "Amazon Bedrock",
+  vertex: "Google Vertex AI",
+  foundry: "Microsoft Foundry",
+  "anthropic-aws": "Claude Platform on AWS",
+  "anthropic-google-cloud": "Claude Platform on Google Cloud",
+};
+
 /** One agent as a paired computer found it (device capabilities `agents`). */
 export const SubscriptionAgent = z.object({
   id: z.enum(SUBSCRIPTION_PROVIDERS),
@@ -253,6 +273,11 @@ export const SubscriptionAgent = z.object({
   usageNote: z.string().max(200).nullable().optional(),
   /** Why the check could not finish, in words for the person. */
   problem: z.string().max(300).nullable().optional(),
+  /**
+   * Claude Code set up with its own endpoint instead of Anthropic's service: one of `CLAUDE_ENDPOINTS`.
+   * A string, so a kind a later computer reports never costs the agent its place in an older list.
+   */
+  endpoint: z.string().max(40).optional(),
   checkedAt: z.string().max(40),
 });
 export type SubscriptionAgent = z.infer<typeof SubscriptionAgent>;

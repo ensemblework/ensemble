@@ -3,6 +3,7 @@
 import type { FileStyleProfile } from "@ensemble/shared-types";
 import type { Block, Cell, ExportDoc, ImageBlock, Run } from "./document";
 import { embedLine, imageWidth, linkRuns, PAPER_HIGHLIGHTS, plainText, safeHref, toHtml, toMarkdown, toText } from "./document";
+import { saveBlob } from "@/lib/save-blob";
 
 export type DocFormat = "md" | "pdf" | "docx" | "pages" | "html" | "txt";
 
@@ -29,16 +30,7 @@ export function fileSlug(title: string): string {
   return Array.from(slug).slice(0, 80).join("").replace(/[-\u200d]+$/, "") || "untitled";
 }
 
-export function saveBlob(blob: Blob, name: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 2000);
-}
+export { saveBlob } from "@/lib/save-blob";
 
 export type PdfFont = "helvetica" | "times" | "courier";
 type Rgb = [number, number, number];

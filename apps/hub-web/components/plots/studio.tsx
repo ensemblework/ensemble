@@ -33,6 +33,7 @@ import { useToast } from "@/components/toast";
 import { InfoTip, InlineEdit, Popover, Segmented, Skeleton, Toggle, cx } from "@/components/ui";
 import { LoadError } from "@/components/load-error";
 import { useSpaceAccess } from "@/lib/access";
+import { saveBlob } from "@/lib/save-blob";
 
 const CodePane = dynamic(() => import("./code-pane").then((mod) => mod.PlotCodePane), { ssr: false });
 
@@ -96,12 +97,7 @@ const LINE_KIND: Record<PlotAnnotation["kind"], string> = {
 };
 
 function download(filename: string, blob: Blob) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
+  saveBlob(blob, filename);
 }
 
 function bytesOf(file: File): Promise<Uint8Array> {

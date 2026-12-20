@@ -57,6 +57,7 @@ import { loadPageImage } from "./page-image";
 import { COMMENT_BLOCK_EVENT } from "./block-controls";
 import { HIGHLIGHT_COLORS, HIGHLIGHT_LABELS, hasHighlight, lastHighlight, selectionHighlight } from "./highlight";
 import { HIGHLIGHT_SWATCHES, canHighlight } from "./selection-bar";
+import { saveBlob } from "@/lib/save-blob";
 
 export type EditorMenuContext = {
   page?: { kind: string; id: string };
@@ -392,11 +393,7 @@ function blockMenu(editor: Editor, event: MouseEvent, context: EditorMenuContext
               icon: Download,
               run: async () => {
                 const blob = await imageBlob(attrs);
-                const link = document.createElement("a");
-                link.href = URL.createObjectURL(blob);
-                link.download = `${name.replace(/[^\w.-]+/g, "-").slice(0, 60) || "image"}.${(blob.type.split("/")[1] ?? "png").replace("jpeg", "jpg")}`;
-                link.click();
-                window.setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+                saveBlob(blob, `${name.replace(/[^\w.-]+/g, "-").slice(0, 60) || "image"}.${(blob.type.split("/")[1] ?? "png").replace("jpeg", "jpg")}`);
               },
             },
           ],

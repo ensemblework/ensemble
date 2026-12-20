@@ -36,6 +36,7 @@ import { attachToAssistant, type AssistantAttachment } from "@/lib/assistant-att
 import type { CodeApi, Source } from "@/lib/code-target";
 import { previewOf } from "@/lib/file-kinds";
 import type { ToastOptions } from "@/lib/toast-bus";
+import { saveBlob } from "@/lib/save-blob";
 
 export const CODE_ASKS = [
   { id: "explain-code", label: "Explain this code", prompt: "Explain what this code does, step by step, and anything surprising in it." },
@@ -92,13 +93,7 @@ function fromBase64(data: string): Uint8Array<ArrayBuffer> {
 export async function downloadFromCode(code: CodeApi, source: Source, path: string, toast: CodeMenuContext["toast"]): Promise<void> {
   try {
     const packed: CodeDownload = await code.download(source, path);
-    const blob = new Blob([fromBase64(packed.data)], { type: packed.kind === "zip" ? "application/zip" : "application/octet-stream" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = packed.name;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveBlob(new Blob([fromBase64(packed.data)], { type: packed.kind === "zip" ? "application/zip" : "application/octet-stream" }), packed.name);
   } catch (error) {
     toast(error instanceof Error ? error.message : "That could not be downloaded.", { tone: "error" });
   }

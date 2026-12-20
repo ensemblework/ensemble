@@ -11,6 +11,7 @@ import { figureBytes } from "@/lib/plots/figure-file";
 import { canvasPanels } from "@/lib/plots/tile-code";
 import { useToast } from "@/components/toast";
 import { ChevronDown, ChevronUp, Download } from "lucide-react";
+import { saveBlob } from "@/lib/save-blob";
 
 export function ExportDialog({
   open,
@@ -99,13 +100,7 @@ export function ExportDialog({
     setBusy(true);
     try {
       const result = await renderPlot(workspaceId, { format, code, dpi });
-      const blob = figureBytes(format, result.data);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `figure.${format}`;
-      link.click();
-      URL.revokeObjectURL(url);
+      saveBlob(figureBytes(format, result.data), `figure.${format}`);
     } catch (error) {
       toast(error instanceof Error ? error.message : "The figure did not render.", { tone: "error" });
     } finally {
