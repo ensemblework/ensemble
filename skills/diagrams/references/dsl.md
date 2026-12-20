@@ -167,9 +167,12 @@ Colour overrides are rare. `color red` on an error step is enough. Do not paint 
 
 ## Common mistakes
 
+- A diagram where a table, a sentence or a chart in Plots would say it better.
 - Boxes that were not in the repo, project, task, or message.
+- Every block the same shape, or the same label on every line.
+- More than two `focal` blocks.
 - A diagram of a whole company when the task is one route.
-- More than 20 blocks in one picture.
+- More than 20 blocks in one picture, or a typed diagram past 9 blocks and 12 lines: split it into an overview and a detail.
 - Colours on every node.
 - `curve` on every edge when the diagram already sets it.
 - New ids for blocks that already exist.
@@ -408,6 +411,134 @@ node changes "Request changes" shape trapezoid
 edge pr > tests
 edge tests > merge : "yes"
 edge tests > changes : "no"
+```
+
+### A swimlane of handoffs, from a page about how expenses work today
+
+The page says staff submit receipts, Finance retypes each one into the ledger and approves it, and Payroll pays approved ones. One lane per team, in the order the work moves; the pain point is flagged where the page says it hurts.
+
+```udl
+type current-state
+title Expense reimbursement today
+direction right
+
+group staff "Staff" {
+  node submit "Submit receipt" shape document
+}
+group finance "Finance" {
+  node retype "Retype into ledger" flag "Typed in twice" shape trapezoid
+  node approve "Approve?" shape diamond
+}
+group payroll "Payroll" {
+  node pay "Pay out" shape rectangle
+}
+
+edge submit > retype
+edge retype > approve
+edge approve > pay : "yes"
+edge approve --> submit : "no"
+
+footer "Every receipt is typed in twice"
+```
+
+### A data model from a schema description
+
+“An account has many invoices; an invoice has line items and may have payments.” One block per entity, a plain line per relationship with its cardinality.
+
+```udl
+title Invoicing data
+direction right
+curve elbow
+
+node account "Account" shape rectangle
+node invoice "Invoice" shape rectangle
+node item "Line item" shape rectangle
+node payment "Payment" shape rectangle
+
+edge account -- invoice : "1..n"
+edge invoice -- item : "1..n"
+edge invoice -- payment : "0..n"
+```
+
+### Layers, each built on the one below
+
+```udl
+title Storage stack
+direction down
+
+group app "Application" {
+  node web "Web app" shape browser
+}
+group services "Services" {
+  node api "API" shape server
+}
+group data "Data" {
+  node db "Postgres" shape cylinder
+}
+
+edge web > api
+edge api > db
+```
+
+### Cutting a crowded picture
+
+A design note lists eleven parts and calls three of them critical. Drawn as listed, the picture passes the budget and has no single subject; `hub_validate_diagram` warns:
+
+```udl-loose
+type architecture
+title Platform
+direction right
+
+node web "Web app" focal shape browser
+node mobile "Phone app" focal shape rounded
+node cdn "CDN" shape cloud
+node lb "Load balancer" shape server
+node api "API" focal shape server
+node auth "Auth" shape server
+node jobs "Jobs" shape server
+node queue "Queue" shape queue
+node db "Postgres" shape cylinder
+node logs "Logs" shape document
+node metrics "Metrics" shape document
+
+edge web > cdn
+edge mobile > cdn
+edge cdn > lb
+edge lb > api
+edge api > auth
+edge api > db
+edge api > queue
+edge queue > jobs
+edge jobs > db
+edge api > logs
+edge jobs > logs
+edge api > metrics
+edge jobs > metrics
+```
+
+Cut it: the two apps travel together (one block), the CDN and load balancer are on every request (the line says it), logs and metrics are one concern, and the note is about the API. Seven blocks, one focal; offer a second diagram for the jobs side if they want it.
+
+```udl
+type architecture
+title Platform
+direction right
+curve elbow
+
+node apps "Web and phone apps" shape browser
+node api "API" focal shape server
+node auth "Auth" shape server
+node queue "Queue" shape queue
+node jobs "Jobs" shape server
+node db "Postgres" shape cylinder
+node obs "Logs and metrics" shape document
+
+edge apps > api
+edge api > auth
+edge api > db
+edge api > queue
+edge queue > jobs
+edge jobs > db
+edge api --> obs
 ```
 
 ### Editing without moving locked blocks
