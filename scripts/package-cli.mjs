@@ -57,6 +57,8 @@ if (options.skipSidecar) {
 } else {
   // Desktop control on a Mac uses the Cua Driver the installed Ensemble app carries; on Windows the CLI carries its own.
   run(process.execPath, ["scripts/assemble-desktop-sidecar.mjs", "--dest", sidecarDir, ...(options.target.startsWith("darwin-") ? ["--no-cua-driver"] : [])], { cwd: root });
+  // The tray icon a CLI runtime shows in a desktop session (sidecar/bin/ensemble-tray, docs/26_CLI.md).
+  run(process.execPath, ["scripts/build-cli-tray.mjs", sidecarDir], { cwd: root });
 }
 
 copyFileSync(bundle, join(libDir, "ensemble.mjs"));

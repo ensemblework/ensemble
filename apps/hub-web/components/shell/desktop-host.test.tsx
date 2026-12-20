@@ -95,3 +95,13 @@ test("the zoom label keeps one size at every level", () => {
   assert.match(renderToStaticMarkup(createElement(ZoomLevel, { level: 50 })), /scale\(2\.0000\)/);
   assert.match(renderToStaticMarkup(createElement(ZoomLevel, { level: 125 })), />125%</);
 });
+
+test("openSettings: only keep awake, through the router", () => {
+  const { hub, pushed } = setup();
+  assert.equal(hub.openSettings("keep-awake"), true);
+  assert.deepEqual(pushed, ["/settings?tab=account#keep-awake"]);
+  assert.equal(hub.openSettings("danger"), false);
+  assert.equal(hub.openSettings("toString"), false);
+  assert.equal(hub.openSettings({ section: "keep-awake" }), false);
+  assert.deepEqual(pushed, ["/settings?tab=account#keep-awake"]);
+});
