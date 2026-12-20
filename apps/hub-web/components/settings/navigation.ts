@@ -11,38 +11,34 @@ const groups: Array<[SettingsTab, string, string, Array<string | [string, string
   ["account", "avatar", "Avatar", [["Avatar", "profile picture initials face photo"], "Use initials"]],
   ["account", "you", "Time zone and email", [["Time zone", "timezone scheduling local time"], ["Email", "confirm confirmations sensitive changes address"]]],
   ["account", "features", "Features", [["Features", "modules enable disable code workspace runs metrics skills diagrams plots"], ["Desk extras", "optional tiles deadlines learning"]]],
+  ["account", "this-device", "This device", [["Pen and drawing tools on this device", "pen pencil stylus apple pencil draw drawing ink annotate annotation handwriting writing space hide show tools tablet ipad features device"]]],
   ["account", "this-mac", "This computer", [["Allow remote tasks", "mac computer device runner"], "Accept approvals from the web and phone"]],
   ["account", "keep-awake", "Keep awake", [["Keep awake while Ensemble works", "sleep awake lid close laptop computer stay awake caffeine insomnia tray menu bar battery runs"], ["Also when the lid closes", "lid close clamshell sleep laptop"], ["Mute when the lid closes", "sound audio mute speakers lid"], ["Longest hold", "hours maximum limit sleep awake"]]],
   ["account", "about", "About Ensemble", [["About Ensemble", "version release update desktop web CLI"], "Check for updates"]],
   ["appearance", "appearance", "Theme", [["Theme", "dark light system mode", "Mode"], ["Color theme", "palette petrol aubergine graphite lagoon aurora juniper blueprint ensemble"], ["Doodle", "doodles background pattern wallpaper constellation orbits galaxy stardust ripples network contours waves weave dots circuits graph plain"], ["Accent", "colour color colors palette presets gold satin indigo tide ember rose brass orchid moss sky"], ["Custom accent", "custom colour color hex"]]],
   ["appearance", "appearance", "Text", [["Text", "typography font"], ["Text size", "scale zoom font size"], ["App font", "typeface inter georgia monospace figtree plex"]]],
   ["appearance", "appearance", "Layout and motion", [["Layout and motion", "navigation sidebar"], ["Auto-collapse sidebar", "navigation hover icon rail"], ["Pages panel position", "page browser left right sidebar"], ["Ensemble's right-click menu", "context menu right click browser menu"], ["Reduce motion", "disable animations accessibility"], ["Reset appearance", "defaults restore"]]],
-  ["appearance", "this-device", "This device", [["Pen and drawing tools on this device", "pen pencil stylus apple pencil draw drawing ink annotate annotation handwriting writing space hide show tools tablet ipad"]]],
-  ["notifications", "reminders", "Notifications on this device", [["Notifications on this device", "desktop reminders push browser app notifications permission"], "Show reminders as desktop notifications"]],
+  ["notifications", "reminders", "Notifications on this device", [["Notifications on this device", "desktop reminders push browser app notifications permission"], ["Desktop notifications", "desktop reminders push browser app notifications permission allow blocked"]]],
   ["notifications", "quiet", "Quiet hours", [["Quiet hours", "do not disturb notifications night"], "Quiet hours start", "Quiet hours end"]],
-  ["notifications", "nudges", "Nudges", [["Nudges", "nudge bell waiting reminders"], ["Tell me when agent work waits for review", "review notification agent finished done"], ["Ask when work goes quiet", "quiet nudges stale idle"], ["Days before a quiet nudge", "stale idle untouched days"]]],
-  ["notifications", "routines", "Routines", [["Routines", "schedule scheduled work assistant recurring"], "Run my routines"]],
+  ["notifications", "nudges", "Nudges", [["Nudges", "nudge bell waiting reminders"], ["Tell me when agent work waits for review", "review notification agent finished done"], ["Ask when work goes quiet", "quiet nudges stale idle untouched days due not started"]]],
   ["shortcuts", "shortcuts", "Keyboard shortcuts", [["Keyboard shortcuts", "hotkeys key bindings remap keys"]]],
   ["handwriting", "handwriting", "Teach my handwriting", [["Teach my handwriting", "handwriting pen pencil stylus letters write like me ink glyphs"], ["Delete my handwriting", "remove forget handwriting letters"]]],
   ["assistant", "assistant", "The assistant", [["Change approval", "write policy preview apply changes permissions when it wants to change something"], ["Default chat model", "default model preset complexity tier low medium high max"], ["Ask Ensemble model", "ask ensemble inline @ensemble comment page task deliverable tier model session"], ["What it may change", "allowed write areas permissions"]]],
   ["assistant", "models", "Models", [["Models", "model presets thinking provider tier low medium high max"], ["Your AI subscriptions", "subscription plan claude chatgpt codex cursor copilot pro max plus sign in computer app"], ["Model tiers", "which model each tier uses"]]],
   ["assistant", "automations", "Automations", [["Automations", "ai automation background model calls switches on off"], ["Meeting automations", "meeting transcript notes action items tasks proposals prep brief recap series model tier"], ["Brief before a meeting", "meeting prep minutes before"], ["Summarize uploaded files", "file summary document upload tier model"], ["Learn skills from finished work", "skills learning completed work"]]],
   ["assistant", "watchers", "Watching for you", [["Watching for you", "watchers monitor follow up tell me when"]]],
-  ["assistant", "prompts", "Prompts", [["Prompts", "system instructions model requests"]]],
   ["agents", "autonomy", "Autonomy", [["Default autonomy", "autonomy level assist supervised autonomous ask review unattended"], ["Daily action safety limit", "high risk write limit spending safety"], ["Run commands in the Ensemble workspace without asking", "run without asking auto approval"], ["Trust folders in your other AI tools too", "trust share folders claude code codex cursor"], ["When nobody answers a decision", "question unanswered recommended option timer wait decide missed needs me node"]]],
   ["agents", "run-profiles", "Run profiles", [["Run profiles", "assign agent default profile quick assign star favourite favorite claude code codex cursor"], ["Default run profile", "default assign agent profile star"]]],
   ["agents", "cloud-runs", "Your agents' clouds", [["Your agents' clouds", "cloud runs remote background agent codex cloud copilot cloud agent coding agent cursor cloud agents claude code on the web usage limits plan quota"], ["Codex cloud", "codex cloud environment chatgpt"], ["Copilot cloud", "github copilot coding agent gh agent-task"], ["Cursor cloud", "cursor background agents api key"], ["Claude Code cloud", "claude cloud session claude.ai code"]]],
   ["agents", "orchestration", "Task limits", [["Task limits", "orchestration run limits queue"], ["Tasks that run at once", "parallel concurrency job limit"], ["Model turns per task", "turn limit agent"], ["Minutes per task", "timeout duration time limit"]]],
   ["agents", "orchestration", "Sandbox and access", [["Sandbox and access", "isolation security permissions"], ["Sandbox by default", "execution native isolation beta"], ["Internet for agent commands", "network sandbox internet"], ["Outside the Ensemble workspace", "outside access folders read write"]]],
   ["agents", "orchestration", "Agent sessions", [["Agent sessions", "sessions conversations"], ["One folder per project", "project folder agents claude codex cursor"], ["Continue a fitting agent session", "session reuse continue"], ["Clean up agent sessions", "delete sessions conversations"]]],
-  ["agents", "terminal", "Terminal and commits", [["Terminal and commits", "terminal commits git code tab folders"], ["Folders Code can use", "local repositories roots folders workspace"], "Terminal on", "Terminal folder", "Branch prefix for agent work", "Sign commits"]],
   ["connections", "connections", "Connections", [["Connections", "connectors integrations apps connected apps"]]],
   ["connections", "tools", "Tools for agents", [["Tools for agents", "agent tools connected apps mcp actions what an agent may do"]]],
   ["connections", "calendars", "Calendars on Today", [["Calendars on Today", "calendar union merged duplicates ics ical webcal icloud proton fastmail notion holidays subscription feed"], ["Add calendar by URL (ICS)", "ics ical webcal subscribe calendar link url feed"], ["Sync calendars", "refresh calendar events"]]],
   ["connections", "editors", "Editors & agents", [["Editors & agents", "connect editor vscode cursor claude codex mcp"], "Connect an editor or AI app", ["Let editors find my skills", "skills find skill mcp library learned load"], ["Personal token", "api token hooks credentials"]]],
   ["connections", "devices", "Connected computers", [["Connected computers", "devices paired computers laptop mac windows linux cli runner"], ["Connect a computer", "pair desktop app cli device"]]],
   ["connections", "fetch", "Sync people", [["Sync people", "sync contacts people refresh fetching"], ["Look back", "fetch lookback days"]]],
-  ["connections", "failed", "Updates needing attention", [["Updates needing attention", "failed jobs retry errors background jobs sync"]]],
   ["connections", "imports", "Imports", [["Imports", "import migration csv todoist notion trello asana clickup obsidian"], "Recent imports"]],
   ["spaces", "spaces", "Spaces", [["Spaces", "workspace switch name icon"], "Settings across spaces", ["Copy settings into this space", "copy settings from"], ["Keep settings in sync", "synchronize spaces", "Keep every space in sync"]]],
   ["sharing", "sharing", "Sharing", [["Contacts", "friends people permissions sharing contacts"], "Spaces you share", "Items you shared", "Shared with you", ["Public links", "public sharing shareable links"]]],
@@ -63,7 +59,7 @@ const anchorSuffix: Record<string, string> = {
 export const SETTINGS_DESTINATIONS: SettingsDestination[] = groups.flatMap(([tab, section, heading, entries]) => (entries.some(entry => (typeof entry === "string" ? entry : entry[0]) === heading) ? entries : [heading, ...entries]).map((entry) => {
   const [label, keywords = "", target = label] = typeof entry === "string" ? [entry] : entry;
   // A guest's own computers are theirs in any space; the rest of Connections is the owner's.
-  return { id: `jump-${section}-${anchorSuffix[label!] ?? slug(label!)}`, tab, section, heading, label: label!, target: target!, keywords: `${heading} ${keywords}`, ownerOnly: (tab === "connections" && section !== "devices") || tab === "data" || section === "features" || section === "this-mac" || section === "terminal", requires: REQUIRES[section] ?? (label === "Brief before a meeting" ? "meetings" : label === "Let Ensemble's AI read and learn my handwriting" ? "drawings" : undefined) };
+  return { id: `jump-${section}-${anchorSuffix[label!] ?? slug(label!)}`, tab, section, heading, label: label!, target: target!, keywords: `${heading} ${keywords}`, ownerOnly: (tab === "connections" && section !== "devices") || tab === "data" || section === "features" || section === "this-mac", requires: REQUIRES[section] ?? (label === "Brief before a meeting" ? "meetings" : label === "Let Ensemble's AI read and learn my handwriting" ? "drawings" : undefined) };
 }));
 SETTINGS_DESTINATIONS.push(
   { id: "jump-model-keys", tab:"assistant", section:"models", label:"API keys", target:"API keys", keywords:"api keys model providers credentials anthropic openai google gemini github copilot ollama provider", dialog:"keys" },
@@ -80,14 +76,15 @@ SETTINGS_DESTINATIONS.push({ id: "jump-appearance-zoom", tab: "appearance", sect
 export const SETTINGS_DESTINATION_BY_ID = new Map(SETTINGS_DESTINATIONS.map((row) => [row.id, row]));
 /** Ids that links already carry, for controls that were renamed or moved: each still lands. */
 const ALIASES: Record<string, string> = {
-  "jump-terminal-passkeys": "jump-terminal-terminal-and-commits",
   "jump-feature-workspace": "jump-feature-runs",
   "jump-feature-agent-queue": "jump-feature-runs",
   "jump-account-delete-account": "jump-danger-delete-account",
   "jump-you-scheduling-and-confirmations": "jump-you-time-zone-and-email",
   "jump-appearance-appearance": "jump-appearance-theme",
   "jump-appearance-text-and-font": "jump-appearance-text",
-  "jump-reminders-desktop-reminders": "jump-reminders-notifications-on-this-device",
+  "jump-reminders-desktop-reminders": "jump-reminders-desktop-notifications",
+  "jump-reminders-show-reminders-as-desktop-notifications": "jump-reminders-desktop-notifications",
+  "jump-nudges-days-before-a-quiet-nudge": "jump-nudges-ask-when-work-goes-quiet",
   "jump-nudges-quiet-nudges": "jump-nudges-nudges",
   "jump-automations-tell-me-when-agent-work-waits-for-review": "jump-nudges-tell-me-when-agent-work-waits-for-review",
   "jump-orchestration-orchestration": "jump-orchestration-task-limits",

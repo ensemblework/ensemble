@@ -290,3 +290,53 @@ test("on Ensemble on the web, a paired computer's terminal opens at once for the
     setTestUrl("http://localhost/");
   }
 });
+
+test("the owner turns this Ensemble's terminal off from its menu and on again from the pane; a failed save says so", async () => {
+  let enabled = true;
+  let failNext = false;
+  const saves: string[] = [];
+  const realFetch = globalThis.fetch;
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith("/api/settings") && init?.method === "PATCH") {
+      if (failNext) { failNext = false; return json({ error: "Saving failed. Try again." }, 500); }
+      saves.push(String(init.body));
+      enabled = (JSON.parse(String(init.body)) as { terminal: { enabled: boolean } }).terminal.enabled;
+      return json({ settings: { terminal: { enabled, roots: [] } } });
+    }
+    if (url.endsWith("/api/settings")) return json({ settings: { terminal: { enabled, roots: [] } } });
+    if (url.endsWith("/api/terminal/cd")) return json({ cwd: "/work", scope: "/work" });
+    return json({ ...STATUS, enabled });
+  }) as typeof fetch;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const settle = async () => { for (let i = 0; i < 8; i += 1) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10)))); };
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><Terminal onClose={() => undefined} /></QueryClientProvider>));
+    await settle();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Terminal options"]')!.click());
+    const off = [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Turn off the terminal")!;
+    assert.ok(off, "the menu offers Turn off");
+    await act(async () => off.click());
+    await settle();
+    assert.match(saves[0] ?? "", /"enabled":false/);
+    assert.match(host.textContent ?? "", /The terminal is turned off/);
+    failNext = true;
+    const on = () => [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === "Turn it on")!;
+    await act(async () => on().click());
+    await settle();
+    assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Saving failed/);
+    await act(async () => on().click());
+    await settle();
+    assert.equal(host.querySelector('[role="alert"]'), null);
+    assert.ok(prompt(host), "the terminal is open again");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    client.clear();
+    globalThis.fetch = realFetch;
+  }
+});

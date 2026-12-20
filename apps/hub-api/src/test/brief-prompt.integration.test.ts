@@ -124,15 +124,14 @@ test("brief and other routines share the default model; ticks, pauses and deleti
     assert.equal((await stranger.inject({ method: "DELETE", url: `/api/routines/${brief.id}` })).statusCode, 404);
     assert.equal((await user.inject({ method: "PATCH", url: `/api/routines/${brief.id}`, payload: { instruction: " " } })).statusCode, 400);
     await h.prisma.assistantRoutine.update({ where: { id: brief.id }, data: { nextRunAt: new Date(0) } });
-    await runDueRoutines(h.app, user.id, true);
+    await runDueRoutines(h.app, user.id);
     assert.equal(models.length, 2, "rescheduling cannot deliver a second scheduled brief on the same local day");
     await updateRoutine(h.prisma, user.id, brief.id, { status: "paused" });
     await h.prisma.assistantRoutine.update({ where: { id: brief.id }, data: { nextRunAt: new Date(0), lastRunAt: null } });
-    await runDueRoutines(h.app, user.id, true);
-    await runDueRoutines(h.app, user.id, false);
+    await runDueRoutines(h.app, user.id);
     assert.equal(models.length, 2);
     assert.equal((await user.inject({ method: "DELETE", url: `/api/routines/${brief.id}` })).statusCode, 204);
-    await runDueRoutines(h.app, user.id, true);
+    await runDueRoutines(h.app, user.id);
     assert.equal(models.length, 2);
     assert.equal((await user.inject({ method: "POST", url: "/api/brief/deliver" })).statusCode, 404);
     assert.equal((await user.inject({ method: "GET", url: "/api/brief/skill" })).statusCode, 404);
@@ -167,4 +166,31 @@ test("a routine in flight cannot recreate a notification after Everything is era
     setRuntimeFetchForTests(null);
     setCredentialResolverForTests(null);
   }
+});
+
+test("removing the routines switch pauses the active routines of whoever had it off, and no one else's", async () => {
+  const off = await h.asUser(), on = await h.asUser(), never = await h.asUser();
+  await h.prisma.preference.create({ data: { userId: off.id, key: "hub.settings", value: { timezone: "UTC", routines: { enabled: false } } } });
+  await h.prisma.preference.create({ data: { userId: on.id, key: "hub.settings", value: { timezone: "UTC", routines: { enabled: true } } } });
+  const offActive = await createRoutine(h.prisma, off.id, { title: "Weekly review", instruction: "Review my week", cadence: { every: "week" } });
+  const offPaused = await createRoutine(h.prisma, off.id, { title: "Inbox", instruction: "Sort my inbox", cadence: { every: "day" } });
+  await updateRoutine(h.prisma, off.id, offPaused.id, { status: "paused" });
+  const onActive = await createRoutine(h.prisma, on.id, { title: "Standup", instruction: "Prepare my standup", cadence: { every: "weekday" } });
+  const neverActive = await createRoutine(h.prisma, never.id, { title: "Plan", instruction: "Plan my day", cadence: { every: "day" } });
+  const sql = await readFile(new URL("../../prisma/migrations/20261231100000_routines_without_global_switch/migration.sql", import.meta.url), "utf8");
+  await h.prisma.$transaction(async (tx) => {
+    for (const statement of sql.replace(/^--.*$/gm, "").split(";").map((part) => part.trim()).filter(Boolean)) await tx.$executeRawUnsafe(statement);
+  });
+  const status = async (id: string) => (await h.prisma.assistantRoutine.findUniqueOrThrow({ where: { id } })).status;
+  assert.equal(await status(offActive.id), "paused", "switched off before: not silently started");
+  assert.equal(await status(offPaused.id), "paused");
+  assert.equal(await status(onActive.id), "active");
+  assert.equal(await status(neverActive.id), "active");
+  for (const user of [off, on]) {
+    const stored = (await h.prisma.preference.findFirstOrThrow({ where: { userId: user.id, key: "hub.settings" } })).value as Record<string, unknown>;
+    assert.ok(!("routines" in stored));
+    assert.equal(stored.timezone, "UTC");
+  }
+  const listed = (await off.inject({ method: "GET", url: "/api/routines" })).json();
+  assert.equal(listed.enabled, true);
 });

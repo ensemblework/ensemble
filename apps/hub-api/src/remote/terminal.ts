@@ -32,7 +32,7 @@ export const NO_SANDBOX = "The terminal from the web runs commands only inside t
 async function refusal(app: App): Promise<CodeAnswer | null> {
   if (!loadSettings().webTerminal) return answer(409, { error: "The terminal from the web is turned off on this computer. Turn it on there with `ensemble web terminal on`." });
   const hub = await loadHubSettings(app.prisma, userId());
-  if (!hub.terminal.enabled) return answer(409, { error: "The terminal is turned off in Settings → Terminal and commits on this computer." });
+  if (!hub.terminal.enabled) return answer(409, { error: "The terminal is turned off on this computer." });
   return null;
 }
 

@@ -13,10 +13,11 @@
  * so a folder that is not one can become one as it is picked.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ChevronRight, Folder, FolderPlus, Home, Laptop, Monitor, FileText, Search, ShieldCheck, Boxes } from "lucide-react";
+import { ArrowLeft, ChevronRight, Folder, FolderPlus, Home, Laptop, Monitor, FileText, Search, ShieldCheck, Boxes, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, Spinner, cx } from "@/components/ui";
-import type { CodeBrowse, CodeBrowsePlace } from "@/lib/api";
+import { api, type CodeBrowse, type CodeBrowsePlace } from "@/lib/api";
+import { useSpaceAccess } from "@/lib/access";
 import { repoViews } from "@/lib/code-repos";
 import { codeApiFor, type CodeTarget } from "@/lib/code-target";
 
@@ -125,6 +126,20 @@ function PickerBody({ target, computerName, action, onPick, onClose, fallback, s
       onPick({ ...resolved, name: target_?.name ?? resolved.path });
     },
   });
+  // This Ensemble's own folders Code can use (`settings.code.roots`) are listed with Remove: they are also the folders
+  // remote and cloud tasks may work in. A paired computer manages its own list on that computer.
+  const guest = useSpaceAccess().guest;
+  const ownRoots = target.kind === "local" && !guest;
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings, enabled: ownRoots, staleTime: 10_000 });
+  const savedRoots = ownRoots ? settings.data?.settings?.code?.roots ?? [] : [];
+  const removeRoot = useMutation({
+    mutationFn: (root: string) => api.saveSettings({ code: { roots: savedRoots.filter((value) => value !== root) } }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["settings"] });
+      void client.invalidateQueries({ queryKey: ["code-repos"] });
+      void client.invalidateQueries({ queryKey: ["code-browse", key] });
+    },
+  });
   const make = useMutation({
     mutationFn: (input: { name: string; repo: boolean }) => code.makeFolder(folder!.path, input.name, input.repo),
     onSuccess: async (made) => {
@@ -166,7 +181,7 @@ function PickerBody({ target, computerName, action, onPick, onClose, fallback, s
 
   const steps = folder && data ? crumbs(folder.path, data.places) : [];
   const placeOn = (place: CodeBrowsePlace) => folder && (folder.path === place.path || steps[0]?.path === place.path);
-  const error = (use.error ?? make.error ?? browse.error) as Error | null;
+  const error = (use.error ?? make.error ?? removeRoot.error ?? browse.error) as Error | null;
 
   return (
     <div className="folder-picker" data-testid="folder-picker">
@@ -174,7 +189,7 @@ function PickerBody({ target, computerName, action, onPick, onClose, fallback, s
         <div className="folder-picker-computer" title={`Folders on ${computerName}`}>
           <Laptop size={13} aria-hidden /> <span className="truncate">{computerName}</span>
         </div>
-        {(data?.places ?? []).map((place) => {
+        {(data?.places ?? []).filter((place) => !(ownRoots && settings.data?.settings && place.kind === "code")).map((place) => {
           const Icon = PLACE_ICON[place.kind];
           return (
             <button key={place.path} type="button" className={cx("folder-picker-place", placeOn(place) && "is-on")} onClick={() => go(place.path)} title={place.path}>
@@ -182,6 +197,21 @@ function PickerBody({ target, computerName, action, onPick, onClose, fallback, s
             </button>
           );
         })}
+        {savedRoots.length ? (
+          <div className="folder-picker-roots" data-testid="code-folders">
+            <div className="folder-picker-roots-head" title="The folders Code lists and reviews, and where tasks may work">Folders Code can use</div>
+            {savedRoots.map((root) => (
+              <div key={root} className={cx("folder-picker-place folder-picker-root", folder?.path === root && "is-on")} data-testid="code-folder">
+                <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => go(root)} title={root}>
+                  <ShieldCheck size={14} aria-hidden /> <span className="truncate">{root.split(/[\\/]/).filter(Boolean).pop() ?? root}</span>
+                </button>
+                <button type="button" className="icon-btn h-6 w-6 shrink-0" aria-label={`Remove ${root} from the folders Code can use`} title="Remove" disabled={removeRoot.isPending} onClick={() => removeRoot.mutate(root)}>
+                  <X size={11} />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
         {!data && browse.isLoading ? <div className="px-3 py-2"><Spinner size={12} /></div> : null}
       </nav>
       <div className="folder-picker-main">

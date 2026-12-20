@@ -1,19 +1,16 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ChevronRight, RotateCcw, Trash2, X } from "lucide-react";
+import { AlertTriangle, ChevronRight, RotateCcw, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Settings } from "@ensemble/shared-types";
 import { DECISION_WAIT_MINUTES, SKILL_LEARNING_MIN_ITEMS, runLimits } from "@ensemble/shared-types";
 import { api } from "@/lib/api";
-import { useHostCode, useModuleOn } from "@/lib/use-module";
 import { plural, relative } from "@/lib/format";
 import { useIncludedUsage } from "@/lib/included";
 import { useToast } from "../toast";
-import { TERMINAL_DESKTOP_BODY, TERMINAL_DESKTOP_TITLE, useDesktopShell } from "../code/terminal-desktop-note";
-import { currentTerminalAccess } from "../code/terminal-address";
-import { pickFolderNative } from "@/lib/desktop-dialog";
+import { useDesktopShell } from "../code/terminal-desktop-note";
 import { BetaTag, InfoTip, SectionCard, SettingRow, Spinner, Tag, Toggle, cx } from "../ui";
 import { confirmAction } from "@/components/ask-dialog";
 import { isEmailAddress } from "@ensemble/shared-types";
@@ -227,47 +224,6 @@ export function OrchestrationSection(props: Props) {
   );
 }
 
-export function PromptsSection() {
-  const [open, setOpen] = useState(false);
-  const prompts = useQuery({ queryKey: ["prompts"], queryFn: api.prompts, enabled: open });
-  return (
-    <SectionCard
-      title="Prompts"
-      description="Every instruction Ensemble sends to a model, to read."
-      actions={
-        <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? "Hide prompts" : "Show prompts"}
-        </button>
-      }
-    >
-      {open ? (
-        prompts.isLoading ? (
-          <Spinner />
-        ) : prompts.error ? (
-          <p role="alert" className="text-[13px] text-danger">
-            Prompts didn&apos;t load. <button type="button" className="underline underline-offset-2" onClick={() => void prompts.refetch()}>Try again</button>
-          </p>
-        ) : (
-          <div className="divide-y divide-[var(--line)]">
-            {prompts.data?.prompts.map((prompt) => (
-              <div key={prompt.id} className="py-2.5 text-[13px]">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-medium">
-                  {prompt.title} <span className="font-mono text-[11px] text-faint">{prompt.id}</span>
-                </div>
-                <div className="text-muted">
-                  <span className="text-ink/80">When:</span> {prompt.when}
-                </div>
-                <div className="text-muted">{prompt.purpose}</div>
-                {prompt.body ? <pre className="mt-1.5 whitespace-pre-wrap rounded-md bg-raised p-2 font-sans text-[12.5px] leading-5 text-ink/90">{prompt.body}</pre> : null}
-              </div>
-            ))}
-          </div>
-        )
-      ) : null}
-    </SectionCard>
-  );
-}
-
 // ── quiet hours ────────────────────────────────────────────────────────────
 
 export function QuietHoursSection({ settings, patch }: Props) {
@@ -294,7 +250,7 @@ export { ModelsSection } from "./models";
 export { AssistantSection } from "./assistant";
 export { FetchSection } from "./fetching";
 
-// ── retention, reminders, terminal ─────────────────────────────────────────
+// ── retention, reminders ─────────────────────────────────────────
 
 export function RetentionSection({ settings, patch }: Props) {
   // A value saved elsewhere (the assistant, an import) is shown as it is, not as the nearest choice.
@@ -348,13 +304,17 @@ export function RetentionSection({ settings, patch }: Props) {
   );
 }
 
-export function RemindersSection({ settings, patch }: Props) {
+/**
+ * Desktop notifications need no switch of Ensemble's own: they show wherever this browser or the desktop
+ * app allows them, and the bell keeps every one. This row only asks for permission, once, when the person
+ * presses Allow, and says when the device blocks them.
+ */
+export function RemindersSection() {
   const desktop = useDesktopShell();
-  const toast = useToast();
   const [permission, setPermission] = useState<NotificationState>(() => readNotificationState());
   useEffect(() => {
     void refreshNotificationPermission().then(setPermission);
-    // Allowing or blocking from the address bar while this page is open updates the note.
+    // Allowing or blocking from the address bar while this page is open updates the row.
     let status: PermissionStatus | null = null;
     const update = () => setPermission(readNotificationState());
     void navigator.permissions
@@ -366,255 +326,27 @@ export function RemindersSection({ settings, patch }: Props) {
       .catch(() => undefined);
     return () => status?.removeEventListener("change", update);
   }, []);
-  const test = () => void showNotification("Ensemble", "Reminders will appear like this.");
-  const enable = async () => {
+  const allow = async () => {
     const result = await askNotificationPermission();
     setPermission(result);
-    if (result !== "granted") return;
-    patch({ desktopReminders: true });
-    test();
+    if (result === "granted") void showNotification("Ensemble", "Notifications will appear like this.");
   };
-  // The setting is per account; whether this browser may show it is not. Off here unless both say yes.
-  const on = settings.desktopReminders && permission === "granted";
-  const blocked = permission === "denied" || permission === "unsupported";
-  // One switch turns reminders on and off; the header only tests them, or checks the device's permission again.
-  const action =
-    on ? (
-      <button type="button" className="btn" onClick={test}>
-        Send a test
+  const control =
+    permission === "granted" ? (
+      <Tag tone="green">On</Tag>
+    ) : permission === "default" ? (
+      <button type="button" className="btn" onClick={() => void allow()}>
+        Allow
       </button>
-    ) : permission === "denied" ? (
-      <button
-        type="button"
-        className="btn"
-        onClick={() => {
-          void refreshNotificationPermission().then((now) => {
-            setPermission(now);
-            if (now === "denied") toast(desktop ? "Allow Ensemble notifications in your system settings." : "Allow notifications in the site settings, then reload this page.", { tone: "error" });
-          });
-        }}
-      >
-        Check again
-      </button>
-    ) : null;
+    ) : (
+      <Tag tone="orange">{permission === "denied" ? "Blocked" : "Not available"}</Tag>
+    );
   return (
-    <SectionCard
-      title="Notifications on this device"
-      description={desktop ? "Native reminders while the Ensemble app is running." : "Reminders while an Ensemble tab is open in this browser."}
-      actions={action}
-    >
-      <SettingRow title="Show reminders as desktop notifications" description={notificationNote(permission)}>
-        {/* On for the account but refused by this device: still on here, so the same switch turns it off. */}
-        <Toggle label="Desktop reminders" checked={on || (settings.desktopReminders && blocked)} disabled={blocked && !settings.desktopReminders} onChange={(next) => (next ? void enable() : patch({ desktopReminders: false }))} />
+    <SectionCard title="Notifications on this device">
+      <SettingRow title="Desktop notifications" description={notificationNote(permission)} info={desktop ? "Your system's notification settings decide how they show." : "Shown while an Ensemble tab is open. Your browser's site settings decide whether they show."}>
+        {control}
       </SettingRow>
-      {settings.desktopReminders && blocked ? (
-        <p role="alert" className="mb-1 text-[12.5px] text-danger">
-          Reminders are on for your account, but this device can&apos;t show them.
-        </p>
-      ) : null}
     </SectionCard>
-  );
-}
-
-/** Whether `prefix` can start a git branch name ("agent/", "ens-"): no spaces, `..`, `~^:?*[\\`, `@{`, or leading `-`/`/`. */
-export function branchPrefixProblem(prefix: string): string | null {
-  if (!prefix.trim()) return "Enter a prefix, such as agent/.";
-  if (/[\s~^:?*[\\]|\.\.|@\{|\/\/|^[-/.]|\.lock\/|\.$/.test(prefix) || /[\x00-\x1f\x7f]/.test(prefix)) return "Git cannot start a branch name with that.";
-  return null;
-}
-
-/** Saved when the field is left, and only when git accepts it as the start of a branch name. */
-function BranchPrefixField({ value, onSave }: { value: string; onSave: (value: string) => void }) {
-  const [text, setText] = useState(value);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => setText(value), [value]);
-  return (
-    <span className="inline-flex flex-col items-end gap-1">
-      <input
-        aria-label="Branch prefix"
-        aria-invalid={error ? true : undefined}
-        value={text}
-        onChange={(event) => { setText(event.target.value); setError(null); }}
-        onBlur={() => {
-          const next = text.trim();
-          const problem = branchPrefixProblem(next);
-          setError(problem);
-          if (!problem && next !== value) onSave(next);
-        }}
-        className="field w-32 font-mono text-[12.5px]"
-      />
-      {error ? <span role="alert" className="text-[12px] text-danger">{error}</span> : null}
-    </span>
-  );
-}
-
-export function TerminalSection({ settings, patch }: Props) {
-  const codeOn = useModuleOn("code");
-  const [folder, setFolder] = useState("");
-  const [folderError, setFolderError] = useState<string | null>(null);
-  const terminal = settings.terminal;
-  const desktop = useDesktopShell();
-  // The same rule as the Code tab's terminal (terminal.tsx): the desktop note first, then this page's address.
-  // Read only after mount (desktop is null until then), so the static export and first render match.
-  const access = desktop === false ? currentTerminalAccess() : null;
-  const usable = access?.ok === true;
-  const hostCode = useHostCode();
-  const repos = useQuery({ queryKey: ["code-repos"], queryFn: api.codeRepos, enabled: codeOn && hostCode === true });
-  const addFolder = async () => {
-    setFolderError(null);
-    try {
-      const resolved = await api.resolveFolder(folder.trim());
-      patch({ terminal: { roots: [...new Set([...terminal.roots, resolved.path])] } });
-      setFolder("");
-    } catch (error) {
-      setFolderError((error as Error).message);
-    }
-  };
-  if (!codeOn) return null;
-  return (
-    <SectionCard title="Terminal and commits" info="Only your signed-in browser can open the Code terminal. It runs approved commands one at a time, sandboxed in the selected folder.">
-      {desktop ? (
-        <div role="note" data-testid="terminal-desktop-note" className="mb-3 rounded-md border border-warn/50 bg-panel px-3 py-2 text-[12.5px]">
-          <div className="font-medium">{TERMINAL_DESKTOP_TITLE}</div>
-          <div className="mt-0.5 text-muted">{TERMINAL_DESKTOP_BODY}</div>
-        </div>
-      ) : access && !access.ok && access.reason !== "named-host" ? (
-        <div role="note" data-testid="terminal-address-note" data-reason={access.reason} className="mb-3 rounded-md border border-warn/50 bg-panel px-3 py-2 text-[12.5px] text-muted">
-          {access.message}
-        </div>
-      ) : null}
-      <CodeFolders settings={settings} patch={patch} workspace={repos.data?.roots[0]} desktop={desktop === true} />
-      {usable ? (
-        <SettingRow title="Terminal on">
-          <Toggle label="Terminal" checked={terminal.enabled} onChange={(enabled) => patch({ terminal: { enabled } })} />
-        </SettingRow>
-      ) : null}
-      {usable ? (
-        <>
-          <div className="mt-4 flex items-center gap-1.5 text-[13px] font-medium">
-            Folders the terminal can use
-            <InfoTip text="The terminal also opens any folder Open a folder accepts. A folder here is one scope: a command anywhere inside it may change all of it. System and account folders, your home folder or a folder holding it, ~/Library, key folders and Ensemble's own code are always refused." />
-          </div>
-          <div className="mt-1.5 space-y-1 font-mono text-[12px]">
-            <div>
-              {repos.data?.roots[0] ?? "Ensemble workspace"} <span className="font-sans text-faint">(always)</span>
-            </div>
-            {terminal.roots.map((root) => (
-              <div key={root} className="group flex items-center gap-2">
-                {root}
-                <button type="button" aria-label={`Remove ${root}`} className="icon-btn h-6 w-6 shrink-0" onClick={() => patch({ terminal: { roots: terminal.roots.filter((value) => value !== root) } })}>
-                  <X size={11} />
-                </button>
-              </div>
-            ))}
-          </div>
-          <div className="mt-2 flex gap-2">
-            <input aria-label="Terminal folder" value={folder} onChange={(event) => setFolder(event.target.value)} placeholder="/Users/you/another-folder" className="field flex-1 font-mono text-[12.5px]" />
-            <button type="button" className="btn" data-testid="terminal-folder-add" disabled={!folder.trim()} onClick={() => void addFolder()}>
-              Add folder
-            </button>
-          </div>
-          {folderError ? <p className="mt-1 text-[12px] text-danger">{folderError}</p> : null}
-        </>
-      ) : null}
-      <div className="mt-3 divide-y divide-[var(--line)]">
-        <SettingRow title="Branch prefix for agent work">
-          <BranchPrefixField value={terminal.branchPrefix} onSave={(branchPrefix) => patch({ terminal: { branchPrefix } })} />
-        </SettingRow>
-        <SettingRow title="Sign commits" description="Requires a signing key in your Git config.">
-          <Toggle label="Sign commits" checked={terminal.signCommits} onChange={(signCommits) => patch({ terminal: { signCommits } })} />
-        </SettingRow>
-      </div>
-    </SectionCard>
-  );
-}
-
-/**
- * "Folders Code can use" (settings.code.roots): what the Code tab lists and
- * reviews. Shown wherever the Code tab works, desktop and every web address,
- * separately from the terminal's folders, which only show where the terminal
- * can open. hub-api checks every added folder (resolveCodeFolder) again when
- * Settings saves.
- */
-function CodeFolders({ settings, patch, workspace, desktop }: Props & { workspace?: string; desktop: boolean }) {
-  const client = useQueryClient();
-  const [folder, setFolder] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const roots = settings.code?.roots ?? [];
-  const save = (next: string[]) => {
-    patch({ code: { roots: next } });
-    // Settings saves after a short pause; refresh the Code tab's list after that.
-    window.setTimeout(() => void client.invalidateQueries({ queryKey: ["code-repos"] }), 1200);
-  };
-  const add = async (path: string) => {
-    setError(null);
-    setBusy(true);
-    try {
-      const resolved = await api.resolveCodeFolder(path.trim());
-      save([...new Set([...roots, resolved.path])]);
-      setFolder("");
-    } catch (failure) {
-      setError((failure as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const choose = async () => {
-    setError(null);
-    try {
-      const picked = await pickFolderNative("Choose a folder Code can use");
-      if (picked === undefined) setError("There is no folder picker here. Type the folder's path instead.");
-      else if (picked) await add(picked);
-    } catch (failure) {
-      setError((failure as Error).message);
-    }
-  };
-  return (
-    <div data-jump-label="Folders Code can use" data-testid="code-folders" className="mb-1">
-      <div className="flex items-center gap-1.5 text-[13px] font-medium">
-        Folders Code can use
-        <InfoTip text="The Code tab lists and reviews git checkouts in these folders; the terminal keeps its own list. System folders, your home folder itself, dotfiles and dot-folders in it, paths with “..”, and links that lead somewhere unsafe are refused." />
-      </div>
-      <div className="mt-1.5 space-y-1 font-mono text-[12px]">
-        <div>
-          {workspace ?? "Ensemble workspace"} <span className="font-sans text-faint">(always)</span>
-        </div>
-        {roots.map((root) => (
-          <div key={root} className="group flex items-center gap-2" data-testid="code-folder">
-            {root}
-            <button type="button" aria-label={`Remove ${root}`} className="icon-btn h-5 w-5 opacity-0 group-hover:opacity-100 focus:opacity-100" onClick={() => save(roots.filter((value) => value !== root))}>
-              <X size={11} />
-            </button>
-          </div>
-        ))}
-      </div>
-      <div className="mt-2 flex gap-2">
-        {desktop ? (
-          <button type="button" className="btn" data-testid="code-folder-choose" disabled={busy} onClick={() => void choose()}>
-            Choose folder…
-          </button>
-        ) : null}
-        <input
-          value={folder}
-          onChange={(event) => setFolder(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && folder.trim()) void add(folder);
-          }}
-          placeholder="/Users/you/projects"
-          aria-label="Folder path for Code"
-          className="field flex-1 font-mono text-[12.5px]"
-        />
-        <button type="button" className="btn" disabled={busy || !folder.trim()} onClick={() => void add(folder)}>
-          Add folder
-        </button>
-      </div>
-      {error ? (
-        <p role="alert" className="mt-1 text-[12px] text-danger">
-          {error}
-        </p>
-      ) : null}
-    </div>
   );
 }
 
@@ -660,26 +392,6 @@ export function IdentitySection({ settings, patch }: Props) {
 }
 
 // ── failures, deleted items, delete my data ────────────────────────────────
-
-export function FailedJobsSection() {
-  const connections = useQuery({ queryKey: ["connections"], queryFn: api.connections });
-  const failed = (connections.data?.connections ?? []).filter((row) => row.enabled && row.lastError);
-  return (
-    <SectionCard title="Updates needing attention" description="Connected apps that could not finish updating. Sync people tries them again.">
-      {connections.isPending ? <p role="status" className="text-[13px] text-muted">Checking for updates…</p> : connections.error ? <p role="alert" className="text-[13px] text-danger">Could not check connected apps.<button type="button" className="btn ml-2" onClick={() => void connections.refetch()}>Retry</button></p> : failed.length === 0 ? (
-        <div className="flex items-center gap-2 text-[13px]">
-          No updates need attention.
-        </div>
-      ) : (
-        failed.map((row) => (
-          <div key={row.id} className="py-1 text-[13px]">
-            <span className="font-medium">{row.label}:</span> <span className="text-muted">{row.lastError}</span>
-          </div>
-        ))
-      )}
-    </SectionCard>
-  );
-}
 
 export function DeletedSection() {
   const client = useQueryClient();
@@ -808,33 +520,6 @@ export function DeleteDataSection({ settings: _settings, children }: { settings:
   );
 }
 
-/** The assistant's scheduled routines; Node routines keep their own status. */
-export function RoutinesSection({ settings, patch }: Props) {
-  const on = settings.routines?.enabled !== false;
-  return (
-    <SectionCard title="Routines" description="Scheduled assistant results arrive in the bell.">
-      <SettingRow
-        title="Run my routines"
-        description={
-          on ? (
-            <>
-              Add and change them on the{" "}
-              <Link href="/routines" className="text-accent underline-offset-2 hover:underline">
-                Routines page
-              </Link>
-              .
-            </>
-          ) : (
-            "Assistant routines are paused."
-          )
-        }
-      >
-        <Toggle label="Routines" checked={on} onChange={(enabled) => patch({ routines: { enabled } })} />
-      </SettingRow>
-    </SectionCard>
-  );
-}
-
 /** Notes in the bell when something waits for you: agent work to review, and work left alone. */
 export function NudgesSection({ settings, patch }: Props) {
   const quiet = settings.staleNudge.enabled;
@@ -844,14 +529,13 @@ export function NudgesSection({ settings, patch }: Props) {
         <SettingRow title="Tell me when agent work waits for review">
           <Toggle label="Tell me when agent work waits for review" checked={settings.automations.reviewNotices} onChange={(reviewNotices) => patch({ automations: { reviewNotices } })} />
         </SettingRow>
-        <SettingRow title="Ask when work goes quiet" description="Includes untouched items and due items you haven’t started.">
-          <Toggle label="Quiet nudges" checked={quiet} onChange={(enabled) => patch({ staleNudge: { enabled } })} />
-        </SettingRow>
-        <SettingRow title="Untouched for" description={quiet ? undefined : "Turn on Ask when work goes quiet to use this."}>
-          <NumberField label="Days before a quiet nudge" min={1} max={180} unit="days" disabled={!quiet} value={settings.staleNudge.untouchedDays} onChange={(untouchedDays) => patch({ staleNudge: { untouchedDays } })} />
+        <SettingRow title="Ask when work goes quiet" description="Untouched items, and due items you haven’t started." info="Asks in the bell whether items left alone still matter, after the days you set.">
+          <span className="flex items-center gap-3">
+            <NumberField label="Days before a quiet nudge" min={1} max={180} unit="days" disabled={!quiet} value={settings.staleNudge.untouchedDays} onChange={(untouchedDays) => patch({ staleNudge: { untouchedDays } })} />
+            <Toggle label="Ask when work goes quiet" checked={quiet} onChange={(enabled) => patch({ staleNudge: { enabled } })} />
+          </span>
         </SettingRow>
       </div>
     </SectionCard>
   );
 }
-

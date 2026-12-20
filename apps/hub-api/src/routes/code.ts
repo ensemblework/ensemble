@@ -45,7 +45,6 @@ import { refusedPath } from "../workspace/folder-read.js";
 import { appendLedger } from "../lib/ledger.js";
 import { declareModule } from "../lib/module-gate.js";
 import { dropWhere, readLru, remember } from "../lib/bounded.js";
-import { loadSettings } from "../lib/settings.js";
 import { codeRepoRoots, resolveCodeFolder } from "../lib/code-folders.js";
 import { browseFolder, makeFolder, trustFolder } from "../lib/code-browse.js";
 import { expandHome, gitHardening, within } from "../workspace/guard.js";
@@ -763,14 +762,13 @@ export async function codeRoutes(app: FastifyInstance): Promise<void> {
       .object({ review: z.string().uuid().optional(), repo: z.string().optional(), paths: z.array(z.string().min(1).max(1000)).min(1).max(2000), message: z.string().min(1).max(20_000) })
       .parse(request.body);
     const source = await resolveSource(request, body);
-    const settings = await loadSettings(prisma, request.userId);
     // Git's own identity; else the Ensemble account, so a computer without a git identity can still commit.
     let author: string | null = null;
     if (!(await git(source.repo, ["config", "user.email"]).catch(() => "")).trim()) {
       const account = await prisma.user.findUnique({ where: { id: request.userId }, select: { name: true, email: true } });
       if (account?.email) author = `${account.name || account.email.split("@")[0]} <${account.email}>`;
     }
-    const result = await commitPaths(source.repo, request.userId, { paths: body.paths, message: body.message, author, sign: settings.terminal.signCommits });
+    const result = await commitPaths(source.repo, request.userId, { paths: body.paths, message: body.message, author });
     progressCache.clear();
     await appendLedger({ userId: request.userId, actor: "me", action: "code.commit", payload: { repo: source.repo, commit: result.commit, paths: body.paths.slice(0, 50) } });
     return { ok: true, ...result };
@@ -818,13 +816,11 @@ export async function codeRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/code/scm/commit", async (request) => {
     const body = RepoBody.extend({ message: z.string().min(1), all: z.boolean().default(false) }).parse(request.body);
     const repo = await allowedRepo(body.repo, await roots(request.userId));
-    const settings = await loadSettings(prisma, request.userId);
     // Repository hooks do not run: a commit from the Code tab (here or from the web) runs no code from the folder.
     const args = [
       ...gitHardening(true),
       "commit",
       ...(body.all ? ["-a"] : []),
-      ...(settings.terminal.signCommits ? ["-S"] : []),
       "-m",
       body.message,
     ];

@@ -95,7 +95,7 @@ Desktop control works from the app's own runtime and from a runner the `ensemble
 
 ## Settings
 
-- [ ] **Code folders.** Settings → Agents → Terminal and commits → Choose folder…: the Tauri dialog opens; the folder's git checkout appears in Code and can be reviewed.
+- [ ] **Code folders.** Code → Open a folder: the Tauri dialog opens; the folder's git checkout appears in Code and can be reviewed.
 - [ ] **Notifications.** Settings → Notifications → App notifications: grant macOS permission and send a test. Denying leaves the setting off; Focus modes still apply.
 - [ ] **Terminal from the web.** On the hosted Code tab, open this Mac's terminal: it opens at once in the signed-in browser, with no passkey step, and `git status` runs.
 - [ ] **Files and data.** In a disposable space: attach an existing file from the assistant and confirm it becomes an `@file:` mention without a connector search. Check the board toolbar and the Metrics provider and date filters. Use Settings → Data → Danger zone (typed phrase, no paste or drop, then a final confirmation): deleting everything clears local usage details but not the account's credit consumption.

@@ -72,5 +72,5 @@ test("this computer's switches turn the web terminal off", async () => {
   settings({});
   const disabled = await terminalAnswerFor(fakeApp({ enabled: false }), client, request("run", { cwd: workspace, line: "ls" }));
   assert.equal(disabled.status, 409);
-  assert.match(String((disabled.body as { error: string }).error), /turned off in Settings/);
+  assert.match(String((disabled.body as { error: string }).error), /turned off on this computer/);
 });

@@ -14,7 +14,6 @@ import {
   LayoutTemplate,
   ChartSpline,
   PanelLeft,
-  PanelsTopLeft,
   FileText,
   Route,
   Search,
@@ -80,7 +79,7 @@ const TABS: Record<string, { label: string; icon: typeof CirclePlay }> = {
 
 const DRAG_START = 5;
 const SHELF_TOOLS = { "/today": { label: "Today", icon: CalendarDays }, "/files": { label: "Files", icon: FolderOpen },
-  ...TABS, "/shared": { label: "Shared with you", icon: UsersRound }, "/connect": { label: "Editors", icon: PanelsTopLeft } } as Record<string, (typeof TABS)[string]>;
+  ...TABS, "/shared": { label: "Shared with you", icon: UsersRound } } as Record<string, (typeof TABS)[string]>;
 // Code is Agents, at the top of the shelf: one way in, not a tool of its own. Boards and Whiteboard sit beside Pages.
 const PINNABLE = Object.keys(SHELF_TOOLS).filter(href => href !== "/board" && href !== "/code" && href !== "/whiteboard");
 type Drop = { group: number; before: string | null; y: number };
@@ -221,13 +220,11 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
     };
   }, [client]);
   const modules = shell.data?.modules;
-  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings, staleTime: 60_000 });
   // A space shared with you: Today and Metrics are the owner's own.
   const guest = Boolean(shell.data?.space?.shared);
   const visible = (href: string) => {
     if (guest && (href === "/today" || href === "/metrics")) return false;
-    // Node routines remain available when the assistant's schedules are off.
-    if (href === "/routines") return !guest && (nodes.offered || settings.data?.settings.routines?.enabled !== false);
+    if (href === "/routines") return !guest;
     const gate = href === "/runs" ? runsModule(modules) : moduleForPath(href);
     if (!gate) return true;
     // Optional modules wait for the shell: when it fails, a link the space has
@@ -251,7 +248,7 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
   const order = useMemo(() => webShelf ? [pins] : arrangeSidebar(stored), [webShelf, pins, stored]);
   const setStored = (next: string[][] | null) => webShelf ? setPins(next?.flat() ?? DEFAULT_PINS) : setLegacyOrder(next);
   const deviceTools = useDeviceDrawingTools();
-  const shown = (href: string) => href === "/shared" ? sharedCount > 0 : href === "/connect" ? !guest : href === "/marketplace" ? Boolean(shell.data?.devTools && !guest) : visible(href);
+  const shown = (href: string) => href === "/shared" ? sharedCount > 0 : href === "/marketplace" ? Boolean(shell.data?.devTools && !guest) : visible(href);
   const tabsArea = useRef<HTMLDivElement>(null);
   const dropLine = useRef<HTMLDivElement>(null);
   // Only which tab is held is state. Where it is and where it lands are drawn on the DOM directly,

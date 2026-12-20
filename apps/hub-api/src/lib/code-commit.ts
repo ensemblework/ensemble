@@ -37,7 +37,8 @@ export async function pullRequestTemplate(repo: string): Promise<string | null> 
   return null;
 }
 
-export type CommitInput = { paths: string[]; message: string; author?: string | null; sign?: boolean };
+/** Signing follows git's own `commit.gpgSign` for the repository; Ensemble adds no flag of its own. */
+export type CommitInput = { paths: string[]; message: string; author?: string | null };
 
 /** Commits exactly `paths` as they are on disk; returns the new commit and the branch it is on. */
 export async function commitPaths(repo: string, userId: string, input: CommitInput): Promise<{ commit: string; branch: string }> {
@@ -68,7 +69,7 @@ export async function commitPaths(repo: string, userId: string, input: CommitInp
     const tree = (await trusted(repo, userId, ["write-tree"], env)).split("\n").pop()!.trim();
     const identity = input.author?.match(/^(.+?)\s*<(.+)>$/);
     const config = identity ? ["-c", `user.name=${identity[1]}`, "-c", `user.email=${identity[2]}`] : [];
-    const commit = (await trusted(repo, userId, [...config, "commit-tree", tree, ...(parent ? ["-p", parent] : []), ...(input.sign ? ["-S"] : []), "-m", input.message])).split("\n").pop()!.trim();
+    const commit = (await trusted(repo, userId, [...config, "commit-tree", tree, ...(parent ? ["-p", parent] : []), "-m", input.message])).split("\n").pop()!.trim();
     if (!/^[0-9a-f]{40,64}$/.test(commit)) throw new GitError("The commit could not be made.", 409);
     // Only if HEAD is still where it was: a commit made meanwhile elsewhere is never lost.
     await trusted(repo, userId, ["update-ref", "-m", "ensemble: commit", `refs/heads/${branch}`, commit, parent ?? "0".repeat(40)]);

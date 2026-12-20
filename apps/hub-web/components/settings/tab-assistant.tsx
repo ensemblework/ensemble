@@ -4,7 +4,6 @@ import type { Settings } from "@ensemble/shared-types";
 import { AssistantSection, WatchersSection } from "./assistant";
 import { ModelsSection } from "./models";
 import { AutomationsSection } from "./automations";
-import { PromptsSection } from "./sections";
 
 type Plain = Record<string, unknown>;
 
@@ -17,7 +16,6 @@ export function AssistantTab({ settings, patch }: { settings: Settings; patch: (
       <div id="models" className="scroll-mt-6"><ModelsSection {...props} /></div>
       <div id="automations" className="scroll-mt-6"><AutomationsSection {...props} /></div>
       <WatchersSection />
-      <div id="prompts" className="scroll-mt-6"><PromptsSection /></div>
     </>
   );
 }

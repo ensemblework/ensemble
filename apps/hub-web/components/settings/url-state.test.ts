@@ -101,7 +101,10 @@ test("links written before a section moved tab open where it is now", () => {
     ["?tab=data", "#failed", "connections"],
     ["?tab=notifications", "#capture", "shortcuts"],
     ["?tab=assistant", "#jump-quiet-quiet-hours-start", "notifications"],
-    ["?tab=data", "#jump-terminal-folders-code-can-use", "agents"],
+    ["?tab=appearance", "#this-device", "account"],
+    ["?tab=appearance", "#jump-this-device-pen-and-drawing-tools-on-this-device", "account"],
+    ["?tab=notifications", "#jump-reminders-show-reminders-as-desktop-notifications", "notifications"],
+    ["?tab=notifications", "#jump-nudges-days-before-a-quiet-nudge", "notifications"],
     ["?tab=assistant", "#jump-automations-tell-me-when-agent-work-waits-for-review", "notifications"],
     ["?tab=data", "#jump-trash-trash", "data"],
   ] as const) {

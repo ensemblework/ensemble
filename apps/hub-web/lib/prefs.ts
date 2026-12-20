@@ -118,7 +118,7 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   motion: "expressive",
   reduceMotion: false,
   sidebarAutoCollapse: false,
-  pagesPanelSide: "left",
+  pagesPanel: "right",
   contextMenu: true,
   accent: "gold",
   accentCustom: null,
@@ -139,7 +139,8 @@ export function accentWriteIsFresh(): boolean {
 
 /** A partial `ensemble.appearance` blob must not drop fields the controls require. */
 export function completeAppearance(value: Partial<AppearanceSettings> | null | undefined): AppearanceSettings {
-  const raw = value && typeof value === "object" ? value : {};
+  // A stored `pagesPanelSide` says "left" whether or not anyone chose it, so it is not read.
+  const { pagesPanelSide: _unchosen, ...raw } = (value && typeof value === "object" ? value : {}) as Partial<AppearanceSettings> & { pagesPanelSide?: unknown };
   const textScale = typeof raw.textScale === "number" && Number.isFinite(raw.textScale) ? raw.textScale : DEFAULT_APPEARANCE.textScale;
   let palette = colorTheme(raw.colorTheme).id;
   if (typeof document !== "undefined") {
