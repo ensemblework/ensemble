@@ -438,3 +438,58 @@ test("a very large table (200,000 rows × 12 series) draws as a line, histogram,
     assert.doesNotThrow(() => chartOption(frame, config, theme), chart);
   }
 });
+
+test("a date column on x is a time axis over the data's own range, with date ticks and a dated tooltip", () => {
+  const weeks = ["2026-10-05", "2026-10-12", "2026-10-19", "2026-10-26", "2026-11-02"];
+  const frame = {
+    columns: [{ name: "Week", type: "date" as const }, { name: "Channel", type: "category" as const }, { name: "Minutes", type: "number" as const }],
+    rows: weeks.flatMap((week, index) => [[week, "Email", 180 - index * 10], [week, "Chat", 14 - index]]),
+  };
+  const config = { ...defaultPlotConfig(), chart: "line" as const, x: "Week", colorBy: "Channel", series: [{ y: "Minutes", axis: "left" as const }] };
+  const option = chartOption(frame, config, theme);
+  const x = option.xAxis as { type?: string; min?: unknown; max?: unknown; minInterval?: number; axisLabel: { formatter: (value: number) => string } };
+  assert.equal(x.type, "time");
+  assert.deepEqual([x.min, x.max], ["dataMin", "dataMax"], "the axis spans the data, not from 0");
+  assert.equal(x.minInterval, 86_400_000, "whole days get no ticks between midnights");
+  assert.equal((option as { useUTC?: boolean }).useUTC, true);
+  const first = Date.parse("2026-10-05");
+  assert.equal(x.axisLabel.formatter(first), "Oct 5");
+  const points = (option.series as Array<{ data: Array<[number, number] | null> }>)[0]!.data;
+  assert.deepEqual(points[0], [first, 180], "points keep their date as the x value");
+  const tip = (option.tooltip as { formatter: (params: unknown) => string }).formatter([{ axisValue: first, seriesName: "Email", data: [first, 180] }]);
+  assert.match(tip, /^2026-10-05<br\/>Email: 180/);
+
+  // A bar chart over dates keeps its categories, labelled as dates.
+  const bars = chartOption(frame, { ...config, chart: "bar" }, theme);
+  const category = bars.xAxis as { type?: string; data: string[]; axisLabel: { formatter: (value: string) => string } };
+  assert.equal(category.type, "category");
+  assert.equal(category.axisLabel.formatter(category.data[0]!), "Oct 5");
+});
+
+test("date ticks fit the span: years, months, days, then times", async () => {
+  const { dateTick, dateTip } = await import("./option.js");
+  const day = 86_400_000;
+  const when = Date.parse("2026-10-05T00:00:00Z");
+  assert.equal(dateTick(when, 5 * 365 * day), "2026");
+  assert.equal(dateTick(when, 200 * day), "Oct 2026");
+  assert.equal(dateTick(when, 30 * day), "Oct 5");
+  assert.equal(dateTick(when + 14.5 * 3_600_000, day / 2), "14:30");
+  assert.equal(dateTip(when), "2026-10-05");
+  assert.equal(dateTip(when + 14.5 * 3_600_000), "2026-10-05 14:30");
+});
+
+test("a subtitle and a legend on top push the plot down so the top tick label clears them", () => {
+  const frame = { columns: [{ name: "step", type: "number" as const }, { name: "loss", type: "number" as const }], rows: [[1, 0.9], [2, 0.7]] };
+  const config = { ...defaultPlotConfig(), chart: "line" as const, x: "step", series: [{ y: "loss", axis: "left" as const }], title: "Loss" };
+  const top = (option: Record<string, unknown>) => (option.grid as { top: number }).top;
+  const titled = chartOption(frame, config, theme);
+  assert.equal(top(titled), 36, "a title alone keeps the room it had");
+  const subtitled = chartOption(frame, { ...config, subtitle: "Mean over 3 seeds" }, theme);
+  assert.ok(top(subtitled) >= 56, `the subtitle's line and a gap: ${top(subtitled)}`);
+  const legendTop = chartOption(frame, { ...config, subtitle: "Mean over 3 seeds", legend: "top" }, theme);
+  const legend = legendTop.legend as { top: number };
+  assert.ok(legend.top > 40, "the legend sits under the subtitle, not on it");
+  assert.ok(top(legendTop) >= legend.top + 24, "and the plot under the legend");
+  const box = chartOption({ columns: [{ name: "group", type: "category" as const }, { name: "ms", type: "number" as const }], rows: [["a", 1], ["a", 2], ["b", 3]] }, { ...config, chart: "box", x: "group", series: [{ y: "ms", axis: "left" }], subtitle: "n = 3" }, theme);
+  assert.ok(top(box) >= 56, "every chart kind keeps the same room");
+});

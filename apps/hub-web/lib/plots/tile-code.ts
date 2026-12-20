@@ -114,6 +114,7 @@ export function canvasPanels(tiles: WorkspaceTile[], canvas: Canvas & { inline: 
       title: tile.title || "",
       datasetName: (dataset && names.get(dataset.id)) ?? "data",
       x: view.config.x ?? "",
+      xDate: view.frame.columns.find((column) => column.name === view.config.x)?.type === "date",
       ys: view.config.series.map((series) => series.y),
       yTitle: view.config.yTitleLeft || sharedMeasure(view.config.series.map((series) => series.y)),
       chart: tile.chart,

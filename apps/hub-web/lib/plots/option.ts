@@ -119,6 +119,32 @@ function formatTick(value: number, mode: PlotConfig["tickFormat"]): string {
   return new Intl.NumberFormat(undefined, { maximumSignificantDigits: digits }).format(value);
 }
 
+const DAY_MS = 86_400_000;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * A date tick, in UTC (a date column holds UTC midnights), sized to the span shown: years over three
+ * years, month and year over three months, month and day below that, with the time when the data has one.
+ */
+export function dateTick(value: number, span: number): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return String(value);
+  const month = MONTHS[date.getUTCMonth()]!;
+  const time = `${String(date.getUTCHours()).padStart(2, "0")}:${String(date.getUTCMinutes()).padStart(2, "0")}`;
+  if (span >= 3 * 365 * DAY_MS) return String(date.getUTCFullYear());
+  if (span >= 90 * DAY_MS) return `${month} ${date.getUTCFullYear()}`;
+  if (span >= 2 * DAY_MS || value % DAY_MS === 0) return `${month} ${date.getUTCDate()}`;
+  return time;
+}
+
+/** A date in a tooltip: the whole day, and the time when it has one. */
+export function dateTip(value: number): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return String(value);
+  const day = date.toISOString().slice(0, 10);
+  return value % DAY_MS === 0 ? day : `${day} ${date.toISOString().slice(11, 16)}`;
+}
+
 function tidy(value: unknown, mode: PlotConfig["tickFormat"]): string {
   if (typeof value === "number") return formatTick(value, mode);
   if (typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value))) return formatTick(Number(value), mode);
@@ -127,10 +153,12 @@ function tidy(value: unknown, mode: PlotConfig["tickFormat"]): string {
 }
 
 /** Tooltip values use the tick formatter, so a log-axis crosshair is not a raw float. */
-export function tooltipFormatter(params: unknown, mode: PlotConfig["tickFormat"]): string {
+export function tooltipFormatter(params: unknown, mode: PlotConfig["tickFormat"], dates = false): string {
   const rows = (Array.isArray(params) ? params : [params]) as Array<{ marker?: string; seriesName?: string; axisValue?: unknown; data?: unknown; value?: unknown }>;
   if (!rows.length) return "";
-  const head = tidy(rows[0]?.axisValue, mode);
+  const axisValue = rows[0]?.axisValue;
+  const when = dates ? Number(axisValue) : Number.NaN;
+  const head = Number.isFinite(when) && axisValue !== "" ? dateTip(when) : tidy(axisValue, mode);
   const lines = rows.map((row) => {
     const raw = row.data ?? row.value;
     const y = Array.isArray(raw) ? tidy(raw[1], mode) : tidy(raw, mode);
@@ -227,6 +255,14 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
   const text = { color: theme.ink, fontSize: config.fontSize };
   // Ticks and legend keep the Hub's 12 px minimum on screen; a still picture keeps the size chosen in Style.
   const small = opts?.print ? Math.max(8, config.fontSize - 1) : Math.max(12, config.fontSize - 1);
+  // A date column's cells arrive as UTC milliseconds: its axis, ticks and tooltip read them as dates.
+  const dateX = frame.columns.find((column) => column.name === config.x)?.type === "date";
+  // The title, the subtitle under it (ECharts' 10 px gap) and a legend on top take this much before the plot,
+  // which then keeps 14 px more so its top tick label clears them.
+  const subtitled = showTitle && Boolean(config.subtitle);
+  const titleRoom = showTitle ? Math.ceil(4 + (config.fontSize + 3) * 1.25 + (subtitled ? 10 + (config.fontSize - 1) * 1.25 : 0)) : 0;
+  const legendRoom = config.legend === "top" && !compact ? small + 12 : 0;
+  const clearTop = (top: number) => Math.max(top, titleRoom || legendRoom ? titleRoom + legendRoom + 14 : 0);
   const axis = {
     axisLine: { lineStyle: { color: theme.muted } },
     axisTick: { lineStyle: { color: theme.muted } },
@@ -253,7 +289,7 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
       backgroundColor: theme.panel,
       borderColor: theme.line,
       textStyle: { color: theme.ink, fontSize: config.fontSize },
-      formatter: (params: unknown) => tooltipFormatter(params, config.tickFormat),
+      formatter: (params: unknown) => tooltipFormatter(params, config.tickFormat, dateX),
     },
     legend:
       config.legend === "none"
@@ -264,7 +300,7 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
             itemWidth: 14,
             itemHeight: 8,
             ...(config.legend === "bottom" ? { bottom: 4, left: "center" } : {}),
-            ...(config.legend === "top" ? { top: showTitle ? 28 : 4, left: "center" } : {}),
+            ...(config.legend === "top" ? { top: showTitle ? titleRoom + 6 : 4, left: "center" } : {}),
             ...(config.legend === "left" ? { left: 8, top: "middle" } : {}),
             ...(config.legend === "right" ? { right: 8, top: "middle" } : {}),
           },
@@ -303,7 +339,7 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
     const bins = histogram(values, config.binCount);
     return {
       ...base,
-      grid: { left: 48, right: 16, top: config.title ? 48 : 24, bottom: 40 },
+      grid: { left: 48, right: 16, top: clearTop(config.title ? 48 : 24), bottom: 40 },
       xAxis: { type: "category", data: bins.map((bin) => bin.x), ...axis, name: config.xTitle || config.series[0]?.y || "" },
       yAxis: { type: "value", ...axis, name: "count", min: 0, scale: false },
       series: [{ type: "bar", data: bins.map((bin) => bin.y), itemStyle: { color: palette[0] }, barMaxWidth: 28 }],
@@ -373,7 +409,7 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
         grid: {
           left: 48,
           right: 16,
-          top: legendTop ? 28 : 16,
+          top: clearTop(legendTop ? 28 : 16),
           bottom: showLegend && !legendTop ? 58 : 28,
         },
         xAxis: { type: "category", data: stats.map((item) => item.name), ...axis, axisLabel: { ...axis.axisLabel, rotate: config.xTickRotate || 0, margin: 8 } },
@@ -428,7 +464,7 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
     });
     return {
       ...base,
-      grid: { left: 48, right: 16, top: config.title ? 48 : 24, bottom: 36 },
+      grid: { left: 48, right: 16, top: clearTop(config.title ? 48 : 24), bottom: 36 },
       xAxis: { type: "category", data: stats.map((item) => item.name), ...axis },
       yAxis: { type: "value", ...axis, scale: true },
       series,
@@ -473,7 +509,7 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
     const paper = theme.dark ? "#f4efe6" : "#f7f4ee";
     return {
       ...base,
-      grid: { left: 72, right: 16, top: showTitle ? 36 : 16, bottom: 36 },
+      grid: { left: 72, right: 16, top: clearTop(showTitle ? 36 : 16), bottom: 36 },
       xAxis: { type: "category", data: xLabels, ...axis, name: xName || "", nameGap: compact ? 22 : 28, axisLabel: { ...axis.axisLabel, interval: 0, hideOverlap: false } },
       yAxis: { type: "category", data: yLabels, inverse: true, ...axis, name: yName || "", nameGap: compact ? 36 : 42, axisLabel: { ...axis.axisLabel, interval: 0, hideOverlap: false } },
       visualMap: { show: false, min: Math.min(minOf(cells.map((cell) => cell[2])), 0), max: peak, inRange: { color: sequential } },
@@ -636,6 +672,8 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
       },
     };
   };
+  const categoryTimes = dateX ? categories.map(Number).filter(Number.isFinite) : [];
+  const categorySpan = categoryTimes.length ? maxOf(categoryTimes) - minOf(categoryTimes) : 0;
   const categoryAxis = {
     type: "category",
     data: categories,
@@ -644,7 +682,13 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
     name: config.xTitle || config.x || "",
     // Clear of the tick labels, so the title does not read as their second line.
     nameGap: longLabel ? (compact ? 36 : 46) : (compact ? 26 : 30),
-    axisLabel: { ...axis.axisLabel, ...sideBits("x", false).axisLabel, interval: 0, hideOverlap: false },
+    axisLabel: {
+      ...axis.axisLabel,
+      ...sideBits("x", false).axisLabel,
+      interval: 0,
+      hideOverlap: false,
+      ...(dateX ? { formatter: (item: string | number) => (Number.isFinite(Number(item)) ? dateTick(Number(item), categorySpan) : String(item)) } : {}),
+    },
     axisLine: config.despine ? { show: true, lineStyle: { color: theme.muted } } : axis.axisLine,
   };
   const value = (log: boolean, title: string, bounds: { min: number | null; max: number | null }, nameGap: number, side: "x" | "y", plan?: AxisPlan | null) => ({
@@ -717,7 +761,9 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
   const xValues = numericX
     ? built.flatMap((series) => series.points.flatMap((point) => (typeof point.x === "number" && Number.isFinite(point.x) ? [point.x] : [])))
     : [];
-  const xPlan = numericX ? makePlan("x", config.xLog, xValues, null, null) : null;
+  // Dates take a time axis over the data's own range; the number plan (and a log scale) would start it at 0.
+  const timeX = numericX && dateX;
+  const xPlan = numericX && !timeX ? makePlan("x", config.xLog, xValues, null, null) : null;
   const leftPlan = makePlan("y", config.yLogLeft, planValues("left"), config.yMinLeft, config.yMaxLeft);
   const rightPlan = makePlan("y", config.yLogRight, planValues("right"), config.yMinRight, config.yMaxRight);
   const leftAxis = leftPlan ? { min: leftPlan.min, max: leftPlan.max } : snap(withError("left", leftBounds, config.yLogLeft), nums("left"), config.yLogLeft, config.yMinLeft, config.yMaxLeft);
@@ -725,7 +771,24 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
   const xGap = compact ? 22 : 32;
   const leftTitle = yTitleLayout(horizontal ? "" : leftName, leftAxis, config.yLogLeft, config.fontSize, config.tickFormat, small);
   const rightTitle = yTitleLayout(horizontal ? "" : rightName, rightAxis, config.yLogRight, config.fontSize, config.tickFormat, small);
-  const xAxis = numericX ? value(config.xLog, config.xTitle || config.x || "", { min: null, max: null }, xGap, "x", xPlan) : horizontal ? value(config.xLog, config.xTitle, leftAxis, xGap, "x", leftPlan) : categoryAxis;
+  const timeAxis = () => {
+    const span = xValues.length ? maxOf(xValues) - minOf(xValues) : 0;
+    const { interval: _interval, maxInterval: _maxInterval, ...bits } = sideBits("x", false) as Record<string, unknown> & { interval?: number; maxInterval?: number };
+    return {
+      type: "time",
+      ...axis,
+      ...bits,
+      splitNumber: config.xTicks === "max" ? config.xTickMax : 6,
+      // Whole days (a date column) never get ticks between midnights.
+      minInterval: xValues.every((value) => value % DAY_MS === 0) ? DAY_MS : undefined,
+      min: "dataMin",
+      max: "dataMax",
+      name: config.xTitle || config.x || "",
+      nameGap: xGap,
+      axisLabel: { ...axis.axisLabel, rotate: config.xTickRotate || 0, hideOverlap: true, formatter: (item: number) => dateTick(item, span) },
+    };
+  };
+  const xAxis = timeX ? timeAxis() : numericX ? value(config.xLog, config.xTitle || config.x || "", { min: null, max: null }, xGap, "x", xPlan) : horizontal ? value(config.xLog, config.xTitle, leftAxis, xGap, "x", leftPlan) : categoryAxis;
   const yAxis = horizontal
     ? categoryAxis
     : [value(config.yLogLeft, leftName, leftAxis, leftTitle.nameGap, "y", leftPlan), ...(right ? [value(config.yLogRight, rightName, rightAxis, rightTitle.nameGap, "y", rightPlan)] : [])];
@@ -787,12 +850,14 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
   return {
     ...base,
     // The x title sits under the tick labels, outside what containLabel measures, so the slider and legend start below it.
-    grid: { left: leftTitle.pad, right: right ? Math.max(rightTitle.pad, 16) : 12, top: showTitle ? (compact ? 22 : 36) : (compact ? 16 : 12), bottom: compact ? (longLabel ? 18 : 30) : (legendBottom ? 30 : 6) + (still ? 0 : SLIDER_BAND) + (xTitled ? 18 : 6), containLabel: true },
+    grid: { left: leftTitle.pad, right: right ? Math.max(rightTitle.pad, 16) : 12, top: compact ? (showTitle ? 22 + (subtitled ? 14 : 0) : 16) : clearTop(showTitle ? 36 : 12), bottom: compact ? (longLabel ? 18 : 30) : (legendBottom ? 30 : 6) + (still ? 0 : SLIDER_BAND) + (xTitled ? 18 : 6), containLabel: true },
     dataZoom: still ? [] : [
       { type: "inside", filterMode: "none", zoomOnMouseWheel: true, moveOnMouseMove: true },
       { type: "slider", filterMode: "none", height: 12, bottom: legendBottom ? 30 : 6, borderColor: theme.line, fillerColor: "rgba(127,127,127,0.12)", textStyle: { color: theme.muted, fontSize: 10 }, showDetail: false, showDataShadow: !heavy, brushSelect: false },
     ],
     brush: still ? { toolbox: [] as string[], xAxisIndex: 0 } : { toolbox: ["lineX", "clear"], xAxisIndex: 0, brushStyle: { color: "rgba(83,70,214,0.08)", borderColor: theme.accent } },
+    // Time ticks fall on UTC midnights, as the dates were stored.
+    ...(timeX ? { useUTC: true } : {}),
     legend: compact && config.legend !== "none"
       ? { ...base.legend, top: 0, right: 14, left: undefined, bottom: undefined }
       : base.legend,

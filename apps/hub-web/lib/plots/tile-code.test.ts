@@ -93,12 +93,12 @@ const python = join(process.cwd(), "..", "agent-runtime", ".venv", "bin", "pytho
 const pythonReady = existsSync(python) && spawnSync(python, ["-c", "import matplotlib, pandas"]).status === 0;
 
 /** Runs a script the way the browser does (DRIVER_PY with the plot helper) under CPython. */
-function render(code: string): { data: string | null; error?: string; stderr: string } {
+function render(code: string, pool: PoolDataset[] = datasets): { data: string | null; error?: string; stderr: string } {
   const dir = mkdtempSync(join(tmpdir(), "tile-code-"));
   writeFileSync(join(dir, "ensemble_driver.py"), DRIVER_PY);
   writeFileSync(join(dir, "helper.txt"), PLOT_HELPER);
-  const names = loadNames(datasets);
-  const job = { code, format: "png", dpi: 60, datasets: datasets.map((dataset) => ({ name: names.get(dataset.id), columns: dataset.columns.map((column) => column.name), rows: dataset.rows })) };
+  const names = loadNames(pool);
+  const job = { code, format: "png", dpi: 60, datasets: pool.map((dataset) => ({ name: names.get(dataset.id), columns: dataset.columns.map((column) => column.name), rows: dataset.rows })) };
   writeFileSync(join(dir, "job.json"), JSON.stringify(job));
   const script = `import sys\nsys.path.insert(0, ${JSON.stringify(dir)})\nimport ensemble_driver as d\nprint(d.run_plot(open(${JSON.stringify(join(dir, "job.json"))}).read(), open(${JSON.stringify(join(dir, "helper.txt"))}).read()))`;
   const out = execFileSync(python, ["-c", script], { encoding: "utf8", env: { ...process.env, MPLBACKEND: "Agg", MPLCONFIGDIR: dir } });
@@ -145,4 +145,38 @@ test("a tile that combines, filters or colours rows draws that table in its scri
   assert.deepEqual(panel!.rows, [[1, 0.9, 0.6], [2, 0.4, 0.2]]);
   const figure = render(matplotlibPanels([panel!], {}));
   assert.equal(figure.error, undefined, figure.stderr);
+});
+
+test("a date column on x draws as dates in a tile's script and in the canvas figure", { skip: !pythonReady && "the agent runtime's Python is not installed here" }, () => {
+  const weekly = {
+    id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    name: "weekly",
+    columns: [{ name: "week", type: "date" as const }, { name: "channel", type: "category" as const }, { name: "minutes", type: "number" as const }],
+    rows: ["2026-10-05", "2026-10-12", "2026-10-19", "2026-10-26"].flatMap((week, index) => [[week, "email", 180 - index * 10], [week, "chat", 14 - index]]),
+  };
+  const dated = { datasets: [...datasets, weekly], links: {} };
+  const line = tileSchema.parse({ id: "d1", chart: "line", title: "Plain", xRef: columnRef(weekly.id, "week"), yRefs: [columnRef(weekly.id, "minutes")], series: [{ y: "minutes", axis: "left" }] });
+  const coloured = tileSchema.parse({ ...line, id: "d2", title: "By channel", colorBy: "channel" });
+  const bars = tileSchema.parse({ ...line, id: "d3", title: "Bars", chart: "bar" });
+
+  const plain = tileSource(line, dated);
+  assert.match(plain, /pd\.to_datetime\(df\["week"\]/, "text dates from the file become dates");
+  assert.match(plain, /mdates\.ConciseDateFormatter/);
+  assert.equal(/ax\.xaxis\.set_major_locator\(FixedLocator/.test(plain), false, "no number ticks on a date axis");
+  const split = tileSource(coloured, dated);
+  assert.match(split, /unit="ms"/, "the milliseconds a coloured tile writes in read as dates too");
+  const barred = tileSource(bars, dated);
+  assert.match(barred, /strftime\("%b "\)/, "bars keep a short date label per bar");
+  assert.equal(barred.includes("mdates"), false);
+  for (const source of [plain, split, barred]) {
+    const result = render(source, dated.datasets);
+    assert.equal(result.error, undefined, result.stderr);
+  }
+
+  const panels = canvasPanels([line, coloured, bars], { ...dated, inline: false });
+  assert.deepEqual(panels.map((panel) => panel.xDate), [true, true, true]);
+  const figure = matplotlibPanels(panels, {});
+  assert.match(figure, /import matplotlib\.dates as mdates/);
+  const drawn = render(figure, dated.datasets);
+  assert.equal(drawn.error, undefined, drawn.stderr);
 });

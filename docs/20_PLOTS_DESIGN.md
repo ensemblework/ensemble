@@ -22,6 +22,8 @@ line, multi-line, area, stacked area; bar (grouped, stacked, 100 % stacked, hori
 ### Encodings
 
 X, one or many Y, colour-by, aggregation (sum, mean, count, median), sort, one filter, log scales.
+
+A date column on X is a time axis on line, area, step and scatter charts: it spans the data (not from 0), its ticks are years, months, days or times by the span shown (`dateTick` in `lib/plots/option.ts`, in UTC, as dates are stored), and the tooltip names the day. Bars over dates keep one bar per date, labelled the same way. The matplotlib export reads the column as dates too (text from the file, or the milliseconds a coloured tile writes in), with matplotlib's date ticks (`AutoDateLocator`, `ConciseDateFormatter`); its bars get short date labels.
 ### Dual Y
 
 each series is on the left or right axis, each with its own scale, title and log flag.
@@ -259,7 +261,7 @@ Chart defaults (`PlotConfig`, `lib/plots/option.ts`):
 
 - Markers on for a series of up to 24 points; off past that.
 - Error bars and confidence bands drawn; bands at 22 % opacity (`BAND_ALPHA`) so the line stays primary.
-- Legend below the axes; the user can move it.
+- Legend below the axes; the user can move it. The plot starts below the title, its subtitle and a legend on top, so the top tick label never touches them (`clearTop` in `lib/plots/option.ts`).
 - Palette **Okabe–Ito** (its black becomes a light neutral in dark theme, and back to black in paper export). Also Tableau 10, ColorBrewer Set2, viridis, RdBu and Accent. A chart with one series, and the Accent palette, use the app accent (`seriesColor`). After the accent, the Accent palette skips Okabe–Ito colours within 28° of its hue (`closeHue` in `packages/shared-types/src/plots.ts`), so a gold accent is followed by sky blue, not orange; the canvas and the matplotlib export share this.
 - Heatmaps use viridis, or RdBu when that palette is chosen.
 

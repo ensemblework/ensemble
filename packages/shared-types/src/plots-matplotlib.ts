@@ -114,6 +114,12 @@ export function matplotlibSource(args: {
   }
   const heatmap = config.chart === "heatmap" && Boolean(x) && config.series.length >= 2;
   if (heatmap) emitHeatmap(lines, "ax", "df", x!, config.series[0]!.y, config.series[1]!.y);
+  const xDate = Boolean(x) && !grouped && !heatmap && config.chart !== "pie" && config.chart !== "donut" && args.columns.find((column) => column.name === x)?.type === "date";
+  const datedAxis = xDate && DATED_MARKS.has(config.chart);
+  if (xDate) {
+    if (datedAxis) lines.splice(3, 0, "import matplotlib.dates as mdates");
+    emitDateColumn(lines, "df", x!, !datedAxis);
+  }
   config.series.forEach((series, index) => {
     if (grouped || heatmap) return;
     const color = seriesColor({
@@ -144,7 +150,8 @@ export function matplotlibSource(args: {
       lines.push("_keep &= _y > 0");
       lines.push(`# ${y} values ≤ 0 are hidden on the log axis`);
     }
-    if (config.xLog && x) {
+    if (datedAxis) lines.push("_keep &= _x.notna()");
+    if (config.xLog && x && !xDate) {
       lines.push(`_x = pd.to_numeric(_x, errors="coerce")`);
       lines.push("_keep &= _x.notna() & (_x > 0)");
       lines.push("# non-positive X values are hidden on the log axis");
@@ -190,7 +197,9 @@ export function matplotlibSource(args: {
       lines.push(`${axis}.axhline(${num(note.y)}, color=${py(color)}, linestyle=${py(DASH[note.style])}, linewidth=0.9, zorder=3)`);
       lines.push(`label_line(${axis}, ${num(note.y)}, ${py(note.label || "")}, ${py(color)})`);
     } else if (note.kind === "vline") {
-      const xValue = typeof note.x === "number" ? num(note.x) : py(String(note.x));
+      const xValue = datedAxis
+        ? typeof note.x === "number" ? `pd.to_datetime(${num(note.x)}, unit="ms")` : `pd.Timestamp(${py(String(note.x))})`
+        : typeof note.x === "number" ? num(note.x) : py(String(note.x));
       lines.push(`ax.axvline(${xValue}, color=${py(color)}, linestyle=${py(DASH[note.style])}, linewidth=0.9, zorder=3)`);
       if (note.label) {
         lines.push(`ax.annotate(${py(note.label)}, xy=(${xValue}, 1), xycoords=ax.get_xaxis_transform(), xytext=(3, -2), textcoords="offset points", ha="left", va="top", fontsize=8, color=${py(color)}, clip_on=False, bbox={"facecolor": "white", "edgecolor": "none", "pad": 0.35, "alpha": 0.92})`);
@@ -220,10 +229,13 @@ export function matplotlibSource(args: {
   const yPlan = planned ? axisPlanFor(config, "y", names, args.columns, args.rows, config.yLogLeft, config.yMinLeft, config.yMaxLeft) : null;
   const yPlanRight = planned ? axisPlanFor(config, "y", names, args.columns, args.rows, config.yLogRight, config.yMinRight, config.yMaxRight, "right") : null;
   if (cartesian) {
-    if (!grouped) emitScale(lines, "ax", xPlan, "x", config.xLog);
+    if (!grouped) emitScale(lines, "ax", xPlan, "x", config.xLog && !xDate);
     emitScale(lines, "ax", yPlan, "y", config.yLogLeft);
     if (right) emitScale(lines, "ax_right", yPlanRight, "y", config.yLogRight);
-    if (!grouped) emitTicks(lines, "ax.xaxis", "x", config, xPlan, xColumnNumeric(args.columns, x) || !x || config.xLog, config.xLog);
+    if (datedAxis) {
+      emitDateTicks(lines, "ax", config.xTickMax);
+      if (config.xTickRotate) lines.push(`plt.setp(ax.get_xticklabels(), rotation=${num(config.xTickRotate)})`);
+    } else if (!grouped) emitTicks(lines, "ax.xaxis", "x", config, xPlan, xColumnNumeric(args.columns, x) || !x || (config.xLog && !xDate), config.xLog && !xDate);
     emitTicks(lines, "ax.yaxis", "y", config, yPlan, true, config.yLogLeft);
     if (right) emitTicks(lines, "ax_right.yaxis", "y", config, yPlanRight, true, config.yLogRight);
     emitGrid(lines, "ax", config, dark);
@@ -278,7 +290,29 @@ export function matplotlibSource(args: {
 function xColumnNumeric(columns: PlotColumn[], name: string | null): boolean {
   if (!name) return false;
   const column = columns.find((item) => item.name === name);
-  return column?.type === "number" || column?.type === "date";
+  return column?.type === "number";
+}
+
+/** Marks drawn at a position along x: a date column there becomes real dates, not text or milliseconds. */
+const DATED_MARKS = new Set(["line", "area", "stacked-area", "step", "scatter", "bubble", "combo"]);
+
+/**
+ * Turns a date column into dates. Cells arrive as text from a file, or as UTC milliseconds in rows the
+ * canvas drew; bars keep one label per bar, so they get the date as short text.
+ */
+function emitDateColumn(lines: string[], frame: string, column: string, asLabels: boolean): void {
+  const ref = `${frame}[${py(column)}]`;
+  lines.push(`${ref} = pd.to_datetime(${ref}, unit="ms") if pd.api.types.is_numeric_dtype(${ref}) else pd.to_datetime(${ref}, errors="coerce")`);
+  if (!asLabels) return;
+  // As the canvas labels them: "Oct 5", or "Oct 2026" when the bars span three months or more.
+  lines.push(`_span = (${ref}.max() - ${ref}.min()).days if ${ref}.notna().any() else 0`);
+  lines.push(`${ref} = ${ref}.dt.strftime("%b %Y") if _span >= 90 else ${ref}.dt.strftime("%b ") + ${ref}.dt.day.astype("Int64").astype(str)`);
+}
+
+/** Date ticks matplotlib places and names for the span shown ("Oct", "Nov", "2026"). */
+function emitDateTicks(lines: string[], axis: string, maxTicks: number): void {
+  lines.push(`${axis}.xaxis.set_major_locator(mdates.AutoDateLocator(maxticks=${Math.max(3, maxTicks)}))`);
+  lines.push(`${axis}.xaxis.set_major_formatter(mdates.ConciseDateFormatter(${axis}.xaxis.get_major_locator()))`);
 }
 
 function formatterFor(format: AxisPlan["format"]): string {
@@ -347,7 +381,9 @@ function axisPlanFor(
   if (side === "x") {
     if (!config.x) return null;
     const column = columns.find((item) => item.name === config.x);
-    const numeric = log || !column || column.type === "number" || column.type === "date";
+    // Dates get matplotlib's own date ticks, not a number plan.
+    if (column?.type === "date") return null;
+    const numeric = log || !column || column.type === "number";
     if (!numeric) return null;
     const values = namedNumbers(names, rows, config.x);
     if (!values.length) return null;
@@ -705,7 +741,7 @@ function columnNumbers(
   });
 }
 
-export type FigurePanel = { title: string; datasetName: string; x: string; ys: string[]; yTitle?: string; chart: string; palette?: PaletteId; xLog?: boolean; yLog?: boolean; columns?: string[]; rows?: Array<Array<string | number | null>>; error?: string; errorKind?: "bar" | "band"; series?: Array<{ y: string; color?: string; error?: string; errorKind?: "bar" | "band" }>; boxNotch?: boolean; boxOutliers?: boolean; boxWhisker?: number; /** A tile's own edited script: the panel is that script's figure. */ code?: string };
+export type FigurePanel = { title: string; datasetName: string; x: string; /** The x column holds dates. */ xDate?: boolean; ys: string[]; yTitle?: string; chart: string; palette?: PaletteId; xLog?: boolean; yLog?: boolean; columns?: string[]; rows?: Array<Array<string | number | null>>; error?: string; errorKind?: "bar" | "band"; series?: Array<{ y: string; color?: string; error?: string; errorKind?: "bar" | "band" }>; boxNotch?: boolean; boxOutliers?: boolean; boxWhisker?: number; /** A tile's own edited script: the panel is that script's figure. */ code?: string };
 
 export function matplotlibPanels(
   panels: FigurePanel[],
@@ -724,6 +760,7 @@ export function matplotlibPanels(
     "import matplotlib.pyplot as plt",
     "import pandas as pd",
     "from matplotlib.ticker import FixedLocator, LogFormatterMathtext, NullLocator",
+    ...(panels.some((panel) => panel.xDate && !panel.code && panel.chart !== "bar" && panel.chart !== "stacked-bar") ? ["import matplotlib.dates as mdates"] : []),
     ...(scripted.length ? tileImageHelper(scripted.map((panel) => panel.code!), options?.dpi) : []),
     "",
     `apply_style("Liberation Serif", "serif", ${num(fontSize)})`,
@@ -793,6 +830,7 @@ export function matplotlibPanels(
       paintFigure(lines, Boolean(options?.dark), ["_ax"]);
     } else {
       const draw = panel.chart === "bar" || panel.chart === "stacked-bar" ? "bar" : panel.chart === "scatter" ? "scatter" : "plot";
+      if (panel.xDate) emitDateColumn(lines, "_df", panel.x, draw === "bar");
       const encoded = panel.series?.length
         ? panel.series
         : panel.ys.map((y, series) => ({ y, error: series === 0 ? panel.error : undefined, errorKind: series === 0 ? panel.errorKind : undefined }));
@@ -810,7 +848,7 @@ export function matplotlibPanels(
         const frame = panel.xLog || panel.yLog ? "_sub" : "_df";
         if (panel.xLog || panel.yLog) {
           const parts = ["_sub = _df"];
-          if (panel.xLog) parts.push(`_sub = _sub.loc[pd.to_numeric(_sub[${py(panel.x)}], errors="coerce") > 0]`);
+          if (panel.xLog && !panel.xDate) parts.push(`_sub = _sub.loc[pd.to_numeric(_sub[${py(panel.x)}], errors="coerce") > 0]`);
           if (panel.yLog) parts.push(`_sub = _sub.loc[pd.to_numeric(_sub[${py(y)}], errors="coerce") > 0]`);
           lines.push(parts.join("\n".padEnd(1)));
           lines.push(`# ${y} values ≤ 0 are hidden on the log axis`);
@@ -821,7 +859,7 @@ export function matplotlibPanels(
         if (series.error && series.errorKind === "band") {
           lines.push(`_y = pd.to_numeric(${frame}[${py(y)}], errors="coerce")`);
           lines.push(`_e = pd.to_numeric(${frame}[${py(series.error)}], errors="coerce")`);
-          lines.push(`_x = pd.to_numeric(${frame}[${py(panel.x)}], errors="coerce")`);
+          lines.push(panel.xDate ? `_x = ${frame}[${py(panel.x)}]` : `_x = pd.to_numeric(${frame}[${py(panel.x)}], errors="coerce")`);
           lines.push(`_ax.fill_between(_x, _y - _e, _y + _e, color=${py(color)}, alpha=${num(BAND_ALPHA)}, linewidth=0, zorder=1)`);
         } else if (series.error && series.errorKind === "bar") {
           lines.push(`_ax.errorbar(${frame}[${py(panel.x)}], ${frame}[${py(y)}], yerr=pd.to_numeric(${frame}[${py(series.error)}], errors="coerce"), fmt="none", ecolor=${py(color)}, elinewidth=0.8, capsize=2)`);
@@ -833,7 +871,8 @@ export function matplotlibPanels(
         lines.push("    _label.set_ha('right')");
         lines.push("    _label.set_fontsize(8)");
       }
-      if (panel.xLog) emitLogAxis(lines, "_ax", "x", columnNumbers(panel, panel.x), false);
+      if (panel.xDate && draw !== "bar") emitDateTicks(lines, "_ax", 6);
+      else if (panel.xLog) emitLogAxis(lines, "_ax", "x", columnNumbers(panel, panel.x), false);
       if (panel.yLog) {
         const yValues = encoded.flatMap((series) => {
           const ys = columnNumbers(panel, series.y);
