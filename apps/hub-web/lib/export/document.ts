@@ -4,7 +4,7 @@
  * browser, so exporting never costs the server anything.
  */
 
-import { highlightColor, joinHighlighted, mathMarkdown, mentionHref, type HighlightColor, type PageMention } from "@ensemble/shared-types";
+import { escapeHighlightText, highlightColor, joinHighlighted, mathMarkdown, mentionHref, type HighlightColor, type PageMention } from "@ensemble/shared-types";
 
 export type Run = { text: string; bold?: boolean; italic?: boolean; code?: boolean; strike?: boolean; href?: string; highlight?: HighlightColor };
 
@@ -455,6 +455,8 @@ function mdRuns(runs: Run[]): string {
     let text = core;
     if (run.code) text = `\`${text}\``;
     else {
+      // `==word==` typed as text stays text in Markdown readers too (`\=` is an escaped `=`).
+      text = escapeHighlightText(text);
       if (run.bold) text = `**${text}**`;
       if (run.italic) text = `*${text}*`;
       if (run.strike) text = `~~${text}~~`;

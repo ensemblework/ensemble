@@ -1268,13 +1268,8 @@ export class CollabSession {
       serverDoc: this.serverDoc ?? editor.state.doc,
       mine: editor.state.doc,
     };
-    const former = this.clientID;
-    this.adopt(fresh);
-    if (!same) this.retired.add(this.epoch);
-    this.epoch = fresh.epoch;
-    this.revision = fresh.revision;
-    this.maps = [];
-    this.mapsFrom = fresh.version;
+    // Everything the server sent is read before anything here changes: a document or steps from a newer
+    // version of Ensemble throw now (`fromNewerVersion`), and this editor, its id and its draft stay as they were.
     const schema = editor.schema;
     const freshDoc = schema.nodeFromJSON(fresh.doc);
     let again: Step[];
@@ -1286,6 +1281,13 @@ export class CollabSession {
       // Its log is gone: the unconfirmed typing moved over what changed since, else the plain merge.
       again = exact ?? carryOver(schema, known.serverDoc, known.unconfirmed, freshDoc);
     } else again = startingOver(schema, known, freshDoc, fresh.start);
+    const former = this.clientID;
+    this.adopt(fresh);
+    if (!same) this.retired.add(this.epoch);
+    this.epoch = fresh.epoch;
+    this.revision = fresh.revision;
+    this.maps = [];
+    this.mapsFrom = fresh.version;
     // Swap in the fresh document and version without sending it back…
     editor.unregisterPlugin("collab");
     const swap = editor.state.tr;

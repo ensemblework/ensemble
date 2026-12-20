@@ -45,3 +45,9 @@ test("markdown: page highlights show as coloured text without their markers; a =
   assert.equal(lineText(inner!), "loud words", "no raw stars inside a highlight");
   assert.ok(inner!.some((segment) => segment.text === "loud" && segment.bold && segment.backgroundColor === "cyanBright"));
 });
+
+test("markdown: an escaped \\== is shown as ==, not a highlight", () => {
+  const [line] = markdown("Type \\==word== here", 200);
+  assert.equal(lineText(line!), "Type ==word== here");
+  assert.ok(line!.every((segment) => !segment.backgroundColor));
+});

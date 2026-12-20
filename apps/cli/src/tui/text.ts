@@ -113,7 +113,7 @@ const HIGHLIGHT_BACKGROUND: Record<string, string> = { yellow: "yellowBright", g
 /** `**bold**`, `` `code` ``, links and highlights (`==words==`, `<mark data-color>`) inside one line of Markdown. */
 export function inline(text: string, base: Style = {}): Line {
   const out: Line = [];
-  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|(?<![\p{L}\p{N}=])==[^=\s](?:[^=\n]*[^=\s])?==(?![\p{L}\p{N}=])|<mark(?:\s+data-color="[a-z]+")?>[^\n]+?<\/mark>)/gu;
+  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|(?<![\p{L}\p{N}=\\])==[^=\s](?:[^=\n]*[^=\s])?==(?![\p{L}\p{N}=])|<mark(?:\s+data-color="[a-z]+")?>(?:(?!<\/?mark[\s>])[^\n])+<\/mark>)/gu;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     if (match.index! > last) out.push({ ...base, text: text.slice(last, match.index) });
@@ -134,6 +134,8 @@ export function inline(text: string, base: Style = {}): Line {
     last = match.index! + token.length;
   }
   if (last < text.length) out.push({ ...base, text: text.slice(last) });
+  // `\==` is a `==` written as text (shared-types `escapeHighlightText`).
+  for (const segment of out) if (segment.text.includes("\\==")) segment.text = segment.text.replace(/\\(\\?)==/g, "$1==");
   return out.length ? out : [{ ...base, text: "" }];
 }
 

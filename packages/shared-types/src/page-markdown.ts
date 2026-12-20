@@ -6,17 +6,18 @@
 import type { PageNode } from "./domain.js";
 import { pageImageAlign, pageImageSide, pageImageWidth } from "./page-images.js";
 import { latexToMarkdown, looksLikeLatex } from "./page-latex.js";
-import { DEFAULT_HIGHLIGHT, highlightColor } from "./page-highlight.js";
+import { DEFAULT_HIGHLIGHT, highlightColor, unescapeHighlightText } from "./page-highlight.js";
 import { INLINE_MATH_SOURCE, hasInlineMath, inlineMathMatch, inlineMathPattern, mathBlockAt, startsMathBlock, unescapeMathText } from "./page-math.js";
 
 type Mark = { type: string; attrs?: Record<string, unknown> };
 
 // Underscores inside a word (snake_case) are not emphasis; `<u>…</u>` is underline; `==…==` and
-// `<mark data-color="…">…</mark>` are highlights (page-highlight.ts), and `a==b` is not one. A link's text stops at the next `[`, so
+// `<mark data-color="…">…</mark>` are highlights (page-highlight.ts), and `a==b` is not one. A highlight has no
+// length limit (a whole paragraph can be one) and stays linear: `==` stops at the next `=`, `<mark>` at the next tag. A link's text stops at the next `[`, so
 // a run of brackets cannot make the scan quadratic. Math (page-math.ts) comes last: it only starts
 // at a dollar sign or `\(`, and starting there it wins over the emphasis inside the TeX.
 const INLINE = new RegExp(
-  String.raw`(\*\*([^*]+)\*\*|(?<![\p{L}\p{N}])__([^_]+)__(?![\p{L}\p{N}])|~~([^~]+)~~|\*([^*\s][^*]*)\*|(?<![\p{L}\p{N}])_([^_\s][^_]*)_(?![\p{L}\p{N}])|\x60([^\x60]+)\x60|\[([^\[\]]+)\]\(((?:(?:https?|ensemble|notion-page):\/\/|\/pages\/)[^\s)]+)\)|(https?:\/\/[^\s)<>]+)|<u>([^<>\n]{1,1000})<\/u>|(?<![\p{L}\p{N}=])==([^=\s](?:[^=\n]{0,1000}[^=\s])?)==(?![\p{L}\p{N}=])|<mark(?:\s+data-color="([a-z]{1,12})")?>([^\n]{1,1000}?)<\/mark>)|${INLINE_MATH_SOURCE}`,
+  String.raw`(\*\*([^*]+)\*\*|(?<![\p{L}\p{N}])__([^_]+)__(?![\p{L}\p{N}])|~~([^~]+)~~|\*([^*\s][^*]*)\*|(?<![\p{L}\p{N}])_([^_\s][^_]*)_(?![\p{L}\p{N}])|\x60([^\x60]+)\x60|\[([^\[\]]+)\]\(((?:(?:https?|ensemble|notion-page):\/\/|\/pages\/)[^\s)]+)\)|(https?:\/\/[^\s)<>]+)|<u>([^<>\n]{1,1000})<\/u>|(?<![\p{L}\p{N}=\\])==([^=\s](?:[^=\n]*[^=\s])?)==(?![\p{L}\p{N}=])|<mark(?:\s+data-color="([a-z]{1,12})")?>((?:(?!<\/?mark[\s>])[^\n])+)<\/mark>)|${INLINE_MATH_SOURCE}`,
   "gu",
 );
 
@@ -31,7 +32,8 @@ function inline(text: string): PageNode[] {
     out.push(marks?.length ? { type: "text", text: value, marks } : { type: "text", text: value });
   };
   // Escaped dollar signs (`\$5`) are text; `atStart`: the paragraph's first text.
-  const plain = (value: string, marks?: Mark[], atStart = false) => push(unescapeMathText(value, atStart), marks);
+  // `\==` is a `==` written as text (`escapeHighlightText`), not a highlight.
+  const plain = (value: string, marks?: Mark[], atStart = false) => push(unescapeHighlightText(unescapeMathText(value, atStart)), marks);
   /** Bold, italic, struck or linked text keeps its mark; equations inside it are equations. */
   const marked = (value: string, marks: Mark[]) => {
     let at = 0;
@@ -359,7 +361,8 @@ export function markdownPlainText(text: string): string {
         .replace(/!\[([^\[\]]*)\]\([^()\s]*\)/g, "$1")
         .replace(/\[([^\[\]]+)\]\([^()\s]*\)/g, "$1")
         .replace(/(\*\*|__|~~)(?=\S)([^*_~]{1,500}?)(?<=\S)\1/g, "$2")
-        .replace(/(?<![\p{L}\p{N}=])==([^=\s](?:[^=\n]{0,500}[^=\s])?)==(?![\p{L}\p{N}=])/gu, "$1")
+        .replace(/(?<![\p{L}\p{N}=\\])==([^=\s](?:[^=\n]{0,500}[^=\s])?)==(?![\p{L}\p{N}=])/gu, "$1")
+        .replace(/\\(\\?)==/g, "$1==")
         .replace(/(?<![\p{L}\p{N}*_])([*_])(?=[^\s*_])([^*_\n]{1,500}?)(?<=[^\s*_])\1(?![\p{L}\p{N}*_])/gu, "$2")
         .replace(/`([^`]+)`/g, "$1")
         .replace(/\s*\|\s*/g, " · ")

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { looksLikeMarkdown, markdownPlainText, markdownToNodes } from "./page-markdown.js";
-import { highlightColor, highlightMarkdown, joinHighlighted } from "./page-highlight.js";
+import { escapeHighlightText, highlightColor, highlightMarkdown, joinHighlighted, unescapeHighlightText } from "./page-highlight.js";
 
 const text = (value: string, ...marks: string[]) => (marks.length ? { type: "text", text: value, marks: marks.map((type) => ({ type })) } : { type: "text", text: value });
 
@@ -124,4 +124,13 @@ test("highlightMarkdown and joinHighlighted pick == only where it reads back", (
   for (const markdown of ['<mark data-color="yellow">importan</mark>t', "high<mark data-color=\"yellow\">light</mark>"]) {
     assert.ok(markdownToNodes(markdown)[0]!.content!.some((node) => node.marks?.[0]?.type === "highlight"), markdown);
   }
+});
+
+test("escapeHighlightText keeps ==words== typed as text from reading as a highlight", () => {
+  for (const text of ["==word==", "(==this==)", "\\==that==", "a == b", "x==y==z", "\\\\==two=="]) {
+    const escaped = escapeHighlightText(text);
+    assert.equal(unescapeHighlightText(escaped), text, text);
+    assert.deepEqual(markdownToNodes(escaped)[0]!.content, [{ type: "text", text }], `${text} reads back as plain text`);
+  }
+  assert.equal(highlightMarkdown("x", "yellow", { before: "/", after: " " }), '<mark data-color="yellow">x</mark>', "never right after a web address's slash");
 });

@@ -88,3 +88,31 @@ test("part of a word, and two highlights side by side, still read back as highli
   assert.deepEqual(runs(markdownToNodes(markdown)), runs(tricky.content));
   assert.equal(pageMarkdown({ type: "doc", content: markdownToNodes(markdown) }, ""), markdown);
 });
+
+test("a highlight of any length reads back, and unclosed markers stay fast", () => {
+  const long = "Field notes from the north site. ".repeat(160).trim();
+  assert.ok(long.length > 5000);
+  const page = doc(
+    para({ type: "text", text: long, marks: [lit("yellow")] }),
+    para({ type: "text", text: long, marks: [{ type: "bold" }, lit("pink")] }),
+  );
+  const markdown = pageMarkdown(page, "");
+  assert.deepEqual(runs(markdownToNodes(markdown)), runs(page.content));
+  const started = performance.now();
+  markdownToNodes(`${"<mark>open ".repeat(20_000)} and ${"(==a ".repeat(20_000)}`);
+  assert.ok(performance.now() - started < 1500, "thousands of unclosed markers read in linear time");
+});
+
+test("a highlight after a web address, and ==words== typed as plain text, read back as they were", () => {
+  const page = doc(
+    para({ type: "text", text: "See https://example.com/" }, { type: "text", text: "x", marks: [lit("yellow")] }, { type: "text", text: " now" }),
+    para({ type: "text", text: "Type ==word== or (==this==) or \\==that== and a == b, x==y" }),
+  );
+  const markdown = pageMarkdown(page, "");
+  assert.match(markdown, /https:\/\/example\.com\/<mark data-color="yellow">x<\/mark> now/);
+  const back = markdownToNodes(markdown);
+  // A bare web address reads back as a link, as it always has; the highlight after it stays a highlight.
+  assert.deepEqual(runs([back[0]!]), ["See : ", "https://example.com/: link", "x: highlight/yellow", " now: "]);
+  assert.deepEqual(runs([back[1]!]), runs([page.content[1]!]), "==words== typed as text stays text");
+  assert.equal(pageMarkdown({ type: "doc", content: [page.content[1]!] }, ""), pageMarkdown({ type: "doc", content: [back[1]!] }, ""));
+});

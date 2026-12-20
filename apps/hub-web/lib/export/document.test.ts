@@ -252,3 +252,8 @@ test("a highlight inside a word or beside another one is written <mark>, so Mark
   const markdown = toMarkdown({ title: "Notes", blocks: blocksFromPage(doc) });
   assert.match(markdown, /<mark data-color="yellow">importan<\/mark>t <mark data-color="yellow">ab<\/mark><mark data-color="yellow">\*cd\*<\/mark> ==ok==/);
 });
+
+test("==words== typed as text is written escaped in a Markdown download", () => {
+  const doc = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Type ==word== here" }] }] };
+  assert.match(toMarkdown({ title: "Notes", blocks: blocksFromPage(doc) }), /Type \\==word== here/);
+});

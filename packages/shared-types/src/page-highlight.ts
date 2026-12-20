@@ -16,20 +16,36 @@ export function highlightColor(value: unknown): HighlightColor {
   return (HIGHLIGHT_COLORS as readonly string[]).includes(name) ? (name as HighlightColor) : DEFAULT_HIGHLIGHT;
 }
 
-/** A letter, digit or `=` beside `==` keeps the reader from seeing a highlight there (`a==b` is text). */
-const JOINS = /[\p{L}\p{N}=]/u;
+/** A letter, digit, `=` or backslash beside `==` keeps the reader from seeing a highlight there (`a==b` is text). */
+const JOINS = /[\p{L}\p{N}=\\]/u;
+/** What may come right before `==`: the line's edge, a space, or an opening bracket or quote (never a web address's `/`). */
+const OPENS = /^(?:|[\s([{"'“‘])$/u;
 
 /**
  * The Markdown for highlighted text (already written as Markdown inside). `before` and `after` are the
  * characters written next to it (empty at a line's edge): `==words==` only reads back as a highlight with a
- * space, punctuation or the line's edge on both sides, so anywhere else (part of a word, right beside another
- * highlight) it is written `<mark data-color="yellow">`.
+ * space, an opening bracket or the line's edge before it and a space, punctuation or the edge after, so
+ * anywhere else (part of a word, right beside another highlight, after a web address) it is written
+ * `<mark data-color="yellow">`.
  */
 export function highlightMarkdown(text: string, color: unknown, around: { before?: string; after?: string } = {}): string {
   const name = highlightColor(color);
-  const free = !JOINS.test(around.before ?? "") && !JOINS.test(around.after ?? "");
+  const free = OPENS.test(around.before ?? "") && !JOINS.test(around.after ?? "");
   // `==` cannot hold an equals sign or start or end with a space; `<mark>` can.
   return name === DEFAULT_HIGHLIGHT && free && /^[^=\s](?:[^=\n]*[^=\s])?$/.test(text) ? `==${text}==` : `<mark data-color="${name}">${text}</mark>`;
+}
+
+/**
+ * Plain text that would read back as a highlight (`==word==` typed as text): each `==` that could open one
+ * is written `\==`, and a backslash already before `==` is doubled; `unescapeHighlightText` undoes both.
+ */
+export function escapeHighlightText(text: string): string {
+  if (!text.includes("==")) return text;
+  return text.replace(/\\(?===)/g, "\\\\").replace(/(?<![\p{L}\p{N}=\\])==(?=[^=\s])/gu, "\\==");
+}
+
+export function unescapeHighlightText(text: string): string {
+  return text.includes("\\==") ? text.replace(/\\(\\?)==/g, "$1==") : text;
 }
 
 /** One run of a line: its Markdown, the highlight colour on it if any, and spaces kept outside the markers. */

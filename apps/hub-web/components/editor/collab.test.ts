@@ -1491,3 +1491,32 @@ test("a tab from before highlights stops and asks for a reload when another tab 
     old.close();
   }
 });
+
+test("a tab from before highlights that must start over on a highlighted page keeps one draft, under its own id, and asks for a reload", async () => {
+  const server = new Server({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Plant the beans" }] }] }, random(10));
+  const a = await open(server, "a");
+  const errors: string[] = [];
+  const old = await open(server, "old", memoryDrafts(), { errors, without: "highlight" });
+  try {
+    // The old tab hears nothing and cannot reach the server while it types.
+    server.deaf.add("old");
+    server.offline.add("old");
+    old.editor.chain().setTextSelection(16).insertContent(" today").run();
+    await until(() => old.drafts.entries.size === 1, "the old tab keeps its typing as a draft");
+    const [id] = [...old.drafts.entries.keys()];
+    a.editor.chain().setTextSelection({ from: 1, to: 6 }).setHighlight("green").run();
+    await a.session.flush();
+    // A deploy: the server starts over from the stored, highlighted page.
+    server.restart();
+    server.offline.delete("old");
+    old.session.retryNow();
+    await until(() => old.status() === "error", "the old tab stops");
+    await sleep(30);
+    assert.deepEqual([...old.drafts.entries.keys()], [id], "one draft, under the id it had");
+    assert.match(JSON.stringify(old.drafts.value), /today/, "the draft holds the typing");
+    assert.match(errors.join(" "), /newer version of Ensemble/);
+  } finally {
+    a.close();
+    old.close();
+  }
+});

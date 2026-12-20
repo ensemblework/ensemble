@@ -9,7 +9,7 @@
 import { checkpointPage, pageEditor } from "./history.js";
 import { nodeActingIn } from "../sharing/context.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { escapeMathBlockStarts, escapeMathText, imageMarkdown, joinHighlighted, type MarkdownRun, markdownToNodes, mathMarkdown, notesDocument, PageDocument, type PageNode } from "@ensemble/shared-types";
+import { escapeHighlightText, escapeMathBlockStarts, escapeMathText, imageMarkdown, joinHighlighted, type MarkdownRun, markdownToNodes, mathMarkdown, notesDocument, PageDocument, type PageNode } from "@ensemble/shared-types";
 import { sseHub } from "../lib/sse.js";
 import { judgeInk, withBlocks } from "./blocks.js";
 import { livePage } from "./live-pages.js";
@@ -82,7 +82,8 @@ function inlineRuns(nodes: readonly PageNode[] | undefined): MarkdownRun[] {
     const marks = new Set((node.marks ?? []).map((mark) => mark.type));
     // Dollar signs that would read back as an equation are escaped, so a rewrite keeps them text.
     if (marks.has("code")) text = `\`${text}\``;
-    else text = escapeMathText(text);
+    // `==` that would read back as a highlight is escaped too (`escapeHighlightText`).
+    else text = escapeHighlightText(escapeMathText(text));
     if (marks.has("bold")) text = `**${text}**`;
     if (marks.has("italic")) text = `*${text}*`;
     if (marks.has("strike")) text = `~~${text}~~`;
