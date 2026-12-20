@@ -42,7 +42,7 @@ export async function startAwake(app: FastifyInstance): Promise<() => Promise<vo
   }
   await created.start();
   engine = created;
-  const stopTray = startTrayHelper({ appDataDir: dir, log: (message) => app.log.warn(message) });
+  const stopTray = startTrayHelper({ appDataDir: dir, wanted: () => created.status().settings.tray, log: (message) => app.log.warn(message) });
   return async () => {
     stopTray();
     engine = null;

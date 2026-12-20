@@ -4,7 +4,6 @@ import { basename, dirname, join } from "node:path";
 
 /** The Ensemble app's tray read the runtime this recently: the CLI's helper stays away. */
 const APP_TRAY_MS = 15_000;
-const CHECK_MS = 30_000;
 let appTrayAt = 0;
 
 /** The app's tray reads `GET /api/desktop/awake` every few seconds with `x-ensemble-tray: desktop`. */
@@ -59,17 +58,26 @@ export function webAppAddress(appDataDir: string): string {
  * A CLI runtime in a desktop session shows the CLI's tray icon while the Ensemble app's own tray is not there:
  * it starts the helper, starts it again after the app quits, and never after the person hid it.
  */
-export function startTrayHelper(input: { appDataDir: string; log: (message: string) => void }): () => void {
+export function startTrayHelper(input: { appDataDir: string; wanted: () => boolean; log: (message: string) => void }): () => void {
   const helper = trayHelperPath();
   if (process.env.ENSEMBLE_RUNTIME_OWNER !== "cli" || process.env.ENSEMBLE_TRAY === "off" || !existsSync(helper)) return () => {};
   const discovery = process.env.ENSEMBLE_DISCOVERY_FILE?.trim() || join(input.appDataDir, "api.json");
   let child: ChildProcess | null = null;
   let hidden = false;
+  let wasWanted = true;
   const check = () => {
+    // `ensemble awake tray off|on`: off takes the icon away; on again also brings back one hidden from its menu.
+    const wanted = input.wanted();
+    if (wanted && !wasWanted) hidden = false;
+    wasWanted = wanted;
+    if (!wanted) {
+      child?.kill();
+      return;
+    }
     if (child || hidden || appTrayShowing()) return;
     const session = desktopSession({ platform: process.platform, env: process.env });
     if (!session) return;
-    const started = spawn(helper, ["--discovery", discovery, "--open", webAppAddress(input.appDataDir)], {
+    const started = spawn(helper, ["--discovery", discovery, "--open", webAppAddress(input.appDataDir), "--parent", String(process.pid)], {
       env: { ...process.env, ...session },
       stdio: "ignore",
       windowsHide: true,
@@ -80,14 +88,16 @@ export function startTrayHelper(input: { appDataDir: string; log: (message: stri
       hidden = true;
     });
     started.on("exit", (code) => {
-      child = null;
-      // 0: the person chose "Hide this icon". A failure to load (no tray on this desktop) is not retried either.
+      if (child === started) child = null;
+      // 0: the person chose "Hide this icon"; 4, or a failure to load: no tray on this desktop. Neither is retried.
+      // 3 (the app's tray took over) and a kill (`tray off`) leave it to the next check.
       if (code === 0 || (code !== 3 && code !== null)) hidden = true;
     });
   };
   // A moment first, so an app that is opening with this runtime can say its tray is there.
   const first = setTimeout(check, 10_000);
-  const timer = setInterval(check, CHECK_MS);
+  // Every 5 seconds is cheap (no process starts unless one is due), and `tray off` takes effect at once.
+  const timer = setInterval(check, 5_000);
   first.unref();
   timer.unref();
   return () => {

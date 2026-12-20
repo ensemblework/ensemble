@@ -4,7 +4,7 @@ import { z } from "zod";
  * Keep awake while Ensemble works: this computer's own settings (never the account's), kept in
  * `awake.json` in the data folder and read by the runtime, the desktop app's tray, the CLI and its tray.
  */
-export const AWAKE_DEFAULTS = { enabled: true, lid: true, mute: true, maxHours: 2 } as const;
+export const AWAKE_DEFAULTS = { enabled: true, lid: true, mute: true, maxHours: 2, tray: true } as const;
 export const AWAKE_MAX_HOURS = { min: 1, max: 24 } as const;
 /** Below this battery level, on battery, the hold ends and the computer's own sleep settings apply. */
 export const AWAKE_BATTERY_FLOOR = 20;
@@ -20,6 +20,8 @@ export const AwakeSettingsSchema = z.object({
   mute: z.boolean(),
   /** The longest one hold lasts, in whole hours. */
   maxHours: z.number().int().min(AWAKE_MAX_HOURS.min).max(AWAKE_MAX_HOURS.max),
+  /** The CLI runner shows its tray icon in a desktop session (the app's own tray is the app's). */
+  tray: z.boolean(),
 });
 export type AwakeSettings = z.infer<typeof AwakeSettingsSchema>;
 export const AwakeSettingsPatchSchema = AwakeSettingsSchema.partial().strict();
@@ -28,12 +30,13 @@ export type AwakeSettingsPatch = z.infer<typeof AwakeSettingsPatchSchema>;
 /** Reads a stored settings file leniently: anything missing or invalid keeps its default. */
 export function parseAwakeSettings(value: unknown): AwakeSettings {
   const raw = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
-  const flag = (key: "enabled" | "lid" | "mute") => (typeof raw[key] === "boolean" ? (raw[key] as boolean) : AWAKE_DEFAULTS[key]);
+  const flag = (key: "enabled" | "lid" | "mute" | "tray") => (typeof raw[key] === "boolean" ? (raw[key] as boolean) : AWAKE_DEFAULTS[key]);
   const hours = typeof raw.maxHours === "number" && Number.isFinite(raw.maxHours) ? raw.maxHours : AWAKE_DEFAULTS.maxHours;
   return {
     enabled: flag("enabled"),
     lid: flag("lid"),
     mute: flag("mute"),
+    tray: flag("tray"),
     maxHours: Math.min(AWAKE_MAX_HOURS.max, Math.max(AWAKE_MAX_HOURS.min, Math.round(hours))),
   };
 }

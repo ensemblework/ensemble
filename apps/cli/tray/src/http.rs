@@ -12,6 +12,14 @@ use serde::Deserialize;
 struct Discovery {
     port: u16,
     token: String,
+    #[serde(default)]
+    pid: Option<u32>,
+}
+
+/// The process `api.json` names as this computer's runtime now.
+pub fn runtime_pid(discovery: &Path) -> Option<u32> {
+    let text = std::fs::read_to_string(discovery).ok()?;
+    serde_json::from_str::<Discovery>(&text).ok()?.pid
 }
 
 pub fn call(discovery: &Path, method: &str, path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value, String> {

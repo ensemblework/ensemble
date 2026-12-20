@@ -88,7 +88,7 @@ test("mutes only with the lid closed, away from another display, while a closed 
 });
 
 test("settings read leniently and status lines read plainly", () => {
-  assert.deepEqual(parseAwakeSettings({ enabled: false, maxHours: 99, lid: "yes" }), { enabled: false, lid: true, mute: true, maxHours: 24 });
+  assert.deepEqual(parseAwakeSettings({ enabled: false, maxHours: 99, lid: "yes" }), { enabled: false, lid: true, mute: true, maxHours: 24, tray: true });
   assert.equal(parseAwakeSettings({ maxHours: 2.6 }).maxHours, 3);
   assert.deepEqual(parseAwakeSettings(null), { ...AWAKE_DEFAULTS });
   assert.equal(awakeSummary({ state: "holding", runs: 2, releasedBecause: null }), "2 runs active · keeping awake");

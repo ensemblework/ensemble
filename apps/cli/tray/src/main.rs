@@ -2,8 +2,8 @@
 //! notification area on Windows. The CLI's runtime starts it when a desktop session is there and the Ensemble app's
 //! own tray is not; it reads the runtime's keep-awake status over loopback and passes the person's choices on.
 //!
-//! Exit codes: 0 the person hid the icon (the runtime does not start it again while it runs), 3 the app's tray took
-//! over or the runtime went away (the runtime may start it again later).
+//! Exit codes: 0 the person hid the icon, 4 this desktop has no tray (the runtime does not start it again while it
+//! runs, after either); 3 the app's tray took over, or its runtime stopped or was replaced (it may start again later).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod http;
@@ -22,6 +22,7 @@ const POLL: Duration = Duration::from_secs(4);
 /// The runtime gone this long: the helper leaves.
 const GONE: Duration = Duration::from_secs(30);
 const HANDED_OVER: i32 = 3;
+const NO_TRAY: i32 = 4;
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,10 +57,13 @@ enum UserEvent {
 struct Args {
     discovery: PathBuf,
     open: String,
+    /// The runtime that started this helper: when `api.json` names another, that one has its own icon.
+    parent: Option<u32>,
 }
 
 fn args() -> Result<Args, String> {
     let mut discovery = None;
+    let mut parent = None;
     let mut open = String::from("https://app.ensemblework.com/today");
     let mut list = std::env::args().skip(1);
     while let Some(arg) = list.next() {
@@ -70,13 +74,14 @@ fn args() -> Result<Args, String> {
             }
             "--discovery" => discovery = list.next().map(PathBuf::from),
             "--open" => open = list.next().ok_or("--open needs an address")?,
+            "--parent" => parent = Some(list.next().and_then(|value| value.parse::<u32>().ok()).ok_or("--parent needs a process id")?),
             other => return Err(format!("unknown argument {other}")),
         }
     }
     if !(open.starts_with("https://") || open.starts_with("http://127.0.0.1") || open.starts_with("http://localhost")) {
         return Err("--open takes an https address".into());
     }
-    Ok(Args { discovery: discovery.ok_or("--discovery <api.json> is required")?, open })
+    Ok(Args { discovery: discovery.ok_or("--discovery <api.json> is required")?, open, parent })
 }
 
 #[cfg(target_os = "macos")]
@@ -99,7 +104,10 @@ fn icon(holding: bool, dark: bool) -> Icon {
 /// Windows: the taskbar's own light or dark theme. Ubuntu's top bar is dark.
 #[cfg(target_os = "windows")]
 fn dark_bar() -> bool {
+    use std::os::windows::process::CommandExt;
+    // CREATE_NO_WINDOW: reg.exe is a console program, and this helper has no console to lend it.
     let out = std::process::Command::new("reg")
+        .creation_flags(0x0800_0000)
         .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "/v", "SystemUsesLightTheme"])
         .output();
     match out {
@@ -147,9 +155,17 @@ fn main() {
     // Reads the runtime every few seconds; the app's tray or a runtime gone for a while ends this one.
     let poller = proxy.clone();
     let discovery = args.discovery.clone();
+    let parent = args.parent;
     thread::spawn(move || {
         let mut last_seen = Instant::now();
         loop {
+            // Another runtime took this computer's data folder: it starts an icon of its own.
+            if let (Some(parent), Some(now)) = (parent, http::runtime_pid(&discovery)) {
+                if now != parent {
+                    let _ = poller.send_event(UserEvent::Leave(HANDED_OVER));
+                    return;
+                }
+            }
             let shown = http::call(&discovery, "GET", "/api/desktop/awake", None).ok().and_then(|value| serde_json::from_value::<Shown>(value).ok());
             match &shown {
                 Some(now) if now.desktop_tray => {
@@ -199,7 +215,7 @@ fn main() {
                     Ok(icon) => tray = Some(icon),
                     Err(error) => {
                         eprintln!("ensemble-tray: no tray here: {error}");
-                        *control_flow = ControlFlow::ExitWithCode(HANDED_OVER);
+                        *control_flow = ControlFlow::ExitWithCode(NO_TRAY);
                     }
                 }
             }

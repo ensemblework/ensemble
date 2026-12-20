@@ -99,7 +99,7 @@ Usage:
   ensemble approvals [status] | on | off | websites [ask|allow]
   ensemble browse [status] | on | off
   ensemble evidence [status] | on | off
-  ensemble awake [status] [--json] | on | off | lid on|off | mute on|off | max-hours <hours> | setup | sleep
+  ensemble awake [status] [--json] | on | off | lid on|off | mute on|off | tray on|off | max-hours <hours> | setup | sleep
   ensemble web [status] | files|edit|terminal on|off
   ensemble hooks [list] | connect <tool> | disconnect <tool>
   ensemble sandbox [status] | setup
@@ -135,7 +135,7 @@ const HELP_BY_COMMAND: Record<string, string> = Object.fromEntries(Object.entrie
   browse:
     "Usage: ensemble browse [status] | on | off\nOn (default): Ensemble on the web shows the files of tasks run here: the text of the files a run changed, sent when it ends, and any file or folder in a task's folder, read from here when you open it. Never git's own files or files of keys and secrets.",
   awake:
-    "Usage: ensemble awake [status] [--json] | on | off | lid on|off | mute on|off | max-hours <hours> | setup | sleep\nKeep this computer awake while Ensemble's runs are active here (on by default), with the lid open or closed; it sleeps as usual once they finish. The hold ends below 20% battery on battery, when the computer runs too hot, or after the longest hold (2 hours by default).\n  on | off          keep awake while Ensemble works\n  lid on|off        also when the lid is closed (on by default)\n  mute on|off       mute the sound while the lid is closed and Ensemble keeps it awake (on by default)\n  max-hours <h>     the longest one hold lasts, 1 to 24 whole hours\n  setup             macOS: lets Ensemble hold a closed lid; asks for your password once\n  sleep             end the hold and put the computer to sleep now\nThese settings are this computer's own, shared with the Ensemble app here.",
+    "Usage: ensemble awake [status] [--json] | on | off | lid on|off | mute on|off | tray on|off | max-hours <hours> | setup | sleep\nKeep this computer awake while Ensemble's runs are active here (on by default), with the lid open or closed; it sleeps as usual once they finish. The hold ends below 20% battery on battery, when the computer runs too hot, or after the longest hold (2 hours by default).\n  on | off          keep awake while Ensemble works\n  lid on|off        also when the lid is closed (on by default)\n  mute on|off       mute the sound while the lid is closed and Ensemble keeps it awake (on by default)\n  tray on|off       the runner's tray icon in a desktop session (on by default)\n  max-hours <h>     the longest one hold lasts, 1 to 24 whole hours\n  setup             macOS: lets Ensemble hold a closed lid; asks for your password once\n  sleep             end the hold and put the computer to sleep now\nThese settings are this computer's own, shared with the Ensemble app here.",
   evidence:
     "Usage: ensemble evidence [status] | on | off\nOn (default): files a run's agent attaches for you (screenshots, reports, logs), and the screenshots and videos a run or a node captures here, go to Ensemble on the web, for you only. Off: they stay on this computer, and the web shows their names as on this computer, not uploaded. Keys, .env files and anything holding a saved secret are never attached.",
   web:
