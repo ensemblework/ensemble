@@ -4,9 +4,12 @@
  * browser, so exporting never costs the server anything.
  */
 
-import { mathMarkdown, mentionHref, type PageMention } from "@ensemble/shared-types";
+import { highlightColor, highlightMarkdown, mathMarkdown, mentionHref, type HighlightColor, type PageMention } from "@ensemble/shared-types";
 
-export type Run = { text: string; bold?: boolean; italic?: boolean; code?: boolean; strike?: boolean; href?: string };
+export type Run = { text: string; bold?: boolean; italic?: boolean; code?: boolean; strike?: boolean; href?: string; highlight?: HighlightColor };
+
+/** Highlight tints on paper: exports are light documents, whatever theme the page was written in. */
+export const PAPER_HIGHLIGHTS: Record<HighlightColor, string> = { yellow: "#fbe58b", green: "#c4ebd1", blue: "#cde1fc", pink: "#f9cfe5" };
 /** A table cell's text. A "\n" run is a line break inside the cell. */
 export type Cell = Run[];
 export type Block =
@@ -148,6 +151,7 @@ function runsOf(node: Json | undefined, origin?: string): Run[] {
     if (child.type === "text") {
       const marks = new Set((child.marks ?? []).map((mark) => mark.type));
       const href = (child.marks ?? []).find((mark) => mark.type === "link")?.attrs?.href;
+      const highlight = (child.marks ?? []).find((mark) => mark.type === "highlight");
       runs.push({
         text: child.text ?? "",
         bold: marks.has("bold") || undefined,
@@ -155,6 +159,7 @@ function runsOf(node: Json | undefined, origin?: string): Run[] {
         code: marks.has("code") || undefined,
         strike: marks.has("strike") || undefined,
         href: typeof href === "string" ? href : undefined,
+        highlight: highlight ? highlightColor(highlight.attrs?.color) : undefined,
       });
       return;
     }
@@ -457,6 +462,7 @@ function mdRuns(runs: Run[]): string {
       }
       const href = markdownHref(run.href);
       if (href) text = `[${text}](${href})`;
+      if (run.highlight) text = highlightMarkdown(text, run.highlight);
       return `${lead}${text}${trail}`;
     })
     .join("");
@@ -585,6 +591,7 @@ function htmlRuns(runs: Run[]): string {
       if (run.strike) text = `<s>${text}</s>`;
       const href = safeHref(run.href);
       if (href) text = `<a href="${escape(href)}" target="_blank" rel="noopener">${text}</a>`;
+      if (run.highlight) text = `<mark data-color="${run.highlight}" style="background:${PAPER_HIGHLIGHTS[run.highlight]};color:inherit">${text}</mark>`;
       return text;
     })
     .join("");

@@ -36,6 +36,7 @@ import { PageImage } from "./page-image";
 import { ToggleBlock } from "./toggle-block";
 import { AgentBlock } from "./agent-block";
 import { CommentMark } from "./comment-mark";
+import { Highlight } from "./highlight";
 import { EnsembleReply } from "./ensemble-node";
 import { FileAttach, type FileAttachOptions } from "./file-attach";
 import { PageClipboard } from "./clipboard";
@@ -261,6 +262,7 @@ export function editorExtensions(
     NestedPage.configure({ create: pages.create ?? null, allowed: pages.allowed ?? (() => true), client: pages.client ?? files.client ?? (() => null) }),
     PageImage,
     Underline,
+    Highlight,
     NotionColor,
     ToggleBlock,
     AgentBlock,

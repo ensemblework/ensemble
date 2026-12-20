@@ -9,7 +9,7 @@
 import { checkpointPage, pageEditor } from "./history.js";
 import { nodeActingIn } from "../sharing/context.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { escapeMathBlockStarts, escapeMathText, imageMarkdown, markdownToNodes, mathMarkdown, notesDocument, PageDocument, type PageNode } from "@ensemble/shared-types";
+import { escapeMathBlockStarts, escapeMathText, highlightMarkdown, imageMarkdown, markdownToNodes, mathMarkdown, notesDocument, PageDocument, type PageNode } from "@ensemble/shared-types";
 import { sseHub } from "../lib/sse.js";
 import { judgeInk, withBlocks } from "./blocks.js";
 import { livePage } from "./live-pages.js";
@@ -85,7 +85,10 @@ function inlineMarkdown(nodes: readonly PageNode[] | undefined): string {
       if (marks.has("strike")) text = `~~${text}~~`;
       if (marks.has("underline")) text = `<u>${text}</u>`;
       const href = node.marks?.find((mark) => mark.type === "link")?.attrs?.href;
-      return typeof href === "string" && href ? `[${text}](${href})` : text;
+      if (typeof href === "string" && href) text = `[${text}](${href})`;
+      // Outside the link, so the link (and the bold inside it) reads back inside the highlight.
+      const highlight = node.marks?.find((mark) => mark.type === "highlight");
+      return highlight ? highlightMarkdown(text, highlight.attrs?.color) : text;
     })
     .join("");
 }

@@ -1,0 +1,74 @@
+/**
+ * Text highlights through everything that turns a page into Markdown and back (agents' page reads and
+ * block edits, the bridge, the CLI): the colour survives, other marks inside a highlight survive, the
+ * collaborative schema holds the mark, and search text has only the words.
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { PageDocument, PageNode } from "@ensemble/shared-types";
+
+// The page modules load the API config; nothing here connects to a database.
+process.env.DATABASE_URL ??= "postgresql://ensemble:unused@127.0.0.1:1/ensemble_desktop";
+const { markdownToNodes, pageMarkdown, pageSearchText, pageText } = await import("./markdown.js");
+const { pageDoc, pageSchema } = await import("./schema.js");
+
+const lit = (color: string) => ({ type: "highlight", attrs: { color } });
+const doc = (...content: PageNode[]): PageDocument => ({ type: "doc", content });
+const para = (...content: PageNode[]): PageNode => ({ type: "paragraph", content });
+
+/** Marks in a fixed order, so documents compare whatever order a converter wrote them in. */
+function sorted(nodes: PageNode[]): PageNode[] {
+  return nodes.map((node) => ({
+    ...node,
+    ...(node.marks ? { marks: [...node.marks].sort((a, b) => a.type.localeCompare(b.type)) } : {}),
+    ...(node.content ? { content: sorted(node.content) } : {}),
+  }));
+}
+
+/** Each run of text with its marks, for comparing a document after the schema adds its default attributes. */
+function runs(nodes: readonly PageNode[] | undefined): string[] {
+  return (nodes ?? []).flatMap((node) =>
+    node.type === "text" ? [`${node.text}: ${(node.marks ?? []).map((mark) => `${mark.type}${mark.attrs?.color ? `/${String(mark.attrs.color)}` : ""}`).sort().join(" ")}`] : runs(node.content),
+  );
+}
+
+const PAGE = doc(
+  para({ type: "text", text: "Plain, " }, { type: "text", text: "yellow", marks: [lit("yellow")] }, { type: "text", text: " and " }, { type: "text", text: "pink words", marks: [lit("pink")] }, { type: "text", text: "." }),
+  { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Green heading", marks: [lit("green")] }] },
+  para(
+    { type: "text", text: "bold in blue", marks: [{ type: "bold" }, lit("blue")] },
+    { type: "text", text: " then " },
+    { type: "text", text: "a link", marks: [{ type: "link", attrs: { href: "https://example.com/" } }, lit("yellow")] },
+    { type: "text", text: ", " },
+    { type: "text", text: "a = b", marks: [lit("yellow")] },
+    { type: "text", text: " and " },
+    { type: "text", text: "underlined", marks: [{ type: "underline" }, lit("green")] },
+  ),
+  { type: "bulletList", content: [{ type: "listItem", content: [para({ type: "text", text: "listed", marks: [{ type: "italic" }, lit("pink")] })] }] },
+);
+
+test("highlights read back from page Markdown with their colours and the marks inside them", () => {
+  const markdown = pageMarkdown(PAGE, "");
+  assert.match(markdown, /==yellow==/);
+  assert.match(markdown, /<mark data-color="pink">pink words<\/mark>/);
+  assert.match(markdown, /<mark data-color="yellow">a = b<\/mark>/, "an equals sign needs the tag form");
+  assert.deepEqual(sorted(markdownToNodes(markdown)), sorted(PAGE.content));
+  assert.equal(pageMarkdown({ type: "doc", content: markdownToNodes(markdown) }, ""), markdown, "a second round trip changes nothing");
+});
+
+test("Markdown an agent writes: ==words==, <mark> with or without a colour, and comparisons that are not highlights", () => {
+  const nodes = markdownToNodes('Use ==this==, <mark>that</mark> and <mark data-color="blue">those</mark>; if a==b or x == y, nothing.');
+  const marked = nodes[0]!.content!.filter((node) => node.marks?.length).map((node) => [node.text, node.marks![0]!.attrs?.color]);
+  assert.deepEqual(marked, [["this", "yellow"], ["that", "yellow"], ["those", "blue"]]);
+  assert.equal(nodes[0]!.content!.map((node) => node.text).join(""), "Use this, that and those; if a==b or x == y, nothing.");
+  assert.deepEqual(markdownToNodes('<mark data-color="teal">odd</mark>')[0]!.content, [{ type: "text", text: "odd", marks: [lit("yellow")] }], "an unknown colour is yellow");
+});
+
+test("the server's page schema holds highlights, and search and agent text have only the words", () => {
+  const node = pageDoc(PAGE);
+  assert.equal(node.firstChild!.child(1).marks[0]!.type, pageSchema.marks.highlight);
+  assert.equal(node.firstChild!.child(1).marks[0]!.attrs.color, "yellow");
+  assert.deepEqual(runs(node.toJSON().content), runs(PAGE.content), "the collaborative document keeps every highlight");
+  assert.equal(pageSearchText("Notes", PAGE, "").split("\n")[1], "Plain, yellow and pink words.");
+  assert.doesNotMatch(pageText(PAGE, ""), /==|<mark/);
+});

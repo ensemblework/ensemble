@@ -2,7 +2,7 @@
 
 import type { FileStyleProfile } from "@ensemble/shared-types";
 import type { Block, Cell, ExportDoc, ImageBlock, Run } from "./document";
-import { embedLine, imageWidth, linkRuns, plainText, safeHref, toHtml, toMarkdown, toText } from "./document";
+import { embedLine, imageWidth, linkRuns, PAPER_HIGHLIGHTS, plainText, safeHref, toHtml, toMarkdown, toText } from "./document";
 
 export type DocFormat = "md" | "pdf" | "docx" | "pages" | "html" | "txt";
 
@@ -105,7 +105,7 @@ type FontStyle = "normal" | "bold" | "italic" | "bolditalic";
 /** The look of a stretch of text before its runs' own bold, italic, code and links. */
 export type PdfTextStyle = { font: PdfFont; size: number; color: Rgb; bold?: boolean; italic?: boolean };
 /** Part of a laid-out line in one font, size and colour; `width` in points. */
-export type PdfPiece = { text: string; font: PdfFont; style: FontStyle; size: number; color: Rgb; href?: string; strike?: boolean; width: number };
+export type PdfPiece = { text: string; font: PdfFont; style: FontStyle; size: number; color: Rgb; href?: string; strike?: boolean; highlight?: Rgb; width: number };
 export type PdfLine = { pieces: PdfPiece[]; width: number };
 export type PdfMeasure = (text: string, font: PdfFont, style: FontStyle, size: number) => number;
 
@@ -122,11 +122,14 @@ function pieceStyle(run: Run, base: PdfTextStyle): Omit<PdfPiece, "text" | "widt
     color: href ? LINK : base.color,
     href,
     strike: run.strike || undefined,
+    highlight: run.highlight ? hexRgb(PAPER_HIGHLIGHTS[run.highlight]) : undefined,
   };
 }
 
+const hexRgb = (hex: string): Rgb => [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+
 const sameLook = (a: Omit<PdfPiece, "text" | "width">, b: Omit<PdfPiece, "text" | "width">) =>
-  a.font === b.font && a.style === b.style && a.size === b.size && a.color.join() === b.color.join() && a.href === b.href && a.strike === b.strike;
+  a.font === b.font && a.style === b.style && a.size === b.size && a.color.join() === b.color.join() && a.href === b.href && a.strike === b.strike && a.highlight?.join() === b.highlight?.join();
 
 /**
  * Runs as lines no wider than `width`: wrapped at spaces, a word wider than a whole line (a long
@@ -301,6 +304,10 @@ export async function toPdf(doc: ExportDoc, options: { style?: FileStyleProfile 
     for (const piece of line.pieces) {
       pdf.setFont(piece.font, piece.style);
       pdf.setFontSize(piece.size);
+      if (piece.highlight) {
+        pdf.setFillColor(...piece.highlight);
+        pdf.rect(cursor, baseline - piece.size * 0.86, piece.width, piece.size * 1.12, "F");
+      }
       pdf.setTextColor(...piece.color);
       pdf.text(piece.text, cursor, baseline);
       if (piece.href || piece.strike) {
@@ -638,7 +645,7 @@ export async function toDocx(doc: ExportDoc): Promise<Blob> {
       const href = safeHref(run.href);
       const parts = run.text.split("\n").map(
         (text, index) =>
-          new TextRun({ text, break: index ? 1 : undefined, bold: run.bold || extra.bold, italics: run.italic, strike: run.strike, font: run.code ? "Menlo" : undefined, style: href ? "Hyperlink" : undefined }),
+          new TextRun({ text, break: index ? 1 : undefined, bold: run.bold || extra.bold, italics: run.italic, strike: run.strike, font: run.code ? "Menlo" : undefined, style: href ? "Hyperlink" : undefined, shading: run.highlight ? { type: ShadingType.CLEAR, color: "auto", fill: PAPER_HIGHLIGHTS[run.highlight].slice(1).toUpperCase() } : undefined }),
       );
       return href ? [new ExternalHyperlink({ link: href, children: parts })] : parts;
     });

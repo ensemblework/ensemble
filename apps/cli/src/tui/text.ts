@@ -104,16 +104,23 @@ export function wrapLine(line: Line, width: number, indent = ""): Line[] {
   return out;
 }
 
-/** `**bold**`, `` `code` `` and links inside one line of Markdown. */
+/** Page highlights (shared-types `page-highlight.ts`) in the terminal's own colours. */
+const HIGHLIGHT_BACKGROUND: Record<string, string> = { yellow: "yellow", green: "green", blue: "blue", pink: "magenta" };
+
+/** `**bold**`, `` `code` ``, links and highlights (`==words==`, `<mark data-color>`) inside one line of Markdown. */
 export function inline(text: string, base: Style = {}): Line {
   const out: Line = [];
-  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
+  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|(?<![\p{L}\p{N}=])==[^=\s](?:[^=\n]*[^=\s])?==(?![\p{L}\p{N}=])|<mark(?:\s+data-color="[a-z]+")?>[^\n]+?<\/mark>)/gu;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     if (match.index! > last) out.push({ ...base, text: text.slice(last, match.index) });
     const token = match[0];
     if (token.startsWith("**")) out.push({ ...base, text: token.slice(2, -2), bold: true });
     else if (token.startsWith("`")) out.push({ ...base, text: token.slice(1, -1), color: "cyan" });
+    else if (token.startsWith("==") || token.startsWith("<mark")) {
+      const mark = /^<mark(?:\s+data-color="([a-z]+)")?>(.*)<\/mark>$/.exec(token);
+      out.push({ ...base, text: mark ? mark[2]! : token.slice(2, -2), color: "black", backgroundColor: HIGHLIGHT_BACKGROUND[mark?.[1] ?? "yellow"] ?? "yellow" });
+    }
     else {
       const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token)!;
       // Record links (`ensemble://task/<id>`, `/tasks/<id>`) cannot open in a terminal: the title is enough.

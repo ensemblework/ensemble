@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { looksLikeMarkdown, markdownToNodes } from "./page-markdown.js";
+import { looksLikeMarkdown, markdownPlainText, markdownToNodes } from "./page-markdown.js";
+import { highlightColor, highlightMarkdown } from "./page-highlight.js";
 
 const text = (value: string, ...marks: string[]) => (marks.length ? { type: "text", text: value, marks: marks.map((type) => ({ type })) } : { type: "text", text: value });
 
@@ -98,4 +99,16 @@ test("an image line reads as an image: a web address or a file in Files, with it
   assert.deepEqual(markdownToNodes("![Escaped \\] bracket](https://example.com/a.png)")[0]!.attrs, { alt: "Escaped ] bracket", src: "https://example.com/a.png" });
   assert.equal(markdownToNodes("![x](javascript:alert(1))")[0]!.type, "paragraph", "only web and file addresses are images");
   assert.equal(looksLikeMarkdown("![Photo](ensemble://file/abc)"), true);
+});
+
+test("highlights: ==words== and <mark> read as the highlight mark, previews keep only the words", () => {
+  assert.deepEqual(markdownToNodes("A ==key== point")[0]!.content, [text("A "), { type: "text", text: "key", marks: [{ type: "highlight", attrs: { color: "yellow" } }] }, text(" point")]);
+  assert.deepEqual(markdownToNodes('<mark data-color="pink">**loud**</mark>')[0]!.content, [{ type: "text", text: "loud", marks: [{ type: "bold" }, { type: "highlight", attrs: { color: "pink" } }] }]);
+  assert.deepEqual(markdownToNodes("x==y and a == b")[0]!.content, [text("x==y and a == b")], "comparisons are not highlights");
+  assert.equal(looksLikeMarkdown("Remember ==this== tomorrow"), true);
+  assert.equal(markdownPlainText('Read ==this== and <mark data-color="green">that</mark>.'), "Read this and that.");
+  assert.equal(highlightMarkdown("word", "yellow"), "==word==");
+  assert.equal(highlightMarkdown("a = b", "yellow"), '<mark data-color="yellow">a = b</mark>');
+  assert.equal(highlightMarkdown("word", "blue"), '<mark data-color="blue">word</mark>');
+  assert.equal(highlightColor("#ffff00"), "yellow", "a stored hex or unknown name falls back to yellow");
 });

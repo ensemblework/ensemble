@@ -80,12 +80,15 @@ export function CommentLayer({
   pageKind,
   pageId,
   canComment = true,
+  selectionButton = true,
 }: {
   editor: Editor | null;
   pageKind: string;
   pageId: string;
   /** False for someone who can only view the page: comments show, but nothing that writes one. */
   canComment?: boolean;
+  /** False where the editor's selection bar (selection-bar.tsx) offers Comment instead of the lone button. */
+  selectionButton?: boolean;
 }) {
   const client = useQueryClient();
   const toast = useToast();
@@ -275,7 +278,7 @@ export function CommentLayer({
 
   return (
     <>
-      {canComment && selection && active !== "new" ? (
+      {canComment && selectionButton && selection && active !== "new" ? (
         <button
           type="button"
           className="comment-selection-action fixed z-40"
