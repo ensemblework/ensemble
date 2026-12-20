@@ -145,6 +145,14 @@ test("the web's view: one entry per plan account (the freshest reading), the mos
   assert.deepEqual(plans.find((plan) => plan.agent === "copilot-cli")!.windows[0]!.ensemble, { points: 2, used: 6, runs: 1 }, "only this account's runs on its own computers");
 });
 
+test("a Claude Code on its own endpoint, or a Codex on its own model provider, links to no plan usage page", () => {
+  const plans = planUsageView([{ id: "mac", name: "Mac", agents: [
+    agent({ plan: "Custom endpoint", endpoint: "gateway", usageNote: "Claude Code runs through its own endpoint here: no plan limits." }),
+    agent({ id: "codex", plan: "own model provider", usageNote: "Codex runs on an API key or its own model provider here: no plan limits." }),
+  ] }], runSpans([]));
+  assert.deepEqual(plans.map((plan) => [plan.agent, plan.plan, plan.usagePage]), [["codex", "own model provider", null], ["claude-code", "Custom endpoint", null]]);
+});
+
 test("a run's plan readings: one as it starts and one as it ends; none for an agent without a source, or when a reading is missing", async () => {
   const readings = [[{ id: "five_hour", label: "5-hour limit", usedPercent: 10, resetsAt: "2026-11-30T15:00:00.000Z" }], [{ id: "five_hour", label: "5-hour limit", usedPercent: 14, resetsAt: "2026-11-30T15:00:00.000Z" }]];
   const asked: string[] = [];

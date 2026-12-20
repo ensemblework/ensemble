@@ -25,6 +25,7 @@ const ABOUT_USAGE =
 const NO_LIMIT_NOTES = new Set([
   "Codex runs on an API key or its own model provider here: no plan limits.",
   "Claude reports no plan limits for this sign-in (an API key or a cloud provider has none).",
+  "Claude Code runs through its own endpoint here: no plan limits.",
 ]);
 
 /** The plan's mark, or its initial for a vendor without one here. */

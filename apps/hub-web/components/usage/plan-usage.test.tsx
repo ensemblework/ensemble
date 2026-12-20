@@ -211,12 +211,13 @@ test("no-limit readings use the reported sign-in, and other notes keep their ful
     [{ ...codex, plan: "API key" }, "API key · No plan limits"],
     [{ ...claude, plan: null, note: claudeNote }, "No plan limits for this sign-in"],
     [{ ...claude, plan: "max", note: errorNote }, errorNote],
+    [{ ...claude, plan: "Custom endpoint", note: "Claude Code runs through its own endpoint here: no plan limits.", usagePage: null }, "Custom endpoint · No plan limits"],
   ] as const) {
     const app = mount(<PlanCard plan={{ ...plan, windows: [] }} now={Date.now()} />);
     try {
       await app.render();
       assert.equal(app.host.querySelector("[data-plan-note]")?.textContent, expected);
-      assert.equal(app.host.querySelector("a")?.getAttribute("href"), plan.usagePage);
+      assert.equal(app.host.querySelector("a")?.getAttribute("href") ?? null, plan.usagePage);
       assert.equal(app.host.querySelector("button"), null);
     } finally {
       app.done();
