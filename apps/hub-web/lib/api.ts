@@ -1,7 +1,7 @@
 import { windowClient } from "./window-client";
 import { browserTimeZone } from "./time-zones";
 import type { SecretAnswer, SecretTarget } from "./node-secret";
-import type { McpOAuthConnections, McpOAuthConsent, McpOAuthDecision, SkillKind, SkillSource, SkillUpstream, ToolCatalog } from "@ensemble/shared-types";
+import type { McpOAuthConnections, McpOAuthConsent, McpOAuthDecision, ProductLimits, SkillKind, SkillSource, SkillUpstream, ToolCatalog } from "@ensemble/shared-types";
 import type { LoginAnswer, LoginTarget } from "./node-login";
 import type { IdeTheme, ThemeDirectoryExtension } from "@ensemble/ide-theme";
 import { emptyWorkspace, type AgentApp, type AssistantRef, type CodeEngine, type ContextTier, type IncludedUsage, type ModelMeta, type PageDocument, type PageMention, type Settings, type SubscriptionAgent, type SubscriptionProvider, type TaskPageContent, type UsageChange, type UsageKind, type UsageWindow } from "@ensemble/shared-types";
@@ -2881,7 +2881,6 @@ export const api = bindClient({
   // sharing
   searchPeople: (q: string) => get<{ people: SharingPerson[] }>(`/api/sharing/people${qs({ q })}`),
   sharingOverview: () => get<SharingOverview>("/api/sharing/overview"),
-  saveSharingLimits: (limits: Partial<SharingLimits>) => put<{ limits: SharingLimits; caps: SharingLimits }>("/api/sharing/limits", limits),
   /** A room request's proposed task (Ensemble Node): the person asked accepts (private work, or a shared run) or declines. */
   acceptRoomRequest: (requestId: string, mode: "private" | "shared") => post<{ request: { id: string; status: string } }>(`/api/node/requests/${requestId}/accept`, { mode }),
   declineRoomRequest: (requestId: string, note?: string) => post<{ request: { id: string; status: string } }>(`/api/node/requests/${requestId}/decline`, note ? { note } : {}),
@@ -2998,12 +2997,9 @@ export type ItemShare = { id: string; person: SharingPerson & { email: string };
 export type SharedSpace = { id: string; name: string; icon: string | null; owner: SharingPerson; role: MemberRole; since: string };
 export type SharedItem = { id: string; kind: ShareKind; title: string; excerpt?: string; role: ItemRole; owner: SharingPerson; spaceName: string; since: string; openedAt: string | null };
 export type SharedWithMe = { spaces: SharedSpace[]; items: SharedItem[] };
-/** Your own limits: contacts, people per space you own, people per Ensemble Node room you make, spaces you own. */
-export type SharingLimits = { contacts: number; members: number; roomPeople: number; spaces: number };
 export type SharingOverview = {
-  limits: SharingLimits;
-  /** The most an account may choose. */
-  caps?: SharingLimits;
+  /** The fixed product limits (`PRODUCT_LIMITS` in shared-types), the same for everyone. */
+  limits: ProductLimits;
   contacts: SharingContact[];
   spaces: Array<{ id: string; name: string; icon: string | null; primary: boolean; members: SpaceMember[]; transferredAt: string | null }>;
   items: Array<{ id: string; kind: ShareKind; title: string; excerpt?: string; role: ItemRole; spaceId: string; resourceId: string; createdAt: string; person: SharingPerson }>;

@@ -17,6 +17,7 @@ import { Dialog } from "@/components/ui";
 import { useToast } from "@/components/toast";
 import { ContactLimitDialog, PublicLinkLimitDialog } from "./sharing-limits";
 import { Avatar } from "./people";
+import { LIMIT_MESSAGES, PRODUCT_LIMITS } from "@ensemble/shared-types";
 
 export type ShareTarget = { kind: "space"; spaceId: string; name: string } | { kind: ShareKind; resourceId: string; title: string };
 
@@ -216,9 +217,9 @@ export function ShareDialog({ open, onClose, target }: { open: boolean; onClose:
         : (shares.data?.shares ?? []).map((row) => ({ id: row.person.id, person: row.person, role: row.role, shareId: row.id })),
     [space, members.data, shares.data],
   );
-  const limit = space ? (members.data?.limit ?? 2) : null;
+  const limit = space ? (members.data?.limit ?? PRODUCT_LIMITS.members) : null;
   const full = limit !== null && rows.length >= limit;
-  const contactLimit = contacts.data?.limit ?? 5;
+  const contactLimit = contacts.data?.limit ?? PRODUCT_LIMITS.contacts;
   const contactIds = new Set((contacts.data?.contacts ?? []).map((row) => row.id));
   const contactsFull = (contacts.data?.contacts.length ?? 0) >= contactLimit;
 
@@ -285,7 +286,7 @@ export function ShareDialog({ open, onClose, target }: { open: boolean; onClose:
           </div>
         ) : full ? (
           <div className="rounded-lg border border-line bg-panel px-3 py-2.5 text-[12.5px] text-muted">
-            This space is shared with {limit} people, the most a space can have. Remove someone to add another.
+            {LIMIT_MESSAGES.members}
           </div>
         ) : (
           <PersonPicker onPick={(person) => { setPending(person); if (contactsFull && !contactIds.has(person.id)) setContactsLimit(true); }} exclude={already} linkHint={!space && PUBLIC_KINDS.has(target.kind)} />
