@@ -1,5 +1,6 @@
 import { DIAGRAM_PAPER, renderDiagramSvg, type DiagramModel, type DiagramTheme } from "@ensemble/block-diagrams";
 import { inkOnNodes, type StoredElement } from "@ensemble/drawing";
+import { saveBlob } from "@/lib/save-blob";
 
 export type DiagramExportKind = "png" | "jpg" | "pdf" | "svg";
 
@@ -18,22 +19,6 @@ function currentTheme(): DiagramTheme {
  */
 export function diagramSvg(model: DiagramModel, theme: DiagramTheme, ink?: readonly StoredElement[]): string {
   return renderDiagramSvg(model, { theme, overlay: ink?.length ? (boxes) => inkOnNodes(ink, boxes, theme) : undefined });
-}
-
-/**
- * Saves a file through a `blob:` address, which every browser and the desktop app save. Never a `data:` address:
- * the Linux app's window refuses to go to one, so the click would end with no file and nothing said.
- */
-function saveBlob(blob: Blob, name: string) {
-  const href = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = href;
-  link.download = name;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  // Read once the click is handled; a large file can take a moment, so the address stays a while.
-  window.setTimeout(() => URL.revokeObjectURL(href), 60_000);
 }
 
 function canvasBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
