@@ -1253,10 +1253,10 @@ test("requests to join a room: accept with 1–3 nodes and one lead, declines bl
   const left = (json(await ola.inject({ method: "GET", url: `/api/node/rooms/${room.id}` })).room.members as any[]).filter((row) => row.kind === "node" && row.accountId === ola.id);
   assert.deepEqual(left.map((row) => row.lead), [true], "the remaining node becomes the lead");
 
-  const others = await Promise.all(Array.from({ length: 9 }, (_, index) => person(`Guest ${index}`)));
+  const others = await Promise.all(Array.from({ length: 4 }, (_, index) => person(`Guest ${index}`)));
   const answers = [];
   for (const guest of others) answers.push((await ama.inject({ method: "POST", url: `/api/node/rooms/${room.id}/invites`, payload: { email: guest.email } })).statusCode);
-  assert.deepEqual(answers, [201, 201, 201, 201, 201, 201, 201, 201, 409], "ten people, counting open requests");
+  assert.deepEqual(answers, [201, 201, 201, 409], "five people, counting open requests");
   assert.equal((await ama.inject({ method: "DELETE", url: `/api/node/rooms/${room.id}` })).statusCode, 204);
   assert.equal(json(await others[0]!.inject({ method: "GET", url: "/api/node/invites" })).invites.length, 0, "deleting a room withdraws its requests");
 });
