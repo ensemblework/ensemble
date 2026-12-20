@@ -925,7 +925,7 @@ async function linkSpace(akash: HttpUser, roomId: string, name = `Space ${random
 }
 const joinSpace = (user: HttpUser, roomId: string, join = true) => user.inject({ method: "POST", url: `/api/node/rooms/${roomId}/space/join`, payload: { join } });
 
-test("C4: the room's creator links a space; everyone else is offered it as editors, separately from joining; the limits are the owner's", async () => {
+test("C4: the room's creator links a space; everyone else is offered it as editors, separately from joining; the space's limit applies", async () => {
   const { akash, ben, room } = await twoPeople();
   const said = await say(akash, room.id, "Kick-off notes are in the doc.");
   assert.equal((await ben.inject({ method: "PUT", url: `/api/node/rooms/${room.id}/space`, payload: { create: true } })).statusCode, 403, "only the room's creator links its space");
@@ -949,15 +949,15 @@ test("C4: the room's creator links a space; everyone else is offered it as edito
   assert.deepEqual([view.space.name, view.space.role, view.space.ownerName, view.offer.status], ["Launch space", null, "Akash", "pending"]);
   assert.deepEqual(json(await ben.inject({ method: "GET", url: `/api/node/rooms/${room.id}/board` })).tasks, [], "no board before joining");
 
-  // Akash allows one person per space, his choice; Ben takes the offer.
-  assert.equal((await akash.inject({ method: "PUT", url: "/api/sharing/limits", payload: { members: 51 } })).statusCode, 400, "the system's own ceiling");
-  assert.equal((await akash.inject({ method: "PUT", url: "/api/sharing/limits", payload: { members: 1 } })).statusCode, 200);
+  // Ben takes the offer.
   const joined = await joinSpace(ben, room.id);
   assert.equal(joined.statusCode, 200, joined.body);
   assert.equal(json(joined).space.role, "editor");
   assert.equal((await joinSpace(ben, room.id)).statusCode, 409, "settled once");
 
-  // Cara joins the room later: offered the space at join; Akash's limit stops her until he raises it.
+  // The space fills up (people added before the room), so Cara, joining the room later, waits for a free place.
+  const fillers = await Promise.all(["Fill 1", "Fill 2", "Fill 3", "Fill 4"].map((name) => person(name)));
+  for (const filler of fillers) await h.prisma.spaceMember.create({ data: { spaceId, accountId: filler.id, role: "viewer", addedBy: akash.id } });
   const invite = await akash.inject({ method: "POST", url: `/api/node/rooms/${room.id}/invites`, payload: { email: cara.email } });
   assert.equal(invite.statusCode, 201, invite.body);
   const { node: carasLead } = await createNode(cara, "assistant");
@@ -966,18 +966,19 @@ test("C4: the room's creator links a space; everyone else is offered it as edito
   assert.equal((await read(cara, room.id)).filter((row) => row.data?.type === "space_offer").length, 1);
   const full = await joinSpace(cara, room.id);
   assert.equal(full.statusCode, 409);
-  assert.match(json(full).error, /Akash has reached their sharing limit \(people in a space\)\. They can raise it in Settings, Sharing\./);
+  assert.equal(json(full).error, "Akash's space is already shared with 5 people, the most a space can have.");
   assert.equal(json(await joinSpace(cara, room.id, false)).offer.status, "declined");
-  assert.equal(json(await akash.inject({ method: "GET", url: "/api/sharing/overview" })).limits.members, 1);
-  assert.equal((await akash.inject({ method: "PUT", url: "/api/sharing/limits", payload: { members: 5 } })).statusCode, 200);
+  assert.equal((await akash.inject({ method: "DELETE", url: `/api/sharing/spaces/${spaceId}/members/${fillers[0]!.id}` })).statusCode, 204);
   assert.equal(json(await joinSpace(cara, room.id)).space.role, "editor", "Not now can become Join later");
-  assert.deepEqual((await h.prisma.spaceMember.findMany({ where: { spaceId }, orderBy: { createdAt: "asc" } })).map((row) => [row.accountId, row.role]), [[ben.id, "editor"], [cara.id, "editor"]]);
+  const members = await h.prisma.spaceMember.findMany({ where: { spaceId }, orderBy: { createdAt: "asc" } });
+  assert.deepEqual(members.filter((row) => [ben.id, cara.id].includes(row.accountId)).map((row) => [row.accountId, row.role]), [[ben.id, "editor"], [cara.id, "editor"]]);
+  assert.equal(members.length, 5);
 
   // Unlinking leaves the space and its members as they are.
   assert.equal((await akash.inject({ method: "DELETE", url: `/api/node/rooms/${room.id}/space` })).statusCode, 200);
   const after_ = (await h.prisma.nodeRoom.findUniqueOrThrow({ where: { id: room.id } })).settings as any;
   assert.deepEqual([after_.version, after_.spaceId], [2, undefined]);
-  assert.equal(await h.prisma.spaceMember.count({ where: { spaceId } }), 2);
+  assert.equal(await h.prisma.spaceMember.count({ where: { spaceId } }), 5);
 });
 
 test("C4: work asked between two editors of the room's space becomes a proposed task; accepting asks private work or a shared run; declining drops it", async () => {
@@ -2090,50 +2091,69 @@ test("follow-up #3: moving a requested task out of Proposed answers its request,
   assert.equal((await h.prisma.task.findUniqueOrThrow({ where: { id: third.taskId } })).status, "proposed");
 });
 
-test("follow-up #4: people per room and spaces are each person's own limits, up to the system's ceilings", async () => {
-  const { akash, ben, room } = await twoPeople();
+test("fixed limits: people per room and spaces are the same for everyone, nobody changes them, records above them stay", async () => {
+  const { akash, ben, lead, room } = await twoPeople();
   const overview = json(await akash.inject({ method: "GET", url: "/api/sharing/overview" }));
-  assert.deepEqual([overview.limits.roomPeople, overview.limits.spaces, overview.caps.roomPeople, overview.caps.spaces], [10, 12, 50, 100], "today's sizes by default");
-  assert.equal(json(await akash.inject({ method: "GET", url: "/api/node/bootstrap" })).limits.roomPeople, 10);
-  const limit = (user: HttpUser, payload: Record<string, number>) => user.inject({ method: "PUT", url: "/api/sharing/limits", payload });
+  assert.deepEqual(overview.limits, { contacts: 5, members: 5, roomPeople: 5, spaces: 3 });
+  assert.equal(overview.caps, undefined);
+  assert.equal(json(await akash.inject({ method: "GET", url: "/api/node/bootstrap" })).limits.roomPeople, 5);
+  // No write path: the old route is gone, and values stored before are not read.
+  assert.equal((await akash.inject({ method: "PUT", url: "/api/sharing/limits", payload: { roomPeople: 50, spaces: 100 } })).statusCode, 404);
+  await h.prisma.preference.upsert({
+    where: { userId_key: { userId: akash.id, key: "hub.settings" } },
+    create: { userId: akash.id, key: "hub.settings", value: { sharing: { contacts: 500, members: 50, roomPeople: 50, spaces: 100 } } },
+    update: { value: { sharing: { contacts: 500, members: 50, roomPeople: 50, spaces: 100 } } },
+  });
+  assert.equal(json(await akash.inject({ method: "GET", url: "/api/node/bootstrap" })).limits.roomPeople, 5, "a stored per-person value no longer applies");
 
-  // People per room: the maker's own choice, counting open requests.
-  assert.equal((await limit(akash, { roomPeople: 51 })).statusCode, 400, "the system's own ceiling");
-  assert.equal((await limit(akash, { roomPeople: 3 })).statusCode, 200);
-  assert.equal(json(await akash.inject({ method: "GET", url: "/api/node/bootstrap" })).limits.roomPeople, 3);
-  const [cara, dana] = [await person("Cara"), await person("Dana")];
+  // People per room: its maker, Ben and three open requests make five.
+  const [cara, dana, erin, fay] = await Promise.all(["Cara", "Dana", "Erin", "Fay"].map((name) => person(name)));
   const invite = (email: string) => akash.inject({ method: "POST", url: `/api/node/rooms/${room.id}/invites`, payload: { email } });
-  assert.equal((await invite(cara.email)).statusCode, 201);
-  const full = await invite(dana.email);
+  for (const someone of [cara, dana, erin]) assert.equal((await invite(someone.email)).statusCode, 201);
+  const full = await invite(fay.email);
   assert.equal(full.statusCode, 409);
-  assert.match(json(full).error, /Your rooms hold at most 3 people, counting open requests/);
-  // Lowered after inviting: Cara cannot join past it.
-  assert.equal((await limit(akash, { roomPeople: 2 })).statusCode, 200);
-  const { node: carasLead } = await createNode(cara, "assistant");
-  const pending = json(await cara.inject({ method: "GET", url: "/api/node/invites" })).invites[0];
-  const refused = await cara.inject({ method: "POST", url: `/api/node/invites/${pending.id}/accept`, payload: { nodeIds: [carasLead.id] } });
-  assert.equal(refused.statusCode, 409);
-  assert.match(json(refused).error, /already has 2 people, the most the person who made it allows/);
-  assert.equal((await limit(akash, { roomPeople: 50 })).statusCode, 200);
-  assert.equal((await cara.inject({ method: "POST", url: `/api/node/invites/${pending.id}/accept`, payload: { nodeIds: [carasLead.id] } })).statusCode, 201);
+  assert.equal(json(full).error, "A room can have up to 5 people, you and open requests to join included.");
 
-  // Spaces: his own space counts; a lower limit stops new ones, a higher one allows them.
-  assert.equal((await limit(akash, { spaces: 101 })).statusCode, 400);
-  assert.equal((await limit(akash, { spaces: 2 })).statusCode, 200);
+  // A new room's invitations: each address past the limit is refused with the reason.
+  const made = await akash.inject({ method: "POST", url: "/api/node/rooms", payload: { title: "Big room", nodeIds: [lead.id], invite: [ben, cara, dana, erin, fay].map((row) => row.email) } });
+  assert.equal(made.statusCode, 201, made.body);
+  const invited = json(made).invited as Array<{ email: string; ok: boolean; error?: string }>;
+  assert.deepEqual(invited.map((row) => row.ok), [true, true, true, true, false]);
+  assert.equal(invited[4]!.error, "A room can have up to 5 people, you and open requests to join included.");
+
+  // Accepting: a room already full (people added before the limit) keeps them, and takes nobody more.
+  const accept = async (user: HttpUser) => {
+    const { node } = await createNode(user, "assistant");
+    const pending = (json(await user.inject({ method: "GET", url: "/api/node/invites" })).invites as Array<{ id: string; room: { id: string } }>).find((row) => row.room.id === room.id)!;
+    return user.inject({ method: "POST", url: `/api/node/invites/${pending.id}/accept`, payload: { nodeIds: [node.id] } });
+  };
+  assert.equal((await accept(cara)).statusCode, 201);
+  const { addPerson } = await import("./store.js");
+  for (const extra of await Promise.all(["Gus", "Hal"].map((name) => person(name)))) await addPerson(h.prisma, room.id, extra.id);
+  const refused = await accept(dana);
+  assert.equal(refused.statusCode, 409);
+  assert.equal(json(refused).error, "This room already has 5 people, the most a room can have.");
+  assert.equal(await h.prisma.nodeRoomMember.count({ where: { roomId: room.id, nodeId: null } }), 5, "nobody is taken away");
+
+  // Spaces: his own space counts, so two more, whichever way they are made.
   const spaceId = await linkSpace(akash, room.id, "Launch space");
-  const another = await akash.inject({ method: "PUT", url: `/api/node/rooms/${room.id}/space`, payload: { create: true, name: "Second space" } });
-  assert.equal(another.statusCode, 409);
-  assert.match(json(another).error ?? "", /up to 2 spaces/);
-  assert.equal((await limit(akash, { spaces: 100 })).statusCode, 200);
   const second = await akash.inject({ method: "PUT", url: `/api/node/rooms/${room.id}/space`, payload: { create: true, name: "Second space" } });
   assert.equal(second.statusCode, 200, second.body);
   assert.notEqual(json(second).space.id, spaceId);
-  // A space handed over counts against the receiver's own limit.
+  const third = await akash.inject({ method: "PUT", url: `/api/node/rooms/${room.id}/space`, payload: { create: true, name: "Third space" } });
+  assert.equal(third.statusCode, 409);
+  assert.equal(json(third).error, "You can have up to 3 spaces. Delete one to make another.");
+  const viaSpaces = await akash.inject({ method: "POST", url: "/api/spaces", payload: { name: "Third space", templateId: "semester-desk" } });
+  assert.equal(viaSpaces.statusCode, 409, viaSpaces.body);
+  assert.deepEqual([json(viaSpaces).error, json(viaSpaces).code], ["You can have up to 3 spaces. Delete one to make another.", "SPACE_LIMIT"]);
+
+  // A space handed over counts against the receiver's spaces: Ben already has three (one made before the limit).
   assert.equal((await joinSpace(ben, room.id)).statusCode, 200);
-  assert.equal((await limit(ben, { spaces: 1 })).statusCode, 200);
+  for (const name of ["Ben one", "Ben two"]) await h.prisma.user.create({ data: { ownerId: ben.id, email: `${randomBytes(6).toString("hex")}@spaces.ensemble.invalid`, spaceName: name } });
   const handed = await akash.inject({ method: "POST", url: `/api/sharing/spaces/${json(second).space.id}/transfer`, payload: { toId: ben.id, confirmation: "Second space" } });
   assert.equal(handed.statusCode, 409, handed.body);
-  assert.match(json(handed).error, /as many spaces as their limit allows/);
+  assert.deepEqual([json(handed).error, json(handed).code], ["They already have 3 spaces, the most anyone can have. They can delete one first.", "SPACE_LIMIT"]);
+  assert.equal(await h.prisma.user.count({ where: { ownerId: ben.id } }), 2, "his spaces stay");
 });
 
 test("website round: decline a task from the steward's notes, the mode on the owner's card, Start's turn and the board's plan, requesters with their node's handle", async () => {

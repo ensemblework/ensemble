@@ -30,7 +30,7 @@ The `board` item-share kind grants task access, not access to custom boards or t
 - **`/shared`**: everything shared with you, with a "New" mark until opened, live page and task titles, first-line previews and share dates (`sharing/previews.ts`, batched). The web shelf offers this link in All tools when there is something shared. It can be pinned.
 - **`/shared-by-me`**: searchable items and spaces grouped by person with Remove / Remove access, then public links with Turn off; each asks for confirmation. Settings and the limit dialogs link here.
 - **`/shared/[id]`** (outside the Hub shell): the item alone in its usual editor with a `shared` role, a header of who is on it and "Shared by ‹full name› · can edit". Every request carries the share header (`setOpenShare` in `lib/api.ts`), with its own share-scoped event stream; after a reconnect it reloads everything. Page and task editors keep the share they opened under (`withShare`) so the last save on leaving goes to the right place. An address that opens nothing says "Nothing is shared at this link" (or "This was shared with someone else" for another account's share).
-- **Settings › Sharing**: contacts (5 slots unless you choose otherwise), **Limits** (contacts and people per space, up to the caps), spaces you share with their members and hand-over, items you shared ("Ben Ito · can edit"; first five, then **Manage all sharing**), shared with you (first five with excerpt, source space and date, then **View all**; open, leave, remove), and public links. Settings › Spaces points here: spaces never share with each other.
+- **Settings › Sharing**: contacts (5 slots), spaces you share with their members and hand-over, items you shared ("Ben Ito · can edit"; first five, then **Manage all sharing**), shared with you (first five with excerpt, source space and date, then **View all**; open, leave, remove), and public links. Settings › Spaces points here: spaces never share with each other.
 
 ## 9. Anyone with the link
 
@@ -58,25 +58,25 @@ To end access, turn the link off. **New link** replaces its address and stops th
 
 | | Whole space (members) | One item (shares) |
 |---|---|---|
-| Who | Up to **2** people per space by default, so 3 with the owner (your choice, §1 Limits) | Any of your contacts |
+| Who | Up to **5** people per space, besides the owner (§1 Limits) | Any of your contacts |
 | Kinds | Everything except the private list below | `page`, `task`, `board`, `diagram`, `plot_space`, `plot`, `meeting`, `skill`, `workspace` (the agent workspace tab), `code` |
 | Roles | `viewer` (reads) or `editor` (reads and writes) | `view` or `edit`; `meeting`, `workspace` and `code` are always view-only (`VIEW_ONLY_KINDS` in `policy.ts`) |
 | Opens at | The space switcher, under **Shared with you** | `/shared/<shareId>`, only for its recipient |
 
-### Set your sharing limits
+### Limits
 
-Limits: contacts, people per space, people per Ensemble Node room and spaces are each account's own choice (`settings.sharing`, `accountLimits` in `lib/limits.ts`), set in Settings › Sharing › Limits or with `PUT /api/sharing/limits {contacts?, members?, roomPeople?, spaces?}`:
+Fixed product limits, the same for every account, the desktop app (hub-api on PGlite) included. They are `PRODUCT_LIMITS` in `packages/shared-types/src/limits.ts`, read by the API and by the Hub for its messages (`LIMIT_MESSAGES`). Nobody changes them: Settings has no control for them and no route writes them; a `sharing` value stored in an older `hub.settings` is ignored.
 
-| Setting | Default | Most an account may choose (`SHARING_CAPS`) |
-|---|---|---|
-| `contacts` | 5 (`MAX_CONTACTS`) | 500 |
-| `members` (people per space you own) | 2 (`MAX_MEMBERS`) | 50 |
-| `roomPeople` (people in an Ensemble Node room you make, you and open requests to join included) | 10 | 50 |
-| `spaces` (spaces you own, your account's own included; [28](28_ENSEMBLE_SPACES.md)) | 12 | 100 |
+| Limit | Value | What counts | Refused with |
+|---|---|---|---|
+| `contacts` | 5 | Unique people you share with, across all your spaces and items | 409 `CONTACT_LIMIT` "You can have up to 5 contacts. Remove one to share with someone new." |
+| `members` (people per space) | 5 | People a space you own is shared with; the owner is not counted, so 6 with you | 409 `MEMBER_LIMIT` "A space can be shared with up to 5 people. Remove someone to add another." |
+| `roomPeople` (people per Ensemble Node room) | 5 | People in the room, its maker and open requests to join included ([35](35_ENSEMBLE_NODE.md)) | 409 "A room can have up to 5 people, you and open requests to join included." |
+| `spaces` | 3 | Spaces you own, your account's own included ([28](28_ENSEMBLE_SPACES.md)) | 409 `SPACE_LIMIT` "You can have up to 3 spaces. Delete one to make another." |
 
-A lower limit takes nobody and nothing away; it only stops new additions until fewer are in use. A space handed over counts against the receiver's own `spaces`.
+Every way of adding checks them: adding a contact, sharing an item, adding a space member, joining a Node room's space (§12.11 of [35](35_ENSEMBLE_NODE.md); the person is told the owner's space or contacts are full), inviting someone to a room or accepting an invitation, making a space (`POST /api/spaces` or a Node room's own space), and handing a space over (it counts against the receiver's spaces and contacts). Moving a computer's local data into an account brings none of these. Records above a limit (made before it) stay; only additions are refused until fewer are in use. Changing a member's role is not an addition.
 
-The space owner's limits apply, whoever adds the person (an Ensemble Node room's offer included: [35](35_ENSEMBLE_NODE.md) §12.11; such an offer stands only while the room's creator owns the space, and is withdrawn when the person loses the space). `GET /api/sharing/overview` returns `limits` and `caps`. Fixed: `MAX_TRANSFERS` 1 (`sharing/store.ts`); `MAX_PUBLIC_LINKS` 3 (`sharing/links.ts`).
+`GET /api/sharing/overview` returns `limits`; `GET /api/node/bootstrap` returns `limits.roomPeople`. Also fixed: `MAX_TRANSFERS` 1 (`sharing/store.ts`); `MAX_PUBLIC_LINKS` 3 (`sharing/links.ts`).
 
 ### What a share keeps private
 
@@ -90,7 +90,7 @@ Mail, chat and channel messages and calendar events synced by the owner's apps (
 
 ### Manage contacts
 
-**Contacts.** Everyone you share with becomes a contact: 5 per account unless you choose otherwise, counted as unique people across all your spaces and items. One past the limit gets 409 `CONTACT_LIMIT`. Allocations serialise on the account row (`ensureContact`). Removing a contact first revokes their memberships and item shares in every space you own (`removeContact`).
+**Contacts.** Everyone you share with becomes a contact: 5 per account, counted as unique people across all your spaces and items. One past the limit gets 409 `CONTACT_LIMIT`. Allocations serialise on the account row (`ensureContact`). Removing a contact first revokes their memberships and item shares in every space you own (`removeContact`).
 
 The limit dialog (`components/sharing/sharing-limits.tsx`) offers **Remove and revoke access**.
 
