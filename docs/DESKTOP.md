@@ -66,7 +66,7 @@ The local database stays on the computer as the runner's.
 ### 1.4 With an account
 
 - The window opens `appUrl` from `mode.json` (`/today`) after the start page checks it can be reached; otherwise it shows the offline page.
-- On the account's pages `window.__ENSEMBLE_DESKTOP__` carries the version, platform, mode, title bar kind and zoom level, without `apiBase`. Those pages may call `show_account`, `open_in_browser`, `install_update`, `page_frame`, `reveal_download` and `zoom` (and `app_menu` on Windows and Linux), and move, minimise, maximise and close the window (`capabilities/updates.json`, `app-menu.json`, §3.1), nothing else. The launch token stays on the bundled Hub's own origin (§3.1).
+- On the account's pages `window.__ENSEMBLE_DESKTOP__` carries the version, platform, mode, title bar kind and zoom level, without `apiBase`. Those pages may call `show_account`, `open_in_browser`, `install_update`, `page_frame`, `reveal_download`, `zoom` and `awake` (and `app_menu` on Windows and Linux), and move, minimise, maximise and close the window (`capabilities/updates.json`, `app-menu.json`, §3.1), nothing else. The launch token stays on the bundled Hub's own origin (§3.1).
 - Signing in: the login page shows **Continue in your browser**, which opens the start page's sign-in (scope `web` alone once paired). Google, GitHub and Microsoft sign-in do not complete inside an embedded window.
 - Connecting an app (OAuth, or an MCP server's sign-in) opens the same Ensemble page in the system browser, where the connection finishes: providers' sign-in pages only work in a browser. The window shows the connection on return.
 - The Nodes tab shows Ensemble Node in the window, as on the web (§3.1, embedded frames). Node's pages opened from anywhere in the window open there too, without reloading the Hub. Node hides its own **Open in a new window** there. When Node does not load, the tab offers **Retry** and **Open in your browser** (an app that cannot open Node's site itself sends a new window to the browser).
@@ -308,7 +308,7 @@ Capabilities (`src-tauri/capabilities/`): the app's own pages (start page and bu
 
 The official site `https://app.ensemblework.com` may call only `install_update`, `show_account`, `open_in_browser` (its own pages and its Node site's), `page_frame`, `reveal_download`, `zoom` and `awake`.
 
-`awake` (`src-tauri/src/tray.rs`) passes keep awake to this computer's runtime: read the status, change `enabled`, `lid`, `mute` or `maxHours` (nothing else is accepted), sleep now, or the macOS setup. `__ENSEMBLE_DESKTOP__.awake` is true when the app reaches a local runtime, which is when Settings shows Keep awake. The tray reads `GET /api/desktop/awake` every 4 seconds; its Settings item asks the Hub to open the section (`__ENSEMBLE_HUB__.openSettings('keep-awake')`, `components/shell/desktop-host.tsx`), or loads its address in an older Hub.
+`awake` (`src-tauri/src/tray.rs`) passes keep awake to this computer's runtime: read the status, change `enabled`, `lid`, `mute` or `maxHours` (nothing else is accepted), or the macOS setup. Sleep now is the tray's alone, never a page's. `__ENSEMBLE_DESKTOP__.awake` is true when the app reaches a local runtime, which is when Settings shows Keep awake. The tray reads `GET /api/desktop/awake` every 4 seconds; its Settings item asks the Hub to open the section (`__ENSEMBLE_HUB__.openSettings('keep-awake')`, `components/shell/desktop-host.tsx`), or loads its address in an older Hub.
 
 Both may move the window, maximise it on a double-click, minimise, maximise and close it, and read whether it is maximised or full screen (`core:window:allow-start-dragging`, `allow-internal-toggle-maximize`, `allow-minimize`, `allow-toggle-maximize`, `allow-close`, `allow-is-maximized`, `allow-is-fullscreen`); no other window permission. On Windows and Linux both may also call `app_menu` (`capabilities/app-menu.json`); macOS has no use for it.
 
@@ -387,7 +387,9 @@ Never left awake (`journal.ts`, `guard.ts`, `engine.ts`):
 4. What is not a change (`caffeinate`, the logind inhibitor, `SetThreadExecutionState`) ends with the runtime's process.
 5. A `disablesleep 1` that another tool set is left alone. Switching keep awake off removes the guard once nothing is recorded.
 
-The local routes (`awake/index.ts`, desktop runtime only, owner only): `GET /api/desktop/awake` (settings, state, active runs, the status line both trays show, lid, battery, heat), `PUT /api/desktop/awake` (settings), `POST /api/desktop/awake/sleep` (end the hold and sleep now), `POST /api/desktop/awake/setup` (macOS: the administrator prompt that installs the rule).
+The local routes (`awake/index.ts`, desktop runtime only, owner only): `GET /api/desktop/awake` (settings, state, active runs, the status line both trays show, lid, battery, heat), `PUT /api/desktop/awake` (settings), `POST /api/desktop/awake/sleep` (end the hold and sleep now), `POST /api/desktop/awake/release` (the app is quitting: end the hold and put everything back before it stops the runtime), `POST /api/desktop/awake/setup` (macOS: the administrator prompt that installs the rule).
+
+Quitting the app (its menu, the tray, Cmd or Ctrl+Q) asks its own runtime to release first and waits up to 5 seconds; after the runtime has stopped, anything still recorded is put back by the app itself (`restore_awake` in `src-tauri/src/sidecar.rs`: `restore.sh`, or the helper's restore mode on Windows). On Linux the tray needs the AppIndicator library (`libayatana-appindicator3-1`, which the `.deb` depends on); without it the app runs with no tray.
 
 ### 2. Run it
 

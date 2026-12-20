@@ -33,6 +33,5 @@ async function call<T>(request: Record<string, unknown>): Promise<T> {
 export const appAwake = {
   status: () => call<AwakeStatus>({ action: "get" }),
   save: (patch: AwakeSettingsPatch) => call<AwakeStatus>({ action: "set", patch }),
-  sleep: () => call<{ ok: boolean }>({ action: "sleep" }),
   setup: () => call<AwakeStatus>({ action: "setup" }),
 };

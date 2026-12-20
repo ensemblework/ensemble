@@ -249,8 +249,11 @@ pub fn run() {
             {
                 desktop::install_menu(app)?;
                 // Keep awake's status and switch in the menu bar or notification area (docs/DESKTOP.md §12).
-                if let Err(error) = tray::install(app.handle()) {
-                    eprintln!("ensemble desktop: no tray icon: {error}");
+                // A tray that cannot start (a desktop without a tray, a library that panics) leaves the app as it was.
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tray::install(app.handle()))) {
+                    Ok(Err(error)) => eprintln!("ensemble desktop: no tray icon: {error}"),
+                    Err(_) => eprintln!("ensemble desktop: no tray icon: the tray could not start"),
+                    Ok(Ok(())) => {}
                 }
                 // The page's top bar is the title bar, so there is no menu bar under it: the
                 // menu opens from the top bar's menu button (`app_menu`). Removed, not hidden:
