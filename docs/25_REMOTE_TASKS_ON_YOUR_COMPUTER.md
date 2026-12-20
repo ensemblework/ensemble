@@ -518,6 +518,8 @@ The wait is for package upgrades, which remove the launcher for a moment (Homebr
 
 ## 3. Lease, heartbeat and interruption
 
+While runs are active the runtime keeps the computer awake, the lid closed included, so a task assigned from the web or a phone is not cut off by sleep; it lets the computer sleep once they finish ([DESKTOP §12](DESKTOP.md#12-keep-awake-while-ensemble-works)).
+
 `devices/constants.ts` sets a **120-second lease** and a **90-second online window**; the computer heartbeats every 30 s (`remote/contract.ts`). A cloud run's lease is 14 days (`CLOUD_LEASE_MS`), renewed by each sync and never shortened by a heartbeat ([43](43_CLOUD_RUNS.md#data-and-protocol)). Heartbeats and progress extend only a held lease, and the scheduler sweeps expiry, so the interruption shown can lag the expiry by up to a minute.
 
 Claims and writes are fenced by device and lease token: another device or a stale token cannot complete the job. A missed lease marks the attempt Interrupted, settles open run and decision state and keeps partial work. Sleep, app exit and network loss are interruptions, not completion.

@@ -147,13 +147,36 @@ Installs older than 0.4.0 cannot update in-app; install the current version once
 
 Find your local data and configuration in the operating-system folder below. These paths use the app identifier `com.ensemblework.desktop`.
 
-| OS | Data (`api.json`, `runtime.lock`, `mode.json`, `zoom.json`, `pglite/`, `secret.key`, `backups/`, `remote.json`, `logs/sidecar.log`, `diagnostics/`; mode 0700 on Unix) | Config (`site.json`, `motion.json`) |
+| OS | Data (`api.json`, `runtime.lock`, `mode.json`, `zoom.json`, `awake.json`, `awake/`, `pglite/`, `secret.key`, `backups/`, `remote.json`, `logs/sidecar.log`, `diagnostics/`; mode 0700 on Unix) | Config (`site.json`, `motion.json`) |
 |---|---|---|
 | macOS | `~/Library/Application Support/com.ensemblework.desktop` | same |
 | Windows | `%APPDATA%\com.ensemblework.desktop` | same |
 | Linux | `$XDG_DATA_HOME/com.ensemblework.desktop` or `~/.local/share/com.ensemblework.desktop` | `$XDG_CONFIG_HOME/com.ensemblework.desktop` or `~/.config/com.ensemblework.desktop` |
 
 Webview cookies and storage are kept by the system webview, separate from `site.json`.
+
+## 12. Keep awake while Ensemble works
+
+While Ensemble's runs are active on this computer, it does not sleep: not when it sits idle with the lid open, and not when the lid is closed. When the last run finishes, Ensemble waits two minutes (so a run that starts right after finds the computer awake), then lets go and the computer's own sleep settings apply: a closed laptop goes to sleep. With nothing running it sleeps as usual. Only Ensemble's own work counts; other apps are never paused or managed.
+
+A run here is an agent run on this computer (waiting to start, running, stopping or asking you), an assistant turn the web gave this computer, or a chat turn streaming from this computer (the CLI's chat included). The desktop app's runtime and the CLI runner hold sleep the same way: it is the runtime's work (§3.3), so whichever runs it, it holds.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Keep awake while Ensemble works | On | Off: the computer sleeps as usual, runs or not |
+| Also when the lid closes | On | Off: only idle sleep is held; closing the lid sleeps |
+| Mute when the lid closes | On | While Ensemble keeps a closed lid awake, every sound output that is on is muted; opening the lid turns back on the outputs it muted that are still muted. A closed lid with another display on is a desk, not a bag: nothing is muted there |
+| Longest hold | 2 hours | 1 to 24 hours; after it, the hold ends until the runs finish |
+
+The settings belong to this computer, not the account: `awake.json` in the data folder (§4), shared by the app and the CLI ([`ensemble awake`](26_CLI.md#keep-the-computer-awake-while-ensemble-works)).
+
+The hold also ends, and the computer's own sleep settings apply:
+
+- on battery below 20% (it resumes at 23% or on power);
+- when the computer runs too hot: macOS reports its thermal state as serious or critical; on Linux a thermal zone reaches its own `hot` trip point, comes within 15 °C of its `critical` one, or a processor zone reaches 95 °C; on Windows an ACPI thermal zone reaches 90 °C. Heat ends the hold until the runs finish;
+- after the longest hold.
+
+macOS needs one administrator approval before it can hold a closed lid: `ensemble awake setup` in a terminal (sudo asks for your password). It installs `/etc/sudoers.d/ensemble-awake`, which lets your user run exactly `pmset -a disablesleep 1` and `pmset -a disablesleep 0` as root, nothing else. Until then idle sleep is still held and the status says *keeping awake (not on lid close)*. To undo it: `sudo rm /etc/sudoers.d/ensemble-awake`. Linux and Windows need no administrator rights.
 
 ## 11. Limits
 
@@ -334,6 +357,31 @@ The sidecar receives `ENSEMBLE_INSTALL_PATH`, the installed executable. If that 
 
 The Ensemble menu's **Export diagnostics** (on Windows and Linux under the title bar's ⋮ button) writes a redacted report to `diagnostics/ensemble-diagnostics-<time>.txt` in the data folder.
 
+### 12. Keep awake: how it holds and lets go
+
+The engine runs in every runtime (`apps/hub-api/src/awake/`, started by `startHub` in `src/index.ts`): it checks every 5 seconds how many runs are active (`work.ts`: local `WorkspaceJob` rows in `queued`, `claimed`, `running`, `stopping` or `waiting_approval`, the web's assistant turns in `remote/assistant.ts`, and `POST /api/assistant/turn` responses still open), decides with `policy.ts`, and holds with the system's own tools. The CLI's admin-only runtime only undoes what a crash left; it never holds. `ENSEMBLE_KEEP_AWAKE=off` keeps a runtime from holding at all.
+
+| | macOS (`darwin.ts`) | Linux (`linux.ts`) | Windows (`windows.ts`) |
+| --- | --- | --- | --- |
+| Idle sleep | `caffeinate -i -w <runtime pid>` | A logind block inhibitor, `systemd-inhibit --what=handle-lid-switch:sleep:idle` (no `handle-lid-switch` when lid close is off), whose command is `tail --pid=<runtime pid>`; where GNOME runs, also `gnome-session-inhibit --inhibit suspend`, as GNOME suspends on idle by its own session's inhibitors | `SetThreadExecutionState` in a PowerShell helper (`awake/helper.ps1`, C# compiled by `Add-Type`) |
+| Lid close | `sudo -n pmset -a disablesleep 1`, checked with `pmset -g`, through the sudoers rule above | The same inhibitor's `handle-lid-switch` (logind honours it even with `LidSwitchIgnoreInhibited`) | The active plan's lid action set to Do nothing on AC and battery (`powercfg /setacvalueindex` and `/setdcvalueindex … SUB_BUTTONS LIDACTION 0`), the previous values put back after |
+| Lid closed after the hold ends, no other display | `pmset sleepnow` | logind keeps checking a closed lid and suspends by itself | The plan's own lid action: sleep or hibernate (`SetSuspendState`) |
+| Lid and displays | `ioreg` `AppleClamshellState`; displays from `NSScreen` | logind `LidClosed` and `Docked` | The lid switch power notification; external displays from `QueryDisplayConfig` |
+| Battery | `pmset -g batt` | `/sys/class/power_supply` | `GetSystemPowerStatus` |
+| Heat | `NSProcessInfo.thermalState` | `/sys/class/thermal` | The `Thermal Zone Information` counters |
+| Mute | The default output, through AppleScript | Each output, with `pactl`, else `wpctl` | Each active output, through Core Audio |
+| Guard | LaunchAgent `com.ensemblework.awake-guard` (`~/Library/LaunchAgents`), every minute | systemd user timer `ensemble-awake-guard.timer`, every minute | Task Scheduler task `Ensemble Keep Awake Guard` at sign-in, and the helper itself while it runs |
+
+Never left awake (`journal.ts`, `guard.ts`, `engine.ts`):
+
+1. Before a change that outlives the runtime's process (macOS `disablesleep`, the Windows lid action, muting), the runtime writes it to `awake/journal.json` in the data folder, and on macOS and Linux the same undo as `awake/restore.sh`.
+2. It undoes them when the hold ends, when the runtime stops, and at the next start of any runtime after a crash. A journal that cannot be read is renamed `journal.json.unreadable-<time>` and left alone.
+3. While holding it renews `awake/lease` every minute, for three minutes. The guard (`awake/guard.sh` on macOS and Linux, `helper.ps1 -Guard` on Windows) undoes the recorded changes once the lease has lapsed, that is, once the runtime stopped renewing it. A closed lid is held on macOS only once the guard is in place. On Windows the helper also undoes them as soon as the runtime's process is gone or its lease lapses.
+4. What is not a change (`caffeinate`, the logind inhibitor, `SetThreadExecutionState`) ends with the runtime's process.
+5. A `disablesleep 1` that another tool set is left alone. Switching keep awake off removes the guard once nothing is recorded.
+
+The local routes (`awake/index.ts`, desktop runtime only, owner only): `GET /api/desktop/awake` (settings, state, active runs, the status line both trays show, lid, battery, heat), `PUT /api/desktop/awake` (settings), `POST /api/desktop/awake/sleep` (end the hold and sleep now), `POST /api/desktop/awake/setup` (macOS: the administrator prompt that installs the rule).
+
 ### 2. Run it
 
 Install Rust 1.87 or newer and the Tauri system libraries (WebKitGTK 4.1 on Linux, WebView2 on Windows, the system WebKit on macOS). On Linux the Edit menu (Cut, Copy, Paste, Select All) needs libxdo: build with `libxdo-dev` (`libxdo-devel` on Fedora). From the repo root:
@@ -419,7 +467,8 @@ An override uses that origin's backend and sign-in; local data is not moved (§1
 | Shell unit tests (navigation, framed sites and Node's Hub paths, the zoom's steps, bounds and file, where the traffic lights go, the init script's origin guard, modes, assets, sidecar, diagnostics) | `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml` |
 | The page script's zoom keys and wheel in a page (after the page's own listeners, by the key as typed, the macOS menu's keys left to it) | `cd apps/hub-web && node --import tsx --test components/shell/frame-script.test.ts` |
 | The window's state as the app tells it, in a page (in and out of full screen at 150%, maximised and restored; the page asks the window nothing) | `cd apps/hub-web && node --import tsx --test components/shell/window-frame.test.tsx` |
-| Sidecar, runtime lock, user PATH, the local database in UTC on a computer in another zone | `pnpm --filter @ensemble/hub-api test` |
+| Sidecar, runtime lock, user PATH, the local database in UTC on a computer in another zone; keep awake's policy, per-system readers and commands, journal, guard script and engine | `pnpm --filter @ensemble/hub-api test` |
+| Keep awake for real on this computer: hold, check with the system's own tools, mute and unmute, let go, check everything is back | `cd apps/hub-api && npx tsx scripts/awake-smoke.ts [--mute]` |
 | Prisma's Rust-free client on PGlite (the Windows arm64 sidecar) | `cd apps/hub-api && npx tsx --test src/lib/pglite-adapter.test.ts` |
 | Moving local data into an account (ids, merges, hostile rows, the transfer key) | `cd apps/hub-api && npx tsx --test src/transfer/transfer.integration.test.ts src/routes/cli-auth.integration.test.ts` |
 | WebKit and Chromium clicks against the export | `pnpm desktop:e2e` |

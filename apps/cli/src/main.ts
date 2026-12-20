@@ -16,6 +16,8 @@ import { VERSION } from "./version.js";
 import { signIn, signOut } from "./login.js";
 import { resolveCliPaths, readJsonFile } from "./paths.js";
 import { openBrowser } from "./browser.js";
+import { formatAwake, getAwake, macSetupCommand, parseAwakeArgs, setAwake, sleepNow } from "./awake.js";
+import { AWAKE_SUDOERS_FILE } from "@ensemble/shared-types/awake";
 import type { CliPaths } from "./paths.js";
 import {
   ALREADY_RUNNING_EXIT,
@@ -97,6 +99,7 @@ Usage:
   ensemble approvals [status] | on | off | websites [ask|allow]
   ensemble browse [status] | on | off
   ensemble evidence [status] | on | off
+  ensemble awake [status] [--json] | on | off | lid on|off | mute on|off | max-hours <hours> | setup | sleep
   ensemble web [status] | files|edit|terminal on|off
   ensemble hooks [list] | connect <tool> | disconnect <tool>
   ensemble sandbox [status] | setup
@@ -131,6 +134,8 @@ const HELP_BY_COMMAND: Record<string, string> = Object.fromEntries(Object.entrie
     "Usage: ensemble approvals [status] | on | off | websites [ask|allow]\nOn (default): you can approve anything for this computer from the web or phone, and the mode, internet and limits chosen there apply here.\n`websites`: allow (default) lets your nodes open and capture public web sites without asking; ask makes them ask you once per site first. This computer's own addresses and its network's (a router, a NAS) always ask.",
   browse:
     "Usage: ensemble browse [status] | on | off\nOn (default): Ensemble on the web shows the files of tasks run here: the text of the files a run changed, sent when it ends, and any file or folder in a task's folder, read from here when you open it. Never git's own files or files of keys and secrets.",
+  awake:
+    "Usage: ensemble awake [status] [--json] | on | off | lid on|off | mute on|off | max-hours <hours> | setup | sleep\nKeep this computer awake while Ensemble's runs are active here (on by default), with the lid open or closed; it sleeps as usual once they finish. The hold ends below 20% battery on battery, when the computer runs too hot, or after the longest hold (2 hours by default).\n  on | off          keep awake while Ensemble works\n  lid on|off        also when the lid is closed (on by default)\n  mute on|off       mute the sound while the lid is closed and Ensemble keeps it awake (on by default)\n  max-hours <h>     the longest one hold lasts, 1 to 24 whole hours\n  setup             macOS: lets Ensemble hold a closed lid; asks for your password once\n  sleep             end the hold and put the computer to sleep now\nThese settings are this computer's own, shared with the Ensemble app here.",
   evidence:
     "Usage: ensemble evidence [status] | on | off\nOn (default): files a run's agent attaches for you (screenshots, reports, logs), and the screenshots and videos a run or a node captures here, go to Ensemble on the web, for you only. Off: they stay on this computer, and the web shows their names as on this computer, not uploaded. Keys, .env files and anything holding a saved secret are never attached.",
   web:
@@ -795,6 +800,36 @@ async function commandBrowse(args: string[]): Promise<void> {
   );
 }
 
+async function commandAwake(args: string[]): Promise<void> {
+  if (args.includes("--help") || args.includes("-h")) return void console.log(HELP_BY_COMMAND.awake);
+  const parsed = parseAwakeArgs(args);
+  if ("error" in parsed) throw new Error(`${parsed.error}\n${HELP_BY_COMMAND.awake}`);
+  const sidecarDir = resolveSidecarDir(import.meta.url);
+  if (!(await sidecarAvailable(sidecarDir))) throw new Error(NO_RUNNER);
+  if (parsed.kind === "setup") {
+    if (process.platform !== "darwin") {
+      console.log("Nothing to set up here: Ensemble holds a closed lid on this computer without admin rights.");
+      return;
+    }
+    const { userInfo } = await import("node:os");
+    const { spawnSync } = await import("node:child_process");
+    console.log("Ensemble asks macOS, once, to let it run exactly `pmset -a disablesleep 1` and `0` (sudo asks for your password).");
+    const setup = macSetupCommand(userInfo().username);
+    const result = spawnSync(setup.command, setup.args, { stdio: "inherit" });
+    if (result.status !== 0) throw new Error("The setup did not finish. Nothing was changed.");
+    console.log(`Done. While Ensemble's runs are active, this Mac stays awake with the lid closed. Undo: sudo rm ${AWAKE_SUDOERS_FILE}`);
+    return;
+  }
+  if (parsed.kind === "sleep") {
+    const runner = await runningRunner(resolveCliPaths());
+    if (!runner) throw new Error(`Ensemble is not running, so it is not keeping this computer awake.`);
+    await sleepNow(runner);
+    return;
+  }
+  const status = await withAdminApi({ sidecarDir, run: (discovery) => (parsed.kind === "set" ? setAwake(discovery, parsed.patch) : getAwake(discovery)) });
+  console.log(parsed.kind === "status" && parsed.json ? JSON.stringify(status, null, 2) : formatAwake(status, COMMAND));
+}
+
 async function commandEvidence(args: string[]): Promise<void> {
   if (args.includes("--help") || args.includes("-h")) return void console.log(HELP_BY_COMMAND.evidence);
   const subcommand = args[0] ?? "status";
@@ -1164,6 +1199,8 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
       return commandBrowse(rest);
     case "evidence":
       return commandEvidence(rest);
+    case "awake":
+      return commandAwake(rest);
     case "web":
       return commandWeb(rest);
     case "tools":
