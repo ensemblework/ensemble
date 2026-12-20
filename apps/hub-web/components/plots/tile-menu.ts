@@ -9,6 +9,7 @@ import { figureBytes } from "@/lib/plots/figure-file";
 import { renderPlot } from "@/lib/plots/render";
 import { tileScript, tileSource } from "@/lib/plots/tile-code";
 import type { ToastOptions } from "@/lib/toast-bus";
+import { saveBlob } from "@/lib/save-blob";
 
 export type TileMenuDeps = {
   tile: WorkspaceTile;
@@ -34,14 +35,7 @@ const CHART_ASKS = [
 
 const fileName = (title: string, format: string) => `${(title || "chart").replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "chart"}.${format}`;
 
-function save(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+const save = saveBlob;
 
 /** What a tile's menus do: its ⋯ menu and its right-click menu run the same actions. */
 export function plotTileActions(deps: TileMenuDeps) {
