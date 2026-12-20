@@ -235,7 +235,11 @@ export function matplotlibSource(args: {
     if (datedAxis) {
       emitDateTicks(lines, "ax", config.xTickMax);
       if (config.xTickRotate) lines.push(`plt.setp(ax.get_xticklabels(), rotation=${num(config.xTickRotate)})`);
-    } else if (!grouped) emitTicks(lines, "ax.xaxis", "x", config, xPlan, xColumnNumeric(args.columns, x) || !x || (config.xLog && !xDate), config.xLog && !xDate);
+    } else if (!grouped) {
+      // Thinned first: a rotation set afterwards reaches the labels that stay.
+      if (xDate) emitThinDateLabels(lines, "ax");
+      emitTicks(lines, "ax.xaxis", "x", config, xPlan, xColumnNumeric(args.columns, x) || !x || (config.xLog && !xDate), config.xLog && !xDate);
+    }
     emitTicks(lines, "ax.yaxis", "y", config, yPlan, true, config.yLogLeft);
     if (right) emitTicks(lines, "ax_right.yaxis", "y", config, yPlanRight, true, config.yLogRight);
     emitGrid(lines, "ax", config, dark);
@@ -293,20 +297,40 @@ function xColumnNumeric(columns: PlotColumn[], name: string | null): boolean {
   return column?.type === "number";
 }
 
-/** Marks drawn at a position along x: a date column there becomes real dates, not text or milliseconds. */
-const DATED_MARKS = new Set(["line", "area", "stacked-area", "step", "scatter", "bubble", "combo"]);
+/**
+ * Marks drawn at a position along x: a date column there becomes real dates, not text or milliseconds.
+ * The canvas draws bars and combo charts on categories, one per date, so the export does too.
+ */
+const DATED_MARKS = new Set(["line", "area", "stacked-area", "step", "scatter", "bubble"]);
 
 /**
- * Turns a date column into dates. Cells arrive as text from a file, or as UTC milliseconds in rows the
- * canvas drew; bars keep one label per bar, so they get the date as short text.
+ * Turns a date column into dates. Cells arrive as text from a file, as UTC milliseconds in rows the
+ * canvas drew, or as plain years (2024), which are that year's first day. Bars keep one bar per date,
+ * so they get a label that differs for every date, as the canvas labels them (`dateLabels` in
+ * plots-frame.ts): "Oct 2026" when each date is in its own month, "Oct 5" within a year, else the full date.
  */
 function emitDateColumn(lines: string[], frame: string, column: string, asLabels: boolean): void {
   const ref = `${frame}[${py(column)}]`;
-  lines.push(`${ref} = pd.to_datetime(${ref}, unit="ms") if pd.api.types.is_numeric_dtype(${ref}) else pd.to_datetime(${ref}, errors="coerce")`);
+  lines.push(`if pd.api.types.is_numeric_dtype(${ref}):`);
+  lines.push(`    _v = ${ref}`);
+  lines.push(`    ${ref} = pd.to_datetime(_v.round().astype("Int64").astype(str), format="%Y", errors="coerce") if _v.dropna().between(1000, 9999).all() else pd.to_datetime(_v, unit="ms")`);
+  lines.push("else:");
+  lines.push(`    ${ref} = pd.to_datetime(${ref}, errors="coerce")`);
   if (!asLabels) return;
-  // As the canvas labels them: "Oct 5", or "Oct 2026" when the bars span three months or more.
-  lines.push(`_span = (${ref}.max() - ${ref}.min()).days if ${ref}.notna().any() else 0`);
-  lines.push(`${ref} = ${ref}.dt.strftime("%b %Y") if _span >= 90 else ${ref}.dt.strftime("%b ") + ${ref}.dt.day.astype("Int64").astype(str)`);
+  lines.push(`_days = ${ref}.dropna().drop_duplicates()`);
+  lines.push(`_span = (_days.max() - _days.min()).days if len(_days) else 0`);
+  lines.push(`if len(_days) and _days.dt.to_period("M").nunique() == len(_days):`);
+  lines.push(`    ${ref} = ${ref}.dt.strftime("%b %Y")`);
+  lines.push("elif _span < 365:");
+  lines.push(`    ${ref} = ${ref}.dt.strftime("%b ") + ${ref}.dt.day.astype("Int64").astype(str)`);
+  lines.push("else:");
+  lines.push(`    ${ref} = ${ref}.dt.strftime("%Y-%m-%d")`);
+}
+
+/** Many bars over dates: every bar keeps its slot, and about eight of their labels are shown. */
+function emitThinDateLabels(lines: string[], axis: string): void {
+  lines.push("from matplotlib.ticker import MaxNLocator");
+  lines.push(`${axis}.xaxis.set_major_locator(MaxNLocator(nbins=8, integer=True))`);
 }
 
 /** Date ticks matplotlib places and names for the span shown ("Oct", "Nov", "2026"). */
@@ -865,6 +889,7 @@ export function matplotlibPanels(
           lines.push(`_ax.errorbar(${frame}[${py(panel.x)}], ${frame}[${py(y)}], yerr=pd.to_numeric(${frame}[${py(series.error)}], errors="coerce"), fmt="none", ecolor=${py(color)}, elinewidth=0.8, capsize=2)`);
         }
       });
+      if (panel.xDate && draw === "bar") emitThinDateLabels(lines, "_ax");
       if (draw === "bar") {
         lines.push("for _label in _ax.get_xticklabels():");
         lines.push("    _label.set_rotation(28)");

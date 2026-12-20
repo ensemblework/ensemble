@@ -180,3 +180,27 @@ test("a date column on x draws as dates in a tile's script and in the canvas fig
   const drawn = render(figure, dated.datasets);
   assert.equal(drawn.error, undefined, drawn.stderr);
 });
+
+test("bars over 19 weeks export as 19 bars with labels that differ, in a tile and in the canvas figure", { skip: !pythonReady && "the agent runtime's Python is not installed here" }, () => {
+  const day = 86_400_000;
+  const start = Date.parse("2026-07-06");
+  const orders = {
+    id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    name: "orders",
+    columns: [{ name: "week", type: "date" as const }, { name: "orders", type: "number" as const }],
+    rows: Array.from({ length: 19 }, (_, index) => [new Date(start + index * 7 * day).toISOString().slice(0, 10), 100 + index]),
+  };
+  const pool = [...datasets, orders];
+  const tile = tileSchema.parse({ id: "w", chart: "bar", title: "Weekly orders", xRef: columnRef(orders.id, "week"), yRefs: [columnRef(orders.id, "orders")], series: [{ y: "orders", axis: "left" }] });
+  const count = "\nprint(len(ax.patches), len(set(label.get_text() for label in ax.get_xticklabels())), ax.get_xticklabels()[0].get_text())\n";
+  const own = render(`${tileSource(tile, { datasets: pool, links: {} })}${count}`, pool) as { error?: string; stderr: string; stdout?: string };
+  assert.equal(own.error, undefined, own.stderr);
+  const [bars, labels] = String(own.stdout).trim().split(" ");
+  assert.equal(Number(bars), 19, "every week keeps its own bar");
+  assert.ok(Number(labels) >= 4 && Number(labels) <= 10, `a readable number of distinct labels: ${own.stdout}`);
+
+  const panels = canvasPanels([tile], { datasets: pool, links: {}, inline: false });
+  const figure = render(`${matplotlibPanels(panels, {})}\nprint(len(axes[0].patches))\n`, pool) as { error?: string; stderr: string; stdout?: string };
+  assert.equal(figure.error, undefined, figure.stderr);
+  assert.equal(String(figure.stdout).trim(), "19");
+});

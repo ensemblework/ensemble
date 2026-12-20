@@ -4,6 +4,7 @@ import {
   maxOf,
   minOf,
   buildSeries,
+  dateLabeler,
   histogram,
   kde,
   lttb,
@@ -594,7 +595,11 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
           const { axis: _axis, ...rest } = owned(line);
           return rest;
         });
-        const verticalNotes = axisIndex === 0 ? notes.lines.filter((line) => owned(line).xAxis !== undefined) : [];
+        // On a time axis a date written as text is that day in UTC, as the dates themselves are.
+        const verticalNotes = (axisIndex === 0 ? notes.lines.filter((line) => owned(line).xAxis !== undefined) : []).map((line) => {
+          const at = owned(line).xAxis;
+          return numericX && dateX && typeof at === "string" && Number.isFinite(Date.parse(at)) ? { ...(line as object), xAxis: Date.parse(at) } : line;
+        });
         return {
           symbol: "none",
           z: 8,
@@ -672,8 +677,8 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
       },
     };
   };
-  const categoryTimes = dateX ? categories.map(Number).filter(Number.isFinite) : [];
-  const categorySpan = categoryTimes.length ? maxOf(categoryTimes) - minOf(categoryTimes) : 0;
+  // One category per date: labels that differ for every date, and only as many as fit.
+  const categoryLabel = dateX ? dateLabeler(categories.map(Number)) : null;
   const categoryAxis = {
     type: "category",
     data: categories,
@@ -685,9 +690,9 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
     axisLabel: {
       ...axis.axisLabel,
       ...sideBits("x", false).axisLabel,
-      interval: 0,
-      hideOverlap: false,
-      ...(dateX ? { formatter: (item: string | number) => (Number.isFinite(Number(item)) ? dateTick(Number(item), categorySpan) : String(item)) } : {}),
+      interval: categoryLabel ? "auto" : 0,
+      hideOverlap: Boolean(categoryLabel),
+      ...(categoryLabel ? { formatter: (item: string | number) => (Number.isFinite(Number(item)) ? categoryLabel(Number(item)) : String(item)) } : {}),
     },
     axisLine: config.despine ? { show: true, lineStyle: { color: theme.muted } } : axis.axisLine,
   };
@@ -850,7 +855,7 @@ export function chartOption(frame: Frame, config: PlotConfig, theme: PlotTheme, 
   return {
     ...base,
     // The x title sits under the tick labels, outside what containLabel measures, so the slider and legend start below it.
-    grid: { left: leftTitle.pad, right: right ? Math.max(rightTitle.pad, 16) : 12, top: compact ? (showTitle ? 22 + (subtitled ? 14 : 0) : 16) : clearTop(showTitle ? 36 : 12), bottom: compact ? (longLabel ? 18 : 30) : (legendBottom ? 30 : 6) + (still ? 0 : SLIDER_BAND) + (xTitled ? 18 : 6), containLabel: true },
+    grid: { left: leftTitle.pad, right: right ? Math.max(rightTitle.pad, 16) : 12, top: compact ? (showTitle ? (subtitled ? titleRoom + 8 : 22) : 16) : clearTop(showTitle ? 36 : 12), bottom: compact ? (longLabel ? 18 : 30) : (legendBottom ? 30 : 6) + (still ? 0 : SLIDER_BAND) + (xTitled ? 18 : 6), containLabel: true },
     dataZoom: still ? [] : [
       { type: "inside", filterMode: "none", zoomOnMouseWheel: true, moveOnMouseMove: true },
       { type: "slider", filterMode: "none", height: 12, bottom: legendBottom ? 30 : 6, borderColor: theme.line, fillerColor: "rgba(127,127,127,0.12)", textStyle: { color: theme.muted, fontSize: 10 }, showDetail: false, showDataShadow: !heavy, brushSelect: false },
