@@ -17,6 +17,7 @@ import { usePlotTheme } from "@/lib/plots/theme";
 import { useToast } from "@/components/toast";
 import { Download, X } from "lucide-react";
 import { SplitHandle, useSplit } from "@/components/plots/split";
+import { saveBlob } from "@/lib/save-blob";
 
 const Code = dynamic(() => import("./code-pane").then((mod) => mod.PlotCodePane), { ssr: false });
 
@@ -260,13 +261,7 @@ function TileExport({ workspaceId, code, edited, toast }: { workspaceId: string 
     if (!workspaceId) return;
     try {
       const result = await renderPlot(workspaceId, { format, code });
-      const blob = figureBytes(format, result.data);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `tile.${format}`;
-      link.click();
-      URL.revokeObjectURL(url);
+      saveBlob(figureBytes(format, result.data), `tile.${format}`);
     } catch (error) {
       toast(error instanceof Error ? error.message : "Export failed.", { tone: "error" });
     }

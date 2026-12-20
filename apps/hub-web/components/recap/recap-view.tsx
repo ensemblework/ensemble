@@ -40,6 +40,7 @@ import { useSpaceAccess } from "@/lib/access";
 import { DailyChart, HeatStrip, SuccessRing, SurfaceDonut } from "./charts";
 import { addDays, dayMonth, duration, hourLabel, peakWindow, plural, shortDuration, weekdayLong } from "./format";
 import "./recap.css";
+import { saveBlob } from "@/lib/save-blob";
 
 const ACTIVE_NOTE = "Screen time while Ensemble is open and in use: your own activity, across your spaces. It is not hours worked, and nothing outside Ensemble is counted.";
 
@@ -113,13 +114,7 @@ function ExportMenu({ data }: { data: WeeklyRecap }) {
     }
   };
   const download = () => {
-    const blob = new Blob([data.markdown], { type: "text/markdown" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `ensemble-week-${data.start}.md`;
-    link.click();
-    URL.revokeObjectURL(url);
+    saveBlob(new Blob([data.markdown], { type: "text/markdown" }), `ensemble-week-${data.start}.md`);
   };
   return (
     <Popover
