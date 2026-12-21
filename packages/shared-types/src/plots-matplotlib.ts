@@ -217,8 +217,11 @@ export function matplotlibSource(args: {
     }
   }
   if (config.title) lines.push(`ax.set_title(${py(config.title)}, fontsize=10)`);
-  if (config.xTitle || x) lines.push(`ax.set_xlabel(${py(config.xTitle || x || "")})`);
-  if (config.yTitleLeft || config.series[0]) lines.push(`ax.set_ylabel(${py(config.yTitleLeft || sharedMeasure(config.series.filter((series) => series.axis !== "right").map((series) => series.y)))})`);
+  // Horizontal bars put the categories on y and the values on x, as the canvas does.
+  const sideways = config.chart === "bar-horizontal" || config.chart === "stacked-bar-horizontal";
+  const [categoryLabel, valueLabel] = sideways ? ["ax.set_ylabel", "ax.set_xlabel"] : ["ax.set_xlabel", "ax.set_ylabel"];
+  if (config.xTitle || x) lines.push(`${categoryLabel}(${py(config.xTitle || x || "")})`);
+  if (config.yTitleLeft || config.series[0]) lines.push(`${valueLabel}(${py(config.yTitleLeft || sharedMeasure(config.series.filter((series) => series.axis !== "right").map((series) => series.y)))})`);
   if (right) lines.push(`ax_right.set_ylabel(${py(config.yTitleRight || sharedMeasure(config.series.filter((series) => series.axis === "right").map((series) => series.y)))})`);
   const dark = Boolean(args.dark);
   const cartesian = config.chart !== "pie" && config.chart !== "donut" && !heatmap;
@@ -235,12 +238,16 @@ export function matplotlibSource(args: {
     if (datedAxis) {
       emitDateTicks(lines, "ax", config.xTickMax);
       if (config.xTickRotate) lines.push(`plt.setp(ax.get_xticklabels(), rotation=${num(config.xTickRotate)})`);
+    } else if (horizontal) {
+      // The categories (dates thinned to about eight labels) are on y; the value ticks go on x.
+      if (xDate) emitThinDateLabels(lines, "ax", "y");
+      emitTicks(lines, "ax.xaxis", "y", config, null, true, config.yLogLeft);
     } else if (!grouped) {
       // Thinned first: a rotation set afterwards reaches the labels that stay.
-      if (xDate) emitThinDateLabels(lines, "ax");
+      if (xDate) emitThinDateLabels(lines, "ax", "x");
       emitTicks(lines, "ax.xaxis", "x", config, xPlan, xColumnNumeric(args.columns, x) || !x || (config.xLog && !xDate), config.xLog && !xDate);
     }
-    emitTicks(lines, "ax.yaxis", "y", config, yPlan, true, config.yLogLeft);
+    if (!horizontal) emitTicks(lines, "ax.yaxis", "y", config, yPlan, true, config.yLogLeft);
     if (right) emitTicks(lines, "ax_right.yaxis", "y", config, yPlanRight, true, config.yLogRight);
     emitGrid(lines, "ax", config, dark);
     paintFigure(lines, dark, right ? ["ax", "ax_right"] : ["ax"]);
@@ -253,16 +260,18 @@ export function matplotlibSource(args: {
     : zeroMark(config.chart) || config.chart === "histogram";
   const zeroRight = config.chart === "combo" && config.series.some((series, index) => series.axis === "right" && zeroMark(series.mark ?? (index === config.series.length - 1 ? "line" : "bar")));
   const refsOn = (side: "left" | "right") => config.annotations.flatMap((note) => note.kind === "hline" && (note.axis === "right" ? "right" : "left") === side ? [note.y] : []);
+  // The value axis takes zero and the reference lines: x on horizontal bars, else y.
+  const valueSide = horizontal ? "x" : "y";
   const ylim = (axisName: string, zero: boolean, refs: number[]) => {
     if (!zero && !refs.length) return;
-    lines.push(`_lo, _hi = ${axisName}.get_ylim()`);
+    lines.push(`_lo, _hi = ${axisName}.get_${valueSide}lim()`);
     if (zero) lines.push("_lo = min(0, _lo)");
     for (const y of refs) {
       lines.push(`_lo = min(_lo, ${num(y)})`);
       lines.push(`_hi = max(_hi, ${num(y)})`);
     }
     lines.push("_span = (_hi - _lo) or 1");
-    lines.push(`${axisName}.set_ylim(_lo if ${zero ? "True" : "False"} else _lo - _span * 0.06, _hi + _span * 0.08)`);
+    lines.push(`${axisName}.set_${valueSide}lim(_lo if ${zero ? "True" : "False"} else _lo - _span * 0.06, _hi + _span * 0.08)`);
   };
   // A plan already includes zero and reference lines. The pad here would move the export off the preview.
   if (!yPlan && !config.yLogLeft) ylim("ax", zeroLeft, refsOn("left"));
@@ -327,10 +336,10 @@ function emitDateColumn(lines: string[], frame: string, column: string, asLabels
   lines.push(`    ${ref} = ${ref}.dt.strftime("%Y-%m-%d")`);
 }
 
-/** Many bars over dates: every bar keeps its slot, and about eight of their labels are shown. */
-function emitThinDateLabels(lines: string[], axis: string): void {
+/** Many bars over dates: every bar keeps its slot, and about eight of their labels are shown, on the category axis. */
+function emitThinDateLabels(lines: string[], axis: string, side: "x" | "y"): void {
   lines.push("from matplotlib.ticker import MaxNLocator");
-  lines.push(`${axis}.xaxis.set_major_locator(MaxNLocator(nbins=8, integer=True))`);
+  lines.push(`${axis}.${side}axis.set_major_locator(MaxNLocator(nbins=8, integer=True))`);
 }
 
 /** Date ticks matplotlib places and names for the span shown ("Oct", "Nov", "2026"). */
@@ -516,7 +525,9 @@ function emitTicks(lines: string[], axis: string, side: "x" | "y", config: PlotC
     if (minor) lines.push(`${axis}.set_minor_locator(AutoMinorLocator(${config.minorDivisions}))`);
   }
   if (rotate) {
-    const labels = side === "x" ? "ax.get_xticklabels()" : axis.startsWith("ax_right") ? "ax_right.get_yticklabels()" : "ax.get_yticklabels()";
+    // The labels of the axis these ticks are on: on horizontal bars the value ticks are on x.
+    const owner = axis.slice(0, axis.lastIndexOf("."));
+    const labels = axis.endsWith(".xaxis") ? `${owner}.get_xticklabels()` : `${owner}.get_yticklabels()`;
     lines.push(`plt.setp(${labels}, rotation=${num(rotate)})`);
   }
 }
@@ -889,7 +900,7 @@ export function matplotlibPanels(
           lines.push(`_ax.errorbar(${frame}[${py(panel.x)}], ${frame}[${py(y)}], yerr=pd.to_numeric(${frame}[${py(series.error)}], errors="coerce"), fmt="none", ecolor=${py(color)}, elinewidth=0.8, capsize=2)`);
         }
       });
-      if (panel.xDate && draw === "bar") emitThinDateLabels(lines, "_ax");
+      if (panel.xDate && draw === "bar") emitThinDateLabels(lines, "_ax", "x");
       if (draw === "bar") {
         lines.push("for _label in _ax.get_xticklabels():");
         lines.push("    _label.set_rotation(28)");

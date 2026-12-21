@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { columnRef, joinRef, matplotlibPanels, parseTableText, sampleTables, sampleTiles, tileSchema, type PoolDataset } from "@ensemble/shared-types";
+import { columnRef, defaultPlotConfig, joinRef, matplotlibPanels, matplotlibSource, parseTableText, sampleTables, sampleTiles, tileSchema, type PoolDataset } from "@ensemble/shared-types";
 import { DRIVER_PY } from "./browser-python";
 import { PLOT_HELPER } from "./python-sources";
 import { canvasPanels, canvasSource, loadNames, storedTileCode, tileScript, tileSource } from "./tile-code";
@@ -203,4 +203,32 @@ test("bars over 19 weeks export as 19 bars with labels that differ, in a tile an
   const figure = render(`${matplotlibPanels(panels, {})}\nprint(len(axes[0].patches))\n`, pool) as { error?: string; stderr: string; stdout?: string };
   assert.equal(figure.error, undefined, figure.stderr);
   assert.equal(String(figure.stdout).trim(), "19");
+});
+
+test("horizontal bars keep categories on y and value ticks on x, over dates too", { skip: !pythonReady && "the agent runtime's Python is not installed here" }, () => {
+  const day = 86_400_000;
+  const start = Date.parse("2026-07-06");
+  const weeks = { id: "ffffffff-ffff-4fff-8fff-ffffffffffff", name: "weeks", columns: [{ name: "week", type: "date" as const }, { name: "share", type: "number" as const }], rows: Array.from({ length: 19 }, (_, index) => [new Date(start + index * 7 * day).toISOString().slice(0, 10), 0.2 + index * 0.03]) };
+  const teams = { id: "abababab-abab-4bab-8bab-abababababab", name: "teams", columns: [{ name: "team", type: "category" as const }, { name: "share", type: "number" as const }], rows: [["Web", 0.4], ["API", 0.7], ["Data", 0.55]] };
+  const pool = [...datasets, weeks, teams];
+  const probe = "\nimport json\nprint(json.dumps({'y': [t.get_text() for t in ax.get_yticklabels()], 'x': [t.get_text() for t in ax.get_xticklabels()], 'bars': len(ax.patches), 'ylim': list(ax.get_ylim()), 'xlim': list(ax.get_xlim()), 'xlabel': ax.get_xlabel(), 'ylabel': ax.get_ylabel()}))\n";
+  const draw = (table: typeof weeks | typeof teams) => {
+    const config = { ...defaultPlotConfig(), chart: "bar-horizontal" as const, x: table.columns[0]!.name, series: [{ y: "share", axis: "left" as const }] };
+    const result = render(`${matplotlibSource({ datasetName: table.name, columns: table.columns, config })}${probe}`, pool) as { error?: string; stderr: string; stdout?: string };
+    assert.equal(result.error, undefined, result.stderr);
+    return JSON.parse(String(result.stdout).trim().split("\n").pop()!) as { y: string[]; x: string[]; bars: number; ylim: number[]; xlim: number[]; xlabel: string; ylabel: string };
+  };
+
+  const dated = draw(weeks);
+  assert.equal(dated.bars, 19, "every week keeps its bar");
+  const dateLabels = dated.y.filter(Boolean);
+  assert.ok(dateLabels.length >= 4 && dateLabels.length <= 10 && dateLabels.every((label) => /^[A-Z][a-z]{2} \d{1,2}$/.test(label)), `the category axis is thinned dates: ${dateLabels.join(", ")}`);
+  assert.ok(dated.x.filter(Boolean).length >= 4, `the value axis keeps its own ticks, not whole numbers only: ${dated.x.join(", ")}`);
+  assert.ok(dated.x.some((label) => /\./.test(label)), "values between 0.2 and 0.74 get fractional ticks");
+
+  const plain = draw(teams);
+  assert.deepEqual(plain.y.filter(Boolean), ["Web", "API", "Data"], "category names, not numbers");
+  assert.ok(plain.ylim[0]! < -0.3, "the first bar is not cut off by a zero limit on the category axis");
+  assert.equal(plain.xlim[0], 0, "the value axis starts at zero");
+  assert.deepEqual([plain.ylabel, plain.xlabel], ["team", "share"], "the titles follow their axes");
 });
