@@ -46,10 +46,11 @@ function inline(text: string): PageNode[] {
     }
     plain(value.slice(at), marks);
   };
-  /** A highlight keeps the bold, italic, links and equations inside it. */
+  /** A highlight keeps the bold, italic, links and equations inside it; a highlight inside it keeps its own colour (a page holds one per word). */
   const highlighted = (value: string, color: string) => {
     for (const node of inline(value)) {
-      out.push(node.type === "text" ? { ...node, marks: [...(node.marks ?? []), { type: "highlight", attrs: { color } }] } : node);
+      const own = node.marks?.some((mark) => mark.type === "highlight");
+      out.push(node.type === "text" && !own ? { ...node, marks: [...(node.marks ?? []), { type: "highlight", attrs: { color } }] } : node);
     }
   };
   for (const match of text.matchAll(INLINE)) {

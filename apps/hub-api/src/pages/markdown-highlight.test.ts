@@ -116,3 +116,9 @@ test("a highlight after a web address, and ==words== typed as plain text, read b
   assert.deepEqual(runs([back[1]!]), runs([page.content[1]!]), "==words== typed as text stays text");
   assert.equal(pageMarkdown({ type: "doc", content: [page.content[1]!] }, ""), pageMarkdown({ type: "doc", content: [back[1]!] }, ""));
 });
+
+test("a highlight written inside another one keeps its own colour, and the page takes it", () => {
+  const nodes = markdownToNodes('<mark data-color="green">a ==b== c</mark>');
+  assert.deepEqual(runs(nodes), ["a : highlight/green", "b: highlight/yellow", " c: highlight/green"]);
+  assert.doesNotThrow(() => pageSchema.nodeFromJSON({ type: "doc", content: nodes }).check(), "one highlight per word, as the editor holds them");
+});
