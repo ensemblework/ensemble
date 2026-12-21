@@ -8,7 +8,7 @@ Types, constants and small pure functions shared by the Hub, the API, the CLI an
 | --- | --- |
 | Core domain and enums | `domain.ts`, `enums.ts`, `assistant.ts`, `personas.ts`, `labels.ts` |
 | Optional modules and features | `modules.ts` (the module list the API gates on), `features.ts` |
-| Pages | `page-*.ts` (Markdown, math, LaTeX, blocks, merge, repair, images, boards); `page-schema.json` is generated |
+| Pages | `page-*.ts` (Markdown, highlights, math, LaTeX, blocks, merge, repair, images, boards); `page-schema.json` is generated |
 | Plots | `plots*.ts` |
 | Models and usage | `included.ts`, `model-efforts.ts`, `claude-models.ts`, `plan-usage.ts`, `subscriptions.ts`, `cloud-runs.ts` |
 | Connectors and MCP | `connectors.ts`, `connector-guides.ts`, `mcp-text.ts`, `mcp-oauth.ts`, `app-items.ts` |

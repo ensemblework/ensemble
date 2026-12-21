@@ -8,6 +8,7 @@ export * from "./personas.js";
 export * from "./mentions.js";
 export * from "./assistant-text.js";
 export * from "./page-markdown.js";
+export * from "./page-highlight.js";
 export * from "./page-math.js";
 export * from "./page-latex.js";
 export * from "./page-notes.js";

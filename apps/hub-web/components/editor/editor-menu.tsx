@@ -3,9 +3,9 @@
 /**
  * The page editor's right-click menu (pages, tasks, meeting notes: wherever `BlockEditor` is). What is
  * under the pointer decides it:
- * - inside picked text: a mini toolbar (bold, italic, underline, strike, code, link, comment), Ask
- *   Ensemble and Attach to assistant (the part, with the page it is from), Turn into task, Search, and
- *   Cut · Copy · Paste;
+ * - inside picked text: a mini toolbar (bold, italic, underline, strike, code, link, comment), Highlight
+ *   (the colours and Remove highlight, as the selection bar has them), Ask Ensemble and Attach to
+ *   assistant (the part, with the page it is from), Turn into task, Search, and Cut · Copy · Paste;
  * - a link, a mention, a page inside the page, an image or a table cell: what that thing can do;
  * - anywhere else on a block: Ask, Attach, Turn into, Duplicate, Comment, Copy, Delete; blocks already
  *   picked (a rectangle, Shift+click) act together.
@@ -25,6 +25,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  Highlighter,
   Image as ImageIcon,
   Italic,
   Link2,
@@ -54,6 +55,8 @@ import { deleteBlock, duplicateBlock } from "./block-move";
 import { BLOCK_COMMANDS, blockKind, turnBlockInto, turnIntoChoices } from "./editor-commands";
 import { loadPageImage } from "./page-image";
 import { COMMENT_BLOCK_EVENT } from "./block-controls";
+import { HIGHLIGHT_COLORS, HIGHLIGHT_LABELS, hasHighlight, lastHighlight, selectionHighlight } from "./highlight";
+import { HIGHLIGHT_SWATCHES, canHighlight } from "./selection-bar";
 import { saveBlob } from "@/lib/save-blob";
 
 export type EditorMenuContext = {
@@ -221,10 +224,38 @@ function blockMenu(editor: Editor, event: MouseEvent, context: EditorMenuContext
       }
     };
     const firstLine = text.split("\n")[0]!.slice(0, 200);
+    const highlighted = hasHighlight(editor);
+    const color = selectionHighlight(editor);
+    // Ctrl+Shift+H takes a highlight off, or puts on the last colour: the hint sits on what it would do.
+    const shortcut = highlighted ? "remove" : lastHighlight();
+    const highlight: MenuAction | null =
+      editable && canHighlight(editor)
+        ? {
+            id: "highlight",
+            label: "Highlight",
+            icon: Highlighter,
+            submenu: () => ({
+              sections: [
+                {
+                  items: HIGHLIGHT_COLORS.map((name) => ({
+                    id: `highlight-${name}`,
+                    label: HIGHLIGHT_LABELS[name],
+                    icon: HIGHLIGHT_SWATCHES[name],
+                    checked: color === name,
+                    hint: shortcut === name ? "Ctrl+Shift+H" : undefined,
+                    run: run((chain) => chain.setHighlight(name)),
+                  })),
+                },
+                ...(highlighted ? [{ items: [{ id: "highlight-remove", label: "Remove highlight", icon: HIGHLIGHT_SWATCHES.none, hint: "Ctrl+Shift+H", run: run((chain) => chain.unsetHighlight()) }] }] : []),
+              ],
+            }),
+          }
+        : null;
     return {
       title: `“${text.length > 30 ? `${text.slice(0, 29)}…` : text}”`,
       toolbar,
       sections: [
+        ...(highlight ? [{ items: [highlight] }] : []),
         { items: askItems({ text, source }) },
         {
           items: [

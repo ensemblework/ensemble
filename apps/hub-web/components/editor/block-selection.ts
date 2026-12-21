@@ -179,7 +179,7 @@ export function marked(state: EditorState): BlockSelection | null {
   return BLOCK_SELECTION_KEY.getState(state)?.pressing ? blocksOfText(state) : null;
 }
 
-const SKIP = "button, a, input, textarea, select, label, img, video, iframe, table, pre, [contenteditable='false'], [role='menu'], [role='dialog'], .block-controls, .block-comment-action, .comment-selection-action, .tableWrapper";
+const SKIP = "button, a, input, textarea, select, label, img, video, iframe, table, pre, [contenteditable='false'], [role='menu'], [role='dialog'], .block-controls, .block-comment-action, .comment-selection-action, .selection-bar, .tableWrapper";
 const SLOP = 4;
 const EDGE = 48;
 

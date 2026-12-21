@@ -110,6 +110,11 @@
   --tag-purple-fg: #d4bdf7;
   --tag-gray-bg: rgba(255, 255, 255, 0.1);
   --tag-gray-fg: #cfcecb;
+  /* Text highlights (components/editor/highlight.ts): tints the page's own ink stays readable on. */
+  --highlight-yellow: rgba(236, 196, 50, 0.34);
+  --highlight-green: rgba(70, 190, 120, 0.32);
+  --highlight-blue: rgba(70, 150, 245, 0.36);
+  --highlight-pink: rgba(235, 95, 170, 0.34);
 
   --font-app: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-display-face), Fraunces, "Iowan Old Style", Palatino, Georgia, serif;
@@ -188,6 +193,10 @@
   --tag-purple-bg: #e4d6f7;
   --tag-purple-fg: #451880;
   --tag-gray-bg: rgba(28, 25, 21, 0.08);
+  --highlight-yellow: #fbe58b;
+  --highlight-green: #c4ebd1;
+  --highlight-blue: #cde1fc;
+  --highlight-pink: #f9cfe5;
   --tag-gray-fg: #3f3830;
 
   --bg-rgb: 244 241 234;
@@ -829,6 +838,11 @@ body.block-marquee-active .block-controls, body.block-marquee-active .block-comm
 .image-upload-bar { display: block; height: 4px; overflow: hidden; border-radius: 2px; background: var(--line); }
 .image-upload-bar > span { display: block; width: 0; height: 100%; background: rgb(var(--accent-rgb)); transition: width 120ms linear; }
 .image-upload-percent { font-variant-numeric: tabular-nums; }
+/* Text highlights: the page stores a colour name, each theme its tint. No padding, so words (and ink anchored to them) stay put. */
+mark.page-highlight { background: var(--highlight-yellow); color: inherit; border-radius: 2px; -webkit-box-decoration-break: clone; box-decoration-break: clone; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+mark.page-highlight[data-color="green"] { background: var(--highlight-green); }
+mark.page-highlight[data-color="blue"] { background: var(--highlight-blue); }
+mark.page-highlight[data-color="pink"] { background: var(--highlight-pink); }
 .notion-fg-gray { color: var(--muted); }
 .notion-fg-brown, .notion-fg-orange { color: var(--tag-orange-fg, #c18b58); }
 .notion-fg-yellow { color: var(--tag-yellow-fg, #c6a254); }
@@ -1553,6 +1567,47 @@ a.record-card:hover {
 }
 .comment-selection-action:hover {
   background: var(--hover);
+}
+/* The bar over picked text (components/editor/selection-bar.tsx) and the colour dots it and the right-click menu use. */
+.selection-bar {
+  position: fixed;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  box-shadow: var(--elev-2);
+}
+.selection-bar-button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--ink);
+}
+.selection-bar-button:hover { background: var(--hover); }
+.selection-bar-button[aria-pressed="true"] { background: var(--hover); }
+.selection-bar-button[aria-pressed="true"] .highlight-swatch { box-shadow: 0 0 0 2px var(--raised), 0 0 0 3.5px var(--ink); }
+.selection-bar-divider { width: 1px; height: 18px; margin: 0 3px; background: var(--line-strong); }
+.highlight-swatch {
+  display: inline-block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--highlight-yellow);
+  box-shadow: inset 0 0 0 1px rgb(var(--ink-rgb) / 0.2);
+}
+.highlight-swatch[data-color="green"] { background: var(--highlight-green); }
+.highlight-swatch[data-color="blue"] { background: var(--highlight-blue); }
+.highlight-swatch[data-color="pink"] { background: var(--highlight-pink); }
+.highlight-swatch[data-color="none"] {
+  background: linear-gradient(to top right, transparent calc(50% - 0.75px), var(--muted) calc(50% - 0.75px), var(--muted) calc(50% + 0.75px), transparent calc(50% + 0.75px));
+  box-shadow: inset 0 0 0 1px var(--muted);
 }
 .board-frame {
   container-type: inline-size;
@@ -3703,6 +3758,7 @@ html[data-theme="light"] .vendor-signin-monochrome { filter: none; }
     --bg: #fff !important; --panel: #fff !important; --raised: #f6f4ef !important; --tile: #fff !important;
     --ink: #111 !important; --muted: #555 !important; --faint: #666 !important;
     --line: #ddd !important; --line-strong: #bbb !important; --hover: transparent !important;
+    --highlight-yellow: #fbe58b !important; --highlight-green: #c4ebd1 !important; --highlight-blue: #cde1fc !important; --highlight-pink: #f9cfe5 !important;
     color-scheme: light;
   }
   html, body { height: auto !important; overflow: visible !important; background: #fff !important; color: #111 !important; }
@@ -3712,7 +3768,7 @@ html[data-theme="light"] .vendor-signin-monochrome { filter: none; }
   .page-focus { position: static !important; overflow: visible !important; }
   #main-content *:has(> [data-focus-keep]) > :not([data-focus-keep]) { display: none !important; }
   .ProseMirror .block-selected::after, .block-marquee,
-  .block-controls, .block-comment-action, .comment-selection-action, .comment-margin, .comment-overlay, .toggle-block-trigger, .embed-resize, .page-image-toolbar, .page-image-handle { display: none !important; }
+  .block-controls, .block-comment-action, .comment-selection-action, .selection-bar, .comment-margin, .comment-overlay, .toggle-block-trigger, .embed-resize, .page-image-toolbar, .page-image-handle { display: none !important; }
   .ProseMirror { min-height: 0; }
   .mention, .record-link { color: #111 !important; background: none !important; box-shadow: inset 0 0 0 1px #bbb !important; }
   .mention .mention-at { opacity: 1; }

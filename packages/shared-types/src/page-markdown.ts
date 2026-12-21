@@ -6,15 +6,18 @@
 import type { PageNode } from "./domain.js";
 import { pageImageAlign, pageImageSide, pageImageWidth } from "./page-images.js";
 import { latexToMarkdown, looksLikeLatex } from "./page-latex.js";
+import { DEFAULT_HIGHLIGHT, highlightColor, unescapeHighlightText } from "./page-highlight.js";
 import { INLINE_MATH_SOURCE, hasInlineMath, inlineMathMatch, inlineMathPattern, mathBlockAt, startsMathBlock, unescapeMathText } from "./page-math.js";
 
 type Mark = { type: string; attrs?: Record<string, unknown> };
 
-// Underscores inside a word (snake_case) are not emphasis; `<u>…</u>` is underline. A link's text stops at the next `[`, so
+// Underscores inside a word (snake_case) are not emphasis; `<u>…</u>` is underline; `==…==` and
+// `<mark data-color="…">…</mark>` are highlights (page-highlight.ts), and `a==b` is not one. A highlight has no
+// length limit (a whole paragraph can be one) and stays linear: `==` stops at the next `=`, `<mark>` at the next tag. A link's text stops at the next `[`, so
 // a run of brackets cannot make the scan quadratic. Math (page-math.ts) comes last: it only starts
 // at a dollar sign or `\(`, and starting there it wins over the emphasis inside the TeX.
 const INLINE = new RegExp(
-  String.raw`(\*\*([^*]+)\*\*|(?<![\p{L}\p{N}])__([^_]+)__(?![\p{L}\p{N}])|~~([^~]+)~~|\*([^*\s][^*]*)\*|(?<![\p{L}\p{N}])_([^_\s][^_]*)_(?![\p{L}\p{N}])|\x60([^\x60]+)\x60|\[([^\[\]]+)\]\(((?:(?:https?|ensemble|notion-page):\/\/|\/pages\/)[^\s)]+)\)|(https?:\/\/[^\s)<>]+)|<u>([^<>\n]{1,1000})<\/u>)|${INLINE_MATH_SOURCE}`,
+  String.raw`(\*\*([^*]+)\*\*|(?<![\p{L}\p{N}])__([^_]+)__(?![\p{L}\p{N}])|~~([^~]+)~~|\*([^*\s][^*]*)\*|(?<![\p{L}\p{N}])_([^_\s][^_]*)_(?![\p{L}\p{N}])|\x60([^\x60]+)\x60|\[([^\[\]]+)\]\(((?:(?:https?|ensemble|notion-page):\/\/|\/pages\/)[^\s)]+)\)|(https?:\/\/[^\s)<>]+)|<u>([^<>\n]{1,1000})<\/u>|(?<![\p{L}\p{N}=\\])==([^=\s](?:[^=\n]*[^=\s])?)==(?![\p{L}\p{N}=])|<mark(?:\s+data-color="([a-z]{1,12})")?>((?:(?!<\/?mark[\s>])[^\n])+)<\/mark>)|${INLINE_MATH_SOURCE}`,
   "gu",
 );
 
@@ -29,7 +32,8 @@ function inline(text: string): PageNode[] {
     out.push(marks?.length ? { type: "text", text: value, marks } : { type: "text", text: value });
   };
   // Escaped dollar signs (`\$5`) are text; `atStart`: the paragraph's first text.
-  const plain = (value: string, marks?: Mark[], atStart = false) => push(unescapeMathText(value, atStart), marks);
+  // `\==` is a `==` written as text (`escapeHighlightText`), not a highlight.
+  const plain = (value: string, marks?: Mark[], atStart = false) => push(unescapeHighlightText(unescapeMathText(value, atStart)), marks);
   /** Bold, italic, struck or linked text keeps its mark; equations inside it are equations. */
   const marked = (value: string, marks: Mark[]) => {
     let at = 0;
@@ -42,9 +46,15 @@ function inline(text: string): PageNode[] {
     }
     plain(value.slice(at), marks);
   };
+  /** A highlight keeps the bold, italic, links and equations inside it. */
+  const highlighted = (value: string, color: string) => {
+    for (const node of inline(value)) {
+      out.push(node.type === "text" ? { ...node, marks: [...(node.marks ?? []), { type: "highlight", attrs: { color } }] } : node);
+    }
+  };
   for (const match of text.matchAll(INLINE)) {
     plain(text.slice(last, match.index), undefined, last === 0);
-    const math = match[1] === undefined ? inlineMathMatch(match[12], match[13], match[14]) : null;
+    const math = match[1] === undefined ? inlineMathMatch(match[15], match[16], match[17]) : null;
     if (math) {
       out.push(mathNode(math));
       last = match.index! + match[0].length;
@@ -57,6 +67,7 @@ function inline(text: string): PageNode[] {
     else if (match[8]) marked(match[8], [{ type: "link", attrs: { href: match[9] } }]);
     else if (match[10]) push(match[10], [{ type: "link", attrs: { href: match[10] } }]);
     else if (match[11]) marked(match[11], [{ type: "underline" }]);
+    else if (match[12] ?? match[14]) highlighted((match[12] ?? match[14])!, match[12] ? DEFAULT_HIGHLIGHT : highlightColor(match[13]));
     else if (match[1] === undefined) push(match[0]);
     last = match.index! + match[0].length;
   }
@@ -259,11 +270,11 @@ export function markdownToNodes(markdown: string, options: { lineBreaks?: boolea
 }
 
 const BLOCK_SYNTAX = /^(#{1,6}\s+\S|\s*([-*+]|\d+[.)])\s+\S|>\s?|```|\|.*\|\s*$|(-{3,}|\*{3,}|_{3,})\s*$|!\[[^\]]*\]\((?:https?:\/\/|ensemble:\/\/file\/))/;
-const INLINE_SYNTAX = /\*\*[^*\s][^*]*\*\*|(?<![\p{L}\p{N}])__[^_\s][^_]*__|~~[^~\s][^~]*~~|`[^`\n]+`|\[[^\]\n]+\]\((?:https?:\/\/|\/pages\/)[^\s)]+\)|(?:^|\s)\*[^*\s][^*\n]*\*(?=\s|[.,;:!?]|$)/mu;
+const INLINE_SYNTAX = /\*\*[^*\s][^*]*\*\*|(?<![\p{L}\p{N}])__[^_\s][^_]*__|~~[^~\s][^~]*~~|(?<![\p{L}\p{N}=])==[^=\s][^=\n]*==(?![\p{L}\p{N}=])|`[^`\n]+`|\[[^\]\n]+\]\((?:https?:\/\/|\/pages\/)[^\s)]+\)|(?:^|\s)\*[^*\s][^*\n]*\*(?=\s|[.,;:!?]|$)/mu;
 
 /**
  * Whether plain text reads as Markdown: a heading, list, checklist, quote, fence, table, rule or
- * display equation at the start of a line, or bold, code, strikethrough or a link inside one. A lone URL or
+ * display equation at the start of a line, or bold, code, strikethrough, a highlight or a link inside one. A lone URL or
  * ordinary prose is not, so it pastes as it always did.
  */
 export function looksLikeMarkdown(text: string): boolean {
@@ -335,7 +346,7 @@ const SKIPPED_LINE = /^(?:```|~~~|-{3,}$|\*{3,}$|_{3,}$|(?:\|\s*)?:?-+:?(?:\s*\|
 export function markdownPlainText(text: string): string {
   // Previews show a line or two: the first few thousand characters are plenty.
   const head = text.length > PREVIEW_CHARS ? text.slice(0, PREVIEW_CHARS) : text;
-  if (!/[#*_~`[\]<>|$-]|^\s*\d+[.)]\s/m.test(head)) return head.replace(/\s+/g, " ").trim();
+  if (!/[#*_~`[\]<>|$=-]|^\s*\d+[.)]\s/m.test(head)) return head.replace(/\s+/g, " ").trim();
   return head
     .replace(/\r\n?/g, "\n")
     .split("\n")
@@ -346,10 +357,12 @@ export function markdownPlainText(text: string): string {
         .replace(/^#{1,6}\s+/, "")
         .replace(/^>\s?/, "")
         .replace(/^(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, "")
-        .replace(/<\/?(?:details|summary|u)(?:\s[^<>]{0,200})?>/gi, "")
+        .replace(/<\/?(?:details|summary|u|mark)(?:\s[^<>]{0,200})?>/gi, "")
         .replace(/!\[([^\[\]]*)\]\([^()\s]*\)/g, "$1")
         .replace(/\[([^\[\]]+)\]\([^()\s]*\)/g, "$1")
         .replace(/(\*\*|__|~~)(?=\S)([^*_~]{1,500}?)(?<=\S)\1/g, "$2")
+        .replace(/(?<![\p{L}\p{N}=\\])==([^=\s](?:[^=\n]{0,500}[^=\s])?)==(?![\p{L}\p{N}=])/gu, "$1")
+        .replace(/\\(\\?)==/g, "$1==")
         .replace(/(?<![\p{L}\p{N}*_])([*_])(?=[^\s*_])([^*_\n]{1,500}?)(?<=[^\s*_])\1(?![\p{L}\p{N}*_])/gu, "$2")
         .replace(/`([^`]+)`/g, "$1")
         .replace(/\s*\|\s*/g, " · ")
