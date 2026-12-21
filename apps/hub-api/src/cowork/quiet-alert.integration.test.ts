@@ -182,3 +182,20 @@ test("retention keeps an unresolved quiet-work alert however old, and clears res
   await ensureStaleNotice(prisma, user.id, later);
   assert.equal((await alerts(user.id)).length, 1, "the same quiet work makes no new alert");
 });
+
+test("switching quiet nudges off resolves the open alert, so retention can clear it", async () => {
+  const user = await owner();
+  await quietTask(user.id, "Quiet");
+  await ensureStaleNotice(prisma, user.id, day(0));
+  assert.equal((await bell(user)).length, 1);
+  await saveSettings(prisma, user.id, { staleNudge: { enabled: false, untouchedDays: 14 } });
+  // Any time of day: the morning gate is only for new alerts.
+  await ensureStaleNotice(prisma, user.id, new Date(Date.UTC(2026, 11, 2, 3)));
+  const rows = await alerts(user.id);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.subject, "quiet-resolved");
+  assert.notEqual(rows[0]!.readAt, null);
+  assert.equal((await bell(user)).length, 0);
+  await runRetention(harness.app, user.id, { deletedDays: 30, completedDays: 30, now: new Date(day(0).getTime() + 60 * DAY), cleanSessions: false });
+  assert.equal((await alerts(user.id)).length, 0);
+});
