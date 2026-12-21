@@ -154,9 +154,46 @@ export type SeriesPoints = {
 function groupKey(value: Cell, type: PlotColumn["type"] | undefined): string | number {
   if (type === "number" || type === "date") {
     const numeric = asNumber(value);
-    if (numeric !== null) return type === "date" ? numeric : numeric;
+    if (numeric !== null) return type === "date" ? dateValue(numeric) : numeric;
   }
   return asLabel(value);
+}
+
+/** A date cell as UTC milliseconds. A plain year (2024) is that year's first day, not 2 seconds after 1970. */
+function dateValue(numeric: number): number {
+  return Number.isInteger(numeric) && numeric >= 1000 && numeric <= 9999 ? Date.UTC(numeric, 0, 1) : numeric;
+}
+
+const DAY_MS = 86_400_000;
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * Labels for one bar (or category) per date, different for every date: "Oct 2026" when each date is in
+ * a month of its own, "Oct 5" when they fall within a year, else the full date. The matplotlib export
+ * labels bars the same way (`emitDateColumn` in plots-matplotlib.ts).
+ */
+export function dateLabeler(times: number[]): (value: number) => string {
+  const days = [...new Set(times.filter((time) => Number.isFinite(time)))];
+  let low = Infinity;
+  let high = -Infinity;
+  for (const day of days) {
+    if (day < low) low = day;
+    if (day > high) high = day;
+  }
+  const months = new Set(days.map((day) => {
+    const date = new Date(day);
+    return date.getUTCFullYear() * 12 + date.getUTCMonth();
+  }));
+  const monthly = days.length > 0 && months.size === days.length;
+  const withinYear = days.length > 0 && high - low < 365 * DAY_MS;
+  return (value: number) => {
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime())) return String(value);
+    const month = MONTH_NAMES[date.getUTCMonth()]!;
+    if (monthly) return `${month} ${date.getUTCFullYear()}`;
+    if (withinYear) return `${month} ${date.getUTCDate()}`;
+    return date.toISOString().slice(0, 10);
+  };
 }
 
 /** Rows in, one or more series out. Colour-by splits a single Y into series. */
