@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { looksLikeMarkdown, markdownToNodes } from "./page-markdown.js";
+import { looksLikeMarkdown, markdownPlainText, markdownToNodes } from "./page-markdown.js";
+import { escapeHighlightText, highlightColor, highlightMarkdown, joinHighlighted, unescapeHighlightText } from "./page-highlight.js";
 
 const text = (value: string, ...marks: string[]) => (marks.length ? { type: "text", text: value, marks: marks.map((type) => ({ type })) } : { type: "text", text: value });
 
@@ -98,4 +99,38 @@ test("an image line reads as an image: a web address or a file in Files, with it
   assert.deepEqual(markdownToNodes("![Escaped \\] bracket](https://example.com/a.png)")[0]!.attrs, { alt: "Escaped ] bracket", src: "https://example.com/a.png" });
   assert.equal(markdownToNodes("![x](javascript:alert(1))")[0]!.type, "paragraph", "only web and file addresses are images");
   assert.equal(looksLikeMarkdown("![Photo](ensemble://file/abc)"), true);
+});
+
+test("highlights: ==words== and <mark> read as the highlight mark, previews keep only the words", () => {
+  assert.deepEqual(markdownToNodes("A ==key== point")[0]!.content, [text("A "), { type: "text", text: "key", marks: [{ type: "highlight", attrs: { color: "yellow" } }] }, text(" point")]);
+  assert.deepEqual(markdownToNodes('<mark data-color="pink">**loud**</mark>')[0]!.content, [{ type: "text", text: "loud", marks: [{ type: "bold" }, { type: "highlight", attrs: { color: "pink" } }] }]);
+  assert.deepEqual(markdownToNodes("x==y and a == b")[0]!.content, [text("x==y and a == b")], "comparisons are not highlights");
+  assert.equal(looksLikeMarkdown("Remember ==this== tomorrow"), true);
+  assert.equal(markdownPlainText('Read ==this== and <mark data-color="green">that</mark>.'), "Read this and that.");
+  assert.equal(markdownPlainText("**a = b** and x==y==z"), "a = b and x==y==z", "previews follow the reader: bold with = in it, comparisons stay");
+  assert.equal(markdownPlainText('high<mark data-color="yellow">light</mark>'), "highlight");
+  assert.equal(highlightMarkdown("word", "yellow"), "==word==");
+  assert.equal(highlightMarkdown("a = b", "yellow"), '<mark data-color="yellow">a = b</mark>');
+  assert.equal(highlightMarkdown("word", "blue"), '<mark data-color="blue">word</mark>');
+  assert.equal(highlightColor("#ffff00"), "yellow", "a stored hex or unknown name falls back to yellow");
+});
+
+test("highlightMarkdown and joinHighlighted pick == only where it reads back", () => {
+  assert.equal(highlightMarkdown("word", "yellow", { before: "t", after: " " }), '<mark data-color="yellow">word</mark>');
+  assert.equal(highlightMarkdown("word", "yellow", { before: "(", after: ")" }), "==word==");
+  assert.equal(joinHighlighted([{ text: "importan", highlight: "yellow" }, { text: "t" }]), '<mark data-color="yellow">importan</mark>t');
+  assert.equal(joinHighlighted([{ text: "ab", highlight: "yellow" }, { text: "*cd*", highlight: "yellow" }]), '<mark data-color="yellow">ab</mark><mark data-color="yellow">*cd*</mark>');
+  assert.equal(joinHighlighted([{ text: "a", highlight: "yellow", trail: " " }, { text: "b", highlight: "yellow" }]), "==a== ==b==");
+  for (const markdown of ['<mark data-color="yellow">importan</mark>t', "high<mark data-color=\"yellow\">light</mark>"]) {
+    assert.ok(markdownToNodes(markdown)[0]!.content!.some((node) => node.marks?.[0]?.type === "highlight"), markdown);
+  }
+});
+
+test("escapeHighlightText keeps ==words== typed as text from reading as a highlight", () => {
+  for (const text of ["==word==", "(==this==)", "\\==that==", "a == b", "x==y==z", "\\\\==two=="]) {
+    const escaped = escapeHighlightText(text);
+    assert.equal(unescapeHighlightText(escaped), text, text);
+    assert.deepEqual(markdownToNodes(escaped)[0]!.content, [{ type: "text", text }], `${text} reads back as plain text`);
+  }
+  assert.equal(highlightMarkdown("x", "yellow", { before: "/", after: " " }), '<mark data-color="yellow">x</mark>', "never right after a web address's slash");
 });

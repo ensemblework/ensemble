@@ -11,6 +11,7 @@ import { diagramMentionIds, editorExtensions, type EntitySource } from "./extens
 import { BlockControls } from "./block-controls";
 import { inviteForPublicAI } from "../sharing/join-invitation";
 import { LinkPopover } from "./link-popover";
+import { SelectionBar } from "./selection-bar";
 import { PAGE_BODY_ATTRIBUTE } from "./page-body";
 import { FileChooser } from "./file-chooser";
 import { acceptsDocument, replaceDocument, type EditorControl } from "./replace-doc";
@@ -278,11 +279,12 @@ export function BlockEditor({
         </div>
         </PageInk>
         {live && editable ? <LinkPopover editor={live} navigate={router.push} /> : null}
+        {live && editable ? <SelectionBar editor={live} comment={Boolean(page && comments && !currentLink())} /> : null}
         {live && chooser !== null ? <FileChooser editor={live} pos={chooser} onClose={closeChooser} /> : null}
         {live && page ? <RemoteCarets editor={live} page={page} /> : null}
         {/* Comments name people: never on a public link. */}
         {page && live && !currentLink() ? (
-          comments ? <CommentLayer editor={live} pageKind={page.kind} pageId={page.id} canComment={editable} /> : <InlineEnsemble editor={live} pageKind={page.kind} pageId={page.id} />
+          comments ? <CommentLayer editor={live} pageKind={page.kind} pageId={page.id} canComment={editable} selectionButton={false} /> : <InlineEnsemble editor={live} pageKind={page.kind} pageId={page.id} />
         ) : null}
       </div>
     </div>

@@ -468,6 +468,17 @@
       {}
     ],
     [
+      "highlight",
+      {
+        "inclusive": false,
+        "attrs": {
+          "color": {
+            "default": "yellow"
+          }
+        }
+      }
+    ],
+    [
       "notionColor",
       {
         "attrs": {

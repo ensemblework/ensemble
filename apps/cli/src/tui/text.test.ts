@@ -35,3 +35,19 @@ test("markdown: record links show their title only; web links keep their address
   const text = markdown("Added [Ship the brief](ensemble://task/9b238e86-45bf-4e1a-bd26-5303de63da26), see [Board](/board) and [docs](https://example.com/a).", 200).map(lineText).join("\n");
   assert.equal(text, "Added Ship the brief, see Board and docs (https://example.com/a).");
 });
+
+test("markdown: page highlights show as coloured text without their markers; a == b stays text", () => {
+  const [line] = markdown('Read ==this== and <mark data-color="green">that</mark>, where a == b.', 200);
+  assert.equal(lineText(line!), "Read this and that, where a == b.");
+  assert.ok(line!.some((segment) => segment.text === "this" && segment.backgroundColor === "yellowBright" && segment.color === "black"));
+  assert.ok(line!.some((segment) => segment.text === "that" && segment.backgroundColor === "greenBright"));
+  const [inner] = markdown('<mark data-color="blue">**loud** words</mark>', 200);
+  assert.equal(lineText(inner!), "loud words", "no raw stars inside a highlight");
+  assert.ok(inner!.some((segment) => segment.text === "loud" && segment.bold && segment.backgroundColor === "cyanBright"));
+});
+
+test("markdown: an escaped \\== is shown as ==, not a highlight", () => {
+  const [line] = markdown("Type \\==word== here", 200);
+  assert.equal(lineText(line!), "Type ==word== here");
+  assert.ok(line!.every((segment) => !segment.backgroundColor));
+});

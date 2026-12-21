@@ -104,16 +104,27 @@ export function wrapLine(line: Line, width: number, indent = ""): Line[] {
   return out;
 }
 
-/** `**bold**`, `` `code` `` and links inside one line of Markdown. */
+/**
+ * Page highlights (shared-types `page-highlight.ts`) as black text on the terminal's bright colours, which stay
+ * readable in light and dark terminal themes (black on plain blue does not). Blue is drawn on bright cyan.
+ */
+const HIGHLIGHT_BACKGROUND: Record<string, string> = { yellow: "yellowBright", green: "greenBright", blue: "cyanBright", pink: "magentaBright" };
+
+/** `**bold**`, `` `code` ``, links and highlights (`==words==`, `<mark data-color>`) inside one line of Markdown. */
 export function inline(text: string, base: Style = {}): Line {
   const out: Line = [];
-  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
+  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|(?<![\p{L}\p{N}=\\])==[^=\s](?:[^=\n]*[^=\s])?==(?![\p{L}\p{N}=])|<mark(?:\s+data-color="[a-z]+")?>(?:(?!<\/?mark[\s>])[^\n])+<\/mark>)/gu;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     if (match.index! > last) out.push({ ...base, text: text.slice(last, match.index) });
     const token = match[0];
     if (token.startsWith("**")) out.push({ ...base, text: token.slice(2, -2), bold: true });
     else if (token.startsWith("`")) out.push({ ...base, text: token.slice(1, -1), color: "cyan" });
+    else if (token.startsWith("==") || token.startsWith("<mark")) {
+      const mark = /^<mark(?:\s+data-color="([a-z]+)")?>(.*)<\/mark>$/.exec(token);
+      // Bold, code and links inside a highlight are drawn as such, on the highlight.
+      out.push(...inline(mark ? mark[2]! : token.slice(2, -2), { ...base, color: "black", backgroundColor: HIGHLIGHT_BACKGROUND[mark?.[1] ?? "yellow"] ?? "yellowBright" }));
+    }
     else {
       const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token)!;
       // Record links (`ensemble://task/<id>`, `/tasks/<id>`) cannot open in a terminal: the title is enough.
@@ -123,6 +134,8 @@ export function inline(text: string, base: Style = {}): Line {
     last = match.index! + token.length;
   }
   if (last < text.length) out.push({ ...base, text: text.slice(last) });
+  // `\==` is a `==` written as text (shared-types `escapeHighlightText`).
+  for (const segment of out) if (segment.text.includes("\\==")) segment.text = segment.text.replace(/\\(\\?)==/g, "$1==");
   return out.length ? out : [{ ...base, text: "" }];
 }
 

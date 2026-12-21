@@ -170,7 +170,7 @@ const embeds = {
 
 test("plots, diagrams and files on their own line become embeds, with the text around them kept", () => {
   const blocks = blocksFromPage(embeds, { origin: "https://app.example.com" });
-  assert.deepEqual(blocks[0], { type: "paragraph", runs: [{ text: "See the chart: ", bold: undefined, italic: undefined, code: undefined, strike: undefined, href: undefined }] });
+  assert.deepEqual(blocks[0], { type: "paragraph", runs: [{ text: "See the chart: ", bold: undefined, italic: undefined, code: undefined, strike: undefined, href: undefined, highlight: undefined }] });
   assert.deepEqual(blocks[1], { type: "embed", embed: { kind: "plot", id: "p-1", label: "Ablation bars", href: "https://app.example.com/plots/p-1" } });
   assert.deepEqual(blocks[2], { type: "embed", embed: { kind: "diagram", id: "d-1", label: "Pipeline", href: "https://app.example.com/diagrams/d-1" } });
   assert.deepEqual(blocks[3], { type: "embed", embed: { kind: "file", id: "f-1", label: "sample.pdf", href: "https://app.example.com/files/f-1" } });
@@ -219,4 +219,41 @@ test("equations export as their TeX source, which Markdown readers draw as math"
     ],
   });
   assert.equal(toMarkdown({ title: "Maths", blocks }), "# Maths\n\nArea $\\pi r^2$\n\n$$\na^2 + b^2 = c^2\n$$\n");
+});
+
+test("highlights export in their colour: Markdown as ==words== or <mark>, HTML as a tinted <mark>", () => {
+  const doc = {
+    type: "doc",
+    content: [{ type: "paragraph", content: [
+      { type: "text", text: "Key", marks: [{ type: "highlight", attrs: { color: "yellow" } }] },
+      { type: "text", text: " and " },
+      { type: "text", text: "bold", marks: [{ type: "bold" }, { type: "highlight", attrs: { color: "pink" } }] },
+    ] }],
+  };
+  const blocks = blocksFromPage(doc);
+  assert.deepEqual(blocks[0]!.type === "paragraph" && blocks[0]!.runs.map((run) => run.highlight), ["yellow", undefined, "pink"]);
+  const exported = { title: "Notes", blocks };
+  assert.match(toMarkdown(exported), /==Key== and <mark data-color="pink">\*\*bold\*\*<\/mark>/);
+  assert.match(toHtml(exported), /<mark data-color="pink" style="background:#f9cfe5;color:inherit"><strong>bold<\/strong><\/mark>/);
+  assert.match(toText(exported), /Key and bold/);
+});
+
+test("a highlight inside a word or beside another one is written <mark>, so Markdown readers keep it", () => {
+  const doc = {
+    type: "doc",
+    content: [{ type: "paragraph", content: [
+      { type: "text", text: "importan", marks: [{ type: "highlight", attrs: { color: "yellow" } }] },
+      { type: "text", text: "t " },
+      { type: "text", text: "ab", marks: [{ type: "highlight", attrs: { color: "yellow" } }] },
+      { type: "text", text: "cd", marks: [{ type: "italic" }, { type: "highlight", attrs: { color: "yellow" } }] },
+      { type: "text", text: " ok", marks: [{ type: "highlight", attrs: { color: "yellow" } }] },
+    ] }],
+  };
+  const markdown = toMarkdown({ title: "Notes", blocks: blocksFromPage(doc) });
+  assert.match(markdown, /<mark data-color="yellow">importan<\/mark>t <mark data-color="yellow">ab<\/mark><mark data-color="yellow">\*cd\*<\/mark> ==ok==/);
+});
+
+test("==words== typed as text is written escaped in a Markdown download", () => {
+  const doc = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Type ==word== here" }] }] };
+  assert.match(toMarkdown({ title: "Notes", blocks: blocksFromPage(doc) }), /Type \\==word== here/);
 });

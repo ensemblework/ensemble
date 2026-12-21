@@ -303,6 +303,15 @@ const SETTLE_MS = 10_000;
 const REFUSED = "This page can't save that change. Reload the page; your text is kept in this tab.";
 const TAKEN_BACK = "That change was taken out of the page; the rest of your typing is saved as usual.";
 const TOO_LARGE = "This change is too large to save in one piece. Paste it in parts.";
+const NEWER = "Someone edited this page in a newer version of Ensemble. Reload the page to keep editing; your text is kept in this tab.";
+
+/**
+ * A change this editor's schema cannot hold: formatting or a block added in a newer version of
+ * Ensemble (another window already reloaded after a deploy). ProseMirror says so with a RangeError.
+ */
+export function fromNewerVersion(error: unknown): boolean {
+  return error instanceof RangeError && /There is no mark type|Unknown node type|No step type|Invalid input for/.test(error.message);
+}
 const DRAFT_FULL = "This tab's storage is full, so unsaved typing is not kept for a reload. Keep the page open until it says saved.";
 
 const UNSTORABLE = /[\u0000\uD800-\uDFFF]/;
@@ -1102,9 +1111,23 @@ export class CollabSession {
     const outcome = this.apply(batch);
     if (outcome === "gap") void this.catchUp();
     else if (outcome === "reset") void this.reset();
+    else if (outcome === "newer") this.newer();
   }
 
-  private apply(batch: CollabBatch): "ok" | "gap" | "reset" {
+  /**
+   * Another window sent what this editor cannot read (see `fromNewerVersion`): it stops, keeps the
+   * typing as a draft and asks for a reload, rather than starting over again and again.
+   */
+  private newer(): void {
+    if (this.stopped) return;
+    this.keepDraft();
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.setStatus("error");
+    this.options.onError?.(NEWER);
+  }
+
+  private apply(batch: CollabBatch): "ok" | "gap" | "reset" | "newer" {
     const state = this.state;
     if (!state) return "ok";
     // Another epoch: a late frame from one already left, or the server started over. Asking for
@@ -1134,8 +1157,8 @@ export class CollabSession {
         }
         // Far behind on write-backs: the oldest steps count as stored rather than grow without end.
         if (this.window.length > KEEP_WINDOW) this.saved = Math.max(this.saved, this.savedDocVersion + this.window.length - KEEP_WINDOW);
-      } catch {
-        return "reset";
+      } catch (error) {
+        return fromNewerVersion(error) ? "newer" : "reset";
       }
     }
     if (typeof batch.saved === "number" && batch.saved > this.saved) this.saved = batch.saved;
@@ -1168,12 +1191,18 @@ export class CollabSession {
    * document and id, and propose your unsaved typing again.
    */
   private reset(): Promise<boolean> {
-    this.resetting ??= this.restart().finally(() => {
-      this.resetting = null;
-      // Steps that came meanwhile were for the old version, or are not here yet.
-      void this.catchUp();
-      this.kick();
-    });
+    this.resetting ??= this.restart()
+      .catch((error: unknown) => {
+        if (!fromNewerVersion(error)) throw error;
+        this.newer();
+        return false;
+      })
+      .finally(() => {
+        this.resetting = null;
+        // Steps that came meanwhile were for the old version, or are not here yet.
+        void this.catchUp();
+        this.kick();
+      });
     return this.resetting;
   }
 
@@ -1239,13 +1268,8 @@ export class CollabSession {
       serverDoc: this.serverDoc ?? editor.state.doc,
       mine: editor.state.doc,
     };
-    const former = this.clientID;
-    this.adopt(fresh);
-    if (!same) this.retired.add(this.epoch);
-    this.epoch = fresh.epoch;
-    this.revision = fresh.revision;
-    this.maps = [];
-    this.mapsFrom = fresh.version;
+    // Everything the server sent is read before anything here changes: a document or steps from a newer
+    // version of Ensemble throw now (`fromNewerVersion`), and this editor, its id and its draft stay as they were.
     const schema = editor.schema;
     const freshDoc = schema.nodeFromJSON(fresh.doc);
     let again: Step[];
@@ -1257,6 +1281,13 @@ export class CollabSession {
       // Its log is gone: the unconfirmed typing moved over what changed since, else the plain merge.
       again = exact ?? carryOver(schema, known.serverDoc, known.unconfirmed, freshDoc);
     } else again = startingOver(schema, known, freshDoc, fresh.start);
+    const former = this.clientID;
+    this.adopt(fresh);
+    if (!same) this.retired.add(this.epoch);
+    this.epoch = fresh.epoch;
+    this.revision = fresh.revision;
+    this.maps = [];
+    this.mapsFrom = fresh.version;
     // Swap in the fresh document and version without sending it back…
     editor.unregisterPlugin("collab");
     const swap = editor.state.tr;
