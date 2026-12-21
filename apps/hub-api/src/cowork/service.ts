@@ -234,14 +234,24 @@ async function retireOtherQuietAlerts(db: Db, userId: string, keep: string | nul
   await db.notification.updateMany({ where: { ...others, OR: [{ subject: null }, { subject: { startsWith: QUIET } }] }, data: { subject: QUIET_RESOLVED } });
 }
 
+/** Resolves the current alert and any older one still unread or not yet resolved; one read when there are none. */
+async function retireAllQuietAlerts(db: Db, userId: string, now: Date) {
+  const open = await db.notification.findFirst({ where: { userId, kind: "stale_nudge", OR: [{ readAt: null }, { subject: null }, { subject: { startsWith: QUIET } }] }, select: { id: true } });
+  if (open) await retireOtherQuietAlerts(db, userId, null, now);
+}
+
 /**
  * Keeps one bell alert while work is quiet. The same items: nothing changes (it stays read if it was read). Other
  * items: the alert is rewritten in place, and comes back unread only when an item newly went quiet. Nothing quiet:
- * the alert is resolved and leaves the bell. A new alert is made at most once a day, after the morning brief's time.
+ * the alert is resolved and leaves the bell, as it does when quiet nudges are switched off. A new alert is made at most once a day, after the morning brief's time.
  */
 export async function ensureStaleNotice(db: Db, userId: string, now = new Date()) {
   const settings = await loadSettings(db, userId);
-  if (!settings.staleNudge.enabled) return { created: false };
+  if (!settings.staleNudge.enabled) {
+    // Quiet nudges switched off: the open alert leaves the bell, and retention may clear it.
+    await retireAllQuietAlerts(db, userId, now);
+    return { created: false };
+  }
   const clock = zonedParts(settings.timezone, now);
   const brief = await db.assistantRoutine.findUnique({ where: { userId_builtInKey: { userId, builtInKey: MORNING_BRIEF_KEY } }, select: { status: true, cron: true } });
   const daily = brief?.status === "active" ? /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(brief.cron) : null;
@@ -254,9 +264,7 @@ export async function ensureStaleNotice(db: Db, userId: string, now = new Date()
     select: { id: true, subject: true, readAt: true },
   });
   if (!ids.length) {
-    // Resolves the current alert and any older one still unread or not yet resolved.
-    const open = await db.notification.findFirst({ where: { userId, kind: "stale_nudge", OR: [{ readAt: null }, { subject: null }, { subject: { startsWith: QUIET } }] }, select: { id: true } });
-    if (open) await retireOtherQuietAlerts(db, userId, null, now);
+    await retireAllQuietAlerts(db, userId, now);
     return { created: false };
   }
   const subject = `${QUIET}${ids.join(",")}`;

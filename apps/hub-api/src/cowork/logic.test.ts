@@ -310,9 +310,9 @@ test("ask answer keeps source links and finds useful words", () => {
   assert.match(empty.answer, /couldn't find/i);
 });
 
-test("morning brief settings are not a second routine control", () => {
+test("morning brief and routines have no second on/off switch in settings", () => {
   assert.ok(!("morningBrief" in Settings.parse({ morningBrief: { time: "07:30", enabled: false } })));
-  assert.equal(Settings.parse({}).routines.enabled, true);
+  assert.ok(!("routines" in Settings.parse({ routines: { enabled: false } })));
 });
 
 test("shortcuts never bind OS or Super keys", () => {

@@ -7,8 +7,6 @@ import { colorThemeSurfaces } from "@/lib/color-themes";
 import { ColorThemePicker } from "./color-theme-picker";
 import { DoodlePicker } from "./doodle-picker";
 import { ZoomSetting } from "./zoom-setting";
-import { DrawingToolsRow } from "../drawing-tools";
-import { useOpenModuleState } from "@/lib/module-flag";
 import { ACCENT_PRESETS, resolveAccent } from "@/lib/accent";
 import { APPEARANCE_KEY, DEFAULT_APPEARANCE, markAccentWrite, publishAppearance, readAppearance, usePersistentState } from "@/lib/prefs";
 import { radioKeyTarget } from "@/lib/radio-keys";
@@ -34,8 +32,6 @@ export function AppearanceSection({ patch }: { patch: Patch }) {
     patch({ appearance: merged });
   };
   const toast = useToast();
-  // Pen and drawing tools are this device's alone (lib/drawing-tools.ts), not part of the synced appearance.
-  const drawings = useOpenModuleState("drawings") === true;
   const fonts = useRef<HTMLDivElement>(null);
   const reset = () => {
     const before = appearance;
@@ -170,7 +166,7 @@ export function AppearanceSection({ patch }: { patch: Patch }) {
             <Toggle label="Auto-collapse sidebar" checked={appearance.sidebarAutoCollapse} onChange={(sidebarAutoCollapse) => update({ sidebarAutoCollapse })} />
           </SettingRow>
           <SettingRow title="Pages panel position" description="The left position keeps the main sidebar collapsed.">
-            <Segmented label="Pages panel position" value={appearance.pagesPanelSide} options={[{ id: "left", label: "Left" }, { id: "right", label: "Right" }]} onChange={(pagesPanelSide) => update({ pagesPanelSide })} />
+            <Segmented label="Pages panel position" value={appearance.pagesPanel} options={[{ id: "left", label: "Left" }, { id: "right", label: "Right" }]} onChange={(pagesPanel) => update({ pagesPanel })} />
           </SettingRow>
           <SettingRow title="Ensemble's right-click menu" description="Shift + right-click opens the browser menu.">
             <Toggle label="Ensemble's right-click menu" checked={appearance.contextMenu !== false} onChange={(contextMenu) => update({ contextMenu })} />
@@ -180,16 +176,6 @@ export function AppearanceSection({ patch }: { patch: Patch }) {
           </SettingRow>
         </div>
       </SectionCard>
-
-      {drawings ? (
-        <div id="this-device" className="scroll-mt-6">
-          <SectionCard title="This device">
-            <div className="divide-y divide-[var(--line)]">
-              <DrawingToolsRow />
-            </div>
-          </SectionCard>
-        </div>
-      ) : null}
 
       <div className="flex justify-end">
         <button type="button" className="btn-ghost text-[12.5px]" onClick={reset}>

@@ -2,10 +2,13 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource react */
 
-import { FileUp, LayoutGrid, Plus } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { FileUp, LayoutGrid, Plus, RefreshCw } from "lucide-react";
+import { CONNECTOR_QUERY, connectorsApi } from "@/lib/api-connectors";
 import type { CatalogEntry } from "@/lib/api-connectors";
 import { relative } from "@/lib/format";
-import { QueryError, SectionCard, SkeletonRows } from "../ui";
+import { QueryError, SectionCard, SkeletonRows, Spinner } from "../ui";
 import { BrandLogo } from "./brand-logo";
 import { entryStatus, featuredEntries, isConnected } from "./catalog-view";
 import { StatusBadge } from "./connector-detail";
@@ -17,6 +20,11 @@ function lastSync(entry: CatalogEntry): string | null {
     .filter((value): value is string => Boolean(value))
     .sort();
   return times[times.length - 1] ?? null;
+}
+
+/** The sources of a connected app whose last sync failed, with the error each gave. */
+function failedSources(entry: CatalogEntry): Array<{ id: string; error: string }> {
+  return Object.entries(entry.state.sources ?? {}).flatMap(([id, source]) => (source.enabled && source.lastError ? [{ id, error: source.lastError }] : []));
 }
 
 const ACTION: Record<ReturnType<typeof entryStatus>, string> = {
@@ -44,7 +52,35 @@ export function ConnectionsOverview({
   const entries = catalog.data?.entries ?? [];
   const featured = featuredEntries(entries);
   const featuredIds = new Set(featured.map((entry) => entry.id));
-  const others = entries.filter((entry) => !featuredIds.has(entry.id) && isConnected(entry));
+  // A connected app that could not finish syncing is listed with the featured ones, so its error and Retry show.
+  const failing = entries.filter((entry) => !featuredIds.has(entry.id) && entryStatus(entry) === "attention");
+  const listed = [...featured, ...failing];
+  const listedIds = new Set(listed.map((entry) => entry.id));
+  const others = entries.filter((entry) => !listedIds.has(entry.id) && isConnected(entry));
+  const client = useQueryClient();
+  // Each app retries on its own: one app's sync running or failing never holds or hides another's.
+  const [retrying, setRetrying] = useState<ReadonlySet<string>>(new Set());
+  const [retryErrors, setRetryErrors] = useState<Readonly<Record<string, string>>>({});
+  const retry = async (entry: CatalogEntry) => {
+    setRetrying((current) => new Set(current).add(entry.id));
+    setRetryErrors(({ [entry.id]: _old, ...rest }) => rest);
+    const problems: string[] = [];
+    for (const source of failedSources(entry)) {
+      try {
+        const result = await connectorsApi.syncSource(source.id);
+        if (!result.ok) problems.push(result.message);
+      } catch (error) {
+        problems.push((error as Error).message || "The sync did not start.");
+      }
+    }
+    if (problems.length) setRetryErrors((current) => ({ ...current, [entry.id]: problems.join(" ") }));
+    setRetrying((current) => {
+      const next = new Set(current);
+      next.delete(entry.id);
+      return next;
+    });
+    void client.invalidateQueries({ queryKey: CONNECTOR_QUERY.catalog });
+  };
   return (
     <SectionCard
       title="Connections"
@@ -56,9 +92,12 @@ export function ConnectionsOverview({
         <QueryError error={catalog.error as Error} retry={() => void catalog.refetch()} />
       ) : (
         <ul className="-my-1 divide-y divide-[var(--line)]" data-testid="featured-connectors">
-          {featured.map((entry) => {
+          {listed.map((entry) => {
             const status = entryStatus(entry);
             const synced = isConnected(entry) ? lastSync(entry) : null;
+            const failed = failedSources(entry);
+            const busy = retrying.has(entry.id);
+            const retryError = retryErrors[entry.id];
             return (
               <li key={entry.id} className="flex items-center gap-3 py-2.5" data-connector={entry.id}>
                 <BrandLogo id={entry.logo} name={entry.name} size={32} decorative />
@@ -68,7 +107,17 @@ export function ConnectionsOverview({
                     <StatusBadge entry={entry} plain />
                     {synced ? <span className="text-faint">synced {relative(synced)}</span> : null}
                   </div>
+                  {retryError || failed.length ? (
+                    <div role={retryError ? "alert" : undefined} className="mt-0.5 truncate text-[12px] text-danger" title={retryError ?? failed.map((source) => source.error).join("\n")}>
+                      {retryError ?? failed[0]!.error}
+                    </div>
+                  ) : null}
                 </div>
+                {failed.length ? (
+                  <button type="button" className="btn shrink-0" aria-label={`Retry syncing ${entry.name}`} disabled={busy} onClick={() => void retry(entry)}>
+                    {busy ? <Spinner size={12} /> : <RefreshCw size={11} />} Retry
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className={status === "available" ? "btn shrink-0" : "btn-ghost shrink-0"}

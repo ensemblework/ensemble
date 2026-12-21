@@ -51,17 +51,17 @@ export function Notifier() {
   useEffect(() => {
     const value = settings.data?.settings;
     if (!value) return;
-    setNotifyConfig({ enabled: value.desktopReminders, quiet: value.quietHours });
+    setNotifyConfig({ quiet: value.quietHours });
     if (accentWriteIsFresh()) return;
     const server = value.appearance;
     const local = readAppearance();
     const custom = server.accentCustom ?? null;
-    const differs = (local.accent ?? "indigo") !== server.accent || (local.accentCustom ?? null) !== custom || local.colorTheme !== server.colorTheme || local.sidebarAutoCollapse !== server.sidebarAutoCollapse || local.pagesPanelSide !== server.pagesPanelSide;
+    const differs = (local.accent ?? "indigo") !== server.accent || (local.accentCustom ?? null) !== custom || local.colorTheme !== server.colorTheme || local.sidebarAutoCollapse !== server.sidebarAutoCollapse || local.pagesPanel !== server.pagesPanel;
     if (!differs) return;
     // The save is debounced; navigation must not restore a stale accent or color theme.
     const writtenAt = (local as { accentAt?: number }).accentAt ?? 0;
     if (writtenAt && Date.now() - writtenAt < 8000) return;
-    publishAppearance({ ...local, colorTheme: server.colorTheme, accent: server.accent, accentCustom: custom, sidebarAutoCollapse: server.sidebarAutoCollapse, pagesPanelSide: server.pagesPanelSide });
+    publishAppearance({ ...local, colorTheme: server.colorTheme, accent: server.accent, accentCustom: custom, sidebarAutoCollapse: server.sidebarAutoCollapse, pagesPanel: server.pagesPanel });
   }, [settings.data]);
 
   useEffect(() => {

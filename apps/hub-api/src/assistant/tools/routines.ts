@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 import { createRoutine, deleteRoutine, dropRoutineChat, findRoutine, listRoutines, routineWhen, updateRoutine, WEEKDAYS, cronFor, type Cadence } from "../../routines/service.js";
-import { defineTool, inTransaction, toolOk, ToolBlockedError, type ToolContext } from "../types.js";
+import { defineTool, inTransaction, toolOk } from "../types.js";
 
 const Schedule = {
   every: z.enum(["hour", "day", "weekday", "week", "month"]).optional().describe("How often. weekday = Monday to Friday. Default day."),
@@ -25,10 +25,6 @@ function whenOf(input: Cadence, timezone: string): string {
   }
 }
 
-function routinesOn(ctx: ToolContext): void {
-  if (!ctx.settings.routines.enabled) throw new ToolBlockedError("Routines are off for this account.", "Turn them on in Settings › Notifications › Routines.");
-}
-
 export const routineTools = [
   defineTool({
     name: "hub_list_routines",
@@ -40,7 +36,7 @@ export const routineTools = [
     async run(ctx) {
       const routines = await listRoutines(ctx.prisma, ctx.userId);
       const lines = routines.map((row) => `- ${row.title} (${row.id}): ${row.when.toLowerCase()}${row.status === "paused" ? ", paused" : ""}${row.lastStatus ? `; last run ${row.lastStatus}${row.lastSummary ? `: ${row.lastSummary.slice(0, 120)}` : ""}` : ""}`);
-      return toolOk(routines.length ? `${routines.length} routines:\n${lines.join("\n")}` : "No routines yet.", { routines, enabled: ctx.settings.routines.enabled }, { href: "/routines" });
+      return toolOk(routines.length ? `${routines.length} routines:\n${lines.join("\n")}` : "No routines yet.", { routines }, { href: "/routines" });
     },
   }),
   defineTool({
@@ -60,7 +56,6 @@ export const routineTools = [
       return `Add the routine “${input.title}”, ${whenOf(input, ctx.settings.timezone)}: ${input.instruction.slice(0, 200)}`;
     },
     async run(ctx, input) {
-      routinesOn(ctx);
       const routine = await inTransaction(ctx, (tx) => createRoutine(tx, ctx.userId, { title: input.title, instruction: input.instruction, cadence: cadenceOf(input) }));
       return toolOk(`Added the routine “${routine.title}”: ${routine.when.toLowerCase()}.`, { routine }, { href: `/routines?routine=${routine.id}` });
     },
@@ -94,7 +89,6 @@ export const routineTools = [
         void dropRoutineChat(ctx.app, ctx.userId, gone, { conversationId: ctx.conversationId });
         return toolOk(`Deleted the routine “${gone.title}”.`, { routine: gone }, { href: "/routines" });
       }
-      if (input.action !== "pause") routinesOn(ctx);
       const status = input.action === "pause" ? "paused" : input.action === "resume" ? "active" : undefined;
       const routine = await inTransaction(ctx, (tx) =>
         updateRoutine(tx, ctx.userId, input.routineId, {

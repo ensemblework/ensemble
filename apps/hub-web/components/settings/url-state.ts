@@ -46,6 +46,7 @@ export const SECTION_TAB: Readonly<Record<string, SettingsTab>> = {
   appearance: "appearance",
   you: "account",
   "this-mac": "account",
+  "this-device": "account",
   "keep-awake": "account",
   assistant: "assistant",
   models: "assistant",
@@ -100,6 +101,7 @@ const MOVED_FROM: Readonly<Record<string, SettingsTab>> = {
   terminal: "data",
   failed: "data",
   capture: "notifications",
+  "this-device": "appearance",
 };
 
 /** Dialogs that can be opened from the address: /settings?tab=assistant&dialog=keys. */

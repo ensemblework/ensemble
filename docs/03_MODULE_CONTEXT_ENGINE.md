@@ -474,7 +474,7 @@ No background graph crawler, nightly relationship inference or embedding ranker 
 
 **Automations.** `settings.automations` (`packages/shared-types/src/assistant.ts`, Settings › Assistant › Automations) holds a switch for each thing Ensemble does on its own, and a model tier for those that call a model: `meetings` (one switch and one tier, Medium by default, for task proposals after a meeting, §4.3, and the brief before a recurring one, §7, with `minutesBefore`; settings saved before it read `meetingTasks` and `meetingPrep` into it), `fileSummaries` (`context/enrich-documents.ts`, made from the file itself, [32 §9](32_FILES.md#9-keeping-the-server-light); off, a queued file is marked `skipped`), `reviewNotices` (a `review` notification when an agent's work waits for review, `workspace/review-notice.ts`) and `skillLearning` (learning personal skills from completed work before it moves to Trash, [04](04_MODULE_SKILL_FORGE.md); its tier defaults to High).
 
-All default on. A switch only stops the automatic run: Suggest tasks, Prepare and the assistant still work when asked. The prompts are listed in Settings › Prompts (`prompts/registry.ts`: `meeting.tasks`, `meeting.prep`).
+All default on. A switch only stops the automatic run: Suggest tasks, Prepare and the assistant still work when asked. Their prompts are in `prompts/registry.ts` (`meeting.tasks`, `meeting.prep`), listed by `GET /api/prompts`.
 
 ## In the code
 
