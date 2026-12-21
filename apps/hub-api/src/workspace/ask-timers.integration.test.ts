@@ -106,6 +106,11 @@ async function asked(job: Pick<WorkspaceJob, "id">) {
 }
 
 const alerts = (id: string) => db.notification.count({ where: { subject: `decision:${id}` } });
+/** An ask placed outside its thread alerts just after `surfacedAt` is written (`placeAsk`): wait for it, then check there is one. */
+async function alertedOnce(id: string): Promise<void> {
+  await until("the ask's alert", async () => (await alerts(id)) > 0);
+  assert.equal(await alerts(id), 1);
+}
 async function needsMe(user: HttpUser): Promise<string[]> {
   const response = await user.inject({ method: "GET", url: "/api/decisions?surface=hub" });
   assert.equal(response.statusCode, 200, response.body);
@@ -178,7 +183,7 @@ test("on the Agents tab a thread's ask waits in the thread; a board task's run, 
     const boardRow = await asked(board.job);
     assert.equal(boardRow.holdUntil, null);
     assert.ok(boardRow.surfacedAt);
-    assert.equal(await alerts(boardRow.id), 1);
+    await alertedOnce(boardRow.id);
     assert.equal((await db.notification.findFirstOrThrow({ where: { subject: `decision:${boardRow.id}` } })).url, "/needs-me");
     assert.deepEqual(await needsMe(user), [heldRow.id, boardRow.id], "both are in Needs me: only the thread's alert waits");
 
@@ -256,7 +261,7 @@ test("away from the thread an ask reaches Needs me at once; at its deadline Ense
   const row = await asked(job);
   assert.equal(row.holdUntil, null);
   near(row.decideAt, row.surfacedAt!.getTime() + 60 * MINUTE);
-  assert.equal(await alerts(row.id), 1);
+  await alertedOnce(row.id);
   assert.equal((await db.notification.findFirstOrThrow({ where: { subject: `decision:${row.id}` } })).url, `/code?view=agent&thread=${encodeURIComponent(task.id)}`);
 
   await pastDeadline(row.id);
@@ -400,7 +405,7 @@ test("permissions, sign-ins and questions that amount to consent are never answe
   await markCodePresent(user.id, false);
   assert.equal(nodeRow.holdUntil, null);
   near(nodeRow.decideAt, nodeRow.surfacedAt!.getTime() + 60 * MINUTE);
-  assert.equal(await alerts(nodeRow.id), 1);
+  await alertedOnce(nodeRow.id);
 
   // Even a deadline set by hand answers none of them, and is cleared.
   const never = [permissionRow.id, signInRow.id, ...consent.map((item) => item.row.id)];
