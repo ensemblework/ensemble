@@ -51,3 +51,10 @@ test("markdown: an escaped \\== is shown as ==, not a highlight", () => {
   assert.equal(lineText(line!), "Type ==word== here");
   assert.ok(line!.every((segment) => !segment.backgroundColor));
 });
+
+test("markdown: an escaped == inside a highlight loses its backslash once", () => {
+  const [line] = markdown('<mark data-color="green">a \\\\==b== c</mark>', 200);
+  assert.equal(lineText(line!), "a \\==b== c");
+  const [once] = markdown('<mark data-color="green">a \\==b== c</mark>', 200);
+  assert.equal(lineText(once!), "a ==b== c");
+});
