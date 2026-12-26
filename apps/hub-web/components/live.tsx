@@ -14,6 +14,7 @@ import { consumeFlash, flash } from "@/lib/flash";
 import { AppearanceSettings } from "@ensemble/shared-types";
 import { publishAppearance, readAppearance } from "@/lib/prefs";
 import { NODE_SHELF_KEY } from "@/components/nodes/node-shelf";
+import { ASSISTANT_CHANGED_EVENT, ASSISTANT_MODELS, changedModels, keysForModels } from "@/lib/live-models";
 
 type LiveState = {
   connected: boolean;
@@ -180,6 +181,18 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       source.addEventListener("activity.changed", (event) => {
         try {
           if (shelfMoved(JSON.parse((event as MessageEvent<string>).data))) invalidateThrottled(client, NODE_SHELF_KEY, SHELF_WAIT_MS);
+        } catch {
+          // ignore malformed frames
+        }
+      });
+      // Any write a screen shows, told by the API once it commits, even where its writer sent no event of its own
+      // (hub-api lib/live-writes.ts): the screens that read those rows refresh without a reload.
+      source.addEventListener("changed", (event) => {
+        try {
+          const { models, ids } = changedModels(JSON.parse((event as MessageEvent<string>).data));
+          for (const queryKey of keysForModels(models)) invalidateSoon(client, queryKey);
+          if (models.includes("document")) invalidateWhereSoon(client, "documents", fileListOrRecord);
+          if (models.some((model) => ASSISTANT_MODELS.has(model))) window.dispatchEvent(new CustomEvent(ASSISTANT_CHANGED_EVENT, { detail: { ids } }));
         } catch {
           // ignore malformed frames
         }

@@ -172,3 +172,49 @@ test("a long burst of turns and runs cannot put the shelf off: a read within the
   await new Promise((resolve) => setTimeout(resolve, 250));
   assert.equal(reads.length, settled, "then nothing more");
 });
+
+test("a write no writer announced refreshes the screens that show it: Needs me, a page, the Agents tab and the open chat", async () => {
+  const { ASSISTANT_CHANGED_EVENT, MODEL_KEYS, keysForModels } = await import("@/lib/live-models");
+  const has = (models: string[], key: string) => keysForModels(models).some((entry) => entry[0] === key);
+  assert.ok(has(["agentDecision"], "decisions") && has(["approval"], "node-approvals"), "a new request shows in Needs me");
+  assert.ok(has(["taskPage"], "page") && has(["task"], "desk-live"), "pages and Today");
+  assert.ok(has(["workspaceJob"], "code-threads") && has(["run"], "runs"), "the Agents tab and Runs");
+  assert.ok(has(["assistantMessage"], "assistant-chats"));
+  assert.equal(keysForModels(["task", "task"]).length, MODEL_KEYS.task!.length, "each key once");
+  assert.deepEqual(keysForModels(["not-a-model"]), []);
+  const oldEvents = globalThis.EventSource;
+  Object.defineProperty(globalThis, "EventSource", { configurable: true, writable: true, value: TestEvents });
+  const oldTicket = api.eventsTicket;
+  const oldState = api.agentState;
+  api.eventsTicket = async () => ({ ticket: "test-ticket" });
+  api.agentState = async () => ({ paused: false, calls: [], running: [], waiting: [], queued: [] });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  client.setQueryData(["decisions"], { decisions: [] });
+  client.setQueryData(["page", "p1"], { id: "p1" });
+  client.setQueryData(["settings"], {});
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const stale = (key: unknown[]) => client.getQueryState(key)?.isInvalidated ?? false;
+  const chats: unknown[] = [];
+  const onChat = (event: Event) => chats.push((event as CustomEvent).detail);
+  window.addEventListener(ASSISTANT_CHANGED_EVENT, onChat);
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><LiveProvider><Probe /></LiveProvider></QueryClientProvider>));
+    await act(async () => TestEvents.current.onopen?.());
+    await settle();
+    await act(async () => TestEvents.current.emit("changed", { models: ["agentDecision", "taskPage", "assistantMessage"], ids: ["p1", "m1"] }));
+    await settle();
+    assert.equal(stale(["decisions"]), true);
+    assert.equal(stale(["page", "p1"]), true);
+    assert.equal(stale(["settings"]), false, "only what the models show");
+    assert.equal(chats.length, 1, "the open chat is told");
+    await act(async () => TestEvents.current.emit("changed", "not a frame"));
+  } finally {
+    window.removeEventListener(ASSISTANT_CHANGED_EVENT, onChat);
+    await act(async () => root.unmount());
+    client.clear(); host.remove();
+    api.eventsTicket = oldTicket;
+    api.agentState = oldState;
+    Object.defineProperty(globalThis, "EventSource", { configurable: true, writable: true, value: oldEvents });
+  }
+});

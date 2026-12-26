@@ -128,7 +128,15 @@ export function mirrorNeedsMe(): void {
   if (mirroring) return;
   mirroring = true;
   sseHub.onFrame(({ userId, frame }) => {
-    if (!NEEDS_EVENTS.has(frame.event) || userId.startsWith("node:") || frame.to) return;
+    if (userId.startsWith("node:") || frame.to) return;
+    // A request or question written with no event of its own (lib/live-writes.ts) moves Needs me too.
+    if (frame.event === "changed") {
+      const models = (frame.data as { models?: unknown } | null)?.models;
+      const kind = Array.isArray(models) ? (models.includes("agentDecision") ? "decision" : models.includes("approval") ? "approval" : null) : null;
+      if (kind) sseHub.publish(nodeChannel(userId), { event: "node.needs", data: { kind } });
+      return;
+    }
+    if (!NEEDS_EVENTS.has(frame.event)) return;
     const id = (frame.data as { id?: unknown } | null)?.id;
     sseHub.publish(nodeChannel(userId), { event: "node.needs", data: { kind: frame.event, ...(typeof id === "string" ? { id } : {}) } });
   });
