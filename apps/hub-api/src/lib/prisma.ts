@@ -1,5 +1,6 @@
 import { type Prisma, PrismaClient } from "@prisma/client";
 import { closedDatabase, desktopAdapter } from "./desktop-db.js";
+import { transactionWork, withLiveWrites } from "./live-writes.js";
 
 type CommitWork = (db: PrismaClient) => Promise<void> | void;
 
@@ -7,7 +8,8 @@ type CommitWork = (db: PrismaClient) => Promise<void> | void;
 const committing = new WeakMap<object, CommitWork[]>();
 
 const adapter = desktopAdapter();
-export const prisma = withCommitWork(adapter ? new PrismaClient({ adapter }) : withoutAdapter());
+/** Writes also tell open screens what changed (lib/live-writes.ts), after their transaction commits. */
+export const prisma = withLiveWrites(withCommitWork(adapter ? new PrismaClient({ adapter }) : withoutAdapter()));
 
 /** Hosted: Prisma's own Postgres driver. Only the Rust-free client (P2038) refuses to be built without an adapter. */
 function withoutAdapter(): PrismaClient {
@@ -65,6 +67,7 @@ function withCommitWork(client: PrismaClient): PrismaClient {
     const self = (this ?? client) as PrismaClient;
     if (typeof arg !== "function") return run.call(self, arg, options);
     const queue: CommitWork[] = [];
+    const live: Array<() => void> = [];
     let opened: object | null = null;
     const over = () => {
       if (opened) committing.delete(opened);
@@ -73,12 +76,14 @@ function withCommitWork(client: PrismaClient): PrismaClient {
       .call(self, (tx: object) => {
         opened = tx;
         committing.set(tx, queue);
-        return (arg as (tx: object) => unknown)(tx);
+        // Writes inside tell screens once this commits (lib/live-writes.ts); a rollback drops what they queued.
+        return transactionWork.run(live, () => (arg as (tx: object) => unknown)(tx));
       }, options)
       .then(
         async (value) => {
           over();
           for (const work of queue) await Promise.resolve().then(() => work(self)).catch(failed);
+          for (const work of live) work();
           return value;
         },
         (error: unknown) => {

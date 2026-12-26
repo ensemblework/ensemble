@@ -1,4 +1,5 @@
 "use client";
+import { ASSISTANT_CHANGED_EVENT } from "@/lib/live-models";
 import { useTrackOpen } from "@/lib/telemetry";
 import { assistantSurface } from "@/lib/assistant-surface";
 import { createPortal } from "react-dom";
@@ -496,6 +497,21 @@ export function AssistantDock() {
   useEffect(() => {
     if (messages.error) setConversationId(null);
   }, [messages.error, setConversationId]);
+
+  // A reply saved elsewhere (another tab or device, a scheduled run, a turn that ended after its stream dropped)
+  // shows in the open chat at once. While this tab's own turn streams, its reply comes on the stream instead, and
+  // the chat is read again when the turn ends.
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
+  useEffect(() => {
+    const onChanged = () => {
+      const id = conversationRef.current;
+      if (!id || pendingRef.current) return;
+      void client.invalidateQueries({ queryKey: ["assistant-messages", id] });
+    };
+    window.addEventListener(ASSISTANT_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(ASSISTANT_CHANGED_EVENT, onChanged);
+  }, [client]);
 
   useEffect(() => {
     const onPrefill = (event: Event) => {

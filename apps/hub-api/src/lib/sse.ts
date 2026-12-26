@@ -97,7 +97,11 @@ function shareSees(share: NonNullable<Listener["share"]>, frame: Frame): boolean
 
 export function delivers(listener: Listener, frame: Frame, actor: string | undefined): boolean {
   if (frame.watchers && !(listener.client && listener.accountId && frame.watchers.has(`${listener.accountId}:${listener.client}`))) return false;
-  if (listener.personalOnly) return PERSONAL_EVENTS.has(frame.event) && (!frame.to || frame.to === listener.accountId);
+  if (listener.personalOnly) {
+    // A write's own notice (lib/live-writes.ts) reaches your account channel when it is about your own rows (notifications).
+    const personal = PERSONAL_EVENTS.has(frame.event) || (frame.event === "changed" && (frame.data as { personal?: unknown } | null)?.personal === true);
+    return personal && (!frame.to || frame.to === listener.accountId);
+  }
   const owner = listener.owner ?? true;
   if (frame.ownerOnly && !owner) return false;
   if (frame.to) return frame.to === listener.accountId || (!listener.accountId && owner);

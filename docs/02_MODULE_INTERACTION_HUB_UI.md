@@ -727,6 +727,14 @@ It opens a panel listing Waiting for you, Nodes, Model calls, Agent tasks and Qu
 
 Cancelling does not undo an external write or guarantee a billing refund. Saved work and retry: [05 §6](05_MODULE_TASK_ORCHESTRATOR.md#6-stop-interruption-and-retry).
 
+### 12.1 Live updates without a reload
+
+Every screen follows the live stream (`/api/events`, `components/live.tsx`): when something changes, the queries that show it are read again, so nobody reloads to see a new Needs me request, a page an agent edited, a run moving on in the Agents tab or a reply in the assistant's chat.
+
+- **Writers' own events.** Most writes publish an event of their own (`task`, `page`, `decision`, `workspace`…), mapped to query keys in `INVALIDATES`.
+- **Every other write.** The shared Prisma client tells screens about every create, update, upsert and delete on a model a screen shows, even where its writer sent nothing (`apps/hub-api/src/lib/live-writes.ts`): an agent's run reporting through the internal API, a connector's triage, a background job, a Node's request. Once the write's transaction commits (never for one rolled back) it sends one `changed` frame on the space's stream naming the models and, when few, the rows. Writes a moment apart go together, a space gets at most one such frame a second, and a model whose writer's own event already went out is left out. The web app maps each model to the queries it shows (`apps/hub-web/lib/live-models.ts`). An open page or task page takes in a change written this way through live editing (`pages/collab.ts`); the assistant's open chat reads itself again unless its own turn is streaming; a Node hears a new request as `node.needs`. A model a screen shows needs a line in both maps.
+- **Coming back.** A tab that was hidden, went offline or lost its stream reads everything again when it returns.
+
 ## 14. Notifications and private reminders
 
 Morning brief results are `routine` notifications, linking to the same editable routine. Reading or clearing one does not erase the latest reply shown on Today. Quiet-work nudges wait until the active brief's daily time, or 09:00 without an active daily brief (`cowork/service.ts`).

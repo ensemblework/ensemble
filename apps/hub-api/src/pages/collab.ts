@@ -343,6 +343,13 @@ export class CollabHub {
    * changed (nothing named: anything in the space might have); those documents are read again.
    */
   changed(space: string, event: string, data: unknown): void {
+    // A write no writer announced (lib/live-writes.ts): a page or task changed. With no rows named, every open page is read.
+    if (event === "changed") {
+      const models = (data as { models?: unknown } | null)?.models;
+      if (!Array.isArray(models) || !models.some((model) => model === "taskPage" || model === "task")) return;
+      const ids = (data as { ids?: unknown }).ids;
+      return this.changed(space, "page", { ids: Array.isArray(ids) ? ids : [], by: "write" });
+    }
     if (event !== "page" && event !== "task" && event !== "undo.changed") return;
     const row = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
     if (row?.by === "collab") return;
