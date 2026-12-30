@@ -3090,3 +3090,14 @@ test("macOS reaches the home folder through /System/Volumes/Data too: the floor 
   }
   assert.equal((await judgeEngineCall(ctx(), { tool: "Grep", input: { pattern: "x", path: `/System/Volumes/Data${home}` } })).decision, "deny");
 });
+
+test("a for loop over many plain words is judged by its values, not refused for having more than a handful", async () => {
+  const names = Array.from({ length: 40 }, (_, index) => `part${index}.txt`);
+  const command = `for f in ${names.join(" ")}; do wc -l "src/$f"; done`;
+  // With the sandbox off nobody is asked unattended: a path the words did not show would be refused, these are all shown.
+  const run = ctx({ sandboxed: false, strength: "advisory" });
+  assert.equal((await judgeEngineCall(run, { tool: "Bash", input: { command } })).decision, "allow");
+  // The values still meet the hard floor: one protected name among them refuses the loop.
+  const sneaky = `for f in ${[...names, "../../../.ssh/id_rsa"].join(" ")}; do cat "src/$f"; done`;
+  assert.equal((await judgeEngineCall(run, { tool: "Bash", input: { command: sneaky.replace("../../../.ssh/id_rsa", `${homedir()}/.ssh/id_rsa`).replace('"src/$f"', '"$f"') } })).decision, "deny");
+});
