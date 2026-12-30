@@ -3097,6 +3097,25 @@ test("macOS reaches the home folder through /System/Volumes/Data too: the floor 
   assert.equal((await judgeEngineCall(ctx(), { tool: "Grep", input: { pattern: "x", path: `/System/Volumes/Data${home}` } })).decision, "deny");
 });
 
+test("a command the sandbox stopped leaves it only as the one boundary case: asked in Ask and Review only, allowed unattended, listed on the result", async () => {
+  const retry = { tool: "Bash", input: { command: "npm install", dangerouslyDisableSandbox: true } };
+  // Run unattended: nobody is asked, the command goes ahead outside the sandbox and is listed.
+  const unattended = ctx({ escapes: [] } as never);
+  assert.equal((await judgeEngineCall(unattended, retry)).decision, "allow");
+  assert.deepEqual((unattended as unknown as { escapes: string[] }).escapes, ["npm install"]);
+  // Review only: one question on Needs me; a no keeps it in the sandbox and lists nothing.
+  for (const answer of ["allow", "deny"] as const) {
+    const { run, asked } = answering(answer, { accessMode: "auto", escapes: [], job: { unattended: false } } as never);
+    const verdict = await judgeEngineCall(run, retry);
+    assert.equal(verdict.decision, answer);
+    assert.equal(asked.length, 1, "asked once on Needs me");
+    assert.match(asked[0]!, /outside the sandbox/);
+    assert.deepEqual((run as unknown as { escapes: string[] }).escapes, answer === "allow" ? ["npm install"] : []);
+  }
+  // A read-only run never leaves the sandbox.
+  assert.equal((await judgeEngineCall(ctx({ accessMode: "review" }), retry)).decision, "deny");
+});
+
 test("Claude Code's sandboxed git push and gh run with the computer's sign-in, and their output comes back", async () => {
   const { setSignedInRunnersForTests } = await import("./judge.js");
   const pushes: string[][] = [];

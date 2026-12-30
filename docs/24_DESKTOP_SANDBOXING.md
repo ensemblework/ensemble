@@ -89,7 +89,15 @@ The OS sandbox follows the same rules (`runWritable` in `tools.ts`, `engineSandb
 
 No sandbox grant, for reading or writing, covers a folder that holds a protected path (`holdsProtected`); Claude Code's sandbox denies them, and Codex, whose sandbox has no deny list, gets those roots split into the folders beside them (`openRoots`, links followed).
 
-When Claude Code's sandbox stops a command, Claude may retry it outside the sandbox; the judge allows that retry in Run unattended, in Review only when every outside path it names is in an allowed folder, and otherwise asks. Codex asks for more access the same way. With the sandbox off there is no OS boundary; only the application and tool checks remain.
+**Outside the sandbox.** The sandbox lets ordinary work through, so a command it stops is the exception: a step on the boundary between what a run may do and what it may not. That step can leave the sandbox, once, the same way for every agent:
+
+| Mode | When the sandbox stops a command |
+| --- | --- |
+| Ask, Review only | One question on Needs me, *Run … outside the sandbox? The sandbox stopped it.*, answered **Allow** or **Deny** (an *Allow for this run* covers later commands of the same kind). Review only goes ahead without asking when every outside path the command names is in a folder the person already allowed |
+| Run unattended | No question: nobody is there to answer. The command runs outside the sandbox |
+| Read-only access | Never: nothing runs outside the sandbox |
+
+Claude Code asks by retrying with `dangerouslyDisableSandbox`; Codex, with its sandbox on and `on-request`, asks only to leave its sandbox, and its request is judged the same way (`answerCodex`); Ensemble's own agent's command is run again outside the sandbox when its output shows the sandbox stopped it (`command` in `tools.ts`, `RunResult.sandboxDenied`). Every command that ran outside the sandbox is kept on `JobContext.escapes` and listed on the run's result under *Ran outside the sandbox after it stopped them*, marked when nobody was asked. With the sandbox off there is no OS boundary; only the application and tool checks remain.
 
 ### Two runs, one folder
 

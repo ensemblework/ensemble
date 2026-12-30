@@ -113,6 +113,11 @@ export interface JobContext {
    * (`by: "timer"`) by Ensemble when nobody answered in time (workspace/ask-timers.ts).
    */
   decisions?: Array<{ question: string; options: string[]; recommended: string | null; by?: "timer" }>;
+  /**
+   * Commands that ran outside the OS sandbox after it stopped them: allowed by the person on Needs me (Ask, Review only)
+   * or, in Run unattended, by the run itself. Listed on the run's result (docs/24 §3, Outside the sandbox).
+   */
+  escapes?: string[];
   /** Files in repositories cloned during the run that can run code when the folder is opened (`cloneForAgent`). */
   plantedInClones?: PlantedHit[];
   /** Working time left before the minutes limit, so one command cannot run past it. */
@@ -459,6 +464,9 @@ async function runRule(ctx: JobContext, toolName: string, command: string | unde
  * One of the run's own browser or capture tools by its full name (`mcp__ensemble__browser_open`): its group is the second
  * match. Only a plain tool name, so a server of the person's called `ensemble__browser_x` gets no rule of the group.
  */
+/** The tool name a command run outside the OS sandbox is asked and saved under, for every agent. */
+export const ESCAPE_TOOL = "Bash (outside the sandbox)";
+
 export const RUN_TOOL_GROUP = /^mcp__ensemble__(browser|capture)(?:_[a-z0-9]+)+$/;
 
 /** What a run rule covers beyond its very value: a write anywhere in the run's own folder, a site, the run's browser or capture tools, or a command's kind. */
@@ -2153,6 +2161,31 @@ async function command(ctx: JobContext, line: string, cwdInput: string, timeoutS
     group: ctx.job.id,
   });
   if (result.killed || ctx.signal.aborted) throw new DOMException("Stopped", "AbortError");
+  // The sandbox stopped it: the one boundary case that may leave the sandbox. Asked once on Needs me in Ask and Review only,
+  // allowed by itself in Run unattended (listed on the result), never in a read-only run (docs/24 §3, Outside the sandbox).
+  if (result.sandboxDenied && ctx.sandboxed && !review) {
+    const held = await allowOrRefuse(ctx, "escape", true, { toolName: ESCAPE_TOOL, title: `Run ${line.slice(0, 120)} outside the sandbox? The sandbox stopped it.`, command: line });
+    if (!held) {
+      (ctx.escapes ??= []).push(line);
+      await ctx.event("escape", { command: line });
+      const outsideRun = await runCommand({
+        userId: ctx.userId,
+        onChunk: (text) => appendLive(ctx.job.id, text),
+        argv: full,
+        cwd,
+        root: ctx.root,
+        sandboxed: false,
+        network: ctx.network,
+        useCredentials: false,
+        who: "agent",
+        timeoutMs: timeoutSeconds * 1000,
+        signal: ctx.signal,
+        group: ctx.job.id,
+      });
+      if (outsideRun.killed || ctx.signal.aborted) throw new DOMException("Stopped", "AbortError");
+      Object.assign(result, outsideRun, { output: `${outsideRun.output}\n[Ensemble] The sandbox stopped this command, so it ran again outside the sandbox.` });
+    }
+  }
   const undone = await undoUnapprovedCommits(ctx, watch);
   await ctx.event("command", { command: line, cwd: relativeTo(ctx.root, cwd), exitCode: result.exitCode, ms: result.ms, timedOut: result.timedOut, tail: result.output.slice(-3000) });
   const output = result.output.length > 16_000 ? `${result.output.slice(0, 6000)}\n…[${result.output.length - 12_000} characters omitted]…\n${result.output.slice(-6000)}` : result.output;
