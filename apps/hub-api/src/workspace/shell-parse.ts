@@ -704,7 +704,12 @@ const UNKNOWN_FOLDER = "$(…)";
 
 /** The values a parse saw its command give its variables, by the segments it returned (`knownValues`, `everyValue`). */
 const KNOWN = new WeakMap<readonly ShellSegment[], { known: ReadonlyMap<string, readonly string[]>; every: ReadonlyMap<string, readonly string[]> }>();
-const MAX_VALUES = 16;
+/**
+ * The most values a variable may take and still be known (a `for` loop's words, repeated assignments). Every value is
+ * judged, and the command's path checks stay within `MAX_CHECKS` whatever this allows, so it is generous: a loop over a
+ * few hundred file names is judged by its names, not refused as unknown (#482).
+ */
+const MAX_VALUES = 256;
 
 /**
  * The values the command gives a variable where the words show them all (`X=src/a; cat $X`, `for f in *.ts; do wc -l "$f"`):
