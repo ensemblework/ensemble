@@ -653,7 +653,10 @@ async function judgeShell(ctx: JobContext, command: string, withdrawn: AbortSign
   if (unsandboxed && ctx.sandboxed) {
     const explained = ctx.accessMode === "auto" && touched.size > 0 && [...touched.keys()].every((path) => granted(ctx, path));
     if (asked || explained) return noted(ALLOW);
-    return noted(refused(await allowOrRefuse(ctx, "escape", true, { toolName: "Bash (outside the sandbox)", title: `Run ${command.slice(0, 120)} outside the sandbox? The sandbox stopped it.`, command }, withdrawn)));
+    const answer = refused(await allowOrRefuse(ctx, "escape", true, { toolName: "Bash (outside the sandbox)", title: `Run ${command.slice(0, 120)} outside the sandbox? The sandbox stopped it.`, command }, withdrawn));
+    // The person said no: the sandbox's stop stands, and a run that ends on it is not done (completion.ts `sandboxBlocked`).
+    if (answer.decision !== "allow") (ctx.sandboxStops ??= []).push(command);
+    return noted(answer);
   }
   if (remote && !asked) return noted(refused(await allowOrRefuse(ctx, "remote", true, { toolName: "Bash", title: `Run ${command.slice(0, 120)}? It connects to another computer.`, command }, withdrawn)));
   // Paths outside the folder were judged above; reading inside it asks nobody, and a command the person just approved is not asked again.

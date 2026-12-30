@@ -72,7 +72,7 @@ import { keepCodeTurn, keepCodeTurnContext, prepareCodeTurn, type CodeTurn } fro
 import { isTeamChildTurn, isTeamLeadTurn } from "../roles/orchestration.js";
 import { leadTurnWorktrees, TEAM_WORKTREES_EVENT, teamOffWorktrees } from "../roles/team-worktrees.js";
 import { contextPart, instructionHash, keepRunContext, runContextOf, type RunSkill } from "./run-context.js";
-import { checkFolder, saveCompletion, settleTask, taskStatusAfter, verifiedReason, verifyRun, type Completion } from "./completion.js";
+import { checkFolder, sandboxBlocked, saveCompletion, settleTask, taskStatusAfter, verifiedReason, verifyRun, type Completion } from "./completion.js";
 import { BASELINE_EVENT, checkBaseline, checkChanges, earlierBaseline, END_EVENT, type CheckBaseline } from "./check-files.js";
 import { acceptanceChecksFor, acceptanceInContext, type AcceptanceCheck } from "./acceptance-checks.js";
 import { parseReport } from "../node/report.js";
@@ -935,6 +935,7 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
     silentWorkspace: settings.orchestration.runWithoutAsking,
     accessMode: job.accessMode === "review" ? "review" : job.accessMode === "auto" ? "auto" : "read-write",
     decisions: [],
+    sandboxStops: [],
     runBranch: "",
     blockedOutside: [],
     touched: new Set(),
@@ -1596,6 +1597,14 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
   if (job.kind === "code" && (!chat || codeAgent) && ctx.root && outcome !== "interrupted") {
     await collectRunResult({ ...ctx, signal: new AbortController().signal }, new Date(started)).catch((failure: unknown) => app.log.warn({ err: failure }, "could not read the run's own result"));
   }
+  // A run that ends saying the sandbox kept it from the task, where the sandbox did stop something nobody let through,
+  // is blocked, not done: the task waits for the person, who can allow the step or turn the sandbox off (completion.ts).
+  const stoppedBySandbox = outcome === "success" && ctx.sandboxed ? sandboxBlocked({ stops: ctx.sandboxStops ?? [], text: finalText }) : null;
+  if (stoppedBySandbox) {
+    outcome = "blocked";
+    error = stoppedBySandbox;
+    await ctx.event("sandbox_blocked", { stops: [...new Set(ctx.sandboxStops ?? [])].slice(0, 20) });
+  }
   const blockedNote = ctx.blockedOutside.length
     ? `Blocked by the run's settings: ${[...new Set(ctx.blockedOutside)].join(", ")}.`
     : "";
@@ -1608,7 +1617,7 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
   const unanswered = timed.length
     ? `Questions nobody answered in time (not your answers):\n${timed.map((row) => `- ${row.question} → ${row.recommended ? `${row.recommended}, the agent's recommendation` : "left to the agent (see above)"}`).join("\n")}`
     : "";
-  const summary = [finalText || (outcome === "success" ? "Done." : error ?? ""), blockedNote, decided, unanswered].filter(Boolean).join("\n");
+  const summary = [finalText || (outcome === "success" ? "Done." : error ?? ""), stoppedBySandbox && finalText ? stoppedBySandbox : "", blockedNote, decided, unanswered].filter(Boolean).join("\n");
   let reviewId: string | null = null;
   let changes = "";
   const wrapCtx = { ...ctx, signal: new AbortController().signal };

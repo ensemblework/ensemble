@@ -888,3 +888,18 @@ test("checks share a total time: once it is spent, the rest are not run, and say
   assert.match(runs[2]!.reason ?? "", /time for checking this run/);
   assert.ok(CHECKS_TOTAL_MS >= 5 * 60_000 && CHECKS_TOTAL_MS <= 15 * 60_000);
 });
+
+test("a run that gives up because the sandbox stopped it is blocked, not done", async () => {
+  const { sandboxBlocked, taskStatusAfter } = await import("./completion.js");
+  const gaveUp = "I couldn't install the dependencies: the Ensemble sandbox is preventing writes to ~/.npm, so I stopped here.";
+  const reason = sandboxBlocked({ stops: ["npm install"], text: gaveUp });
+  assert.ok(reason, "it said the sandbox stopped it, and the sandbox did");
+  assert.match(reason!, /`npm install`/);
+  assert.match(reason!, /Ask or Review only|turn the sandbox off/);
+  // The run's own outcome then moves the task to blocked, never to done.
+  assert.equal(taskStatusAfter({ outcome: "blocked", markDone: true, checks: null }).status, "blocked");
+  // Words alone are not enough, and nor is a stop the run got past.
+  assert.equal(sandboxBlocked({ stops: [], text: gaveUp }), null);
+  assert.equal(sandboxBlocked({ stops: ["npm install"], text: "Done: tests pass. The first install hit the cache once and then worked." }), null);
+  assert.ok(sandboxBlocked({ stops: ["touch ~/x"], text: "touch: /Users/me/x: Operation not permitted, so the file could not be made." }));
+});

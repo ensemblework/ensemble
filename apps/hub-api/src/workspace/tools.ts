@@ -113,6 +113,12 @@ export interface JobContext {
    * (`by: "timer"`) by Ensemble when nobody answered in time (workspace/ask-timers.ts).
    */
   decisions?: Array<{ question: string; options: string[]; recommended: string | null; by?: "timer" }>;
+  /**
+   * What the OS sandbox stopped and nobody let through: a command whose output shows the sandbox stopped it, or a
+   * retry outside the sandbox the person denied. A run that ends saying the sandbox kept it from the task, with
+   * stops here, ends as blocked, not done (`sandboxBlocked` in completion.ts).
+   */
+  sandboxStops?: string[];
   /** Files in repositories cloned during the run that can run code when the folder is opened (`cloneForAgent`). */
   plantedInClones?: PlantedHit[];
   /** Working time left before the minutes limit, so one command cannot run past it. */
@@ -2153,6 +2159,7 @@ async function command(ctx: JobContext, line: string, cwdInput: string, timeoutS
     group: ctx.job.id,
   });
   if (result.killed || ctx.signal.aborted) throw new DOMException("Stopped", "AbortError");
+  if (result.sandboxDenied && ctx.sandboxed) (ctx.sandboxStops ??= []).push(line);
   const undone = await undoUnapprovedCommits(ctx, watch);
   await ctx.event("command", { command: line, cwd: relativeTo(ctx.root, cwd), exitCode: result.exitCode, ms: result.ms, timedOut: result.timedOut, tail: result.output.slice(-3000) });
   const output = result.output.length > 16_000 ? `${result.output.slice(0, 6000)}\n…[${result.output.length - 12_000} characters omitted]…\n${result.output.slice(-6000)}` : result.output;
