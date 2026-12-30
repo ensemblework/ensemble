@@ -48,7 +48,7 @@ export async function startHub(): Promise<HubServer> {
   const app = await buildApp();
   const desktop = hubCorsPolicy().desktop;
   if (desktop) await ensureDesktopUser();
-  // The OS sandbox is in beta: settings saved with the old default (on) are switched off once, before any
+  // The OS sandbox is off by default: settings saved with the old default (on) are switched off once, before any
   // job is made. A server whose own runner runs code keeps its isolation. Idempotent; a failure is logged
   // and the Hub still starts.
   if (!serverRunsOwnCode()) {

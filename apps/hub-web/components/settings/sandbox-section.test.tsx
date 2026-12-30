@@ -23,20 +23,20 @@ async function mount(settings: Settings, patches: Array<Record<string, unknown>>
   };
 }
 
-test("Sandbox by default is a Beta setting, off for settings that never chose it, with what that means in its ⓘ", async () => {
+test("Sandbox by default is an ordinary setting, off for settings that never chose it, with what that means in its ⓘ", async () => {
   const patches: Array<Record<string, unknown>> = [];
   const view = await mount(Settings.parse({}), patches);
   try {
     const row = view.host.querySelector<HTMLElement>('div[data-setting-label="Sandbox by default"]');
     assert.ok(row, "the row keeps its label, so Settings search still jumps to it");
-    assert.equal(row.querySelector(".tag")?.textContent, "Beta");
+    assert.equal(row.querySelector(".tag"), null, "no Beta tag: the sandbox is out of beta");
     const toggle = row.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Sandbox by default"]')!;
     assert.equal(toggle.getAttribute("aria-checked"), "false");
 
     await act(async () => row.querySelector<HTMLButtonElement>('button[aria-label="More information"]')!.click());
-    assert.match(document.body.querySelector('[role="tooltip"]')?.textContent ?? "", /being rebuilt and may stop some agents from running/);
+    assert.match(document.body.querySelector('[role="tooltip"]')?.textContent ?? "", /Off unless you turn it on[\s\S]*lets ordinary work through/);
 
-    // Turning the beta on saves it, and it shows as on.
+    // Turning it on saves it, and it shows as on.
     await act(async () => toggle.click());
     assert.deepEqual(patches, [{ orchestration: { defaultExecution: "sandbox" } }]);
   } finally {

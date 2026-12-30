@@ -944,7 +944,7 @@ export function App(props: { api: LocalApi; folder: string; version: string; upd
       case "keys":
         return addKey(args || undefined);
       case "sandbox":
-        return say(sandbox && sandbox !== "none" ? `This computer's sandbox: ${sandbox}. It is in beta: a run uses it when its run profile turns the sandbox on.` : "No sandbox here yet. It is in beta and off by default; to try it on Windows, run `ensemble sandbox setup` once (it asks for permission).", "info");
+        return say(sandbox && sandbox !== "none" ? `This computer's sandbox: ${sandbox}. It is off by default: a run uses it when its run profile turns the sandbox on.` : "No sandbox here yet. It is off by default; to try it on Windows, run `ensemble sandbox setup` once (it asks for permission).", "info");
       case "hooks":
         return hooks();
       case "login":

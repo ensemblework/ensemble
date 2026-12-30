@@ -14,7 +14,7 @@ import { useHostCode, useModuleOn } from "@/lib/use-module";
 import { AgentPicker, TuningPicker, agentOptions, modelOf, type PickerAgent } from "../agent/agent-picker";
 import { TeamPicker, useTeamRoles } from "../agent/team-picker";
 import { ToolsPicker } from "../agent/tools-picker";
-import { BetaTag, InfoTip, SectionCard, Toggle, cx } from "../ui";
+import { InfoTip, SectionCard, Toggle, cx } from "../ui";
 import { activeComputer } from "./subscriptions";
 import { FolderPicker } from "../code/folder-picker";
 
@@ -159,7 +159,7 @@ function ProfileEditor({ profile, onChange }: { profile: RunProfile; onChange: (
         {inCloud ? null : (
           <>
             <label className="flex items-center gap-2">
-              <Toggle checked={profile.sandbox} onChange={(sandbox) => set({ sandbox })} label={`${profile.name}: sandbox`} /> Sandbox <BetaTag />
+              <Toggle checked={profile.sandbox} onChange={(sandbox) => set({ sandbox })} label={`${profile.name}: sandbox`} /> Sandbox
             </label>
             <label className="flex items-center gap-2">
               <Toggle checked={profile.network} onChange={(network) => set({ network })} label={`${profile.name}: internet`} /> Internet

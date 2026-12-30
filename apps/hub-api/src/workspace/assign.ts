@@ -55,7 +55,7 @@ export const Assign = z.object({
   askBeforePublish: z.boolean().default(false),
   useCredentials: z.boolean().default(false),
   /**
-   * The OS sandbox, in beta. Left out: Settings → Agents → Sandbox by default, off unless the person
+   * The OS sandbox, off by default. Left out: Settings → Agents → Sandbox by default, off unless the person
    * turned it on; on a server whose own runner runs code, on (`sandboxFor`, docs/24 §1).
    */
   sandbox: z.boolean().optional(),
@@ -376,7 +376,7 @@ export function requestedMode(body: Pick<AssignInput, "kind" | "mode" | "unatten
 
 /**
  * Whether a run is sandboxed: as the request says, else Sandbox by default (Settings → Agents; the OS
- * sandbox is in beta and off unless the person turned it on). A run on a server whose own runner runs
+ * sandbox is off unless the person turned it on). A run on a server whose own runner runs
  * code keeps the sandbox unless the request turns it off (docs/24 §1).
  */
 export function sandboxFor(body: Pick<AssignInput, "sandbox" | "deviceId">, orchestration: { defaultExecution: string }, ownCode = serverRunsOwnCode()): boolean {

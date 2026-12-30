@@ -48,7 +48,6 @@ Where it lives: [docs/43](docs/43_CLOUD_RUNS.md), [docs/30 §8.1](docs/30_ENGINE
 Where it lives: [docs/24](docs/24_DESKTOP_SANDBOXING.md), `apps/hub-api/src/workspace/sandbox/`.
 
 - [#482](https://github.com/ensemblework/ensemble/issues/482) Judge: remaining shell-reading limits, and the OS sandbox as the default guarantee (enhancement, needs design)
-- [#301](https://github.com/ensemblework/ensemble/issues/301) Investigate sandbox beta denials and plan lightweight cross-platform hardening (needs design)
 
 ## Desktop control, tested on real machines
 

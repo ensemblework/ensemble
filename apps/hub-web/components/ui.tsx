@@ -92,14 +92,6 @@ export function Tag({ tone = "gray", children, className }: { tone?: Tone; child
   );
 }
 
-/** A feature that works but is still being built: the OS sandbox (docs/24 §1). */
-export function BetaTag() {
-  return (
-    <Tag tone="orange" className="shrink-0">
-      Beta
-    </Tag>
-  );
-}
 
 /** Priority in its own muted colour (globals.css --prio-*), with a dot. */
 export function PriorityTag({ priority }: { priority: Priority }) {
@@ -821,7 +813,7 @@ export function SettingRow({
   children,
 }: {
   title: React.ReactNode;
-  /** Beside the title, before the ⓘ (a `BetaTag`). The title stays text, so search can jump to the row. */
+  /** Beside the title, before the ⓘ (a `Tag`). The title stays text, so search can jump to the row. */
   tag?: React.ReactNode;
   description?: React.ReactNode;
   info?: React.ReactNode;
