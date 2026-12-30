@@ -8,6 +8,7 @@
  * bubblewrap, Landlock or the Windows sandbox account), so a script the agent
  * writes cannot reach outside its folder either.
  */
+import { existsSync } from "node:fs";
 import { lstat, mkdir, readdir, realpath } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -869,9 +870,19 @@ export async function childEnv(root: string, options: { useCredentials: boolean;
   await mkdir(safeHome, { recursive: true });
   const nodeDir = dirname(process.execPath);
   if (process.platform === "win32") return windowsChildEnv(root, cache, safeHome, nodeDir, options.who);
-  const path = [nodeDir, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", join(HOME, ".local/bin"), join(HOME, "miniconda3/bin"), join(HOME, "anaconda3/bin")]
+  // The toolchains people install in their home folder (rustup, Go, Bun, Deno, Volta, pnpm, pyenv's shims), where they
+  // exist: HOME is the cache's own below, so a tool that looks for itself in the home folder would not find these.
+  const toolBins = [".cargo/bin", "go/bin", ".bun/bin", ".deno/bin", ".volta/bin", ".local/share/pnpm", "Library/pnpm", ".pyenv/shims", ".rbenv/shims", "miniforge3/bin"].map((name) => join(HOME, name)).filter((dir) => existsSync(dir));
+  const path = [nodeDir, "/opt/homebrew/bin", "/usr/local/bin", "/usr/local/go/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", join(HOME, ".local/bin"), join(HOME, "miniconda3/bin"), join(HOME, "anaconda3/bin"), ...toolBins]
     .filter((dir) => !within(root, dir))
     .join(":");
+  // Where those toolchains keep their installs (read, never written: the sandbox opens them read-only). Their caches stay
+  // under the cache's home (CARGO_HOME, GOPATH and the like are not set to the real ones).
+  const toolHomes = Object.fromEntries(
+    [["RUSTUP_HOME", ".rustup"], ["PYENV_ROOT", ".pyenv"], ["RBENV_ROOT", ".rbenv"], ["VOLTA_HOME", ".volta"]]
+      .map(([key, name]) => [key!, join(HOME, name!)] as const)
+      .filter(([, dir]) => existsSync(dir)),
+  );
   // Agents never see the real home. useCredentials used to open it, which also
   // exposed ~/.ssh and the git token's askpass script. The app's own git holds
   // credentials. The human terminal still uses the real home.
@@ -900,6 +911,7 @@ export async function childEnv(root: string, options: { useCredentials: boolean;
     XDG_CACHE_HOME: join(cache, "xdg"),
     PYTHONDONTWRITEBYTECODE: "1",
     PYTHONUNBUFFERED: "1",
+    ...(options.who === "agent" ? toolHomes : {}),
   };
 }
 

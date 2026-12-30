@@ -13,7 +13,13 @@
  */
 import { dirname, join, relative, sep } from "node:path";
 
-/** Binaries the profile refuses to exec, whatever argv[0] the parent used. */
+/**
+ * Binaries the profile refuses to exec, whatever argv[0] the parent used: the ones that change the
+ * computer itself (privilege, persistence, settings, disks, power, consent) or hand a file to
+ * LaunchServices. Programs that reach another computer (`ssh`, `nc`) are judged by the run's mode
+ * instead, and the Docker socket is shut by the Unix-socket rule, so neither is denied here: Linux
+ * and Windows deny them at no OS level either (docs/24 §2).
+ */
 export const NEVER_EXECUTABLES = [
   "/usr/bin/open",
   "/bin/open",
@@ -37,23 +43,10 @@ export const NEVER_EXECUTABLES = [
   "/usr/sbin/diskutil",
   "/sbin/mount",
   "/sbin/umount",
-  "/usr/sbin/chown",
-  "/usr/bin/chflags",
-  "/usr/bin/xattr",
   "/usr/sbin/spctl",
   "/usr/bin/csrutil",
   "/usr/bin/tccutil",
   "/usr/bin/pmset",
-  "/usr/bin/ssh",
-  "/usr/bin/scp",
-  "/usr/bin/sftp",
-  "/usr/bin/ssh-add",
-  "/usr/bin/nc",
-  "/usr/bin/telnet",
-  "/usr/bin/docker",
-  "/usr/local/bin/docker",
-  "/opt/homebrew/bin/docker",
-  "/Applications/Docker.app/Contents/Resources/bin/docker",
 ];
 
 export const SECRET_HOME_PATHS = [
@@ -96,6 +89,17 @@ export const TOOLCHAIN_HOME_READS = [
   "anaconda3",
   ".nix-profile",
   "Library/Developer",
+  // The same toolchains Linux opens (LINUX_TOOLCHAIN_HOME), so a run sees the same tools on both.
+  ".bun",
+  ".deno",
+  ".sdkman",
+  ".go",
+  "go",
+  ".npm-global",
+  "miniforge3",
+  ".rbenv",
+  ".jenv",
+  "Library/pnpm",
 ];
 
 const HUMAN_SIGN_IN = [".ssh", ".config/gh", "Library/Keychains"];
@@ -169,12 +173,9 @@ export function compileSeatbeltProfile(policy: SeatbeltPolicy): string {
       parent = dirname(parent);
     }
   }
-  const network =
-    policy.network === "none"
-      ? "(deny network*)"
-      : policy.network === "loopback"
-        ? '(deny network-outbound (require-not (remote ip "localhost:*")))'
-        : '(deny network-outbound (remote ip "localhost:*"))';
+  // Servers a run starts on localhost (a dev server, a test database) work with the internet on or off, as in
+  // bubblewrap's network namespace and Landlock; with the internet off nothing beyond this computer is reached.
+  const network = policy.network === "outbound" ? null : '(deny network-outbound (require-not (remote ip "localhost:*")))';
   const execDeny = [...NEVER_EXECUTABLES, ...(policy.extraExecDeny ?? [])];
   const lines = [
     "(version 1)",
@@ -197,7 +198,10 @@ export function compileSeatbeltProfile(policy: SeatbeltPolicy): string {
     '(deny mach-lookup (global-name "com.apple.coreservices.appleevents"))',
     ";; (remote ip) does not match a Unix socket. Docker, ssh-agent, gpg-agent, 1Password.",
     "(deny network-outbound (remote unix-socket))",
-    network,
+    ";; A socket the run's own programs made in a folder it may write (a test database, a language server).",
+    ...(policy.readWrite.length ? [`(allow network-outbound (remote unix-socket ${policy.readWrite.map((path) => `(subpath ${quote(path)})`).join(" ")}))`] : []),
+    `(deny network-outbound (remote unix-socket ${hardDeny.map((path) => `(subpath ${quote(path)})`).join(" ")}))`,
+    ...(network ? [network] : []),
     // Every host name lookup on macOS goes through mDNSResponder's socket: without it, "internet on"
     // reaches IP addresses but resolves no name (git clone: "Could not resolve host").
     ...(policy.network === "outbound"

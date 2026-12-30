@@ -312,6 +312,20 @@ function outsideRule(ctx: Pick<JobContext, "job" | "accessMode" | "outsideAccess
   return "Reading other folders is fine; changing one asks the person once for that whole folder, then it is yours for the run.";
 }
 
+/**
+ * What the agent's OS sandbox lets its commands do, so a stopped command is understood and not retried blindly
+ * (docs/24 §3): the folders and caches it writes, localhost, the internet setting, and what to do when it stops one.
+ */
+export function sandboxRule(ctx: Pick<JobContext, "network" | "job">): string {
+  const mode = runModeOf(ctx.job);
+  const net = ctx.network ? "package registries and git hosts" : "nothing outside this computer (the internet is off)";
+  const stopped =
+    mode === "unattended"
+      ? "If the sandbox stops a command the task really needs, run it again outside the sandbox: Ensemble lets it, and lists it in the run's result."
+      : "If the sandbox stops a command the task really needs, run it again outside the sandbox: the person is asked once to allow or deny it.";
+  return `Commands run in a sandbox that keeps keys, sign-ins and Ensemble's own data hidden and lets ordinary work through: they write this folder, the temporary folder and the usual package caches (npm, pnpm, pip, cargo, go, gradle, maven…), may start and reach servers on localhost, and reach ${net}. An "Operation not permitted" or "Read-only file system" error outside those places comes from the sandbox, not the code. ${stopped}`;
+}
+
 /** The run's rules for an engine, one "- …" line each: those in baseEngineRules, and the run's secrets. */
 export function engineRules(ctx: JobContext): string[] {
   return [...baseEngineRules(ctx), ...secretRules(Object.keys(ctx.secretEnv ?? {}), ctx.secretRefs ?? []), MISSING_SECRET_RULE];
@@ -344,8 +358,12 @@ function baseEngineRules(ctx: JobContext): string[] {
     ...(ctx.accessMode === "review" ? ["- This run is read-only: no file changes and no network."] : !ctx.network ? ["- There is no internet in this run."] : []),
     ...(git ? [`- ${git}`] : []),
     ...(pull ? [`- ${pull}`] : []),
+    ...(ctx.sandboxed ? [`- ${sandboxRule(ctx)}`] : []),
     ...(ctx.network && ctx.sandboxed && ctx.job.provider === "claude-code"
-      ? ["- To get a public repository, run `git clone <https URL> [folder]` as its own command: Ensemble clones it into that folder for you (without git hooks) and says where. Then `cd folder && git …`."]
+      ? [
+          "- To get a public repository, run `git clone <https URL> [folder]` as its own command: Ensemble clones it into that folder for you (without git hooks) and says where. Then `cd folder && git …`.",
+          "- Run `git push` and `gh …` as commands of their own (not after `&&`): Ensemble runs them for you with the computer's sign-in, which the sandbox hides, and gives you their output.",
+        ]
       : []),
     `- ${ask}`,
   ];

@@ -40,11 +40,15 @@ test("the profile denies open, sockets, home, app data, secrets, and never-binar
   const text = profile();
   const home = "/Users/person";
   assert.match(text, /\(deny process-exec/);
-  for (const bin of ["/usr/bin/open", "/usr/bin/osascript", "/usr/bin/ssh", "/usr/bin/security"]) {
+  for (const bin of ["/usr/bin/open", "/usr/bin/osascript", "/usr/bin/security", "/bin/launchctl"]) {
     assert.match(text, new RegExp(`\\(literal "${bin}"\\)`));
   }
+  // Programs that reach another computer are judged by the run's mode, as on Linux and Windows; the Docker socket stays shut.
+  for (const bin of ["/usr/bin/ssh", "/usr/bin/nc", "/usr/local/bin/docker", "/usr/bin/xattr"]) assert.doesNotMatch(text, new RegExp(`\\(literal "${bin}"\\)`));
   assert.match(text, /\(deny network-outbound \(remote unix-socket\)\)/);
-  assert.match(text, /\(deny network\*\)/);
+  // Internet off: nothing beyond this computer, and the run's own servers on localhost still work.
+  assert.match(text, /\(deny network-outbound \(require-not \(remote ip "localhost:\*"\)\)\)/);
+  assert.doesNotMatch(text, /\(deny network\*\)/);
   assert.match(text, new RegExp(`\\(deny file-read\\* \\(subpath "${home}"\\)\\)`));
   assert.match(text, /Library\/Application Support\/com\.ensemblework\.desktop/);
   assert.match(text, /\.git-credentials/);
@@ -312,12 +316,12 @@ test("seatbelt blocks open, sockets, home, app data, never-binaries, and token f
     assert.notEqual(osascript.code, 0, osascript.output);
     assert.match(osascript.output, /DENIED/);
 
-    const ssh = await runChild(input, process.execPath, [
+    const security = await runChild(input, process.execPath, [
       "-e",
-      `const { execFileSync } = require("child_process"); try { execFileSync("/usr/bin/ssh", ["-G", "example.invalid"]); console.log("SSH_OK"); } catch (error) { console.log("SSH_DENIED"); process.exit(1); }`,
+      `const { execFileSync } = require("child_process"); try { execFileSync("/usr/bin/security", ["list-keychains"]); console.log("SECURITY_OK"); } catch (error) { console.log("SECURITY_DENIED"); process.exit(1); }`,
     ]);
-    assert.doesNotMatch(ssh.output, /SSH_OK/);
-    assert.notEqual(ssh.code, 0, ssh.output);
+    assert.doesNotMatch(security.output, /SECURITY_OK/);
+    assert.notEqual(security.code, 0, security.output);
 
     const shell = await runChild(input, "/bin/sh", ["-c", "/usr/bin/osascript -e 'return 1'"]);
     assert.notEqual(shell.code, 0, shell.output);
@@ -333,4 +337,14 @@ test("seatbelt blocks open, sockets, home, app data, never-binaries, and token f
     if (credBackup) writeFileSync(cred, credBackup);
     else rmSync(cred, { force: true });
   }
+});
+
+test("the run's own sockets and localhost servers work; other programs' sockets and protected places stay shut", () => {
+  const text = profile("outbound");
+  const run = '(remote unix-socket (subpath "/Users/person/ensemble-workspace/runs/job")';
+  const allowAt = text.indexOf(`(allow network-outbound ${run}`);
+  assert.ok(allowAt > text.indexOf("(deny network-outbound (remote unix-socket))"), "a socket in a writable folder comes after the blanket deny, so it wins");
+  assert.ok(text.indexOf("(deny network-outbound (remote unix-socket (subpath") > allowAt, "protected places are denied again after it");
+  assert.doesNotMatch(text, /localhost:\*/, "with the internet on, localhost is reachable like any host");
+  assert.ok(!text.includes('(subpath "/private/tmp")))'), "sockets in the shared /tmp (ssh-agent's) are not opened");
 });
