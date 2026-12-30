@@ -18,7 +18,7 @@ const { appendFileSync, writeFileSync } = require("node:fs");
 const args = process.argv.slice(2);
 if (args[0] === "--version") { console.log("2.1.999 (Claude Code)"); process.exit(0); }
 const say = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
-const prompt = args[args.indexOf("-p") + 1];
+const prompt = args[args.indexOf("--") + 1];
 const resume = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : null;
 const session = resume || "code-session-1";
 let tools = "";

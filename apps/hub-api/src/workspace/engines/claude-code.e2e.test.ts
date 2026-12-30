@@ -49,7 +49,7 @@ const reply = require("node:child_process").execFileSync(mcp.command, mcp.args, 
 const answer = reply.trim().split("\\n").map((line) => JSON.parse(line)).find((line) => line.id === 2);
 seen.push("question:" + allowed.permissionDecision + ":" + answer.result.content[0].text);
 seen.push("sandbox:" + settings.sandbox.enabled, "effort:" + (args.includes("--effort") ? args[args.indexOf("--effort") + 1] : "none"), "sources:" + args[args.indexOf("--setting-sources") + 1]);
-const prompt = args[args.indexOf("-p") + 1];
+const prompt = args[args.indexOf("--") + 1];
 seen.push("resume:" + (args.includes("--resume") ? args[args.indexOf("--resume") + 1] : "none"), "insession:" + prompt.startsWith("(Ensemble: a new task, continuing in this session."));
 seen.push("brief:" + (/^# Engine run\\n/.test(prompt) ? "title-first" : "other") + ":" + (prompt.includes("Weekly digest") ? "unpicked-skill" : "no-unpicked-skill") + ":" + (/You are working for|Internet: on/.test(prompt) ? "noise" : "lean"));
 const host = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", "CLAUDE_CODE_HOST_AUTH_ENV_VAR", "CLAUDE_CODE_MESSAGING_TOKEN", "ANTHROPIC_BASE_URL"].filter((name) => process.env[name] !== undefined);

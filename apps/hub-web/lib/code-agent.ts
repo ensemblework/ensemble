@@ -192,8 +192,24 @@ export function splitMentions(sent: string): { text: string; mentions: PageMenti
   return { text: instructions.slice(0, at), mentions };
 }
 
-/** A thread's place as one key: the computer and the folder (empty for none). */
-export const placeKey = (place: { deviceId: string | null; folder: string | null }): string => `${place.deviceId ?? "local"}:${place.folder ?? ""}`;
+/**
+ * A folder's path as one key, so two spellings of the same folder match. On Windows git answers `C:/x` where a
+ * thread keeps `C:\x`, and the case of a path does not matter there: a Windows path (a drive letter, or a share
+ * that starts with two slashes) has its slashes made `/` and its letters made lowercase. Any trailing slash goes,
+ * bar a root's own.
+ */
+export function folderKey(path: string): string {
+  const windows = /^[A-Za-z]:([\\/]|$)/.test(path) || /^[\\/]{2}[^\\/]/.test(path);
+  const plain = windows ? path.replace(/\\/g, "/").toLowerCase() : path;
+  const trimmed = plain.replace(/\/+$/, "");
+  return !trimmed ? (plain ? "/" : "") : /^[a-z]:$/.test(trimmed) ? `${trimmed}/` : trimmed;
+}
+
+/** Whether two folder paths are the same folder (`folderKey`). */
+export const sameFolder = (a: string | null | undefined, b: string | null | undefined): boolean => (a ? (b ? folderKey(a) === folderKey(b) : false) : !b);
+
+/** A thread's place as one key: the computer and the folder (empty for none), however the folder's path is spelled. */
+export const placeKey = (place: { deviceId: string | null; folder: string | null }): string => `${place.deviceId ?? "local"}:${place.folder ? folderKey(place.folder) : ""}`;
 
 /** The last part of a folder's path. */
 export function folderName(path: string | null | undefined): string {
@@ -284,7 +300,7 @@ export function groupThreads(
     const key = placeKey({ deviceId: device, folder });
     const found = folders.get(key);
     if (found) return found;
-    const repo = options.repos?.find((row) => row.path === folder);
+    const repo = options.repos?.find((row) => sameFolder(row.path, folder));
     const made: ThreadGroup = { key, kind: "folder", label: repo?.name || folderName(folder), folder, deviceId: device, branch: repo?.branch ?? null, projectId: null, at: "", threads: [] };
     folders.set(key, made);
     return made;
@@ -307,7 +323,7 @@ export function groupThreads(
   const projectGroups = [...projects.values()].map(settle).sort(byActivity);
   const folderGroups = [...folders.values()]
     .map(settle)
-    .sort((a, b) => (a.folder === options.current ? -1 : b.folder === options.current ? 1 : byActivity(a, b)));
+    .sort((a, b) => (options.current && sameFolder(a.folder, options.current) ? -1 : options.current && sameFolder(b.folder, options.current) ? 1 : byActivity(a, b)));
   const ordered = newestFirst(chats);
   return [
     ...(top.length ? [{ key: "pinned", kind: "pinned" as const, label: "Pinned", folder: null, deviceId, branch: null, projectId: null, at: top[0]!.updatedAt, threads: top }] : []),

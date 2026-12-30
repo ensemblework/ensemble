@@ -83,6 +83,7 @@ import {
   linkedTasks,
   liveReply,
   recordLinks,
+  sameFolder,
   splitMentions,
   thought,
   threadTitle,
@@ -1204,7 +1205,7 @@ function PlaceBar({ place, placeInfo, showThreadComputer, project, editable, onD
   const computer = places.find((row) => (row.deviceId ?? null) === (place.deviceId ?? null));
   const computerName = computer?.name ?? placeInfo.deviceName ?? (place.deviceId ? "Paired computer" : desktopShell() ? "This computer" : "This server");
   const here = folders.filter((row) => (row.deviceId ?? null) === (place.deviceId ?? null));
-  const folder = place.folder ? (here.find((row) => row.path === place.folder) ?? null) : null;
+  const folder = place.folder ? (here.find((row) => sameFolder(row.path, place.folder)) ?? null) : null;
   const folderLabel = place.folder ? (folder?.name ?? folderName(place.folder)) : "No folder";
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);

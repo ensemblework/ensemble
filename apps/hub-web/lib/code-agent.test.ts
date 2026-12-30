@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agentHref, codeGreeting, commandOf, compactCount, promptPeek, railBarWidth, elapsed, ensembleTool, groupThreads, linkedTasks, threadGrouping, projectContextLine, recordLinks, relativeIn, shortAgo, splitMentions, thought, threadTitle, toolKind, toolLine, toolOutput, toolPath, withMentions, workRows } from "./code-agent";
+import { agentHref, codeGreeting, commandOf, compactCount, promptPeek, railBarWidth, elapsed, ensembleTool, folderKey, groupThreads, placeKey, sameFolder, linkedTasks, threadGrouping, projectContextLine, recordLinks, relativeIn, shortAgo, splitMentions, thought, threadTitle, toolKind, toolLine, toolOutput, toolPath, withMentions, workRows } from "./code-agent";
 import type { CodeThread } from "./api";
 import type { TraceEntry } from "./run-trace";
 
@@ -71,6 +71,23 @@ test("mentions go to the agent as handles its Ensemble tools open, and come back
   assert.deepEqual(splitMentions(sent), { text: "Do @task:Fix the export, see @diagram:Services", mentions: [task, diagram] });
   assert.equal(withMentions("Plain", []), "Plain");
   assert.deepEqual(linkedTasks([sent, withMentions("Again", [task])]), [{ id: task.id, label: "Fix the export" }]);
+});
+
+test("one folder spelled two ways on Windows is one folder in the sessions list", () => {
+  assert.equal(folderKey("C:\\Users\\Ana\\relay"), "c:/users/ana/relay");
+  assert.equal(folderKey("C:/Users/Ana/relay/"), "c:/users/ana/relay");
+  assert.equal(folderKey("\\\\server\\share\\relay"), folderKey("//SERVER/share/relay"));
+  assert.equal(folderKey("C:\\"), "c:/");
+  assert.equal(folderKey("/work/Relay/"), "/work/Relay", "a macOS or Linux path keeps its case and its backslashes");
+  assert.equal(folderKey("/"), "/");
+  assert.ok(sameFolder("C:\\x", "c:/x/"));
+  assert.ok(!sameFolder("/work/a", "/work/A"));
+  assert.ok(sameFolder(null, undefined) && !sameFolder("C:/x", null));
+  assert.equal(placeKey({ deviceId: "pc", folder: "C:\\x" }), placeKey({ deviceId: "pc", folder: "C:/x" }));
+  const thread = (id: string, folder: string, updatedAt: string): CodeThread => ({ id, title: id, createdAt: updatedAt, updatedAt, turns: 1, last: null, place: { deviceId: null, deviceName: null, folder, workdir: null }, project: null });
+  const repos = [{ path: "C:/Users/Ana/relay", name: "relay", branch: "main", at: null, kind: "folder" as const }];
+  const groups = groupThreads([thread("a", "C:\\Users\\Ana\\relay", "2026-11-02T00:00:00Z"), thread("b", "c:\\users\\ana\\relay\\", "2026-11-01T00:00:00Z")], new Set(), { repos, current: "C:/Users/Ana/relay" });
+  assert.deepEqual(groups.map((group) => [group.kind, group.label, group.branch, group.threads.map((row) => row.id)]), [["folder", "relay", "main", ["a", "b"]]]);
 });
 
 test("the sessions list: pinned, Ensemble projects, folders that have threads (and the window's own), then No folder", () => {

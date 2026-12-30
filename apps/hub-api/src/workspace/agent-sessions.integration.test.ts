@@ -44,7 +44,7 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 if (args.includes("--version")) { console.log("2.1.999 (Claude Code)"); process.exit(0); }
 if (args.includes("--help")) { console.log("--name"); process.exit(0); }
-const prompt = args[args.indexOf("-p") + 1];
+const prompt = args[args.indexOf("--") + 1];
 fs.writeFileSync("sent-prompt.txt", prompt);
 if (prompt.includes("REFUSE_BEFORE_START")) { console.error("Fixture refused the prompt."); process.exit(2); }
 console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "trace-fixture", model: "claude-test" }));

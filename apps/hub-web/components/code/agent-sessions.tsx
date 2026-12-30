@@ -22,7 +22,7 @@ import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { useToast } from "@/components/toast";
 import { Popover, SkeletonRows, cx } from "@/components/ui";
 import { api, type AgentsProject, type AgentsTabNode, type CodeSubAgent, type NodeSessionRow, type CodeThread, type TeamChildState } from "@/lib/api";
-import { folderName, groupThreads, isLive, shortAgo, THREAD_GROUPINGS, threadGrouping, type ProjectFolder, type ThreadGroup, type ThreadGrouping } from "@/lib/code-agent";
+import { folderName, groupThreads, isLive, sameFolder, shortAgo, THREAD_GROUPINGS, threadGrouping, type ProjectFolder, type ThreadGroup, type ThreadGrouping } from "@/lib/code-agent";
 import { recordHref } from "@/lib/ensemble-links";
 import { CHILD_STATE_LABEL, childStateOf, childUnfinished, teamFold, teamOpen, type TeamFold } from "@/lib/code-team";
 import { MAX_DEPTH, nestThreads, nestedTitle, subAgentRunning, subAgentTitle, treeRows, treeSummary, treeTitle, type NestedThread } from "@/lib/code-tree";
@@ -252,7 +252,7 @@ export function AgentSessions({
     };
   };
 
-  const isCurrent = (group: ThreadGroup) => Boolean(current?.folder) && group.kind === "folder" && group.folder === current?.folder;
+  const isCurrent = (group: ThreadGroup) => Boolean(current?.folder) && group.kind === "folder" && sameFolder(group.folder, current?.folder);
   const pinnedGroups = groups.filter((group) => group.kind === "pinned");
   const sourceGroups = groups.filter((group) => group.kind === "source");
   const projectGroups = groups.filter((group) => group.kind === "project");
