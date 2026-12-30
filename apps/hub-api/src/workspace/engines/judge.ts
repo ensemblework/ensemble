@@ -17,8 +17,11 @@ import { readFileSync } from "node:fs";
 import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { ASKPASS_OFF_LIMITS, checkGit, expandHome, GuardError, harmlessPath, inAskpass, isNeverProgram, isRemoteProgram, NETWORK_DEVICE, OTHER_ENVIRONMENTS, outsideRefusal, protectedPaths, shellPath, showsEnvironments, within } from "../guard.js";
+import { ASKPASS_OFF_LIMITS, checkGit, expandHome, gitCommand, GuardError, harmlessPath, inAskpass, isNeverProgram, isRemoteProgram, NETWORK_DEVICE, OTHER_ENVIRONMENTS, outsideRefusal, protectedPaths, shellPath, showsEnvironments, within } from "../guard.js";
 import { gitSubcommand } from "../clone.js";
+import { ghSandboxRefusal, runTrustedGh } from "../git-gate.js";
+import { pushWithSignIn } from "../publish.js";
+import { githubApiToken } from "../../lib/git-auth.js";
 import { atEachPlace, braceExpand, everyValue, knownValues, MAX_COMMAND, parseShell } from "../shell-parse.js";
 import { dataVolumeAlias, withinAnyCase } from "../path-case.js";
 import { followedWords, linkTargets, searchedWords, searchProgram } from "./search-words.js";
@@ -30,6 +33,7 @@ import {
   assignedValues,
   attachedValues,
   cloneForAgent,
+  ESCAPE_TOOL,
   floorReads,
   floorRefusal,
   gate,
@@ -434,9 +438,61 @@ export function setCloneRunnerForTests(runner: typeof cloneForAgent | null): voi
  * sandbox stopped a command). `cwd`: the folder the agent runs it in, when it says (Codex's
  * approval names it); else the run's folder.
  */
-function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, posix = true, unsandboxed = false, cwd = ctx.root): Promise<EngineAnswer> {
+async function shell(ctx: JobContext, command: string, withdrawn?: AbortSignal, posix = true, unsandboxed = false, cwd = ctx.root): Promise<EngineAnswer> {
   // One listing budget for all of the command's glob words (tools.ts `withListings`).
-  return withListings(() => judgeShell(ctx, command, withdrawn, posix, unsandboxed, cwd));
+  const verdict = await withListings(() => judgeShell(ctx, command, withdrawn, posix, unsandboxed, cwd));
+  if (verdict.decision !== "allow" || !posix || unsandboxed) return verdict;
+  return (await signedInRun(ctx, command, cwd)) ?? verdict;
+}
+
+/** Ensemble's own push and gh for an engine's sandboxed command (tests replace them). */
+let signedIn = { push: pushWithSignIn, gh: runTrustedGh, token: githubApiToken };
+export function setSignedInRunnersForTests(runners: Partial<typeof signedIn> | null): void {
+  signedIn = { push: pushWithSignIn, gh: runTrustedGh, token: githubApiToken, ...(runners ?? {}) };
+}
+
+/**
+ * Claude Code's sandbox hides the computer's git and GitHub sign-in from its commands (`~/.ssh`, `~/.config/gh`,
+ * `~/.git-credentials`, the keychain), so a `git push` or `gh` it runs there fails. Once the judge has allowed such a
+ * command (the run's mode, git choice and internet decided as for any command), Ensemble runs it with the sign-in, as
+ * it does for its own agent (`pushWithSignIn`, `runTrustedGh`), and hands the output back as the answer, like a clone.
+ * Only a command of its own: in `a && git push` the push still runs in the sandbox.
+ */
+async function signedInRun(ctx: JobContext, command: string, cwd: string): Promise<EngineAnswer | null> {
+  if (!ctx.sandboxed || ctx.job.provider !== "claude-code") return null;
+  const parsed = parseShell(command, cwd);
+  if (parsed.length !== 1 || parsed[0]!.redirects.length) return null;
+  const argv = parsed[0]!.argv;
+  const program = (argv[0] ?? "").split(/[\\/]/).pop() ?? "";
+  const where = parsed[0]!.cwd;
+  if (!within(ctx.root, where)) return null;
+  if (program === "git" && gitSubcommand(argv) === "push") {
+    const { globals, rest } = gitCommand(argv);
+    if (globals.some((arg) => arg !== "--no-pager")) return null;
+    try {
+      const pushed = await signedIn.push({ prisma: ctx.prisma, userId: ctx.userId, job: ctx.job, root: where, rest, sandboxed: true });
+      await ctx.event("command", { command, exitCode: pushed.exitCode, tail: pushed.output.slice(-3000), by: "app" });
+      return { decision: "deny", message: `Ensemble ran this push for you with the computer's git sign-in, which the sandbox hides from your commands. Exit ${pushed.exitCode}.\n${pushed.output.slice(-4000)}` };
+    } catch (error) {
+      if (error instanceof GuardError) return { decision: "deny", message: error.message };
+      throw error;
+    }
+  }
+  if (program === "gh") {
+    const refused = ghSandboxRefusal(argv);
+    if (refused) return { decision: "deny", message: refused };
+    const token = await signedIn.token(ctx.prisma, ctx.userId);
+    if (!token) return null;
+    try {
+      const ran = await signedIn.gh({ userId: ctx.userId, cwd: where, args: argv.slice(1), token });
+      await ctx.event("command", { command, exitCode: ran.exitCode, tail: ran.output.slice(-3000), by: "app" });
+      return { decision: "deny", message: `Ensemble ran this gh command for you with the computer's GitHub sign-in, which the sandbox hides from your commands. Exit ${ran.exitCode}.\n${ran.output.slice(-4000)}` };
+    } catch (error) {
+      if (error instanceof GuardError) return { decision: "deny", message: error.message };
+      throw error;
+    }
+  }
+  return null;
 }
 
 async function judgeShell(ctx: JobContext, command: string, withdrawn: AbortSignal | undefined, posix: boolean, unsandboxed: boolean, cwd: string): Promise<EngineAnswer> {
@@ -652,8 +708,12 @@ async function judgeShell(ctx: JobContext, command: string, withdrawn: AbortSign
   // person already let the run work in (the reason the sandbox stopped it) goes ahead in Review only; else ask once.
   if (unsandboxed && ctx.sandboxed) {
     const explained = ctx.accessMode === "auto" && touched.size > 0 && [...touched.keys()].every((path) => granted(ctx, path));
-    if (asked || explained) return noted(ALLOW);
-    return noted(refused(await allowOrRefuse(ctx, "escape", true, { toolName: "Bash (outside the sandbox)", title: `Run ${command.slice(0, 120)} outside the sandbox? The sandbox stopped it.`, command }, withdrawn)));
+    const answer = asked || explained ? ALLOW : refused(await allowOrRefuse(ctx, "escape", true, { toolName: ESCAPE_TOOL, title: `Run ${command.slice(0, 120)} outside the sandbox? The sandbox stopped it.`, command }, withdrawn));
+    // Every command that leaves the sandbox is listed on the run's result, an unattended one included.
+    if (answer.decision === "allow") (ctx.escapes ??= []).push(command);
+    // The person said no: the sandbox's stop stands, and a run that ends on it is not done (completion.ts `sandboxBlocked`).
+    else (ctx.sandboxStops ??= []).push(command);
+    return noted(answer);
   }
   if (remote && !asked) return noted(refused(await allowOrRefuse(ctx, "remote", true, { toolName: "Bash", title: `Run ${command.slice(0, 120)}? It connects to another computer.`, command }, withdrawn)));
   // Paths outside the folder were judged above; reading inside it asks nobody, and a command the person just approved is not asked again.

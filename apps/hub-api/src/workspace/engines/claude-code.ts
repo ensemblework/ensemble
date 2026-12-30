@@ -27,8 +27,10 @@ import { claudeLaunch, claudeModel } from "@ensemble/shared-types";
 import { ensembleDataDenies } from "../data-denies.js";
 import { askpassPath, cacheDir, ENSEMBLE_SOURCE, holdsProtected, SECRET_PATHS, within, workspaceFolders, workspaceRoot } from "../guard.js";
 import { appendLive, touchLive } from "../live-log.js";
+import { SANDBOX_DENIAL } from "../runner.js";
 import { claudeBinary } from "../../subscriptions/detect.js";
 import { withoutHostSession } from "../../subscriptions/host-session.js";
+import { DEV_NETWORK_HOSTS, devCacheFolders } from "../sandbox/dev-access.js";
 import { LINUX_TOOLCHAIN_HOME } from "../sandbox/linux.js";
 import { TOOLCHAIN_HOME_READS } from "../sandbox/seatbelt.js";
 import type { JobContext } from "../tools.js";
@@ -129,7 +131,9 @@ export async function engineSandboxPaths(ctx: Pick<JobContext, "root" | "job" | 
   const shared = ctx.accessMode === "review" ? [] : [...(ctx.job.unattended ? await workspaceFolders() : []), ...(ctx.grants ?? [])].filter((folder) => !holdsProtected(folder));
   // A read-only run (`review`) writes nothing in its folder: only the agent's caches stay writable.
   const review = ctx.accessMode === "review";
-  return { access, writable: [...new Set([...(review ? [] : [ctx.root]), await cacheDir(), ...shared])], readOnly: review ? [ctx.root] : [] };
+  // The package and build caches in the home folder (npm, pip, cargo, go, gradle…): an ordinary run writes them (dev-access.ts).
+  const caches = devCacheFolders(homedir(), (folder) => !holdsProtected(folder));
+  return { access, writable: [...new Set([...(review ? [] : [ctx.root]), await cacheDir(), ...caches, ...shared])], readOnly: review ? [ctx.root] : [] };
 }
 
 /**
@@ -177,7 +181,12 @@ export function claudeSettings(input: { hookCommand: string; sandboxed: boolean;
           autoAllowBashIfSandboxed: true,
           // Claude Code's sandbox reads broadly by default: keys, browser data and Ensemble's own data stay closed.
           filesystem: input.filesystem,
-          network: input.network ? {} : { allowedDomains: [], strictAllowlist: true },
+          // A run's own servers on localhost (a dev server, a test database) work with the internet on or off. With it on,
+          // package registries and git hosts are on the list (its proxy takes no bare "*"); another host goes through
+          // Claude Code's own question. With it off, nothing outside the computer.
+          network: input.network
+            ? { allowedDomains: [...DEV_NETWORK_HOSTS], allowLocalBinding: true }
+            : { allowedDomains: [], strictAllowlist: true, allowLocalBinding: true },
         }
       : { enabled: false },
     permissions: input.network ? { allow: ["WebFetch(domain:*)", "WebSearch"] } : { deny: ["WebFetch", "WebSearch"] },
@@ -294,6 +303,8 @@ export async function runClaudeCode(
   // The run's tokens and cost over every result it gives (a run with background sub-agents answers more than once).
   let spend: ClaudeSpend | null = null;
   let stderr = "";
+  /** Each Bash call's command by its id, to name a call the sandbox stopped. */
+  const calls = new Map<string, string>();
   const stop = () => {
     if (!child.pid) return;
     if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
@@ -356,6 +367,7 @@ export async function runClaudeCode(
             appendLive(ctx.job.id, `· ${summary}\n`);
             await ctx.event("tool", { name: part.name, ok: true, summary, engine: "claude-code" });
             await trace.toolStart(String(part.id ?? ""), String(part.name ?? "tool"), part.input ?? {}, summary);
+            if (part.name === "Bash" && typeof part.id === "string") calls.set(part.id, String((part.input as { command?: unknown } | undefined)?.command ?? summary).slice(0, 300));
             // The Agent tool (Task before Claude Code 2.1) starts a sub-agent inside the session, named by the call.
             if ((part.name === "Agent" || part.name === "Task") && typeof part.id === "string") {
               const input = (part.input ?? {}) as { description?: unknown; model?: unknown };
@@ -373,6 +385,11 @@ export async function runClaudeCode(
             ? (part.content as Array<Record<string, unknown>>).map((piece) => (typeof piece.text === "string" ? piece.text : piece.type === "image" ? "[image]" : "")).join("\n")
             : part.content;
           await trace.toolEnd(String(part.tool_use_id ?? ""), content, part.is_error !== true);
+          // A Bash call the sandbox stopped: kept, so a run that then gives up because of it ends as blocked, not done.
+          if (ctx.sandboxed && typeof content === "string" && SANDBOX_DENIAL.test(content)) {
+            const call = calls.get(String(part.tool_use_id ?? ""));
+            if (call) (ctx.sandboxStops ??= []).push(call);
+          }
         }
       } else if (message.type === "result") {
         // The last result is the run's answer: an earlier one only said it was waiting on its sub-agents.

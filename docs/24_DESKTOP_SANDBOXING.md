@@ -85,9 +85,23 @@ The browser shows a static page file from the run's folder, or one it was let in
 
 The OS sandbox follows the same rules (`runWritable` in `tools.ts`, `engineSandboxPaths` in `engines/claude-code.ts`): a run's commands may write its folder, the cache and every folder the person let it work in; a Run unattended also writes the workspace's own folders (never its dot-folders or `files`) and the person's own folders in the home folder (never dotfiles or app folders).
 
+**Developer folders.** The sandbox is meant to be permissive: it keeps keys, sign-ins, Ensemble's data, other accounts and the system shut, and lets the everyday side effects of a coding run through. A coding agent's commands may also write the package and build caches in the home folder that exist (`DEV_CACHE_HOME` in `workspace/sandbox/dev-access.ts`: `~/.npm`, `~/.pnpm-store`, `~/.cache`, `~/.cargo/registry`, `~/go/pkg/mod`, `~/.gradle/caches`, `~/.m2/repository`, `~/Library/Caches`, the Windows `AppData\Local` caches and the like), never one that holds a protected path; Ensemble's own agent gets its caches in `<workspace>/.cache` through its environment instead (`childEnv`). Commands may start servers on localhost and reach them, with the internet on or off. With the internet on, Claude Code's sandbox proxy, which takes no bare `*`, allows the package registries, toolchain downloads and git hosts in `DEV_NETWORK_HOSTS`; another host goes through Claude Code's own question. Every coding agent is told this at the start of a run (`sandboxRule` in `workspace/agent.ts`), so an `Operation not permitted` reads as the sandbox and not as a bug.
+
 No sandbox grant, for reading or writing, covers a folder that holds a protected path (`holdsProtected`); Claude Code's sandbox denies them, and Codex, whose sandbox has no deny list, gets those roots split into the folders beside them (`openRoots`, links followed).
 
+**A run the sandbox stopped is not done.** When a run ends normally but its last message says the sandbox kept it from the task, and the sandbox did stop something that nobody let through (a command whose output shows the sandbox stopped it: Ensemble's own agent's, or a Claude Code Bash call; or a retry outside the sandbox the person denied, `JobContext.sandboxStops`), the run ends as blocked, not done (`sandboxBlocked` in `workspace/completion.ts`). The task moves to blocked with a question that names what was stopped and how to go on: run it again in Ask or Review only to allow that step, or turn the sandbox off for the task.
+
 When Claude Code's sandbox stops a command, Claude may retry it outside the sandbox; the judge allows that retry in Run unattended, in Review only when every outside path it names is in an allowed folder, and otherwise asks. Codex asks for more access the same way. With the sandbox off there is no OS boundary; only the application and tool checks remain.
+
+**Outside the sandbox.** The sandbox lets ordinary work through, so a command it stops is the exception: a step on the boundary between what a run may do and what it may not. That step can leave the sandbox, once, the same way for every agent:
+
+| Mode | When the sandbox stops a command |
+| --- | --- |
+| Ask, Review only | One question on Needs me, *Run … outside the sandbox? The sandbox stopped it.*, answered **Allow** or **Deny** (an *Allow for this run* covers later commands of the same kind). Review only goes ahead without asking when every outside path the command names is in a folder the person already allowed |
+| Run unattended | No question: nobody is there to answer. The command runs outside the sandbox |
+| Read-only access | Never: nothing runs outside the sandbox |
+
+Claude Code asks by retrying with `dangerouslyDisableSandbox`; Codex, with its sandbox on and `on-request`, asks only to leave its sandbox, and its request is judged the same way (`answerCodex`); Ensemble's own agent's command is run again outside the sandbox when its output shows the sandbox stopped it (`command` in `tools.ts`, `RunResult.sandboxDenied`). Every command that ran outside the sandbox is kept on `JobContext.escapes` and listed on the run's result under *Ran outside the sandbox after it stopped them*, marked when nobody was asked. With the sandbox off there is no OS boundary; only the application and tool checks remain.
 
 ### Two runs, one folder
 
@@ -123,7 +137,7 @@ It never receives `ENSEMBLE_GIT_TOKEN`, an askpass that prints it, or an SSH age
 
 Only what would start a program on the computer is refused there: `git push --receive-pack|--exec`, `git fetch --upload-pack`, git options before the subcommand, and, in a sandboxed run, `gh extension|alias|codespace` and a push into a folder outside the run other than the one it was cloned from.
 
-Claude Code, Codex, Cursor and GitHub Copilot run `git` and `gh` themselves with the computer's sign-in ([30 §1](30_ENGINES.md)); with the sandbox on, the sandbox hides sign-in files (`~/.config/gh`, `~/.ssh`, `~/.git-credentials`), so turn it off for runs that push or open pull requests themselves.
+Claude Code, Codex, Cursor and GitHub Copilot run `git` and `gh` themselves with the computer's sign-in ([30 §1](30_ENGINES.md)). With the sandbox on, Claude Code's sandbox hides sign-in files (`~/.config/gh`, `~/.ssh`, `~/.git-credentials`), so a `git push` or `gh …` it runs as a command of its own is run by Ensemble with the computer's sign-in once the judge allows it, and the output goes back to Claude Code as the answer (`signedInRun` in `engines/judge.ts`, through `pushWithSignIn` and `runTrustedGh`); a push after `&&` still runs in the sandbox and fails there.
 
 In a sandboxed run `checkGit` (`workspace/guard.ts`) also refuses `git config` (or `git -c`) keys outside a safe list (identity, branch and remote settings, push and pull defaults), because hooks, filters, editors, helpers and aliases would run outside the sandbox later.
 
@@ -153,17 +167,17 @@ Check **Settings → This computer** or run `ensemble sandbox [status] | setup` 
 
 **Backend.** Seatbelt (`sandbox-exec` profile)
 
-**Boundary.** Writes only in the work folder; home, keys, Unix sockets, LaunchServices and Ensemble's data denied; internet off enforced
+**Boundary.** Writes only in the work folder; home, keys, other programs' Unix sockets, LaunchServices and Ensemble's data denied; internet off enforced; servers the run starts on localhost reachable with the internet on or off
 
-**Limits and setup.** Not an App Store app sandbox. Named grants get metadata-only traversal of their ancestors (no sibling reads); internet on allows the `mDNSResponder` socket for name lookups; a command may open a new pseudo-terminal (`/dev/ptmx`, which `script` needs for a node's terminals), as bubblewrap's `/dev` allows
+**Limits and setup.** Not an App Store app sandbox. Named grants get metadata-only traversal of their ancestors (no sibling reads); internet on allows the `mDNSResponder` socket for name lookups; a socket in a folder the run may write (a test database's, a language server's) is allowed, never one in the shared `/tmp` (ssh-agent's) or a protected place; a command may open a new pseudo-terminal (`/dev/ptmx`, which `script` needs for a node's terminals), as bubblewrap's `/dev` allows. The profile refuses to start only programs that change the computer itself (`NEVER_EXECUTABLES`: privilege, persistence, settings, disks, power, consent, `open`); `ssh`, `nc` and the like follow the run's mode, as on Linux and Windows. Apple silicon and Intel get the same profile
 
 ### Linux, first choice
 
 **Backend.** bubblewrap (`bwrap` from the distribution)
 
-**Boundary.** Read-only system, home hidden except the work folder and toolchains, private `/tmp`, internet off enforced
+**Boundary.** Read-only system, home hidden except the work folder and toolchains, `/tmp` is the run's own temporary folder (its `TMPDIR`, shared by its commands), git hooks in writable folders read-only, internet off enforced
 
-**Limits and setup.** Needs unprivileged user namespaces (distribution, kernel and AppArmor must allow)
+**Limits and setup.** Needs bubblewrap and unprivileged user namespaces. Fedora ships bubblewrap; Debian, Kali and Ubuntu servers need `sudo apt install bubblewrap`. Ubuntu 23.10 and later block its user namespaces with AppArmor unless `/usr/bin/bwrap` has an AppArmor profile; most containers block them too. Where it cannot start, the status names the cause and the step that fixes it (`userNamespaceBlock`, `installBubblewrap` in `workspace/sandbox/linux.ts`) and the Landlock fallback below is used
 
 ### Linux, fallback
 
@@ -171,7 +185,7 @@ Check **Settings → This computer** or run `ensemble sandbox [status] | setup` 
 
 **Boundary.** Writes only in the work folder; home, keys and Ensemble's data unreadable
 
-**Limits and setup.** Strength `reduced`: Unix sockets (ssh-agent, say) are not hidden. Internet off needs Linux 6.7+; on older kernels a run with internet off is refused
+**Limits and setup.** Strength `reduced`: Unix sockets (ssh-agent, say) are not hidden, and git hooks in writable folders are not kept read-only (Landlock can only grant). Needs Linux 5.19 or later. Internet off needs Linux 6.7+; on older kernels (Debian 12, RHEL 9) a run with internet off is refused. The status says why bubblewrap was not used
 
 ### Windows
 
@@ -180,6 +194,10 @@ Check **Settings → This computer** or run `ensemble sandbox [status] | setup` 
 **Boundary.** Commands run as the hidden local account `srt-sandbox` with a restricted token in a job object; it cannot read the person's profile, writes only the work folder and cache, reads toolchain folders on PATH. Internet on goes through a loopback proxy; internet off has no proxy and the firewall rule blocks everything
 
 **Limits and setup.** One admin prompt per computer (`ensemble sandbox setup`, Set up in Settings, or offered at `ensemble login`); shared by CLI and desktop app. No Docker, VM or Hyper-V. Tools installed only for the user must be on PATH; the work folder must be on a local drive
+
+### The same behaviour on every computer
+
+Every backend lets a run do the same ordinary things, so a task that works on one computer works on the others: write its folder, its cache and its temporary folder; read the toolchains installed in the home folder (`TOOLCHAIN_HOME_READS` in `seatbelt.ts` and `LINUX_TOOLCHAIN_HOME` in `linux.ts` list the same tools); start servers on localhost and reach them; and find tools such as rustup, Go, Bun, Deno, Volta, pnpm and pyenv's shims, whose folders Ensemble's agent gets on its `PATH`, with `RUSTUP_HOME`, `PYENV_ROOT`, `RBENV_ROOT` and `VOLTA_HOME` pointing at their installs (`childEnv` in `workspace/guard.ts`). Differences that remain: Landlock does not hide Unix sockets or keep git hooks read-only; Seatbelt and Landlock show every process; Windows reaches the internet only through its proxy, which refuses loopback, so a server on localhost cannot be reached through the proxy there.
 
 ### Anything else, or no working backend
 
