@@ -816,7 +816,13 @@ test("Claude Code gets the hook on every tool, a strict sandbox, and the run's i
   assert.equal(settings.sandbox.failIfUnavailable, true);
   assert.equal(settings.sandbox.allowUnsandboxedCommands, true);
   assert.deepEqual(settings.sandbox.filesystem.allowWrite, ["/w"]);
-  assert.deepEqual(settings.sandbox.network, { allowedDomains: [], strictAllowlist: true });
+  assert.deepEqual(settings.sandbox.network, { allowedDomains: [], strictAllowlist: true, allowLocalBinding: true }, "offline: nothing beyond the computer, its own servers on localhost still work");
+  const sandboxedOnline = claudeSettings({ hookCommand: "x", sandboxed: true, network: true, filesystem: { allowWrite: [], denyRead: [] } }) as { sandbox: { network: { allowedDomains: string[]; allowLocalBinding?: boolean; strictAllowlist?: boolean } } };
+  assert.ok(sandboxedOnline.sandbox.network.allowedDomains.includes("registry.npmjs.org"), "package registries are on the list");
+  assert.ok(sandboxedOnline.sandbox.network.allowedDomains.includes("*.githubusercontent.com"), "git hosts are on the list");
+  assert.ok(!sandboxedOnline.sandbox.network.allowedDomains.includes("*"), "the proxy takes no bare *");
+  assert.equal(sandboxedOnline.sandbox.network.allowLocalBinding, true);
+  assert.equal(sandboxedOnline.sandbox.network.strictAllowlist, undefined, "another host still goes through Claude Code's own question");
   assert.ok(settings.permissions.deny?.includes("WebFetch"));
   assert.deepEqual((settings as { env?: unknown }).env, { CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "0" }, "agent teams stay off over the person's own settings.json");
   const online = claudeSettings({ hookCommand: "x", sandboxed: false, network: true, filesystem: { allowWrite: [], denyRead: [] } }) as { sandbox: { enabled: boolean }; permissions: { allow?: string[] } };
@@ -3108,4 +3114,40 @@ test("a command the sandbox stopped leaves it only as the one boundary case: ask
   }
   // A read-only run never leaves the sandbox.
   assert.equal((await judgeEngineCall(ctx({ accessMode: "review" }), retry)).decision, "deny");
+test("Claude Code's sandboxed git push and gh run with the computer's sign-in, and their output comes back", async () => {
+  const { setSignedInRunnersForTests } = await import("./judge.js");
+  const pushes: string[][] = [];
+  const ghs: string[][] = [];
+  setSignedInRunnersForTests({
+    push: async (input) => (pushes.push(input.rest), { exitCode: 0, output: "To github.com:o/r.git\n   abc..def  HEAD -> main", remote: "origin" }),
+    gh: async (input) => (ghs.push(input.args), { exitCode: 0, output: "https://github.com/o/r/pull/7" }),
+    token: async () => "t0ken",
+  });
+  try {
+    const run = ctx({ network: true, job: { provider: "claude-code", delivery: "push" } });
+    const pushed = await judgeEngineCall(run, { tool: "Bash", input: { command: "git push -u origin HEAD" } });
+    assert.equal(pushed.decision, "deny", "the engine's own push is not run: Ensemble ran it");
+    assert.match(pushed.message ?? "", /Ensemble ran this push for you[\s\S]*Exit 0[\s\S]*HEAD -> main/);
+    assert.deepEqual(pushes, [["-u", "origin", "HEAD"]]);
+    const pr = await judgeEngineCall(run, { tool: "Bash", input: { command: "gh pr create --fill" } });
+    assert.match(pr.message ?? "", /pull\/7/);
+    assert.deepEqual(ghs, [["pr", "create", "--fill"]]);
+    // A push after && still runs in the sandbox; Codex reads the sign-in itself; with the sandbox off nothing changes.
+    assert.equal((await judgeEngineCall(run, { tool: "Bash", input: { command: "git add -A && git push" } })).decision, "allow");
+    assert.equal((await judgeEngineCall(ctx({ network: true, job: { provider: "codex", delivery: "push" } }), { tool: "Bash", input: { command: "git push" } })).decision, "allow");
+    assert.equal((await judgeEngineCall(ctx({ network: true, sandboxed: false, job: { provider: "claude-code", delivery: "push" } }), { tool: "Bash", input: { command: "git push" } })).decision, "allow");
+    // The person's git choice still decides: Local only refuses the push before anything runs.
+    assert.equal((await judgeEngineCall(ctx({ network: true, job: { provider: "claude-code", delivery: "local" } }), { tool: "Bash", input: { command: "git push" } })).decision, "deny");
+    assert.equal(pushes.length, 1);
+  } finally {
+    setSignedInRunnersForTests(null);
+  }
+});
+
+test("the developer caches that exist are writable for the agents' sandboxes, never one that holds something protected", async () => {
+  const { devCacheFolders, DEV_CACHE_HOME, DEV_NETWORK_HOSTS } = await import("../sandbox/dev-access.js");
+  const there = new Set(["/h/.npm", "/h/.cache", "/h/go/pkg/mod", "/h/Library/Caches"]);
+  assert.deepEqual(devCacheFolders("/h", (path) => path !== "/h/.cache", (path) => there.has(path)), ["/h/.npm", "/h/go/pkg/mod", "/h/Library/Caches"]);
+  for (const name of DEV_CACHE_HOME) assert.ok(![".ssh", ".aws", ".config", ".gnupg", ".docker", ".kube"].some((secret) => name === secret || name.startsWith(`${secret}/`)), name);
+  assert.ok(!DEV_NETWORK_HOSTS.includes("*"));
 });
