@@ -206,6 +206,15 @@ export function claudeWindow(modelUsage: unknown, model: string | null): { size:
   return { size, ...(context ? { context } : {}) };
 }
 
+/**
+ * Claude Code's arguments with the prompt last, after `--` (exported for tests). `-p` takes no value: the prompt
+ * is the command's operand, so a prompt that starts with "-" would be read as an unknown option and Claude Code
+ * would exit with 1; `--` also stops `--mcp-config`, which takes several values, from taking the prompt as one.
+ */
+export function withPrompt(args: string[], prompt: string): string[] {
+  return [...args, "--", prompt];
+}
+
 export async function runClaudeCode(
   ctx: JobContext,
   options: {
@@ -251,9 +260,8 @@ export async function runClaudeCode(
   // A new session is named after the task in Claude's own lists (app-sessions.ts), not after its prompt.
   const title = options.resume || options.chat ? null : sessionTitle(ctx.taskTitle);
   const name = title && (await helpHas(claude, ["--help"], "--name")) ? title : null;
-  const args = [
+  const args = withPrompt([
     "-p",
-    options.prompt,
     "--output-format",
     "stream-json",
     "--verbose",
@@ -274,7 +282,7 @@ export async function runClaudeCode(
     // The next message in a chat: the same Claude Code session, so it remembers the conversation.
     ...(options.resume ? ["--resume", options.resume] : []),
     ...(name ? ["--name", name] : []),
-  ];
+  ], options.prompt);
   // A question may wait hours for the person; the tool call must not time out first.
   const env: NodeJS.ProcessEnv = withClaudeSubAgentLimits({ ...withoutHostSession(process.env), ...ctx.secretEnv, ...readOnlyEnv(ctx), ...mcpEnv(credential, options.chat === true, ctx.job.context), MCP_TOOL_TIMEOUT: String(86_400_000) });
   for (const key of KEY_VARIABLES) delete env[key];

@@ -65,7 +65,7 @@ import { MachineSwitcher } from "@/components/code/machine-switcher";
 import { SessionPanel } from "@/components/code/session-panel";
 import { TeamSessionPanel, useThreadTeam } from "@/components/code/team-panel";
 import { ProviderLogo } from "@/components/connectors/provider-logo";
-import { agentHref, sessionsMinWidth, type IdeView } from "@/lib/code-agent";
+import { agentHref, placeKey as threadPlaceKey, sameFolder, sessionsMinWidth, type IdeView } from "@/lib/code-agent";
 import { placeOfDevice, useCodeHome } from "@/lib/code-home";
 import { AgentIcon } from "@/components/agent-icon";
 import { FONTS_PICKER_EVENT, IdeSpace, THEME_PICKER_EVENT } from "@/components/code/ide-theme";
@@ -252,7 +252,7 @@ export function CodeIde({ source, initialFile = null, initialLine = null, initia
   const [draftProject, setDraftProject] = useState<{ id: string; name: string | null } | null>(initialProject ? { id: initialProject, name: null } : null);
   const codeProjects = useCodeProjects();
   const repoPath = info.data?.repo ?? null;
-  const placeKey = `${target.kind === "device" ? target.deviceId : "local"}:${repoPath ?? ""}`;
+  const placeKey = threadPlaceKey({ deviceId: target.kind === "device" ? target.deviceId : null, folder: repoPath });
   useEffect(() => {
     if (!initialThread || !repoPath) return;
     setOpenThreads((map) => ({ ...map, [placeKey]: initialThread === "new" ? null : initialThread }));
@@ -701,7 +701,7 @@ export function CodeIde({ source, initialFile = null, initialLine = null, initia
     ? null
     : openThreads[placeKey] !== undefined
       ? openThreads[placeKey]!
-      : (threadList.data?.threads?.find((row) => (row.place.deviceId ?? null) === (target.kind === "device" ? target.deviceId : null) && row.place.folder === repoPath)?.id ?? null);
+      : (threadList.data?.threads?.find((row) => (row.place.deviceId ?? null) === (target.kind === "device" ? target.deviceId : null) && sameFolder(row.place.folder, repoPath))?.id ?? null);
   const team = useThreadTeam(teamThread);
   const panel: Panel = picked === "team" && !team.led ? "session" : picked;
   const teamChecked = useRef<string | null>(null);
@@ -778,7 +778,7 @@ export function CodeIde({ source, initialFile = null, initialLine = null, initia
   // A new thread here may start in an Ensemble project (the sidebar's project, `?project=`).
   const draftProjectRow = draftProject ? (codeProjects.data?.projects?.find((row) => row.id === draftProject.id) ?? null) : null;
   const draftPlace: ThreadPlace = { ...here, project: draftProject ? { id: draftProject.id, name: draftProject.name ?? draftProjectRow?.name ?? "Project" } : null };
-  const isHere = (place: ThreadPlace) => (place.deviceId ?? null) === here.deviceId && place.folder === here.folder;
+  const isHere = (place: ThreadPlace) => (place.deviceId ?? null) === here.deviceId && sameFolder(place.folder, here.folder);
   const chosenThread = openThreads[placeKey];
   const threadId = chosenThread === undefined ? (threadList.data?.threads?.find((row) => isHere(row.place))?.id ?? null) : chosenThread;
   const setThread = (id: string | null) => setOpenThreads((map) => ({ ...map, [placeKey]: id }));

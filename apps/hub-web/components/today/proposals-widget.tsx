@@ -64,7 +64,7 @@ export function ProposalsWidget() {
     setSelected(index);
     list.current?.querySelectorAll<HTMLButtonElement>("[data-proposal-open]")[index]?.focus();
   };
-  // Keys act only while focus is inside this tile. Enter and Space on a button or link do what that control does;
+  // Keys act only while focus is inside this tile (the tile itself included). Enter and Space on a button or link do what that control does;
   // the arrows (and J, K) move between proposals from any of the tile's buttons; nothing fires from a text field.
   const onKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || busy || options || peek.peekId) return;
@@ -89,7 +89,13 @@ export function ProposalsWidget() {
     }
     event.preventDefault();
   };
-  return <div ref={list} className="proposal-inbox flex min-h-0 flex-1 flex-col overflow-y-auto" data-proposals-widget onKeyDown={onKey}>
+  // The tile itself takes focus (tabIndex -1: a click anywhere in it, never a Tab stop), and a pointer over it
+  // focuses it when nothing else has focus, so M, A, L and D work on the proposal under the pointer.
+  const onEnter = () => {
+    const active = document.activeElement;
+    if (!active || active === document.body) list.current?.focus({ preventScroll: true });
+  };
+  return <div ref={list} tabIndex={-1} className="proposal-inbox flex min-h-0 flex-1 flex-col overflow-y-auto outline-none" data-proposals-widget onKeyDown={onKey} onMouseEnter={onEnter}>
     {proposals.length ? <p className="key-hint mb-2 text-[11px] text-muted">M · me &nbsp; A · default agent &nbsp; L · later &nbsp; D · drop</p> : null}
     {!proposals.length ? <p className="py-2 text-[12px] text-muted">No proposals waiting. Snoozed work returns tomorrow.</p> : proposals.map((task, index) => <div key={task.id} className={cx("mb-2 rounded-lg border border-transparent p-2", selected === index && "border-line bg-raised")} onMouseEnter={() => setSelected(index)} onFocus={() => setSelected(index)}>
       <button type="button" data-proposal-open className="flex w-full items-start gap-2 text-left text-[13px] font-medium leading-5" onClick={() => peek.open(task.id)}><span className="min-w-0 flex-1">{task.title}</span><ArrowUpRight size={12} className="mt-1 shrink-0 text-faint" /></button>

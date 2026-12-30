@@ -207,6 +207,36 @@ test("the live Today proposal inbox handles M/A/L/D and uses the saved default p
   } finally { await act(async () => root.unmount()); client.clear(); host.remove(); globalThis.fetch = realFetch; }
 });
 
+test("the proposal tile takes the keys once the pointer is over it, though nothing in it was clicked", async () => {
+  const task = { id: "hovered", title: "Review the plan", status: "proposed", snoozedUntil: null, rationale: "" } as TaskRecord;
+  const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input), "http://localhost").pathname;
+    calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : {} });
+    return new Response(JSON.stringify(path === "/api/tasks" ? { tasks: [task] } : { undoEntryId: "undo" }), { headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
+  client.setQueryData(["tasks"], { tasks: [task] });
+  const host = document.createElement("div"); document.body.appendChild(host);
+  const root = createRoot(host);
+  const outside = document.createElement("input"); document.body.appendChild(outside);
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><ProposalsWidget /></QueryClientProvider>));
+    const tile = host.querySelector<HTMLDivElement>("[data-proposals-widget]")!;
+    assert.equal(tile.getAttribute("tabindex"), "-1", "the tile can take focus, but is no Tab stop");
+    // Something else has focus: the pointer passing over the tile leaves it there.
+    outside.focus();
+    await act(async () => { tile.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })); });
+    assert.equal(document.activeElement, outside);
+    outside.blur();
+    await act(async () => { tile.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })); });
+    assert.equal(document.activeElement, tile, "with nothing focused, the tile takes focus");
+    await act(async () => { tile.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true })); await new Promise((resolve) => setTimeout(resolve, 30)); });
+    assert.ok(calls.some((call) => call.path === "/api/tasks/hovered" && call.body.owner === "me"), "M takes the proposal");
+  } finally { await act(async () => root.unmount()); client.clear(); host.remove(); outside.remove(); globalThis.fetch = realFetch; }
+});
+
 test("the arrow keys move between proposals from any of the tile's buttons", async () => {
   const tasks = [
     { id: "p1", title: "First proposal", status: "proposed", snoozedUntil: null, rationale: "" },
