@@ -24,7 +24,8 @@ import { turnOrigin } from "./peer-requests.js";
 import { NO_REPLY } from "./reply.js";
 import { agentDefaults, computerWorkAsks } from "./sessions.js";
 import { nodeSpace } from "./spaces.js";
-import { BUNDLED_SKILLS, chooseSkills, inlineGuidance, OWN_WEB_SEARCH, ownerSkills, recentSkillReads, withOwnerText, type CatalogueSkill, type SkillChoice, type SkillGuidance } from "./skills.js";
+import { BUNDLED_SKILLS, chooseSkills, inlineGuidance, OWN_WEB_SEARCH, ownerSkills, recentSkillReads, roleSkills, withOwnerText, withRoleSkills, type CatalogueSkill, type SkillChoice, type SkillGuidance } from "./skills.js";
+import { liveRoleOf } from "./node-roles.js";
 import { roomSettings } from "./store.js";
 import { taskOfOperation } from "./task-assignment.js";
 import { charterOf, soloCharter, workCharter } from "./templates.js";
@@ -448,7 +449,7 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
       selected: null,
     };
   }
-  const [nodes, memberships, people, teammates, helpers, settings, { goal, projectId }] = await Promise.all([
+  const [nodes, memberships, people, teammates, helpers, settings, { goal, projectId }, role] = await Promise.all([
     prisma.nodeAgent.findMany({ where: { id: { in: members.filter((row) => row.nodeId).map((row) => row.nodeId!) } } }),
     prisma.nodeRoomMember.findMany({ where: { nodeId: node.id }, include: { room: { select: { id: true, title: true, kind: true, archivedAt: true } } } }),
     prisma.user.findMany({ where: { id: { in: members.filter((row) => !row.nodeId).map((row) => row.userId) } }, select: { id: true, name: true, email: true } }),
@@ -456,6 +457,8 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
     prisma.nodeAgent.findMany({ where: { parentNodeId: node.id }, select: { slug: true } }),
     loadSettings(prisma, node.userId),
     turnGoal(prisma, input.turn).catch(quietly(log, "the task's goal", { goal: "", projectId: null as string | null })),
+    // Its role in the space's Roles: instructions when it has no charter, and skills it is offered (node/node-roles.ts).
+    liveRoleOf(prisma, node).catch(quietly(log, "its role", null)),
   ]);
   const words = input.words ?? "";
   const text = [words, goal].filter((part) => part.trim()).join("\n");
@@ -486,8 +489,9 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
       : Promise.all([
           ownTurn ? ownerSkills(prisma, node.userId, input.modules) : Promise.resolve([] as CatalogueSkill[]),
           recentSkillReads(prisma, input.conversationId ?? null, config.skills.recentReplies),
+          ownTurn && role?.skillIds.length ? roleSkills(prisma, node.userId, role, input.modules) : Promise.resolve([] as CatalogueSkill[]),
         ])
-          .then(([own, recent]) => chooseSkills({ text: [text, input.turn?.note ?? ""].join("\n"), skills: [...BUNDLED_SKILLS, ...own], has: (tool) => (tool === OWN_WEB_SEARCH ? agentWeb : (input.has ?? (() => true))(tool)), recent, config: config.skills }))
+          .then(([own, recent, fromRole]) => chooseSkills({ text: [text, input.turn?.note ?? ""].join("\n"), skills: [...BUNDLED_SKILLS, ...withRoleSkills(own, fromRole)], has: (tool) => (tool === OWN_WEB_SEARCH ? agentWeb : (input.has ?? (() => true))(tool)), recent, config: config.skills }))
           .catch(quietly(log, "skills", [] as SkillChoice[])),
   ]);
   // An owner's skill comes in full only when it is the one inlined: its text is read for that one alone.
@@ -519,7 +523,7 @@ async function nodeFacts(prisma: PrismaClient, input: NodeTurnInput, config: Con
       ...base,
       // In a crew (or its step): its own charter, else its crew role's (node/charters.ts), worked out here and never
       // written to the node. Elsewhere it works by the charter it had (templates.ts soloCharter).
-      charter: room.kind === "crew" || step ? workCharter(node) : soloCharter(node),
+      charter: room.kind === "crew" || step ? workCharter(node, role?.instructions) : soloCharter(node, role?.instructions),
       room: { title: room.title, kind: room.kind },
       roster,
       runProfile: agentDefaults(pickRunProfile(settings, node.runProfileId)),

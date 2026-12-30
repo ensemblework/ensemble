@@ -6,6 +6,7 @@ import type { NodeAgent, NodeMessage, NodeRoom, NodeRoomMember, Prisma, PrismaCl
 import { sseHub } from "../lib/sse.js";
 import { publishTo } from "./events.js";
 import { handleFrom, resolveMentions, uniqueHandle, type DirectoryEntry, type Mention } from "./mentions.js";
+import { announceRole, linkRole } from "./node-roles.js";
 import { nodeTemplate, paletteAvatar, type NodeAvatar } from "./templates.js";
 import { postingTurn } from "./turn-context.js";
 
@@ -225,6 +226,9 @@ export type NodeInput = {
   templateId?: string;
   name?: string;
   slug?: string;
+  /** A role of the owner's space (node/node-roles.ts), over `role`. */
+  roleId?: string | null;
+  /** A role by name: the space's role of that name, else a new one. */
   role?: string;
   charter?: string;
   avatar?: NodeAvatar;
@@ -246,14 +250,25 @@ export async function createNode(prisma: PrismaClient, accountId: string, input:
   const name = numbered(wanted, new Set(existing.map((row) => row.name.trim().toLowerCase())), 60);
   const base = input.slug ?? (template && wanted.toLowerCase() === template.name.toLowerCase() ? template.slug : handleFrom(wanted));
   const slug = uniqueHandle(base, new Set(existing.map((row) => row.slug)));
-  return prisma.$transaction(async (tx) => {
+  const charter = (input.charter ?? template?.charter ?? "").slice(0, 8000);
+  const made = await prisma.$transaction(async (tx) => {
+    // Its role is one of the space's Roles: picked, the template's catalog role, or a new one named here.
+    const role = await linkRole(tx, accountId, {
+      roleId: input.roleId,
+      name: input.role ?? template?.role ?? "assistant",
+      templateId: template?.id ?? null,
+      templateRole: template?.role ?? null,
+      instructions: input.charter ?? template?.charter ?? "",
+      summary: template?.summary ?? "",
+    });
     const node = await tx.nodeAgent.create({
       data: {
         userId: accountId,
         slug,
         name,
-        role: (input.role ?? template?.role ?? "assistant").slice(0, 40),
-        charter: (input.charter ?? template?.charter ?? "").slice(0, 8000),
+        role: role.label,
+        roleId: role.roleId,
+        charter,
         avatar: (input.avatar ?? template?.avatar ?? paletteAvatar(existing.length)) as Prisma.InputJsonValue,
         provider: input.provider ?? null,
         model: input.model ?? null,
@@ -264,8 +279,10 @@ export async function createNode(prisma: PrismaClient, accountId: string, input:
     const room = await tx.nodeRoom.create({ data: { userId: accountId, kind: "dm", title: name, settings: { leadNodeIds: [node.id] } } });
     await addPerson(tx, room.id, accountId, "owner");
     await addNode(tx, room.id, node);
-    return { node, room };
+    return { node, room, created: role.created };
   });
+  await announceRole(accountId, made.created);
+  return { node: made.node, room: made.room };
 }
 
 export function wireNode(node: NodeAgent) {
@@ -275,6 +292,7 @@ export function wireNode(node: NodeAgent) {
     slug: node.slug,
     name: node.name,
     role: node.role,
+    roleId: node.roleId,
     avatar: node.avatar,
     charter: node.charter,
     provider: node.provider,

@@ -39,6 +39,7 @@ import { finishStep, planLimits, stepCardsWaiting, stepLive, stepRun, stepRuns, 
 import { enqueueTurn } from "./queue.js";
 import { deliveryCase, recordSteer, settleSteers, steerOperation, type SteerChild, type Worker } from "./steering.js";
 import { parentChoice, profileChoice, resolveStepRole, rolesEnabled } from "./roles.js";
+import { liveRoleOf } from "./node-roles.js";
 import { recordSessionEvent, refreshSessionCards, sessionOwners, type SessionAction, type SessionActor, type SessionVia } from "./session-queue.js";
 import { engineNamed, makerProblem, readinessProblem } from "../lib/agent-fit.js";
 import { fitMessage, fitSessions, type Fit } from "./session-fit.js";
@@ -302,7 +303,8 @@ export async function refuseUnsandboxable(prisma: Pick<PrismaClient, "device">, 
 }
 
 /** The task a run keeps its record on: the board task named, else a new internal one off the board. */
-async function taskFor(env: SessionEnv, input: { taskId?: string; title: string; prompt: string }): Promise<{ id: string; direct: boolean; made: boolean }> {
+/** The task a session runs for: the one named, else a new one off the board, with the skills of the node's role (both kinds: agents on the computer take library skills). */
+async function taskFor(env: SessionEnv, input: { taskId?: string; title: string; prompt: string }, roleSkillIds: readonly string[] = []): Promise<{ id: string; direct: boolean; made: boolean }> {
   if (input.taskId) {
     const task = await env.prisma.task.findFirst({ where: { id: input.taskId, userId: env.node.userId, deletedAt: null }, select: { id: true } });
     if (!task) throw new ToolBlockedError("That task is not on your owner's board.", "Use the id hub_create_tasks or hub_list_tasks gave, or leave taskId out to keep the run off the board.");
@@ -318,9 +320,17 @@ async function taskFor(env: SessionEnv, input: { taskId?: string; title: string;
       sourceKind: "other",
       sourceRef: nodeTaskRef(env.node.id),
       createdBy: "agent",
+      ...(roleSkillIds.length ? { skillIds: await liveSkillIds(env.prisma, env.node.userId, roleSkillIds) } : {}),
     },
   });
   return { id: task.id, direct: true, made: true };
+}
+
+/** The ids of `ids` that are live, enabled skills of the space, in their order. */
+async function liveSkillIds(prisma: PrismaClient, spaceId: string, ids: readonly string[]): Promise<string[]> {
+  const unique = [...new Set(ids)].slice(0, 12);
+  const live = new Set((await prisma.skill.findMany({ where: { userId: spaceId, id: { in: unique }, deletedAt: null, enabled: true }, select: { id: true } })).map((row) => row.id));
+  return unique.filter((id) => live.has(id));
 }
 
 async function refuseWhenPaused(env: SessionEnv): Promise<void> {
@@ -633,6 +643,12 @@ export async function startSession(env: SessionEnv, input: StartInput): Promise<
       input = { ...input, agent: input.agent ?? agent, model: input.model ?? run.model, effort: input.effort ?? run.effort, context: input.context ?? run.context };
     }
   }
+  // Its role's agent, model and thinking (node/node-roles.ts), unless the call names an agent or a run profile or the
+  // node has a run profile of its own. Read before the requested settings: the role's choice counts as asked.
+  const role = await liveRoleOf(env.prisma, env.node);
+  if (role?.agent && isCodeEngine(role.agent) && !input.agent && !input.profile && !env.node.runProfileId) {
+    input = { ...input, agent: role.agent, model: input.model ?? role.model ?? undefined, effort: input.effort ?? role.effort ?? undefined };
+  }
   // What was asked, as asked (the step's settings count as asked); the profile fills in the rest.
   const requested = requestedSettings(input);
   let agent: z.infer<typeof Agent> | undefined = input.agent ?? (isCodeEngine(profile.engine) ? profile.engine : undefined);
@@ -652,7 +668,7 @@ export async function startSession(env: SessionEnv, input: StartInput): Promise<
     const fits = await nodeFits(env, agent, where.deviceId ?? null, saved ? { ...input, folder: saved.label } : input).catch(() => []);
     if (fits.length) return { summary: fitMessage(fits), data: { started: false, fits } };
   }
-  const task = await taskFor(env, input);
+  const task = await taskFor(env, input, role?.skillIds ?? []);
   const cleanup = task.made ? () => env.prisma.task.delete({ where: { id: task.id } }) : undefined;
   let found: Plan;
   try {

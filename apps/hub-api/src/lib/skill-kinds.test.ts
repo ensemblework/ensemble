@@ -81,8 +81,8 @@ const SITES: Record<string, { learnedOnly: number; checked?: number; everyKind?:
   "assistant/mentions.ts": { learnedOnly: 1 },
   // The existing skills the model reads; a draft's slug match gets a new slug when it is a library skill's.
   "jobs/skill-mining.ts": { learnedOnly: 1, checked: 1, everyKind: 2 },
-  // The Node's catalogue of the owner's skills (the start of each, a whole body when its first line needs it, the inlined one's text) and node_skill (names, then the one text).
-  "node/skills.ts": { learnedOnly: 2, raw: 3 },
+  // The Node's catalogue of the owner's skills (the start of each, a whole body when its first line needs it, the inlined one's text), its role's learned skills, and node_skill (names, then the one text).
+  "node/skills.ts": { learnedOnly: 3, raw: 3 },
   // Ranked search: learned skills only when asked (`learnedSkillsOnly`), else library hits marked as such.
   "context/graph/search.ts": { learnedOnly: 1, checked: 1 },
   // The bridge brief's howIWork ranks learned skills only (and reads a linked one older than those); ensemble_skills lists and reads both kinds, labelled.

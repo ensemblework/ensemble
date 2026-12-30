@@ -148,8 +148,8 @@ test("a crew's lead with members coordinates: coordination and read tools, the l
   for (const name of ["node_delegate", "node_session_start", "node_session_send", "computer_run", "computer_files_write", "node_work_start", "node_helper", "web_task", "browser_open", "hub_create_page"]) assert.ok(!lead.tools.includes(name), `${name} is the members' work`);
   assert.match(lead.system, /You lead this crew and are its one voice/);
   assert.doesNotMatch(lead.system, /Your agent sessions: node_sessions lists them|say in a line what you started/, "a solo node's sessions and its line about them");
-  assert.match(lead.system, /- @builder: your owner's node “Feature engineer” \(engineer\): builds and fixes code through a coding agent, tests it and commits it; gpt-6\.1-terra; free/);
-  assert.match(lead.system, /- @tester: your owner's node “Tester” \(tester\): tests others' work against the acceptance criteria, independently; the default model; free/);
+  assert.match(lead.system, /- @builder: your owner's node “Feature engineer” \(Builder\): builds and fixes code through a coding agent, tests it and commits it; gpt-6\.1-terra; free/);
+  assert.match(lead.system, /- @tester: your owner's node “Tester” \(Tester\): tests others' work against the acceptance criteria, independently; the default model; free/);
   // A member, mentioned alone, keeps its own tools.
   script = (turn) => (turn.slug === "builder" ? { text: "Ready." } : { text: "(no reply)" });
   await post(mira, room.id, "@builder are you there?");

@@ -21,11 +21,18 @@ import { isGuestIn } from "../sharing/context.js";
 import { recordUndoInTransaction } from "../lib/undo.js";
 import { lockUserTransaction } from "../lib/user-lock.js";
 import { leadClash, ROLE_ORDER, ROLE_ROOM } from "../roles/store.js";
+import { publishTo } from "../node/events.js";
+import { relabelNodes } from "../node/node-roles.js";
 import { nextSlug } from "./skills.js";
 
 type Db = Pick<Prisma.TransactionClient, "agentRole" | "skill">;
 
 const SLUG_LENGTH = 60;
+/** Ensemble Node reads the space's roles again: its role picker, and the nodes a renamed role relabelled (node/node-roles.ts). */
+function tellNode(accounts: readonly string[]): void {
+  if (accounts.length) publishTo([...new Set(accounts)], "node.room", { roles: true });
+}
+
 /** The database refused a second lead (a request outside the lock, or a role back from Trash meanwhile). */
 const SECOND_LEAD = "Another role already leads your teams.";
 
@@ -198,6 +205,7 @@ export async function roleRoutes(app: FastifyInstance): Promise<void> {
     });
     await appendLedger({ userId: request.userId, actor: "me", action: "role.create", payload: { id: created.id, ...(created.templateId ? { templateId: created.templateId } : {}) } });
     sseHub.publish(request.userId, { event: "roles", data: { id: created.id, action: "create" } });
+    tellNode([request.userId]);
     const [role] = await roleRecords(prisma, request.userId, [created]);
     return reply.code(201).send({ role });
   });
@@ -249,6 +257,9 @@ export async function roleRoutes(app: FastifyInstance): Promise<void> {
     if (updated.fields.length) {
       await appendLedger({ userId: request.userId, actor: "me", action: "role.edit", payload: { id, fields: updated.fields } });
       sseHub.publish(request.userId, { event: "roles", data: { id, action: "edit" } });
+      // A node with this role is named by it.
+      const relabelled = updated.fields.includes("name") ? await relabelNodes(prisma, id, updated.row.name) : [];
+      tellNode([request.userId, ...relabelled]);
     }
     const [role] = await roleRecords(prisma, request.userId, [updated.row]);
     return { role };
@@ -267,6 +278,7 @@ export async function roleRoutes(app: FastifyInstance): Promise<void> {
     if (undoEntryId === null) return reply.code(404).send({ error: "Role not found." });
     await appendLedger({ userId: request.userId, actor: "me", action: "role.delete", payload: { id } });
     sseHub.publish(request.userId, { event: "roles", data: { id, action: "delete" } });
+    tellNode([request.userId]);
     return { undoEntryId };
   });
 
@@ -288,6 +300,7 @@ export async function roleRoutes(app: FastifyInstance): Promise<void> {
     });
     if (!roles) return reply.code(404).send({ error: "Role not found." });
     sseHub.publish(request.userId, { event: "roles", data: { action: "reorder" } });
+    tellNode([request.userId]);
     return { roles };
   });
 }

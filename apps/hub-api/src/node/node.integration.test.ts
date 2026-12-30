@@ -961,7 +961,7 @@ test("a new node's handle, charter and look: a chosen handle is kept or refused,
   assert.equal(json(await post({ templateId: "assistant" })).node.slug, "assistant-2");
 
   const scratch = json(await post({ name: "Scout" })).node;
-  assert.deepEqual([scratch.slug, scratch.role, scratch.charter, scratch.templateId], ["scout", "assistant", "", null], "from scratch: no template's charter");
+  assert.deepEqual([scratch.slug, scratch.role, scratch.charter, scratch.templateId], ["scout", "Assistant", "", null], "from scratch: no template's charter, the space's Assistant role");
   const other = json(await post({ name: "Second scout" })).node;
   assert.notDeepEqual(other.avatar, scratch.avatar, "each node from scratch gets its own look");
 
@@ -1841,4 +1841,102 @@ test("a step may keep its session going as long as its runs work", async () => {
   const plan = (await read(kofi, crew.id)).find((row) => row.kind === "plan")!;
   assert.deepEqual([plan.data.steps[0].status, plan.data.steps[0].result], ["done", "Built in six rounds."]);
   assert.equal(await h.prisma.nodeRun.count({ where: { planId: plan.id } }), 6, "runs that work are never capped");
+});
+
+test("one set of roles: a node's role is one of the space's Roles, made in Node or in Ensemble, and a rename shows in both", async () => {
+  const { linkRole } = await import("./node-roles.js");
+  const ana = await person("Ana");
+  const roles = async () => json(await ana.inject({ method: "GET", url: "/api/roles" })).roles as Array<{ id: string; name: string; templateId: string | null; leads: boolean; instructions: string }>;
+  const post = (payload: Record<string, unknown>) => ana.inject({ method: "POST", url: "/api/node/nodes", payload });
+
+  // A template stands for a catalog role: the node takes it, and Skills › Roles has it.
+  const dev = json(await post({ templateId: "developer" })).node;
+  const builder = (await roles()).find((row) => row.templateId === "builder");
+  assert.ok(builder, "the developer template made the catalog's Builder role");
+  assert.deepEqual([dev.role, dev.roleId], ["Builder", builder.id]);
+  assert.match(builder.instructions, /\S/, "with the catalog role's instructions");
+  const second = json(await post({ templateId: "developer" })).node;
+  assert.equal(second.roleId, builder.id, "a second developer shares the role, never a copy");
+
+  // A role typed in Node becomes a role of the space, with the node's charter as its instructions.
+  const typed = json(await post({ name: "Release watcher", role: "Release manager", charter: "Watch each release." })).node;
+  const made = (await roles()).find((row) => row.id === typed.roleId);
+  assert.deepEqual([made?.name, made?.instructions, made?.leads], ["Release manager", "Watch each release.", false]);
+  assert.equal(json(await post({ name: "Release watcher 2", role: "release manager" })).node.roleId, typed.roleId, "the same name, any case, is the same role");
+
+  // A role made in Ensemble is offered in Node and can be picked there.
+  const reviewer = json(await ana.inject({ method: "POST", url: "/api/roles", payload: { name: "Reviewer", instructions: "Review the diff." } })).role;
+  const boot = json(await ana.inject({ method: "GET", url: "/api/node/bootstrap" }));
+  assert.ok(boot.roles.some((row: { id: string; name: string }) => row.id === reviewer.id && row.name === "Reviewer"), "Node's bootstrap lists the space's roles");
+  const templateRole = (id: string) => boot.templates.nodes.find((row: { id: string }) => row.id === id)?.role;
+  assert.deepEqual([templateRole("developer"), templateRole("designer"), templateRole("devops")], ["Builder", "UI designer", "Devops"], "each template shows the role it gets");
+  assert.equal(json(await post({ name: "Dev three", templateId: "developer", role: templateRole("developer") })).node.roleId, builder.id, "the form's role as shown is the template's role");
+  const picked = json(await ana.inject({ method: "PATCH", url: `/api/node/nodes/${second.id}`, payload: { roleId: reviewer.id } })).node;
+  assert.deepEqual([picked.role, picked.roleId], ["Reviewer", reviewer.id]);
+  const bad = await ana.inject({ method: "PATCH", url: `/api/node/nodes/${second.id}`, payload: { roleId: randomUUID() } });
+  assert.equal(bad.statusCode, 400, "only one of the space's roles");
+
+  // Renamed in Ensemble: the node is named by it.
+  assert.equal((await ana.inject({ method: "PATCH", url: `/api/roles/${reviewer.id}`, payload: { name: "Code reviewer" } })).statusCode, 200);
+  assert.equal((await h.prisma.nodeAgent.findUniqueOrThrow({ where: { id: second.id } })).role, "Code reviewer");
+
+  // Another person's role is never one of mine.
+  const ben = await person("Ben");
+  const theirs = json(await ben.inject({ method: "POST", url: "/api/roles", payload: { name: "Secret" } })).role;
+  assert.equal((await ana.inject({ method: "PATCH", url: `/api/node/nodes/${second.id}`, payload: { roleId: theirs.id } })).statusCode, 400);
+
+  // A manager template takes the space's lead role when it has one, and never makes one.
+  const plainManager = json(await post({ templateId: "manager" })).node;
+  assert.equal((await roles()).find((row) => row.id === plainManager.roleId)?.leads, false, "no lead role: a plain Manager role");
+  const lead = json(await ana.inject({ method: "POST", url: "/api/roles", payload: { templateId: "orchestrator" } })).role;
+  assert.equal(lead.leads, true);
+  assert.equal(json(await post({ name: "Lead two", templateId: "manager" })).node.roleId, lead.id);
+  assert.equal((await roles()).filter((row) => row.leads).length, 1);
+
+  // A space with no room for another role keeps the name as the node's label alone.
+  const full = await h.prisma.$transaction(async (tx) => {
+    await tx.agentRole.createMany({ data: Array.from({ length: 100 }, (_, n) => ({ userId: ben.id, slug: `filler-${n}`, name: `Filler ${n}`, position: n })) });
+    return linkRole(tx, ben.id, { name: "One too many" });
+  });
+  assert.deepEqual([full.roleId, full.label], [null, "One too many"]);
+});
+
+test("a node with no charter of its own works by its role's instructions", async () => {
+  const { workCharter, soloCharter } = await import("./templates.js");
+  const node = { charter: "", templateId: null, role: "Reviewer", slug: "rev" };
+  assert.equal(soloCharter(node, "Review the diff."), "Review the diff.");
+  assert.equal(workCharter(node, "Review the diff."), "Review the diff.", "the role's instructions come before the crew role's default");
+  assert.equal(workCharter({ ...node, charter: "My own way." }, "Review the diff."), "My own way.", "its own charter first");
+  assert.match(workCharter(node), /review/i, "with no role instructions, the crew role's default as before");
+});
+
+test("the move to one set of roles: each node's label becomes a role of its owner's space, an existing one by name, never a lead", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const sql = await readFile(new URL("../../prisma/migrations/20270103100000_node_agent_roles/migration.sql", import.meta.url), "utf8");
+  const backfill = sql.slice(sql.indexOf("WITH labels"));
+  const kim = await person("Kim");
+  const lee = await person("Lee");
+  const tester = await h.prisma.agentRole.create({ data: { userId: kim.id, slug: "tester", name: "Tester", position: 0 } });
+  await h.prisma.agentRole.create({ data: { userId: kim.id, slug: "devops", name: "Gone", position: 1, deletedAt: new Date() } });
+  const make = (userId: string, slug: string, role: string, parentNodeId: string | null = null) => h.prisma.nodeAgent.create({ data: { userId, slug, name: slug, role, parentNodeId } });
+  const a = await make(kim.id, "mig-a", "assistant");
+  const b = await make(kim.id, "mig-b", "Assistant");
+  const c = await make(kim.id, "mig-c", "tester");
+  const d = await make(kim.id, "mig-d", "devops");
+  const e = await make(lee.id, "mig-e", "manager");
+  const helper = await make(kim.id, "mig-h", "helper", a.id);
+  for (const statement of backfill.split(/;\s*\n/).filter((part) => part.trim())) await h.prisma.$executeRawUnsafe(statement);
+  const nodes = new Map((await h.prisma.nodeAgent.findMany({ where: { id: { in: [a.id, b.id, c.id, d.id, e.id, helper.id] } } })).map((row) => [row.id, row]));
+  const roles = await h.prisma.agentRole.findMany({ where: { userId: { in: [kim.id, lee.id] }, deletedAt: null } });
+  const byName = (userId: string, name: string) => roles.find((row) => row.userId === userId && row.name === name);
+  assert.equal(nodes.get(c.id)!.roleId, tester.id, "an existing role of that name");
+  assert.equal(nodes.get(a.id)!.roleId, byName(kim.id, "Assistant")!.id);
+  assert.equal(nodes.get(b.id)!.roleId, nodes.get(a.id)!.roleId, "one role for one name in any case");
+  assert.deepEqual([nodes.get(a.id)!.role, nodes.get(c.id)!.role], ["Assistant", "Tester"], "the node shows its role's name");
+  assert.equal(byName(kim.id, "Devops")?.slug, "devops-node", "a slug taken by a role in Trash gets another");
+  assert.equal(nodes.get(d.id)!.roleId, byName(kim.id, "Devops")!.id);
+  assert.equal(byName(lee.id, "Manager")?.leads, false, "never a lead role");
+  assert.equal(nodes.get(e.id)!.roleId, byName(lee.id, "Manager")!.id);
+  assert.equal(nodes.get(helper.id)!.roleId, null, "a helper has no role");
+  assert.equal(roles.filter((row) => row.userId === kim.id).length, 3, "Tester, Assistant and Devops");
 });
