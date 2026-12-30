@@ -3114,6 +3114,8 @@ test("a command the sandbox stopped leaves it only as the one boundary case: ask
   }
   // A read-only run never leaves the sandbox.
   assert.equal((await judgeEngineCall(ctx({ accessMode: "review" }), retry)).decision, "deny");
+});
+
 test("Claude Code's sandboxed git push and gh run with the computer's sign-in, and their output comes back", async () => {
   const { setSignedInRunnersForTests } = await import("./judge.js");
   const pushes: string[][] = [];
