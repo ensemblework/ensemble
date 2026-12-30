@@ -30,6 +30,7 @@ import { appendLive, touchLive } from "../live-log.js";
 import { SANDBOX_DENIAL } from "../runner.js";
 import { claudeBinary } from "../../subscriptions/detect.js";
 import { withoutHostSession } from "../../subscriptions/host-session.js";
+import { DEV_NETWORK_HOSTS, devCacheFolders } from "../sandbox/dev-access.js";
 import { LINUX_TOOLCHAIN_HOME } from "../sandbox/linux.js";
 import { TOOLCHAIN_HOME_READS } from "../sandbox/seatbelt.js";
 import type { JobContext } from "../tools.js";
@@ -130,7 +131,9 @@ export async function engineSandboxPaths(ctx: Pick<JobContext, "root" | "job" | 
   const shared = ctx.accessMode === "review" ? [] : [...(ctx.job.unattended ? await workspaceFolders() : []), ...(ctx.grants ?? [])].filter((folder) => !holdsProtected(folder));
   // A read-only run (`review`) writes nothing in its folder: only the agent's caches stay writable.
   const review = ctx.accessMode === "review";
-  return { access, writable: [...new Set([...(review ? [] : [ctx.root]), await cacheDir(), ...shared])], readOnly: review ? [ctx.root] : [] };
+  // The package and build caches in the home folder (npm, pip, cargo, go, gradle…): an ordinary run writes them (dev-access.ts).
+  const caches = devCacheFolders(homedir(), (folder) => !holdsProtected(folder));
+  return { access, writable: [...new Set([...(review ? [] : [ctx.root]), await cacheDir(), ...caches, ...shared])], readOnly: review ? [ctx.root] : [] };
 }
 
 /**
@@ -178,7 +181,12 @@ export function claudeSettings(input: { hookCommand: string; sandboxed: boolean;
           autoAllowBashIfSandboxed: true,
           // Claude Code's sandbox reads broadly by default: keys, browser data and Ensemble's own data stay closed.
           filesystem: input.filesystem,
-          network: input.network ? {} : { allowedDomains: [], strictAllowlist: true },
+          // A run's own servers on localhost (a dev server, a test database) work with the internet on or off. With it on,
+          // package registries and git hosts are on the list (its proxy takes no bare "*"); another host goes through
+          // Claude Code's own question. With it off, nothing outside the computer.
+          network: input.network
+            ? { allowedDomains: [...DEV_NETWORK_HOSTS], allowLocalBinding: true }
+            : { allowedDomains: [], strictAllowlist: true, allowLocalBinding: true },
         }
       : { enabled: false },
     permissions: input.network ? { allow: ["WebFetch(domain:*)", "WebSearch"] } : { deny: ["WebFetch", "WebSearch"] },

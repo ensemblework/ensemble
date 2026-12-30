@@ -31,7 +31,7 @@ const MAC: PlatformCaps = {
   osSandbox: true,
   mechanism: "seatbelt",
   networkOff: true,
-  reason: "macOS sandbox (Seatbelt). Writes stay in the work folder; the home folder, keys, Unix sockets, LaunchServices and Ensemble's data are denied.",
+  reason: "macOS sandbox (Seatbelt). Writes stay in the work folder; the home folder, keys, other programs' sockets, LaunchServices and Ensemble's data are denied; servers the run starts on localhost work.",
 };
 
 function linuxCaps(state: LinuxBackend | null): PlatformCaps {
@@ -58,7 +58,7 @@ function linuxCaps(state: LinuxBackend | null): PlatformCaps {
       mechanism: "landlock",
       networkOff: state.networkOff,
       limits,
-      reason: `Linux sandbox (Landlock). Writes stay in the work folder; the home folder, keys and Ensemble's data are unreadable. Not enforced here: ${limits.join("; ")}.`,
+      reason: `Linux sandbox (Landlock). Writes stay in the work folder; the home folder, keys and Ensemble's data are unreadable. Not enforced here: ${limits.join("; ")}.${state.why ? ` The stronger sandbox is not used because ${state.why}.` : ""}`,
     };
   }
   return { os: "linux", strength: "advisory", osSandbox: false, mechanism: "none", reason: state.reason };

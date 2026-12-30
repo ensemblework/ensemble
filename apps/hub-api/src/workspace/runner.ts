@@ -372,7 +372,7 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
       if (group) live.get(group)?.delete(child);
       const sandboxDenied = options.sandboxed && SANDBOX_DENIAL.test(output);
       const notes = [
-        sandboxDenied ? "[Ensemble] The sandbox blocked access outside the allowed folder." : "",
+        sandboxDenied ? "[Ensemble] The OS sandbox stopped part of this command (a file outside the folders it may write, a protected place, or the network)." : "",
         leftRunning.length
           ? `[Ensemble] The command ended, but ${leftRunning.length} process${leftRunning.length === 1 ? "" : "es"} it started ${leftRunning.length === 1 ? "is" : "are"} still running (pid ${leftRunning.slice(0, 8).join(", ")}). ${group ? "They are stopped when the run ends." : ""}`.trim()
           : "",
