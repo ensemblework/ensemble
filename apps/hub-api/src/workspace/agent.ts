@@ -72,7 +72,7 @@ import { keepCodeTurn, keepCodeTurnContext, prepareCodeTurn, type CodeTurn } fro
 import { isTeamChildTurn, isTeamLeadTurn } from "../roles/orchestration.js";
 import { leadTurnWorktrees, TEAM_WORKTREES_EVENT, teamOffWorktrees } from "../roles/team-worktrees.js";
 import { contextPart, instructionHash, keepRunContext, runContextOf, type RunSkill } from "./run-context.js";
-import { checkFolder, saveCompletion, settleTask, taskStatusAfter, verifiedReason, verifyRun, type Completion } from "./completion.js";
+import { checkFolder, sandboxBlocked, saveCompletion, settleTask, taskStatusAfter, verifiedReason, verifyRun, type Completion } from "./completion.js";
 import { BASELINE_EVENT, checkBaseline, checkChanges, earlierBaseline, END_EVENT, type CheckBaseline } from "./check-files.js";
 import { acceptanceChecksFor, acceptanceInContext, type AcceptanceCheck } from "./acceptance-checks.js";
 import { parseReport } from "../node/report.js";
@@ -242,7 +242,7 @@ How to work:
 - Look before you change: list_dir and read_file first. Use edit_file for small changes, write_file for new files.
 - Files the person attached follow the brief as the files themselves; save_attachment copies an original into the folder when a program needs the file there.
 - Verify once, then change the code if it is wrong. Do not run the same command again unless you edited a file first. \`python file.py\` only checks the test if that file calls the test under \`if __name__\`; use \`python -m pytest\` or \`python -m unittest\`.
-- A refusal from a tool is the person's limit or Ensemble's floor (keys, system folders, Ensemble's own code), not a bug. Do not try another route to the same thing. Mention it in your summary.
+- A refusal from a tool is the person's limit or Ensemble's floor (keys, system folders, Ensemble's own code), not a bug. Do not try another route to the same thing. Mention it in your summary.${ctx.sandboxed ? "\n- The sandbox lets ordinary work through: this folder, the temporary folder, your caches, servers on localhost. When it stops a command, Ensemble offers to run it again outside the sandbox (asking the person unless nobody is watching); you get that run's output." : ""}
 - Do not touch anything the task does not need.
 - If the task asks for an analysis or a report, save it with write_page as well.
 - A refused git command is a limit the person chose for this run (or the sandbox): finish without that step and say so.
@@ -312,6 +312,20 @@ function outsideRule(ctx: Pick<JobContext, "job" | "accessMode" | "outsideAccess
   return "Reading other folders is fine; changing one asks the person once for that whole folder, then it is yours for the run.";
 }
 
+/**
+ * What the agent's OS sandbox lets its commands do, so a stopped command is understood and not retried blindly
+ * (docs/24 §3): the folders and caches it writes, localhost, the internet setting, and what to do when it stops one.
+ */
+export function sandboxRule(ctx: Pick<JobContext, "network" | "job">): string {
+  const mode = runModeOf(ctx.job);
+  const net = ctx.network ? "package registries and git hosts" : "nothing outside this computer (the internet is off)";
+  const stopped =
+    mode === "unattended"
+      ? "If the sandbox stops a command the task really needs, run it again outside the sandbox: Ensemble lets it, and lists it in the run's result."
+      : "If the sandbox stops a command the task really needs, run it again outside the sandbox: the person is asked once to allow or deny it.";
+  return `Commands run in a sandbox that keeps keys, sign-ins and Ensemble's own data hidden and lets ordinary work through: they write this folder, the temporary folder and the usual package caches (npm, pnpm, pip, cargo, go, gradle, maven…), may start and reach servers on localhost, and reach ${net}. An "Operation not permitted" or "Read-only file system" error outside those places comes from the sandbox, not the code. ${stopped}`;
+}
+
 /** The run's rules for an engine, one "- …" line each: those in baseEngineRules, and the run's secrets. */
 export function engineRules(ctx: JobContext): string[] {
   return [...baseEngineRules(ctx), ...secretRules(Object.keys(ctx.secretEnv ?? {}), ctx.secretRefs ?? []), MISSING_SECRET_RULE];
@@ -344,8 +358,12 @@ function baseEngineRules(ctx: JobContext): string[] {
     ...(ctx.accessMode === "review" ? ["- This run is read-only: no file changes and no network."] : !ctx.network ? ["- There is no internet in this run."] : []),
     ...(git ? [`- ${git}`] : []),
     ...(pull ? [`- ${pull}`] : []),
+    ...(ctx.sandboxed ? [`- ${sandboxRule(ctx)}`] : []),
     ...(ctx.network && ctx.sandboxed && ctx.job.provider === "claude-code"
-      ? ["- To get a public repository, run `git clone <https URL> [folder]` as its own command: Ensemble clones it into that folder for you (without git hooks) and says where. Then `cd folder && git …`."]
+      ? [
+          "- To get a public repository, run `git clone <https URL> [folder]` as its own command: Ensemble clones it into that folder for you (without git hooks) and says where. Then `cd folder && git …`.",
+          "- Run `git push` and `gh …` as commands of their own (not after `&&`): Ensemble runs them for you with the computer's sign-in, which the sandbox hides, and gives you their output.",
+        ]
       : []),
     `- ${ask}`,
   ];
@@ -935,6 +953,8 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
     silentWorkspace: settings.orchestration.runWithoutAsking,
     accessMode: job.accessMode === "review" ? "review" : job.accessMode === "auto" ? "auto" : "read-write",
     decisions: [],
+    sandboxStops: [],
+    escapes: [],
     runBranch: "",
     blockedOutside: [],
     touched: new Set(),
@@ -1596,6 +1616,14 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
   if (job.kind === "code" && (!chat || codeAgent) && ctx.root && outcome !== "interrupted") {
     await collectRunResult({ ...ctx, signal: new AbortController().signal }, new Date(started)).catch((failure: unknown) => app.log.warn({ err: failure }, "could not read the run's own result"));
   }
+  // A run that ends saying the sandbox kept it from the task, where the sandbox did stop something nobody let through,
+  // is blocked, not done: the task waits for the person, who can allow the step or turn the sandbox off (completion.ts).
+  const stoppedBySandbox = outcome === "success" && ctx.sandboxed ? sandboxBlocked({ stops: ctx.sandboxStops ?? [], text: finalText }) : null;
+  if (stoppedBySandbox) {
+    outcome = "blocked";
+    error = stoppedBySandbox;
+    await ctx.event("sandbox_blocked", { stops: [...new Set(ctx.sandboxStops ?? [])].slice(0, 20) });
+  }
   const blockedNote = ctx.blockedOutside.length
     ? `Blocked by the run's settings: ${[...new Set(ctx.blockedOutside)].join(", ")}.`
     : "";
@@ -1608,7 +1636,11 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
   const unanswered = timed.length
     ? `Questions nobody answered in time (not your answers):\n${timed.map((row) => `- ${row.question} → ${row.recommended ? `${row.recommended}, the agent's recommendation` : "left to the agent (see above)"}`).join("\n")}`
     : "";
-  const summary = [finalText || (outcome === "success" ? "Done." : error ?? ""), blockedNote, decided, unanswered].filter(Boolean).join("\n");
+  const escaped = [...new Set(ctx.escapes ?? [])];
+  const escapedNote = escaped.length
+    ? `Ran outside the sandbox after it stopped them${runModeOf(job) === "unattended" ? " (unattended: nobody was asked)" : ""}:\n${escaped.slice(0, 20).map((line) => `- ${line.slice(0, 200)}`).join("\n")}${escaped.length > 20 ? `\n- and ${escaped.length - 20} more` : ""}`
+    : "";
+  const summary = [finalText || (outcome === "success" ? "Done." : error ?? ""), stoppedBySandbox && finalText ? stoppedBySandbox : "", blockedNote, escapedNote, decided, unanswered].filter(Boolean).join("\n");
   let reviewId: string | null = null;
   let changes = "";
   const wrapCtx = { ...ctx, signal: new AbortController().signal };

@@ -807,6 +807,21 @@ export function verifiedOf(checks: Pick<Completion["checks"], "runs"> | null | u
  * (waiting for the owner). Without them, as before: done when the run's `markDone` says so. The
  * conversation's own end (stopped, failed) decides as before.
  */
+/** A run's own words that it could not do the task because the sandbox stopped it. */
+const SAYS_SANDBOX_STOPPED = /\bsandbox\b[^.\n]{0,160}\b(block|prevent|stop|den(y|ied|ies)|refus|forbid|not (allow|permit)|won'?t let|unable|could ?n[o']t|can ?n[o']t)|\b(block|prevent|stop|den(y|ied|ies)|refus|forbid|unable|could ?n[o']t|can ?n[o']t)[^.\n]{0,160}\bsandbox\b|operation not permitted|read-only file system/i;
+
+/**
+ * Why a run that ended normally is blocked by the sandbox, or null: it ends saying the sandbox kept it from the task
+ * (its last message), and the sandbox really did stop something that nobody let through (`stops`, from its commands'
+ * output and the retries outside the sandbox the person denied). Such a run is not done: the task waits on the person,
+ * who can allow the step or turn the sandbox off for it (docs/24 §3).
+ */
+export function sandboxBlocked(input: { stops: readonly string[]; text: string }): string | null {
+  if (!input.stops.length || !SAYS_SANDBOX_STOPPED.test(input.text)) return null;
+  const named = [...new Set(input.stops)].slice(0, 3).map((line) => `\`${line.replace(/\s+/g, " ").slice(0, 120)}\``);
+  return `The sandbox stopped ${named.join(", ")}${input.stops.length > 3 ? " and more" : ""}, and the agent could not finish without it. Run the task again in Ask or Review only to allow that step when it is asked, or turn the sandbox off for this task.`;
+}
+
 export function taskStatusAfter(input: { outcome: Parameters<typeof completionOf>[0]["outcome"]; markDone: boolean; checks: Completion["checks"] | null; hasChecks?: boolean }): { status: "done" | "waiting_approval" | "todo" | "blocked"; verified: Verified | null; question: string | null } {
   if (input.outcome === "cancelled") return { status: "todo", verified: null, question: null };
   if (input.outcome !== "success") return { status: "blocked", verified: null, question: null };

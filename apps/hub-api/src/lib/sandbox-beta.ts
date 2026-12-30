@@ -1,5 +1,5 @@
 /**
- * The OS sandbox is in beta and off by default (docs/24 §1). Settings saved before that hold the old
+ * The OS sandbox is off by default (docs/24 §1; it was a beta when this ran first). Settings saved before that hold the old
  * default, which most people never chose: `orchestration.defaultExecution: "sandbox"` and run
  * profiles with `sandbox: true`. `switchSandboxBetaOff` turns those off once per saved settings and
  * records it in the owner's `ui.sandbox-beta` preference; every settings save records it too

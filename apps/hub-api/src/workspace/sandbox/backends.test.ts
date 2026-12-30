@@ -131,3 +131,30 @@ test("toolchains on PATH under the profile are readable; secrets and the profile
   const reads = windowsToolchainReads(path, winHome, [`${winHome}\\AppData\\Roaming\\com.ensemblework.desktop`], () => true);
   assert.deepEqual(reads, [`${winHome}\\AppData\\Roaming\\nvm`, `${winHome}\\AppData\\Local\\Programs\\Python\\Python312`]);
 });
+
+test("bubblewrap gives the run one /tmp, its own TMPDIR, and keeps git hooks read-only in every writable folder", () => {
+  const job = `${home}/ensemble-workspace/runs/job`;
+  const tmp = `${home}/ensemble-workspace/.cache/tmp`;
+  const args = bubblewrapArgs(policy({ env: { TMPDIR: tmp } }), { program: "/usr/bin/git", args: ["status"] }, {
+    exists: present([tmp, `${job}/.git/hooks`]),
+    execPath: "/usr/bin/node",
+  });
+  const text = args.join(" ");
+  assert.ok(text.includes(`--bind ${tmp} /tmp`), "a file one command leaves in /tmp is there for the next");
+  assert.ok(!text.includes("--tmpfs /tmp"));
+  assert.ok(text.indexOf(`--ro-bind ${job}/.git/hooks ${job}/.git/hooks`) > text.indexOf(`--bind-try ${job} ${job}`), "hooks are mounted read-only after the folder");
+  // A TMPDIR outside the writable folders is not used: the command gets an empty /tmp.
+  const outside = bubblewrapArgs(policy({ env: { TMPDIR: "/var/tmp/x" } }), { program: "/usr/bin/true", args: [] }, { exists: () => true, execPath: "/usr/bin/node" }).join(" ");
+  assert.ok(outside.includes("--tmpfs /tmp"));
+});
+
+test("Linux says why the stronger sandbox is not used, and how to fix it", async () => {
+  const { userNamespaceBlock, installBubblewrap } = await import("./linux.js");
+  assert.match(userNamespaceBlock((path) => (path.endsWith("apparmor_restrict_unprivileged_userns") ? "1" : null)), /AppArmor/);
+  assert.match(userNamespaceBlock((path) => (path.endsWith("max_user_namespaces") ? "0" : null)), /turned off/);
+  assert.match(userNamespaceBlock(() => null), /containers/);
+  assert.match(installBubblewrap('NAME="Fedora Linux"\nID=fedora'), /dnf/);
+  assert.match(installBubblewrap('ID=kali\nID_LIKE=debian'), /apt/);
+  assert.match(installBubblewrap('ID=arch'), /pacman/);
+  assert.match(installBubblewrap(null), /apt/);
+});

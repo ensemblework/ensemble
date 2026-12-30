@@ -133,6 +133,8 @@ export function isCodeEngine(value: string | null | undefined): value is CodeEng
  */
 export function engineHasSandbox(engine: CodeEngine, platform: string | null | undefined): boolean {
   if (engine === "gemini-cli" || engine === "qwen-code") return /^(mac|darwin)/i.test(platform ?? "");
+  // Claude Code's sandbox runs on macOS, Linux and WSL2, not on native Windows.
+  if (engine === "claude-code") return !/^win/i.test(platform ?? "");
   return !isAcpEngine(engine);
 }
 

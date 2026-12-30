@@ -145,3 +145,12 @@ test("the app-server connection pairs responses, answers Codex's requests, and p
   await assert.rejects(left, /Codex stopped/);
   await assert.rejects(server.request("y", {}), /Codex stopped/, "asked after it stopped: refused, never left waiting");
 });
+
+test("with its sandbox on, Codex asks only to leave it: the request is judged as a command outside the sandbox", async () => {
+  const { judge, calls } = judgeLike(() => false);
+  await answerCodex(ctx({ sandboxed: true }), "item/commandExecution/requestApproval", { kind: "command", command: "npm install" }, new Map(), judge);
+  assert.deepEqual(calls.at(-1), { tool: "Bash", input: { command: "npm install", dangerouslyDisableSandbox: true } });
+  // Ask in a folder that is not trusted runs Codex `untrusted`: it asks before commands that stay in its sandbox.
+  await answerCodex(ctx({ sandboxed: true, trusted: false }), "item/commandExecution/requestApproval", { kind: "command", command: "npm test" }, new Map(), judge);
+  assert.deepEqual(calls.at(-1), { tool: "Bash", input: { command: "npm test" } });
+});

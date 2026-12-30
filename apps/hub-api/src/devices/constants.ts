@@ -33,7 +33,7 @@ export function serverRunnerEnabled(env: NodeJS.ProcessEnv = process.env): boole
 /**
  * A server whose own runner runs agents' code: `ENSEMBLE_SERVER_RUNNER` on, and not the runtime of the
  * desktop app or the CLI on the person's own computer. Its runs keep the OS sandbox by default, which is
- * in beta and off by default everywhere else (docs/24 §1).
+ * off by default everywhere else (docs/24 §1).
  */
 export function serverRunsOwnCode(env: NodeJS.ProcessEnv = process.env): boolean {
   return serverRunnerEnabled(env) && env.ENSEMBLE_DESKTOP !== "1";

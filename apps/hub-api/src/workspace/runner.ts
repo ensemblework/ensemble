@@ -62,6 +62,9 @@ export interface RunOptions {
   hostPids?: boolean;
 }
 
+/** What a command's output shows when an OS sandbox stopped something it did (Seatbelt, bubblewrap, Landlock, Windows). */
+export const SANDBOX_DENIAL = /Operation not permitted|deny\(1\)|Read-only file system|Access is denied/;
+
 export interface RunResult {
   exitCode: number;
   output: string;
@@ -69,6 +72,8 @@ export interface RunResult {
   timedOut: boolean;
   killed: boolean;
   ms: number;
+  /** The OS sandbox stopped something the command did (its output says so). */
+  sandboxDenied?: boolean;
 }
 
 const live = new Map<string, Set<ChildProcess>>();
@@ -365,9 +370,9 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
       child.stdin?.destroy();
       options.signal?.removeEventListener("abort", onAbort);
       if (group) live.get(group)?.delete(child);
-      const sandboxDenied = options.sandboxed && /Operation not permitted|deny\(1\)|Read-only file system|Access is denied/.test(output);
+      const sandboxDenied = options.sandboxed && SANDBOX_DENIAL.test(output);
       const notes = [
-        sandboxDenied ? "[Ensemble] The sandbox blocked access outside the allowed folder." : "",
+        sandboxDenied ? "[Ensemble] The OS sandbox stopped part of this command (a file outside the folders it may write, a protected place, or the network)." : "",
         leftRunning.length
           ? `[Ensemble] The command ended, but ${leftRunning.length} process${leftRunning.length === 1 ? "" : "es"} it started ${leftRunning.length === 1 ? "is" : "are"} still running (pid ${leftRunning.slice(0, 8).join(", ")}). ${group ? "They are stopped when the run ends." : ""}`.trim()
           : "",
@@ -379,6 +384,7 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
         timedOut,
         killed,
         ms: Date.now() - started,
+        ...(sandboxDenied ? { sandboxDenied: true } : {}),
       });
     };
     child.on("error", (error) => {
