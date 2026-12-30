@@ -89,6 +89,10 @@ The OS sandbox follows the same rules (`runWritable` in `tools.ts`, `engineSandb
 
 No sandbox grant, for reading or writing, covers a folder that holds a protected path (`holdsProtected`); Claude Code's sandbox denies them, and Codex, whose sandbox has no deny list, gets those roots split into the folders beside them (`openRoots`, links followed).
 
+**A run the sandbox stopped is not done.** When a run ends normally but its last message says the sandbox kept it from the task, and the sandbox did stop something that nobody let through (a command whose output shows the sandbox stopped it: Ensemble's own agent's, or a Claude Code Bash call; or a retry outside the sandbox the person denied, `JobContext.sandboxStops`), the run ends as blocked, not done (`sandboxBlocked` in `workspace/completion.ts`). The task moves to blocked with a question that names what was stopped and how to go on: run it again in Ask or Review only to allow that step, or turn the sandbox off for the task.
+
+When Claude Code's sandbox stops a command, Claude may retry it outside the sandbox; the judge allows that retry in Run unattended, in Review only when every outside path it names is in an allowed folder, and otherwise asks. Codex asks for more access the same way. With the sandbox off there is no OS boundary; only the application and tool checks remain.
+
 **Outside the sandbox.** The sandbox lets ordinary work through, so a command it stops is the exception: a step on the boundary between what a run may do and what it may not. That step can leave the sandbox, once, the same way for every agent:
 
 | Mode | When the sandbox stops a command |

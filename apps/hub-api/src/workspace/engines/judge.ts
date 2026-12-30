@@ -711,6 +711,8 @@ async function judgeShell(ctx: JobContext, command: string, withdrawn: AbortSign
     const answer = asked || explained ? ALLOW : refused(await allowOrRefuse(ctx, "escape", true, { toolName: ESCAPE_TOOL, title: `Run ${command.slice(0, 120)} outside the sandbox? The sandbox stopped it.`, command }, withdrawn));
     // Every command that leaves the sandbox is listed on the run's result, an unattended one included.
     if (answer.decision === "allow") (ctx.escapes ??= []).push(command);
+    // The person said no: the sandbox's stop stands, and a run that ends on it is not done (completion.ts `sandboxBlocked`).
+    else (ctx.sandboxStops ??= []).push(command);
     return noted(answer);
   }
   if (remote && !asked) return noted(refused(await allowOrRefuse(ctx, "remote", true, { toolName: "Bash", title: `Run ${command.slice(0, 120)}? It connects to another computer.`, command }, withdrawn)));

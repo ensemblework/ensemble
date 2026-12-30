@@ -62,6 +62,9 @@ export interface RunOptions {
   hostPids?: boolean;
 }
 
+/** What a command's output shows when an OS sandbox stopped something it did (Seatbelt, bubblewrap, Landlock, Windows). */
+export const SANDBOX_DENIAL = /Operation not permitted|deny\(1\)|Read-only file system|Access is denied/;
+
 export interface RunResult {
   exitCode: number;
   output: string;
@@ -367,7 +370,7 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
       child.stdin?.destroy();
       options.signal?.removeEventListener("abort", onAbort);
       if (group) live.get(group)?.delete(child);
-      const sandboxDenied = options.sandboxed && /Operation not permitted|deny\(1\)|Read-only file system|Access is denied/.test(output);
+      const sandboxDenied = options.sandboxed && SANDBOX_DENIAL.test(output);
       const notes = [
         sandboxDenied ? "[Ensemble] The OS sandbox stopped part of this command (a file outside the folders it may write, a protected place, or the network)." : "",
         leftRunning.length

@@ -114,6 +114,12 @@ export interface JobContext {
    */
   decisions?: Array<{ question: string; options: string[]; recommended: string | null; by?: "timer" }>;
   /**
+   * What the OS sandbox stopped and nobody let through: a command whose output shows the sandbox stopped it, or a
+   * retry outside the sandbox the person denied. A run that ends saying the sandbox kept it from the task, with
+   * stops here, ends as blocked, not done (`sandboxBlocked` in completion.ts).
+   */
+  sandboxStops?: string[];
+  /**
    * Commands that ran outside the OS sandbox after it stopped them: allowed by the person on Needs me (Ask, Review only)
    * or, in Run unattended, by the run itself. Listed on the run's result (docs/24 §3, Outside the sandbox).
    */
@@ -2165,7 +2171,8 @@ async function command(ctx: JobContext, line: string, cwdInput: string, timeoutS
   // allowed by itself in Run unattended (listed on the result), never in a read-only run (docs/24 §3, Outside the sandbox).
   if (result.sandboxDenied && ctx.sandboxed && !review) {
     const held = await allowOrRefuse(ctx, "escape", true, { toolName: ESCAPE_TOOL, title: `Run ${line.slice(0, 120)} outside the sandbox? The sandbox stopped it.`, command: line });
-    if (!held) {
+    if (held) (ctx.sandboxStops ??= []).push(line);
+    else {
       (ctx.escapes ??= []).push(line);
       await ctx.event("escape", { command: line });
       const outsideRun = await runCommand({
@@ -2186,6 +2193,7 @@ async function command(ctx: JobContext, line: string, cwdInput: string, timeoutS
       Object.assign(result, outsideRun, { output: `${outsideRun.output}\n[Ensemble] The sandbox stopped this command, so it ran again outside the sandbox.` });
     }
   }
+  else if (result.sandboxDenied && ctx.sandboxed) (ctx.sandboxStops ??= []).push(line);
   const undone = await undoUnapprovedCommits(ctx, watch);
   await ctx.event("command", { command: line, cwd: relativeTo(ctx.root, cwd), exitCode: result.exitCode, ms: result.ms, timedOut: result.timedOut, tail: result.output.slice(-3000) });
   const output = result.output.length > 16_000 ? `${result.output.slice(0, 6000)}\n…[${result.output.length - 12_000} characters omitted]…\n${result.output.slice(-6000)}` : result.output;
