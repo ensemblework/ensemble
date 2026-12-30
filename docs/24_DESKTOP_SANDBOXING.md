@@ -155,17 +155,17 @@ Check **Settings → This computer** or run `ensemble sandbox [status] | setup` 
 
 **Backend.** Seatbelt (`sandbox-exec` profile)
 
-**Boundary.** Writes only in the work folder; home, keys, Unix sockets, LaunchServices and Ensemble's data denied; internet off enforced
+**Boundary.** Writes only in the work folder; home, keys, other programs' Unix sockets, LaunchServices and Ensemble's data denied; internet off enforced; servers the run starts on localhost reachable with the internet on or off
 
-**Limits and setup.** Not an App Store app sandbox. Named grants get metadata-only traversal of their ancestors (no sibling reads); internet on allows the `mDNSResponder` socket for name lookups; a command may open a new pseudo-terminal (`/dev/ptmx`, which `script` needs for a node's terminals), as bubblewrap's `/dev` allows
+**Limits and setup.** Not an App Store app sandbox. Named grants get metadata-only traversal of their ancestors (no sibling reads); internet on allows the `mDNSResponder` socket for name lookups; a socket in a folder the run may write (a test database's, a language server's) is allowed, never one in the shared `/tmp` (ssh-agent's) or a protected place; a command may open a new pseudo-terminal (`/dev/ptmx`, which `script` needs for a node's terminals), as bubblewrap's `/dev` allows. The profile refuses to start only programs that change the computer itself (`NEVER_EXECUTABLES`: privilege, persistence, settings, disks, power, consent, `open`); `ssh`, `nc` and the like follow the run's mode, as on Linux and Windows. Apple silicon and Intel get the same profile
 
 ### Linux, first choice
 
 **Backend.** bubblewrap (`bwrap` from the distribution)
 
-**Boundary.** Read-only system, home hidden except the work folder and toolchains, private `/tmp`, internet off enforced
+**Boundary.** Read-only system, home hidden except the work folder and toolchains, `/tmp` is the run's own temporary folder (its `TMPDIR`, shared by its commands), git hooks in writable folders read-only, internet off enforced
 
-**Limits and setup.** Needs unprivileged user namespaces (distribution, kernel and AppArmor must allow)
+**Limits and setup.** Needs bubblewrap and unprivileged user namespaces. Fedora ships bubblewrap; Debian, Kali and Ubuntu servers need `sudo apt install bubblewrap`. Ubuntu 23.10 and later block its user namespaces with AppArmor unless `/usr/bin/bwrap` has an AppArmor profile; most containers block them too. Where it cannot start, the status names the cause and the step that fixes it (`userNamespaceBlock`, `installBubblewrap` in `workspace/sandbox/linux.ts`) and the Landlock fallback below is used
 
 ### Linux, fallback
 
@@ -173,7 +173,7 @@ Check **Settings → This computer** or run `ensemble sandbox [status] | setup` 
 
 **Boundary.** Writes only in the work folder; home, keys and Ensemble's data unreadable
 
-**Limits and setup.** Strength `reduced`: Unix sockets (ssh-agent, say) are not hidden. Internet off needs Linux 6.7+; on older kernels a run with internet off is refused
+**Limits and setup.** Strength `reduced`: Unix sockets (ssh-agent, say) are not hidden, and git hooks in writable folders are not kept read-only (Landlock can only grant). Needs Linux 5.19 or later. Internet off needs Linux 6.7+; on older kernels (Debian 12, RHEL 9) a run with internet off is refused. The status says why bubblewrap was not used
 
 ### Windows
 
@@ -182,6 +182,10 @@ Check **Settings → This computer** or run `ensemble sandbox [status] | setup` 
 **Boundary.** Commands run as the hidden local account `srt-sandbox` with a restricted token in a job object; it cannot read the person's profile, writes only the work folder and cache, reads toolchain folders on PATH. Internet on goes through a loopback proxy; internet off has no proxy and the firewall rule blocks everything
 
 **Limits and setup.** One admin prompt per computer (`ensemble sandbox setup`, Set up in Settings, or offered at `ensemble login`); shared by CLI and desktop app. No Docker, VM or Hyper-V. Tools installed only for the user must be on PATH; the work folder must be on a local drive
+
+### The same behaviour on every computer
+
+Every backend lets a run do the same ordinary things, so a task that works on one computer works on the others: write its folder, its cache and its temporary folder; read the toolchains installed in the home folder (`TOOLCHAIN_HOME_READS` in `seatbelt.ts` and `LINUX_TOOLCHAIN_HOME` in `linux.ts` list the same tools); start servers on localhost and reach them; and find tools such as rustup, Go, Bun, Deno, Volta, pnpm and pyenv's shims, whose folders Ensemble's agent gets on its `PATH`, with `RUSTUP_HOME`, `PYENV_ROOT`, `RBENV_ROOT` and `VOLTA_HOME` pointing at their installs (`childEnv` in `workspace/guard.ts`). Differences that remain: Landlock does not hide Unix sockets or keep git hooks read-only; Seatbelt and Landlock show every process; Windows reaches the internet only through its proxy, which refuses loopback, so a server on localhost cannot be reached through the proxy there.
 
 ### Anything else, or no working backend
 
