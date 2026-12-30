@@ -1541,6 +1541,8 @@ model AgentRole {
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
   deletedAt    DateTime? @map("deleted_at")
+  /// Ensemble Node's nodes with this role.
+  nodes        NodeAgent[]
 
   @@unique([userId, slug])
   @@index([userId, deletedAt])
@@ -3039,7 +3041,12 @@ model NodeAgent {
   /// Lowercase handle (@manager). Unique per account; never changes.
   slug         String
   name         String
+  /// Its role's name as Node shows it: the linked role's (`roleId`), kept in step when that role is renamed.
   role         String           @default("assistant")
+  /// Its role in the space's Roles (Skills › Roles, agent_roles): one catalogue for nodes, crews and Agents-tab teams
+  /// (node/node-roles.ts). Null: a label only, when the space has no room for another role.
+  roleId       String?          @map("role_id")
+  agentRole    AgentRole?       @relation(fields: [roleId], references: [id], onDelete: SetNull)
   /// `{ shape, color, eyes }`, drawn by the Node web app.
   avatar       Json             @default("{}")
   charter      String           @default("")
@@ -3071,6 +3078,7 @@ model NodeAgent {
 
   @@unique([userId, slug])
   @@index([parentNodeId])
+  @@index([roleId])
   @@map("node_agents")
 }
 

@@ -151,6 +151,8 @@ The Orchestrator's role is the lead's own: it is never handed work, and its *Run
 
 A role other than the lead's can have a **backup** under *When it is out of usage*: an agent, model and thinking of your choosing for when its own agent (the lead's, for a role set to the lead's) is out of its plan's usage on that computer. A step handed to it then runs on the backup, and the lead, the step's thread and the team strip say so and why. With no backup the step runs on the role's own agent and fails with the agent's reason: Ensemble never picks another model itself. *Duplicate* copies the backup too.
 
+Ensemble Node's nodes take their role from the same Roles: a role picked in Node is one of these, a role typed there is made here, and a renamed role shows its new name on its nodes. A node uses its role's instructions when it has no charter, is offered its role's learned skills, and starts its computer sessions with all the role's skills and its *Runs on* ([35 §3](35_ENSEMBLE_NODE.md#a-nodes-role)).
+
 Pick the roles a Code thread works with from the *Team* chip in the Agents tab ([16 §9](16_CODE_TAB.md#9-the-agent)), and a task run's from *Team* under Assign › More options or a run profile's *Team* in Settings › Agents ([06](06_MODULE_WORKSPACE_AND_SURFACES.md#with-a-team)). Teams are the space owner's, so a space shared with you has no *Team* chip. The screens are in [02 §3.6](02_MODULE_INTERACTION_HUB_UI.md#36-skills).
 
 ## 9. Library skills

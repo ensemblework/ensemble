@@ -444,11 +444,12 @@ export function charterOf(node: { charter: string | null; templateId: string | n
 }
 
 /**
- * The charter a node's turns in a crew and its task packets use: `charterOf`, else (an empty charter) the default
- * of the crew role its role or handle names (node/charters.ts), worked out here and never written to the node.
+ * The charter a node's turns in a crew and its task packets use: `charterOf`, else (an empty charter) its role's
+ * instructions in the space's Roles (node/node-roles.ts), else the default of the crew role its role or handle names
+ * (node/charters.ts), worked out here and never written to the node.
  */
-export function workCharter(node: { charter: string | null; templateId: string | null; role?: string | null; slug?: string | null }): string {
-  return charterOf(node).trim() || roleCharter(node)?.charter || "";
+export function workCharter(node: { charter: string | null; templateId: string | null; role?: string | null; slug?: string | null }, roleInstructions = ""): string {
+  return charterOf(node).trim() || roleInstructions.trim() || roleCharter(node)?.charter || "";
 }
 
 /**
@@ -466,8 +467,10 @@ const PRE_ROLE_CHARTERS: Readonly<Record<string, string>> = Object.fromEntries(
  * charters (the newest it had), so a tester asked in its DM to fix something still does. A node made from the
  * current template keeps the charter it was made with.
  */
-export function soloCharter(node: { charter: string | null; templateId: string | null; role?: string | null; slug?: string | null }): string {
+export function soloCharter(node: { charter: string | null; templateId: string | null; role?: string | null; slug?: string | null }, roleInstructions = ""): string {
   const own = (node.charter ?? "").trim();
+  // No charter of its own: its role's instructions in the space's Roles (node/node-roles.ts).
+  if (!own) return roleInstructions.trim();
   const template = node.templateId ? nodeTemplate(node.templateId) : undefined;
   if (template && (EARLIER_ROLE_CHARTERS[template.id] ?? []).includes(own)) return template.charter;
   if (!template || !(LEGACY_CHARTERS[template.id] ?? []).includes(own)) return own;

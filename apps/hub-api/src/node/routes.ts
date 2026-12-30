@@ -8,6 +8,7 @@ import { filesByIds } from "../files/attached.js";
 import { z } from "zod";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { NodeAgent, NodeRoom, Prisma, PrismaClient } from "@prisma/client";
+import { announceRole, leadRoleIds, linkRole, nodeRoleOptions, templateRoleName } from "./node-roles.js";
 import { accountIdOf, ownsOpenSpace } from "../lib/auth.js";
 import { isHosted, requireVerifiedUser } from "../lib/hosted-access.js";
 import { stripLoneSurrogates, truncateText } from "../lib/text.js";
@@ -423,13 +424,14 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/api/node/bootstrap", async (request) => {
     const accountId = nodeAccount(request);
-    const [user, nodes, rooms, devices, usage, invites] = await Promise.all([
+    const [user, nodes, rooms, devices, usage, invites, roles] = await Promise.all([
       prisma.user.findUnique({ where: { id: accountId }, select: { id: true, name: true, email: true, emailVerifiedAt: true } }),
       prisma.nodeAgent.findMany({ where: { userId: accountId, parentNodeId: null }, orderBy: { createdAt: "asc" } }),
       roomList(prisma, accountId),
       computers(prisma, accountId),
       credits(accountId),
       incomingInvites(prisma, accountId),
+      nodeRoleOptions(prisma, accountId),
     ]);
     if (!user) throw fail(404, "Account not found.");
     return {
@@ -445,11 +447,14 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
         return { default: options.find((row) => row.default)?.model ?? NODE_DEFAULT_MODEL, options };
       })(),
       invites,
+      // The space's Roles (Skills › Roles), the one catalogue a node's role comes from (node/node-roles.ts).
+      roles,
       // People in a room, its maker and open requests included: a fixed product limit (shared-types limits.ts).
       limits: { roomPeople: PRODUCT_LIMITS.roomPeople, nodesPerPerson: MAX_NODES_PER_PERSON, crewNodes: MAX_CREW_NODES, pins: MAX_PINS, reactions: REACTIONS, declineBlockDays: DECLINE_BLOCK_MS / 86_400_000 },
       // Starting points for a new node or crew (retired templates are not listed): the person edits them before anything is made.
       templates: {
-        nodes: NODE_TEMPLATES.map(({ id, name, slug, role, summary, avatar, charter }) => ({ id, name, slug, role, summary, avatar, charter })),
+        // Each with the role it gets (node/node-roles.ts): the field Node fills in shows the role's name.
+        nodes: NODE_TEMPLATES.map(({ id, name, slug, role, summary, avatar, charter }) => ({ id, name, slug, role: templateRoleName({ id, role }, roles), summary, avatar, charter })),
         crews: CREW_TEMPLATES,
       },
     };
@@ -490,7 +495,9 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       templateId: z.string().max(40).optional(),
       name: z.string().min(1).max(60).optional(),
       slug: Slug.optional(),
-      role: z.string().min(1).max(40).optional(),
+      // One of the space's Roles, else a role by name: the space's role of that name, or a new one (node/node-roles.ts).
+      roleId: z.string().uuid().optional(),
+      role: z.string().trim().min(1).max(80).optional(),
       charter: z.string().max(8000).optional(),
       avatar: NodeAvatarBody.optional(),
       provider: ProviderPick.optional(),
@@ -515,7 +522,8 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
     const body = z.object({
       name: z.string().min(1).max(60).optional(),
       slug: Slug.optional(),
-      role: z.string().min(1).max(40).optional(),
+      roleId: z.string().uuid().optional(),
+      role: z.string().trim().min(1).max(80).optional(),
       charter: z.string().max(8000).optional(),
       avatar: NodeAvatarBody.optional(),
       provider: ProviderPick.optional(),
@@ -546,13 +554,16 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
     if (slug && (await prisma.nodeAgent.findFirst({ where: { userId: accountId, slug, id: { not: node.id } }, select: { id: true } }))) throw fail(409, `Another of your nodes is already @${slug}. Pick another handle.`);
     if (slug && (SPECIAL_MENTIONS as readonly string[]).includes(slug)) throw fail(400, `@${slug} mentions every node. Pick another handle.`);
     const autonomy = body.autonomy ? { ...((node.autonomy ?? {}) as Record<string, unknown>), ...body.autonomy } : null;
-    const updated = await prisma.nodeAgent.update({
+    const { updated, createdRole } = await prisma.$transaction(async (tx) => {
+      // A role picked, or named (the space's role of that name, else a new one): the node shows its name.
+      const role = body.roleId !== undefined || body.role !== undefined ? await linkRole(tx, accountId, { roleId: body.roleId, name: body.role, instructions: body.charter ?? node.charter }) : null;
+      const row = await tx.nodeAgent.update({
       where: { id: node.id },
       data: {
         ...(body.name !== undefined ? { name: body.name.trim() } : {}),
         ...(slug ? { slug } : {}),
         ...(body.effort ? { effort: body.effort } : {}),
-        ...(body.role !== undefined ? { role: body.role } : {}),
+        ...(role ? { role: role.label, roleId: role.roleId } : {}),
         ...(body.charter !== undefined ? { charter: body.charter } : {}),
         ...(body.avatar ? { avatar: body.avatar } : {}),
         ...(body.model !== undefined ? { model: body.model, provider } : {}),
@@ -560,7 +571,10 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
         ...(autonomy ? { autonomy: autonomy as Prisma.InputJsonValue } : {}),
         ...(body.status ? { status: body.status } : {}),
       },
+      });
+      return { updated: row, createdRole: role?.created ?? null };
     });
+    await announceRole(accountId, createdRole);
     if (slug) await renameHandle(updated);
     if (body.name !== undefined && body.name.trim() !== node.name) {
       // A DM is named after its node.
@@ -725,7 +739,9 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
     const found = await prisma.nodeAgent.findMany({ where: { id: { in: ids }, userId: accountId, parentNodeId: null } });
     if (found.length !== ids.length) throw fail(404, "That node is not available.");
     const nodes = ids.map((id) => found.find((node) => node.id === id)!);
-    const lead = nodes.find((node) => node.id === body.leadNodeId) ?? nodes.find((node) => node.role === "manager") ?? nodes[0]!;
+    // Unless one is named: the node with the space's lead role, else its manager, else the first.
+    const leading = await leadRoleIds(prisma, [accountId]);
+    const lead = nodes.find((node) => node.id === body.leadNodeId) ?? nodes.find((node) => node.roleId && leading.has(node.roleId)) ?? nodes.find((node) => node.role.toLowerCase() === "manager") ?? nodes[0]!;
     const room = await createCrew(prisma, accountId, title, nodes, lead);
     publishTo([accountId], "node.room", { roomId: room.id });
     return reply.code(201).send({ room: await roomView(prisma, accountId, room) });
@@ -1056,12 +1072,13 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
         // A room with people lists only its steward in leadNodeIds: it ends with its node (and with its sponsor, above).
         await dropStewardNodes(tx, room.id, [...gone]);
       } else {
-        // A crew whose lead left is led by its manager, else its first remaining node. Settings are read here, not before.
+        // A crew whose lead left is led by the node with the lead role, else its manager, else its first remaining node. Settings are read here, not before.
         const settings = roomSettings(await tx.nodeRoom.findUniqueOrThrow({ where: { id: room.id } }));
         if (settings.leadNodeIds.some((id) => gone.has(id))) {
           const remaining = await tx.nodeRoomMember.findMany({ where: { roomId: room.id, nodeId: { not: null } }, include: { node: true }, orderBy: { joinedAt: "asc" } });
           const kept = settings.leadNodeIds.filter((id) => !gone.has(id));
-          const lead = kept[0] ?? remaining.find((row) => row.node?.role === "manager")?.nodeId ?? remaining[0]?.nodeId;
+          const leading = await leadRoleIds(tx, remaining.flatMap((row) => (row.node ? [row.node.userId] : [])));
+          const lead = kept[0] ?? remaining.find((row) => row.node?.roleId && leading.has(row.node.roleId))?.nodeId ?? remaining.find((row) => row.node?.role.toLowerCase() === "manager")?.nodeId ?? remaining[0]?.nodeId;
           await tx.nodeRoom.update({ where: { id: room.id }, data: { settings: { ...settings, leadNodeIds: lead ? [lead] : [] } as Prisma.InputJsonValue } });
         }
       }

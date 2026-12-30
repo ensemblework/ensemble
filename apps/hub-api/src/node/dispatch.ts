@@ -27,6 +27,7 @@ import { placeStep, type Located } from "./placement.js";
 import { packetOrigin, stepProgress, storeStepPacket, type PlanData, type PlanStep } from "./plans.js";
 import { CHECKING_KINDS, reportFormatOf } from "./report.js";
 import { workCharter } from "./templates.js";
+import { liveRoleOf } from "./node-roles.js";
 import { roleCharter } from "./charters.js";
 import { crewRulesOf } from "./crew-rules.js";
 import { activeHeuristics } from "./heuristics.js";
@@ -189,10 +190,11 @@ export async function packetWho(prisma: PrismaClient, data: PlanData, step: Pick
   const card = await prisma.nodeMessage.findUnique({ where: { id: data.missionId }, select: { room: { select: { id: true, kind: true, settings: true } } } });
   const rules = card?.room.kind === "crew" ? crewRulesOf(card.room) : [];
   const earlier = card ? await earlierTests(prisma, data, step, card.room.id, where.computerId ?? null) : [];
+  const role = await liveRoleOf(prisma, node);
   return {
     ownerName: owner?.name || "your owner",
-    // Its charter, or its role's when it has none (node/charters.ts): "Your role" in the packet.
-    node: { name: node.name, handle: node.slug, role: node.role, templateId: node.templateId, charter: workCharter(node) },
+    // Its charter, or its role's instructions (node/node-roles.ts), or its crew role's (node/charters.ts): "Your role" in the packet.
+    node: { name: node.name, handle: node.slug, role: node.role, templateId: node.templateId, charter: workCharter(node, role?.instructions) },
     planUrl: origin ? `${origin}/r/${data.originRoomId}` : null,
     roster: card ? await crewLine(prisma, card.room.id, data.leadNodeId) : [],
     ownerWordsChars: activeHeuristics().crew.ownerWordsChars,

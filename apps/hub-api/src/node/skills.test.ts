@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { SKILLS } from "@ensemble/prompts";
 import { DEFAULT_CONTEXT_CONFIG } from "../context/config.js";
-import { ADVANCED_TOOLS, BUNDLED_SKILLS, chooseSkills, OWN_WEB_SEARCH, chooseTiers, inlineGuidance, skillTool, tieredTools, wantsAdvancedTools, type CatalogueSkill } from "./skills.js";
+import { ADVANCED_TOOLS, BUNDLED_SKILLS, chooseSkills, OWN_WEB_SEARCH, chooseTiers, inlineGuidance, skillTool, tieredTools, wantsAdvancedTools, withRoleSkills, type CatalogueSkill } from "./skills.js";
 
 const config = DEFAULT_CONTEXT_CONFIG.skills;
 const every = () => true;
@@ -323,4 +323,17 @@ test("research across several sources brings hub_deep_research alone; a quick fa
   for (const words of ["Make slides comparing the iPhone versus the Pixel", "Send the customer survey to the team", "Crop the landscape photo", "Compare these two prices for me", "What is the state of the art build?"]) {
     assert.deepEqual(names(words), ["computer_run"], words);
   }
+});
+
+test("the skills of a node's role are offered whatever the request says, first, and say whose they are", () => {
+  const own = (id: string, name: string): CatalogueSkill => ({ name, source: "owner", id, description: `How I like ${name} done.`, keywords: [], tools: [], priority: "p1" });
+  const theirs = [own("s1", "Release checklist"), own("s2", "Invoice style")];
+  const role = [{ ...own("s2", "Invoice style"), role: "Bookkeeper" }, { ...own("s3", "Ledger rules"), role: "Bookkeeper" }];
+  const skills = withRoleSkills(theirs, role);
+  assert.deepEqual(skills.map((skill) => [skill.id, skill.role ?? null]), [["s1", null], ["s2", "Bookkeeper"], ["s3", "Bookkeeper"]], "marked once, the missing one added");
+  const chosen = choose("what's the weather tomorrow", { skills: [...BUNDLED_SKILLS, ...skills] });
+  const names = chosen.map((choice) => choice.skill.name);
+  assert.deepEqual(names.slice(0, 2).sort(), ["Invoice style", "Ledger rules"]);
+  assert.ok(!names.includes("Release checklist"), "the owner's other skills still need the request's words");
+  assert.match(chosen[0]!.line, /\(your owner's skill, for your role Bookkeeper\)/);
 });

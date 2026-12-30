@@ -38,6 +38,8 @@ export type CatalogueSkill = {
   body?: string;
   /** Its guidance in full, for `inlineGuidance`: an owner's skill's is read only when it is the one inlined (`withOwnerText`). */
   text?: string;
+  /** An owner's skill the node's role uses (node/node-roles.ts): offered in each turn. Its role's name. */
+  role?: string;
 };
 
 /** Ensemble's bundled skills a node can use: those whose audience has `node` (never one written only for agents or the assistant). */
@@ -152,6 +154,11 @@ export function scoreSkill(skill: CatalogueSkill, request: Request, recent: Read
     points += weights.p0;
     why.push("process skill");
   }
+  // Its role's skills are offered whatever the request says, ahead of the rest.
+  if (skill.role) {
+    points += config.minScore + weights.p0;
+    why.push("its role's skill");
+  }
   return { score: Math.round(points * 1000) / 1000, strength: Math.round(strength * 1000) / 1000, why };
 }
 
@@ -168,7 +175,8 @@ function when(text: string, max: number): string {
 
 /** One catalogue line: its name (an owner's skill says it is theirs) and when to use it. */
 export function catalogueLine(skill: CatalogueSkill, max: number): string {
-  return `- ${skill.name}${skill.source === "owner" ? " (your owner's skill)" : ""}: ${when(skill.description || "Your owner's own instructions.", max)}`;
+  const whose = skill.role ? ` (your owner's skill, for your role ${skill.role})` : skill.source === "owner" ? " (your owner's skill)" : "";
+  return `- ${skill.name}${whose}: ${when(skill.description || "Your owner's own instructions.", max)}`;
 }
 
 /** In a skill's tools: the agent's own web search, which a turn has where its agent searches the web itself (node/instructions.ts). */
@@ -281,6 +289,30 @@ export async function ownerSkills(prisma: PrismaClient, spaceId: string, modules
     priority: "p1",
     body: row.head.slice(0, OWNER_BODY_SCORED),
   }));
+}
+
+/**
+ * The learned skills the node's role uses (its library ones go only with the sessions it starts on its owner's computer,
+ * node/sessions.ts), as catalogue entries marked with the role: enabled, not deleted, in the role's order.
+ */
+export async function roleSkills(prisma: PrismaClient, spaceId: string, role: { name: string; skillIds: readonly string[] }, modules: string | null | undefined): Promise<CatalogueSkill[]> {
+  if (!hasModule(modules, "skills") || !role.skillIds.length) return [];
+  const ids = [...new Set(role.skillIds)].slice(0, 20);
+  const rows = await prisma.skill.findMany({ where: { userId: spaceId, id: { in: ids }, deletedAt: null, enabled: true, ...LEARNED_ONLY }, select: { id: true, name: true, description: true, scope: true } });
+  const byId = new Map(rows.filter((row) => !purposeOf(row.scope)).map((row) => [row.id, row]));
+  return ids.flatMap((id) => {
+    const row = byId.get(id);
+    if (!row) return [];
+    return [{ name: row.name.trim() || "Untitled skill", source: "owner" as const, id: row.id, description: row.description.trim(), keywords: [], tools: [], priority: "p1", role: role.name }];
+  });
+}
+
+/** The owner's skills with the role's marked (and any the role uses that the first 50 left out added). */
+export function withRoleSkills(own: readonly CatalogueSkill[], fromRole: readonly CatalogueSkill[]): CatalogueSkill[] {
+  if (!fromRole.length) return [...own];
+  const roleOf = new Map(fromRole.map((skill) => [skill.id, skill]));
+  const seen = new Set(own.map((skill) => skill.id));
+  return [...own.map((skill) => (skill.id && roleOf.has(skill.id) ? { ...skill, role: roleOf.get(skill.id)!.role } : skill)), ...fromRole.filter((skill) => !seen.has(skill.id))];
 }
 
 /**

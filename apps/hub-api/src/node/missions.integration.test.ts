@@ -900,7 +900,7 @@ test("crews stay crews: work goes only to members; another node joins only on it
 
   // A delegation or a plan step for a node outside the crew is refused with what to do; nobody joins.
   await say(kofi, crew.id, "hand it to the assistant: the release notes");
-  assert.match(seen.find((turn) => turn.slug === "manager")!.system, /Not in this crew \(node_crew_add asks your owner\): @assistant \(assistant\), @researcher \(researcher\)\./);
+  assert.match(seen.find((turn) => turn.slug === "manager")!.system, /Not in this crew \(node_crew_add asks your owner\): @assistant \(Assistant\), @researcher \(Researcher\)\./);
   // Its lead coordinates: no helper of its own to suggest.
   assert.match(await lastToolCalls(lead.id), /@assistant is not in this crew\. Give it to a member \(@builder\), or ask your owner to add @assistant \(node_crew_add\)\./);
   await say(kofi, crew.id, "plan it");
