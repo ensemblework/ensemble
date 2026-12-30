@@ -30,6 +30,7 @@ import {
   assignedValues,
   attachedValues,
   cloneForAgent,
+  ESCAPE_TOOL,
   floorReads,
   floorRefusal,
   gate,
@@ -652,8 +653,10 @@ async function judgeShell(ctx: JobContext, command: string, withdrawn: AbortSign
   // person already let the run work in (the reason the sandbox stopped it) goes ahead in Review only; else ask once.
   if (unsandboxed && ctx.sandboxed) {
     const explained = ctx.accessMode === "auto" && touched.size > 0 && [...touched.keys()].every((path) => granted(ctx, path));
-    if (asked || explained) return noted(ALLOW);
-    return noted(refused(await allowOrRefuse(ctx, "escape", true, { toolName: "Bash (outside the sandbox)", title: `Run ${command.slice(0, 120)} outside the sandbox? The sandbox stopped it.`, command }, withdrawn)));
+    const answer = asked || explained ? ALLOW : refused(await allowOrRefuse(ctx, "escape", true, { toolName: ESCAPE_TOOL, title: `Run ${command.slice(0, 120)} outside the sandbox? The sandbox stopped it.`, command }, withdrawn));
+    // Every command that leaves the sandbox is listed on the run's result, an unattended one included.
+    if (answer.decision === "allow") (ctx.escapes ??= []).push(command);
+    return noted(answer);
   }
   if (remote && !asked) return noted(refused(await allowOrRefuse(ctx, "remote", true, { toolName: "Bash", title: `Run ${command.slice(0, 120)}? It connects to another computer.`, command }, withdrawn)));
   // Paths outside the folder were judged above; reading inside it asks nobody, and a command the person just approved is not asked again.

@@ -242,7 +242,7 @@ How to work:
 - Look before you change: list_dir and read_file first. Use edit_file for small changes, write_file for new files.
 - Files the person attached follow the brief as the files themselves; save_attachment copies an original into the folder when a program needs the file there.
 - Verify once, then change the code if it is wrong. Do not run the same command again unless you edited a file first. \`python file.py\` only checks the test if that file calls the test under \`if __name__\`; use \`python -m pytest\` or \`python -m unittest\`.
-- A refusal from a tool is the person's limit or Ensemble's floor (keys, system folders, Ensemble's own code), not a bug. Do not try another route to the same thing. Mention it in your summary.
+- A refusal from a tool is the person's limit or Ensemble's floor (keys, system folders, Ensemble's own code), not a bug. Do not try another route to the same thing. Mention it in your summary.${ctx.sandboxed ? "\n- The sandbox lets ordinary work through: this folder, the temporary folder, your caches, servers on localhost. When it stops a command, Ensemble offers to run it again outside the sandbox (asking the person unless nobody is watching); you get that run's output." : ""}
 - Do not touch anything the task does not need.
 - If the task asks for an analysis or a report, save it with write_page as well.
 - A refused git command is a limit the person chose for this run (or the sandbox): finish without that step and say so.
@@ -935,6 +935,7 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
     silentWorkspace: settings.orchestration.runWithoutAsking,
     accessMode: job.accessMode === "review" ? "review" : job.accessMode === "auto" ? "auto" : "read-write",
     decisions: [],
+    escapes: [],
     runBranch: "",
     blockedOutside: [],
     touched: new Set(),
@@ -1608,7 +1609,11 @@ export async function executeJob(app: FastifyInstance, jobId: string, control: J
   const unanswered = timed.length
     ? `Questions nobody answered in time (not your answers):\n${timed.map((row) => `- ${row.question} → ${row.recommended ? `${row.recommended}, the agent's recommendation` : "left to the agent (see above)"}`).join("\n")}`
     : "";
-  const summary = [finalText || (outcome === "success" ? "Done." : error ?? ""), blockedNote, decided, unanswered].filter(Boolean).join("\n");
+  const escaped = [...new Set(ctx.escapes ?? [])];
+  const escapedNote = escaped.length
+    ? `Ran outside the sandbox after it stopped them${runModeOf(job) === "unattended" ? " (unattended: nobody was asked)" : ""}:\n${escaped.slice(0, 20).map((line) => `- ${line.slice(0, 200)}`).join("\n")}${escaped.length > 20 ? `\n- and ${escaped.length - 20} more` : ""}`
+    : "";
+  const summary = [finalText || (outcome === "success" ? "Done." : error ?? ""), blockedNote, escapedNote, decided, unanswered].filter(Boolean).join("\n");
   let reviewId: string | null = null;
   let changes = "";
   const wrapCtx = { ...ctx, signal: new AbortController().signal };

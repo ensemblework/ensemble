@@ -82,9 +82,12 @@ export async function answerCodex(
       const network = params.networkApprovalContext as { host?: string } | null | undefined;
       // The folder Codex runs it in (its `workdir`), so relative paths are judged where they really are.
       const cwd = typeof params.cwd === "string" && params.cwd ? { cwd: params.cwd } : {};
+      // With its sandbox on and `on-request`, Codex asks only to run a command outside the sandbox: judged as that
+      // (`dangerouslyDisableSandbox`, as for Claude Code's retry), so it is the one boundary case asked on Needs me.
+      const escape = ctx.sandboxed && codexApprovalPolicy(ctx) === "on-request" ? { dangerouslyDisableSandbox: true } : {};
       const verdict = network?.host
         ? await verdictFor([{ tool: "WebFetch", input: { url: `https://${network.host}` } }])
-        : await verdictFor([{ tool: "Bash", input: { command: words(params.command), ...cwd } }]);
+        : await verdictFor([{ tool: "Bash", input: { command: words(params.command), ...cwd, ...escape } }]);
       await note(verdict);
       return { decision: verdict.decision === "allow" ? "accept" : "decline" };
     }
