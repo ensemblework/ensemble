@@ -16,7 +16,7 @@ import { useQuickAssign } from "./use-quick-assign";
 import { agentFields, canAddProfile, defaultProfile, differs, newProfileId, profileAgent, profileChoices, profileSummary, quickProfile, removeProfile, upsertProfile, type ProfileFields } from "@/lib/run-profiles";
 import { MERGE_CHOICES, pullRequestNotices, pullRequestProblem, sharedFolderKinds, type PullRequestMerge } from "@/lib/pull-request";
 import { useToast } from "../toast";
-import { BetaTag, Dialog, InfoTip, Spinner, Toggle, cx } from "../ui";
+import { Dialog, InfoTip, Spinner, Toggle, cx } from "../ui";
 import { activeComputer } from "../settings/subscriptions";
 import { AgentPicker, TuningPicker, agentOptions, choiceLabel, modelOf, type AgentChoice } from "./agent-picker";
 import { TeamPicker, useTeamRoles, useTeamRolesLoading } from "./team-picker";
@@ -405,7 +405,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
   const [toolsOff, setToolsOff] = useState<string[]>([]);
   // The agent roles the run works with as a team: the profile's, or a change for this run only.
   const [team, setTeam] = useState<TeamChoice>(TEAM_OFF);
-  // The OS sandbox is in beta: off until the run profile (or Settings › Sandbox by default) turns it on.
+  // The OS sandbox is off until the run profile (or Settings › Sandbox by default) turns it on.
   const [sandbox, setSandbox] = useState(false);
   const [network, setNetwork] = useState(true);
   // null follows Settings; a choice here is for this run only.
@@ -1453,7 +1453,6 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                       <div className="flex min-w-0 items-center gap-2">
                         <ShieldCheck size={14} className={runSandboxed ? "text-ok" : "text-warn"} />
                         <span className="font-medium">Sandbox</span>
-                        <BetaTag />
                         <span className="truncate text-[12px] text-muted">
                           {selectedDevice
                             ? deviceSandbox?.osSandbox === false
@@ -1467,7 +1466,7 @@ export function AssignDialog({ open, onClose, taskId: fixedTaskId }: { open: boo
                               ? ""
                               : "None on this computer yet: runs directly"}
                         </span>
-                        <InfoTip text={`The sandbox is being rebuilt and may stop some agents from running.${!selectedDevice && osSandbox ? ` ${guard.data?.sandbox.reason ?? "An OS sandbox around every command."} No Docker or VM is involved.${guard.data?.sandbox.limits?.length ? ` Not enforced on this computer: ${guard.data.sandbox.limits.join("; ")}.` : ""}` : ""}`} />
+                        <InfoTip text={`Keeps keys, sign-ins and Ensemble's data closed and lets ordinary work through.${!selectedDevice && osSandbox ? ` ${guard.data?.sandbox.reason ?? "An OS sandbox around every command."} No Docker or VM is involved.${guard.data?.sandbox.limits?.length ? ` Not enforced on this computer: ${guard.data.sandbox.limits.join("; ")}.` : ""}` : ""}`} />
                       </div>
                       {(selectedDevice ? deviceSandbox?.osSandbox !== false && deviceAcceptsWeb : osSandbox) ? (
                         <Toggle checked={sandbox} onChange={setSandbox} label="Sandbox" />

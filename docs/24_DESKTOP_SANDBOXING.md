@@ -2,13 +2,13 @@
 
 Choose a run mode, working folder and access limits when assigning work. The same controls apply in the desktop app, CLI and permitted server execution. Use [Workspace and assigned agents](06_MODULE_WORKSPACE_AND_SURFACES.md) to start a run and review its result.
 
-## 1. The OS sandbox is in beta
+## 1. The OS sandbox is off by default
 
-The OS sandbox (§2) is in beta while it is rebuilt: it is off by default, and it may stop some agents from running. Settings → Agents → **Sandbox by default** turns it on for new tasks; a run profile or the Assign dialog turns it on for its own runs. Each is marked **Beta**. With it off, everything else still applies to every run: the floor (§3, §6), the run mode (§4), folder trust and the judge ([30](30_ENGINES.md)). `ensemble sandbox setup` and the sandbox status keep working for people who turn it on.
+The OS sandbox (§2) is an ordinary option, off by default. Settings → Agents → **Sandbox by default** turns it on for new tasks; a run profile or the Assign dialog turns it on for its own runs. It is permissive: it keeps keys, sign-ins, Ensemble's own data, other accounts and the system closed, and lets the everyday side effects of a coding run through (§3, Developer folders); a command it still stops is the one boundary case that can leave it (§3, Outside the sandbox). With it off, everything else still applies to every run: the floor (§3, §6), the run mode (§4), folder trust and the judge ([30](30_ENGINES.md)). `ensemble sandbox setup` and the sandbox status keep working for people who turn it on.
 
 The Assign dialog, the assistant (in Ensemble and through the MCP), Ensemble Node and the CLI send the run profile's choice; a request to `POST /api/agent/assign` that leaves `sandbox` out follows Sandbox by default (`sandboxFor` in `workspace/assign.ts`). A server whose own runner runs code (`ENSEMBLE_SERVER_RUNNER` on, and not the desktop app's or the CLI's runtime) keeps its runs in the sandbox unless the request turns it off, and keeps the settings saved on it as they are.
 
-Settings saved before the sandbox became a beta hold it on by default. At startup, `switchSandboxBetaOff` (`lib/sandbox-beta.ts`) turns Sandbox by default and every saved run profile's sandbox off once, in the hosted server's database and in the desktop app's and the CLI's local database, and records it in the owner's `ui.sandbox-beta` preference. Every settings save records it too, so a choice made afterwards, the beta turned on included, is kept.
+Settings saved before the sandbox was made off by default hold it on by default. At startup, `switchSandboxBetaOff` (`lib/sandbox-beta.ts`) turns Sandbox by default and every saved run profile's sandbox off once, in the hosted server's database and in the desktop app's and the CLI's local database, and records it in the owner's `ui.sandbox-beta` preference. Every settings save records it too, so a choice made afterwards, the sandbox turned on included, is kept.
 
 ## 4. Trust and run modes
 
@@ -33,7 +33,7 @@ In every mode, a command that only reads files inside the folder (`ls`, `cat`, `
 
 Tool-call gates apply to Ensemble and in-process external engines; a handoff into a tool's own app or terminal uses that tool's controls ([30](30_ENGINES.md)).
 
-Grok Build, OpenCode, Antigravity, Mistral Vibe and Kimi Code, and Gemini CLI and Qwen Code outside macOS, have no OS sandbox Ensemble can turn on. With the sandbox off (the default) they run as any agent does; with the beta on, the Assign dialog runs them with it off and says so, and a request that asks for it stops at once. The judge still answers every call they ask about ([30 §3.3](30_ENGINES.md#33-grok-build-opencode-gemini-cli-antigravity-mistral-vibe-qwen-code-and-kimi-code)).
+Grok Build, OpenCode, Antigravity, Mistral Vibe and Kimi Code, and Gemini CLI and Qwen Code outside macOS, have no OS sandbox Ensemble can turn on. With the sandbox off (the default) they run as any agent does; with the sandbox on, the Assign dialog runs them with it off and says so, and a request that asks for it stops at once. The judge still answers every call they ask about ([30 §3.3](30_ENGINES.md#33-grok-build-opencode-gemini-cli-antigravity-mistral-vibe-qwen-code-and-kimi-code)).
 
 ## 3. Work folder and outside access
 

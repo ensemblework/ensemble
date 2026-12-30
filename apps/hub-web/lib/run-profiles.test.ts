@@ -11,7 +11,7 @@ test("Quick is the default until a profile is saved: Review only, no git limits,
   assert.equal(defaultProfile(undefined, null, quick).id, "quick");
 });
 
-test("Quick follows Sandbox by default, which is in beta and off unless turned on", () => {
+test("Quick follows Sandbox by default, which is off unless turned on", () => {
   assert.equal(quick.sandbox, true, "turned on in Settings");
   assert.equal(quickProfile(undefined).sandbox, false);
   assert.equal(quickProfile({}).sandbox, false);

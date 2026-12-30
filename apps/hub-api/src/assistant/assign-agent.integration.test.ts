@@ -315,7 +315,7 @@ test("agent sessions: one agent's chain of continued runs is one session; the as
   assert.equal((await resolveSession(h.prisma, scope, never.id))?.lastJobId, retried.id);
 });
 
-test("the sandbox is in beta and off by default: Antigravity from the assistant gets a job its computer runs without one", async () => {
+test("the sandbox is off by default: Antigravity from the assistant gets a job its computer runs without one", async () => {
   const { planLocalJob, isRefusal } = await import("../remote/policy.js");
   const { sandboxFor } = await import("../workspace/assign.js");
   const user = await h.asUser();
@@ -362,9 +362,9 @@ test("a request that leaves the sandbox out follows Sandbox by default; a server
   };
   assert.equal(await assign("Nothing said"), "native", "every caller that leaves it out: off");
   assert.equal(await assign("Asked for it", { sandbox: true }), "sandbox");
-  // The person turns the beta on in Settings: requests that leave it out follow.
+  // The person turns the sandbox on in Settings: requests that leave it out follow.
   await saveSettings(h.prisma, user.id, { orchestration: { defaultExecution: "sandbox" } });
-  assert.equal(await assign("Beta on"), "sandbox");
+  assert.equal(await assign("Turned on in Settings"), "sandbox");
   assert.equal(await assign("Turned off for this run", { sandbox: false }), "native");
 
   const off = { defaultExecution: "native" };

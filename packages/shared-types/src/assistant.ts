@@ -285,8 +285,8 @@ export const OrchestrationSettings = z.object({
   planWithTaskModel: z.boolean().default(true),
   requireTestsBeforeCommit: z.boolean().default(true),
   /**
-   * Settings → Agents → Sandbox by default. The OS sandbox is in beta, so new code tasks run without
-   * it unless the person turns it on (docs/24 §1).
+   * Settings → Agents → Sandbox by default. The OS sandbox is off by default, so new code tasks run
+   * without it unless the person turns it on (docs/24 §1).
    */
   defaultExecution: z.enum(["sandbox", "native"]).default("native"),
   /**
@@ -444,7 +444,7 @@ export const RunProfile = z.object({
   delivery: z.enum(["local", "commit", "push"]).default("push"),
   askBeforePublish: z.boolean().default(false),
   mode: RunMode.default("review"),
-  /** The OS sandbox, in beta: off unless the person turns it on (docs/24 §1). */
+  /** The OS sandbox: off unless the person turns it on (docs/24 §1). */
   sandbox: z.boolean().default(false),
   useCredentials: z.boolean().default(false),
   network: z.boolean().default(true),

@@ -11,7 +11,7 @@ import { plural, relative } from "@/lib/format";
 import { useIncludedUsage } from "@/lib/included";
 import { useToast } from "../toast";
 import { useDesktopShell } from "../code/terminal-desktop-note";
-import { BetaTag, InfoTip, SectionCard, SettingRow, Spinner, Tag, Toggle, cx } from "../ui";
+import { InfoTip, SectionCard, SettingRow, Spinner, Tag, Toggle, cx } from "../ui";
 import { confirmAction } from "@/components/ask-dialog";
 import { isEmailAddress } from "@ensemble/shared-types";
 import { Modal } from "./modal";
@@ -153,9 +153,8 @@ export function SandboxSection({ settings, patch }: Props) {
         {profiles ? null : <>
         <SettingRow
           title="Sandbox by default"
-          tag={<BetaTag />}
           description="Commands run inside this computer's sandbox."
-          info="The sandbox is being rebuilt and may stop some agents from running. When on, new tasks run commands inside this computer's OS sandbox; you can turn it off per task. Keys and browser data stay private either way."
+          info="Off unless you turn it on. When on, new tasks run commands inside this computer's OS sandbox, which keeps keys, sign-ins and Ensemble's data closed and lets ordinary work through (package caches, localhost, registries); you can turn it off per task. Keys and browser data stay private either way."
         >
           <Toggle label="Sandbox by default" checked={orchestration.defaultExecution === "sandbox"} onChange={(on) => set({ defaultExecution: on ? "sandbox" : "native" })} />
         </SettingRow>
