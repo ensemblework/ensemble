@@ -22,7 +22,7 @@
  * The probe runs once per runtime (`probeLinux`) and is cached.
  */
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, release, tmpdir } from "node:os";
 import { posix } from "node:path";
 import type { SandboxPolicy, SpawnCommand } from "./policy.js";
@@ -44,6 +44,7 @@ export const LINUX_TOOLCHAIN_HOME = [
   ".local/bin",
   ".local/lib",
   ".local/pipx",
+  ".local/share/pnpm",
   ".rustup",
   ".cargo",
   ".volta",
@@ -59,13 +60,15 @@ export const LINUX_TOOLCHAIN_HOME = [
   "miniforge3",
   ".nix-profile",
   ".linuxbrew",
+  ".rbenv",
+  ".jenv",
 ];
 /** Sockets that hand out a root-equivalent API. Hidden even though `/` is mounted. */
 const ROOT_SOCKETS = ["/var/run/docker.sock", "/run/docker.sock", "/run/podman/podman.sock", "/run/containerd/containerd.sock"];
 
 export type LinuxBackend =
   | { backend: "bubblewrap"; bwrap: string }
-  | { backend: "landlock"; landrun: string; networkOff: boolean }
+  | { backend: "landlock"; landrun: string; networkOff: boolean; /** Why bubblewrap is not used, with the step that fixes it. */ why?: string }
   | { backend: "none"; reason: string };
 
 type Exists = (path: string) => boolean;
@@ -144,6 +147,13 @@ function toolchainReads(policy: SandboxPolicy, execPath: string, exists: Exists)
   return [...new Set(found)];
 }
 
+/** The run's own temporary folder (`TMPDIR`), when it exists inside a folder the command may write. */
+function runTemp(policy: SandboxPolicy, exists: Exists): string | null {
+  const tmp = policy.env.TMPDIR;
+  if (!tmp || !isAbsolute(tmp) || !exists(tmp)) return null;
+  return policy.readWrite.some((root) => covers(root, tmp)) ? tmp : null;
+}
+
 /** Paths that must stay unreachable however the grants are drawn. */
 function hardDenies(policy: SandboxPolicy): string[] {
   return [...new Set([...policy.deny, policy.appDataDir, policy.ensembleSource, ...(policy.askpassPath ? [policy.askpassPath] : [])])];
@@ -170,7 +180,10 @@ export function bubblewrapArgs(
   const args = ["--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try"];
   if (policy.network !== "outbound") args.push("--unshare-net");
   // hostPids: the system's /proc, read-only, in the command's own PID namespace (it lists every process but signals none).
-  args.push("--ro-bind", "/", "/", "--dev", "/dev", ...(policy.hostPids ? ["--ro-bind", "/proc", "/proc"] : ["--proc", "/proc"]), "--tmpfs", "/tmp");
+  // One temporary folder for the whole run, as on macOS and with Landlock: the run's own (TMPDIR, in a folder it may write)
+  // at /tmp too, so a file one command leaves in /tmp is there for the next. Without one, an empty /tmp for this command.
+  const tmp = runTemp(policy, exists);
+  args.push("--ro-bind", "/", "/", "--dev", "/dev", ...(policy.hostPids ? ["--ro-bind", "/proc", "/proc"] : ["--proc", "/proc"]), ...(tmp ? ["--bind", tmp, "/tmp"] : ["--tmpfs", "/tmp"]));
   // The home folder is empty except for what is mounted back below.
   args.push("--tmpfs", home);
   if (exists("/run/user")) args.push("--tmpfs", realOr("/run/user"));
@@ -181,6 +194,12 @@ export function bubblewrapArgs(
   for (const path of [...toolchain, ...(extra ? [extra] : [])]) args.push("--ro-bind", path, path);
   for (const path of policy.readOnly) args.push("--ro-bind-try", path, path);
   for (const path of policy.readWrite) args.push("--bind-try", path, path);
+  // A git hook a command plants would run later outside the sandbox, when the person runs git: hooks stay read-only, as
+  // in the macOS profile and Claude Code's sandbox (planted.ts still flags any that changed).
+  for (const path of policy.readWrite) {
+    const hooks = join(path, ".git", "hooks");
+    if (exists(hooks)) args.push("--ro-bind", hooks, hooks);
+  }
   for (const socket of policy.sockets ?? []) args.push("--ro-bind-try", socket.path, socket.at);
   // Deny wins: re-cover denied places that a grant reaches or that sit outside the home folder.
   const grants = [...toolchain, ...policy.readOnly, ...policy.readWrite];
@@ -309,6 +328,35 @@ export function probeHostProcesses(bwrap: string, env: NodeJS.ProcessEnv = proce
  * grant and allow a rename between two granted folders (ABI 2, which `mv`
  * and `npm install` need).
  */
+/** Why bubblewrap cannot start here, with the step that fixes it where one is known. */
+export function userNamespaceBlock(read: (path: string) => string | null = readSysctl): string {
+  if (read("/proc/sys/kernel/apparmor_restrict_unprivileged_userns") === "1") {
+    return "bubblewrap is installed but AppArmor blocks its user namespaces (Ubuntu 23.10 and later). Add an AppArmor profile for /usr/bin/bwrap to use the stronger sandbox (docs/24 §2, Linux)";
+  }
+  if (read("/proc/sys/kernel/unprivileged_userns_clone") === "0" || read("/proc/sys/user/max_user_namespaces") === "0") {
+    return "bubblewrap is installed but unprivileged user namespaces are turned off on this computer (kernel.unprivileged_userns_clone or user.max_user_namespaces)";
+  }
+  return "bubblewrap is installed but cannot start (user namespaces are restricted here, as in most containers)";
+}
+
+/** How to install bubblewrap on this distribution, from /etc/os-release. */
+export function installBubblewrap(osRelease: string | null = readSysctl("/etc/os-release")): string {
+  const like = (osRelease ?? "").toLowerCase();
+  if (/\b(id|id_like)="?[^\n]*(fedora|rhel|centos)/.test(like)) return "install it with: sudo dnf install bubblewrap";
+  if (/\b(id|id_like)="?[^\n]*(arch|manjaro)/.test(like)) return "install it with: sudo pacman -S bubblewrap";
+  if (/\b(id|id_like)="?[^\n]*(suse)/.test(like)) return "install it with: sudo zypper install bubblewrap";
+  if (/\b(id|id_like)="?[^\n]*(alpine)/.test(like)) return "install it with: sudo apk add bubblewrap";
+  return "install it with: sudo apt install bubblewrap";
+}
+
+function readSysctl(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8").trim();
+  } catch {
+    return null;
+  }
+}
+
 export function probeLinux(env: NodeJS.ProcessEnv = process.env): LinuxBackend {
   const shell = existsSync("/bin/sh") ? "/bin/sh" : "/usr/bin/sh";
   const bwrap = findBwrap(env);
@@ -338,9 +386,9 @@ export function probeLinux(env: NodeJS.ProcessEnv = process.env): LinuxBackend {
       rmSync(scratch, { recursive: true, force: true });
     }
     if (code === 0) return { backend: "bubblewrap", bwrap };
-    reasons.push("bubblewrap is installed but cannot start (user namespaces are restricted here)");
+    reasons.push(userNamespaceBlock());
   } else {
-    reasons.push("bubblewrap is not installed");
+    reasons.push(`bubblewrap is not installed (${installBubblewrap()})`);
   }
   const landrun = findLandrun(env);
   if (!landrun) {
@@ -362,7 +410,7 @@ export function probeLinux(env: NodeJS.ProcessEnv = process.env): LinuxBackend {
       reasons.push("this kernel's Landlock is too old to rename files between folders (needs Linux 5.19 or later)");
       return { backend: "none", reason: `No Linux sandbox: ${reasons.join("; ")}.` };
     }
-    return { backend: "landlock", landrun, networkOff: kernelHasLandlockNetwork() };
+    return { backend: "landlock", landrun, networkOff: kernelHasLandlockNetwork(), why: reasons.join("; ") };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
     rmSync(outside, { recursive: true, force: true });

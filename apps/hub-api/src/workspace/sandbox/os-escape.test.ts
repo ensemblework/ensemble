@@ -204,13 +204,9 @@ test("a run with the internet on can reach the network stack", { timeout: 60_000
     try {
       const script = `const s=require("net").connect(${port},"127.0.0.1");s.on("data",d=>{process.stdout.write(String(d));process.exit(0)});s.on("error",e=>{console.error(e.code);process.exit(3)})`;
       const result = await run(base(parent, { network: "outbound" }), script);
-      if (caps.mechanism === "seatbelt") {
-        // The macOS profile keeps localhost closed even with the internet on.
-        assert.notEqual(result.code, 0);
-      } else {
-        assert.equal(result.code, 0, result.output);
-        assert.match(result.output, /hello/);
-      }
+      // A server on localhost is reachable on every backend, as a dev server or a test database needs.
+      assert.equal(result.code, 0, result.output);
+      assert.match(result.output, /hello/);
     } finally {
       server.close();
     }
