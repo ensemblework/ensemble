@@ -47,3 +47,4 @@ apps/hub-api/.theme-cache/
 # Deployment notes and personal runbooks. Never committed.
 /private/
 apps/cli/tray/target/
+apps/hub-web/public/node-assets/

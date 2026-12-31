@@ -47,6 +47,7 @@ Words the code uses:
 | Path | What | README |
 |---|---|---|
 | `apps/hub-web` | Next.js 15 Hub UI (App Router; one folder per page in `app/(hub)`) | [apps/hub-web](apps/hub-web/README.md) |
+| `apps/node-web` | Ensemble Node's website (Next.js 15), also drawn natively in the Hub's Nodes tab (beta, `native/`) | [apps/node-web](apps/node-web/README.md) |
 | `apps/hub-api` | Fastify + Prisma API: data, assistant, scheduler, workspace queue, SSE, Ensemble Node's backend, hosted `/mcp` | [apps/hub-api](apps/hub-api/README.md) |
 | `apps/agent-runtime` | Python FastAPI service that holds model keys and calls providers; plot export (port 5055) | [apps/agent-runtime](apps/agent-runtime/README.md) |
 | `apps/context-bridge` | MCP server for editors and agents (stdio and loopback HTTP) | [apps/context-bridge](apps/context-bridge/README.md) |
@@ -62,6 +63,7 @@ Words the code uses:
 | `packages/skill-library` | Curated skills catalog, finder, reading skills from GitHub, local copies | [README](packages/skill-library/README.md) |
 | `packages/ide-theme` | VS Code theme conversion and built-in Code-tab themes | [README](packages/ide-theme/README.md) |
 | `packages/brand` | Artwork, motion, icons and CLI identity | [README](packages/brand/README.md) |
+| `packages/node-document-viewers` | The Hub's Word, PDF and PowerPoint viewers in Ensemble Node's tokens (`apps/node-web/scripts/sync-document-viewers.mjs`) | |
 | `skills/` | Ensemble's own skills, the one source of their text: `<name>/SKILL.md` and `references/`, each with `metadata.audience` (`node`, `assistant`, `agent`); the Hub assistant's guides are `ensemble/references/`; built by `packages/prompts` into the API's module and each release's `share/skills` ([`docs/04` §2.1](docs/04_MODULE_SKILL_FORGE.md#21-ensembles-bundled-skills)) | |
 | `docs/` | Guides, published at docs.ensemblework.com; index in [`docs/README.md`](docs/README.md) | |
 | `scripts/` | Dev, build, packaging, release and measurement scripts ([`docs/17` §3](docs/17_REPOSITORY_STRUCTURE.md#3-scripts)) | |
@@ -73,7 +75,7 @@ Words the code uses:
 | `.agents/skills` | UI/UX skills for coding agents working on this repository, not product skills; sources in `skills-lock.json`, refresh with `npx skills update` | |
 | `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` | Connect Claude Code, Cursor and VS Code to a local Context Bridge (`pnpm bridge:build` first; set `ENSEMBLE_BRIDGE_TOKEN`) | |
 
-Related repositories: `ensemblework/ensemble-node` (the Ensemble Node website), `ensemblework/ensemble-integrations` (MCP client plugins), `ensemblework/homebrew-tap` and `ensemblework/scoop-bucket` (CLI packages, written by `cli-release.yml`).
+Related repositories: `ensemblework/ensemble-node` (the Ensemble Node website until its Vercel projects build from `apps/node-web` here; new work goes in `apps/node-web`), `ensemblework/ensemble-integrations` (MCP client plugins), `ensemblework/homebrew-tap` and `ensemblework/scoop-bucket` (CLI packages, written by `cli-release.yml`).
 
 ## Commands
 

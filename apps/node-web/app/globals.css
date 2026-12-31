@@ -1,0 +1,451 @@
+/* Named, so Ensemble's Hub (which draws Node natively, native/node-app.tsx) builds this file with Node's own config. */
+@config "../tailwind.config.ts";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Ensemble Node: the neutral greys of Ensemble's Agents tab (after ORCA's interface) with Satin Gold, the
+ * accent the Ensemble app and CLI share. Other palettes and accents come from lib/appearance.ts.
+ * `sidebar` is the chat list, `panel` a raised surface, `bubble` a node's message, `faint` the quietest text.
+ */
+:root {
+  --bg: 20 20 20;
+  --sidebar: 27 27 27;
+  --panel: 31 31 31;
+  --raised: 38 38 38;
+  --bubble: 37 37 37;
+  --line: 45 45 45;
+  --ink: 237 237 237;
+  --muted: 163 163 163;
+  --faint: 140 140 140;
+  --accent: 215 181 111;
+  --accent-ink: 20 18 15;
+  --ok: 63 185 80;
+  --warn: 210 153 34;
+  --danger: 248 81 73;
+  --private: 178 150 240;
+  --font-mono-stack: "SF Mono", SFMono-Regular, ui-monospace, var(--font-geist-mono), Menlo, Consolas, monospace;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  /* The open chat's colour: its node's in a DM, the accent elsewhere (room-view.tsx sets it). */
+  --chat-tint: rgb(var(--accent));
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: 255 255 255;
+  --sidebar: 250 250 250;
+  --panel: 255 255 255;
+  --raised: 244 244 244;
+  --bubble: 241 241 241;
+  --line: 229 229 229;
+  --ink: 10 10 10;
+  --muted: 92 92 92;
+  --faint: 107 107 107;
+  --accent: 135 99 36;
+  --accent-ink: 255 255 255;
+  --ok: 26 127 55;
+  --warn: 154 103 0;
+  --danger: 207 34 46;
+  --private: 108 76 170;
+  color-scheme: light;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+button, a, summary, select { touch-action: manipulation; }
+button:not(:disabled), summary { cursor: pointer; }
+/* One stroke for every lucide icon, Hub's: no icon sets its own strokeWidth. */
+svg.lucide { stroke-width: 1.8; }
+.file-divider::after { content: ""; position: absolute; inset: 0 -10px; }
+.document-preview .icon-btn { @apply inline-flex size-8 items-center justify-center rounded-lg hover:bg-raised disabled:opacity-40; }
+.document-preview .btn-ghost { @apply inline-flex min-h-8 items-center gap-1 rounded-lg px-2 hover:bg-raised; }
+.document-preview .field { @apply rounded-md border border-line bg-panel text-ink; }
+.document-reading-controls:empty { display: none; }
+.document-reading-controls > span.px-1, .document-reading-controls > span.pr-1 { display: none; }
+.document-reading-controls .icon-btn { @apply inline-flex size-8 items-center justify-center rounded-lg hover:bg-raised disabled:opacity-40; }
+.document-reading-controls .btn-ghost { @apply inline-flex min-h-8 items-center gap-1 rounded-lg px-2 hover:bg-raised; }
+.document-reading-controls .field { @apply rounded-md border border-line bg-panel text-base text-ink md:text-xs; }
+/* Bubbles (components/chat/message.tsx): mine take the chat's colour (its node's in a DM), private ones violet. */
+.chat-bubble { font-size: 15px; line-height: 22px; }
+.chat-bubble-own { background-color: color-mix(in srgb, var(--chat-tint) 24%, rgb(var(--bg))); }
+:root[data-theme="light"] .chat-bubble-own { background-color: color-mix(in srgb, var(--chat-tint) 18%, rgb(var(--bg))); }
+.chat-bubble-private { background-color: color-mix(in srgb, rgb(var(--private)) 16%, rgb(var(--bg))); }
+/* Jumped to (a search result, a reply's quote): the message's own surface warms for a moment; no ring. */
+.msg-highlight { background-color: color-mix(in srgb, rgb(var(--accent)) 20%, rgb(var(--bubble))) !important; transition: background-color 600ms ease; }
+/* A node's colour as readable text: mixed toward the ink, so it holds contrast in light and dark. */
+.node-ink { color: color-mix(in srgb, var(--node, rgb(var(--accent))) 58%, rgb(var(--ink))); }
+
+/* @mentions in a message: the node's tiny face and name in its colour (components/chat/rich-text.tsx). */
+.mention { display: inline-flex; align-items: baseline; gap: .2em; border-radius: .35em; padding: 0 .25em; font-weight: 500; background: color-mix(in srgb, var(--node, rgb(var(--accent))) 14%, transparent); }
+.mention > canvas { align-self: center; }
+.mention-person { color: rgb(var(--ink)); background: rgb(var(--ink) / .08); }
+/* A bare link in a message (components/chat/rich-text.tsx): a chip with its site's mark and a short name. */
+.link-chip { display: inline-flex; max-width: 100%; align-items: center; gap: .35em; vertical-align: -0.15em; border-radius: 7px; padding: .05em .45em; background: rgb(var(--ink) / .07); color: rgb(var(--ink)); font-weight: 500; font-size: .93em; text-decoration: none; transition: background-color 120ms ease; }
+.link-chip:hover { background: rgb(var(--ink) / .12); }
+.link-chip-mark { display: inline-block; width: 1em; height: 1em; flex-shrink: 0; background: currentColor; mask-size: contain; -webkit-mask-size: contain; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; mask-position: center; -webkit-mask-position: center; }
+/* A message's actions: on the bubble's top corner, or beside it where the chat is wide enough (GrokBot). */
+.msg-actions { position: absolute; top: -15px; }
+.msg-actions[data-place="right"] { left: 4px; }
+.msg-actions[data-place="left"] { right: 4px; }
+.msg-actions[data-place="card"] { right: 4px; }
+@media (min-width: 1180px) and (hover: hover) {
+  .msg-actions[data-place="right"]:not([data-wide]) { top: 50%; left: 100%; margin-left: 6px; transform: translateY(-50%); }
+  .msg-actions[data-place="left"]:not([data-wide]) { top: 50%; right: 100%; margin-right: 6px; transform: translateY(-50%); }
+}
+/* Work rows (components/work/work-tree.tsx): a "needs you" dot. */
+.needs-you-dot { position: relative; display: inline-block; width: 7px; height: 7px; flex-shrink: 0; border-radius: 999px; background: rgb(var(--warn)); }
+@keyframes needs-you-ring { 0% { transform: scale(1); opacity: .5; } 70%, 100% { transform: scale(2.6); opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="off"]) .needs-you-dot::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: inherit; animation: needs-you-ring 2s var(--ease-out) infinite; }
+}
+/* A card's frame (plans, runs, results): a panel with a hairline. Shown whole in the work panel it sits flat. */
+.card-frame { border-radius: 18px; background: rgb(var(--panel)); box-shadow: inset 0 0 0 1px rgb(var(--line)); }
+.work-panel-card > .card-frame { background: transparent; box-shadow: none; padding: 0; border-radius: 0; }
+/* A link inside a card: the text colour, underlined; gold stays for your own messages and primary actions. */
+.link-quiet { font-weight: 500; color: rgb(var(--ink)); text-decoration: underline; text-decoration-color: rgb(var(--ink) / .3); text-underline-offset: 3px; transition: text-decoration-color 120ms ease; }
+.link-quiet:hover { text-decoration-color: rgb(var(--ink)); }
+.work-panel[data-resizing="true"] { user-select: none; }
+/* Copy → copied: both icons stay mounted and cross-fade (components/chat/code-block.tsx). */
+.copy-icon { transition: opacity 300ms cubic-bezier(0.2, 0, 0, 1), transform 300ms cubic-bezier(0.2, 0, 0, 1), filter 300ms cubic-bezier(0.2, 0, 0, 1); }
+.copy-icon-out { opacity: 0; transform: scale(.25); filter: blur(4px); }
+@media (prefers-reduced-motion: reduce) { .copy-icon { transition: opacity 150ms linear; } .copy-icon-out { transform: none; filter: none; } }
+/* Menus and drawers arrive from where they were opened; nothing scales from zero. */
+@keyframes popover-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+@keyframes drawer-right-in { from { transform: translateX(24px); opacity: 0; } }
+@keyframes drawer-left-in { from { transform: translateX(-24px); opacity: 0; } }
+@keyframes drawer-center-in { from { transform: translateY(8px) scale(.98); opacity: 0; } }
+@keyframes scrim-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="off"]) .popover-in { animation: popover-in 150ms var(--ease-out); transform-origin: top; }
+  :root:not([data-motion="off"]) .drawer-right { animation: drawer-right-in 260ms var(--ease-drawer); }
+  :root:not([data-motion="off"]) .drawer-left { animation: drawer-left-in 260ms var(--ease-drawer); }
+  /* The search sheet (⌘K) opens instantly: keyboard-opened surfaces never animate. */
+  :root:not([data-motion="off"]) .drawer-center { animation: drawer-center-in 180ms var(--ease-out); }
+  :root:not([data-motion="off"]) .drawer-scrim { animation: scrim-in 180ms var(--ease-out); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .popover-in, .drawer-right, .drawer-left, .drawer-center, .drawer-scrim { animation: scrim-in 150ms linear; }
+}
+:where(button, a, summary, input, textarea, select, [tabindex="0"]):focus-visible {
+  outline: 2px solid rgb(var(--ink) / .55);
+  outline-offset: 2px;
+}
+h1, h2, h3 { text-wrap: balance; }
+.skip-link {
+  position: fixed;
+  left: 1rem;
+  top: -5rem;
+  z-index: 100;
+  border-radius: .75rem;
+  padding: .75rem 1rem;
+  background: rgb(var(--panel));
+  color: rgb(var(--ink));
+}
+.skip-link:focus { top: 1rem; }
+
+@media (max-width: 767px) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]),
+  textarea,
+  select {
+    font-size: max(16px, 1em) !important;
+  }
+}
+
+body {
+  @apply bg-bg text-ink antialiased;
+  overflow-wrap: anywhere;
+  font-feature-settings: "cv11", "ss01";
+  -webkit-tap-highlight-color: transparent;
+}
+a { text-underline-offset: 3px; }
+
+::selection {
+  background: rgb(var(--accent) / 0.28);
+}
+input, textarea { caret-color: rgb(var(--accent)); }
+
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--ink) / .16) transparent;
+}
+.scroll-thin::-webkit-scrollbar { width: 10px; height: 10px; }
+.scroll-thin::-webkit-scrollbar-thumb { background: rgb(var(--ink) / .14); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
+.scroll-thin::-webkit-scrollbar-thumb:hover { background-color: rgb(var(--ink) / .24); }
+.scroll-thin::-webkit-scrollbar-track { background: transparent; }
+
+@keyframes node-orb-work {
+  0%, 52%, 100% { transform: translateY(0) scale(1); }
+  16% { transform: translateY(-3px) scale(.97, 1.04); }
+  31% { transform: translateY(1px) scale(1.06, .94); }
+  42% { transform: translateY(-1px) scale(.99, 1.01); }
+}
+@keyframes node-square-work {
+  0%, 60%, 100% { transform: rotate(0) scale(1); }
+  15% { transform: rotate(-5deg) scale(1.03, .97); }
+  32% { transform: rotate(6deg) scale(.97, 1.04); }
+  46% { transform: rotate(-2deg) scale(1.01, .99); }
+}
+@keyframes node-spark-work {
+  0%, 48%, 100% { transform: scale(1); }
+  14% { transform: scale(.96); }
+  34% { transform: scale(1.05); }
+}
+@keyframes node-hex-work {
+  0%, 65%, 100% { transform: rotate(0) scale(1); }
+  18% { transform: rotate(-7deg) scale(.97, 1.03); }
+  40% { transform: rotate(8deg) scale(1.03, .98); }
+  53% { transform: rotate(-2deg) scale(1); }
+}
+@keyframes node-leaf-work {
+  0%, 65%, 100% { transform: rotate(0) skewX(0) scale(1); }
+  20% { transform: rotate(-6deg) skewX(-3deg) scale(.96, 1.04); }
+  43% { transform: rotate(4deg) skewX(2deg) scale(1.03, .98); }
+}
+@keyframes node-compass-work {
+  0%, 70%, 100% { transform: rotate(0) scale(1); }
+  14% { transform: rotate(-10deg) scale(.97); }
+  35% { transform: rotate(12deg) scale(1.02); }
+  52% { transform: rotate(-4deg) scale(1); }
+}
+@keyframes node-work-blink {
+  0%, 16%, 23%, 62%, 69%, 77%, 100% { transform: scaleY(1); }
+  19%, 65%, 73% { transform: scaleY(.1); }
+}
+@keyframes float-slow {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+[data-node-avatar] { overflow: visible; --node-work-animation: node-orb-work; --node-work-duration: 3.8s; }
+[data-node-shape="square"] { --node-work-animation: node-square-work; --node-work-duration: 4.2s; }
+[data-node-shape="spark"] { --node-work-animation: node-spark-work; --node-work-duration: 4.8s; }
+[data-node-shape="hex"] { --node-work-animation: node-hex-work; --node-work-duration: 4.4s; }
+[data-node-shape="leaf"] { --node-work-animation: node-leaf-work; --node-work-duration: 4.6s; }
+[data-node-shape="compass"] { --node-work-animation: node-compass-work; --node-work-duration: 4.1s; }
+[data-node-shape="pebble"] { --node-work-animation: node-leaf-work; --node-work-duration: 4.9s; }
+[data-node-shape="bloom"] { --node-work-animation: node-spark-work; --node-work-duration: 4.6s; }
+.node-thinking[data-motion-active="true"] .node-form { animation: var(--node-work-animation) var(--node-work-duration) ease-in-out infinite; }
+.node-thinking[data-motion-active="true"] .node-eyes { animation: node-work-blink 5.4s ease-in-out infinite; }
+.node-thinking[data-vignette="laptop"] .node-form { animation: none; }
+.node-laptop { transform-box: fill-box; transform-origin: center bottom; }
+.node-hand-left, .node-hand-right { transform-box: fill-box; transform-origin: center; }
+@keyframes working-words-in { from { opacity: .25; transform: translateY(3px); clip-path: inset(0 100% 0 0); } to { opacity: 1; transform: translateY(0); clip-path: inset(0); } }
+@keyframes surface-in { from { opacity: .5; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+.working-words { display: inline-block; animation: working-words-in 600ms ease-out both; }
+.home-surface { animation: surface-in 240ms ease-out both; }
+.session-card { transition: border-color 160ms ease; }
+.session-card:hover { border-color: rgb(var(--muted) / .4); }
+.node-work, .node-worker, .node-body, .node-form, .node-pose, .node-eyes, .node-eye-left, .node-eye-right, .node-gaze, .node-attention, .node-sparkles, .node-sparkle {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.node-attention { transition: transform 240ms ease-out; }
+.chat-conversation:has(.chat-composer textarea:focus) .node-companion-header .node-attention { transform: translateY(3px); }
+.node-companion-profile:hover { background: rgb(var(--raised) / .5); }
+.node-companion > svg { pointer-events: none; }
+.node-companion-compact::before { content: ""; position: absolute; inset: -6px; border-radius: 50%; }
+.room-avatar[data-animated="true"] .graph-node { transition: transform 650ms cubic-bezier(.22, 1, .36, 1); }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="off"]) .node-link .node-body { transition: transform 160ms ease-out; }
+  :root:not([data-motion="off"]) .node-link:active .node-body { transform: scale(1.04, .96) rotate(-3deg); }
+}
+
+.chat-shell { padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+.chat-sidebar[data-resizing="true"] { user-select: none; }
+.resizable-drawer[data-resizing="true"] { user-select: none; }
+.sidebar-resize::after { content: ""; position: absolute; inset: 0 3px; background: transparent; transition: background-color 140ms ease; }
+.sidebar-resize:hover::after, .sidebar-resize:focus-visible::after, [data-resizing="true"] .sidebar-resize::after { background: rgb(var(--ink) / .18); }
+.chat-room-row { transition: background-color 120ms ease; }
+.chat-message [role="toolbar"] { max-width: calc(100vw - 32px); flex-wrap: wrap; }
+.chat-composer { transition: box-shadow 150ms ease; }
+.chat-composer:focus-within { box-shadow: 0 0 0 1px rgb(var(--ink) / .22), 0 8px 28px -12px rgb(0 0 0 / .5); }
+.chat-composer textarea:focus-visible { outline: none; }
+.search-field, .compound-field { transition: border-color 140ms ease, box-shadow 140ms ease; }
+.search-field:focus-within, .search-field:focus-visible, .compound-field:focus-within { outline: none; border-color: rgb(var(--ink) / .3); box-shadow: 0 0 0 3px rgb(var(--ink) / .06); }
+.search-field input:focus-visible, .compound-field input:focus-visible, .compound-field textarea:focus-visible { outline: none; box-shadow: none; }
+.send-button { background: var(--chat-tint); color: var(--chat-tint-ink, rgb(var(--accent-ink))); }
+.mention-copy { padding: 7px 6px; font-size: 15px; line-height: 22px; letter-spacing: inherit; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 8; scrollbar-width: thin; scrollbar-gutter: stable; }
+.mention-editor textarea { color: transparent; caret-color: rgb(var(--ink)); }
+.draft-mention { color: color-mix(in srgb, var(--chat-tint) 60%, rgb(var(--ink))); background: color-mix(in srgb, var(--chat-tint) 16%, transparent); border-radius: .25em; box-decoration-break: clone; }
+@media (max-width: 767px) { .mention-copy { font-size: 16px; } }
+@media (forced-colors: active) {
+  .mention-mirror { display: none; }
+  .mention-editor textarea { color: CanvasText; caret-color: CanvasText; }
+}
+@keyframes toast-drain { to { transform: scaleX(0); } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+.node-toast { animation: toast-in 180ms ease-out; }
+.toast-drain { animation-name: toast-drain; animation-timing-function: linear; animation-fill-mode: forwards; }
+.appearance-choice { transition: border-color 140ms ease, background-color 140ms ease; }
+.appearance-choice:hover { background-color: rgb(var(--raised) / .5); }
+.appearance-choice[aria-pressed="true"] { background-color: rgb(var(--ink) / .08); }
+:root { --chat-doodle: none; --doodle-opacity: 0; }
+:root[data-doodle="constellation"], .chat-wallpaper[data-doodle="constellation"] { --chat-doodle: url("/doodles/constellation.svg"); --doodle-opacity: .08; }
+:root[data-doodle="orbits"], .chat-wallpaper[data-doodle="orbits"] { --chat-doodle: url("/doodles/orbits.svg"); --doodle-opacity: .08; }
+:root[data-doodle="botanical"], .chat-wallpaper[data-doodle="botanical"] { --chat-doodle: url("/doodles/botanical.svg"); --doodle-opacity: .08; }
+:root[data-doodle="jot"], .chat-wallpaper[data-doodle="jot"] { --chat-doodle: url("/doodles/jot.svg"); --doodle-opacity: .08; }
+.chat-wallpaper[data-doodle="none"] { --chat-doodle: none; --doodle-opacity: 0; }
+.chat-wallpaper::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: rgb(var(--muted));
+  mask-image: var(--chat-doodle);
+  mask-size: var(--doodle-size, 540px 440px);
+  mask-repeat: repeat;
+  opacity: var(--doodle-opacity);
+}
+.appearance-choice .chat-wallpaper { --doodle-size: 210px 170px; }
+.appearance-choice .chat-wallpaper::before { opacity: calc(var(--doodle-opacity) * 3); }
+.chat-shell[data-needs-you="true"] .chat-open-conversations::after { content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--warn)); }
+@keyframes chat-message-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.chat-message[data-new-message="true"] { animation: chat-message-in 160ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .working-words, .home-surface { animation: none; }
+  .chat-room-row, .node-attention { transition: none; }
+  .chat-message[data-new-message="true"] { animation: none; }
+  .chat-conversation .animate-bounce, .chat-conversation .animate-pulse { animation: none; }
+}
+.float-slow {
+  animation: float-slow 6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .node-thinking .node-form,
+  .node-thinking .node-eyes,
+  .float-slow {
+    animation: none;
+  }
+  .chat-conversation:has(.chat-composer textarea:focus) .node-companion-header .node-attention { transform: none; }
+  .graph-node { transition: none !important; }
+  .node-toast, .toast-drain { animation: none; }
+}
+:root[data-motion="off"] .node-form,
+:root[data-motion="off"] .node-eyes,
+:root[data-motion="off"] .float-slow,
+:root[data-motion="off"] .chat-message[data-new-message="true"] { animation: none; }
+:root[data-motion="off"] .node-attention { transition: none; transform: none !important; }
+:root[data-motion="off"] .working-words, :root[data-motion="off"] .home-surface { animation: none; }
+
+.glow {
+  background: radial-gradient(60% 50% at 50% 0%, rgb(var(--accent) / 0.16), transparent 70%);
+}
+
+/*
+ * Loading, as Ensemble's (components/motion/loading.css and the skeleton and splash parts of suite.css):
+ * LocalSpinner for ordinary requests, skeletons for content, the splash while Node opens. A node's own work
+ * uses the agent activity mark (@ensemble/brand/web-activity.css). Quiet mode stops them as reduced motion does.
+ */
+.m-local-spinner-slot { display: inline-flex; flex: none; vertical-align: middle; align-items: center; justify-content: center; }
+.m-local-spinner-slot[data-visible="0"] { visibility: hidden; }
+.m-local-spinner { display: block; width: 100%; height: 100%; border: 1.5px solid rgb(var(--ink) / .19); border-top-color: rgb(var(--muted)); border-radius: 50%; }
+:root[data-theme="light"] .m-local-spinner { border-color: rgb(var(--ink) / .18); border-top-color: rgb(var(--muted)); }
+.m-local-spinner-slot[data-tone="on-dark"] .m-local-spinner { border-color: rgb(255 255 255 / .25); border-top-color: rgb(255 255 255 / .8); }
+.m-local-spinner-slot[data-visible="1"] .m-local-spinner { animation: m-local-turn 1s linear infinite; }
+@keyframes m-local-turn { to { transform: rotate(360deg); } }
+.skeleton { position: relative; overflow: hidden; background: transparent; }
+:where(.skeleton) { border-radius: 8px; }
+.skeleton:not([data-visible="0"]) { background: rgb(var(--ink) / .08); }
+.skeleton:not([data-visible="0"])::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(100deg, transparent 20%, rgb(var(--ink) / .12) 50%, transparent 80%);
+  animation: m-sweep 4800ms cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  animation-delay: calc(var(--i, 0) * 40ms);
+}
+.skeleton[data-visible="0"]::after { display: none; }
+/* A zero-duration visibility gate, not movement: kept when motion is off. */
+.skeleton[data-paint="css"] { animation: m-paint-in 0s linear 250ms both !important; }
+@keyframes m-paint-in { from { visibility: hidden; } }
+@keyframes m-sweep { 0% { transform: translateX(-100%); } 60%, 100% { transform: translateX(100%); } }
+.m-splash { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgb(var(--bg)); pointer-events: none; }
+.m-content-opening { width: min(440px, 85vw); display: grid; gap: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .m-local-spinner, .skeleton::after { animation: none !important; }
+}
+:root[data-motion="off"] .m-local-spinner, :root[data-motion="off"] .skeleton::after { animation: none !important; }
+.agent-activity-slot { display: inline-flex; flex: none; vertical-align: middle; line-height: 0; }
+:root[data-motion="off"] .agent-activity-mark [data-live] { visibility: hidden; }
+:root[data-motion="off"] .agent-activity-mark [data-rest] { opacity: 1 !important; }
+
+/* Node's date and time fields (components/date-time.tsx), the same as Ensemble's. */
+.dp-panel { position: fixed; z-index: 95; overflow-y: auto; border: 1px solid rgb(var(--line)); border-radius: 14px; background: rgb(var(--panel)); box-shadow: 0 16px 40px -16px rgb(0 0 0 / 0.55); animation: dp-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes dp-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+.dp-wrap { position: relative; align-items: center; }
+.dp-trigger { cursor: pointer; }
+.dp-trigger .dp-icon { color: rgb(var(--muted)); transition: color 120ms ease; }
+.dp-trigger:hover .dp-icon, .dp-trigger[data-open] .dp-icon { color: rgb(var(--accent)); }
+.dp-trigger[data-open] { border-color: rgb(var(--ink) / .3); }
+.dp-trigger:disabled { cursor: not-allowed; opacity: 0.55; }
+.dp-wrap .dp-clear { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; color: rgb(var(--muted)); opacity: 0; transition: opacity 120ms ease; }
+.dp-wrap:hover .dp-clear, .dp-wrap:focus-within .dp-clear { opacity: 1; }
+.dp-wrap .dp-clear:hover { color: rgb(var(--ink)); background: rgb(var(--raised)); }
+@media (hover: none) { .dp-wrap .dp-clear { opacity: 1; } }
+.dp { padding: 6px; }
+.dp-type { display: flex; align-items: center; gap: 6px; padding: 5px 8px; margin-bottom: 6px; border-radius: 9px; background: rgb(var(--raised)); font-size: 12.5px; }
+.dp-type input { min-width: 0; flex: 1; background: transparent; outline: none; }
+.dp-type input::placeholder { color: rgb(var(--muted)); }
+.dp-type:focus-within { box-shadow: 0 0 0 1px rgb(var(--ink) / .3); }
+.dp-guess { flex-shrink: 0; font-size: 11.5px; white-space: nowrap; }
+.dp-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 6px; }
+.dp-title { border-radius: 7px; padding: 2px 8px; font-size: 13px; font-weight: 600; }
+.dp-title:hover, .dp-nav:hover { background: rgb(var(--raised)); }
+.dp-nav { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: rgb(var(--muted)); }
+.dp-nav:hover { color: rgb(var(--ink)); }
+.dp-grid { display: flex; flex-direction: column; gap: 2px; }
+.dp-row { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.dp-dow { padding: 2px 0 4px; text-align: center; font-size: 11px; font-weight: 500; color: rgb(var(--muted)); }
+.dp-day { position: relative; height: 32px; border-radius: 9px; font-size: 12.5px; font-variant-numeric: tabular-nums; color: rgb(var(--ink)); transition: background-color 100ms ease; }
+.dp-day:hover:not(:disabled) { background: rgb(var(--raised)); }
+.dp-day[data-outside] { color: rgb(var(--muted) / 0.7); }
+.dp-day[data-today] { font-weight: 600; color: rgb(var(--accent)); }
+.dp-day[data-today]::after { content: ""; position: absolute; left: 50%; bottom: 4px; width: 4px; height: 4px; margin-left: -2px; border-radius: 999px; background: currentColor; }
+.dp-day[data-selected] { background: rgb(var(--accent)); color: rgb(var(--accent-ink)); font-weight: 600; }
+.dp-day[data-selected]:hover { background: rgb(var(--accent) / 0.88); }
+.dp-day:disabled { opacity: 0.3; cursor: not-allowed; }
+.dp-day:focus-visible { outline: 2px solid rgb(var(--ink) / .5); outline-offset: -2px; }
+.dp-foot { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgb(var(--line)); }
+.dp-chip { border-radius: 999px; padding: 3px 10px; font-size: 12px; color: rgb(var(--muted)); background: rgb(var(--raised)); }
+.dp-chip:hover:not(:disabled) { color: rgb(var(--ink)); background: rgb(var(--accent) / 0.16); }
+.dp-chip:disabled { opacity: 0.4; }
+.dp-times { display: flex; max-height: 248px; flex-direction: column; gap: 1px; overflow-y: auto; overscroll-behavior: contain; }
+.dp-time { border-radius: 8px; padding: 6px 10px; text-align: left; font-size: 13px; font-variant-numeric: tabular-nums; }
+.dp-time:hover, .dp-time:focus-visible { background: rgb(var(--raised)); outline: none; }
+.dp-time[data-selected] { background: rgb(var(--accent) / 0.16); color: rgb(var(--accent)); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .dp-panel { animation: none; } }
+
+/* A day's date pill stuck to the top of the chat shows only while the chat scrolls (room-view.tsx DayPill). */
+.day-pill[data-stuck] {
+  opacity: 0;
+  pointer-events: none;
+}
+.chat-timeline[data-scrolling] .day-pill[data-stuck] {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .day-pill {
+    transition: opacity 0.2s ease;
+  }
+}
+
+/* The activity line's words (chat spec §4.3, MausBot's shimmer): an ink copy sweeps across them every 2 s. */
+.shimmer-text { position: relative; }
+.shimmer-text::after { content: attr(data-text); position: absolute; inset: 0; overflow: hidden; white-space: nowrap; color: rgb(var(--ink)); pointer-events: none; -webkit-mask-image: linear-gradient(90deg, transparent 30%, #000 50%, transparent 70%); mask-image: linear-gradient(90deg, transparent 30%, #000 50%, transparent 70%); -webkit-mask-size: 300% 100%; mask-size: 300% 100%; animation: shimmer-sweep 2s linear infinite; }
+@keyframes shimmer-sweep { from { -webkit-mask-position: 100% 0; mask-position: 100% 0; } to { -webkit-mask-position: 0 0; mask-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .shimmer-text::after { display: none; } }
+:root[data-motion="off"] .shimmer-text::after { display: none; }

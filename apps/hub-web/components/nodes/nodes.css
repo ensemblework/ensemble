@@ -28,6 +28,10 @@ html:is([data-sidebar="rail"], [data-pages-panel="left"], [data-code-panel="open
 main:has(> .nodes-host) [data-nodes-route] { display: none; }
 .nodes-frame { flex: 1; width: 100%; height: 100%; border: 0; background: var(--bg); opacity: 0; transition: opacity 140ms ease; }
 .nodes-frame[data-ready] { opacity: 1; }
+/* The native view (node-native-host.tsx, beta): Node's own pages in the Hub's page fill the same place, and its shell
+   fits the tab instead of the window. */
+.nodes-native-root { position: relative; display: flex; min-width: 0; flex: 1; flex-direction: column; height: 100%; --node-viewport-height: 100%; }
+.nodes-native-root > .chat-shell { flex: 1; }
 .nodes-cover { position: absolute; inset: 0; z-index: 1; display: flex; background: var(--bg); }
 /* The skeleton draws Node's own layout, chat list and chat, so the page does not jump when it arrives. */
 .nodes-skeleton-list { display: flex; width: 272px; flex: none; flex-direction: column; gap: 6px; padding: 14px 10px; border-right: 1px solid var(--line); }

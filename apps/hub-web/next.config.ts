@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveHubApi } from "./lib/hub-origin";
+import { copyNodeAssets } from "./scripts/node-assets.mjs";
 
 const desktopExport = process.env.ENSEMBLE_DESKTOP_EXPORT === "1";
 const productionBuild = process.env.NODE_ENV === "production";
@@ -16,6 +17,9 @@ type WebpackCompiler = {
   };
 };
 
+// Ensemble Node's own images for the native Nodes view (apps/node-web, served at /node-assets).
+copyNodeAssets();
+
 const API_ORIGIN = resolveHubApi({
   NEXT_PUBLIC_HUB_API: process.env.NEXT_PUBLIC_HUB_API,
   NODE_ENV: process.env.NODE_ENV,
@@ -24,7 +28,9 @@ const API_ORIGIN = resolveHubApi({
 const nextConfig: NextConfig = {
   // Always defined, so a build folds the checks on them and drops the code they guard.
   // ENSEMBLE_INK_HARNESS=1 keeps the ink harness (/dev/ink) in a production build, only to measure the stroke budget.
-  env: { ENSEMBLE_DESKTOP_EXPORT: desktopExport ? "1" : "0", ENSEMBLE_INK_HARNESS: process.env.ENSEMBLE_INK_HARNESS === "1" ? "1" : "0" },
+  // NEXT_PUBLIC_NODE_IN_HUB: Ensemble Node's pages built into the Hub (the native Nodes view) call the API and link
+  // through the Hub's own origin (apps/node-web/lib/config.ts).
+  env: { ENSEMBLE_DESKTOP_EXPORT: desktopExport ? "1" : "0", ENSEMBLE_INK_HARNESS: process.env.ENSEMBLE_INK_HARNESS === "1" ? "1" : "0", NEXT_PUBLIC_NODE_IN_HUB: "1" },
   ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   ...(desktopExport
     ? {
@@ -33,7 +39,7 @@ const nextConfig: NextConfig = {
         images: { unoptimized: true },
       }
     : {}),
-  transpilePackages: ["@ensemble/brand", "@ensemble/shared-types", "@ensemble/ide-theme", "@ensemble/block-diagrams", "@ensemble/drawing", "@ensemble/skill-library"],
+  transpilePackages: ["@ensemble/brand", "@ensemble/shared-types", "@ensemble/ide-theme", "@ensemble/block-diagrams", "@ensemble/drawing", "@ensemble/skill-library", "@ensemble-node/web", "@ensemble-node/document-viewers"],
   // Every corner of the hub holds a control (Settings, the Ask launcher, the avatar menu, the
   // home link), so the dev badge would cover one. Build and runtime errors still open the overlay.
   devIndicators: false,
@@ -42,6 +48,8 @@ const nextConfig: NextConfig = {
     pagesBufferLength: 12,
   },
   experimental: {
+    // Ensemble Node's pages (apps/node-web, `@node/…`) are compiled with the Hub's own.
+    externalDir: true,
     optimizePackageImports: ["lucide-react", "@ensemble/block-diagrams"],
     proxyTimeout: 310_000,
     // The /api rewrite streams request bodies through this limit and cuts them off past it,
