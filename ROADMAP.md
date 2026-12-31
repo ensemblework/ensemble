@@ -39,7 +39,6 @@ Where it lives: [docs/30](docs/30_ENGINES.md), [docs/41](docs/41_AGENT_SESSIONS.
 
 Where it lives: [docs/43](docs/43_CLOUD_RUNS.md), [docs/30 §8.1](docs/30_ENGINES.md#81-your-plans-usage).
 
-- [#451](https://github.com/ensemblework/ensemble/issues/451) Desktop app: catch up with cloud runs (report cloudRuns, local starter in Assign, GUI PATH, Claude hand-off)
 - [#354](https://github.com/ensemblework/ensemble/issues/354) Usage: show the limits of the person's own AI apps (session, weekly, monthly, credits) (enhancement, needs design)
 - [#265](https://github.com/ensemblework/ensemble/issues/265) Cloud runs: let a task run in the agent's own cloud when the plan includes it (later)
 
@@ -56,19 +55,12 @@ Where it lives: [docs/25 §11](docs/25_REMOTE_TASKS_ON_YOUR_COMPUTER.md#11-deskt
 - [#329](https://github.com/ensemblework/ensemble/issues/329) Test desktop control on a real Windows PC (0.9.1): Notepad, Notion from the Microsoft Store, UAC handoff and the Windows checklist
 - [#323](https://github.com/ensemblework/ensemble/issues/323) Test desktop control on a real Mac (0.9.0): Reminders, Clock alarm and the macOS checklist
 
-## Web search
-
-Where it lives: [docs/11](docs/11_HOW_THE_ASSISTANT_WORKS.md#reading-the-web).
-
-- [#453](https://github.com/ensemblework/ensemble/issues/453) Local web search: DuckDuckGo and Mojeek stay paused for hours once they flag a computer. Strikes decay, Stack Exchange, MDN, npm and PyPI answer without a key, and the owner can bring a Brave key or a SearXNG (`ensemble search`); left: measure on a clean IP and find what in the browser triggers the checks
-
 ## Hosting, infrastructure and connectors
 
 Where it lives: [docs/01 §8](docs/01_TECH_STACK_AND_ENVIRONMENT.md#8-ci-and-deploys). Operator details stay in `private/`.
 
 - [#287](https://github.com/ensemblework/ensemble/issues/287) Tracking: Vercel upload limit, the test site, the next release and moving the web apps to the home server (chore, blocked)
 - [#286](https://github.com/ensemblework/ensemble/issues/286) Host the websites on the home server instead of Vercel
-- [#484](https://github.com/ensemblework/ensemble/issues/484) Production API unavailable with Cloudflare Tunnel error 1033; gateway HTML shown in Agents
 - [#312](https://github.com/ensemblework/ensemble/issues/312) Ensemble Cloud: run a person's own subscription on an Ensemble VM (design) (enhancement, needs design)
 - [#302](https://github.com/ensemblework/ensemble/issues/302) Research a least-privilege Google Workspace connector rollout and maintainer setup (needs design)
 

@@ -58,7 +58,18 @@ const ENGINES_PER_SEARCH = 2;
 const ENOUGH = 3;
 const HOUR = 60 * 60_000;
 
-type FamilyState = { pausedUntil?: number; why?: string; strikes?: number; lastAt?: number; asked?: number[] };
+/** `days`: the last week's engine searches and checks, one row per day (UTC, `YYYY-MM-DD`), for `report`. */
+type FamilyState = { pausedUntil?: number; why?: string; strikes?: number; lastAt?: number; asked?: number[]; days?: DayCount[] };
+type DayCount = { day: string; asked: number; checks: number };
+/** How many days of searches and checks each engine keeps for `report`. */
+export const REPORT_DAYS = 7;
+
+/**
+ * One engine family as `ensemble search status` shows it (routes/search-services.ts): paused or not, why, how many
+ * checks in a row, and its searches and checks over the last week on this computer, so normal use can be told apart from
+ * a computer that searches a lot (#453).
+ */
+export type EngineReport = { family: string; name: string; pausedUntil: string | null; why: string | null; strikes: number; week: { asked: number; checks: number } };
 
 /**
  * The engines' pauses, pace and hourly counts, kept in a file so a restart keeps them, and the searches of the
@@ -154,7 +165,35 @@ export class SearchState {
     const state = this.family(family);
     state.lastAt = this.now();
     state.asked = [...(state.asked ?? []), state.lastAt];
+    this.count(state, "asked");
     await this.save();
+  }
+
+  /** One search or check added to today's row, and rows older than the week left out. */
+  private count(state: FamilyState, what: "asked" | "checks"): void {
+    const day = new Date(this.now()).toISOString().slice(0, 10);
+    const oldest = new Date(this.now() - (REPORT_DAYS - 1) * 24 * HOUR).toISOString().slice(0, 10);
+    const days = (state.days ?? []).filter((row) => row && typeof row.day === "string" && row.day >= oldest);
+    let today = days.find((row) => row.day === day);
+    if (!today) days.push((today = { day, asked: 0, checks: 0 }));
+    today[what] += 1;
+    state.days = days;
+  }
+
+  /**
+   * Each engine family's state on this computer (`ensemble search status`): its pause, if any, with why and the checks in
+   * a row, and its searches and checks over the last week. `names`: each family's name as people know it.
+   */
+  async report(names: Record<string, string>): Promise<EngineReport[]> {
+    await this.load();
+    const now = this.now();
+    const oldest = new Date(now - (REPORT_DAYS - 1) * 24 * HOUR).toISOString().slice(0, 10);
+    return Object.entries(names).map(([family, name]) => {
+      const state = this.families.get(family) ?? {};
+      const paused = state.pausedUntil !== undefined && state.pausedUntil > now;
+      const week = (state.days ?? []).filter((row) => row && typeof row.day === "string" && row.day >= oldest).reduce((sum, row) => ({ asked: sum.asked + (Number(row.asked) || 0), checks: sum.checks + (Number(row.checks) || 0) }), { asked: 0, checks: 0 });
+      return { family, name, pausedUntil: paused ? new Date(state.pausedUntil!).toISOString() : null, why: paused ? (state.why ?? "a check") : null, strikes: state.strikes ?? 0, week };
+    });
   }
 
   /**
@@ -170,6 +209,7 @@ export class SearchState {
     const ms = Math.min(MAX_PAUSE_MS, PAUSE_MS * 2 ** (state.strikes - 1));
     state.pausedUntil = now + ms;
     state.why = why.slice(0, 120);
+    this.count(state, "checks");
     await this.save();
     return ms;
   }
@@ -224,6 +264,13 @@ export function searchState(dataHome: string = ensembleDataHome()): SearchState 
   let state = states.get(dataHome);
   if (!state) states.set(dataHome, (state = new SearchState(join(dataHome, "web", "engines.json"))));
   return state;
+}
+
+/** The free engines' state on this computer, one row per family (DuckDuckGo's two doors are one), for `ensemble search status`. */
+export async function engineReport(state: SearchState = searchState()): Promise<EngineReport[]> {
+  const names: Record<string, string> = {};
+  for (const engine of SEARCH_ENGINES) names[engine.family] ??= engine.name;
+  return state.report(names);
 }
 
 const siteOf = (url: string) => {
