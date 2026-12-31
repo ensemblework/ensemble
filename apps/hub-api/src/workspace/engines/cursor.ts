@@ -16,6 +16,7 @@
 import { ASK_SLICE_MS } from "./ask-slices.js";
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
+import { dirname } from "node:path";
 import { cursorAgentProgram } from "../../subscriptions/agent-apps.js";
 import { withoutHostSession } from "../../subscriptions/host-session.js";
 import { judgedTool, RUN_SERVER } from "../../subscriptions/agent-mcp.js";
@@ -31,6 +32,7 @@ import { judgeEngineCall, type EngineAnswer } from "./judge.js";
 import { engineStarted, hookScriptPath, mcpEnv, readOnlyEnv, registerEngineRun, SessionGoneError, unregisterEngineRun } from "./registry.js";
 import { EngineTrace } from "./trace.js";
 import { RpcConnection } from "./rpc.js";
+import { engineLaunch } from "./read-mask.js";
 import { SubAgentLog } from "./sub-agents.js";
 
 /** Keys in Ensemble's own environment that must not stand in for the person's Cursor sign-in. */
@@ -163,7 +165,9 @@ export async function runCursor(
   // person's with the same name beside it.
   const server = ctx.runServer ?? RUN_SERVER;
   const args = ["--sandbox", ctx.sandboxed ? "enabled" : "disabled", "--workspace", ctx.root, ...(options.model && options.model !== "default" ? ["--model", options.model] : []), "acp"];
-  const child: ChildProcessWithoutNullStreams = spawn(agent, args, { cwd: ctx.root, env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
+  // With the run's sandbox on, Linux keeps keys and Ensemble's data closed to Cursor's agent, its own grep included (read-mask.ts).
+  const launch = engineLaunch(ctx, "cursor", agent, args, env, [dirname(hookScriptPath("ensemble-ask-mcp.mjs"))]);
+  const child: ChildProcessWithoutNullStreams = spawn(launch.program, launch.args, { cwd: ctx.root, env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
   engineStarted(ctx, child);
   child.stdin.on("error", () => undefined);
   const rpc = new RpcConnection(

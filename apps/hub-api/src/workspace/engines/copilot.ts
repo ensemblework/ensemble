@@ -16,7 +16,7 @@ import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:chil
 import { randomBytes } from "node:crypto";
 import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, extname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { isEnsembleTool } from "../../subscriptions/agent-mcp.js";
@@ -31,6 +31,7 @@ import { ENSEMBLE_OWN_TOOLS, judgeEngineCall, type EngineAnswer, type EngineCall
 import { engineStarted, EngineTransientError, hookScriptPath, SIGNED_OUT, UNREACHABLE, mcpEnv, readOnlyEnv, registerEngineRun, SessionGoneError, unregisterEngineRun } from "./registry.js";
 import { windowTier } from "./observed.js";
 import { RpcConnection } from "./rpc.js";
+import { engineLaunch } from "./read-mask.js";
 import { copilotUpdateAgent, SUB_AGENT, SubAgentLog } from "./sub-agents.js";
 import { namesPlace } from "./search-words.js";
 import { braceExpand } from "../shell-parse.js";
@@ -261,7 +262,9 @@ export async function runCopilot(
     ...(effortFlag ? ["--reasoning-effort", effort!] : []),
     ...(options.context === "long_context" ? ["--context", "long_context"] : []),
   ];
-  const child: ChildProcessWithoutNullStreams = spawn(copilot, args, { cwd: ctx.root, env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
+  // With the run's sandbox on, Linux keeps keys and Ensemble's data closed to Copilot and everything it starts (read-mask.ts).
+  const launch = engineLaunch(ctx, "copilot", copilot, args, env, [dirname(hookScriptPath("ensemble-ask-mcp.mjs")), dirname(mcpFile)]);
+  const child: ChildProcessWithoutNullStreams = spawn(launch.program, launch.args, { cwd: ctx.root, env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
   engineStarted(ctx, child);
   child.stdin.on("error", () => undefined);
   const rpc = new RpcConnection(

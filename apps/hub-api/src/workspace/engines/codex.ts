@@ -28,6 +28,7 @@ import { claudeFilesystem, engineSandboxPaths, openRoots, type EngineResult } fr
 import { answerForm } from "./elicitation.js";
 import { judgeEngineCall, type EngineAnswer } from "./judge.js";
 import { RpcConnection } from "./rpc.js";
+import { engineLaunch } from "./read-mask.js";
 import { engineStarted, engineTrust, hookScriptPath, mcpEnv, readOnlyEnv, registerEngineRun, SessionBusyError, SessionGoneError, unregisterEngineRun } from "./registry.js";
 import { BUSY_CARD, BUSY_WAIT, CodexThreadBusy, resumeCodexThread } from "./session-restart.js";
 import { otherCodexThread, SUB_AGENT, SubAgentLog } from "./sub-agents.js";
@@ -208,7 +209,9 @@ export async function runCodex(
   // Ensemble's server as the run named it before its prompt (agent.ts runServerOf): another name only when the person's
   // own `ensemble` is a url entry, which Codex refuses to merge Ensemble's command into.
   const ours = ctx.runServer ?? RUN_SERVER;
-  const child: ChildProcessWithoutNullStreams = spawn(codex, ["app-server"], { cwd: ctx.root, env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
+  // With the run's sandbox on, Linux keeps keys and Ensemble's data closed to Codex and everything it starts (read-mask.ts).
+  const launch = engineLaunch(ctx, "codex", codex, ["app-server"], env, [dirname(hookScriptPath("ensemble-ask-mcp.mjs"))]);
+  const child: ChildProcessWithoutNullStreams = spawn(launch.program, launch.args, { cwd: ctx.root, env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
   engineStarted(ctx, child);
   // Codex may exit first; a late write is dropped, never thrown.
   child.stdin.on("error", () => undefined);
