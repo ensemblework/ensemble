@@ -1,11 +1,13 @@
 /**
  * The search services this computer's `web_search` asks before its engines (browser/search/services.ts, #453), for
- * `ensemble search` and `ensemble doctor`: each one's name and hint out, a key or an address only in. Only Ensemble
+ * `ensemble search` and `ensemble doctor`: each one's name and hint out, a key or an address only in. The list also
+ * carries the free engines' state on this computer (`engineReport`). Only Ensemble
  * on the person's own computer keeps them; the web refuses.
  */
 import { z } from "zod";
 import type { FastifyInstance } from "fastify";
 import { appendLedger } from "../lib/ledger.js";
+import { engineReport } from "../browser/search/index.js";
 import { isSearchServiceId, listSearchServices, removeSearchService, saveSearchService, SearchServiceError, SEARCH_SERVICE_IDS, testSearchServices } from "../browser/search/services.js";
 
 const onComputer = () => process.env.ENSEMBLE_DESKTOP === "1";
@@ -15,7 +17,8 @@ const Service = z.object({ service: z.string().refine(isSearchServiceId, { messa
 export async function searchServiceRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/search-services", async (_request, reply) => {
     if (!onComputer()) return reply.code(409).send({ error: ELSEWHERE });
-    return { services: listSearchServices() };
+    // The free engines' state too (#453): whether each is paused and why, and its searches and checks this week.
+    return { services: listSearchServices(), engines: await engineReport().catch(() => []) };
   });
 
   // One search on each, to see that it answers: how many results, or why none.

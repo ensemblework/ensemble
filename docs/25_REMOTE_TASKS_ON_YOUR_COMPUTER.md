@@ -692,6 +692,7 @@ A computer that searches a lot is soon refused by every engine, so the engines a
 - One engine is asked at most every 10 seconds and 20 times an hour, and all engines together 60 times an hour. Parallel searches take their turn per engine (`reserve`), so none skips the pace or the budget. The wait for a turn never runs past the search's time, and a turn that comes too late asks nothing and counts nothing.
 - A check is never passed, waited out or clicked: DuckDuckGo's anomaly page, Mojeek's ALTCHA page, a captcha the broker sees, a refusal. The engine pauses 30 minutes, doubling with each check in a row up to 6 hours. An answer ends the run of checks, and so does a quiet stretch: a check that comes 6 hours or more after the last pause ended pauses 30 minutes again (`STRIKES_DECAY_MS`). A page that only repeats the query (a search for "captcha" that finds nothing) is not a check: the page's own words are read without the query, never its markup.
 - A page with results the parser does not know is `parser_stale`, never read as "no results".
+- `ensemble search status` shows each engine's state on this computer (`engineReport`, from the same file): answering, or paused until when, why and after how many checks in a row, and its searches and checks over the last 7 days (one row per day, `REPORT_DAYS`), so normal use can be told apart from a computer that searches a lot. Only counts and the pause's reason are kept, never a query.
 
 Request: `web_search {query, freshness? (day, week, month), sites?, market?, max? = 8}`.
 

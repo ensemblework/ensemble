@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatSearchServices, formatSearchTests, parseSearchArgs, searchDoctorLines } from "./search-services.js";
+import { formatEngines, formatSearchServices, formatSearchTests, parseSearchArgs, searchDoctorLines } from "./search-services.js";
 
 test("ensemble search: status, set brave, set searxng <address>, remove, test; anything else shows the usage", () => {
   assert.deepEqual(parseSearchArgs([]), { subcommand: "status" });
@@ -39,4 +39,15 @@ test("a test says how many results each service gave, or why none; doctor only r
   assert.match(formatSearchTests([]), /^No search service to test\./);
   assert.deepEqual(searchDoctorLines([], "ensemble-test"), ["info  Web search: the free engines only. Add a Brave key or your own SearXNG with `ensemble-test search set` for steadier results."]);
   assert.match(searchDoctorLines([{ service: "brave", name: "Brave Search", hint: "BSA…yz", from: "computer", updatedAt: null }])[0]!, /^ok {4}Web search: Brave Search \(BSA…yz\)\. Check it/);
+});
+
+test("status shows each free engine: answering or paused with why and the checks in a row, and the week's searches and checks", () => {
+  assert.deepEqual(formatEngines([]), [], "an older runtime reports no engines");
+  const lines = formatEngines([
+    { family: "duckduckgo", name: "DuckDuckGo", pausedUntil: null, why: null, strikes: 0, week: { asked: 12, checks: 0 } },
+    { family: "mojeek", name: "Mojeek", pausedUntil: "2026-12-31T15:00:00.000Z", why: "a captcha", strikes: 2, week: { asked: 1, checks: 2 } },
+  ]);
+  assert.equal(lines[0], "Free engines on this computer:");
+  assert.equal(lines[1], "DuckDuckGo  answering. Last 7 days: 12 searches, 0 checks.");
+  assert.match(lines[2]!, /^Mojeek {2}paused until .+ after 2 checks in a row \(a captcha\)\. Last 7 days: 1 search, 2 checks\.$/);
 });

@@ -120,6 +120,38 @@ test("a second check in a row doubles the pause, at most 6 hours, kept across re
   }
 });
 
+test("the engines' report: paused or answering, checks in a row, and the week's searches and checks, kept across restarts", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "web-search-"));
+  try {
+    const file = join(folder, "engines.json");
+    let now = Date.parse("2026-11-30T10:00:00Z");
+    const names = { duckduckgo: "DuckDuckGo", mojeek: "Mojeek" };
+    const state = new SearchState(file, () => now);
+    assert.deepEqual(await state.report(names), [
+      { family: "duckduckgo", name: "DuckDuckGo", pausedUntil: null, why: null, strikes: 0, week: { asked: 0, checks: 0 } },
+      { family: "mojeek", name: "Mojeek", pausedUntil: null, why: null, strikes: 0, week: { asked: 0, checks: 0 } },
+    ]);
+    await state.asked("duckduckgo");
+    await state.asked("duckduckgo");
+    await state.asked("mojeek");
+    await state.pause("mojeek", "a captcha");
+    const restarted = new SearchState(file, () => now);
+    const [ddg, mojeek] = await restarted.report(names);
+    assert.deepEqual(ddg!.week, { asked: 2, checks: 0 });
+    assert.deepEqual({ ...mojeek, pausedUntil: mojeek!.pausedUntil }, { family: "mojeek", name: "Mojeek", pausedUntil: "2026-11-30T10:30:00.000Z", why: "a captcha", strikes: 1, week: { asked: 1, checks: 1 } });
+    // Past the pause: answering again, the check still counted for the week; after a week it is gone.
+    now += 60 * 60_000;
+    assert.equal((await restarted.report(names))[1]!.pausedUntil, null);
+    assert.deepEqual((await restarted.report(names))[1]!.week, { asked: 1, checks: 1 });
+    now += 7 * 24 * 60 * 60_000;
+    await restarted.asked("mojeek");
+    assert.deepEqual((await restarted.report(names))[1]!.week, { asked: 1, checks: 0 });
+    assert.equal(JSON.parse(await readFile(file, "utf8")).mojeek.days.length, 1, "older days are not kept");
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
 test("strikes decay: a check 6 hours or more after the last pause ended starts again at 30 minutes; a check sooner keeps doubling", async () => {
   const folder = await mkdtemp(join(tmpdir(), "web-search-"));
   try {

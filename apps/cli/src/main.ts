@@ -50,7 +50,7 @@ import { runSkillsCommand } from "./skills/command.js";
 import { formatSandbox, sandboxSetup, sandboxStatus } from "./sandbox.js";
 import { captureSites, formatCapture, formatSites, parseSitesArgs, runCaptureScript } from "./capture.js";
 import { forgetLogin, formatLogins, listLogins, parseBrowserArgs, readLoginInput, saveLogin } from "./logins.js";
-import { formatSearchServices, formatSearchTests, listSearchServices, parseSearchArgs, removeSearchService, saveSearchService, searchDoctorLines, testSearchServices } from "./search-services.js";
+import { formatEngines, formatSearchServices, formatSearchTests, listSearchServices, parseSearchArgs, removeSearchService, saveSearchService, searchDoctorLines, searchStatus, testSearchServices } from "./search-services.js";
 import { COMMAND, DOWNLOAD_URL, TESTING } from "./channel.js";
 
 type ArgsOptions = NonNullable<ParseArgsConfig["options"]>;
@@ -147,7 +147,7 @@ const HELP_BY_COMMAND: Record<string, string> = Object.fromEntries(Object.entrie
   capture:
     "Usage: ensemble capture [status] [--json] | setup [--dry-run] [--json] | sites [list] | sites add|remove never|preview <site>\nWhat Ensemble Node can capture on this computer: screenshots and video of web pages, Electron apps, other desktop apps (on a private virtual display) and terminals. `setup` installs Playwright's Chromium and ffmpeg into Ensemble's data folder, and prints the one command for system packages; it never runs sudo.\n`sites` lists the sites you never want captured (no screenshot, video, page reading or live view) and those whose captures you preview before anything is sent; `add` and `remove` change them. A site is a host (example.com, which covers its subdomains) or an address (https://mail.example.com). They are kept on this computer only.",
   search:
-    "Usage: ensemble search [status] | set brave | set searxng <address> | remove brave|searxng | test\nSearch services that web search on this computer asks before its free engines (DuckDuckGo, Mojeek), which sometimes ask for a check and stop answering for a while. They are kept on this computer, encrypted; no model or run sees a key, and nothing is sent to Ensemble on the web.\n  set brave    asks for your Brave Search API key without showing it (or reads it from stdin). Brave's free plan is enough for most people: https://brave.com/search/api/\n  set searxng  your own SearXNG's address, such as https://search.example.com or http://localhost:8888. Its settings must allow the JSON format (`json` under `search: formats:` in settings.yml).\n  test         one search on each, to see that it answers.\nBRAVE_SEARCH_API_KEY and SEARXNG_URL in the environment work too, when nothing is saved here.",
+    "Usage: ensemble search [status] | set brave | set searxng <address> | remove brave|searxng | test\nSearch services that web search on this computer asks before its free engines (DuckDuckGo, Mojeek), which sometimes ask for a check and stop answering for a while. They are kept on this computer, encrypted; no model or run sees a key, and nothing is sent to Ensemble on the web.\n  status       the services saved here, then each free engine's state on this computer: answering or paused, why, and its searches and checks over the last 7 days.\n  set brave    asks for your Brave Search API key without showing it (or reads it from stdin). Brave's free plan is enough for most people: https://brave.com/search/api/\n  set searxng  your own SearXNG's address, such as https://search.example.com or http://localhost:8888. Its settings must allow the JSON format (`json` under `search: formats:` in settings.yml).\n  test         one search on each, to see that it answers.\nBRAVE_SEARCH_API_KEY and SEARXNG_URL in the environment work too, when nothing is saved here.",
   doctor: "Usage: ensemble doctor",
   update: "Usage: ensemble update",
 }).map(([key, value]) => [key, value.replace(/\bensemble\b/g, COMMAND)]));
@@ -957,7 +957,8 @@ async function commandSearch(args: string[]): Promise<void> {
   const sidecarDir = resolveSidecarDir(import.meta.url);
   if (!(await sidecarAvailable(sidecarDir))) throw new Error(NO_RUNNER);
   if (parsedArgs.subcommand === "status") {
-    console.log(formatSearchServices(await withAdminApi({ sidecarDir, run: listSearchServices }), COMMAND));
+    const status = await withAdminApi({ sidecarDir, run: searchStatus });
+    console.log([formatSearchServices(status.services, COMMAND), ...(status.engines.length ? ["", ...formatEngines(status.engines)] : [])].join("\n"));
     return;
   }
   if (parsedArgs.subcommand === "test") {
