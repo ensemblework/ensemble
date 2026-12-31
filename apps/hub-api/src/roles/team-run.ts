@@ -732,7 +732,7 @@ async function wakeLead(prisma: Db, userId: string, leadTaskId: string, options:
     const backup = snapshot.roles.find((one) => one.id === role?.id)?.backup ?? null;
     const limited = run.status !== "succeeded" && planLimitText(run.error);
     const note = !limited ? null : role?.backup ? `This step ran on ${role.name}'s backup, which is out of its plan's usage too. Do the step yourself, or tell ${owner} it waits for a plan to start over.` : (backup ? `Its agent is out of its plan's usage. Delegate the step again with ensemble_delegate: it runs on the role's backup, ${roleRunsOn(backup)}.` : `Its agent is out of its plan's usage, and ${role?.name ?? "the role"} has no backup. Do the step yourself, or tell ${owner} it waits for the plan to start over.`);
-    return { taskId: report.taskId, role: role?.name ?? "A role", runsOn: `${runsOnLabel(run.provider, run.model)}${role?.backup ? ", its backup" : ""}`, outcome: limited ? "out of usage" : runOutcome(run), text: note ? `${note}\n${body}` : body, findings: parseFindings(body) };
+    return { taskId: report.taskId, branch: role?.worktree?.branch ?? null, role: role?.name ?? "A role", runsOn: `${runsOnLabel(run.provider, run.model)}${role?.backup ? ", its backup" : ""}`, outcome: limited ? "out of usage" : runOutcome(run), text: note ? `${note}\n${body}` : body, findings: parseFindings(body) };
   });
   try {
     const created = await createJob(prisma, userId, { ...nextTurn(last, wakeMessage({ owner, round: decision.round, entries })), ...(jobTeam(last.context) ? { team: jobTeam(last.context)! } : {}) }, {
