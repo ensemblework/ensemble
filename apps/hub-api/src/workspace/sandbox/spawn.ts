@@ -86,6 +86,11 @@ function windowsCaps(state: WindowsState | null): PlatformCaps {
   };
 }
 
+/** This computer's Linux sandbox, once `prepareSandbox` has probed it (null before, and on other systems). */
+export function linuxSandbox(): LinuxBackend | null {
+  return linux;
+}
+
 export function capabilities(platform: string = process.platform): PlatformCaps {
   if (platform === "darwin") return MAC;
   if (platform === "linux") return linuxCaps(linux);
