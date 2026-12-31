@@ -189,6 +189,33 @@ test("the run MCP's find and load answer from files here, each skill with the pa
   assert.ok(elsewhere.matches.every((match) => match.kind === "ensemble"));
 });
 
+test("a thread's skills choice keeps off skills out of the block and of find and load; the ones it names stay", async () => {
+  const copy = join(scratch, "copy-d");
+  copyOf(copy, [{ id: "space-1", skills: [release, { id: "s-csv", slug: "csv-export", name: "csv-export", description: "Use when exporting tables to CSV.", kind: "learned", text: "## CSV\n\nKeep the column order.\n" }] }]);
+  const work = "Write the release notes for the next release";
+  const all = await skillBlock({ named: [], work, fromWeb: false, ensembleTools: true, root: copy });
+  assert.deepEqual(all.slice(0, 2).map((skill) => skill.name), ["ensemble", "release-notes"]);
+
+  // Ensemble's by name, the owner's by id.
+  const off = await skillBlock({ named: [], work, fromWeb: false, ensembleTools: true, root: copy, choice: { off: ["ensemble", "s-release"] } });
+  assert.ok(!off.some((skill) => skill.name === "ensemble" || skill.run.id === "s-release"), JSON.stringify(off.map((skill) => skill.name)));
+  // A skill the thread names is listed even when off.
+  const named = await ownerSkillsHere([{ id: "s-release", name: "release-notes", description: release.description, sha256: sha(RELEASE) }], { copy, sync: async () => false });
+  const kept = await skillBlock({ named, work, fromWeb: false, ensembleTools: true, root: copy, choice: { off: ["s-release"] } });
+  assert.equal(kept[0]!.run.id, "s-release");
+  // No suggestions: the named ones and ensemble only.
+  const quiet = await skillBlock({ named: [], work, fromWeb: false, ensembleTools: true, root: copy, choice: { suggest: false } });
+  assert.deepEqual(quiet.map((skill) => skill.name), ["ensemble"]);
+
+  const run = { fromWeb: false, off: { off: ["s-release", "ensemble"] } };
+  const found = JSON.parse(await answerSkillTool("ensemble_find_skill", { task: "write the release notes" }, run, copy)) as { matches: Array<{ id: string; name: string }> };
+  assert.ok(!found.matches.some((match) => match.id === "s-release" || match.name === "ensemble"), "find never offers an off skill");
+  await assert.rejects(answerSkillTool("ensemble_load_skill", { id: "release-notes" }, run, copy), /switched off for this thread/);
+  await assert.rejects(answerSkillTool("ensemble_load_skill", { id: "ensemble:ensemble" }, run, copy), /switched off for this thread/);
+  const csv = JSON.parse(await answerSkillTool("ensemble_load_skill", { id: "csv-export" }, run, copy)) as { content: string };
+  assert.match(csv.content, /Keep the column order/);
+});
+
 test("every run's MCP server lists find and load; texts kept for runs that nothing pointed to for a month go, Ensemble's own stay", async () => {
   for (const env of [{}, { ENSEMBLE_CHAT: "1" }, { ENSEMBLE_CHAT: "1", ENSEMBLE_CODE_AGENT: "1" }]) {
     const names = toolsFor(env).map((tool) => tool.name);

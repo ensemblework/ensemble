@@ -9,6 +9,7 @@
 import { hostname } from "node:os";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { threadSkillsOf } from "@ensemble/shared-types";
 import { CompletionSchema, parseCompletion, saveCompletion, type Completion } from "./completion.js";
 import { steerPrompt } from "./engine-watch.js";
 import { namedSkill, ownerSkillsHere, recordLabel, skillBlock, skillLines, skillReadsOf, type PointedSkill } from "./run-skills.js";
@@ -125,12 +126,12 @@ export async function prepareCodeTurn(ctx: Pick<JobContext, "prisma" | "job" | "
   const folderReadOnly = ctx.accessMode === "review";
   // Skill folders an older Ensemble wrote here go, while they are as it left them (workspace/skill-leftovers.ts).
   if (!folderReadOnly) await pruneSkillLeftovers(ctx.root).catch(skipped("could not take out the skill folders an older Ensemble wrote in this folder"));
-  // The skills the thread names (linked on its tasks, @mentioned), then its role's: a lead's own role or a child thread's.
+  // The skills the thread names (linked on its tasks, @mentioned, added in its Skills choice), then its role's: a lead's own role or a child thread's.
   const roleOnly = (source.roleSkills ?? []).filter((skill) => !source.skills.some((linked) => linked.id === skill.id));
   const fromWeb = jobOrigin(job.context) === "web";
   const named = (await ownerSkillsHere([...source.skills, ...roleOnly].map(namedSkill)).catch(skipped("could not find the thread's skills on this computer"))) ?? [];
   const space = fromWeb ? (source.space ?? null) : null;
-  const skills = (await skillBlock({ named, work: ownWords(job.instructions), space, fromWeb, ensembleTools: true }).catch(skipped("could not list the skills for the turn"))) ?? named;
+  const skills = (await skillBlock({ named, work: ownWords(job.instructions), space, fromWeb, ensembleTools: true, choice: threadSkillsOf(job.context) }).catch(skipped("could not list the skills for the turn"))) ?? named;
   const reads = (await skillReadsOf(skills, { space, fromWeb }).catch(skipped("could not list the folders the turn's skills are in"))) ?? [];
 
   let handoff: CodeTurn["handoff"] = null;

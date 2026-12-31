@@ -30,6 +30,8 @@ const SCOPE: Record<ToolsScope, { title: string; tip: string }> = {
 const COMMON = "Only connected apps are listed. Ensemble's own tools and an agent's own shell and file tools are not affected. Connections and their switches in Settings come first.";
 
 export const TOOL_CATALOG_KEY = ["tool-catalog"] as const;
+/** The connector store's form for a server added by its address (connectors/store-dialog.tsx `connector=custom`). */
+export const ADD_MCP_HREF = "/settings?tab=connections&store=all&connector=custom";
 
 export function useToolCatalog(enabled = true) {
   return useQuery({ queryKey: TOOL_CATALOG_KEY, queryFn: () => api.toolCatalog(), enabled, staleTime: 30_000, retry: false });
@@ -155,6 +157,7 @@ export function ToolsPanel({
         {apps && !apps.length ? (
           <p className="px-3 py-2 text-[12.5px] text-muted">
             No apps are connected. <Link className="text-accent hover:underline" href="/settings?tab=connections&store=connected">Connect one</Link>
+            {scope === "thread" || scope === "profile" ? <> or <Link className="text-accent hover:underline" href={ADD_MCP_HREF}>add an MCP server</Link></> : null}
           </p>
         ) : null}
         {apps && apps.length && !shown.length ? <p className="px-3 py-2 text-[12px] text-muted">Nothing matches.</p> : null}
@@ -169,6 +172,11 @@ export function ToolsPanel({
           </button>
         ) : null}
         <span className="flex-1" />
+        {scope === "thread" || scope === "profile" ? (
+          <Link className="text-muted hover:text-ink hover:underline" href={ADD_MCP_HREF}>
+            Add an MCP server
+          </Link>
+        ) : null}
         <Link className="text-muted hover:text-ink hover:underline" href="/settings?tab=connections&store=connected">
           Manage connections
         </Link>

@@ -16,6 +16,7 @@ import { mkdir, readdir, realpath, rename, rm, stat, utimes, writeFile } from "n
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { SKILLS, type BundledSkill } from "@ensemble/prompts";
+import { threadSkillOff, type ThreadSkills } from "@ensemble/shared-types";
 import { cardFor, ensembleCard, findSkill, FIND_LIMIT_MAX, rankSkills, skillFinder, type SkillCard, type SkillFinder } from "@ensemble/skill-library";
 import {
   credentialIn,
@@ -268,8 +269,14 @@ export function runSpace(copy: LocalCopy, input: { space?: string | null; fromWe
 
 const finders = new Map<string, SkillFinder>();
 
-/** The finder for a run: Ensemble's skills for agents, with the owner's of the run's space while it lets agents find them. */
-async function runFinder(input: { space?: string | null; fromWeb: boolean }, root = deviceSkillsRoot()): Promise<{ finder: SkillFinder; copy: LocalCopy; space?: LocalSpace; ensemble: EnsembleHere }> {
+/** A finder card switched off by a thread's skills choice: Ensemble's by name, the owner's by id. */
+const cardOff = (choice: ThreadSkills | null | undefined, card: SkillCard) => threadSkillOff(choice, { source: card.kind === "ensemble" ? "ensemble" : "owner", id: card.id, name: card.name });
+
+/**
+ * The finder for a run: Ensemble's skills for agents, with the owner's of the run's space while it lets agents find them,
+ * less those the thread switched off (`off`). `all` keeps every one, to tell an off skill from a missing one.
+ */
+async function runFinder(input: { space?: string | null; fromWeb: boolean; off?: ThreadSkills | null }, root = deviceSkillsRoot()): Promise<{ finder: SkillFinder; all: SkillFinder; copy: LocalCopy; space?: LocalSpace; ensemble: EnsembleHere }> {
   const ensemble = await ensembleSkillsHere();
   const copy = await readLocalCopy(root).catch(() => ({ root, index: null, spaces: new Map(), stamp: "" }) as LocalCopy);
   const space = runSpace(copy, input);
@@ -281,7 +288,18 @@ async function runFinder(input: { space?: string | null; fromWeb: boolean }, roo
     if (finders.size > 20) finders.clear();
     finders.set(key, finder);
   }
-  return { finder, copy, space: owner, ensemble };
+  const all = finder;
+  if (input.off?.off?.length) {
+    const offKey = `${key}\0${[...input.off.off].sort().join("\0")}`;
+    let narrowed = finders.get(offKey);
+    if (!narrowed) {
+      narrowed = skillFinder([...all.cards.values()].filter((card) => !cardOff(input.off, card)));
+      if (finders.size > 20) finders.clear();
+      finders.set(offKey, narrowed);
+    }
+    finder = narrowed;
+  }
+  return { finder, all, copy, space: owner, ensemble };
 }
 
 /** A finder card as a pointed skill, with what the run's record keeps of it. */
@@ -301,26 +319,31 @@ export type SkillBlockInput = {
   /** The space the run is for (its claim's), and whether it came from the web (`runSpace`). */
   space?: string | null;
   fromWeb: boolean;
-  /** The agent has Ensemble's tools (the run's MCP server): the `ensemble` skill is always listed. */
+  /** The agent has Ensemble's tools (the run's MCP server): the `ensemble` skill is listed, unless the thread switched it off. */
   ensembleTools: boolean;
+  /**
+   * A Code thread's skills choice (thread-skills.ts): Ensemble's or the owner's skills it switched off are neither listed
+   * nor suggested (a skill the work names still is), and `suggest: false` lists no suggestions.
+   */
+  choice?: ThreadSkills | null;
   limit?: number;
   root?: string;
 };
 
 /**
  * The Skills block's skills: the ones the work names, then Ensemble's `ensemble` skill for an agent with Ensemble's tools,
- * then the finder's best few for the work (never a manual-only one), each once.
+ * then the finder's best few for the work (never a manual-only one), each once. A thread's choice switches some off.
  */
 export async function skillBlock(input: SkillBlockInput): Promise<PointedSkill[]> {
-  const { finder, space, ensemble } = await runFinder({ space: input.space, fromWeb: input.fromWeb }, input.root);
+  const { finder, space, ensemble } = await runFinder({ space: input.space, fromWeb: input.fromWeb, off: input.choice }, input.root);
   const out: PointedSkill[] = [];
   const add = (skill: PointedSkill | null | undefined) => {
     if (!skill || out.some((row) => row.path === skill.path || (row.run.id && row.run.id === skill.run.id))) return;
     out.push(skill);
   };
   for (const skill of input.named) add(skill);
-  if (input.ensembleTools) add(ensemble.skills.get("ensemble"));
-  const limit = input.limit ?? SUGGESTED_SKILLS;
+  if (input.ensembleTools && !threadSkillOff(input.choice, { source: "ensemble", id: null, name: "ensemble" })) add(ensemble.skills.get("ensemble"));
+  const limit = input.choice?.suggest === false ? 0 : (input.limit ?? SUGGESTED_SKILLS);
   const work = clip(oneLine(input.work), WORK_CHARS);
   let suggested = 0;
   const ranked = work ? rankSkills(finder.index, { task: work, now: Date.now() }) : [];
@@ -381,8 +404,8 @@ export class SkillToolError extends Error {}
  * owner's of the run's space while that space lets agents find them. Each skill comes with the path of its SKILL.md, for
  * the agent to read with its own tools. A manual-only skill is listed, never loaded by find.
  */
-export async function answerSkillTool(name: SkillToolName, input: unknown, run: { space?: string | null; fromWeb: boolean }, root = deviceSkillsRoot()): Promise<string> {
-  const { finder, space } = await runFinder(run, root);
+export async function answerSkillTool(name: SkillToolName, input: unknown, run: { space?: string | null; fromWeb: boolean; off?: ThreadSkills | null }, root = deviceSkillsRoot()): Promise<string> {
+  const { finder, all, space } = await runFinder(run, root);
   const pathOf = (card: SkillCard | undefined) => (card?.folder ? join(card.folder, "SKILL.md") : undefined);
   if (name === "ensemble_find_skill") {
     const parsed = FindInput.safeParse(input);
@@ -400,6 +423,8 @@ export async function answerSkillTool(name: SkillToolName, input: unknown, run: 
   }
   const parsed = LoadInput.safeParse(input);
   if (!parsed.success) throw new SkillToolError("ensemble_load_skill needs id: one ensemble_find_skill returned, or the skill's name.");
+  const off = finder === all ? undefined : cardFor(all, parsed.data.id);
+  if (off && cardOff(run.off, off)) throw new SkillToolError(`The skill ${off.name} is switched off for this thread. Work without it, or ask the owner to switch it on.`);
   const card = cardFor(finder, parsed.data.id);
   if (!card) throw new SkillToolError(`No skill here has that id or name${space ? "" : " (the owner's skills are not found from this run)"}. Call ensemble_find_skill and use an id it returns.`);
   if (parsed.data.resource) {

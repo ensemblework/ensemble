@@ -14,6 +14,7 @@ import { useHostCode, useModuleOn } from "@/lib/use-module";
 import { AgentPicker, TuningPicker, agentOptions, modelOf, type PickerAgent } from "../agent/agent-picker";
 import { TeamPicker, useTeamRoles } from "../agent/team-picker";
 import { ToolsPicker } from "../agent/tools-picker";
+import { SkillsPicker } from "../agent/skills-picker";
 import { InfoTip, SectionCard, Toggle, cx } from "../ui";
 import { activeComputer } from "./subscriptions";
 import { FolderPicker } from "../code/folder-picker";
@@ -175,6 +176,10 @@ function ProfileEditor({ profile, onChange }: { profile: RunProfile; onChange: (
           <div>
             <div className="mb-1 font-medium text-muted">Connected-app tools</div>
             <ToolsPicker scope="profile" variant="field" value={profile.toolsOff ?? []} onChange={(toolsOff) => set({ toolsOff: toolsOff.length ? toolsOff : undefined })} />
+          </div>
+          <div>
+            <div className="mb-1 font-medium text-muted">Skills for Code threads</div>
+            <SkillsPicker scope="profile" variant="field" value={profile.skills ?? null} onChange={(skills) => set({ skills: skills ?? undefined })} />
           </div>
           <ProfileTeam
             profile={profile}

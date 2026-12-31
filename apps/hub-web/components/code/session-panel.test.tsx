@@ -47,6 +47,7 @@ test("the Session panel shows what the agent did: its files (each opens its chan
     ],
   });
   client.setQueryData(["skills", "list"], { skills: [{ id: "l1", slug: "release-notes", name: "Release notes", provenance: "declared" }] });
+  client.setQueryData(["skills", "ensemble"], { skills: [{ name: "review", description: "Use when reviewing a change.", license: "MIT", body: "## Review\n\nRead the diff twice.", references: [], sha256: "c".repeat(64) }] });
   const opened: string[] = [];
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -62,7 +63,14 @@ test("the Session panel shows what the agent did: its files (each opens its chan
     assert.equal(panel.querySelector('a[href="https://github.com/o/r/pull/7"]')?.textContent?.trim(), "Pull request o/r #7");
     assert.match(panel.textContent ?? "", /ensemble-review/, "the skills it got");
     const skillLinks = [...panel.querySelectorAll("a")].filter((link) => link.getAttribute("href")?.startsWith("/skills"));
-    assert.deepEqual(skillLinks.map((link) => [link.textContent, link.getAttribute("href")]), [["owner-release-notes", "/skills?skill=l1"]], "the owner's skill opens its page; Ensemble's own has none");
+    assert.deepEqual(skillLinks.map((link) => [link.textContent, link.getAttribute("href")]), [["owner-release-notes", "/skills?skill=l1"]], "the owner's skill opens its page; Ensemble's own has no page");
+    // Ensemble's own opens what it says, read-only, with where it comes from.
+    const own = [...panel.querySelectorAll<HTMLButtonElement>("button.code-panel-row")].find((button) => button.textContent === "ensemble-review")!;
+    assert.ok(own, "Ensemble's own skill can be opened");
+    await act(async () => own.click());
+    const reading = document.querySelector('[data-testid="ensemble-skill"]')!;
+    assert.match(reading.textContent ?? "", /skills\/review\/SKILL\.md/);
+    assert.match(reading.textContent ?? "", /Read the diff twice/);
     assert.match(panel.textContent ?? "", /Tests pass/, "what done means");
     const calls = [...panel.querySelectorAll('[data-testid="session-calls"] li')].map((row) => row.textContent ?? "");
     assert.equal(calls.length, 2);

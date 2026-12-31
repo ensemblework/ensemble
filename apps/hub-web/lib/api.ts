@@ -14,7 +14,7 @@ import type { ApplyFailure } from "./assistant-apply";
 import type { CollabBatch, CollabJoin, CollabSend } from "@/components/editor/collab";
 import { MODULE_DENIED } from "@ensemble/shared-types/modules";
 import type { BoardLabelList, BoardLabelRecord, BoardPage, CreatePageBoard, DirectoryPage, LabelColor, PageBoardRecord, PatchPageBoard } from "@ensemble/shared-types";
-import type { AgentRoleInput, AgentRolePatch, AgentRoleRecord, TeamChoice } from "@ensemble/shared-types";
+import type { AgentRoleInput, AgentRolePatch, AgentRoleRecord, TeamChoice, ThreadSkills } from "@ensemble/shared-types";
 import { placeHeaders, PLACE_BLOCKED_EVENT } from "./active-place";
 import { chooseSave } from "./save-conflict";
 import { mergeSaveObject, saveObject, type SaveConflict, type SaveObject } from "@ensemble/shared-types/save-merge";
@@ -855,6 +855,9 @@ export type SkillRecord = {
 };
 
 /** A skill in `GET /api/skills?view=list`: no body or versions. */
+/** One of Ensemble's own skills for agents (GET /api/skills/ensemble): the repository's `skills/<name>/SKILL.md`. */
+export type EnsembleSkill = { name: string; description: string; license: string; body: string; references: string[]; sha256: string };
+
 export type SkillSummary = Pick<SkillRecord, "id" | "slug" | "name" | "description" | "version" | "enabled" | "provenance" | "kind" | "minedFrom" | "license" | "fetchedAt" | "upstream" | "edited" | "computerUses"> & {
   lastUsedAt: string | null;
   createdAt: string;
@@ -1277,6 +1280,8 @@ export type AssignInput = {
   secrets?: string[];
   /** Connected-app tools the run may not use: its profile's, a one-off choice or its Code thread's. */
   toolsOff?: string[];
+  /** A Code thread's skills choice: Ensemble's switched off, the owner's added, suggestions off (thread-skills.ts). Kept on its job like `toolsOff`. */
+  threadSkills?: ThreadSkills;
   /** The agent roles the run works with as a team (`/api/roles`), kept on its job: a Code thread's next turn and a reopened thread take the latest. */
   team?: TeamChoice;
   /** In a sandboxed run, outside the work folder. Default: Settings. */
@@ -2260,6 +2265,8 @@ export const api = bindClient({
   skills: () => get<{ skills: SkillRecord[] }>("/api/skills"),
   /** Every skill without bodies or versions: the Library's list. */
   skillList: () => get<{ skills: SkillSummary[] }>("/api/skills?view=list"),
+  /** Ensemble's own skills for agents, read-only: what each says, for the Agents tab (docs/04 §2.3). */
+  ensembleSkills: () => get<{ skills: EnsembleSkill[] }>("/api/skills/ensemble"),
   /** Adds skills fetched from their sources, turned on; one already there from the same source comes back in `already`. */
   addLibrarySkills: (items: LibrarySkillInput[]) => request<AddLibrarySkillsResult>("/api/skills/library", { method: "POST", json: { items }, surviveNavigation: true }),
   /** A library skill's newer text from its source; `expectedVersion` is the version on screen (409 when it changed since). */
@@ -2390,7 +2397,7 @@ export const api = bindClient({
    */
   codeThread: (id: string) =>
     get<{
-      thread: { id: string; title: string; place: CodeThreadPlace; toolsOff?: string[]; team?: TeamChoice | null; parent?: { id: string; title: string } | null; forkedFrom?: { id: string; title: string } | null; role?: { id: string; name: string } | null; roleTitle?: string };
+      thread: { id: string; title: string; place: CodeThreadPlace; toolsOff?: string[]; skills?: ThreadSkills | null; team?: TeamChoice | null; parent?: { id: string; title: string } | null; forkedFrom?: { id: string; title: string } | null; role?: { id: string; name: string } | null; roleTitle?: string };
       turns: CodeTurn[];
       asks?: AgentDecisionRecord[];
       children?: TeamChild[];

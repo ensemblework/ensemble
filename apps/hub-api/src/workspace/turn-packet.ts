@@ -20,7 +20,7 @@ import { workContext } from "../context/graph/packet.js";
 import { graphKind, type ItemRef } from "../context/graph/refs.js";
 import { CODE_THREAD_PREFIX } from "../lib/node-tasks.js";
 import { loadSettings } from "../lib/settings.js";
-import { hasModule, skillKind } from "@ensemble/shared-types";
+import { hasModule, skillKind, threadSkillsOf } from "@ensemble/shared-types";
 import { FIND_MORE } from "./skill-text.js";
 import { purposeOf } from "../lib/skill-purpose.js";
 import { projectBrief } from "./agent-projects.js";
@@ -418,7 +418,11 @@ export async function packetSource(db: Db, userId: string, job: { taskId: string
   const skillsOn = hasModule(owner?.moduleSet, "skills");
   const byReference = options.refs === true;
   const skillIds = skillsOn ? [...new Set([...(task?.skillIds ?? []), ...tasks.flatMap((row) => row.skillIds), ...[...named.values()].filter((row) => row.kind === "skill").map((row) => row.id)])].slice(0, 12) : [];
-  const skills = await ownerSkills(db, userId, skillIds, { refs: byReference, take: 6 });
+  const linked = await ownerSkills(db, userId, skillIds, { refs: byReference, take: 6 });
+  // The skills the thread added without an @mention (thread-skills.ts), after those its words name, within the packet's 12.
+  const addIds = skillsOn ? (threadSkillsOf(job.context)?.add ?? []).filter((id) => !skillIds.includes(id)) : [];
+  const added = addIds.length && linked.length < 12 ? await ownerSkills(db, userId, addIds, { refs: byReference, take: 12 - linked.length }) : [];
+  const skills = [...linked, ...added];
   const timezone = (await loadSettings(db, userId).catch(() => null))?.timezone ?? null;
   // The skills of the role this turn works as: the lead's own role in a team, or the role of a child thread.
   const roleSkillIds = skillsOn ? [...new Set((childRoleOf(job.context)?.skills ?? teamSnapshotOf(job.context)?.lead?.skills ?? []).map((skill) => skill.id))] : [];

@@ -11,7 +11,7 @@
  */
 import { z } from "zod";
 import type { FastifyInstance } from "fastify";
-import { CLOUD_OFFERS, ENGINE_LABELS, isCodeEngine, threadTitle } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, ENGINE_LABELS, isCodeEngine, threadSkillsOf, threadTitle } from "@ensemble/shared-types";
 import { cloudRequestOf } from "../cloud/request.js";
 import { MODULE_DENIED, hasModule } from "@ensemble/shared-types/modules";
 import { CLIENT_ID, DEFAULT_CLIENT, markCodePresent, unwatchThread, watchThread } from "../lib/code-watch.js";
@@ -402,8 +402,8 @@ export async function codeThreadRoutes(app: FastifyInstance): Promise<void> {
     const forkSource = forkedJob ? await prisma.workspaceJob.findFirst({ where: { id: forkedJob, userId: request.userId }, select: { taskId: true } }) : null;
     const forkedFrom = forkSource && forkSource.taskId !== id ? await prisma.task.findFirst({ where: { id: forkSource.taskId, userId: request.userId, deletedAt: null, sourceRef: { startsWith: CODE_THREAD_PREFIX } }, select: { id: true, title: true } }) : null;
     return {
-      // The latest turn's switches and team carry on to the next: reopening or continuing keeps them (tool-policy.ts, roles/team.ts).
-      thread: { ...own, place: threadPlace(first, paths), toolsOff: jobToolsOff(jobs.at(-1)?.context), team: jobTeam(jobs.at(-1)?.context), parent: lead, forkedFrom, role: role ? { id: role.id, name: role.name } : null, ...(role ? { roleTitle: bareTitle(role.name, task.title) } : {}) },
+      // The latest turn's switches, skills choice and team carry on to the next: reopening or continuing keeps them (tool-policy.ts, thread-skills.ts, roles/team.ts).
+      thread: { ...own, place: threadPlace(first, paths), toolsOff: jobToolsOff(jobs.at(-1)?.context), skills: threadSkillsOf(jobs.at(-1)?.context), team: jobTeam(jobs.at(-1)?.context), parent: lead, forkedFrom, role: role ? { id: role.id, name: role.name } : null, ...(role ? { roleTitle: bareTitle(role.name, task.title) } : {}) },
       turns: jobs.map((job) => ({ ...card(job, undefined, { paths }), reviewId: job.review?.id ?? null, saved: saved.get(job.id) ?? [], steer: Boolean(steerOf(job.context)), steeredBy: steeredBy.get(job.id) ?? null, fork: Boolean(forkOf(job.context)), wake: Boolean(teamWakeOf(job.context)), ...turnHarness(job) })),
       asks: asks.map(publicDecision),
       children: team?.children ?? [],

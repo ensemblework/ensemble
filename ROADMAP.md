@@ -23,7 +23,6 @@ Where it lives: [docs/04](docs/04_MODULE_SKILL_FORGE.md), `packages/skill-librar
 
 - [#461](https://github.com/ensemblework/ensemble/issues/461) Skills library, roles and find-skill: system design and phases (enhancement)
 - [#481](https://github.com/ensemblework/ensemble/issues/481) Teams and skills: follow-ups after the first release (enhancement)
-- [#412](https://github.com/ensemblework/ensemble/issues/412) Agents: see and control the skills and MCP tools a thread gets (bundled ensemble-* skills, personal skills, custom MCP)
 - [#355](https://github.com/ensemblework/ensemble/issues/355) Skills: import or install skills from common sources (future) (enhancement)
 - [#311](https://github.com/ensemblework/ensemble/issues/311) Roles (beta): a model per kind of delegated work, set in run profiles (enhancement, needs design)
 

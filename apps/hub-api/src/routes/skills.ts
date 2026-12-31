@@ -7,6 +7,7 @@
 import { z } from "zod";
 import type { FastifyInstance } from "fastify";
 import { SKILL_BODY_MAX, skillKind } from "@ensemble/shared-types";
+import { SKILLS, type BundledSkill } from "@ensemble/prompts";
 import { appendLedger } from "../lib/ledger.js";
 import { declareModule } from "../lib/module-gate.js";
 import { guardedSave, saveBase } from "../lib/save-conflict.js";
@@ -59,6 +60,17 @@ export async function skillRoutes(app: FastifyInstance): Promise<void> {
     const uses = await usesFor(request.userId, skills.map((row) => row.id));
     return { skills: skills.map((skill) => ({ ...withKind(skill), computerUses: uses.get(skill.id) ?? null })) };
   });
+
+  /**
+   * Ensemble's own skills for agents (`metadata.audience` agent, the repository's `skills/<name>/SKILL.md`): what an agent
+   * Ensemble starts may be pointed to besides the owner's (docs/04 §2.3). Read-only: the Agents tab shows what each says
+   * and lets a thread switch them off (thread-skills.ts).
+   */
+  app.get("/api/skills/ensemble", async () => ({
+    skills: (Object.values(SKILLS) as BundledSkill[])
+      .filter((skill) => skill.audience.includes("agent"))
+      .map((skill) => ({ name: skill.name, description: skill.description, license: skill.license, body: skill.body, references: skill.references.map((ref) => ref.path), sha256: skill.sha256 })),
+  }));
 
   app.get("/api/skills/:id", async (request, reply) => {
     const { id } = request.params as { id: string };

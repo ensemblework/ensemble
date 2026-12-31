@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { checkEffort, ENGINE_LABELS, hasModule, isAcpEngine, isCodeEngine, skillKind, type Settings } from "@ensemble/shared-types";
+import { checkEffort, ENGINE_LABELS, hasModule, isAcpEngine, isCodeEngine, skillKind, threadSkillsOf, type Settings } from "@ensemble/shared-types";
 import { PageDocument } from "@ensemble/shared-types";
 import { recordChoiceOutcome } from "./session-choice/outcome.js";
 import { engineSessionOf, sessionToResume } from "./session-continuity.js";
@@ -546,7 +546,7 @@ export async function taskSkillBlock(app: FastifyInstance, ctx: JobContext, task
   const named = await ownerSkillsHere(own.map(namedSkill));
   const work = [task?.title ?? ctx.taskTitle, task?.description ?? "", ctx.job.instructions].filter(Boolean).join("\n");
   const run = { space: linked?.space ?? null, fromWeb };
-  const skills = await skillBlock({ named, work, ...run, ensembleTools: isCodeEngine(ctx.job.provider) });
+  const skills = await skillBlock({ named, work, ...run, ensembleTools: isCodeEngine(ctx.job.provider), choice: threadSkillsOf(ctx.job.context) });
   return { skills, reads: await skillReadsOf(skills, run) };
 }
 
