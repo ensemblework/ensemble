@@ -127,6 +127,7 @@ export const resourceRouteCoverage: Readonly<Record<string, readonly RouteCheck[
   "POST /api/runs/:id/restore": ["happy-path", "isolation", "unknown-id"],
   "POST /api/agent/cancel-queued": ["happy-path", "isolation"],
   "GET /api/skills": ["happy-path", "isolation"],
+  "GET /api/skills/ensemble": ["happy-path"],
   "POST /api/skills": ["happy-path", "invalid-input"],
   "PATCH /api/skills/:id": ["happy-path", "isolation", "unknown-id", "invalid-input"],
   "POST /api/skills/:id/restore": ["happy-path", "isolation", "unknown-id", "invalid-input"],

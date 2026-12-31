@@ -11,11 +11,12 @@ import { useQuery } from "@tanstack/react-query";
 import { ENGINE_LABELS, isCodeEngine } from "@ensemble/shared-types";
 import { BookOpen, Check, CircleAlert, CircleDashed, CircleHelp, ExternalLink, FolderKanban, GitBranch, GitCommitHorizontal, GitPullRequestArrow, ListChecks, X } from "lucide-react";
 import Link from "next/link";
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { AgentIcon } from "@/components/agent-icon";
 import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { Spinner, cx } from "@/components/ui";
-import { api, type CodeTurn, type TurnCompletion } from "@/lib/api";
+import { api, type CodeTurn, type EnsembleSkill, type TurnCompletion } from "@/lib/api";
+import { EnsembleSkillDialog, useEnsembleSkills } from "@/components/agent/skills-picker";
 import { compactCount, elapsed, isLive, linkedTasks, projectContextLine, recordLinks, splitMentions, turnMs, type RecordLink } from "@/lib/code-agent";
 import { meaningfulLabel } from "@/lib/ensemble-links";
 import { useRecordLook } from "@/lib/link-records";
@@ -103,8 +104,10 @@ export function SessionPanel({
     return rows;
   }, [turns]);
   const skills = useMemo(() => [...new Set(turns.flatMap((turn) => turn.packet?.skills ?? []))], [turns]);
-  // The owner's skills link to their page; Ensemble's bundled ones (`ensemble-…`) have none.
+  // The owner's skills link to their page; Ensemble's own (`ensemble-…`) open what they say, read-only.
   const owned = useQuery({ queryKey: SKILL_LIST_KEY, queryFn: api.skillList, staleTime: 60_000, enabled: skills.some((name) => /^(?:owner|library)-/.test(name)) });
+  const ensembleSkills = useEnsembleSkills(skills.some((name) => name.startsWith("ensemble-")));
+  const [reading, setReading] = useState<EnsembleSkill | null>(null);
   const criteria = [...turns].reverse().find((turn) => turn.packet?.criteria?.length)?.packet?.criteria ?? [];
   // What the agent was last told of the thread's project: its open tasks, meetings, pages and files, and what was done lately.
   const project = [...turns].reverse().find((turn) => turn.packet?.project)?.packet?.project ?? null;
@@ -266,11 +269,17 @@ export function SessionPanel({
                       <span className="min-w-0 flex-1 truncate">{skill}</span>
                     </>
                   );
-                  return <li key={skill}>{href ? <Link href={href} className="code-panel-row">{row}</Link> : <span className="code-panel-row is-static">{row}</span>}</li>;
+                  const own = !href && skill.startsWith("ensemble-") ? ensembleSkills.data?.skills.find((row) => `ensemble-${row.name}` === skill) : undefined;
+                  return (
+                    <li key={skill}>
+                      {href ? <Link href={href} className="code-panel-row">{row}</Link> : own ? <button type="button" className="code-panel-row w-full text-left" onClick={() => setReading(own)} title="Read what it says">{row}</button> : <span className="code-panel-row is-static">{row}</span>}
+                    </li>
+                  );
                 })}
               </ul>
             </Section>
           ) : null}
+          <EnsembleSkillDialog skill={reading} onClose={() => setReading(null)} />
 
           <Section title="Model calls" count={turns.length}>
             <ol data-testid="session-calls">

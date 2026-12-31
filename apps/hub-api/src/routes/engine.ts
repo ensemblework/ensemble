@@ -6,6 +6,7 @@
  */
 import { webOffOf } from "../node/web-beta.js";
 import { z } from "zod";
+import { threadSkillsOf } from "@ensemble/shared-types";
 import type { FastifyInstance } from "fastify";
 import { bridgeFor, callThroughBridge } from "../subscriptions/bridge.js";
 import { CHAT_TOOLS, runChatTool } from "../workspace/engines/chat-tools.js";
@@ -151,7 +152,7 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
     // Skills on this computer (workspace/run-skills.ts): Ensemble's for agents, and the owner's of the run's space, from files here.
     if (isSkillTool(body.name)) {
       try {
-        return { text: await answerSkillTool(body.name, body.input, { space: skillSpaceOf(run.ctx.job.context), fromWeb: jobOrigin(run.ctx.job.context) === "web" }) };
+        return { text: await answerSkillTool(body.name, body.input, { space: skillSpaceOf(run.ctx.job.context), fromWeb: jobOrigin(run.ctx.job.context) === "web", off: threadSkillsOf(run.ctx.job.context) }) };
       } catch (error) {
         if (error instanceof SkillToolError) return reply.code(400).send({ error: error.message });
         request.log.error({ err: error }, "skill tool failed");

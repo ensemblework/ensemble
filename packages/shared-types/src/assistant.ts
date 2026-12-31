@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ToolsOff } from "./tools-off.js";
+import { ThreadSkills } from "./thread-skills.js";
 import { AutonomyLevel } from "./enums.js";
 import { CODE_ENGINES, ContextTier } from "./subscriptions.js";
 import { CloudPlace } from "./cloud-runs.js";
@@ -462,6 +463,8 @@ export const RunProfile = z.object({
   secrets: z.array(z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/)).max(20).optional(),
   /** Connected-app tools a run with this profile may not use (tools-off.ts). Empty: every connected one. */
   toolsOff: ToolsOff.optional(),
+  /** The skills a Code thread that starts with this profile is pointed to: Ensemble's switched off, the owner's added (thread-skills.ts). Unset: as Ensemble picks them. */
+  skills: ThreadSkills.optional(),
   /** Roles (beta): this profile's agent and model per kind of delegated work, over the global ones. Used only while Roles are on. */
   roles: RoleMap.optional(),
   /** A team of agent roles (`/api/roles`) saved with this profile. Unset: none. */

@@ -7,7 +7,7 @@ import { hasAttached, withMentionedContent } from "./mentioned.js";
 import { stat } from "node:fs/promises";
 import { z } from "zod";
 import type { Actor, Prisma, PrismaClient } from "@prisma/client";
-import { CLOUD_OFFERS, CloudPlace, cloudQuotaBlock, CODE_ENGINES, ContextTier, ENGINE_LABELS, isCloudAgent, isCodeEngine, mergeToolsOff, PullRequestPlan, pullRequestHeadRefusal, runLimits, RunPlace, runPlaceProblem, TeamChoice, ToolsOff, type CodeEngine, type ModelTier } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, CloudPlace, cloudQuotaBlock, CODE_ENGINES, ContextTier, ENGINE_LABELS, isCloudAgent, isCodeEngine, mergeToolsOff, PullRequestPlan, pullRequestHeadRefusal, runLimits, RunPlace, runPlaceProblem, TeamChoice, ThreadSkills, ToolsOff, keptThreadSkills, type CodeEngine, type ModelTier } from "@ensemble/shared-types";
 import { cloudComputer, cloudRefusal, cloudRequestFor, LOCAL_CLOUD_OWNER, threadSoFar } from "../cloud/request.js";
 import { deviceAssignment } from "../devices/assign.js";
 import { CLOUD_LEASE_MS, deviceOnline, serverRunnerEnabled, serverRunsOwnCode } from "../devices/constants.js";
@@ -133,6 +133,11 @@ export const Assign = z.object({
    */
   toolsOff: ToolsOff.optional(),
   /**
+   * A Code thread's skills choice (thread-skills.ts): Ensemble's switched off, the owner's added, suggestions off.
+   * Kept on the job (`context.threadSkills`), so the next turn and a reopened thread take the latest.
+   */
+  threadSkills: ThreadSkills.optional(),
+  /**
    * The agent roles (`/api/roles`) this run works with as a team, such as a Code thread's choice. Kept on
    * the job (`context.team`), so the next turn and a reopened thread take the latest.
    */
@@ -154,6 +159,14 @@ function withToolsOff(context: Prisma.InputJsonValue | undefined, toolsOff: read
   if (!toolsOff?.length) return context;
   const base = typeof context === "object" && context !== null && !Array.isArray(context) ? (context as Record<string, unknown>) : {};
   return { ...base, toolsOff: mergeToolsOff(toolsOff) } as Prisma.InputJsonValue;
+}
+
+/** A context with a Code thread's skills choice in it; none when it changes nothing. */
+function withThreadSkills(context: Prisma.InputJsonValue | undefined, choice: ThreadSkills | undefined): Prisma.InputJsonValue | undefined {
+  const kept = keptThreadSkills(choice);
+  if (!kept) return context;
+  const base = typeof context === "object" && context !== null && !Array.isArray(context) ? (context as Record<string, unknown>) : {};
+  return { ...base, threadSkills: kept } as Prisma.InputJsonValue;
 }
 
 /** A context with the run's team choice in it, kept even when the team is off so a thread remembers it. */
@@ -515,7 +528,7 @@ async function createDeviceJob(
   }, { space: userId, runner });
   // Trust is checked on that computer, where the folder is; Review only and unattended wait there for it.
   const mode = requestedMode(body);
-  const baseContext = contextWith(withWebOff(withCodeTurn(withTeam(withToolsOff(withSecrets(body.newSession ? withNewSession(options.context) : options.context, body.secrets), body.toolsOff), body.team), cloudAgent ? { ...body, fork: false } : body), await nodeWebOff(prisma, options.context)), body.outsideAccess ?? orchestration.outsideAccess, codeTurn ? { surface: "code", ...(codeFolder ? { codeFolder } : {}) } : null, body.contextTier, body.pullRequest, body.fast === true);
+  const baseContext = contextWith(withWebOff(withCodeTurn(withTeam(withThreadSkills(withToolsOff(withSecrets(body.newSession ? withNewSession(options.context) : options.context, body.secrets), body.toolsOff), body.threadSkills), body.team), cloudAgent ? { ...body, fork: false } : body), await nodeWebOff(prisma, options.context)), body.outsideAccess ?? orchestration.outsideAccess, codeTurn ? { surface: "code", ...(codeFolder ? { codeFolder } : {}) } : null, body.contextTier, body.pullRequest, body.fast === true);
   const job = await createCappedJob(prisma, owner, {
     data: {
       ...(options.operationId ? { operationId: options.operationId } : {}),
@@ -947,7 +960,7 @@ export async function createJob(prisma: PrismaClient, userId: string, input: Ass
       maxTurns: body.maxTurns ?? runLimits(settings.orchestration).maxTurns,
       maxToolCalls: body.maxToolCalls ?? 80,
       ...(options.parentJobId ? { parentJobId: options.parentJobId } : {}),
-      context: contextWith(withWebOff(withCodeTurn(withTeam(withToolsOff(withDecided(withSecrets(options.context, body.secrets), null, project), body.toolsOff), body.team), body), await nodeWebOff(prisma, options.context)), body.outsideAccess ?? settings.orchestration.outsideAccess, body.chat === true ? (body.surface === "code" ? { surface: "code" } : {}) : null, body.contextTier, body.pullRequest, body.fast === true),
+      context: contextWith(withWebOff(withCodeTurn(withTeam(withThreadSkills(withToolsOff(withDecided(withSecrets(options.context, body.secrets), null, project), body.toolsOff), body.threadSkills), body.team), body), await nodeWebOff(prisma, options.context)), body.outsideAccess ?? settings.orchestration.outsideAccess, body.chat === true ? (body.surface === "code" ? { surface: "code" } : {}) : null, body.contextTier, body.pullRequest, body.fast === true),
     },
   });
   // The decision and every candidate's signals, kept to calibrate the weights (session-choice/config.ts).

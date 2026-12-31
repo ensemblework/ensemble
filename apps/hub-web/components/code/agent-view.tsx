@@ -18,7 +18,7 @@
  * drawn with Ensemble's own components.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CLOUD_OFFERS, ENGINE_LABELS, computerStartsCloudTurns, isCloudAgent, isCodeEngine, type CodeEngine, type PageMention, type TeamChoice } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, ENGINE_LABELS, computerStartsCloudTurns, isCloudAgent, isCodeEngine, type CodeEngine, type PageMention, type TeamChoice, type ThreadSkills } from "@ensemble/shared-types";
 import { cloudFix, cloudJobTone, cloudSetupNeed, cloudStarters } from "@/lib/cloud-runs";
 import { CloudRunLine } from "@/components/agent/cloud-run";
 import {
@@ -55,6 +55,7 @@ import { AgentActivityMark } from "../motion/agent-activity-mark";
 import { AgentPicker, TuningPicker, agentOptions, modelOf, type AgentChoice } from "@/components/agent/agent-picker";
 import { TeamPicker, useTeamRoles } from "@/components/agent/team-picker";
 import { ToolsPicker } from "@/components/agent/tools-picker";
+import { SkillsPicker } from "@/components/agent/skills-picker";
 import { ChatText } from "@/components/chat-text";
 import { copyText } from "@/components/context-menu/builders";
 import { openContextMenu } from "@/components/context-menu/menu-store";
@@ -427,6 +428,7 @@ export function AgentView({ threadId, onThread, draft, onDraft, onProject = null
         threadId={threadId}
         showThreadComputer={Boolean(threadId) && (place.deviceId ?? null) !== (draft.deviceId ?? null)}
         threadToolsOff={threadId ? (thread.data?.thread.toolsOff ?? null) : null}
+        threadSkills={threadId && thread.data ? (thread.data.thread.skills ?? null) : undefined}
         threadTeam={threadId ? (thread.data?.thread.team ?? null) : null}
         threadNew={!threadId || Boolean(thread.data && !thread.data.turns.length)}
         threadChild={Boolean(threadId) && (isChildThread(thread.data?.thread) || isChildThread(listed))}
@@ -1333,6 +1335,7 @@ function Composer({
   threadId,
   showThreadComputer,
   threadToolsOff,
+  threadSkills,
   threadTeam,
   threadNew,
   threadChild,
@@ -1364,6 +1367,8 @@ function Composer({
   showThreadComputer: boolean;
   /** The thread's switched-off tools, as its latest turn ran (null for a new thread). */
   threadToolsOff: string[] | null;
+  /** The thread's skills choice, as its latest turn ran (null: none); undefined for a new thread, which takes its profile's. */
+  threadSkills: ThreadSkills | null | undefined;
   /** The thread's team, as its latest turn ran (null for a new thread, or one from before teams). */
   threadTeam: TeamChoice | null;
   /** No thread yet, or one with no turns: it starts from its project's team. */
@@ -1422,6 +1427,8 @@ function Composer({
   }, [profile, agents]);
   // Tools: what was changed here, else the thread's own, else the run profile's (a new thread).
   const [toolsChoice, setToolsChoice] = useState<string[] | null>(null);
+  // Skills: the same, with null for "as Ensemble picks them" and undefined for "not changed here".
+  const [skillsChoice, setSkillsChoice] = useState<ThreadSkills | null | undefined>(undefined);
   const [teamChoice, setTeamChoice] = useState<TeamChoice | null>(null);
   /** The team was changed here and is not yet the project's default. */
   const teamChanged = useRef(false);
@@ -1434,6 +1441,7 @@ function Composer({
     // A different thread starts from its own choices; a new one that just started keeps what was picked.
     if (shownThread.current && shownThread.current !== threadId) {
       setToolsChoice(null);
+      setSkillsChoice(undefined);
       setTeamChoice(null);
       teamChanged.current = false;
       setOwnPick(false);
@@ -1451,6 +1459,7 @@ function Composer({
     shownProject.current = project?.id ?? null;
   }, [project?.id, threadId]);
   const toolsOff = toolsChoice ?? threadToolsOff ?? profile?.toolsOff ?? [];
+  const skillsOn: ThreadSkills | null = skillsChoice !== undefined ? skillsChoice : threadSkills !== undefined ? threadSkills : (profile?.skills ?? null);
   // Team: what was changed here, else the thread's own, else its project's default for a thread with no turns
   // yet. A thread that has turns and none with a team (from before teams, its last turn in a cloud, or sent
   // before the roles loaded) stays off. A change here becomes the project's default for its new threads,
@@ -1635,6 +1644,7 @@ function Composer({
       ...(profile.maxTurns ? { maxTurns: profile.maxTurns } : {}),
       ...(profile.secrets?.length ? { secrets: profile.secrets } : {}),
       ...(toolsOff.length ? { toolsOff } : {}),
+      ...(skillsOn ? { threadSkills: skillsOn } : {}),
       // Every turn says its team, off included, so the thread reads it back as it was.
       ...(sendsTeam ? { team: teamToSend(team, roleList) } : {}),
       ...(profile.instructions.trim() ? { profileInstructions: profile.instructions.trim() } : {}),
@@ -1784,6 +1794,7 @@ function Composer({
                 </Popover>
               )}
               {cloudOn ? null : <ToolsPicker value={toolsOff} onChange={setToolsChoice} scope="thread" />}
+              {cloudOn ? null : <SkillsPicker value={skillsOn} onChange={setSkillsChoice} scope="thread" />}
               {cloudOn || !teamShown ? null : <TeamPicker value={team} onChange={chooseTeam} onClose={() => keepTeamDefault()} scope="thread" variant="chip" roles={roleList} agents={agents} computer={where} />}
             </div>
             <div className="agent-composer-actions">

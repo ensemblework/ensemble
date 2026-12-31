@@ -3,7 +3,7 @@
  * default for Quick assign. The schema and the limit live in shared-types
  * (`RunProfile`, `MAX_RUN_PROFILES`); the API refuses a fourth.
  */
-import { CLOUD_OFFERS, ENGINE_LABELS, INCLUDED_PROVIDER, isCloudAgent, isCodeEngine, MAX_RUN_PROFILES, QUICK_PROFILE_ID, quickRunProfile, runPlaceLabel, type ContextTier, type ReasoningEffort, type RunProfile } from "@ensemble/shared-types";
+import { CLOUD_OFFERS, ENGINE_LABELS, INCLUDED_PROVIDER, isCloudAgent, isCodeEngine, MAX_RUN_PROFILES, QUICK_PROFILE_ID, quickRunProfile, runPlaceLabel, keptThreadSkills, type ContextTier, type ReasoningEffort, type RunProfile } from "@ensemble/shared-types";
 import { pullRequestLine } from "./pull-request";
 
 export type ProfileFields = Omit<RunProfile, "id" | "name">;
@@ -40,6 +40,7 @@ const KEYS: Array<keyof ProfileFields> = [
   "instructions",
   "pullRequest",
   "toolsOff",
+  "skills",
   "team",
   "target",
   "cloud",
@@ -51,6 +52,12 @@ function cloudKey(row: Pick<ProfileFields, "target" | "cloud">): string | null {
   return JSON.stringify([row.cloud?.environment?.trim() || null, row.cloud?.base?.trim() || null, row.cloud?.pullRequest ?? null]);
 }
 
+/** A skills choice as one comparable value; none when it changes nothing. */
+function skillsKey(row: Pick<ProfileFields, "skills">): string | null {
+  const kept = keptThreadSkills(row.skills ?? null);
+  return kept ? JSON.stringify([[...(kept.off ?? [])].sort(), [...(kept.add ?? [])].sort(), kept.suggest ?? true]) : null;
+}
+
 /** A team as one comparable value; none when it is off. */
 function teamKey(row: Pick<ProfileFields, "team">): string | null {
   return row.team?.on && row.team.roleIds.length ? [...row.team.roleIds].sort().join("\n") : null;
@@ -60,7 +67,7 @@ function teamKey(row: Pick<ProfileFields, "team">): string | null {
 export function differs(profile: RunProfile, fields: ProfileFields): boolean {
   // An unset context window and "default" are the same choice.
   const value = (row: RunProfile | ProfileFields, key: keyof ProfileFields) =>
-    key === "place" ? (row.place?.kind === "folder" ? JSON.stringify([row.place.label, row.place.path ?? null]) : null) : key === "context" && row.context === "default" ? null : key === "fast" ? row.fast === true || null : key === "pullRequest" ? (row.pullRequest ? `${row.pullRequest.base}:${row.pullRequest.merge}` : null) : key === "toolsOff" ? ([...(row.toolsOff ?? [])].sort().join("\n") || null) : key === "team" ? teamKey(row) : key === "target" ? (row.target === "cloud" ? "cloud" : null) : key === "cloud" ? cloudKey(row) : (row[key] ?? null);
+    key === "place" ? (row.place?.kind === "folder" ? JSON.stringify([row.place.label, row.place.path ?? null]) : null) : key === "context" && row.context === "default" ? null : key === "fast" ? row.fast === true || null : key === "pullRequest" ? (row.pullRequest ? `${row.pullRequest.base}:${row.pullRequest.merge}` : null) : key === "toolsOff" ? ([...(row.toolsOff ?? [])].sort().join("\n") || null) : key === "skills" ? skillsKey(row) : key === "team" ? teamKey(row) : key === "target" ? (row.target === "cloud" ? "cloud" : null) : key === "cloud" ? cloudKey(row) : (row[key] ?? null);
   // A cloud profile without a computer starts from whichever one can: the one Assign picks is no change.
   const anyStarter = profile.target === "cloud" && !profile.deviceId;
   return KEYS.some((key) => !(anyStarter && key === "deviceId") && value(profile, key) !== value(fields, key));

@@ -1,5 +1,5 @@
 import type { WorkspaceJob } from "@prisma/client";
-import { isCodeEngine } from "@ensemble/shared-types";
+import { isCodeEngine, threadSkillsOf } from "@ensemble/shared-types";
 import { Assign } from "./assign.js";
 import { contextTierOf, fastOf, outsideAccessOf } from "./trust.js";
 import { pullRequestOf } from "./pull-request.js";
@@ -41,9 +41,10 @@ export function repeatAssignment(old: WorkspaceJob) {
         maxMinutes: old.maxMinutes ?? undefined,
         maxToolCalls: old.maxToolCalls,
         maxTurns: old.maxTurns ?? undefined,
-        // A resumed, repeated or follow-up run keeps the apps its run had switched off, and its team.
+        // A resumed, repeated or follow-up run keeps the apps its run had switched off, its team and its skills choice.
         ...(jobToolsOff(old.context).length ? { toolsOff: jobToolsOff(old.context) } : {}),
         ...(jobTeam(old.context) ? { team: jobTeam(old.context)! } : {}),
+        ...(threadSkillsOf(old.context) ? { threadSkills: threadSkillsOf(old.context)! } : {}),
         ...(cloud ? { target: "cloud" as const, cloud: { ...(cloud.environment ? { environment: cloud.environment } : {}), ...(cloud.base ? { base: cloud.base } : {}), ...(cloud.pullRequest !== undefined ? { pullRequest: cloud.pullRequest } : {}) } } : {}),
       });
 }

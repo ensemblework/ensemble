@@ -7,7 +7,7 @@ import { createHttpHarness } from "../test/http.js";
 const h = await createHttpHarness();
 const user = await h.asUser();
 const { NEW_SKILL_BODY } = await import("./skills.js");
-const { ownerSkills } = await import("../workspace/turn-packet.js");
+const { ownerSkills, packetSource } = await import("../workspace/turn-packet.js");
 const { keepRunContext } = await import("../workspace/run-context.js");
 after(() => h.close());
 
@@ -93,6 +93,28 @@ test("a skill turned off is not given to a task's runs; a run marks the skills i
   const used = await h.prisma.skill.findUniqueOrThrow({ where: { id: on.id } });
   assert.ok(used.lastUsedAt, "Last used is written");
   assert.equal((await h.prisma.skill.findUniqueOrThrow({ where: { id: off.id } })).lastUsedAt, null);
+});
+
+test("Ensemble's own skills for agents are listed read-only, and none written for nodes", async () => {
+  const response = await user.inject({ method: "GET", url: "/api/skills/ensemble" });
+  assert.equal(response.statusCode, 200, response.body);
+  const skills = response.json().skills as Array<{ name: string; description: string; license: string; body: string; references: string[] }>;
+  const names = skills.map((skill) => skill.name);
+  assert.ok(names.includes("ensemble"), "the ensemble skill is there");
+  assert.ok(!names.includes("debugging"), "a skill written for nodes is not");
+  assert.ok(skills.every((skill) => skill.body.trim() && skill.description && skill.license));
+});
+
+test("a thread's added skills come with its turns without an @mention, its own space's only", async () => {
+  const added = await create("Changelog style");
+  const other = await h.asUser();
+  const theirs = await other.inject({ method: "POST", url: "/api/skills", payload: { name: "Their style" } });
+  assert.equal(theirs.statusCode, 201, theirs.body);
+  const thread = await h.prisma.task.create({ data: { userId: user.id, title: "Release", owner: "agent", status: "todo", sourceKind: "other", sourceRef: "code:local:release", createdBy: "me" } });
+  const none = await packetSource(h.prisma, user.id, { taskId: thread.id, instructions: "Write the notes." });
+  assert.deepEqual(none.skills, []);
+  const source = await packetSource(h.prisma, user.id, { taskId: thread.id, instructions: "Write the notes.", context: { threadSkills: { add: [added.id, theirs.json().skill.id] } } });
+  assert.deepEqual(source.skills.map((skill) => skill.id), [added.id], "another space's skill is never added");
 });
 
 test("the migration removes exactly the old generated block and leaves an edited one alone", async () => {
