@@ -1,6 +1,7 @@
 packages:
   - apps/hub-api
   - apps/hub-web
+  - apps/node-web
   - apps/landing
   - apps/docs
   - apps/agent-runtime

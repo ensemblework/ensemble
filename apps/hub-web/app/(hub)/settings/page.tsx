@@ -18,6 +18,7 @@ import { useSpaceAccess } from "@/lib/access";
 import { useClientPlatform } from "@/lib/platform";
 import { useNodesTab } from "@/components/nodes/node-shelf";
 import { NodeSurface } from "@/components/nodes/node-surface";
+import { NodesNativeSetting } from "@/components/nodes/nodes-native-setting";
 import { useDrawingTools } from "@/lib/drawing-tools";
 import { useOpenModuleState } from "@/lib/module-flag";
 
@@ -350,7 +351,10 @@ export default function SettingsPage() {
               ) : location.tab === "appearance" ? (
                 <div id="appearance" className="scroll-mt-6"><AppearanceSection patch={patch} /></div>
               ) : location.tab === "nodes" && nodes.offered ? (
-                <NodeSurface className="h-[calc(100dvh-11rem)] min-h-[32rem] w-full" />
+                <>
+                  <NodesNativeSetting />
+                  <NodeSurface className="h-[calc(100dvh-15rem)] min-h-[32rem] w-full" />
+                </>
               ) : location.tab === "assistant" ? (
                 <AssistantTab {...props} />
               ) : location.tab === "agents" ? (

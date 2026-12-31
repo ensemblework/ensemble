@@ -1,0 +1,924 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-29T21:26:33Z",
+  "title": "Design System: Ensemble Node",
+  "extensions": {
+    "colorMeta": {
+      "bg": {
+        "role": "neutral",
+        "displayName": "Canvas",
+        "canonical": "rgb(20 20 20)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "sidebar": {
+        "role": "neutral",
+        "displayName": "List Grey",
+        "canonical": "rgb(27 27 27)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Panel",
+        "canonical": "rgb(31 31 31)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Raised",
+        "canonical": "rgb(38 38 38)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "bubble": {
+        "role": "neutral",
+        "displayName": "Bubble Grey",
+        "canonical": "rgb(37 37 37)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "rgb(45 45 45)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "rgb(237 237 237)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted",
+        "canonical": "rgb(163 163 163)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "faint": {
+        "role": "neutral",
+        "displayName": "Faint",
+        "canonical": "rgb(140 140 140)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Satin Gold",
+        "canonical": "rgb(215 181 111)",
+        "tonalRamp": [
+          "#0F0A03",
+          "#302100",
+          "#523C05",
+          "#765911",
+          "#987831",
+          "#BA9A57",
+          "#DCC189",
+          "#FEEDC9"
+        ]
+      },
+      "accent-ink": {
+        "role": "primary",
+        "displayName": "Gold Ink",
+        "canonical": "rgb(20 18 15)",
+        "tonalRamp": [
+          "#0B0B0A",
+          "#252422",
+          "#413F3D",
+          "#605D5A",
+          "#7F7D79",
+          "#A19E9A",
+          "#C6C4C0",
+          "#F0EEEC"
+        ]
+      },
+      "ok": {
+        "role": "tertiary",
+        "displayName": "Done Green",
+        "canonical": "rgb(63 185 80)",
+        "tonalRamp": [
+          "#020F03",
+          "#002D07",
+          "#054E15",
+          "#047221",
+          "#05972E",
+          "#47BA56",
+          "#82DD88",
+          "#CBFECD"
+        ]
+      },
+      "warn": {
+        "role": "tertiary",
+        "displayName": "Needs-You Amber",
+        "canonical": "rgb(210 153 34)",
+        "tonalRamp": [
+          "#110A01",
+          "#312101",
+          "#543B05",
+          "#7A5606",
+          "#A27408",
+          "#CA9424",
+          "#EBBC6A",
+          "#FFECCD"
+        ]
+      },
+      "danger": {
+        "role": "tertiary",
+        "displayName": "Danger Red",
+        "canonical": "rgb(248 81 73)",
+        "tonalRamp": [
+          "#190403",
+          "#4B0003",
+          "#7B060C",
+          "#B10613",
+          "#DD3532",
+          "#FD665B",
+          "#FEABA1",
+          "#FEE9E6"
+        ]
+      },
+      "private": {
+        "role": "tertiary",
+        "displayName": "Private Violet",
+        "canonical": "rgb(178 150 240)",
+        "tonalRamp": [
+          "#0C0915",
+          "#281B41",
+          "#47316E",
+          "#664C99",
+          "#876AC0",
+          "#A78DE2",
+          "#CBB7FD",
+          "#F0EBFF"
+        ]
+      },
+      "bg-light": {
+        "role": "neutral",
+        "displayName": "Canvas (light)",
+        "canonical": "rgb(255 255 255)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "sidebar-light": {
+        "role": "neutral",
+        "displayName": "List Grey (light)",
+        "canonical": "rgb(250 250 250)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "panel-light": {
+        "role": "neutral",
+        "displayName": "Panel (light)",
+        "canonical": "rgb(255 255 255)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "raised-light": {
+        "role": "neutral",
+        "displayName": "Raised (light)",
+        "canonical": "rgb(244 244 244)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "bubble-light": {
+        "role": "neutral",
+        "displayName": "Bubble Grey (light)",
+        "canonical": "rgb(241 241 241)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "line-light": {
+        "role": "neutral",
+        "displayName": "Hairline (light)",
+        "canonical": "rgb(229 229 229)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "ink-light": {
+        "role": "neutral",
+        "displayName": "Ink (light)",
+        "canonical": "rgb(10 10 10)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "muted-light": {
+        "role": "neutral",
+        "displayName": "Muted (light)",
+        "canonical": "rgb(92 92 92)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "faint-light": {
+        "role": "neutral",
+        "displayName": "Faint (light)",
+        "canonical": "rgb(107 107 107)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "accent-light": {
+        "role": "primary",
+        "displayName": "Satin Gold (light)",
+        "canonical": "rgb(135 99 36)",
+        "tonalRamp": [
+          "#0F0A04",
+          "#312103",
+          "#543A07",
+          "#78571B",
+          "#9B7639",
+          "#BD985E",
+          "#DFBF8E",
+          "#FFECCF"
+        ]
+      },
+      "accent-ink-light": {
+        "role": "primary",
+        "displayName": "Gold Ink (light)",
+        "canonical": "rgb(255 255 255)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#7D7D7D",
+          "#9E9E9E",
+          "#C4C4C4",
+          "#EEEEEE"
+        ]
+      },
+      "ok-light": {
+        "role": "tertiary",
+        "displayName": "Done Green (light)",
+        "canonical": "rgb(26 127 55)",
+        "tonalRamp": [
+          "#040E05",
+          "#022D0E",
+          "#034E1C",
+          "#10712E",
+          "#34934A",
+          "#5DB56D",
+          "#90D99A",
+          "#CFFDD4"
+        ]
+      },
+      "warn-light": {
+        "role": "tertiary",
+        "displayName": "Needs-You Amber (light)",
+        "canonical": "rgb(154 103 0)",
+        "tonalRamp": [
+          "#110A02",
+          "#331F00",
+          "#573904",
+          "#7E5404",
+          "#A57218",
+          "#C79447",
+          "#E8BC7D",
+          "#FFEBD2"
+        ]
+      },
+      "danger-light": {
+        "role": "tertiary",
+        "displayName": "Danger Red (light)",
+        "canonical": "rgb(207 34 46)",
+        "tonalRamp": [
+          "#190404",
+          "#490308",
+          "#7B0412",
+          "#B1021D",
+          "#DD333A",
+          "#FD6561",
+          "#FEABA4",
+          "#FEE9E7"
+        ]
+      },
+      "private-light": {
+        "role": "tertiary",
+        "displayName": "Private Violet (light)",
+        "canonical": "rgb(108 76 170)",
+        "tonalRamp": [
+          "#0C0816",
+          "#281945",
+          "#472F74",
+          "#6649A1",
+          "#8768C8",
+          "#A78AEA",
+          "#CAB7FE",
+          "#F0EBFF"
+        ]
+      },
+      "node-gold": {
+        "role": "secondary",
+        "displayName": "Node Gold",
+        "canonical": "#D7B56F",
+        "tonalRamp": [
+          "#0F0A03",
+          "#302100",
+          "#523C05",
+          "#765911",
+          "#987831",
+          "#BA9A57",
+          "#DCC189",
+          "#FEEDC9"
+        ]
+      },
+      "node-blue": {
+        "role": "secondary",
+        "displayName": "Node Blue",
+        "canonical": "#7FB3D5",
+        "tonalRamp": [
+          "#060C11",
+          "#0F2735",
+          "#1E445B",
+          "#346380",
+          "#5184A4",
+          "#74A5C6",
+          "#A0CBE7",
+          "#DFF2FF"
+        ]
+      },
+      "node-coral": {
+        "role": "secondary",
+        "displayName": "Node Coral",
+        "canonical": "#E07A5F",
+        "tonalRamp": [
+          "#150704",
+          "#401408",
+          "#6C2613",
+          "#973E26",
+          "#BF5C42",
+          "#E27F65",
+          "#FFAC96",
+          "#FEE9E3"
+        ]
+      },
+      "node-sage": {
+        "role": "secondary",
+        "displayName": "Node Sage",
+        "canonical": "#81B29A",
+        "tonalRamp": [
+          "#070D0A",
+          "#13291F",
+          "#254838",
+          "#3C6854",
+          "#5A8973",
+          "#7CAB94",
+          "#A7CFBB",
+          "#DCF6E8"
+        ]
+      },
+      "node-lavender": {
+        "role": "secondary",
+        "displayName": "Node Lavender",
+        "canonical": "#B39DDB",
+        "tonalRamp": [
+          "#0C0912",
+          "#281E38",
+          "#463660",
+          "#655287",
+          "#8670AB",
+          "#A792CD",
+          "#CBBAED",
+          "#F1EBFE"
+        ]
+      },
+      "node-sand": {
+        "role": "secondary",
+        "displayName": "Node Sand",
+        "canonical": "#F2CC8F",
+        "tonalRamp": [
+          "#0F0A04",
+          "#302104",
+          "#533B0A",
+          "#77571E",
+          "#9A773B",
+          "#BB985F",
+          "#DEBF8F",
+          "#FFECCE"
+        ]
+      },
+      "node-teal": {
+        "role": "secondary",
+        "displayName": "Node Teal",
+        "canonical": "#5FB4A2",
+        "tonalRamp": [
+          "#040E0B",
+          "#002B24",
+          "#054B40",
+          "#146D5E",
+          "#378E7D",
+          "#5FB09F",
+          "#91D4C4",
+          "#CFF9EE"
+        ]
+      },
+      "node-pink": {
+        "role": "secondary",
+        "displayName": "Node Pink",
+        "canonical": "#E8A3B5",
+        "tonalRamp": [
+          "#11080B",
+          "#361A22",
+          "#5C303D",
+          "#834A5A",
+          "#A76879",
+          "#C9899A",
+          "#EBB2C0",
+          "#FFE8ED"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The home greeting only (30px, 36px from 768px); one per screen at most."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Page titles: Settings, Routines, Connections, Create."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "The chat header, drawer and sheet titles, a card's goal."
+      },
+      "section": {
+        "displayName": "Section",
+        "purpose": "Section names inside panes and settings, in sentence case."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Message text in bubbles and cards; Geist's cv11 and ss01 alternates on."
+      },
+      "body-small": {
+        "displayName": "Body small",
+        "purpose": "Text inside cards; chat list names (500, 600 when unread)."
+      },
+      "body-ui": {
+        "displayName": "Body UI",
+        "purpose": "Forms, settings rows and notes."
+      },
+      "control": {
+        "displayName": "Control",
+        "purpose": "Buttons, receipts, filters; menu rows at 400."
+      },
+      "name-line": {
+        "displayName": "Name line",
+        "purpose": "A sender's name over their first bubble, chat previews, work rows."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Timestamps, status pills, 'Needs you', 'only you'; tabular numbers."
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "SF Mono for code blocks, commands, paths and language labels only."
+      }
+    },
+    "shadows": [
+      {
+        "name": "pop",
+        "value": "0 0 0 1px rgb(var(--line) / .9), 0 12px 32px -8px rgb(0 0 0 / .45), 0 2px 6px rgb(0 0 0 / .18)",
+        "purpose": "Menus, popovers, drawers, sheets, toasts, tooltips and the mention picker: a hairline ring and a soft drop in one shadow."
+      },
+      {
+        "name": "float",
+        "value": "0 0 0 1px rgb(var(--line) / .7), 0 6px 20px -6px rgb(0 0 0 / .35)",
+        "purpose": "The small toolbar of a message's actions."
+      },
+      {
+        "name": "inset-hairline",
+        "value": "inset 0 0 0 1px rgb(var(--line))",
+        "purpose": "The edge of in-flow surfaces: cards, the composer, the ask tray, code blocks, tables. No drop."
+      },
+      {
+        "name": "composer-focus",
+        "value": "0 0 0 1px rgb(var(--ink) / .22), 0 8px 28px -12px rgb(0 0 0 / .5)",
+        "purpose": "The composer pill while you type."
+      },
+      {
+        "name": "field-focus",
+        "value": "0 0 0 3px rgb(var(--ink) / .06)",
+        "purpose": "Inputs and compound fields on focus, with the border at ink 30%; outer edge only."
+      },
+      {
+        "name": "segment-lift",
+        "value": "0 1px 2px rgb(0 0 0 / .25), 0 0 0 1px rgb(var(--line))",
+        "purpose": "The chosen option of a segmented control, lifted onto panel."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.23, 1, 0.32, 1)",
+        "purpose": "Popovers, centred sheets, scrims and the needs-you ring (--ease-out)."
+      },
+      {
+        "name": "ease-drawer",
+        "value": "cubic-bezier(0.32, 0.72, 0, 1)",
+        "purpose": "Side drawers sliding in from their edge (--ease-drawer)."
+      },
+      {
+        "name": "ease-standard",
+        "value": "cubic-bezier(0.2, 0, 0, 1)",
+        "purpose": "Tailwind's ease-out in this app: button presses, receipts, the copy icon cross-fade."
+      },
+      {
+        "name": "duration-state",
+        "value": "100ms to 160ms",
+        "purpose": "Hover and selection colour changes, press scale."
+      },
+      {
+        "name": "press",
+        "value": "scale(.96) over 150ms; receipts scale(.98)",
+        "purpose": "Every enabled button and receipt on press."
+      },
+      {
+        "name": "popover-in",
+        "value": "150ms, from translateY(-4px) scale(.98) and opacity 0",
+        "purpose": "Menus and popovers arrive from where they were opened; nothing scales from zero."
+      },
+      {
+        "name": "drawer-in",
+        "value": "260ms ease-drawer, from translateX(24px) or (-24px) and opacity 0",
+        "purpose": "Side drawers."
+      },
+      {
+        "name": "sheet-in",
+        "value": "180ms, from translateY(8px) scale(.98); scrim fades in 180ms",
+        "purpose": "Centred sheets. Keyboard-opened surfaces (search) appear without animation."
+      },
+      {
+        "name": "message-in",
+        "value": "160ms ease-out, from translateY(5px) and opacity 0",
+        "purpose": "A new message joining the chat."
+      },
+      {
+        "name": "highlight-fade",
+        "value": "600ms background-color",
+        "purpose": "A jumped-to message warms (accent 20%) and fades back; never a ring."
+      },
+      {
+        "name": "agent-activity",
+        "value": "Ensemble's web-activity player, 30 fps, 350ms before it moves",
+        "purpose": "Loop exchange and open weave while a node replies or a run works; one moving mark per view, the still Woven Chorus knot on working list rows."
+      },
+      {
+        "name": "needs-you-ring",
+        "value": "2s ease-out infinite, scale 1 to 2.6, opacity .5 to 0",
+        "purpose": "The ring that leaves the amber needs-you dot."
+      },
+      {
+        "name": "local-spinner",
+        "value": "1s linear infinite ring, shown after 250ms",
+        "purpose": "Ensemble's LocalSpinner for ordinary requests; skeletons (a 4.8s sweep) for content and the splash while Node opens."
+      },
+      {
+        "name": "node-work",
+        "value": "3.8s to 4.9s ease-in-out per face shape",
+        "purpose": "Fixed working expressions of node faces; never changed, only sized."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      },
+      {
+        "name": "actions-beside",
+        "value": "1180px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Satin Gold fill for the one primary action of a decision (Allow once, Save, Create).",
+      "html": "<button class=\"ds-btn-primary\" type=\"button\"><svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 6 9 17l-5-5\"/></svg>Allow once</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 6px 14px; border: 0; border-radius: 8px; background: rgb(var(--accent, 215 181 111)); color: rgb(var(--accent-ink, 20 18 15)); font: 500 13px/1.5 var(--font-sans, Geist), system-ui, sans-serif; cursor: pointer; transition: transform 150ms cubic-bezier(0.2, 0, 0, 1), filter 150ms cubic-bezier(0.2, 0, 0, 1); } .ds-btn-primary:hover { filter: brightness(1.1); } .ds-btn-primary:active { transform: scale(.96); } .ds-btn-primary:focus-visible { outline: 2px solid rgb(var(--ink, 237 237 237) / .55); outline-offset: 2px; }"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "The secondary choice beside a primary one: raised fill with a hairline border.",
+      "html": "<button class=\"ds-btn-ghost\" type=\"button\"><svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/></svg>Don’t allow</button>",
+      "css": ".ds-btn-ghost { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 6px 14px; border: 1px solid rgb(var(--line, 45 45 45)); border-radius: 8px; background: rgb(var(--raised, 38 38 38)); color: rgb(var(--ink, 237 237 237)); font: 500 13px/1.5 var(--font-sans, Geist), system-ui, sans-serif; cursor: pointer; transition: transform 150ms cubic-bezier(0.2, 0, 0, 1), background-color 150ms cubic-bezier(0.2, 0, 0, 1); } .ds-btn-ghost:hover { background: rgb(var(--line, 45 45 45) / .7); } .ds-btn-ghost:active { transform: scale(.96); } .ds-btn-ghost:focus-visible { outline: 2px solid rgb(var(--ink, 237 237 237) / .55); outline-offset: 2px; }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "A labelled field: half-raised fill, hairline border; focus turns the outer edge to ink with a faint halo.",
+      "html": "<label class=\"ds-field\"><span class=\"ds-field-label\">Name</span><input class=\"ds-input\" type=\"text\" placeholder=\"Your node’s name\"></label>",
+      "css": ".ds-field { display: block; max-width: 320px; font-family: var(--font-sans, Geist), system-ui, sans-serif; color: rgb(var(--ink, 237 237 237)); } .ds-field-label { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 500; } .ds-input { display: block; box-sizing: border-box; width: 100%; min-width: 0; padding: 8px 12px; border: 1px solid rgb(var(--line, 45 45 45)); border-radius: 8px; background: rgb(var(--raised, 38 38 38) / .5); color: rgb(var(--ink, 237 237 237)); font: 400 14px/20px var(--font-sans, Geist), system-ui, sans-serif; outline: none; caret-color: rgb(var(--accent, 215 181 111)); transition: border-color 150ms, box-shadow 150ms; } .ds-input::placeholder { color: rgb(var(--faint, 140 140 140)); } .ds-input:focus { border-color: rgb(var(--ink, 237 237 237) / .3); box-shadow: 0 0 0 3px rgb(var(--ink, 237 237 237) / .06); }"
+    },
+    {
+      "name": "Chat List with Work Tree",
+      "kind": "nav",
+      "refersTo": "chat-row",
+      "description": "Conversation rows (48px face, name, latest line) with the open chat's work nested on a hairline rail; selection is a fill, attention an amber dot.",
+      "html": "<nav class=\"ds-list\" aria-label=\"Conversations\"><a class=\"ds-row ds-row-active\" href=\"#\" aria-current=\"page\"><span class=\"ds-face\" style=\"--node:#7FB3D5\"><!-- the real face is a canvas signature (lib/node-face.js) --><span class=\"ds-face-dot\"></span></span><span class=\"ds-row-main\"><span class=\"ds-row-top\"><span class=\"ds-row-name\">Launch crew</span><span class=\"ds-row-needs\">Needs you</span></span><span class=\"ds-row-line\"><span class=\"ds-shine\">Working…</span></span></span></a><div class=\"ds-tree\" role=\"group\" aria-label=\"Work in this conversation\"><button class=\"ds-work ds-work-ask\" type=\"button\"><span class=\"ds-list-dot\"></span><span class=\"ds-work-title\">1 question for you</span></button><button class=\"ds-work ds-work-selected\" type=\"button\" aria-current=\"true\"><svg class=\"ds-work-icon\" viewBox=\"0 0 24 24\" width=\"13\" height=\"13\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m3 17 2 2 4-4\"/><path d=\"m3 7 2 2 4-4\"/><path d=\"M13 6h8\"/><path d=\"M13 12h8\"/><path d=\"M13 18h8\"/></svg><span class=\"ds-work-title\">Ship the code-block copy button</span><span class=\"ds-work-count\">0/4</span><span class=\"ds-list-spin\" role=\"img\" aria-label=\"Working\"></span></button><button class=\"ds-work\" type=\"button\" style=\"--node:#81B29A\"><span class=\"ds-glyph\"></span><span class=\"ds-work-node\">Docs</span><span class=\"ds-work-title\">Check the docs cover both changes</span><span class=\"ds-wait\" role=\"img\" aria-label=\"Waiting\"></span></button></div><a class=\"ds-row\" href=\"#\"><span class=\"ds-face\" style=\"--node:#E07A5F\"></span><span class=\"ds-row-main\"><span class=\"ds-row-top\"><span class=\"ds-row-name ds-unread\">Design review</span><span class=\"ds-row-time\">40m</span></span><span class=\"ds-row-line\"><span class=\"ds-row-preview\">Drafted. It waits for you in My crew.</span><span class=\"ds-count\">3</span></span></span></a></nav>",
+      "css": ".ds-list { width: 288px; padding: 6px; background: rgb(var(--sidebar, 27 27 27)); color: rgb(var(--ink, 237 237 237)); font-family: var(--font-sans, Geist), system-ui, sans-serif; } .ds-row { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 8px; color: inherit; text-decoration: none; transition: background-color 120ms ease; } .ds-row:hover { background: rgb(var(--raised, 38 38 38) / .55); } .ds-row-active, .ds-row-active:hover { background: rgb(var(--raised, 38 38 38)); } .ds-row:focus-visible, .ds-work:focus-visible { outline: 2px solid rgb(var(--ink, 237 237 237) / .55); outline-offset: 2px; } .ds-face { position: relative; width: 48px; height: 48px; flex-shrink: 0; } .ds-face::before { content: \"\"; position: absolute; inset: 8px; border-radius: 999px; background: var(--node); } .ds-face-dot { position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px; border-radius: 999px; background: rgb(var(--warn, 210 153 34)); box-shadow: 0 0 0 2.5px rgb(var(--raised, 38 38 38)); } .ds-row-main { min-width: 0; flex: 1; } .ds-row-top, .ds-row-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; } .ds-row-line { align-items: center; } .ds-row-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; line-height: 20px; font-weight: 500; color: rgb(var(--ink, 237 237 237) / .9); } .ds-unread { font-weight: 600; color: rgb(var(--ink, 237 237 237)); } .ds-row-needs { flex-shrink: 0; font-size: 11px; font-weight: 500; color: rgb(var(--warn, 210 153 34)); } .ds-row-time { flex-shrink: 0; font-size: 11px; color: rgb(var(--faint, 140 140 140)); font-variant-numeric: tabular-nums; } .ds-row-preview, .ds-shine { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; line-height: 18px; color: rgb(var(--ink, 237 237 237) / .75); } .ds-shine { background-image: linear-gradient(90deg, rgb(var(--muted, 163 163 163)) 40%, rgb(var(--ink, 237 237 237)) 50%, rgb(var(--muted, 163 163 163)) 60%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: ds-shine 2.2s linear infinite; } @keyframes ds-shine { from { background-position: 100% 0; } to { background-position: -100% 0; } } @media (prefers-reduced-motion: reduce) { .ds-shine { animation: none; background: none; color: rgb(var(--muted, 163 163 163)); } } .ds-count { flex-shrink: 0; box-sizing: border-box; min-width: 18px; padding: 0 6px; border-radius: 999px; background: rgb(var(--accent, 215 181 111)); color: rgb(var(--accent-ink, 20 18 15)); font-size: 10.5px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; } .ds-tree { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 0 32px; padding: 0 0 4px 6px; border-left: 1px solid rgb(var(--line, 45 45 45)); } .ds-work { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 6px 0 8px; border: 0; border-radius: 6px; background: transparent; color: rgb(var(--muted, 163 163 163)); font: 400 12.5px/1 var(--font-sans, Geist), system-ui, sans-serif; text-align: left; cursor: pointer; transition: background-color 100ms, color 100ms; } .ds-work:hover { background: rgb(var(--raised, 38 38 38) / .55); color: rgb(var(--ink, 237 237 237)); } .ds-work-selected, .ds-work-selected:hover { background: rgb(var(--raised, 38 38 38)); color: rgb(var(--ink, 237 237 237)); } .ds-work-ask { color: rgb(var(--warn, 210 153 34)); font-weight: 500; } .ds-work-icon { flex-shrink: 0; color: rgb(var(--faint, 140 140 140)); } .ds-work-title { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .ds-work-selected .ds-work-title { font-weight: 500; } .ds-work-count { flex-shrink: 0; font-size: 11px; color: rgb(var(--faint, 140 140 140)); font-variant-numeric: tabular-nums; } .ds-work-node { flex-shrink: 0; font-weight: 500; color: color-mix(in srgb, var(--node) 58%, rgb(var(--ink, 237 237 237))); } .ds-glyph { width: 12px; height: 12px; margin: 2px; flex-shrink: 0; border-radius: 999px; background: var(--node); } .ds-wait { width: 10px; height: 10px; margin: 3px; flex-shrink: 0; box-sizing: border-box; border-radius: 999px; border: 1.5px solid rgb(var(--faint, 140 140 140) / .8); } .ds-list-dot { position: relative; display: inline-block; width: 7px; height: 7px; flex-shrink: 0; margin: 0 2px 0 4px; border-radius: 999px; background: rgb(var(--warn, 210 153 34)); } .ds-list-dot::after { content: \"\"; position: absolute; inset: 0; border-radius: inherit; background: inherit; animation: ds-needs-ring 2s cubic-bezier(0.23, 1, 0.32, 1) infinite; } @keyframes ds-needs-ring { 0% { transform: scale(1); opacity: .5; } 70%, 100% { transform: scale(2.6); opacity: 0; } } @media (prefers-reduced-motion: reduce) { .ds-list-dot::after { animation: none; } } .ds-list-spin { width: 20px; height: 18px; margin: -1px -2px; flex-shrink: 0; background: url(/brand/woven-micro-gold.svg) center / 18px 18px no-repeat; }"
+    },
+    {
+      "name": "Node Message Group",
+      "kind": "custom",
+      "refersTo": "bubble-node",
+      "description": "A node's run of bubbles: name line in its colour, Bubble Grey with 18px corners joined at 6px, mentions with the node's glyph, the face beside the last bubble.",
+      "html": "<div class=\"ds-msg\" style=\"--node:#D7B56F\"><div class=\"ds-msg-face\"><span class=\"ds-msg-orb\"><!-- canvas signature face, 42px --></span></div><div class=\"ds-msg-col\"><div class=\"ds-msg-head\"><span class=\"ds-msg-name\">Tech Lead</span><span class=\"ds-msg-time\">1:36</span></div><div class=\"ds-bubble ds-bubble-lead\">On it. <span class=\"ds-mention\" style=\"--node:#7FB3D5\"><span class=\"ds-mention-glyph\"></span>swe-1</span> builds the copy button.</div><div class=\"ds-bubble ds-bubble-follow\">I review both pull requests, then <span class=\"ds-mention\" style=\"--node:#81B29A\"><span class=\"ds-mention-glyph\"></span>docs</span> checks the docs.</div></div></div>",
+      "css": ".ds-msg { display: flex; gap: 10px; max-width: 640px; color: rgb(var(--ink, 237 237 237)); font-family: var(--font-sans, Geist), system-ui, sans-serif; } .ds-msg-face { display: flex; align-items: flex-end; width: 42px; flex-shrink: 0; } .ds-msg-orb { position: relative; width: 42px; height: 42px; } .ds-msg-orb::before { content: \"\"; position: absolute; inset: 7px; border-radius: 999px; background: var(--node); } .ds-msg-col { display: flex; min-width: 0; max-width: 78%; flex-direction: column; align-items: flex-start; gap: 2px; } .ds-msg-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 2px; padding: 0 4px; font-size: 12.5px; line-height: 16px; } .ds-msg-name { font-weight: 500; color: color-mix(in srgb, var(--node) 58%, rgb(var(--ink, 237 237 237))); } .ds-msg-time { font-size: 11px; color: rgb(var(--faint, 140 140 140)); font-variant-numeric: tabular-nums; } .ds-bubble { width: fit-content; max-width: 100%; padding: 8px 14px; border-radius: 18px; background: rgb(var(--bubble, 37 37 37)); font-size: 15px; line-height: 22px; } .ds-bubble-lead { border-bottom-left-radius: 6px; } .ds-bubble-follow { border-top-left-radius: 6px; } .ds-mention { display: inline-flex; align-items: baseline; gap: .2em; padding: 0 .25em; border-radius: .35em; font-weight: 500; color: color-mix(in srgb, var(--node) 58%, rgb(var(--ink, 237 237 237))); background: color-mix(in srgb, var(--node) 14%, transparent); } .ds-mention-glyph { align-self: center; width: .7em; height: .7em; border-radius: 999px; background: var(--node); }"
+    },
+    {
+      "name": "Your Bubble",
+      "kind": "custom",
+      "refersTo": "bubble-own",
+      "description": "Your message on the right, tinted with the chat's colour: Satin Gold outside DMs, the node's colour in its DM (--chat-tint).",
+      "html": "<div class=\"ds-own\"><div class=\"ds-own-bubble\">Ship the copy button and close #322, each reviewed before it merges.</div><span class=\"ds-own-time\">1:35</span></div>",
+      "css": ".ds-own { display: flex; flex-direction: column; align-items: flex-end; max-width: 640px; font-family: var(--font-sans, Geist), system-ui, sans-serif; } .ds-own-bubble { max-width: 72%; padding: 8px 14px; border-radius: 18px; background: color-mix(in srgb, var(--chat-tint, rgb(var(--accent, 215 181 111))) 24%, rgb(var(--bg, 20 20 20))); color: rgb(var(--ink, 237 237 237)); font-size: 15px; line-height: 22px; } .ds-own-time { margin-top: 4px; padding: 0 4px; font-size: 11px; color: rgb(var(--faint, 140 140 140)); font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "Pill Composer",
+      "kind": "input",
+      "refersTo": "composer",
+      "description": "One pill: attach, the text, send in the chat's colour. An inset hairline at rest; a faint ring and drop while typing.",
+      "html": "<div class=\"ds-composer\"><button class=\"ds-composer-attach\" type=\"button\" aria-label=\"Attach files\"><svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg></button><textarea class=\"ds-composer-text\" rows=\"1\" placeholder=\"Message your crew\" aria-label=\"Message your crew\"></textarea><button class=\"ds-composer-send\" type=\"button\" aria-label=\"Send\"><svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m5 12 7-7 7 7\"/><path d=\"M12 19V5\"/></svg></button></div>",
+      "css": ".ds-composer { display: flex; align-items: flex-end; gap: 4px; max-width: 752px; padding: 6px; border-radius: 24px; background: rgb(var(--panel, 31 31 31)); box-shadow: inset 0 0 0 1px rgb(var(--line, 45 45 45)); font-family: var(--font-sans, Geist), system-ui, sans-serif; transition: box-shadow 150ms ease; } .ds-composer:focus-within { box-shadow: 0 0 0 1px rgb(var(--ink, 237 237 237) / .22), 0 8px 28px -12px rgb(0 0 0 / .5); } .ds-composer-attach { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex-shrink: 0; border: 0; border-radius: 8px; background: transparent; color: rgb(var(--muted, 163 163 163)); cursor: pointer; transition: background-color 150ms, color 150ms, transform 150ms; } .ds-composer-attach:hover { background: rgb(var(--raised, 38 38 38)); color: rgb(var(--ink, 237 237 237)); } .ds-composer-attach:active { transform: scale(.96); } .ds-composer-text { flex: 1; min-width: 0; max-height: 220px; padding: 7px 6px; border: 0; background: transparent; color: rgb(var(--ink, 237 237 237)); font: 400 15px/22px var(--font-sans, Geist), system-ui, sans-serif; resize: none; outline: none; caret-color: rgb(var(--accent, 215 181 111)); } .ds-composer-text::placeholder { color: rgb(var(--faint, 140 140 140)); } .ds-composer-send { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex-shrink: 0; border: 0; border-radius: 999px; background: var(--chat-tint, rgb(var(--accent, 215 181 111))); color: var(--chat-tint-ink, rgb(var(--accent-ink, 20 18 15))); cursor: pointer; transition: transform 150ms cubic-bezier(0.2, 0, 0, 1), filter 150ms cubic-bezier(0.2, 0, 0, 1); } .ds-composer-send:hover { filter: brightness(1.1); } .ds-composer-send:active { transform: scale(.96); } .ds-composer-send:disabled { opacity: .35; } .ds-composer-attach:focus-visible, .ds-composer-send:focus-visible { outline: 2px solid rgb(var(--ink, 237 237 237) / .55); outline-offset: 2px; }"
+    },
+    {
+      "name": "Work Receipt",
+      "kind": "chip",
+      "refersTo": "receipt",
+      "description": "The one line a plan or agent session leaves in the chat: a pill with its mark, title, progress and state that opens it in the work panel.",
+      "html": "<button class=\"ds-receipt\" type=\"button\"><svg class=\"ds-receipt-mark\" viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m3 17 2 2 4-4\"/><path d=\"m3 7 2 2 4-4\"/><path d=\"M13 6h8\"/><path d=\"M13 12h8\"/><path d=\"M13 18h8\"/></svg><span class=\"ds-receipt-title\">Ship the code-block copy button and close #322</span><span class=\"ds-receipt-count\">0/4</span><span class=\"ds-receipt-spin\" role=\"img\" aria-label=\"Working\"></span><svg class=\"ds-receipt-chev\" viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m9 18 6-6-6-6\"/></svg></button>",
+      "css": ".ds-receipt { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 36px; padding: 6px 10px 6px 12px; border: 0; border-radius: 999px; background: rgb(var(--ink, 237 237 237) / .06); color: rgb(var(--ink, 237 237 237) / .9); font: 400 13px/1.5 var(--font-sans, Geist), system-ui, sans-serif; text-align: left; cursor: pointer; transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), transform 150ms cubic-bezier(0.2, 0, 0, 1); } .ds-receipt:hover { background: rgb(var(--ink, 237 237 237) / .1); } .ds-receipt[aria-current=\"true\"] { background: rgb(var(--ink, 237 237 237) / .16); color: rgb(var(--ink, 237 237 237)); } .ds-receipt:active { transform: scale(.98); } .ds-receipt:focus-visible { outline: 2px solid rgb(var(--ink, 237 237 237) / .55); outline-offset: 2px; } .ds-receipt-mark { flex-shrink: 0; color: rgb(var(--muted, 163 163 163)); } .ds-receipt-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; } .ds-receipt-count { flex-shrink: 0; font-size: 12px; color: rgb(var(--faint, 140 140 140)); font-variant-numeric: tabular-nums; } .ds-receipt-chev { flex-shrink: 0; margin-left: -2px; color: rgb(var(--faint, 140 140 140)); transition: transform 150ms; } .ds-receipt:hover .ds-receipt-chev { transform: translateX(2px); } .ds-receipt-spin { width: 20px; height: 18px; margin: -1px -2px; flex-shrink: 0; background: url(/brand/woven-micro-gold.svg) center / 18px 18px no-repeat; }"
+    },
+    {
+      "name": "Ask Line",
+      "kind": "chip",
+      "refersTo": "ask-line",
+      "description": "A waiting question's line in the chat: an amber-wash pill with the needs-you dot that brings the question up above the composer.",
+      "html": "<button class=\"ds-ask\" type=\"button\"><span class=\"ds-ask-dot\"></span><span class=\"ds-ask-title\">GitHub Copilot wants to run a command · Run npm test?</span><span class=\"ds-ask-answer\">Answer</span></button>",
+      "css": ".ds-ask { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 36px; padding: 6px 14px 6px 12px; border: 0; border-radius: 999px; background: rgb(var(--warn, 210 153 34) / .09); font: 400 13px/1.5 var(--font-sans, Geist), system-ui, sans-serif; text-align: left; cursor: pointer; transition: background-color 100ms; } .ds-ask:hover { background: rgb(var(--warn, 210 153 34) / .14); } .ds-ask-open { background: rgb(var(--warn, 210 153 34) / .16); } .ds-ask:focus-visible { outline: 2px solid rgb(var(--ink, 237 237 237) / .55); outline-offset: 2px; } .ds-ask-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: rgb(var(--ink, 237 237 237) / .9); } .ds-ask-answer { flex-shrink: 0; font-weight: 500; color: rgb(var(--warn, 210 153 34)); } .ds-ask-dot { position: relative; display: inline-block; width: 7px; height: 7px; flex-shrink: 0; margin: 0; border-radius: 999px; background: rgb(var(--warn, 210 153 34)); } .ds-ask-dot::after { content: \"\"; position: absolute; inset: 0; border-radius: inherit; background: inherit; animation: ds-needs-ring 2s cubic-bezier(0.23, 1, 0.32, 1) infinite; } @keyframes ds-needs-ring { 0% { transform: scale(1); opacity: .5; } 70%, 100% { transform: scale(2.6); opacity: 0; } } @media (prefers-reduced-motion: reduce) { .ds-ask-dot::after { animation: none; } }"
+    },
+    {
+      "name": "Plan Card",
+      "kind": "card",
+      "refersTo": "card-frame",
+      "description": "The shared card frame (panel, 18px, inset hairline, 14px padding) holding a plan's goal, progress and steps; links inside are quiet ink.",
+      "html": "<article class=\"ds-card\"><div class=\"ds-card-meta\"><strong>Plan</strong><span>by Tech Lead</span></div><h3 class=\"ds-card-title\">Two features, each reviewed before it merges</h3><div class=\"ds-card-progress\"><span class=\"ds-bar\"><span style=\"width:25%\"></span></span><span>1 of 4 done</span></div><ol class=\"ds-steps\"><li class=\"ds-step\"><span class=\"ds-step-node\" style=\"--node:#7FB3D5\">swe-1</span><span class=\"ds-step-kind\">Build · agent session</span><svg class=\"ds-step-done\" viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m3.5 8.5 3 3 6-7\"/></svg></li><li class=\"ds-step\"><span class=\"ds-step-node\" style=\"--node:#B39DDB\">swe-2</span><span class=\"ds-step-kind\">Build · agent session</span><span class=\"ds-card-spin\" role=\"img\" aria-label=\"Working\"></span></li></ol><p class=\"ds-card-note\">Both pull requests open in <a class=\"ds-link-quiet\" href=\"#\">Ensemble</a>.</p></article>",
+      "css": ".ds-card { max-width: 560px; padding: 14px; border-radius: 18px; background: rgb(var(--panel, 31 31 31)); box-shadow: inset 0 0 0 1px rgb(var(--line, 45 45 45)); color: rgb(var(--ink, 237 237 237)); font-family: var(--font-sans, Geist), system-ui, sans-serif; } .ds-card-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: rgb(var(--muted, 163 163 163)); } .ds-card-meta strong { font-weight: 500; } .ds-card-title { margin: 10px 0 0; font-size: 15px; font-weight: 600; line-height: 1.375; } .ds-card-progress { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; color: rgb(var(--muted, 163 163 163)); font-variant-numeric: tabular-nums; } .ds-bar { display: block; width: 80px; height: 6px; overflow: hidden; border-radius: 999px; background: rgb(var(--ink, 237 237 237) / .1); } .ds-bar > span { display: block; height: 100%; border-radius: 999px; background: rgb(var(--ok, 63 185 80)); } .ds-steps { margin: 10px 0 0; padding: 0; list-style: none; overflow: hidden; border-radius: 12px; box-shadow: inset 0 0 0 1px rgb(var(--line, 45 45 45)); } .ds-step { display: flex; align-items: center; gap: 8px; padding: 10px 12px; font-size: 13px; } .ds-step + .ds-step { border-top: 1px solid rgb(var(--line, 45 45 45)); } .ds-step-node { flex-shrink: 0; font-weight: 500; color: color-mix(in srgb, var(--node) 58%, rgb(var(--ink, 237 237 237))); } .ds-step-kind { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: rgb(var(--muted, 163 163 163)); } .ds-step-done { flex-shrink: 0; color: rgb(var(--ok, 63 185 80)); } .ds-card-note { margin: 10px 0 0; font-size: 13px; color: rgb(var(--muted, 163 163 163)); } .ds-link-quiet { font-weight: 500; color: rgb(var(--ink, 237 237 237)); text-decoration: underline; text-decoration-color: rgb(var(--ink, 237 237 237) / .3); text-underline-offset: 3px; transition: text-decoration-color 120ms ease; } .ds-link-quiet:hover { text-decoration-color: rgb(var(--ink, 237 237 237)); } .ds-link-quiet:focus-visible { outline: 2px solid rgb(var(--ink, 237 237 237) / .55); outline-offset: 2px; } .ds-card-spin { width: 20px; height: 18px; margin: -1px -2px; flex-shrink: 0; background: url(/brand/woven-micro-gold.svg) center / 18px 18px no-repeat; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Messenger",
+    "overview": "Node is a messenger first. You open a chat and read it like any messaging app: grey bubbles on the left, yours on the right, one pill composer at the foot. The room itself is neutral and still, built from the greys of Ensemble's Agents tab (after ORCA), so that colour can mean something. Each node speaks in its own signature colour, you speak in Satin Gold (in a DM, in your node's colour), and amber appears only where something waits for you. The work those nodes do (plans, coding-agent sessions, questions) never stacks up as cards in the timeline. It sits on a side ledger, nested under the open chat in the chat list and opened in full in a panel on the right, while the chat keeps one pill-shaped receipt for each.\n\nThe density is a working tool's: 13px controls, 15/22 message text, 28px work rows, 48px faces in the list, a 4px spacing rhythm. Depth comes from five neutral surfaces a few steps apart and from hairlines; real shadow is kept for what floats over the page. Motion is short (100 to 260ms), eases out, arrives from where a thing was opened, and stops for reduced motion and the app's own Motion off. The node faces are the one place with character in motion: canvas-drawn signatures whose expressions are fixed.\n\nRejected by the owner: a chat timeline of stacked bordered cards and status pills; coloured edge highlights of any kind; uppercase kickers and eyebrows; a vendor's logo standing in for a node's face.",
+    "keyCharacteristics": [
+      "A neutral grey room in dark and light; three more palettes repaint the same roles.",
+      "Colour belongs to voices and states: node colours, gold for you, amber for \"needs you\", violet for private.",
+      "GrokBot bubbles: 18px corners that tighten to 6px where a sender's bubbles join, names in the node's colour, one pill composer.",
+      "Work nested beside the chat, as in ORCA's sidebar: a tree under the open chat, a right panel, one receipt line in the chat.",
+      "No coloured edges: selection is a fill, attention a dot, structure a neutral hairline.",
+      "Elevation is a hairline ring inside a soft shadow, only for what floats.",
+      "Geist throughout, SF Mono for code, sentence case everywhere."
+    ],
+    "rules": [
+      {
+        "name": "The No Coloured Edges Rule",
+        "body": "Nothing is marked by a coloured border, outline, ring, underline or side stripe: not a selection, a question, a private message, a reply quote or a jumped-to message. Selection is a fill (`raised`, or the accent at 10 to 16% for a picked option), attention is a dot or a tick, structure is a neutral `line` hairline, and keyboard focus keeps its neutral ink ring.",
+        "section": "colors"
+      },
+      {
+        "name": "The Gold Is Yours Rule",
+        "body": "Satin Gold marks your own bubbles outside DMs (and your own reactions), primary actions and unread. In a DM your bubbles and the send button take the node's colour instead. Beyond that, gold may only show a control's on state (a switch, a checked menu item, a picked date or option), the caret and text selection. Links and icons are never gold.",
+        "section": "colors"
+      },
+      {
+        "name": "The Visible Privacy Rule",
+        "body": "Whatever only you can see carries the violet tint and a lock with \"only you\". Privacy never relies on placement or an edge alone.",
+        "section": "colors"
+      },
+      {
+        "name": "The Sentence Case Rule",
+        "body": "Section names, labels and pills are sentence case. No uppercase kickers, eyebrows or tracked-out labels; the only tracking is the slight negative on titles and the wide spacing of a device code.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Face Rule",
+        "body": "Geist sets everything a person reads in the interface. No second display face for headings or special moments inside the app.",
+        "section": "typography"
+      },
+      {
+        "name": "The Side Ledger Rule",
+        "body": "Plans, agent sessions, helpers and waiting questions live beside the chat: nested on a hairline tree rail under the open chat in the list, and in full in the work panel. The chat gets one receipt line per item, never the card itself.",
+        "section": "layout"
+      },
+      {
+        "name": "The Ring, Then Drop Rule",
+        "body": "Elevation is a hairline ring and a soft drop in one shadow (`shadow-pop`, `shadow-float`). Never a border plus a shadow.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Flat In The Flow Rule",
+        "body": "Anything that scrolls with the chat stays flat: a surface tone and an inset hairline, no drop shadow.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Joined Corners Rule",
+        "body": "Bubbles have 18px corners. Where one sender's bubbles join, the corners on the sender's side tighten to 6px: the top corner on a follow-on bubble, the bottom corner on any bubble that is not the last.",
+        "section": "shapes"
+      },
+      {
+        "name": "The Pill Opens Rule",
+        "body": "In the chat, a full pill is something that opens or answers elsewhere (a receipt, an ask line, a checkpoint). Status that only informs is a small 6px-cornered pill, a dot or an icon.",
+        "section": "shapes"
+      },
+      {
+        "name": "The Fixed Signature Rule",
+        "body": "A node's face is its canvas signature with its own fixed motion. Change only its size: never redraw, recolour, crop, restyle or re-animate it, and never replace it with a vendor's mark (vendor marks belong to agent sessions and model pickers).",
+        "section": "components"
+      },
+      {
+        "name": "The Receipt Is The Row Rule",
+        "body": "A receipt in the chat and its row in the work tree are one object. Selecting either opens it in the work panel and highlights both, with a fill.",
+        "section": "components"
+      }
+    ],
+    "dos": [
+      "Do use the role tokens through Tailwind (`bg-panel`, `text-muted`, `bg-ink/[.06]`) so every palette, accent and theme repaints correctly.",
+      "Do show selection as a fill (`raised`, or the accent at 10 to 16% for a picked option) and attention as the amber needs-you dot, a tick or a cross.",
+      "Do give a node's name and mentions its own colour through `.node-ink` and `--node`, and set `--chat-tint` to the node's colour in its DM.",
+      "Do leave one receipt line in the chat for each plan or session and open it in the work panel; dock questions above the composer.",
+      "Do mark everything only you can see with the violet tint and a lock with \"only you\".",
+      "Do lift floating surfaces with `shadow-pop` or `shadow-float`, and frame in-flow surfaces with an inset `line` hairline.",
+      "Do keep bubbles at 18px corners, tightening to 6px where a sender's bubbles join.",
+      "Do honour reduced motion and Motion off in every animation, and keep `hover:` to devices that can hover."
+    ],
+    "donts": [
+      "Don't mark anything with a coloured border, outline, ring, underline or side stripe; structure is a neutral `line` hairline and keyboard focus a neutral ink ring.",
+      "Don't use gold for links, icons, dividers or decoration; gold is your bubbles outside DMs, primary actions, unread and a control's on state.",
+      "Don't stack bordered cards and status pills in the chat timeline.",
+      "Don't pair a border with a drop shadow.",
+      "Don't set uppercase kickers, eyebrows or tracked-out labels.",
+      "Don't redraw, restyle, recolour or re-animate a node's face, or show a vendor logo in its place.",
+      "Don't use gradient text.",
+      "Don't colour a person's name or mention; colour is for nodes, and gold is for you."
+    ]
+  }
+}

@@ -49,6 +49,7 @@ runs:
         pnpm --filter @ensemble/prompts typecheck
         pnpm --filter @ensemble/hub-api typecheck
         pnpm --filter @ensemble/hub-web typecheck
+        pnpm --filter @ensemble-node/web typecheck
         pnpm --filter ensemblework typecheck
     - name: CLI channel boundaries
       if: inputs.part == 'all' || inputs.part == 'rest'
@@ -65,6 +66,12 @@ runs:
         pnpm --filter @ensemble/docs test
         pnpm --filter @ensemble/context-bridge exec node --import tsx --test --test-name-pattern="documentation through the bridge" test/mcp.test.ts
         pnpm --filter @ensemble/hub-api exec tsx --test --test-concurrency=1 src/bridge/docs.test.ts src/docs-helper/helper.test.ts src/docs-helper/routes.integration.test.ts src/docs-helper/history.integration.test.ts src/docs-helper/policy.test.ts src/routes/mcp.integration.test.ts
+    - name: Ensemble Node's site and its native Nodes view
+      if: inputs.part == 'all' || inputs.part == 'rest'
+      shell: bash
+      run: |
+        pnpm --filter @ensemble-node/web test
+        pnpm --filter @ensemble/hub-web exec node --test postcss-node-scope.test.cjs
     - name: Shared assistant interaction contracts
       if: inputs.part == 'all' || inputs.part == 'rest'
       shell: bash

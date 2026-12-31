@@ -9,7 +9,9 @@ name: deploy
 # Does nothing until the repository variable DEPLOY_ENABLED is "true".
 #
 # Repository secrets: ENSEMBLE_API_URL, VERCEL_TOKEN, VERCEL_ORG_ID,
-# VERCEL_PROJECT_ID_APP, VERCEL_PROJECT_ID_LANDING.
+# VERCEL_PROJECT_ID_APP, VERCEL_PROJECT_ID_LANDING, and VERCEL_PROJECT_ID_NODE for Ensemble Node's site
+# (apps/node-web), which publishes only once the repository variable NODE_DEPLOY_ENABLED is "true"
+# (until then node.ensemblework.com keeps publishing from ensemblework/ensemble-node; docs/35 §12).
 on:
   workflow_run:
     workflows: [ci]
@@ -20,7 +22,7 @@ on:
       target:
         description: What to publish (main's latest commit)
         type: choice
-        options: [all, api, app, landing]
+        options: [all, api, app, landing, node]
         default: all
 
 permissions:
@@ -138,7 +140,45 @@ jobs:
           org-id: ${{ secrets.VERCEL_ORG_ID }}
           project-id: ${{ secrets.VERCEL_PROJECT_ID_APP }}
           # What the Hub is built from (test-web.yml keeps the testing site's own copy of this list).
-          paths: apps/hub-web packages/block-diagrams packages/brand packages/drawing packages/ide-theme packages/shared-types packages/skill-library package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json turbo.json .vercelignore .github/actions/vercel-deploy
+          paths: apps/hub-web apps/node-web packages/block-diagrams packages/brand packages/drawing packages/ide-theme packages/node-document-viewers packages/shared-types packages/skill-library package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json turbo.json .vercelignore .github/actions/vercel-deploy
+          force: ${{ github.event_name == 'workflow_dispatch' }}
+
+  node:
+    name: Publish Ensemble Node (Vercel)
+    needs: promote
+    # Off until Node's Vercel project builds from this repository (Root Directory apps/node-web): the repository
+    # variable NODE_DEPLOY_ENABLED. Until then node.ensemblework.com publishes from ensemblework/ensemble-node.
+    if: >-
+      vars.NODE_DEPLOY_ENABLED == 'true' && needs.promote.outputs.current == 'true' &&
+      contains(fromJSON('["all","node"]'), needs.promote.outputs.target)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # The commit Node's /health reports (apps/node-web/next.config.ts).
+      ENSEMBLE_NODE_COMMIT: ${{ needs.promote.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.promote.outputs.sha }}
+
+      - uses: pnpm/action-setup@v5
+        with:
+          version: 12.6.0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: ./.github/actions/vercel-deploy
+        with:
+          token: ${{ secrets.VERCEL_TOKEN }}
+          org-id: ${{ secrets.VERCEL_ORG_ID }}
+          project-id: ${{ secrets.VERCEL_PROJECT_ID_NODE }}
+          # What Node's site is built from.
+          paths: apps/node-web packages/brand packages/ide-theme packages/node-document-viewers package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json turbo.json .vercelignore .github/actions/vercel-deploy
           force: ${{ github.event_name == 'workflow_dispatch' }}
 
   landing:
