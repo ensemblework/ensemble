@@ -311,7 +311,8 @@ test("on this computer alone: a role in its own worktree gets one made now, and 
     await settleTeam(db, child.id);
     const wake = await db.workspaceJob.findFirstOrThrow({ where: { taskId: thread.id, id: { not: leadJob.id } } });
     assert.deepEqual([wake.continueFromJobId, wake.deviceId, wake.provider], [leadJob.id, null, "copilot-cli"]);
-    assert.match(wake.instructions, /Builder \(thread .*\): done\.\nAdded retries on branch team\/builder-/);
+    assert.match(wake.instructions, /Builder \(thread .*\): done\.\nIts work is on the branch team\/builder-[^\n]*, in its own worktree\.\nAdded retries on branch team\/builder-/);
+    assert.match(wake.instructions, /Integrate the roles' worktree branches yourself/);
 
     // Its worktree stays while its branch is not in the folder; once merged it goes, and the branch stays.
     const { cleanTeamWorktrees } = await import("./team-worktrees.js");

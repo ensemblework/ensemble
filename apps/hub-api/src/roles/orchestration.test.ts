@@ -24,6 +24,7 @@ import {
   WAITING_MAX,
   wakeDecision,
   wakeMessage,
+  defaultHow,
   type ChildThread,
   type LeadTurn,
   type TeamRole,
@@ -176,6 +177,22 @@ test("a wake's message names each role, its outcome and findings, and stays with
   assert.match(text, /ensemble_message_role/);
   assert.ok(text.length <= 7800, String(text.length));
   assert.doesNotMatch(text, /—|--/);
+});
+
+test("a wake names a worktree role's branch and tells the lead to integrate it itself, one branch at a time; a shared folder's does not", () => {
+  const entries = [
+    { taskId: "c1", role: "Builder", runsOn: "Codex", outcome: "done", text: "Added retries.", findings: [], branch: "team/builder-c1" },
+    { taskId: "c2", role: "Reviewer", runsOn: "Codex", outcome: "done", text: "Looks right.", findings: [] },
+  ];
+  const text = wakeMessage({ owner: "Mira", round: 1, entries });
+  assert.match(text, /Builder \(thread c1, Codex\): done\.\nIts work is on the branch team\/builder-c1, in its own worktree\.\nAdded retries\./);
+  assert.doesNotMatch(text, /Reviewer \(thread c2, Codex\): done\.\nIts work/);
+  assert.match(text, /merge its branch with a merge commit, one branch at a time, and run the checks after each/);
+  assert.match(text, /If a merge conflicts, abort it, send the step back to that role with ensemble_message_role/);
+  assert.doesNotMatch(text, /—|--/);
+  const shared = wakeMessage({ owner: "Mira", round: 1, entries: [entries[1]!] });
+  assert.doesNotMatch(shared, /Integrate the roles/);
+  assert.match(defaultHow("Mira")[0]!, /Integrate the roles' worktree branches yourself/);
 });
 
 test("a child's state, outcome and title", () => {
