@@ -22,7 +22,6 @@ Where it lives: Node's website is the separate `ensemblework/ensemble-node` repo
 Where it lives: [docs/04](docs/04_MODULE_SKILL_FORGE.md), `packages/skill-library`, `apps/hub-api/src/skills/`, `apps/hub-api/src/roles/`.
 
 - [#461](https://github.com/ensemblework/ensemble/issues/461) Skills library, roles and find-skill: system design and phases (enhancement)
-- [#481](https://github.com/ensemblework/ensemble/issues/481) Teams and skills: follow-ups after the first release (enhancement)
 - [#355](https://github.com/ensemblework/ensemble/issues/355) Skills: import or install skills from common sources (future) (enhancement)
 - [#311](https://github.com/ensemblework/ensemble/issues/311) Roles (beta): a model per kind of delegated work, set in run profiles (enhancement, needs design)
 
