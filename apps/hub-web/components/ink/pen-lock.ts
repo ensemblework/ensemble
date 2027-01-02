@@ -24,6 +24,13 @@
  * after the pen lifts or leaves, at once on a finger or mouse press (a finger tap still places the caret) and on
  * a pen press outside every ink surface. A pen tap on a link or button lets go before its click, so a control that
  * focuses the editor still can.
+ *
+ * On an iPad the lock is sticky (`sticky`): it stays after the pen lifts until a finger or mouse presses, a pen
+ * presses outside every surface, or code focuses text (`focus()` lets it go first), and once a pen has been used on
+ * this device a surface holds it from the start (`arm`). Scribble starts from UIKit's own touch, before the page
+ * hears the pen land, so text unlocked between strokes (a pause to pick a colour) let the system show its own ink
+ * over the stroke until the pen lifted. A pen with no hover (Apple Pencil 1, USB-C) landed on unlocked text the
+ * same way.
  */
 
 export const PEN_LOCK_ATTR = "data-ink-pen";
@@ -83,6 +90,9 @@ export class PenLock {
   private listening = false;
   /** Whether contact takes focus from a text field near the surface: where Scribble is (an iPad). */
   blurFocused = applePencil();
+  /** Whether the lock stays once the pen lifts, until a press or a focus lets it go: where Scribble is (an iPad). */
+  sticky = applePencil();
+  private restoreFocus: (() => void) | null = null;
 
   constructor(
     readonly doc: Document,
@@ -130,9 +140,22 @@ export class PenLock {
     if (this.held && surface.contains(active) && isField(active) && !active.readOnly && !active.disabled) this.lockField(active);
   }
 
-  /** The pen lifted or moved on: text is unlocked after the grace period, unless the pen is back first. */
+  /**
+   * A surface on a device where a pen was used: text is locked before any pen comes (sticky locks only), so the
+   * first stroke finds it locked too. A press or a focus lets it go as usual.
+   */
+  arm(surface: HTMLElement): void {
+    if (!this.sticky || this.held) return;
+    this.hold(surface, false, false);
+  }
+
+  /** The pen lifted or moved on: text is unlocked after the grace period, unless the pen is back first (a sticky lock stays). */
   releaseSoon(): void {
     if (!this.held) return;
+    if (this.sticky) {
+      this.cancelTimer();
+      return;
+    }
     this.cancelTimer();
     this.timer = this.timers.set(() => {
       this.timer = null;
@@ -188,12 +211,35 @@ export class PenLock {
     if (this.listening) return;
     this.listening = true;
     this.doc.defaultView?.addEventListener("pointerdown", this.onPress, true);
+    this.watchFocus();
   }
 
   private unlisten(): void {
     if (!this.listening) return;
     this.listening = false;
     this.doc.defaultView?.removeEventListener("pointerdown", this.onPress, true);
+    this.restoreFocus?.();
+    this.restoreFocus = null;
+  }
+
+  /**
+   * While text is locked, code that focuses it (the editor's own focus, a host's "write here") lets the lock go
+   * first: locked text cannot take focus. Only while held, and only for text entry outside the layer's controls.
+   */
+  private watchFocus(): void {
+    const view = this.doc.defaultView as (Window & typeof globalThis) | null;
+    const proto = view?.HTMLElement?.prototype;
+    if (!proto || this.restoreFocus) return;
+    const original = proto.focus;
+    const lock = this;
+    const focus = function (this: HTMLElement, options?: FocusOptions) {
+      if (lock.held && isTextEntry(this) && !this.closest("[data-ink-chrome]")) lock.release();
+      return original.call(this, options);
+    };
+    proto.focus = focus;
+    this.restoreFocus = () => {
+      if (proto.focus === focus) proto.focus = original;
+    };
   }
 }
 

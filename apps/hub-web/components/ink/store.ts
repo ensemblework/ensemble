@@ -16,7 +16,7 @@ import { framePoints, framePolylines, frameBounds, placeStroke, rescaleStroke, s
 import { type BarPlace, DEFAULT_BAR } from "./bar";
 import { InkHistory, type InkChange, changeOf, same } from "./history";
 import { type InkMode, PenSense, penRemembered, rememberPen } from "./input";
-import { DEFAULT_STYLES, type DrawingTool, type EraseMode, type InkScheme, type InkTool, type ToolStyle } from "./theme";
+import { DEFAULT_ERASER_SIZE, DEFAULT_STYLES, type DrawingTool, type EraseMode, type EraserSize, type InkScheme, type InkTool, type ToolStyle, isEraserSize } from "./theme";
 
 /** `source`: the change is a step undone or redone (absent for the person's own drawing, erasing and moving). */
 export type InkChangeMeta = { input: "pen" | "pointer"; source?: "undo" | "redo" };
@@ -117,6 +117,8 @@ export type InkUiState = {
   bar: BarPlace;
   /** The eraser's way, remembered on this device: whole strokes (default), or the parts of strokes under it. */
   eraseMode: EraseMode;
+  /** The eraser's size, remembered on this device: how far it reaches on screen (`ERASER_SIZES`). */
+  eraserSize: EraserSize;
   /** A tool the pen's own buttons hold for now (its eraser end, its barrel button held); `tool` stays as picked. */
   heldTool: InkTool | null;
   styles: Readonly<Record<DrawingTool, ToolStyle>>;
@@ -154,6 +156,16 @@ const EMPTY: ReadonlySet<string> = new Set();
 const STYLES_KEY = "ensemble.ink.styles";
 const PENCIL_TYPES_KEY = "ensemble.ink.pencilTypes";
 const ERASE_MODE_KEY = "ensemble.ink.eraseMode";
+const ERASER_SIZE_KEY = "ensemble.ink.eraserSize";
+
+function loadEraserSize(): EraserSize {
+  try {
+    const stored = typeof localStorage !== "undefined" ? localStorage.getItem(ERASER_SIZE_KEY) : null;
+    return isEraserSize(stored) ? stored : DEFAULT_ERASER_SIZE;
+  } catch {
+    return DEFAULT_ERASER_SIZE;
+  }
+}
 
 function loadEraseMode(): EraseMode {
   try {
@@ -228,6 +240,7 @@ export class InkStore {
       previousTool: null,
       heldTool: null,
       eraseMode: "stroke",
+      eraserSize: DEFAULT_ERASER_SIZE,
       bar: DEFAULT_BAR,
       styles: { ...DEFAULT_STYLES },
       penSeen: false,
@@ -249,7 +262,7 @@ export class InkStore {
     this.sense.penSeen = this.sense.penSeen || penSeen;
     const pencilTypes = loadPencilTypes();
     this.sense.penTypes = pencilTypes && this.uiState.pencilText;
-    this.setUi({ penSeen, styles: loadStyles(), pencilTypes, eraseMode: loadEraseMode() });
+    this.setUi({ penSeen, styles: loadStyles(), pencilTypes, eraseMode: loadEraseMode(), eraserSize: loadEraserSize() });
   }
 
   // ---------------------------------------------------------------- subscriptions
@@ -742,6 +755,18 @@ export class InkStore {
     try {
       if (mode === "parts") localStorage.setItem(ERASE_MODE_KEY, mode);
       else localStorage.removeItem(ERASE_MODE_KEY);
+    } catch {
+      // A preference; losing it is fine.
+    }
+  }
+
+  /** The eraser's size on this device (kept, as the eraser's way is). */
+  setEraserSize(size: EraserSize): void {
+    if (!isEraserSize(size) || size === this.uiState.eraserSize) return;
+    this.setUi({ eraserSize: size });
+    try {
+      if (size === DEFAULT_ERASER_SIZE) localStorage.removeItem(ERASER_SIZE_KEY);
+      else localStorage.setItem(ERASER_SIZE_KEY, size);
     } catch {
       // A preference; losing it is fine.
     }

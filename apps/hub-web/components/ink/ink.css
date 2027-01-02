@@ -81,10 +81,13 @@ html[data-ink-pen] [contenteditable]:not([contenteditable="false"]):not(:focus) 
   stroke-dasharray: 4 4;
   stroke-linejoin: round;
 }
+/* The eraser's circle (while it erases, and under a hovering pen): a soft translucent disc with a clear ring, in the
+   page's text colour, and a hairline of its background outside so it shows on ink, paper and photos alike. */
 .ink-guide[data-kind="eraser"] {
-  fill: color-mix(in srgb, var(--ink) 6%, transparent);
-  stroke: color-mix(in srgb, var(--ink) 55%, transparent);
-  stroke-width: 1.25px;
+  fill: color-mix(in srgb, var(--ink) 12%, transparent);
+  stroke: color-mix(in srgb, var(--ink) 80%, transparent);
+  stroke-width: 1.5px;
+  filter: drop-shadow(0 0 1px var(--bg, transparent));
 }
 
 /* ── tool row ──────────────────────────────────────────────────────── */
@@ -636,4 +639,21 @@ html[data-ink-pen] [contenteditable]:not([contenteditable="false"]):not(:focus) 
 :root[data-reduce-motion="true"] .ink-tip {
   animation: none;
   transition: none;
+}
+
+/* The palette a tool row opens: every colour on offer, in rows of six, and the eraser's sizes under its ways. */
+.ink-swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(6, auto);
+}
+.ink-eraser-sizes {
+  justify-content: space-between;
+  padding-top: 2px;
+  border-top: 1px solid var(--line);
+}
+.ink-dock-float[data-column] .ink-swatch-grid {
+  grid-template-columns: repeat(6, auto);
+}
+.ink-dock-float[data-column] .ink-eraser-sizes {
+  flex-direction: row;
 }
