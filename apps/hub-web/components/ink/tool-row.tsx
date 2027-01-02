@@ -26,7 +26,7 @@ import { useHubScheme, useInk, useInkContext, useSelectedStrokes } from "./conte
 import { isHighlighter } from "./element";
 import { applePencil } from "./pen-lock";
 import { useRovingFocus } from "./roving";
-import { type DrawingTool, type EraseMode, type InkScheme, type InkTool, type Swatch, type WidthChoice, colorsFor, displayColor, faintOn, widthsFor } from "./theme";
+import { ERASER_SIZES, type DrawingTool, type EraseMode, type EraserSize, type InkScheme, type InkTool, type Swatch, type WidthChoice, allWidthsFor, colorsFor, displayColor, faintOn, paletteFor, widthsFor } from "./theme";
 
 const TOOL_NAMES: Record<InkTool, string> = { pen: "Pen", highlighter: "Highlighter", eraser: "Eraser", lasso: "Lasso" };
 
@@ -88,6 +88,24 @@ const ERASE_MODES: ReadonlyArray<{ mode: EraseMode; name: string }> = [
   { mode: "stroke", name: "Erase whole strokes" },
   { mode: "parts", name: "Erase parts of strokes" },
 ];
+
+/** Each eraser size's circle in its button, drawn smaller than its reach so the largest still fits. */
+const SIZE_DOT: Record<EraserSize, number> = { small: 2.5, medium: 4.5, large: 7, huge: 10 };
+
+/** The eraser's sizes, each a circle as big as it erases (to scale among themselves). */
+function EraserSizes({ size, onSize }: { size: EraserSize; onSize: (size: EraserSize) => void }) {
+  return (
+    <div className="ink-group ink-eraser-sizes" role="radiogroup" aria-label="Eraser size">
+      {ERASER_SIZES.map((choice) => (
+        <RowButton key={choice.size} label={choice.name} checked={choice.size === size} onClick={() => onSize(choice.size)} className="ink-size">
+          <svg className="ink-sample" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r={SIZE_DOT[choice.size]} fill="currentColor" fillOpacity="0.18" stroke="currentColor" strokeWidth="1.4" />
+          </svg>
+        </RowButton>
+      ))}
+    </div>
+  );
+}
 
 const SAMPLE_X = [2, 6, 10, 14, 18, 22, 26];
 const SAMPLE_Y = [12, 8.5, 7.5, 10, 12.5, 11, 7.5];
@@ -163,10 +181,11 @@ type Palette = {
   onWidth: (width: number) => void;
 };
 
-function Swatches({ palette, scheme, row }: { palette: Palette; scheme: InkScheme; row: InkScheme }) {
+/** The colours of the pen or highlighter in hand: the quick five in the row, every colour on offer (`all`) in its palette. */
+function Swatches({ palette, scheme, row, all = false }: { palette: Palette; scheme: InkScheme; row: InkScheme; all?: boolean }) {
   return (
-    <div className="ink-group" role="radiogroup" aria-label={`${palette.label} colour`}>
-      {colorsFor(palette.kind).map((swatch: Swatch) => {
+    <div className={all ? "ink-group ink-swatch-grid" : "ink-group"} role="radiogroup" aria-label={`${palette.label} colour`}>
+      {(all ? paletteFor(palette.kind) : colorsFor(palette.kind)).map((swatch: Swatch) => {
         const shown = displayColor(swatch.color, scheme, palette.kind === "highlighter");
         return (
           <RowButton key={swatch.color} label={swatch.name} checked={swatch.color === palette.color} onClick={() => palette.onColor(swatch.color)} className="ink-swatch">
@@ -178,10 +197,11 @@ function Swatches({ palette, scheme, row }: { palette: Palette; scheme: InkSchem
   );
 }
 
-function Widths({ palette, color, row }: { palette: Palette; color: string; row: InkScheme }) {
+/** The widths of the pen or highlighter in hand: the quick ones in the row, every width on offer (`all`) in its palette. */
+function Widths({ palette, color, row, all = false }: { palette: Palette; color: string; row: InkScheme; all?: boolean }) {
   return (
     <div className="ink-group" role="radiogroup" aria-label={`${palette.label} width`}>
-      {widthsFor(palette.kind).map((choice: WidthChoice) => (
+      {(all ? allWidthsFor(palette.kind) : widthsFor(palette.kind)).map((choice: WidthChoice) => (
         <RowButton key={choice.width} label={choice.name} checked={choice.width === palette.width} onClick={() => palette.onWidth(choice.width)} className="ink-width">
           <WidthSample width={choice.width} color={color} row={row} tool={palette.kind} />
         </RowButton>
@@ -428,6 +448,11 @@ export function InkToolRow({ className, context = "default", area: areaOf = defa
     if (ink.tool !== "eraser") ink.setTool("eraser");
     setMenu(null);
   };
+  // A size, like a way, takes up the eraser; the menu stays open to try another.
+  const chooseSize = (size: EraserSize) => {
+    ink.setEraserSize(size);
+    if (ink.tool !== "eraser") ink.setTool("eraser");
+  };
   const back = ink.previousTool && ink.previousTool !== ink.tool ? ink.previousTool : ink.tool === "eraser" ? ink.drawingTool : "eraser";
   const hintFor = (tool: InkTool) => (tool === ink.tool ? `Tap again for ${TOOL_NAMES[back]}` : undefined);
   const common = <T,>(values: readonly T[]): T | null => (values.length && values.every((value) => value === values[0]) ? values[0]! : null);
@@ -549,14 +574,17 @@ export function InkToolRow({ className, context = "default", area: areaOf = defa
             </span>
           </button>
           {menu === "eraser" ? (
-            <div id={eraserMenuId} className="ink-popover ink-choices" role="radiogroup" aria-label="Eraser">
-              {ERASE_MODES.map(({ mode, name }) => (
-                <button key={mode} type="button" role="radio" aria-checked={ink.eraseMode === mode} className="ink-choice" onClick={() => chooseErase(mode)}>
-                  <EraseModeIcon mode={mode} />
-                  <span>{name}</span>
-                  {ink.eraseMode === mode ? <Check className="ink-choice-check" size={16} strokeWidth={2} aria-hidden /> : null}
-                </button>
-              ))}
+            <div id={eraserMenuId} className="ink-popover ink-choices" role="group" aria-label="Eraser">
+              <div role="radiogroup" aria-label="Eraser way">
+                {ERASE_MODES.map(({ mode, name }) => (
+                  <button key={mode} type="button" role="radio" aria-checked={ink.eraseMode === mode} className="ink-choice" onClick={() => chooseErase(mode)}>
+                    <EraseModeIcon mode={mode} />
+                    <span>{name}</span>
+                    {ink.eraseMode === mode ? <Check className="ink-choice-check" size={16} strokeWidth={2} aria-hidden /> : null}
+                  </button>
+                ))}
+              </div>
+              <EraserSizes size={ink.eraserSize} onSize={chooseSize} />
             </div>
           ) : null}
         </div>
@@ -583,8 +611,8 @@ export function InkToolRow({ className, context = "default", area: areaOf = defa
         </button>
         {styleOpen ? (
           <div id={popoverId} className="ink-popover" role="group" aria-label={`${palette.label} colour and width`}>
-            <Swatches palette={palette} scheme={scheme} row={app} />
-            <Widths palette={palette} color={shownInk} row={app} />
+            <Swatches palette={palette} scheme={scheme} row={app} all />
+            <Widths palette={palette} color={shownInk} row={app} all />
           </div>
         ) : null}
       </div>
@@ -656,6 +684,7 @@ export function InkToolRow({ className, context = "default", area: areaOf = defa
                   {ink.eraseMode === mode ? <Check className="ink-choice-check" size={16} strokeWidth={2} aria-hidden /> : null}
                 </button>
               ))}
+              <EraserSizes size={ink.eraserSize} onSize={chooseSize} />
             </div>
             {ink.penSeen ? (
               <div className="ink-menu-part">

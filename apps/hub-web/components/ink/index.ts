@@ -42,4 +42,4 @@ export type { InkAnchorFrame, InkChangeMeta, InkStepResult, InkStrokeShape, InkU
 export type { Placement } from "./geometry";
 export type { EnsembleData } from "./element";
 export type { Bounds, FreedrawElement, InkAnchor, InkElement, Point } from "./element";
-export type { EraseMode, InkTool } from "./theme";
+export type { EraseMode, EraserSize, InkTool } from "./theme";

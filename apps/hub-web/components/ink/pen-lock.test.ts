@@ -185,3 +185,52 @@ test("ink.css locks unfocused editable roots by the style Scribble reads", () =>
   const css = readFileSync(new URL("./ink.css", import.meta.url), "utf8");
   assert.match(css, /html\[data-ink-pen\] \[contenteditable\]:not\(\[contenteditable="false"\]\):not\(:focus\) \{\s*-webkit-user-modify: read-only;/);
 });
+
+test("on an iPad the lock is sticky: it stays after the pen lifts until a finger presses, and arming holds it before any pen", () => {
+  const { surface, get } = page();
+  const timers = manualTimers();
+  const lock = new PenLock(document, 1000, timers);
+  lock.blurFocused = true;
+  lock.sticky = true;
+  const remove = lock.add(surface);
+
+  lock.hold(surface, true);
+  lock.releaseSoon();
+  assert.equal(timers.pending(), 0, "no grace timer: a pause between strokes (picking a colour) leaves text locked");
+  assert.equal(lock.held, true);
+
+  pointerDown(get("words"), "touch");
+  assert.equal(lock.held, false, "a finger press lets it go, so a tap still places the caret");
+
+  lock.arm(surface);
+  assert.equal(lock.held, true, "a surface on a device that has seen a pen holds it before the pen lands");
+  lock.release();
+
+  // Away from an iPad, arming does nothing and the grace timer runs as before.
+  lock.sticky = false;
+  lock.arm(surface);
+  assert.equal(lock.held, false);
+  remove();
+});
+
+test("while text is locked, code that focuses it lets the lock go first", () => {
+  const { surface, get } = page();
+  const lock = new PenLock(document, 1000, manualTimers());
+  lock.sticky = true;
+  const remove = lock.add(surface);
+  const original = window.HTMLElement.prototype.focus;
+
+  lock.hold(surface, false);
+  assert.notEqual(window.HTMLElement.prototype.focus, original, "focus is watched while held");
+  get("editor").focus();
+  assert.equal(lock.held, false, "focusing the editor lets the lock go");
+  assert.equal(document.activeElement, get("editor"));
+  assert.equal(window.HTMLElement.prototype.focus, original, "and the page's own focus is back");
+
+  lock.hold(surface, false);
+  get("chrome").focus();
+  assert.equal(lock.held, true, "the layer's own controls keep it");
+  lock.release();
+  assert.equal(window.HTMLElement.prototype.focus, original);
+  remove();
+});

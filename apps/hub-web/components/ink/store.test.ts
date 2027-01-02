@@ -5,6 +5,7 @@ import { sanitizeForSave, toTombstone, validateElement } from "@ensemble/drawing
 import { fractionInside, framePoints, pointInPolygon } from "./geometry";
 import { EraseGesture, MAX_POINTS, StrokeGesture } from "./gestures";
 import { type InkAnchorFrame, type InkChangeMeta, type InkFrameHost, type InkStrokeShape, InkStore } from "./store";
+import { eraserRadius } from "./theme";
 import { EditHistory } from "../diagrams/history";
 
 /** Where a freshly drawn stroke is: its own position, unscaled. */
@@ -967,4 +968,46 @@ test("pixel erase takes a mark drawn once per line whole, and whole-stroke mode 
     [[a.id, true]],
     "whole strokes: the stroke goes, no pieces",
   );
+});
+
+test("the eraser's size is the device's choice, and the eraser reaches as far as its size", () => {
+  const store = new InkStore();
+  assert.equal(store.ui().eraserSize, "medium", "the reach it always had, by default");
+  store.setEraserSize("huge");
+  assert.equal(store.ui().eraserSize, "huge");
+  store.setEraserSize("nonsense" as never);
+  assert.equal(store.ui().eraserSize, "huge", "an unknown size changes nothing");
+
+  const sized = (radiusPx: number) => {
+    const inkStore = new InkStore();
+    inkStore.attach("p", host());
+    const drawn = stroke([[0, 0], [100, 0]]);
+    inkStore.commit("p", [inkStore.anchored(host(), drawn, own(drawn))], { input: "pen" });
+    // 18 px below the line: past a small eraser's reach, inside an extra large one's.
+    new EraseGesture(inkStore, "p", host(), "pen", { clientX: 50, clientY: 18, pressure: 0.5 }, "stroke", radiusPx);
+    return inkStore.frameSnapshot("p").hidden.has(drawn.id);
+  };
+  assert.equal(sized(eraserRadius("small")), false);
+  assert.equal(sized(eraserRadius("huge")), true);
+});
+
+test("a stroke in a new colour puts the live path back in its place, so the web view paints it afresh", () => {
+  const attributes = new Map<string, string>([["fill", "#1e1e1e"]]);
+  const moves: unknown[] = [];
+  const path = {
+    dataset: {} as Record<string, string>,
+    getAttribute: (name: string) => attributes.get(name) ?? null,
+    setAttribute: (name: string, value: string) => void attributes.set(name, value),
+    removeAttribute: (name: string) => void attributes.delete(name),
+    nextSibling: null,
+    parentNode: { insertBefore: (node: unknown, before: unknown) => void moves.push([node, before]) },
+  };
+  const liveHost = { ...host(), livePath: () => path as unknown as SVGPathElement };
+  const store = new InkStore();
+  store.attach("p", liveHost);
+  new StrokeGesture(store, "p", liveHost, "pen", { color: "#1e1e1e", width: 0.5 }, "pen", { clientX: 1, clientY: 1, pressure: 0.5 });
+  assert.equal(moves.length, 0, "the same colour: nothing to repaint");
+  new StrokeGesture(store, "p", liveHost, "pen", { color: "#e03131", width: 0.5 }, "pen", { clientX: 1, clientY: 1, pressure: 0.5 });
+  assert.equal(attributes.get("fill"), "#e03131");
+  assert.equal(moves.length, 1, "a new colour: the path goes back in at its own place");
 });
